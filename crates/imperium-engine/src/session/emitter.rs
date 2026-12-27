@@ -8,6 +8,9 @@ use super::*;
 pub(crate) struct Emitter {
     pub(super) session_id: String,
     pub(super) journal: Mutex<Journal>,
+    /// Held from the status an event causes until the event is journaled, and to close the
+    /// journal: nobody who saw a request answered closes it before the line that says so.
+    pub(super) settling: Mutex<()>,
     pub(super) history: History,
     pub(super) events: broadcast::Sender<AgentEvent>,
     pub(crate) controls: Arc<Controls>,
@@ -184,8 +187,12 @@ impl Emitter {
             agent_id: agent_id.to_string(),
             event,
         };
-        let changed = self.controls.observe(&event);
-        self.record(event);
+        let changed = {
+            let _settling = lock(&self.settling);
+            let changed = self.controls.observe(&event);
+            self.record(event);
+            changed
+        };
         if let Some(status) = changed {
             self.emit_raw(ROOT_AGENT, status);
         }

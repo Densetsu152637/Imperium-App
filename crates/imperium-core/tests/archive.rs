@@ -409,6 +409,33 @@ async fn archiving_a_session_that_waits_on_a_permission_takes_the_request_back()
     assert!(!project.path().join("b.txt").exists());
 }
 
+#[tokio::test]
+async fn an_asking_session_keeps_its_journal_until_its_request_is_taken_back() {
+    let url = serve_a_write().await;
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let state = daemon(home.path(), &live(&url));
+    let (session, _) = state
+        .create_session(&project.path().display().to_string(), Some("live:m"))
+        .unwrap();
+    let id = session.id().to_string();
+    session.send("write".into()).unwrap();
+    eventually("the permission request", || session.is_asking()).await;
+
+    state.archive(&id).unwrap();
+    // Nothing has run since on this single thread: the old session has yet to write the
+    // withdrawal, so no second writer may open its journal.
+    assert!(state.unarchive(&id).is_err());
+    eventually("the unarchive", || state.unarchive(&id).is_ok()).await;
+    let (history, _events) = state.session(&id).unwrap().subscribe_with_history();
+    assert!(
+        history
+            .iter()
+            .any(|e| matches!(e.event, SessionEvent::PermissionWithdrawn { .. })),
+        "the request was left open"
+    );
+}
+
 /// How a session goes while something waits for it.
 #[derive(Clone, Copy)]
 enum Goes {

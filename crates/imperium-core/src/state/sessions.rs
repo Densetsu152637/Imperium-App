@@ -1119,8 +1119,8 @@ impl DaemonState {
             .map(|started| started.agent_id.clone())
     }
 
-    /// Stops tracking a session; once its other handles are gone it ends after its current
-    /// turn. Its journal stays, so it can be resumed later.
+    /// Stops tracking a session; once its other handles are gone it ends. Its journal is closed
+    /// here and stays, so it can be resumed later: nothing more of this session is written.
     pub fn forget_session(&self, id: &str) {
         let removed = self
             .sessions
@@ -1131,8 +1131,9 @@ impl DaemonState {
         // Its background commands end with it, even while something still holds the session.
         if let Some(session) = removed {
             session.stop_processes();
-            // The next session of this journal may start while the handle is still held.
-            session.release_journal();
+            // The next session of this journal may start while the handle is still held, and
+            // two must not write it.
+            session.close_journal();
         }
         // So do its terminals, and its file handles (before anything is removed).
         self.end_session_terminals(id);

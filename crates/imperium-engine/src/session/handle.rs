@@ -122,6 +122,7 @@ impl Session {
         let emitter = Arc::new(Emitter {
             session_id: id.clone(),
             journal: Mutex::new(journal),
+            settling: Mutex::default(),
             history: history.clone(),
             events: events.clone(),
             controls: Arc::clone(&controls),
@@ -350,6 +351,7 @@ impl Session {
     /// continue from it while this one may still be held. Call it once the turn has ended.
     pub fn close_journal(&self) {
         self.controls.set_replaced();
+        let _settling = lock(&self.emitter.settling);
         lock(&self.emitter.journal).close();
     }
 

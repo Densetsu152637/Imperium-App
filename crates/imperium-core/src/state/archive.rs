@@ -480,9 +480,12 @@ impl DaemonState {
         // Finished before the scratch folder is deleted below: a command still running in it
         // would keep the folder from being removed.
         run_blocking(|| session.stop_processes_now());
-        // Dropping the daemon's handle ends the session. Something else may still hold it, so
-        // its journal is released here: unarchiving opens the journal again.
-        session.release_journal();
+        // Dropping the daemon's handle ends the session. Something else may still hold it, and
+        // unarchiving opens the journal again: it is closed here, unless a request has yet to be
+        // taken back ([`close_once_withdrawn`] closes it then).
+        if !session.is_asking() {
+            session.close_journal();
+        }
         self.sessions
             .lock()
             .expect("session map lock is never poisoned by a panic while held")
@@ -515,7 +518,7 @@ impl DaemonState {
         }
         tracing::info!(session = %id, "archived the session");
         self.announce(SESSION_UPDATED, &summary);
-        drop_once_withdrawn(session);
+        close_once_withdrawn(session);
         Ok((summary, Some(idle)))
     }
 
@@ -925,13 +928,13 @@ fn record_stop_over(id: &str, journal: &Path) {
     }
 }
 
-/// Lets go of a stopped session, once the permission request it waits on (if any) is taken
-/// back: dropped at once, its turn could end first and leave the request open in the journal.
-fn drop_once_withdrawn(session: Arc<Session>) {
-    if !session.is_asking() {
-        return;
-    }
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+/// Closes a stopped session's journal and lets go of the session, once the permission request it
+/// waits on (if any) is taken back: closed or dropped at once, the request would stay open in the
+/// journal. Until then the journal stays its own, so no second session writes beside it.
+fn close_once_withdrawn(session: Arc<Session>) {
+    let asking = session.is_asking();
+    let Some(runtime) = tokio::runtime::Handle::try_current().ok().filter(|_| asking) else {
+        session.close_journal();
         return;
     };
     runtime.spawn(async move {
@@ -950,6 +953,7 @@ fn drop_once_withdrawn(session: Arc<Session>) {
         {
             tracing::debug!(session = %session.id(), "archived with a request still open");
         }
+        session.close_journal();
     });
 }
 
