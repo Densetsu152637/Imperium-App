@@ -895,7 +895,7 @@ section labels (`Context:`) and role preambles (`You are a subagent…`), droppi
 `title`, and the agent record ([agent state](#agent-state)) keeps it, so `session.agents`,
 `list_agents`, and the root's status of paused subagents name it too. Journals written before
 titles have none: records derive one from the brief, and the desktop shows the brief's first
-line. `task_spawned`, `task_resumed`, `task_paused`, and `task_finished` also carry `at_ms`
+line. A spawn also carries `profile` (the named agent, else a role other than `leaf`), `effort` (the level asked for) and `parent_id`, which clients keep with the task's tokens, context fill and tool counts. `task_spawned`, `task_resumed`, `task_paused`, and `task_finished` also carry `at_ms`
 (Unix milliseconds) so clients can show how long a subagent has run.
 
 ### Large tool results
