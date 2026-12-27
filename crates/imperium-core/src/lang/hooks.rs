@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use imperium_lsp::exec_files;
 use imperium_protocol::methods::*;
 use imperium_tools::ProjectHook;
 
@@ -252,7 +251,7 @@ impl ProjectHook for Hook {
         roots.dedup();
         for root in roots {
             if let Ok(relative) = path.strip_prefix(&root)
-                && exec_files::affects_build(relative)
+                && guard::runs(&data(&state), &root, relative)
             {
                 let file = relative.to_string_lossy().replace('\\', "/");
                 pause(

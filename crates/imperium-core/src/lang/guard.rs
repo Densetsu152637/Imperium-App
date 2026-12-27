@@ -114,14 +114,30 @@ fn hash(path: &Path) -> String {
     digest(path)
 }
 
-
 fn name(relative: &Path) -> String {
     relative.to_string_lossy().replace('\\', "/")
 }
 
-fn current(root: &Path) -> BTreeMap<String, String> {
+/// Whether any server may run the project's build code.
+fn builds(data: &Path, root: &Path) -> bool {
+    read(data, root, |project| !project.build_code.is_empty()).unwrap_or(false)
+}
+
+/// Whether a change to `relative` changes what a language server runs.
+pub(super) fn runs(data: &Path, root: &Path, relative: &Path) -> bool {
+    exec_files::affects_build(relative)
+        || (builds(data, root) && exec_files::is_build_source(root, relative))
+}
+
+fn current(data: &Path, root: &Path) -> BTreeMap<String, String> {
+    let sources = if builds(data, root) {
+        exec_files::build_sources(root)
+    } else {
+        Vec::new()
+    };
     exec_files::scan(root)
         .iter()
+        .chain(&sources)
         .map(|relative| (name(relative), hash(&root.join(relative))))
         .collect()
 }
@@ -154,11 +170,29 @@ pub(super) fn set_build_code(
     server: &str,
     enabled: bool,
 ) -> Result<(), String> {
+    // Allowing build code accepts its sources as they are now; without it they are not compared.
+    let sources: Vec<(String, String)> = if enabled {
+        exec_files::build_sources(root)
+            .iter()
+            .map(|relative| (name(relative), hash(&root.join(relative))))
+            .collect()
+    } else {
+        Vec::new()
+    };
     edit(data, root, |project| {
         if enabled {
             project.build_code.insert(server.to_owned());
         } else {
             project.build_code.remove(server);
+        }
+        let none = project.build_code.is_empty();
+        if let Some(baseline) = &mut project.baseline {
+            if none {
+                baseline.retain(|path, _| exec_files::affects_build(Path::new(path)));
+            }
+            for (path, hash) in sources {
+                baseline.entry(path).or_insert(hash);
+            }
         }
     })
 }
@@ -178,7 +212,7 @@ pub(super) fn start_baseline(data: &Path, root: &Path) -> Result<(), String> {
     if read(data, root, |project| project.baseline.is_some())? {
         return Ok(());
     }
-    let now = current(root);
+    let now = current(data, root);
     edit(data, root, |project| {
         project.baseline.get_or_insert(now);
     })
@@ -196,7 +230,7 @@ pub(super) fn changed(data: &Path, root: &Path) -> Result<Vec<String>, String> {
     else {
         return Ok(Vec::new());
     };
-    let now = current(root);
+    let now = current(data, root);
     let mut changed: BTreeSet<&String> = now
         .iter()
         .filter(|(path, hash)| before.get(*path) != Some(hash))
@@ -214,7 +248,7 @@ pub(super) fn pause(data: &Path, root: &Path, paused: Paused) -> Result<(), Stri
 
 /// The user accepted the project as it is now.
 pub(super) fn resume(data: &Path, root: &Path) -> Result<(), String> {
-    let now = current(root);
+    let now = current(data, root);
     edit(data, root, |project| {
         project.paused = None;
         project.baseline = Some(now);
@@ -226,9 +260,7 @@ pub(super) fn accept(data: &Path, root: &Path, path: &Path) -> Result<(), String
     let Ok(relative) = path.strip_prefix(root) else {
         return Ok(());
     };
-    if !exec_files::affects_build(relative)
-        || !read(data, root, |project| project.baseline.is_some())?
-    {
+    if !runs(data, root, relative) || !read(data, root, |project| project.baseline.is_some())? {
         return Ok(());
     }
     let now = hash(path);
