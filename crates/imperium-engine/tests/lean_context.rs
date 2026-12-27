@@ -95,11 +95,7 @@ async fn a_rare_tool_is_left_out_of_the_first_request_and_still_runs() {
     let first = offered(&requests[0]);
     assert!(first.contains(&"read_file"), "{first:?}");
     assert!(!first.contains(&"list_dir"), "{first:?}");
-    assert!(
-        offered(&requests[1]).contains(&"list_dir"),
-        "{:?} {events:?}",
-        offered(&requests[1])
-    );
+    assert!(offered(&requests[1]).contains(&"list_dir"), "{:?} {events:?}", offered(&requests[1]));
     let messages = requests[2]["messages"].as_array().unwrap();
     let last = messages.last().unwrap()["content"].as_str().unwrap();
     assert!(last.contains("a.txt"), "{last}");

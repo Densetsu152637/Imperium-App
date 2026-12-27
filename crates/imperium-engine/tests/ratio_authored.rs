@@ -199,8 +199,8 @@ async fn run(case: Case, rounds: Vec<Vec<(&str, Value)>>) -> Seen {
     let project = dir.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("kept.txt"), "kept words").unwrap();
-    let permissions =
-        Permissions::new(SharedRules::new(case.rules), SharedRules::default()).with_mode(case.mode);
+    let permissions = Permissions::new(SharedRules::new(case.rules), SharedRules::default())
+        .with_mode(case.mode);
     let workspace = Workspace::new(&project)
         .unwrap()
         .with_permissions(permissions);
@@ -329,11 +329,7 @@ async fn an_agent_without_them_proposes_a_candidate() {
             "hypothesis": "h", "predicted_effect": "e"}),
     );
     let seen = run(case, vec![vec![call]]).await;
-    assert!(
-        seen.offered("propose_tool"),
-        "{:?}",
-        seen.requests[0]["tools"]
-    );
+    assert!(seen.offered("propose_tool"), "{:?}", seen.requests[0]["tools"]);
     assert!(seen.results("propose_tool")[0].0);
     let stored = seen.dir.path().join("candidates").join("candidates");
     assert_eq!(std::fs::read_dir(stored).unwrap().count(), 1);
