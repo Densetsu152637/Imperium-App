@@ -62,6 +62,8 @@ type EntryBody =
       options?: PermissionOption[];
       /** The rules `allow_always` saves. */
       suggestedRules?: PermissionRule[];
+      /** Closed by `permission_resolved` before the tool events said how. */
+      resolved?: boolean;
       answered: boolean;
       /**
        * How it was answered, when known: the user's decision in this window, `allow` once its
@@ -200,6 +202,8 @@ export type SessionState = {
   statusDetail: string | null;
   /** While paused: when the session tries again after a usage limit (0 when it waits for a quiet machine), and why. */
   pause: { untilMs: number; reason: string; cause: PauseCause } | null;
+  /** Finished plans that wait for the user's review. */
+  planReviews?: { requestId: number; plan: string }[];
   /** When this window last saw the session change, for ordering lists. */
   updatedAt: number;
   /** Events applied so far: the index the next one has in the session's history. */
@@ -507,9 +511,15 @@ export function applyEvent(
     const inferred: PermissionOutcome | undefined =
       event.type === "tool_started" ? "allow" : !event.ok && event.output.startsWith(DENIED_OUTPUT) ? "deny" : undefined;
     entries = entries.map((entry) =>
-      entry.kind === "permission" && entry.agentId === agentId && !entry.answered
+      entry.kind === "permission" && entry.agentId === agentId && (!entry.answered || (entry.resolved && !entry.decision))
         ? { ...entry, answered: true, ...(inferred && !entry.decision ? { decision: inferred } : {}) }
         : entry,
+    );
+  }
+  // Answered or expired, from any client. The decision still comes from the tool events.
+  if (event.type === "permission_resolved") {
+    entries = entries.map((entry) =>
+      entry.kind === "permission" && entry.requestId === event.request_id && !entry.answered ? { ...entry, answered: true, resolved: true } : entry,
     );
   }
   if (event.type === "permission_withdrawn") {
@@ -539,6 +549,16 @@ export function applyEvent(
       },
     ];
   }
+
+  let planReviews = state.planReviews;
+  if (event.type === "plan_review_requested") {
+    const review = { requestId: event.request_id, plan: event.plan };
+    planReviews = [...(planReviews ?? []).filter((r) => r.requestId !== review.requestId), review];
+  }
+  if (event.type === "plan_review_resolved") {
+    planReviews = planReviews?.filter((r) => r.requestId !== event.request_id);
+  }
+  if (event.type === "turn_failed" && agentId === ROOT) planReviews = undefined;
 
   if (event.type === "questions_asked") {
     entries = [...entries, { kind: "questions", requestId: event.request_id, questions: event.questions, answered: false }];
@@ -676,6 +696,7 @@ export function applyEvent(
   }
   return {
     ...state,
+    planReviews,
     summary,
     entries,
     tasks,

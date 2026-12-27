@@ -75,7 +75,7 @@ export const commandListings = (ctx: CommandCtx) => {
     localModels: data.localModels?.models ?? [],
     modelMarks: settings.modelMarks,
     panels: panelRows(ctx),
-    approvalsWaiting: approvalCounts(data.approvals).waiting,
+    approvalsWaiting: approvalCounts(data.approvals, store.sessions).waiting,
     // Saved servers belong to the desktop app; a browser preview has no such pane.
     settingsSections: insideTauri() ? SETTINGS_SECTIONS : SETTINGS_SECTIONS.filter(({ id }) => id !== SERVERS_SECTION.id),
     theme: resolvedTheme(settings.theme),

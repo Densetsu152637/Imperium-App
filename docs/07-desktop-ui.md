@@ -3159,3 +3159,13 @@ Resources panel's loaded models, the session list's hover, the context breakdown
 the Agents panel and task lines, and notices such as *Switched model from … to …*. The real id or
 spec is the secondary text or hover. Ids and specs sent to the daemon and stored in settings are
 unchanged. A notice already shown keeps the name it was written with.
+
+### Waiting on you (implemented)
+
+The panel once called Approvals lists what every session of the connected daemon waits on:
+permission requests and questions, subagents included, pending plan reviews, and the approvals
+queue, each once. A card is answered in place (the transcript's own cards) and names its session,
+which its title opens. Plan reviews are read there and answered in the session. An answered,
+expired or withdrawn request leaves every client (`permission_resolved`, `permission_withdrawn`,
+`questions_answered`), and what was asked before a daemon restart is closed on restore. The phone
+keeps its approvals list.

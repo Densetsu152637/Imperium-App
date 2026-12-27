@@ -65,3 +65,4 @@ What changed
 - UX-PROJECTS-MOVE/fix-r1: a session moved to "Unsorted" is not offered "Always allow <pattern>"; edge branch added at step 5.
 - 2026-12-22 #709: the branch "Daemon drops before the answer" says what the cards show. Not walked.
 - 2026-12-22 HL-AI/S1: step 11 added (what a profile's own tools can do, on the card; not known for a subagent's); not yet walked.
+- 2026-12-27 INBOX/WAITING: the Approvals panel is now "Waiting on you" and holds every session's open permission requests, questions and plan reviews, besides unattended approvals. Each card can be answered there, names its session and opens it; the title counts what is answerable. A question queued for an agent can only be declined there. Not walked.

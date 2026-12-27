@@ -26,8 +26,9 @@ function report(ctx: SessionCtx, client: DaemonClient, title: string, error: unk
 }
 
 /** Answers a permission request of the open session. */
-export const respond = (ctx: SessionCtx) => async (requestId: number, decision: PermissionDecision) => {
-  const { client, selected } = ctx;
+export const respond = (ctx: SessionCtx) => async (requestId: number, decision: PermissionDecision, sessionId?: string) => {
+  const { client } = ctx;
+  const selected = sessionId ?? ctx.selected;
   if (!client || !selected || !isAttachedDaemon(client)) return;
   // Denying grants nothing, so a recent switch from a mod does not hold it back.
   if (decision !== "deny" && modJustSwitched()) return;
@@ -40,8 +41,9 @@ export const respond = (ctx: SessionCtx) => async (requestId: number, decision: 
 };
 
 /** Saves a rule for a legacy daemon, then answers the request on the same connection. */
-export const alwaysAllow = (ctx: SessionCtx) => async (requestId: number, rule: PermissionRule) => {
-  const { client, selected } = ctx;
+export const alwaysAllow = (ctx: SessionCtx) => async (requestId: number, rule: PermissionRule, sessionId?: string) => {
+  const { client } = ctx;
+  const selected = sessionId ?? ctx.selected;
   if (!client || !selected || !isAttachedDaemon(client) || modJustSwitched()) return;
   const caller = wideningCaller(client);
   try {
@@ -55,8 +57,9 @@ export const alwaysAllow = (ctx: SessionCtx) => async (requestId: number, rule: 
 };
 
 /** Answers the questions an agent of the open session asked. */
-export const answer = (ctx: SessionCtx) => async (requestId: number, answers: string[]) => {
-  const { client, selected } = ctx;
+export const answer = (ctx: SessionCtx) => async (requestId: number, answers: string[], sessionId?: string) => {
+  const { client } = ctx;
+  const selected = sessionId ?? ctx.selected;
   if (!client || !selected || !isAttachedDaemon(client) || modJustSwitched()) return;
   try {
     await accepted(wideningCaller(client).call("session.answer", { session_id: selected, request_id: requestId, answers }));
