@@ -1799,6 +1799,10 @@ impl DaemonState {
                 session.subscribe(),
             );
         }
+        session.set_hosted_secrets(Arc::new(crate::export::redaction::SessionSecrets {
+            state: self.me.clone(),
+            session_id: id.clone(),
+        }));
         session.set_unattended_turns(Arc::new(crate::unattended::SessionTurns {
             load: self.load_view(),
             gate: Arc::clone(&self.load_monitor().unattended),

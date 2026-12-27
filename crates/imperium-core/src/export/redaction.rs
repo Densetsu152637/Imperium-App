@@ -192,6 +192,44 @@ impl FinalScan {
     }
 }
 
+/// The secrets a request to a hosted model has masked: every known value and every certain
+/// credential, found as an export finds them.
+pub(crate) fn hosted_spans(
+    state: &DaemonState,
+    session: &str,
+) -> Result<imperium_engine::SecretSpans, RedactionError> {
+    let known = Known::collect(state, session, &BTreeSet::new())?;
+    Ok(std::sync::Arc::new(move |text: &str| {
+        Finder {
+            known: &known,
+            places: &Places::default(),
+            keep_personal: true,
+            keep_memories: true,
+        }
+        .hits(text, Field::Name)
+        .into_iter()
+        .filter(|hit| {
+            hit.class == RedactionClass::Secret && hit.strength == RedactionStrength::Certain
+        })
+        .map(|hit| hit.span)
+        .collect()
+    }))
+}
+
+/// [`hosted_spans`] for one session, as the engine asks for them.
+#[derive(Debug)]
+pub(crate) struct SessionSecrets {
+    pub(crate) state: std::sync::Weak<DaemonState>,
+    pub(crate) session_id: String,
+}
+
+impl imperium_engine::HostedSecrets for SessionSecrets {
+    fn spans(&self) -> Result<imperium_engine::SecretSpans, String> {
+        let state = self.state.upgrade().ok_or("the daemon is stopping")?;
+        hosted_spans(&state, &self.session_id).map_err(|error| error.to_string())
+    }
+}
+
 impl DaemonState {
     /// Session `id`, running or archived, redacted for sharing, with `artefacts` (names and
     /// contents) that would go with it. Fails when any source of known secrets cannot be read.

@@ -463,6 +463,12 @@ impl Session {
         self.emitter.rotate_journal(bytes);
     }
 
+    /// Gives the request filter the daemon's secrets, before the first turn. For the daemon
+    /// only.
+    pub fn set_hosted_secrets(&self, secrets: Arc<dyn crate::HostedSecrets>) {
+        let _ = self.controls.hosted.secrets.set(secrets);
+    }
+
     /// Installs what lets the session's unattended turns give way. For the daemon only.
     pub fn set_unattended_turns(&self, host: Arc<dyn crate::UnattendedTurns>) {
         self.controls.set_unattended_turns(host);

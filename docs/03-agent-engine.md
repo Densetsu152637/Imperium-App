@@ -1670,6 +1670,22 @@ split between messages and never between a tool call and its result, and folds t
 switch is refused while a subagent the user picked no model for still runs on a hosted one; a paused
 one continues on the session's local model.
 
+## What a hosted model is sent
+
+Every request to a model that is not on this computer goes through one filter: turns, subagents,
+summaries, titles, the permission classifier and MCP sampling alike.
+
+- Secrets the daemon holds and certain credentials are replaced by `[redacted]`, the same way in
+  every request, so a provider's prompt cache stays valid. A passage that only looks like a secret
+  is sent as it is, and images are not looked into.
+- Memory the user keeps private or `share: local-only` is left out. Memory blocks and `memory_read`
+  and `memory_search` results carry hidden marks around those parts; ones stored before the marks
+  existed are left out whole. A compaction summary or a subagent's report that restates a memory
+  carries no mark and is sent.
+- The stored conversation is not changed.
+- Each send is recorded beside the session's journal (provider, model, first and last time, event
+  range). The record survives a restart, a branch inherits it, and it is deleted with the session.
+
 ## Queueing and steering
 
 **Implemented:** messages sent while an agent is busy are never rejected or interleaved; they

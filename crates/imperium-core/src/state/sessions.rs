@@ -716,6 +716,7 @@ impl DaemonState {
         // session keeps none of them.
         let mut files = vec![journal.clone(), sessions.join(format!("{id}.turns.jsonl"))];
         files.extend(imperium_engine::conversation_files(&journal));
+        files.push(imperium_engine::sent_file(&journal));
         for path in files {
             note(&path, std::fs::remove_file(&path));
         }
@@ -1100,6 +1101,11 @@ impl DaemonState {
         .map_err(|error| format!("could not copy the session's ejected scopes: {error}"))
     }
 
+    /// What hosted models were sent of session `id` so far.
+    pub(crate) fn hosted_sent(&self, id: &str) -> Vec<imperium_protocol::methods::SentRecord> {
+        imperium_engine::sent_records(&self.journal_path(id))
+    }
+
     /// Deletes the folders of the tool results and the ejected scopes a session saved.
     pub(crate) fn forget_saved_results(&self, id: &str) {
         let journal = self
@@ -1165,6 +1171,12 @@ impl DaemonState {
             }
             self.inherit_saved_results(id, &new_id, &referenced)?;
             self.inherit_saved_scopes(id, &new_id, &referenced)?;
+            // What hosted models were sent of the parent stays true of the branch.
+            imperium_engine::inherit_sent(
+                &self.paths.data_dir().join(format!("sessions/{id}.jsonl")),
+                &new_journal,
+            )
+            .map_err(|error| error.to_string())?;
             if let Some(messages) = messages {
                 let messages = match String::from_utf8(messages) {
                     Ok(text) => rewrite_results_prefix(&text, id, &new_id).into_bytes(),

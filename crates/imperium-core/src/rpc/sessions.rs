@@ -1502,6 +1502,7 @@ impl Connection {
                     effort_sent: state.effort_sent(&session),
                     model: session.model(),
                     context: Some(context),
+                    sent: state.hosted_sent(session.id()),
                     ..SessionControlResult::default()
                 },
                 None => SessionControlResult::default(),

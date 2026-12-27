@@ -126,6 +126,7 @@ impl DaemonState {
             let _ = std::fs::remove_file(&new_journal);
             let _ = std::fs::remove_file(imperium_engine::messages_path(&new_journal));
             let _ = std::fs::remove_file(imperium_engine::turns_path(&new_journal));
+            let _ = std::fs::remove_file(imperium_engine::sent_file(&new_journal));
             let _ = std::fs::remove_file(state.meta_path(&new_id));
             state.forget_saved_results(&new_id);
         };
@@ -137,6 +138,9 @@ impl DaemonState {
             self.inherit_saved_results(source, &new_id, &[messages.as_str(), prefix.as_str()])?;
             // So are the ejected scopes it names, with the paths in them pointing at the copies.
             self.inherit_saved_scopes(source, &new_id, &[messages.as_str(), prefix.as_str()])?;
+            // What hosted models were sent of the parent stays true of the branch.
+            imperium_engine::inherit_sent(&journal, &new_journal)
+                .map_err(|error| error.to_string())?;
             let messages = rewrite_results_prefix(&messages, source, &new_id);
             std::fs::write(imperium_engine::messages_path(&new_journal), messages)
                 .map_err(|error| error.to_string())?;
