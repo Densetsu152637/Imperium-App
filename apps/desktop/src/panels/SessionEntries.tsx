@@ -10,6 +10,7 @@ import { IconButton } from "../components/IconButton";
 import { describeOutcome, formatCost, formatCount, type Entry } from "@imperium/client";
 import { SentAttachments } from "../components/AttachmentChips";
 import { COMMENT_TARGET } from "./CommentLayer";
+import { PlanReviewView } from "./PlanReview";
 import { TranscriptMarkdown } from "./FileLink";
 import { steeredLabel } from "../sessions/queue";
 import { ModelName } from "../components/ModelName";
@@ -264,6 +265,8 @@ export function EntryView({
       return (
         <PermissionView entry={entry} capped={capped} onRespond={onRespond} onAlwaysAllow={onAlwaysAllow} agentName={agentName} toolEffects={toolEffects} />
       );
+    case "plan_review":
+      return <PlanReviewView entry={entry} />;
     case "questions":
       return <QuestionsView entry={entry} onAnswer={onAnswer} />;
     case "turn":

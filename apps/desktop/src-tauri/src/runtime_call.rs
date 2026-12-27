@@ -98,6 +98,7 @@ const METHODS: [&str; 88] = [
     "approvals.respond",
     "session.respond",
     "session.answer",
+    "session.plan_review_respond",
     "session.create",
     "session.control",
     "permissions.set",
