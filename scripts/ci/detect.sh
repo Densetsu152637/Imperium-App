@@ -47,6 +47,7 @@ remote_proto_paths+=')'
 python_cas_exists="$(has sidecars/cas/pyproject.toml)"
 python_cas_paths='^('
 python_cas_paths+='sidecars/cas/|scripts/check-python\.sh|scripts/limited\.sh|'
+python_cas_paths+='sidecars/cas\.lock\.json|scripts/sync-cas(\.test)?\.mjs|'
 python_cas_paths+='scripts/ci/detect\.sh|\.github/workflows/ci\.yml'
 python_cas_paths+=')'
 web_exists="$(has package.json)"

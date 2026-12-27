@@ -16,7 +16,8 @@ root and the system library folders.
 - Landlock present but the ruleset fails: exit with `FAILED` before stdin is read.
 - Landlock present but the interpreter's installation is `/`, `/usr` or `/usr/local` (a system
   Python, not the managed one): exit with `FAILED`, because the CAS must run its own interpreter.
-- Landlock absent (kernel before 5.13, or disabled): carry on; `confinement` is `no-landlock`.
+- Landlock absent (kernel before 5.13, or disabled): `confinement` is `no-landlock`, and the
+  command then calculates nothing (exit 4).
 - Not Linux: `confinement` is `not-linux` (Seatbelt or the AppContainer confines the server).
 
 Raw syscalls through `ctypes`, no agent data. This module imports only `ctypes`, `os` and `sys`.
@@ -148,7 +149,9 @@ def confine() -> str:
     try:
         apply(exec_roots())
     except (OSError, ValueError) as exc:
-        sys.stderr.write(f"imperium_cas: Landlock is present but the ruleset failed: {exc}\n")
+        # An `OSError`'s full text can name a path and the user: its number and reason only.
+        reason = str(exc) if isinstance(exc, ValueError) else f"OSError {exc.errno}, {exc.strerror}"
+        sys.stderr.write(f"imperium_cas: Landlock is present but the ruleset failed: {reason}\n")
         sys.stderr.flush()
         raise SystemExit(FAILED) from None
     STATE["confinement"] = "landlock"

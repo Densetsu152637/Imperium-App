@@ -1,4 +1,6 @@
 /target
+# The environment `uv sync` makes in the pinned CAS copy, which holds no ignore file of its own.
+/sidecars/cas/.venv/
 __pycache__/
 node_modules/
 packages/protocol/src/index.ts

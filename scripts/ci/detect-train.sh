@@ -44,6 +44,8 @@ if [[ "$train" == true || ( "${BASE_REF:-}" == experimental && "${HEAD_REF:-}" =
   sensitive='^(\.github/(workflows|actions)/|\.cargo/|policy/|scripts/ci/|scripts/(check-rust|limited)\.sh$'
   sensitive+='|deny\.toml$|rust-toolchain\.toml$|harnesses/RATIO_REV$|packs/lookup\.lock$'
   sensitive+='|runtimes/([^/]+\.env|searxng/requirements\.lock)$|sidecars/cas/'
+  sensitive+='|sidecars/cas\.lock\.json$|scripts/sync-cas(\.test)?\.mjs$'
+  sensitive+='|sidecars/cas\.lock\.json$|scripts/sync-cas(\.test)?\.mjs$'
   # Crates that are wholly policy, containment, IPC or pairing.
   sensitive+='|crates/imperium-(policy|sandbox|limits|pty|tools|script|script-worker|ipc|remote-proto|phone-link)/'
   # Mixed crates: the files that hold authority.
