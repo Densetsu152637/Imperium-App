@@ -1434,7 +1434,17 @@ fn a_manifest_naming_a_missing_path_is_refused_with_its_version() {
 fn the_bundled_doctrine_keeps_root_skills_from_leaves_and_serves_the_shared_ones() {
     let project = tempfile::tempdir().unwrap();
     let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../policy/imperium-doctrine");
-    let index = ContextIndex::new(vec![Pack::load(&bundled).unwrap()], project.path());
+    // A skill is served by the session's skill loader, here one that reads the pack itself.
+    let skills = bundled.join("skills");
+    let index = ContextIndex::new(vec![Pack::load(&bundled).unwrap()], project.path()).with_skills(
+        Arc::new(move |name: &str, file: Option<&str>| {
+            let bare = name
+                .strip_prefix("doctrine:")
+                .ok_or("not a doctrine skill")?;
+            std::fs::read_to_string(skills.join(bare).join(file.unwrap_or("SKILL.md")))
+                .map_err(|error| error.to_string())
+        }),
+    );
     for role in ["leaf", "critic"] {
         for skill in [
             "implementation-planning",
