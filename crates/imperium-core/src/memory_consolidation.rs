@@ -298,6 +298,10 @@ mod tests {
             let answer = complete(&state, &model, "note", false, run).await;
             assert_eq!(answer.as_deref(), Ok("ok"), "{run}");
         }
+        // A cap with no room left refuses the call before anything is sent.
+        crate::cloud::caps::tests::cap_each_session(&state, 0);
+        let refused = complete(&state, &model, "note", false, "consolidation:3").await;
+        assert!(refused.is_err_and(|why| why.contains("cap")));
     }
 
     #[test]

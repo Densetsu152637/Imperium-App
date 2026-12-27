@@ -212,3 +212,42 @@ async fn a_stopped_turn_releases_its_permit() {
     );
     released(&gate).await;
 }
+
+#[tokio::test]
+async fn a_message_from_another_sender_runs_unattended_and_stays_pending_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(dir.path());
+    session.set_unattended_turns(Arc::new(Host));
+    let mut events = session.subscribe();
+    session
+        .send_from("m".into(), "tick".into(), "schedule".into())
+        .unwrap();
+    assert!(pauses(&mut events).await);
+    assert_eq!(session.turn_priority(), TurnPriority::Unattended);
+    assert!(session.message_pending("m"));
+}
+
+#[tokio::test]
+async fn a_workflow_root_takes_no_place_for_its_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(dir.path());
+    let gate = Arc::new(Counting::default());
+    session.set_unattended_turns(Arc::clone(&gate) as Arc<dyn UnattendedTurns>);
+    session.set_always_unattended();
+    session.run_now().release();
+    let guard = Arc::new(imperium_engine::WorkflowGuard::new(
+        "std:x".into(),
+        false,
+        1,
+        1,
+        1_000_000,
+        Duration::from_secs(60),
+        Box::new(|_| {}),
+    ));
+    guard.start();
+    session.set_workflow_guard(guard);
+    let mut events = session.subscribe();
+    session.send("the run's arguments".into()).unwrap();
+    assert!(!pauses(&mut events).await);
+    assert_eq!(gate.taken.load(Ordering::SeqCst), 0);
+}

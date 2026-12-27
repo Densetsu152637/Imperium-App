@@ -14,8 +14,8 @@ use imperium_models::Endpoint;
 use imperium_protocol::session::{AgentStatus, SessionEvent};
 use imperium_tools::Workspace;
 
-#[tokio::test]
-async fn a_resumable_stop_leaves_the_working_child_interrupted() {
+/// A session whose root has spawned one child that works until it is ended.
+async fn session_with_a_working_child(dir: &std::path::Path) -> Session {
     let requests = Arc::new(AtomicUsize::new(0));
     let app = Router::new().route(
         "/v1/chat/completions",
@@ -39,7 +39,6 @@ async fn a_resumable_stop_leaves_the_working_child_interrupted() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
-    let dir = tempfile::tempdir().unwrap();
     let session = Session::spawn(SessionConfig {
         model: Some(ResolvedModel {
             spec: "fake:model".into(),
@@ -57,8 +56,8 @@ async fn a_resumable_stop_leaves_the_working_child_interrupted() {
         max_steps: 5,
         ..common::session_config(
             "test".into(),
-            Workspace::new(dir.path()).unwrap(),
-            dir.path().join(".journal/test.jsonl"),
+            Workspace::new(dir).unwrap(),
+            dir.join(".journal/test.jsonl"),
         )
     })
     .unwrap();
@@ -73,12 +72,30 @@ async fn a_resumable_stop_leaves_the_working_child_interrupted() {
             break;
         }
     }
-    session.cancel_workflow(true);
-    let children: Vec<AgentStatus> = session
+    session
+}
+
+fn children(session: &Session) -> Vec<AgentStatus> {
+    session
         .agents()
         .into_iter()
         .filter(|agent| agent.agent_id != "root")
         .map(|agent| agent.status)
-        .collect();
-    assert_eq!(children, [AgentStatus::Interrupted]);
+        .collect()
+}
+
+#[tokio::test]
+async fn a_resumable_stop_leaves_the_working_child_interrupted() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = session_with_a_working_child(dir.path()).await;
+    session.cancel_workflow(true);
+    assert_eq!(children(&session), [AgentStatus::Interrupted]);
+}
+
+#[tokio::test]
+async fn a_completed_run_ends_the_child_it_left_working() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = session_with_a_working_child(dir.path()).await;
+    session.end_workflow_agents();
+    assert_eq!(children(&session), [AgentStatus::Failed]);
 }
