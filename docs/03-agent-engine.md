@@ -2914,3 +2914,12 @@ engine itself would retry. A retry goes through the same route checks and budget
 never more than `routing.escalation_attempts` or 3 times, whichever is lower. `require: true` on a report
 the engine would not retry adds a request for a critic pass, with `instructions`, to the report. A hook
 that fails leaves `routing.escalation_attempts` as it works without one, with a notice.
+
+### Tool gate
+
+`hook_tool` narrows the tools of the profile's agents. It is asked ahead of the rules, the safety floor,
+`tool.before` hooks and approval, which decide as before; it has no "allow". `hide` leaves a tool out of
+the offered list (asked once a turn) and refuses it, `deny` refuses a call. The refusal reason is
+`profile`, for calls from the model, `run_script`, `run_harness`, MCP tools and Ratio tool calls alike.
+A subagent passes its own gate, every delegator's and the session's. A gate that fails, or one of a
+delegator that cannot be restored, denies the call. A resumed session applies its pinned gate again.

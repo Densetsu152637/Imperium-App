@@ -198,6 +198,8 @@ impl Agent {
         attachments: Vec<Attachment>,
         context: Option<String>,
     ) -> ControlFlow<TurnOutcome, (String, Vec<Attachment>, Option<String>)> {
+        // The profile's tool gate is asked anew each turn.
+        crate::session::lock(&self.profile_hidden).clear();
         // A message queued from a labelled conversation labels this agent.
         self.labelled |= self.shared.labels_of(&self.id);
         if self.labelled != 0 && !self.model.local {

@@ -96,6 +96,10 @@ impl Agent {
     /// The parsed call when it is a read that may run ahead of its turn in the order (see the
     /// module docs); `None` for every other call.
     fn concurrent_read(&self, call: &ToolCall) -> Option<Ahead> {
+        // A gated agent's calls all take the one path the gate is on.
+        if self.profile_gated() {
+            return None;
+        }
         // The call `run_tool` runs: a `call_tool` call is the tool it stands for, and a
         // variant's rename is undone, as `run_tool_once` does before any check.
         let effective = effective_call(call);

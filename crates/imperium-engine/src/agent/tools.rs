@@ -113,7 +113,14 @@ impl Agent {
     /// plugins' tools join from the call after their activation.
     pub(super) fn offered_tools(&self) -> (Vec<ToolSpec>, Vec<(Category, String)>) {
         self.enforce_lock();
-        let (mut specs, mut groups) = self.tool_offered();
+        let (mut specs, mut groups): (Vec<_>, Vec<_>) = {
+            let (specs, groups) = self.tool_offered();
+            specs
+                .into_iter()
+                .zip(groups)
+                .filter(|(spec, _)| !self.profile_hides(&spec.name))
+                .unzip()
+        };
         // Offered whatever narrows the other tools (it only delivers the report), and ahead of
         // the outside tools, whose list may grow.
         if let Some(tool) = self.report_tool() {
@@ -150,18 +157,19 @@ impl Agent {
     pub(super) fn build_universe(&self, listed: bool) -> (Vec<ToolSpec>, Vec<Category>) {
         let (specs, groups) = self.universe_before_edits(listed);
         // A variant's dropped tools leave the root's universe (and so its list and searches).
-        let Some(editing) = self
+        let editing = self
             .shared
             .tool_edits
             .as_ref()
-            .filter(|editing| self.id == ROOT_AGENT && !editing.drops().is_empty())
-        else {
-            return (specs, groups);
-        };
+            .filter(|editing| self.id == ROOT_AGENT && !editing.drops().is_empty());
+        // So do the tools the profile hides.
         specs
             .into_iter()
             .zip(groups)
-            .filter(|(spec, _)| !editing.dropped(&spec.name))
+            .filter(|(spec, _)| {
+                !editing.is_some_and(|editing| editing.dropped(&spec.name))
+                    && !self.profile_hides(&spec.name)
+            })
             .unzip()
     }
 
@@ -1931,6 +1939,9 @@ impl Agent {
         if let Some(why) = self.host_tool_refusal(name, tool) {
             return refuse(DeniedBy::Profile, &why);
         }
+        if let Some(why) = self.profile_refusal(name, &call.function.arguments) {
+            return refuse(DeniedBy::Profile, &why);
+        }
         if let Some(questions) = tool.questions() {
             return self.ask_for_host(call, questions).await;
         }
@@ -2342,6 +2353,12 @@ impl Agent {
         // permission or tool list decides it.
         if let Some(output) = self.answer_report_call(call, name, arguments) {
             return output;
+        }
+        // The pinned profile's gate narrows ahead of every rule, hook and approval, whoever made
+        // the call: the model, a program, a harness or a rewrite.
+        if let Some(refusal) = self.profile_refusal(name, arguments) {
+            let refusal = self.denied(DeniedBy::Profile, refusal);
+            return self.tool_finished(call, name, false, refusal, None);
         }
         // `tool_search` only reads the agent's own tool list, so neither a question's fork nor
         // an initiative review limits it (the tools it leads to are limited when they run).

@@ -201,3 +201,11 @@ fn a_compaction_hook_answers_only_when_within_range_and_holds_no_tool() {
     );
     assert!(package(&acting).is_err());
 }
+
+#[test]
+fn a_tool_hook_that_asks_to_allow_denies_and_the_floor_stands() {
+    let allowing = hooks(&tool_hook("\"allow\""));
+    let answered = allowing.tool("shell", "{}");
+    assert_eq!(answered.value, ToolVerdict::Deny);
+    assert!(!answered.value.narrow(false) && answered.notice.is_some());
+}
