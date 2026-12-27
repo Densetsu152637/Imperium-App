@@ -681,12 +681,13 @@ impl DaemonState {
             content.write_refusal = Some(SAVES_OFF.to_owned());
             content.needs = None;
         }
-        // What the editor shows and asks about: the trust of the folder the file is read from.
+        // The editor asks while this is false: the folder the file is read from is not trusted,
+        // or was trusted by hand and not yet agreed to for language services.
         content.project_trusted = (!files.remote)
             .then(|| files.roots.get(root as usize))
             .flatten()
             .map(|found| {
-                crate::project_trust::trusts(
+                crate::project_trust::lang_consent(
                     self.paths(),
                     &self.settings(),
                     std::path::Path::new(&found.folder),

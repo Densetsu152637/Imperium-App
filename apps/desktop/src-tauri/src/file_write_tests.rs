@@ -55,7 +55,7 @@ fn app(daemon: &Handle, latch: ModLatch) -> tauri::App<MockRuntime> {
         .register_uri_scheme_protocol(crate::mod_frames::SCHEME, |context, request| {
             crate::mod_frames::serve(context.app_handle(), request)
         })
-        .invoke_handler(tauri::generate_handler![files_write])
+        .invoke_handler(tauri::generate_handler![files_write, projects_trust])
         .build(crate::context())
         .expect("the app builds with the real capability files")
 }
@@ -231,4 +231,31 @@ fn file_write_needs_a_tauri_with_the_access_control_list() {
     let old = "[[package]]\nname = \"tauri\"\nversion = \"2.0.0-beta.19\"\n";
     assert!(!tauri_is_new_enough(old));
     assert!(!tauri_is_new_enough(""));
+}
+
+#[test]
+fn only_the_apps_own_page_trusts_a_project() {
+    let daemon = Handle::default();
+    let app = app(&daemon, no_policy());
+    let main = window(&app, "main");
+    let frame = window(&app, "mod-frame");
+    let trust = |window: &WebviewWindow<MockRuntime>, origin: &str| {
+        let mut headers = tauri::http::HeaderMap::new();
+        headers.insert("origin", origin.parse().unwrap());
+        let request = InvokeRequest {
+            cmd: "projects_trust".into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: origin.parse().unwrap(),
+            body: tauri::ipc::InvokeBody::Json(json!({"daemon": TOKEN, "path": "/p"})),
+            headers,
+            invoke_key: INVOKE_KEY.to_string(),
+        };
+        tauri::test::get_ipc_response(window, request).map(|_| ())
+    };
+    assert!(trust(&main, "imperium-mod://frame/index.html").is_err());
+    assert!(trust(&frame, &page(&main)).is_err());
+    assert!(lock(&daemon.0.calls).is_empty());
+    trust(&main, &page(&main)).unwrap();
+    assert_eq!(*lock(&daemon.0.calls), ["mods.list", "projects.trust"]);
 }

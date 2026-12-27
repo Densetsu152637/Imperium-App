@@ -162,6 +162,8 @@ export type FileView =
       /** Set when the file is longer than what was loaded. */
       cut: { shown: number; total: number } | null;
       highlight: boolean;
+      /** Set when the editor should ask about trusting the project (`project_trusted: false`). */
+      askTrust?: true;
       /** Invalid bytes shown as U+FFFD, or whatever else the daemon said. */
       note: string | null;
       markers: MarkerCounts;
@@ -222,6 +224,7 @@ export function viewOf(content: FileContent, text: string = content.text ?? "", 
     highlight: content.size <= HIGHLIGHT_MAX_BYTES && longestLine(text) <= HIGHLIGHT_LINE_CHARS,
     note: content.note ?? null,
     markers: markerCounts(text),
+    ...(content.project_trusted === false && { askTrust: true as const }),
   };
 }
 

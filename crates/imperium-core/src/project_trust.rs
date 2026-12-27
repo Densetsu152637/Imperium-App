@@ -138,7 +138,6 @@ pub(crate) fn trusts(paths: &Paths, settings: &Settings, folder: &Path) -> bool 
 }
 
 /// Whether language servers may start for `folder`. Whatever starts one asks this first.
-#[allow(dead_code)]
 pub(crate) fn lang_consent(paths: &Paths, settings: &Settings, folder: &Path) -> bool {
     consent_in(paths.data_dir(), &settings.mcp.trusted_projects, folder)
 }

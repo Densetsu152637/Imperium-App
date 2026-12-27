@@ -261,6 +261,8 @@ fn main() {
             terminal::terminal_close,
             terminal::terminal_list,
             file_write::files_write,
+            file_write::projects_trust,
+            file_write::projects_untrust,
             mod_frames::mod_load_trusted,
             reveal::reveal_file,
             window_glass::window_glass,

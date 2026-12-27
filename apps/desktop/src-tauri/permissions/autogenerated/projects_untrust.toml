@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-projects-untrust"
+description = "Enables the projects_untrust command without any pre-configured scope."
+commands.allow = ["projects_untrust"]
+
+[[permission]]
+identifier = "deny-projects-untrust"
+description = "Denies the projects_untrust command without any pre-configured scope."
+commands.deny = ["projects_untrust"]
