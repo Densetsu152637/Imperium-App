@@ -12,8 +12,8 @@ import { useRef, useState } from "react";
 
 import type { PathGrant, PathMode, PathPreset, PermissionRule, PermissionSet, RuleAction } from "@imperium/protocol";
 
-import { pickFolder } from "../daemon/connection";
-import { Select } from "./Select";
+import { pickFolder } from "../daemon/connection.ts";
+import { Select } from "./Select.tsx";
 
 const MODES: { value: PathMode; label: string }[] = [
   { value: "read", label: "Read-only" },

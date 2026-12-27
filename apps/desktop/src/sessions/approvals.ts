@@ -4,7 +4,7 @@
 import type { SessionState } from "@imperium/client";
 import type { ApprovalInfo, ApprovalWithdrawnParams } from "@imperium/protocol";
 
-import { waitingItems } from "./waiting";
+import { waitingItems } from "./waiting.ts";
 
 /** One row of the panel; `withdrawn` is why it was taken back, and unset while it waits. */
 export type ApprovalItem = ApprovalInfo & { withdrawn?: string };

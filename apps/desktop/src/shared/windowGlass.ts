@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 
-import { insideTauri } from "../daemon/connection";
+import { insideTauri } from "../daemon/connection.ts";
 
 /**
  * Asks the shell to draw this window as native glass (`true`) or solid; resolves to whether the

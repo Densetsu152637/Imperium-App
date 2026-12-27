@@ -3,7 +3,7 @@
 
 import type { RedactionArtefact, RedactionSpan } from "@imperium/protocol";
 
-import { BINARY_WARNING, canKeep, checkpointNumber, isCheckpointLine } from "./sharing";
+import { BINARY_WARNING, canKeep, checkpointNumber, isCheckpointLine } from "./sharing.ts";
 
 export function SpanList({ spans, keep, busy, onKeep }: { spans: RedactionSpan[]; keep: string[]; busy: boolean; onKeep: (id: string) => void }) {
   return (

@@ -6,7 +6,7 @@ import type { DaemonClient } from "@imperium/client";
 import type { InitiativeState } from "@imperium/protocol";
 import { Notice, Switch } from "@imperium/ui";
 
-import { wideningCaller } from "../../daemon/userCall";
+import { wideningCaller } from "../../daemon/userCall.ts";
 
 export interface Autostart {
   enabled: boolean;

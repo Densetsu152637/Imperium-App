@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { languageOptions, languageRefusal } from "../src/sessions/dictation";
+import { languageOptions, languageRefusal } from "../src/sessions/dictation.ts";
 
 const status = { language: "de", model: "ggml-base.en.bin", english_only: true, partials: false };
 

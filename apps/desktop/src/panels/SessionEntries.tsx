@@ -4,12 +4,12 @@
 import { GitBranch } from "lucide-react";
 import { useState } from "react";
 import type { BrowserSiteChoice, PermissionDecision, PermissionRule, Plan, Question } from "@imperium/protocol";
-import { describeRule } from "../components/PermissionsEditor";
+import { describeRule } from "../components/PermissionsEditor.tsx";
 import { ApprovalCard, Badge, Notice, ThinkingBlock, ToolCall, type AlwaysChoice, type ApprovalDecision } from "@imperium/ui";
-import { IconButton } from "../components/IconButton";
+import { IconButton } from "../components/IconButton.tsx";
 import { describeOutcome, escapeHidden, formatCost, formatCount, splitSummary, type Entry } from "@imperium/client";
-import { SentAttachments } from "../components/AttachmentChips";
-import { COMMENT_TARGET } from "./CommentLayer";
+import { SentAttachments } from "../components/AttachmentChips.tsx";
+import { COMMENT_TARGET } from "./CommentLayer.tsx";
 import { PlanReviewView } from "./PlanReview";
 import { TranscriptMarkdown } from "./FileLink";
 import { steeredLabel } from "../sessions/queue";

@@ -6,9 +6,9 @@ import type { DaemonClient } from "@imperium/client";
 import type { AgentNote, InitiativeState, NoteProposal } from "@imperium/protocol";
 import { Notice } from "@imperium/ui";
 
-import { useReportDraft } from "../../environments/window/drafts";
-import { wideningCaller } from "../../daemon/userCall";
-import { clearNotes, decideProposal, noteChange, readNotes, readProposals, writeNote } from "../../sessions/agentNotes";
+import { useReportDraft } from "../../environments/window/drafts.ts";
+import { wideningCaller } from "../../daemon/userCall.ts";
+import { clearNotes, decideProposal, noteChange, readNotes, readProposals, writeNote } from "../../sessions/agentNotes.ts";
 import type { AgentRef } from "../../sessions/agentPage";
 
 /** The note being edited; `id` is absent for a new one. */

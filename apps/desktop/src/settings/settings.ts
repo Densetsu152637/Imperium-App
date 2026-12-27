@@ -5,15 +5,15 @@
 
 import { createContext, useContext } from "react";
 
-import { toggleMark, type ModelMark, type ModelMarks } from "../models/modelPrefs";
-import { rememberGlass, rememberPalettes, rememberTheme } from "../shared/boot";
-import { requestWindowGlass } from "../shared/windowGlass";
-import { DEFAULT_SLIDERS, fractionText, slidersInEffect, slidersOf, wantsNativeGlass, type Sliders } from "./glass";
-import { DEFAULT_PALETTES, palettesOf, type DarkPalette, type LightPalette } from "./palettes";
-import { migrateAccent, REDUCED_QUERIES, resolvedTransparency, SETTINGS_VERSION, type Transparency } from "./appearance";
-import { getDoc, setDoc, takeLegacy } from "../shared/store";
-import { pttChord, sanitizeOverrides, savedPttKey, type ShortcutOverrides } from "./shortcuts";
-import { migrateTour, type TourState } from "../tour/tourSteps";
+import { toggleMark, type ModelMark, type ModelMarks } from "../models/modelPrefs.ts";
+import { rememberGlass, rememberPalettes, rememberTheme } from "../shared/boot.ts";
+import { requestWindowGlass } from "../shared/windowGlass.ts";
+import { DEFAULT_SLIDERS, fractionText, slidersInEffect, slidersOf, wantsNativeGlass, type Sliders } from "./glass.ts";
+import { DEFAULT_PALETTES, palettesOf, type DarkPalette, type LightPalette } from "./palettes.ts";
+import { migrateAccent, REDUCED_QUERIES, resolvedTransparency, SETTINGS_VERSION, type Transparency } from "./appearance.ts";
+import { getDoc, setDoc, takeLegacy } from "../shared/store.ts";
+import { pttChord, sanitizeOverrides, savedPttKey, type ShortcutOverrides } from "./shortcuts.ts";
+import { migrateTour, type TourState } from "../tour/tourSteps.ts";
 import type { PttKey } from "../sessions/voice";
 import { cell } from "../shared/cell.ts";
 
@@ -39,7 +39,7 @@ export type ProseFont = "sans" | "serif" | "mono";
 export type SendKey = "enter" | "mod-enter";
 /** Light or dark surfaces; "system" follows the operating system. */
 export type Theme = "system" | "light" | "dark";
-export type { Transparency } from "./appearance";
+export type { Transparency } from "./appearance.ts";
 
 export type AppSettings = {
   // Appearance

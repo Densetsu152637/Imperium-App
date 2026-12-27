@@ -10,7 +10,7 @@ import { MessageSquarePlus } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
-import { commentableMessage, comments, isCommentable } from "../sessions/comments";
+import { commentableMessage, comments, isCommentable } from "../sessions/comments.ts";
 import { sequence } from "../shared/cell.ts";
 import { canUseCommentTranscript, observeCommentAvailability, observeCommentPosition } from "./commentPlacement";
 

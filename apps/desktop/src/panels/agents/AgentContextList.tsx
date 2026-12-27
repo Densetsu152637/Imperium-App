@@ -2,7 +2,7 @@
 
 import { ROOT, formatTokens, type SessionState } from "@imperium/client";
 
-import { contextCategories, loadedSkills } from "../../sessions/agentNotes";
+import { contextCategories, loadedSkills } from "../../sessions/agentNotes.ts";
 
 export function AgentContextList({ session }: { session: SessionState | undefined }) {
   const categories = contextCategories(session?.breakdowns[ROOT]);

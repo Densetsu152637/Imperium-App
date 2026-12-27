@@ -5,8 +5,8 @@ import { File, FileText, Folder, Image as ImageIcon, LoaderCircle, TriangleAlert
 
 import type { Attachment } from "@imperium/protocol";
 
-import { deliveryLabel, formatBytes, imageNote, type Chip } from "../sessions/attachments";
-import { IconButton } from "./IconButton";
+import { deliveryLabel, formatBytes, imageNote, type Chip } from "../sessions/attachments.ts";
+import { IconButton } from "./IconButton.tsx";
 
 function KindIcon({ kind }: { kind: Attachment["kind"] | undefined }) {
   if (kind === "image") return <ImageIcon aria-hidden="true" />;

@@ -11,7 +11,7 @@ import type { BrowserSiteChoice, PermissionDecision, PermissionRule } from "@imp
 
 import type { ApprovalItem } from "../sessions/approvals";
 import type { WaitingItem } from "../sessions/waiting";
-import { EntryView } from "./SessionEntries";
+import { EntryView } from "./SessionEntries.tsx";
 import type { ToolEffects } from "../sessions/toolEffects";
 
 export function ApprovalsPanel({

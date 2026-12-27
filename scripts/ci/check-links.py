@@ -41,6 +41,9 @@ def markdown_files(root: Path) -> list[Path]:
     found = []
     for folder, dirs, files in os.walk(root):
         dirs[:] = [name for name in dirs if name not in SKIP_DIRS]
+        # A frozen copy of other documents, used as test data: its links are not ours to repair.
+        if Path(folder).relative_to(root).as_posix() == "crates/imperium-memory/tests/eval":
+            dirs[:] = [name for name in dirs if name != "data"]
         found.extend(Path(folder) / name for name in files if name.endswith(".md"))
     return sorted(found)
 

@@ -7,7 +7,7 @@ import type { DaemonClient, SessionState } from "@imperium/client";
 import type { AgentActivityEntry, EnvironmentAgent, PersistentAgentStatus } from "@imperium/protocol";
 import { Notice } from "@imperium/ui";
 
-import { wideningCaller } from "../../daemon/userCall";
+import { wideningCaller } from "../../daemon/userCall.ts";
 import {
   FRESH_EXPLANATION,
   activityLink,
@@ -17,11 +17,11 @@ import {
   restartAgent,
   resumeAgent,
   statusOfNotification,
-} from "../../sessions/agentPage";
-import { AgentContextList } from "./AgentContextList";
-import { AgentNotesSection } from "./AgentNotesSection";
-import { AgentSchedules } from "./AgentSchedules";
-import { AgentStatusDisplay } from "./AgentStatusDisplay";
+} from "../../sessions/agentPage.ts";
+import { AgentContextList } from "./AgentContextList.tsx";
+import { AgentNotesSection } from "./AgentNotesSection.tsx";
+import { AgentSchedules } from "./AgentSchedules.tsx";
+import { AgentStatusDisplay } from "./AgentStatusDisplay.tsx";
 import { UnattendedSection } from "./UnattendedSection";
 
 export interface AgentPageViewProps {

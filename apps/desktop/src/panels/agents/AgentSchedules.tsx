@@ -1,13 +1,13 @@
 // The recurring work of one persistent agent, on its page: the scheduled tasks that send it a
 // prompt, with the last run's outcome, and a form to add one.
 
-import { useReportDraft } from "../../environments/window/drafts";
+import { useReportDraft } from "../../environments/window/drafts.ts";
 import { useCallback, useEffect, useState } from "react";
 import type { DaemonClient } from "@imperium/client";
 import type { EnvironmentAgent, ScheduleListResult, ScheduleRow, ScheduleTaskFields } from "@imperium/protocol";
 import { Notice } from "@imperium/ui";
 
-import { wideningCaller } from "../../daemon/userCall";
+import { wideningCaller } from "../../daemon/userCall.ts";
 
 /** The stored tasks for the agent's id, and the `[[schedules]]` entries that name its id or name. */
 export function schedulesFor(rows: ScheduleRow[], agent: Pick<EnvironmentAgent, "id" | "name">): ScheduleRow[] {

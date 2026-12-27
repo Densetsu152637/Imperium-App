@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Recorder, TARGET_RATE, type CaptureEnv } from "../src/sessions/capture";
-import { PARTIAL_INTERVAL_MS, startPartials } from "../src/sessions/partials";
+import { Recorder, TARGET_RATE, type CaptureEnv } from "../src/sessions/capture.ts";
+import { PARTIAL_INTERVAL_MS, startPartials } from "../src/sessions/partials.ts";
 
 type Reply = { resolve: (value: { text: string; partial?: number }) => void; reject: (error: Error) => void };
 

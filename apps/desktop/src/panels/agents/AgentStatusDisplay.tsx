@@ -3,7 +3,7 @@
 import type { PersistentAgentStatus } from "@imperium/protocol";
 import { Badge } from "@imperium/ui";
 
-import { AGENT_STATE_LABELS } from "../../sessions/agentPage";
+import { AGENT_STATE_LABELS } from "../../sessions/agentPage.ts";
 
 export function AgentStatusDisplay({ status }: { status: PersistentAgentStatus | undefined }) {
   if (!status) return <span className="muted">Status unknown</span>;

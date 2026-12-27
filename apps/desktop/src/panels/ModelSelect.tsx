@@ -7,17 +7,17 @@ import { useEffect, useId, useState } from "react";
 
 import type { ConfigDescribeResult, LocalModelRow, ModelRow, RuntimeInfo, SessionControlResult } from "@imperium/protocol";
 
-import { IconButton } from "../components/IconButton";
-import { Tooltip } from "../components/Tooltip";
-import { Select, type SelectOption } from "../components/Select";
-import { modelOptions } from "../models/modelOptions";
-import { effortHint, effortToSend, optionsWithSent } from "../sessions/effort";
-import { modeLockedHint, modeToSend, type SessionMode } from "../sessions/sessionMode";
+import { IconButton } from "../components/IconButton.tsx";
+import { Tooltip } from "../components/Tooltip.tsx";
+import { Select, type SelectOption } from "../components/Select.tsx";
+import { modelOptions } from "../models/modelOptions.ts";
+import { effortHint, effortToSend, optionsWithSent } from "../sessions/effort.ts";
+import { modeLockedHint, modeToSend, type SessionMode } from "../sessions/sessionMode.ts";
 import { formatTokens, type DaemonClient } from "@imperium/client";
-import { useSettings } from "../settings/settings";
+import { useSettings } from "../settings/settings.ts";
 import { PERMISSION_MODES, type PermissionMode } from "../settings/permissionModes";
 
-export { asSpec, localDescription, localSpec, memoryPlan, modelOptions, sizeShort, tokensShort } from "../models/modelOptions";
+export { asSpec, localDescription, localSpec, memoryPlan, modelOptions, sizeShort, tokensShort } from "../models/modelOptions.ts";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 

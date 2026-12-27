@@ -2155,7 +2155,7 @@ order:
 `models.list` and `models.local` rows carry `reasoning`, and session summaries carry `effort` and
 whether the session's model can reason. Each endpoint gets the effort in its own form, chosen by
 its host (every endpoint of the default kind speaks Chat Completions; for `kind = "anthropic"` see
-[below](#anthropics-messages-api-kind-anthropic)):
+[below](#anthropics-messages-api-kind--anthropic)):
 
 | Backend | What is sent |
 |---|---|
