@@ -99,10 +99,33 @@ pub(crate) fn watch_agent(
 ) {
     let weak = Arc::downgrade(daemon);
     tokio::spawn(async move {
+        let every = crate::turn_watch::RECONCILE_EVERY;
+        let mut look = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         loop {
-            let event = match events.recv().await {
+            let received = tokio::select! {
+                received = events.recv() => received,
+                _ = look.tick() => {
+                    // Only an open review is looked at without a lag.
+                    let Some(daemon) = weak.upgrade() else {
+                        return;
+                    };
+                    if !daemon.initiative().is_reviewing(&agent_id) {
+                        continue;
+                    }
+                    Err(broadcast::error::RecvError::Lagged(0))
+                }
+            };
+            let event = match received {
                 Ok(event) => event,
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let Some(daemon) = weak.upgrade() else {
+                        return;
+                    };
+                    if let Some(fresh) = reconcile(&daemon, &agent_id) {
+                        events = fresh;
+                    }
+                    continue;
+                }
                 Err(broadcast::error::RecvError::Closed) => {
                     // The session is gone (the agent restarted, or was deleted): a review that
                     // was running on it cannot end any other way.
@@ -124,6 +147,38 @@ pub(crate) fn watch_agent(
             handle_event(&daemon, &agent_id, event);
         }
     });
+}
+
+/// Reads the agent's turn back from its session after events were lost: an open review is
+/// closed, and what its turn still asks is answered. Returns the receiver to go on with.
+fn reconcile(daemon: &Arc<DaemonState>, agent_id: &str) -> Option<broadcast::Receiver<AgentEvent>> {
+    let session = daemon.project_agents().agent(agent_id)?;
+    let (history, fresh) = session.subscribe_with_history();
+    let book = daemon.initiative();
+    if book.is_reviewing(agent_id) {
+        let sent = book.review_sent(agent_id)?;
+        let turn = crate::turn_watch::read_turn(&history, |t| t == sent);
+        // A review still waiting its turn keeps the old receiver, which will see it start.
+        let turn = turn?;
+        book.mark_review_started(agent_id);
+        book.set_review_text(agent_id, turn.reply);
+        match turn.end {
+            Some(end) => turn_ended(daemon, agent_id, end),
+            None => {
+                for ask in turn.asks {
+                    daemon.answer_missed(&session, ask);
+                }
+            }
+        }
+    } else if follow_up_turn(daemon, agent_id)
+        && let Some(turn) = crate::turn_watch::read_turn(&history, |_| true)
+        && turn.end.is_none()
+    {
+        for ask in turn.asks {
+            daemon.answer_missed(&session, ask);
+        }
+    }
+    Some(fresh)
 }
 
 /// What one event of an agent's session means for initiative.

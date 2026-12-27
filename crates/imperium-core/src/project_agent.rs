@@ -429,7 +429,21 @@ async fn answer_permissions(
     loop {
         let event = match events.recv().await {
             Ok(event) => event,
-            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                let (Some(daemon), Some(session)) = (daemon.upgrade(), session.upgrade()) else {
+                    return;
+                };
+                let (history, fresh) = session.subscribe_with_history();
+                events = fresh;
+                if let Some(turn) = crate::turn_watch::read_turn(&history, |_| true)
+                    && turn.end.is_none()
+                {
+                    for ask in turn.asks {
+                        daemon.answer_missed(&session, ask);
+                    }
+                }
+                continue;
+            }
             Err(broadcast::error::RecvError::Closed) => return,
         };
         if let SessionEvent::PermissionRequested {
@@ -996,6 +1010,7 @@ fn dispatch(
     release: Option<Release>,
 ) {
     let id = session.id().to_string();
+    let sent = brief.clone();
     // The session exists at once, but while the machine is busy it waits to start.
     let view: Arc<dyn LoadView> = daemon.load_view();
     let waiting = prefer_quiet && view.level() != Load::Quiet && !session.run_now().released();
@@ -1031,7 +1046,7 @@ fn dispatch(
         } else if session.send(brief).is_ok() {
             daemon.set_deferred_brief(&id, None);
             daemon
-                .wait_for_turn(&session, events, SESSION_TIMEOUT)
+                .wait_for_sent(&session, events, SESSION_TIMEOUT, Some(&sent), true)
                 .await
         } else {
             Err("the session closed before it started".to_string())
@@ -1043,11 +1058,7 @@ fn dispatch(
         }
         drop(release);
         let message = match result {
-            Ok(report) => format!(
-                "Session {id} finished. Its report:
-
-{report}"
-            ),
+            Ok(report) => finished_report(&id, &report),
             Err(error) => format!("Session {id} did not finish: {error}"),
         };
         if let Some(slot) = agent
@@ -1070,6 +1081,39 @@ fn dispatch(
             }
         }
     });
+}
+
+/// The most characters of a started session's final answer that are sent to the agent.
+const REPORT_CAP: usize = 8000;
+
+/// What the agent is told about a session that completed with `answer` as its final text.
+fn finished_report(id: &str, answer: &str) -> String {
+    if answer.is_empty() {
+        return format!("Session {id} finished (completed) with no final answer.");
+    }
+    let report = match answer.char_indices().nth(REPORT_CAP) {
+        Some((cut, _)) => format!(
+            "{}\n[Cut off here. The rest is in session {id}.]",
+            &answer[..cut]
+        ),
+        None => answer.to_string(),
+    };
+    format!("Session {id} finished. Its report:\n\n{report}")
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    #[test]
+    fn a_report_is_capped_on_a_character_and_names_the_session() {
+        let long = "é".repeat(REPORT_CAP + 1);
+        let report = finished_report("s1", &long);
+        assert_eq!(report.matches('é').count(), REPORT_CAP);
+        assert!(report.ends_with("The rest is in session s1.]"));
+        assert!(finished_report("s1", "").contains("completed"));
+        assert!(finished_report("s1", "done").ends_with("done"));
+    }
 }
 
 /// Frees a running-session slot when dropped, however the session ends (and the initiative
