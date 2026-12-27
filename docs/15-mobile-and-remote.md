@@ -105,8 +105,8 @@ activity. Revoking a phone closes its open connections; the app then shows that 
 paired and deletes its token. When a computer's key changed, the app asks to pair again and never
 accepts the new key by itself. Links made with `--trust system` are not supported by the app yet.
 
-Not yet: everything under [Pairing](#pairing) and [Connectivity](#connectivity) below (key
-exchange, end-to-end encryption, mDNS, the relay), push notifications,
+Not yet: mDNS, a relay that can actually be reached (see [Connectivity](#connectivity)),
+push notifications,
 replying to sessions from the phone, and per-device scope editing.
 
 **Phone notifications.** The app posts a local notification, holding the computer's name and the
@@ -146,8 +146,8 @@ app and phones paired before keep using a token.
 
 ## Pairing
 
-Planned, not implemented: today's pairing is the code-for-token exchange above. Pairing is per
-computer:
+Planned, not implemented: pairing from the desktop app with scoped permissions chosen there. Today
+a computer is paired with `imperium phone pair`, per computer. The planned desktop flow:
 
 1. In the desktop app, *Settings → Devices → Pair phone* shows a QR code containing the
    computer's public key, a one-time pairing secret, and reachable addresses.
@@ -159,18 +159,22 @@ computer:
 
 ## Connectivity
 
-Planned, not implemented (today only the encryption a private overlay or proxy adds protects the
-link): all traffic is end-to-end encrypted between the phone and the daemon, whatever the path.
+A phone paired by keys runs a Noise session with the daemon, end to end, on the local network and
+through the relay; a phone paired by a code relies on TLS or a private overlay.
 
 | Path                    | When                                            | Notes                                  |
 | ----------------------- | ----------------------------------------------- | -------------------------------------- |
 | Direct (LAN)            | Same network                                    | Discovered via mDNS                    |
 | Private overlay network | Tailscale, ZeroTier, WireGuard already in use   | Recommended for away-from-home use     |
-| Relay                   | Neither of the above                            | Self-hostable relay forwards encrypted frames only; it cannot read them. A hosted relay is a later, optional decision |
+| Relay                   | Neither of the above                            | The hosted relay, optional and bound to your Imperium account; off until you turn it on. Not yet available |
+
+The hosted relay sees your account, which computer and phone connect, when and how much, and only
+ciphertext of what they say. It is not yet available: no relay host is named yet. There is no relay
+to run yourself; the local network and a private overlay need no relay at all.
 
 The relay's wire protocol and the end-to-end channel (`Noise_IKpsk1_25519_ChaChaPoly_BLAKE2s`
 to pair, `Noise_IK_25519_ChaChaPoly_BLAKE2s` after) exist as the `imperium-remote-proto` crate,
-with a fake relay for tests; the daemon uses them ([below](#remote-access-through-the-relay)), the phone app not yet. The same
+with a fake relay for tests; the daemon and the phone app use them ([below](#remote-access-through-the-relay)). The same
 channel serves the LAN and overlay paths, where a QR with no relay fields pairs with no relay
 address at all. The
 format, limits and test vectors are in `crates/imperium-remote-proto/README.md`.
