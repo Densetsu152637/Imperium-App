@@ -1070,12 +1070,12 @@ fn start_environment_agent(
     // ordinary session (unarchived by hand); archived when the agent was stopped, it comes
     // back out of the archive.
     let resume_id = agent.session_id.clone().filter(|id| {
-        daemon
-            .data_dir()
-            .join("sessions")
-            .join(format!("{id}.jsonl"))
-            .is_file()
-            && daemon.session(id).is_none()
+        imperium_engine::journal_exists(
+            &daemon
+                .data_dir()
+                .join("sessions")
+                .join(format!("{id}.jsonl")),
+        ) && daemon.session(id).is_none()
     });
     let resumed = resume_id.is_some();
     let recorded = resume_id.as_ref().and_then(|id| {
