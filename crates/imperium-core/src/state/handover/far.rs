@@ -838,6 +838,9 @@ mod tests {
 
     #[test]
     fn a_cut_off_marker_write_is_finished_and_an_older_copy_is_still_a_restore() {
+        use crate::handover::Marker;
+        use imperium_config::SecretStore as _;
+
         let home = tempfile::tempdir().unwrap();
         let state = daemon(home.path());
         state
@@ -861,5 +864,32 @@ mod tests {
             .unwrap();
         state.check_handover_restore();
         assert_eq!(state.restored_ids(), vec!["s1".to_string()]);
+    }
+
+    #[test]
+    fn a_staged_copy_that_is_too_old_is_swept_with_its_pieces() {
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon(home.path());
+        state
+            .put_handover("s1", &record(Far::Staged), "staged")
+            .unwrap();
+        for dir in [state.stage_dir("s1"), state.files_dir("s1")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let old = SystemTime::now() - STAGED_FOR - std::time::Duration::from_secs(3_600);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(state.record_path("s1"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        state.sweep_handovers();
+        assert!(!state.stage_dir("s1").exists());
+        assert!(!state.files_dir("s1").exists());
+        let expired = state.far_record("s1").unwrap().unwrap();
+        assert_eq!(
+            expired.state,
+            State::Far(Far::Tombstone(Ended::NeverActivated))
+        );
     }
 }

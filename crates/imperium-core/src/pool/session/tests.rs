@@ -286,3 +286,48 @@ fn a_cancel_that_comes_while_a_task_is_prepared_is_kept() {
     drop(preparing);
     assert!(lock(&sessions.preparing).is_empty());
 }
+
+#[tokio::test]
+async fn a_task_cancelled_while_it_was_prepared_does_not_start() {
+    let folder = tempfile::tempdir().unwrap();
+    let sessions = Arc::new(Sessions::default());
+    let preparing = sessions.prepare("peer", "t", 0);
+    sessions.cancel("peer", "t");
+    let (out, mut replies) = mpsc::unbounded_channel();
+    let start = PoolSessionStart {
+        task_id: "t".into(),
+        prompt: "look".into(),
+        ..PoolSessionStart::default()
+    };
+    let lease = Lease {
+        lease: Duration::from_secs(30),
+        orphan: Duration::from_secs(600),
+    };
+    let place = Place {
+        workspace: folder.path().to_path_buf(),
+        commands: Box::new(Ran::default()),
+        git_dir: None,
+        run: None,
+        grants: Arc::default(),
+        writer: None,
+        walk_timeout: Duration::from_secs(5),
+    };
+    let attach = Attach {
+        id: 1,
+        out,
+        heard: Arc::new(Mutex::new(Instant::now())),
+    };
+    let started = sessions.start(
+        "peer",
+        start,
+        "m".into(),
+        lease,
+        place,
+        Arc::new(Model::default()) as Arc<dyn Runner>,
+        attach,
+    );
+    assert!(started.is_err());
+    assert!(lock(&sessions.tasks).is_empty());
+    assert!(replies.try_recv().is_err(), "no event was sent");
+    drop(preparing);
+}

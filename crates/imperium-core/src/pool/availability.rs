@@ -9,7 +9,7 @@ use imperium_config::{PoolAvailability, PoolGpuUse, PoolWorkerSettings};
 use imperium_protocol::methods::PoolUnavailable;
 
 use super::activity::{self, Idle, Power};
-use super::worker::Worker;
+use super::worker::{State, Worker};
 use crate::DaemonState;
 /// The user's own use of this computer, apart from their sessions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,8 +80,12 @@ pub(super) fn yields(daemon: &DaemonState, worker: &Worker) -> Option<&'static s
     if let Some(activity) = user_activity(daemon) {
         return Some(activity.words());
     }
-    (!state.on_battery && activity::sample().power == Power::Battery)
-        .then_some("it runs on battery")
+    on_battery_against_choice(&state, activity::sample().power).then_some("it runs on battery")
+}
+
+/// Whether the computer runs on battery and the worker's own setting does not allow that.
+fn on_battery_against_choice(state: &State, power: Power) -> bool {
+    !state.on_battery && power == Power::Battery
 }
 
 /// Why this computer takes no work now; `None` when it does.
@@ -205,5 +209,17 @@ mod tests {
             yields(&daemon, &worker),
             Some("this computer takes no pool work now")
         );
+    }
+
+    #[test]
+    fn a_running_call_follows_the_battery_choice_of_the_worker() {
+        let refused = State::default();
+        assert!(on_battery_against_choice(&refused, Power::Battery));
+        assert!(!on_battery_against_choice(&refused, Power::Mains));
+        let allowed = State {
+            on_battery: true,
+            ..State::default()
+        };
+        assert!(!on_battery_against_choice(&allowed, Power::Battery));
     }
 }

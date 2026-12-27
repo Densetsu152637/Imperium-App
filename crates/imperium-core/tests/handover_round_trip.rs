@@ -442,3 +442,88 @@ async fn a_remote_caller_settles_nothing_on_a_server() {
         .unwrap_err();
     assert!(refused.to_string().contains("operator"), "{refused}");
 }
+
+/// A session handed over to `far` by the returned home daemon.
+async fn handed_over(
+    home: &Path,
+    project: &Path,
+    model: &str,
+    far: &Far,
+) -> (Arc<DaemonState>, Connection, String) {
+    save_remote(home, &serde_json::to_value(&far.endpoint).unwrap());
+    let (state, id) = session_at_home(home, project, model, "over there").await;
+    let mut connection = common::rpc::user_connection(&state, PROTOCOL_VERSION.minor);
+    let params = json!({"session_id": id, "remote": "srv", "files": false});
+    let preview = call(&mut connection, "handover.preview", params.clone())
+        .await
+        .unwrap();
+    let mut params = params;
+    params["token"] = preview["token"].clone();
+    let started = call(&mut connection, "handover.start", params)
+        .await
+        .unwrap();
+    assert_eq!(started["state"], "active", "{started}");
+    (state, connection, id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_idle_handed_over_session_is_resumed_after_a_restart() {
+    let model = common::http::record_system_prompt(Arc::default()).await;
+    let (home, project, there) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let far = Far::start(there.path(), &model).await;
+    let (_state, _connection, id) = handed_over(home.path(), project.path(), &model, &far).await;
+    let journal = Paths::under(there.path())
+        .data_dir()
+        .join("sessions")
+        .join(format!("{id}.jsonl"));
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 86_400);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&journal)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let far = far.restart(there.path(), &model).await;
+    far.state.resume_sessions();
+    assert!(far.state.session(&id).is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_staged_copy_that_expired_is_not_reported_as_running() {
+    let model = common::http::record_system_prompt(Arc::default()).await;
+    let (home, project, there) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let far = Far::start(there.path(), &model).await;
+    let (state, mut connection, id) = handed_over(home.path(), project.path(), &model, &far).await;
+    // As if the activation had been lost and the staged copy had expired.
+    let path = Paths::under(there.path())
+        .data_dir()
+        .join("handover")
+        .join(format!("{id}.json"));
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    record["state"] = json!({"far": {"tombstone": "never_activated"}});
+    std::fs::write(&path, record.to_string()).unwrap();
+    let again = call(
+        &mut connection,
+        "handover.start",
+        json!({"session_id": id, "remote": "srv", "files": false}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again["state"], "cancelled", "{again}");
+    call(
+        &mut connection,
+        "session.send",
+        json!({"session_id": id, "text": "go on here"}),
+    )
+    .await
+    .expect("the session runs at home again");
+    drop(state);
+}
