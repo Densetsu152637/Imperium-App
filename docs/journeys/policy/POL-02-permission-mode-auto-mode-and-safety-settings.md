@@ -66,3 +66,8 @@ What changed
 - 2026-12-20 UX-REWORK/settings-1 (copy): the quoted setting descriptions follow the plain-language rewrite in the registry (no raw keys, environment variables or method names; F-02).
 - 2026-12-22 AUTO-NOABLIT: step 3: a classifier whose refusals were removed is passed over; the new setting and the session's warning are the only way to use one. Not yet walked.
 - 2026-12-27 classifier version 2: step 3b and its edge cases, and the rows "Auto-mode version" and "Auto-mode judges every command". Not yet walked.
+
+## Modes that never ask or are turned off
+
+- A session in `dont_ask` raises no permission question: what would ask is refused and the agent is told why.
+- With `permissions.disable_bypass_mode` or `disable_auto_mode` on, choosing that mode is refused with the setting named.
