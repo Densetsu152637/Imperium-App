@@ -160,9 +160,11 @@ impl ToolProvider for WebTools {
                 Some(browser) if name.starts_with("browser_") => {
                     browser.check_live(name, arguments).await
                 }
-                _ => self
-                    .check(name, arguments)
-                    .map(|check| LiveCheck { check, site: None }),
+                _ => self.check(name, arguments).map(|check| LiveCheck {
+                    check,
+                    site: None,
+                    fresh: false,
+                }),
             }
         })
     }
@@ -369,7 +371,8 @@ mod tests {
                 "browser_batch",
                 "browser_tabs",
                 "browser_switch",
-                "browser_close"
+                "browser_close",
+                "browser_handoff"
             ]
         );
         assert!(!tools(false).handles("browser_open"));

@@ -205,7 +205,7 @@ impl Browser {
     }
 
     /// The DOM node a ref stands for, if the tab still shows the page it was made on.
-    pub(super) async fn node_of(&mut self, reference: &str) -> Result<i64, String> {
+    pub(in crate::browser) async fn node_of(&mut self, reference: &str) -> Result<i64, String> {
         let loader = self.loader().await?;
         self.refs_mut().resolve(reference, &loader)
     }

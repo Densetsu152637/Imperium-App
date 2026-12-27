@@ -200,6 +200,10 @@ impl fmt::Debug for ToolImage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ToolEvent {
+    /// The agent asks the user to take the browser for a step it may not do.
+    BrowserHandoff { reason: String },
+    /// Who drives the session's browser changed.
+    BrowserControl { user: bool },
     /// A media file was saved in the project (`kind` is `image` or `speech`).
     MediaCreated {
         /// The saved file's path in the project.
@@ -296,6 +300,8 @@ pub trait Sampler: Send + Sync {
 pub struct LiveCheck {
     pub check: ToolCheck,
     pub site: Option<SiteCheck>,
+    /// Asked about every time, whatever allow rules, approvals or the mode say.
+    pub fresh: bool,
 }
 
 /// The site a call acts on.
@@ -371,9 +377,11 @@ pub trait ToolProvider: Send + Sync + fmt::Debug {
     /// [`check`](Self::check), looking at the live state the call would act on (the target
     /// tab's URL). Called before approval, and again after it: a different site then refuses.
     fn check_live<'a>(&'a self, name: &'a str, arguments: &'a str) -> ToolFuture<'a, LiveCheck> {
-        let check = self
-            .check(name, arguments)
-            .map(|check| LiveCheck { check, site: None });
+        let check = self.check(name, arguments).map(|check| LiveCheck {
+            check,
+            site: None,
+            fresh: false,
+        });
         Box::pin(async move { check })
     }
 

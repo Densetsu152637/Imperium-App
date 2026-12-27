@@ -24,6 +24,7 @@ use std::time::Duration;
 mod cleanup;
 mod conn;
 mod find;
+mod guards;
 mod host;
 mod input;
 #[cfg(test)]
