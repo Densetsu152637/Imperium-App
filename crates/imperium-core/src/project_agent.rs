@@ -556,8 +556,8 @@ fn start_one(
     launcher.agent.set(&session);
     if !resumed {
         crate::agent_store::status::session_started(daemon, &agent.id, session.id());
-        crate::keep_awake::watch(daemon, &session);
     }
+    crate::keep_awake::watch(daemon, &session);
     let key = match environment_id {
         Some(id) => environment_key(id),
         None => canonical(&project.path),
@@ -1090,6 +1090,7 @@ fn start_environment_agent(
             model::switch_from_next_turn(daemon, Arc::clone(&session), chosen);
         }
     }
+    crate::keep_awake::watch(daemon, &session);
     daemon.project_agents().lock_environments().insert(
         agent.id.clone(),
         EnvironmentAgentRun {
