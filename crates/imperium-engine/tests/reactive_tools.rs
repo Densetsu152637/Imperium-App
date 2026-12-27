@@ -2252,7 +2252,13 @@ async fn the_reference_lookup_is_deferred_found_and_run_under_the_usual_checks()
                 "{results:?}"
             );
         }
+        // Deferred at first; once searched it joins the tool list (1335f776c, 61/6b).
         let seen = setup.seen.lock().unwrap();
-        assert!(seen.iter().all(|request| !request.offers(REFERENCE)));
+        let offered: Vec<bool> = seen
+            .iter()
+            .map(|request| request.offers(REFERENCE))
+            .collect();
+        // A profile that refuses the lookup never lists it.
+        assert_eq!(offered, [false, !locked_off, !locked_off]);
     }
 }

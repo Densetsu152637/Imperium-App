@@ -156,7 +156,12 @@ fn start(
         }),
         max_steps: 20,
         auto_compact_at,
-        harness,
+        // Task scopes (on by default since c62ee2707) would cull the repeated reads; these
+        // tests are about clearing and compaction without them.
+        harness: HarnessSettings {
+            task_scope: imperium_config::HarnessMode::Off,
+            ..harness
+        },
         ..common::session_config(
             "s".into(),
             Workspace::new(dir).unwrap(),

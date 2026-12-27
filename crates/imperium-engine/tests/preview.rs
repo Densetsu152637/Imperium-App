@@ -116,6 +116,16 @@ async fn session_with(
         resume: setup.resume,
         tools,
         max_steps: 8,
+        // The tight required-context window has no room for the four task-scope tools, on by
+        // default since c62ee2707.
+        harness: imperium_config::HarnessSettings {
+            task_scope: if setup.required_context {
+                imperium_config::HarnessMode::Off
+            } else {
+                imperium_config::HarnessMode::On
+            },
+            ..Default::default()
+        },
         ..common::session_config(
             "preview".into(),
             setup

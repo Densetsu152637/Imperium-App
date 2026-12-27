@@ -71,6 +71,12 @@ async fn every_summary_call_fails_and_the_turn_goes_on_without_one() {
         max_steps: 12,
         loop_guard: imperium_engine::LoopGuardConfig::off(),
         auto_compact_at: Some(0.85),
+        // Task scopes (on by default since c62ee2707) would cull the repeated reads and add their
+        // four tools; this test is about the path without them.
+        harness: imperium_config::HarnessSettings {
+            task_scope: imperium_config::HarnessMode::Off,
+            ..Default::default()
+        },
         ..common::session_config(
             "s".into(),
             Workspace::new(dir.path()).unwrap(),

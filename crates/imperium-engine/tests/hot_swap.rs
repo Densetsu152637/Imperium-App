@@ -380,7 +380,9 @@ async fn a_window_nothing_fits_fails_the_next_turn_and_another_model_can_be_pick
         }
     };
     assert!(
-        failure.contains("b:tiny") && failure.contains("cannot fit"),
+        // Refused before the message is added (PERSIST-05, dfde81deb).
+        failure.contains("does not fit this model's 200-token context window")
+            && failure.contains("Nothing was sent"),
         "{failure}"
     );
     assert!(b.requests().is_empty());
