@@ -171,6 +171,14 @@ impl Drop for OpenGate {
 }
 
 impl Shared {
+    /// Whether a workflow run holds the session without the user's option for hosted models.
+    pub(crate) fn no_hosted_choice(&self) -> bool {
+        self.controls
+            .workflow
+            .get()
+            .is_some_and(|run| !run.hosted_strong)
+    }
+
     /// Counts a finished model call against whatever budget holds the session.
     pub(crate) fn count_model_call(&self, event: &imperium_protocol::session::SessionEvent) {
         if let imperium_protocol::session::SessionEvent::ModelCallCompleted {
@@ -297,20 +305,6 @@ pub(super) fn replay_extensions(
 }
 
 impl Shared {
-    /// Counts a finished model call against whatever budget holds the session.
-    pub(crate) fn count_model_call(&self, event: &imperium_protocol::session::SessionEvent) {
-        if let imperium_protocol::session::SessionEvent::ModelCallCompleted {
-            usage, cost_usd, ..
-        } = event
-            && let Some(gate) = &self.budget_gate
-        {
-            gate.used(
-                usage.prompt_tokens.saturating_add(usage.completion_tokens),
-                cost_usd.unwrap_or(0.0),
-            );
-        }
-    }
-
     /// The labels agent `id` was given while it ran (see [`Shared::labels`]).
     pub(crate) fn labels_of(&self, id: &str) -> u32 {
         lock(&self.labels).get(id).copied().unwrap_or(0)
@@ -525,20 +519,6 @@ impl Shared {
 }
 
 impl Shared {
-    /// Counts a finished model call against whatever budget holds the session.
-    pub(crate) fn count_model_call(&self, event: &imperium_protocol::session::SessionEvent) {
-        if let imperium_protocol::session::SessionEvent::ModelCallCompleted {
-            usage, cost_usd, ..
-        } = event
-            && let Some(gate) = &self.budget_gate
-        {
-            gate.used(
-                usage.prompt_tokens.saturating_add(usage.completion_tokens),
-                cost_usd.unwrap_or(0.0),
-            );
-        }
-    }
-
     /// The memories most relevant to a message, as a data block to put before it.
     pub(super) fn recall(&self, text: &str) -> Option<String> {
         let memory = self

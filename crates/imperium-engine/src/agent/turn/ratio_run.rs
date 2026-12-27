@@ -418,7 +418,9 @@ impl Agent {
             &harness.aliases,
             harness.headless,
             run,
-            self.shared.local_session(),
+            // Neither a local session nor a workflow run without the user's option for hosted
+            // models has a harness choose one.
+            self.shared.local_session() || self.shared.no_hosted_choice(),
         )
     }
 
