@@ -1643,3 +1643,55 @@ mod handoff_tests {
             .unwrap();
     }
 }
+
+#[cfg(test)]
+mod handoff_call_tests {
+    use super::*;
+
+    fn tools() -> BrowserTools {
+        BrowserTools {
+            web: Web::new(None),
+            allow_domains: Vec::new(),
+            setup: BrowserSetup::private(PathBuf::from("chrome"), PathBuf::from("profile"), true),
+            downloads: None,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_handoff_times_out_and_the_agent_has_the_browser_again() {
+        let tools = tools();
+        let seen = Mutex::new(Vec::new());
+        let emit = |event: ToolEvent| lock(&seen).push(event);
+        let context = ToolContext {
+            root: std::path::Path::new("."),
+            emit: &emit,
+            sampler: None,
+        };
+        let error = tools
+            .run_handoff(&context, r#"{"reason":"log in","timeout":30}"#)
+            .await
+            .unwrap_err();
+        assert!(error.contains("yours again"), "{error}");
+        assert!(!tools.setup.takeover.user_driving());
+        assert_eq!(lock(&seen).len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_handoff_is_asked_afresh_and_a_batch_holding_it_is_refused() {
+        let tools = tools();
+        let live = tools
+            .check_live("browser_handoff", r#"{"reason":"log in"}"#)
+            .await
+            .unwrap();
+        // Asked every time, so an unattended session refuses it at once.
+        assert!(live.fresh && live.check.ask);
+        let batch = json!({"actions": [
+            {"name": "browser_wait", "arguments": {"seconds": 1}},
+            {"name": "browser_handoff", "arguments": {"reason": "log in"}}
+        ]});
+        let error = tools
+            .check("browser_batch", &batch.to_string())
+            .unwrap_err();
+        assert!(error.starts_with("action 2:"), "{error}");
+    }
+}
