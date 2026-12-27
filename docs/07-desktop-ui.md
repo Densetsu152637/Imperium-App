@@ -1836,8 +1836,8 @@ every setting:
   *Hardware* and *GPU profile*; Media and voice, GitHub, Sessions and Permissions likewise); a
   pane of one group has none. A row shows its label and description, never its key (search still
   finds it by key); enum values read as words (*Ask*, *CPU*, *On request*) and an unset select
-  reads *Default: value*. `permissions.accept_edits_commands` shows in no pane: nothing reads it
-  yet. Changes go to the user config file through `config.set`. A row whose key needs a restart
+  reads *Default: value*.
+  Changes go to the user config file through `config.set`. A row whose key needs a restart
   (`ConfigEntry.restart`) carries a *Needs restart* badge; after such a change the notice
   *Restart to apply* offers **Restart now** where this app runs imperium-core, and otherwise says
   to restart it from the desktop app or where it runs. A text, number or list field saves on

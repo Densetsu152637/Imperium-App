@@ -7,6 +7,7 @@ export type PermissionMode = "ask" | "default" | "auto" | "accept_edits" | "plan
 /** Each mode's name and what it does, in the order the pickers list them. */
 export const PERMISSION_MODES: readonly { value: PermissionMode; label: string; description: string }[] = [
   { value: "plan", label: "Plan only", description: "Agents read and plan; no writes or commands" },
+  { value: "dont_ask", label: "Don't ask", description: "Never asks: what would ask is refused" },
   { value: "ask", label: "Ask every time", description: "Every write, edit, and command asks, whatever the rules allow" },
   { value: "default", label: "Ask by rules", description: "Writes and commands ask unless a rule allows them" },
   { value: "auto", label: "Auto", description: "A classifier lets routine in-scope calls run; anything unsure asks you" },
@@ -14,10 +15,7 @@ export const PERMISSION_MODES: readonly { value: PermissionMode; label: string; 
   { value: "full", label: "Full access", description: "Everything runs except what deny rules or the safety floor stop" },
 ];
 
-/** Not offered by the pickers (the engine holds it as strictly as plan); shown for a session already in it. */
-export const DONT_ASK_MODE = { value: "dont_ask", label: "Don't ask", description: "As strict as Plan only: no writes or commands" } as const;
-
 /** A mode's name ("Ask by rules" for `default`); an unknown value is shown as it came. */
 export function permissionModeLabel(mode: string): string {
-  return [...PERMISSION_MODES, DONT_ASK_MODE].find((entry) => entry.value === mode)?.label ?? mode;
+  return PERMISSION_MODES.find((entry) => entry.value === mode)?.label ?? mode;
 }

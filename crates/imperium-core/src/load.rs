@@ -150,7 +150,8 @@ impl LoadView for ManualLoad {
 /// for as long as the daemon lives.
 pub(crate) fn start_sampling(daemon: &Arc<DaemonState>) {
     let monitor = daemon.load_monitor();
-    let every = Duration::from_secs(daemon.settings().load.sample_s.max(1));
+    // Never slower than every 30 s: the turn gate's timers fire on these samples.
+    let every = Duration::from_secs(daemon.settings().load.sample_s.clamp(1, 30));
     let daemon: Weak<DaemonState> = Arc::downgrade(daemon);
     tokio::spawn(async move {
         // Without it the samples carry no CPU or memory figure, rather than zero.
@@ -182,6 +183,20 @@ pub(crate) fn start_sampling(daemon: &Arc<DaemonState>) {
             };
             let before = monitor.level();
             let after = monitor.observe(&sample, Instant::now());
+            let loaded = daemon
+                .loaded_local_models()
+                .into_iter()
+                .map(|model| {
+                    let placement = imperium_api::Placement {
+                        vram_bytes: model.vram_bytes,
+                        ram_bytes: model.ram_bytes,
+                    };
+                    (model.model_id, model.slots, placement)
+                })
+                .collect();
+            monitor
+                .unattended
+                .observe(daemon.load_view(), loaded, activity.interactive_in_use);
             if before != after {
                 tracing::info!(
                     from = before.label(),

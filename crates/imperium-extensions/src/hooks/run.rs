@@ -1,6 +1,8 @@
 //! Running one hook: the payload it is sent, a command or HTTP call, and reading what it answers.
 
-use super::{Answer, Hook, HookEvent, HttpTarget, MAX_RESPONSE_BYTES, Secrets, Verdict};
+use super::{
+    Answer, Hook, HookEvent, HttpTarget, MAX_RESPONSE_BYTES, Permission, Secrets, Verdict,
+};
 use serde_json::Value;
 
 /// The JSON a hook is shown: `payload` with the event, the working folder and the tool added.
@@ -137,7 +139,7 @@ pub(super) fn answer(text: &str) -> Answer {
                     .unwrap_or("blocked by a hook");
                 return Answer::block(reason.to_string());
             }
-            Some(other @ ("ask" | "allow" | "defer")) => {
+            Some(other @ "defer") => {
                 tracing::warn!(
                     decision = other,
                     "a hook answered permissionDecision {other}, which is not supported; the call goes on under Imperium's own permission rules"
@@ -151,6 +153,18 @@ pub(super) fn answer(text: &str) -> Answer {
             );
         }
     }
+    // Only the explicit word counts; `ask` wins over `allow`.
+    let words: Vec<&str> = decision
+        .iter()
+        .flat_map(|d| [Some(d), d.get("hookSpecificOutput")])
+        .flatten()
+        .filter_map(|d| d.get("permissionDecision").and_then(Value::as_str))
+        .collect();
+    let permission = if words.contains(&"ask") {
+        Some(Permission::Ask)
+    } else {
+        words.contains(&"allow").then_some(Permission::Allow)
+    };
     let updated_input = decision
         .as_ref()
         .and_then(|d| d.get("updated_input"))
@@ -179,6 +193,7 @@ pub(super) fn answer(text: &str) -> Answer {
         .map(str::to_string);
     Answer {
         verdict: Verdict::Allow,
+        permission,
         updated_input,
         updated_prompt,
         updated_output,

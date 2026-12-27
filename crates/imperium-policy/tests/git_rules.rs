@@ -170,11 +170,10 @@ fn a_push_only_guessed_asks_a_subagent_every_time_in_every_mode() {
             for caller in [SUBAGENT, SUBAGENT_ASKING] {
                 for line in GUESSED_PUSHES {
                     let judged = judge(&permissions, caller, line);
-                    let expected = if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk)
-                    {
-                        Decision::Refuse(Refusal::Plan)
-                    } else {
-                        Decision::Ask { sticky: false }
+                    let expected = match mode {
+                        PermissionMode::Plan => Decision::Refuse(Refusal::Plan),
+                        PermissionMode::DontAsk => Decision::Refuse(Refusal::DontAsk),
+                        _ => Decision::Ask { sticky: false },
                     };
                     assert_eq!(judged.decision, expected, "{mode} {caller:?}: {line}");
                     assert!(judged.floored, "{mode} {caller:?}: {line}");
@@ -198,11 +197,11 @@ fn a_subagents_push_asks_every_time_with_the_override_and_never_runs() {
             let permissions = permissions(mode, rules);
             for line in PUSHES {
                 let judged = judge(&permissions, SUBAGENT_ASKING, line);
-                let expected = if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk) {
+                let expected = match mode {
                     // Plan mode only reads: a command is refused whoever makes it.
-                    Decision::Refuse(Refusal::Plan)
-                } else {
-                    Decision::Ask { sticky: false }
+                    PermissionMode::Plan => Decision::Refuse(Refusal::Plan),
+                    PermissionMode::DontAsk => Decision::Refuse(Refusal::DontAsk),
+                    _ => Decision::Ask { sticky: false },
                 };
                 assert_eq!(judged.decision, expected, "{mode}: {line}");
                 assert!(judged.floored, "{mode}: {line}");
