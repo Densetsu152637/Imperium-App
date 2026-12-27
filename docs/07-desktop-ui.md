@@ -277,6 +277,8 @@ session changed and puts it back or commits it:
   shared Notices; an empty review, a binary file and a session with nothing to review use the
   shared compact empty state, and the first read shows the delayed loading state. Rows wrap
   instead of scrolling sideways, diff lines included.
+
+  *Evidence for the pull request* lists the session's test, lint and build commands with their exit status (stale when files changed after, not run when denied or never run), a reading order of the changed files (permission, secret, auth, sandbox, migration and CI paths first, tests, docs and generated files last) and, for UI changes, the first and last browser screenshot. Its text is added to the pull request body unless switched off; screenshots are never attached. The daemon masks keys in the body.
 - **Rewind:** the history menu beside the picker rewinds to a checkpoint: the files, the files
   and the conversation, or only the conversation; a conversation rewind opens the new session it
   makes. Everything is disabled while a turn runs.
