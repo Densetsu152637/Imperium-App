@@ -82,6 +82,8 @@ struct Tracked {
 pub struct LoadMonitor {
     settings: LoadSettings,
     tracked: Mutex<Tracked>,
+    /// The order unattended turns take on the local models.
+    pub(crate) unattended: Arc<crate::unattended::UnattendedGate>,
 }
 
 impl LoadMonitor {
@@ -93,6 +95,7 @@ impl LoadMonitor {
                 level: Load::Quiet,
                 calmer_since: None,
             }),
+            unattended: Default::default(),
         }
     }
 

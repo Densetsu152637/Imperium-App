@@ -304,25 +304,31 @@ impl Agent {
         attached: &mut Option<LocalPresence>,
         holder: &str,
     ) {
-        let Some(background) = &self.shared.background else {
-            return;
+        let controls = &self.shared.controls;
+        let unattended = !controls.turn_priority().is_user();
+        let load = match (&self.shared.background, controls.unattended_turns()) {
+            (Some(background), _) => std::sync::Arc::clone(&background.load),
+            (None, Some(host)) if unattended => host.load(),
+            _ => return,
         };
-        let run_now = self.shared.controls.run_now();
-        if run_now.released() || background.load.level() == Load::Quiet {
+        let run_now = controls.run_now();
+        if run_now.released() || load.level() == Load::Quiet {
             return;
         }
         self.emit(SessionEvent::Paused {
             until_unix_ms: 0,
             reason: format!(
                 "the machine is {}; waiting for it to be quiet",
-                background.load.level().label()
+                load.level().label()
             ),
             cause: PauseCause::Load,
         });
         *attached = None;
         // A cancelled turn does not wait for a quiet machine: it ends at the safe point.
         tokio::select! {
-            _ = crate::wait_for_quiet(&*background.load, run_now, None) => {}
+            _ = crate::wait_for_quiet(&*load, run_now, None) => {}
+            // The user came to wait for this turn.
+            () = controls.raised(), if unattended => {}
             () = self.cancelled() => {}
         }
         *attached = self

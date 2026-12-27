@@ -87,7 +87,7 @@ pub use model::{
 };
 pub use permission_envelope::validate_permission_envelope;
 pub use queue::{QueueError, turn_capped_id};
-pub use quiet::{Background, RunNow, Waited, wait_for_quiet};
+pub use quiet::{Background, RunNow, TurnTicket, UnattendedTurns, Waited, wait_for_quiet};
 #[cfg(feature = "testing")]
 pub use read_gate::ReadGate;
 pub use replay::{ReplayAnswer, ReplayRequest, ReplayRole, SubagentReplay};

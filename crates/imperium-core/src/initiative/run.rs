@@ -129,7 +129,7 @@ fn send_review(
     // off by a restart, never kept on disk and continued in the user's mode.
     session.keep_turns(false);
     set_review_mode(daemon, session, imperium_api::PermissionMode::Plan);
-    if session.send(message).is_err() {
+    if session.send_unattended(message).is_err() {
         conclude(daemon, agent_id, Err("the agent's session closed".into()));
         return Err("the agent's session closed".into());
     }
