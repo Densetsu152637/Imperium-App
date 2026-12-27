@@ -17,8 +17,9 @@ use imperium_models::{ChatRequest, ModelError, RawRequest, SeamCompletion, Strea
 use imperium_protocol::session::SessionEvent;
 use tokio::sync::mpsc;
 
-use super::models::{Extras, ModelEntry, StreamRequest, UsageSink, cost_of, sleep_until};
+use super::models::{Extras, ModelEntry, Overflow, StreamRequest, UsageSink, cost_of, sleep_until};
 use super::resend::{CallState, at_reply_limit};
+use crate::compact::ladder;
 use crate::runtime::{CallError, CallSpec, CallTicket, Held};
 use crate::thinking::{ThinkingWatch, most_tokens};
 use crate::{BudgetGate, BudgetVerdict};
@@ -28,6 +29,9 @@ use crate::{BudgetGate, BudgetVerdict};
 pub(super) struct TurnRequests {
     made: AtomicU32,
     asked_again: AtomicBool,
+    summaries: AtomicU32,
+    summaries_failed: AtomicU32,
+    blocked: AtomicBool,
 }
 
 impl TurnRequests {
@@ -36,8 +40,37 @@ impl TurnRequests {
         self.made.fetch_add(1, Ordering::SeqCst);
     }
 
+    /// Whether the turn may ask for another summary.
+    pub(super) fn may_summarise(&self) -> bool {
+        ladder::may_summarise(
+            self.summaries.load(Ordering::SeqCst),
+            self.summaries_failed.load(Ordering::SeqCst),
+        )
+    }
+
+    pub(super) fn summary_asked(&self) {
+        self.summaries.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A summary failed, or freed too little.
+    pub(super) fn summary_failed(&self) {
+        self.summaries_failed.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A call was not sent: its conversation does not fit the window.
+    pub(super) fn block(&self) {
+        self.blocked.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) fn blocked(&self) -> bool {
+        self.blocked.load(Ordering::SeqCst)
+    }
+
     /// A new turn.
     pub(super) fn clear(&self) {
+        self.summaries.store(0, Ordering::SeqCst);
+        self.summaries_failed.store(0, Ordering::SeqCst);
+        self.blocked.store(false, Ordering::SeqCst);
         self.made.store(0, Ordering::SeqCst);
         self.asked_again.store(false, Ordering::SeqCst);
     }
@@ -578,6 +611,7 @@ pub(super) async fn run(cx: EffectCtx, req: StreamRequest, tx: mpsc::UnboundedSe
     let mut state = CallState::default();
     let mut spent = Usage::default();
     let mut second = None;
+    let mut overflow = None;
     let item = loop {
         // Charged once per attempt whatever happens next, a dropped request included.
         let mut charged = Charge::new(&req, &counts);
@@ -646,11 +680,29 @@ pub(super) async fn run(cx: EffectCtx, req: StreamRequest, tx: mpsc::UnboundedSe
                 message: crate::turn_message::NO_ANSWER_NOTICE.to_string(),
             });
         }
+        // A refused size is for the caller to fit to, while nothing of a reply was streamed.
+        if let Ended::Done(Err(error)) = &ended
+            && req.entry.model.local
+            && error.is_prompt_too_large()
+            && counts.deltas.load(Ordering::SeqCst) == 0
+        {
+            overflow = Some(Overflow {
+                limit: error.context_limit(),
+                prompt: error.refused_prompt_tokens(),
+                usage: Usage::default(),
+            });
+        }
         break settle(ended, charged, &req, &counts, &tx, &state);
     };
     // The program's own budget pays for every attempt, resends included: `spent` holds what the
     // earlier ones were charged.
     let item = with_spent(item, &spent);
+    if let Some(mut overflow) = overflow {
+        if let StreamItem::Failed(_, Some(usage)) = &item {
+            overflow.usage = usage.clone();
+        }
+        lock(&req.extras).overflow = Some(overflow);
+    }
     // Before the program reads the reply, so its ledger counts both requests by then.
     drop(second);
     tell(&item);
@@ -686,7 +738,8 @@ fn resend_uncapped(
         return false;
     }
     let wanted = match ended {
-        Ended::Done(Err(error)) => error.is_context_overflow(),
+        // A prompt too large fails the same way uncapped: it is refitted by the caller.
+        Ended::Done(Err(error)) => error.is_context_overflow() && !error.is_prompt_too_large(),
         // Only a cut the reservation made: the program's own cap ending a reply is its own.
         Ended::Done(Ok(sent)) => {
             state.cut

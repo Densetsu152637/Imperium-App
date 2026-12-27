@@ -428,6 +428,7 @@ impl Agent {
             turn,
             usage,
             appended,
+            context_blocked,
         } = run;
         self.cancelled |= cancelled;
         // Tool-free turns never pass through serve_dispatch, so record their inline context here.
@@ -503,6 +504,15 @@ impl Agent {
                         harness.program.name
                     )
                 };
+                // Said whatever the program did with the refusal before it failed.
+                if context_blocked && !cancelled && by_stop.is_none() {
+                    self.emit(SessionEvent::TurnFailed {
+                        message: message.clone(),
+                        stopped: None,
+                        reason: Some(imperium_protocol::session::TurnFailReason::ContextBlocked),
+                    });
+                    return self.outcome(message, false, usage);
+                }
                 self.fail_stopped(message, usage, by_stop)
             }
         }

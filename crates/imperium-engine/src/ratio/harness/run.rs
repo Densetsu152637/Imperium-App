@@ -271,6 +271,7 @@ fn finish_turn(
             cost_unknown: false,
         },
         appended,
+        context_blocked: host.context_blocked(),
     }
 }
 
@@ -375,6 +376,7 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
                 turn,
                 usage: Usage::default(),
                 appended: false,
+                context_blocked: false,
             };
         }
     };
