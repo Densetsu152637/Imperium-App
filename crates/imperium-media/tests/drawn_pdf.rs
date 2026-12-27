@@ -274,3 +274,25 @@ fn a_page_that_would_use_too_much_memory_ends_the_child_only() {
     let _ = pdf_draw::draw_pages(&pdf(&objects), &[1]);
     assert!(started.elapsed() < TIME_LIMIT * 2);
 }
+
+#[test]
+fn a_form_that_draws_itself_ends_only_the_reading_child() {
+    helper();
+    let bytes = pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R \
+           /Resources << /XObject << /F 5 0 R >> >> >>"
+            .to_vec(),
+        stream("", b"/F Do"),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 100 100] \
+             /Resources << /XObject << /F 5 0 R >> >>",
+            b"/F Do",
+        ),
+    ]);
+    let started = Instant::now();
+    let (text, _) = imperium_media::attachments::pdf_text(&bytes);
+    assert!(text.is_none_or(|text| text.trim().is_empty()));
+    assert!(started.elapsed() < TIME_LIMIT * 3);
+}

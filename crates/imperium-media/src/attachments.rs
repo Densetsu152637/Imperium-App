@@ -768,9 +768,48 @@ fn cut_chars(text: &str, limit: usize, path: &str) -> String {
     }
 }
 
-/// A PDF's text and page count; `None` text when extraction failed. The extractor panics on
-/// some malformed files, so it runs behind `catch_unwind`.
+/// A PDF's text and page count; `None` text when extraction failed. The file is read in a
+/// capped child process (see [`pdf_draw`]); only a program that set none, as a test does,
+/// reads it itself.
 pub fn pdf_text(bytes: &[u8]) -> (Option<String>, Option<usize>) {
+    match pdf_draw::read_pdf(bytes, None) {
+        Ok(read) => (read.text, read.pages),
+        Err(DrawError::Unavailable) => text_here(bytes),
+        Err(_) => (None, None),
+    }
+}
+
+/// What a reading child answers.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PdfContent {
+    pub(crate) text: Option<String>,
+    pub(crate) pages: Option<usize>,
+    /// The page images to show, by page number; `None` for a page to draw.
+    slots: Vec<(usize, Option<String>)>,
+}
+
+/// Reads a PDF in this process: for the child, which is capped and may die of it.
+pub(crate) fn read_here(bytes: &[u8], images: Option<usize>) -> PdfContent {
+    match images {
+        Some(limit) => PdfContent {
+            slots: slots_here(bytes, limit),
+            ..PdfContent::default()
+        },
+        None => {
+            let (text, pages) = text_here(bytes);
+            // One character past the limit still says that the text was cut.
+            let text = text.map(|text| text.trim().chars().take(PDF_TEXT_CHARS + 1).collect());
+            PdfContent {
+                text,
+                pages,
+                ..PdfContent::default()
+            }
+        }
+    }
+}
+
+/// The extractor panics on some malformed files, so it runs behind `catch_unwind`.
+fn text_here(bytes: &[u8]) -> (Option<String>, Option<usize>) {
     let pages = pdf_extract::Document::load_mem(bytes)
         .ok()
         .map(|document| document.get_pages().len());
@@ -785,23 +824,11 @@ pub fn pdf_text(bytes: &[u8]) -> (Option<String>, Option<usize>) {
 /// JPEG nor extractable text drawn. When pages could not be drawn the others are still
 /// returned, with the reason.
 pub fn page_images(bytes: &[u8], limit: usize) -> (Vec<String>, Option<DrawError>) {
-    let Ok(document) = pdf_extract::Document::load_mem(bytes) else {
-        return (Vec::new(), None);
+    let slots = match pdf_draw::read_pdf(bytes, Some(limit)) {
+        Ok(read) => read.slots,
+        Err(DrawError::Unavailable) => slots_here(bytes, limit),
+        Err(error) => return (Vec::new(), Some(error)),
     };
-    // `None` marks a page to draw.
-    let mut slots: Vec<(usize, Option<String>)> = Vec::new();
-    for (number, page) in document.get_pages() {
-        if slots.len() >= limit {
-            break;
-        }
-        let number = number as usize;
-        let jpegs = jpeg_images(&document, page, limit - slots.len());
-        if !jpegs.is_empty() {
-            slots.extend(jpegs.into_iter().map(|url| (number, Some(url))));
-        } else if !has_text(&document, number) {
-            slots.push((number, None));
-        }
-    }
     let wanted: Vec<usize> = slots
         .iter()
         .filter(|(_, image)| image.is_none())
@@ -822,6 +849,27 @@ pub fn page_images(bytes: &[u8], limit: usize) -> (Vec<String>, Option<DrawError
         })
         .collect();
     (images, failure)
+}
+
+/// The pages [`page_images`] shows, with the JPEG images found in them.
+fn slots_here(bytes: &[u8], limit: usize) -> Vec<(usize, Option<String>)> {
+    let Ok(document) = pdf_extract::Document::load_mem(bytes) else {
+        return Vec::new();
+    };
+    let mut slots: Vec<(usize, Option<String>)> = Vec::new();
+    for (number, page) in document.get_pages() {
+        if slots.len() >= limit {
+            break;
+        }
+        let number = number as usize;
+        let jpegs = jpeg_images(&document, page, limit - slots.len());
+        if !jpegs.is_empty() {
+            slots.extend(jpegs.into_iter().map(|url| (number, Some(url))));
+        } else if !has_text(&document, number) {
+            slots.push((number, None));
+        }
+    }
+    slots
 }
 
 /// Whether text can be extracted from a page (numbered from 1). The extractor panics on some
