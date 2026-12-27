@@ -162,7 +162,7 @@ over the summary budget collapses to its scope index line. What leaves is added 
 file first, so `recall_scope` reads it back; after three failed writes nothing more is removed and
 compaction alone manages the window. Compaction runs only after these steps.
 
-**Task scopes (in progress).** `harness.task_scope` (default `off`) tags context by the unit of
+**Task scopes (in progress).** `harness.task_scope` (default `on`) tags context by the unit of
 work that loaded it, and moves a finished unit's tool results out of the conversation. The engine
 keeps, per agent, the scopes opened by a plan step going in progress or a finished subagent task
 (a scope closes when the step is done or skipped, or when the step is retitled, which makes it a
@@ -258,8 +258,12 @@ that hold what a conversation once held (`results` and `scopes`) are on one list
 a share or a sync must leave out; an export is safe by construction (it is built from the journal's
 events alone and never reads them), and the list is for surfaces that will copy a session's files.
 Each stored result also records whether only a model that runs on this machine may read it back.
-No migration is needed for the per-agent layout: the store is in no release (and
-`harness.task_scope` is off by default, in `crates/imperium-config/src/settings.rs`), so an old
+A session records the task scope mode it was created with and keeps it when restored; a record
+from before that restores as `off`, unless the session already holds ejected or culled material.
+A repository may set `off`, never anything else. A knowledge agent is not taken out of task scopes:
+no scope opens while it loads, so the corpus it is kept for stays whole.
+No migration is needed for the per-agent layout: the store is in no release (task scopes were
+off by default while it was built), so an old
 flat `<N>.json` directly in `<session id>.scopes/` can only be left by a development build. It is
 ignored: never read or copied to a branch (only an agent's folder is), though it still counts
 against the budget until the session is deleted.

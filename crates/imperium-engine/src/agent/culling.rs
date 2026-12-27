@@ -76,6 +76,7 @@ impl Agent {
     /// Whether culling is running and has not failed.
     pub(super) fn cull_active(&self) -> bool {
         self.scopes.enabled()
+            && !self.scopes.keeps_corpus()
             && !self.single_call
             && self.fork.is_none()
             && self.culling.failures == 0
