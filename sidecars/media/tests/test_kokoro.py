@@ -16,7 +16,7 @@ def refused(params: dict) -> RpcError:
 
 @pytest.mark.parametrize(
     "voice",
-    ["nobody", "jf_alpha", "../af_heart", "af_heart.pt", "/tmp/evil.pt", "C:\\evil.pt", "", 1],
+    ["nobody", "jf_alpha", "../af_heart", "af_heart.pt", "/tmp/evil.pt", "C:\\evil.pt", "", 1],  # noqa: S108
 )
 def test_an_unknown_voice_or_a_path_is_refused(voice):
     assert refused({"text": "hello", "voice": voice}).code == INVALID_PARAMS
