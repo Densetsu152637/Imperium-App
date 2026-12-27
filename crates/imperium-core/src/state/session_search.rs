@@ -145,7 +145,10 @@ impl DaemonState {
             .into_iter()
             .map(|session| self.summary(&session));
         running
-            .chain(self.archived_sessions())
+            // An imported session is searched only when its import asked for that.
+            .chain(self.archived_sessions().into_iter().filter(|summary| {
+                summary.imported_from.is_none() || self.import_is_searchable(&summary.session_id)
+            }))
             .map(|summary| SessionSource {
                 journal: self.journal_path(&summary.session_id),
                 id: summary.session_id,

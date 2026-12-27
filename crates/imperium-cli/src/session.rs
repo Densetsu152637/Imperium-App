@@ -7,6 +7,7 @@ use imperium_protocol::methods::{
     ExportFormat, SessionControl, SessionControlParams, SessionExport, SessionExportParams,
     SessionList, SessionListParams, SessionSummary,
 };
+use imperium_protocol::methods::{SessionImport, SessionImportParams};
 
 use crate::rpc::{block_on, connect};
 
@@ -92,6 +93,23 @@ pub fn set_archived(session_id: String, archived: bool) -> anyhow::Result<()> {
             "{} session {session_id}",
             if archived { "archived" } else { "unarchived" }
         );
+        Ok(())
+    })
+}
+
+/// Stores a bundle as a new, archived, read-only session.
+pub fn import(file: &std::path::Path, searchable: bool) -> anyhow::Result<()> {
+    // The daemon reads the file, so it needs the whole path.
+    let path = std::path::absolute(file)?.to_string_lossy().into_owned();
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let imported = client
+            .call::<SessionImport>(SessionImportParams { path, searchable })
+            .await?;
+        println!("Imported as session {}", imported.session_id);
+        if let Some(notice) = imported.notice {
+            println!("{notice}");
+        }
         Ok(())
     })
 }

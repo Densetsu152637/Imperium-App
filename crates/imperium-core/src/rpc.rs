@@ -2000,6 +2000,7 @@ mod tests {
             PoolWorkerPause, PoolWorkerStatus,
         };
         let mut calls = vec![
+            ("session.import", json!({"path": "nope.imperium-session"})),
             (ModelTune::NAME, json!({"model": "nope"})),
             (ModelTuneCancel::NAME, json!({"run_id": "tune-1"})),
             (PhonePair::NAME, json!({})),

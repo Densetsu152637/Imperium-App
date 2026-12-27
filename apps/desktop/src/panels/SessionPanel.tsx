@@ -138,7 +138,13 @@ export function SessionPanel(props: SessionPanelProps) {
   const last = session.entries.at(-1);
   const lastLength = last && "text" in last ? last.text.length : 0;
   const sessionId = session.summary.session_id;
-  const items = useMemo(() => groupToolRuns(session.entries), [session.entries]);
+  // An imported session's requests can never be answered here, so the open ones are not shown.
+  const imported = !!session.summary.imported_from;
+  const entries = useMemo(
+    () => (imported ? session.entries.filter((entry) => (entry.kind !== "permission" && entry.kind !== "questions") || entry.answered) : session.entries),
+    [session.entries, imported],
+  );
+  const items = useMemo(() => groupToolRuns(entries), [entries]);
 
   // Follows the newest output until the reader scrolls up.
   const follow = useFollowScroll({
@@ -229,11 +235,11 @@ function useSessionSearchFocus(
     if (!focusEvent) return;
     const frame = window.requestAnimationFrame(() => {
       const index = entryForEvent(
-        session.entries.map((entry) => entry.event),
+        entries.map((entry) => entry.event),
         focusEvent.index,
       );
       // A hit on a call folded into a group of calls lands on the group's line.
-      const item = index === null ? null : itemForEntry(groupToolRuns(session.entries), index);
+      const item = index === null ? null : itemForEntry(groupToolRuns(entries), index);
       const target = item === null ? null : conversation.current?.children.item(item);
       if (!(target instanceof HTMLElement)) return;
       // The reader is looking at the hit now, not the newest output.
