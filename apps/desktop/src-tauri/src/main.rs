@@ -21,8 +21,8 @@ mod session_erase;
 mod store;
 mod terminal;
 mod update;
-mod webview2_policy;
 mod upload;
+mod webview2_policy;
 mod window_glass;
 
 use tauri::Manager;

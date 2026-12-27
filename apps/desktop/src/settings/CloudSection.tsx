@@ -8,6 +8,7 @@ import type { DaemonClient } from "@imperium/client";
 import { Notice, useConfirm } from "@imperium/ui";
 
 import { LoadingState } from "../components/LoadingState";
+import { CloudSignInRow } from "./CloudSignInRow";
 import { Row } from "../components/SettingsRow";
 import { wideningCaller } from "../daemon/userCall";
 import { accountValues, loadAlert, parseAmount, raisesCap, saveAlert, type AccountValue } from "../models/cloudAccount";
@@ -105,6 +106,7 @@ export function CloudSection({ client, saveOn }: { client: DaemonClient; saveOn?
       <Row label="Account" description={status.key_hint ?? undefined}>
         {status.signed_in ? (status.account?.email ?? "Signed in") : "Not signed in"}
       </Row>
+      <CloudSignInRow caller={wideningCaller(saveOn ?? client)} signedIn={status.signed_in} onChange={load} />
       <CloudAccountRows values={values} />
       {status.signed_in && (
         <Row label="Add credit" description="Payment happens only on the web portal.">
