@@ -43,6 +43,8 @@ enum Next {
     Redirect(&'static str),
     Cut(usize),
     Bytes(Vec<u8>),
+    /// The whole file from the start, whatever range was asked for.
+    Whole,
 }
 
 #[derive(Default)]
@@ -67,6 +69,7 @@ impl PackSource for Fake {
             Some(Next::Redirect(to)) => Ok(Reply::Redirect(to.to_owned())),
             Some(Next::Cut(at)) => body(from, PACK[from as usize..at].to_vec()),
             Some(Next::Bytes(bytes)) => body(from, bytes),
+            Some(Next::Whole) => body(0, PACK.to_vec()),
             None => body(from, PACK[from as usize..].to_vec()),
         }
     }
@@ -175,6 +178,19 @@ fn an_interrupted_download_resumes_and_a_listed_redirect_is_followed() {
     install(home.path(), &lock, &fake, &[], 1 << 30, 1 << 30).unwrap();
     assert_eq!(installed(home.path(), &lock), ["core"]);
     assert_eq!(fake.asked.borrow().last().unwrap().1, 10);
+}
+
+#[test]
+fn a_server_that_ignores_the_range_restarts_the_file() {
+    let home = tempfile::tempdir().unwrap();
+    let lock = lock(&[entry("core", "core", "built", false)]);
+    let fake = Fake::default();
+    fake.next.borrow_mut().extend([Next::Cut(10), Next::Whole]);
+    install(home.path(), &lock, &fake, &[], 1 << 30, 1 << 30).unwrap();
+    assert_eq!(installed(home.path(), &lock), ["core"]);
+    assert_eq!(fake.asked.borrow().last().unwrap().1, 10);
+    let stored = std::fs::read(home.path().join("lookup/packs/core/1/pack.db")).unwrap();
+    assert_eq!(stored, PACK);
 }
 
 #[test]
