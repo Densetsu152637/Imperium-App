@@ -18,7 +18,7 @@ Effects to confirm
 
 - `limits.mode` enforce: a command over `limits.commands.memory_mb` is killed with a message naming the limit; warn: only a notice; off: nothing.
 - `limits.commands.processes` and `cpu_percent`: a fork bomb stops at the cap; CPU is throttled to the percentage.
-- The same three for `limits.mcp.*`, `limits.hooks.*`, `limits.browser.*`, `limits.internal.*` (check the Resources panel, MOD-07).
+- The same three for `limits.mcp.*`, `limits.hooks.*`, `limits.browser.*`, `limits.internal.*`, `limits.lookup.*` (check the Resources panel, MOD-07).
 - `limits.models.mode` and `limits.models.margin_mb`: a model whose memory exceeds free memory minus the margin is refused or warned.
 - `limits.session.*` and `limits.total.*`: sums across a session and the whole daemon.
 - `limits.watchdog.enabled` and `limits.watchdog.reserve_mb`: with free memory under the reserve the daemon pauses new work and says why.
@@ -43,6 +43,9 @@ Settings in this journey
 | `limits.internal.memory_mb` | Daemon tools: memory (MiB) | text | Memory of one unit of git, gh, probes and the updater: auto (2 GiB) or a number of MiB (at least 64). A unit that reaches it is stopped whole, with everything it started. | user only |
 | `limits.internal.processes` | Daemon tools: processes | text | Processes in one unit of git, gh, probes and the updater: auto (128) or a number (at least 8). Linux counts tasks, threads included, so its cap is a multiple of this. | user only |
 | `limits.internal.cpu_percent` | Daemon tools: CPU (%) | number | Share of the whole machine's CPU one unit of git, gh, probes and the updater may use, 5 to 100; 0 is no cap. Not enforced on macOS or on Linux without a delegated cgroup. | user only |
+| `limits.lookup.memory_mb` | Reference server: memory (MiB) | text | Memory of the built-in reference server: auto or a number of MiB. | user only |
+| `limits.lookup.processes` | Reference server: processes | text | Processes in the built-in reference server: auto or a number. | user only |
+| `limits.lookup.cpu_percent` | Reference server: CPU (%) | number | Share of the whole machine the built-in reference server may use; 0 is no cap. | user only |
 | `limits.models.mode` | Model caps | select | enforce, warn, off | user only |
 | `limits.models.margin_mb` | Model cap margin (MiB) | number | Memory added to a local model's cap above the residency planner's estimate. | user only |
 | `limits.session.memory_mb` | Session: memory (MiB) | text | Memory of every capped unit of one session together: auto (half of RAM, at most 48 GiB) or a number of MiB. The unit using most is stopped when it is passed. | user only |

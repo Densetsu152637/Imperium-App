@@ -131,8 +131,9 @@ impl Prepared {
             .id()
             .and_then(|pid| i32::try_from(pid).ok())
             .unwrap_or_default();
+        crate::lower_priority(self.spec.class, pgid);
         let interval = match self.spec.class {
-            Class::Cas | Class::Script | Class::Hook => FAST_POLL,
+            Class::Cas | Class::Script | Class::Hook | Class::Lookup => FAST_POLL,
             _ => POLL,
         };
         Ok((

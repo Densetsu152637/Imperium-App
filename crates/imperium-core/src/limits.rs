@@ -584,6 +584,7 @@ impl imperium_tools::CapSource for LimitsState {
             Class::Hook => &effective.hooks,
             Class::Browser => &effective.browser,
             Class::Search => &SEARCH_CAPS,
+            Class::Lookup => &effective.lookup,
             Class::Internal => &effective.internal,
             // The other classes get their units in later stages.
             _ => return None,
@@ -607,7 +608,9 @@ impl imperium_tools::CapSource for LimitsState {
     }
 
     fn requires_unit(&self, class: Class) -> bool {
-        self.limits.is_none() && matches!(class, Class::Mcp | Class::Browser) && self.enforcing()
+        self.limits.is_none()
+            && matches!(class, Class::Mcp | Class::Browser | Class::Lookup)
+            && self.enforcing()
     }
 
     fn notice(&self, notice: LimitNotice) {
@@ -769,6 +772,44 @@ mod tests {
                 cpu_percent: None,
             }
         );
+    }
+
+    #[test]
+    fn the_reference_server_unit_has_the_lookup_caps() {
+        let state = start(Outcome {
+            mechanism: Mechanism::RlimitPoll,
+            root: None,
+            via: None,
+            reasons: Vec::new(),
+        });
+        let plan = imperium_tools::CapSource::plan(&*state, Class::Lookup, &CapScope::default())
+            .expect("a unit for the reference server");
+        assert_eq!(
+            plan.caps,
+            Caps {
+                memory_bytes: Some(1 << 30),
+                processes: Some(4),
+                tasks: Some(256),
+                cpu_percent: None,
+            }
+        );
+    }
+
+    /// The keys are in the settings table and in the user-only class, as every `limits.*` is.
+    #[test]
+    fn the_lookup_limits_are_registered_and_the_users_alone() {
+        use imperium_policy::settings::{agent_settable, user_only_class};
+        for key in [
+            "limits.lookup.memory_mb",
+            "limits.lookup.processes",
+            "limits.lookup.cpu_percent",
+        ] {
+            assert!(
+                imperium_config::SETTINGS.iter().any(|def| def.key == key),
+                "{key}"
+            );
+            assert!(user_only_class(key) && !agent_settable(key), "{key}");
+        }
     }
 
     #[test]

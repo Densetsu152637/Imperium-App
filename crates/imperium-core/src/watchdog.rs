@@ -169,7 +169,7 @@ fn rank(unit: &Candidate) -> Option<u8> {
         Class::Internal | Class::Browser | Class::Search => 0,
         Class::Command if unit.lingering && !unit.background => 1,
         Class::Command if unit.background => 2,
-        Class::Mcp | Class::Hook => 2,
+        Class::Mcp | Class::Hook | Class::Lookup => 2,
         Class::Cas | Class::Script => 3,
         // Only a terminal reached from outside the gate is listed, capped as a command (L13).
         Class::Command | Class::Terminal => 4,
@@ -556,6 +556,7 @@ fn unit_name(class: Class, label: &str) -> String {
             .map(|rest| rest.split_once(": ").map_or(rest, |(name, _)| name)),
         Class::Browser => Some("browser"),
         Class::Search => Some("local search"),
+        Class::Lookup => Some("reference lookup"),
         // A model registered by file has a path for an id: keep the last part only.
         Class::Model => label.rsplit(['/', '\\']).next(),
         _ => None,
@@ -1239,6 +1240,7 @@ mod tests {
             (Class::Mcp, "MCP server a\u{7}b: run", "ab"),
             (Class::Browser, "the browser", "browser"),
             (Class::Search, "local search", "local search"),
+            (Class::Lookup, "MCP server lookup: run", "reference lookup"),
             (Class::Model, "org/model-GGUF", "model-GGUF"),
             (
                 Class::Model,

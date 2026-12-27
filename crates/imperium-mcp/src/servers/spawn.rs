@@ -117,8 +117,14 @@ pub(super) async fn start(
     })
 }
 
+/// The class of a stdio server's unit.
+fn cap_class(spec: &ServerSpec) -> CapClass {
+    spec.cap_class.unwrap_or(CapClass::Mcp)
+}
+
 /// Connects to the server `spec` names: a stdio one starts as a process in its unit (the `mcp`
-/// class, with the caps the user set for it by name or for the class), an HTTP one needs no
+/// class, with the caps the user set for it by name or for the class, unless the spec names
+/// another class), an HTTP one needs no
 /// process. The server has not been spoken to yet.
 pub(super) async fn launch(
     spec: &ServerSpec,
@@ -162,7 +168,7 @@ pub(super) async fn launch(
                 ..CapScope::default()
             };
             let label = format!("MCP server {}: {command}", spec.name);
-            let run = RunSpec::new(CapClass::Mcp, &label, &scope, None)
+            let run = RunSpec::new(cap_class(spec), &label, &scope, None)
                 .with_clean_env(clean)
                 .with_mcp_caps(spec.caps);
             // Nothing the server prints on stderr is read, so it goes nowhere.
@@ -186,4 +192,29 @@ pub(super) async fn launch(
         client.allow_sampling();
     }
     Ok((Arc::new(client), process))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_spec_that_names_a_class_leaves_the_mcp_class() {
+        let mut spec = ServerSpec {
+            name: "lookup".into(),
+            launch: Launch::Http {
+                url: "http://127.0.0.1:1".into(),
+                headers: Vec::new(),
+            },
+            caps: Default::default(),
+            cap_class: None,
+            allow: Vec::new(),
+            timeout: std::time::Duration::from_secs(1),
+            sampling: false,
+            read_only: Vec::new(),
+        };
+        assert_eq!(cap_class(&spec), CapClass::Mcp);
+        spec.cap_class = Some(CapClass::Lookup);
+        assert_eq!(cap_class(&spec), CapClass::Lookup);
+    }
 }

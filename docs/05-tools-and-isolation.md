@@ -3385,6 +3385,13 @@ and CAS sidecar caps (node 62/5) are resolved and reported pending their runtime
   crate's) runs in an `internal` unit (`limits.internal`) when the daemon has caps. Extension
   installs run in `command` units. These units count against the total and have no session
   aggregate.
+- **The built-in reference server (`lookup`).** Its unit class is `lookup`: 1 GiB of memory, 4
+  processes (the launcher or `bwrap` plus the server), 256 Linux tasks, below-normal priority and,
+  on macOS, the short poll. The settings are `limits.lookup.memory_mb`, `.processes` and
+  `.cpu_percent`. A server spec names the class itself (`ServerSpec::cap_class`); a configured,
+  plugin or project server cannot, and keeps the `mcp` class. A daemon that cannot set up cap
+  units refuses it under `limits.mode = "enforce"`, as it does MCP servers. That the server starts
+  no child process is not enforced by this unit.
 - **The source test.** `crates/imperium-limits/tests/spawn_sites.rs` lists every file of the
   workspace that names a process API (`Command::new`, `process::Command`, an alias such as
   `Command as C`, `tokio::process`, `CreateProcess`, `openpty`, ...) in production code, with

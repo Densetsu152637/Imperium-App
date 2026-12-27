@@ -384,6 +384,7 @@ impl Env {
 
     fn spec(&self, server: &str) -> ServerSpec {
         ServerSpec {
+            cap_class: None,
             caps: Default::default(),
             read_only: Vec::new(),
             name: server.to_string(),
