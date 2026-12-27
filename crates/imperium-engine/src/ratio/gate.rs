@@ -899,7 +899,7 @@ impl super::RatioHost {
                 .begin_model_calls(frame, call, &scope)
                 .map(Begun::Model);
         }
-        let tool = &*call.tool;
+        let tool = super::typed::tool_of(call);
         if super::typed::answers_itself(builtin) {
             return self.find_tools(frame, call).map(Begun::Answered);
         }

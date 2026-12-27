@@ -2,7 +2,16 @@
 //! Their loops need conversation `model.chat` and `model.loop`, which arrive with RatioHost
 //!.
 
-use harness_driver::run;
+use harness_driver::{run, run_apparitor};
+
+#[test]
+fn apparitor_refuses_a_tool_outside_the_briefs_list() {
+    let brief = "Tools: read_file\n1. Read a.txt.";
+    let (ran, dispatched) = run_apparitor(brief, &["write_file", "read_file"], "the text");
+    ran.outcome.as_ref().unwrap_or_else(|e| panic!("raised: {e}"));
+    assert_eq!(dispatched, ["read_file"]);
+    assert!(ran.metrics.contains(&("apparitor_refused_calls".to_string(), 1.0)), "{:?}", ran.metrics);
+}
 
 #[test]
 fn the_worker_harnesses_decide_as_designed() {
@@ -63,9 +72,15 @@ fn the_worker_harnesses_decide_as_designed() {
         "aedile: a fourth candidate is not",
         "aedile: a check that cannot run ends the sampling",
     ];
-    let ran = run("worker_cases", &[]);
-    let text = ran.outcome.unwrap_or_else(|e| panic!("raised: {e}"));
-    let got: Vec<bool> = serde_json::from_str(&text).expect("a list of booleans");
+    // The cases that depend on an evolvable knob are their own scenario, listed last.
+    let got: Vec<bool> = ["worker_cases", "aedile_step_cases"]
+        .into_iter()
+        .flat_map(|scenario| {
+            let ran = run(scenario, &[]);
+            let text = ran.outcome.unwrap_or_else(|e| panic!("{scenario} raised: {e}"));
+            serde_json::from_str::<Vec<bool>>(&text).expect("a list of booleans")
+        })
+        .collect();
     assert_eq!(got.len(), names.len());
     let wrong: Vec<&str> = names.iter().zip(&got).filter(|(_, ok)| !**ok).map(|(n, _)| *n).collect();
     assert!(wrong.is_empty(), "wrong: {wrong:?}");

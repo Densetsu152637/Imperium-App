@@ -7,7 +7,7 @@
 //! that order first.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use ratio::frame::{Card, Location, Scope, Structured};
 use ratio::host::{DeniedBy, Host, HostError, ModelCard};
@@ -85,7 +85,51 @@ pub fn run_denied(func: &str, replies: &[(&str, &str)], denied: &[&str]) -> Ran 
     run_scripted(func, scripted)
 }
 
+/// Runs Apparitor's `@task` entry on `brief`, with a model that first calls each tool of `calls`,
+/// in one reply, then answers `last`. Also returns the tools the host was asked to run.
+pub fn run_apparitor(brief: &str, calls: &[&str], last: &str) -> (Ran, Vec<String>) {
+    let calls = calls
+        .iter()
+        .enumerate()
+        .map(|(i, name)| ratio::host::ToolCall {
+            id: format!("call-{i}").into(),
+            name: (*name).into(),
+            arguments: ratio::host::Labelled::new("{}".to_string(), Labels::NONE),
+        })
+        .collect();
+    let replies = vec![Scripted::text("", Labels::NONE).with_tool_calls(calls), Scripted::text(last, Labels::NONE)];
+    let task = ratio::Value::record(vec![
+        ("brief", ratio::Value::text(brief)),
+        ("title", ratio::Value::text("task")),
+        ("follow_up", ratio::Value::bool(false)),
+    ])
+    .expect("a record");
+    let dispatched = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&dispatched);
+    let ran = run_entry("apparitor", "task", vec![task], replies, move |host| {
+        // A `tools.dispatch` reaches the host as the tool `dispatch`, carrying the model's call.
+        host.tool("dispatch", ratio::host::ToolClass::abort(false), ratio::scripted::Behaviour::Reply(ratio::Value::unit()));
+        host.tool_handler(move |call| {
+            let calls = call.tool_calls().expect("the calls read");
+            seen.lock().expect("not poisoned").extend(calls.iter().map(|c| c.name.to_string()));
+            None
+        });
+    });
+    let dispatched = dispatched.lock().expect("not poisoned").clone();
+    (ran, dispatched)
+}
+
 fn run_scripted(func: &str, replies: Vec<Scripted>) -> Ran {
+    run_entry("drive", func, vec![], replies, |_| {})
+}
+
+fn run_entry(
+    package_name: &str,
+    func: &str,
+    args: Vec<ratio::Value>,
+    replies: Vec<Scripted>,
+    setup: impl FnOnce(&ratio::ScriptedHost),
+) -> Ran {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut reg = ratio::MemoryRegistry::new();
     for name in ["consul", "emperor", "aedile", "apparitor", "quaestor"] {
@@ -93,7 +137,7 @@ fn run_scripted(func: &str, replies: Vec<Scripted>) -> Ran {
     }
     add_dir(&mut reg, &package("drive"), &root.join("driver/drive"));
     let builtin = ratio::MemoryRegistry::new();
-    let loaded = ratio::Loader::new(&reg, &builtin).load(&ratio::QualifiedName::parse("user:drive").unwrap());
+    let loaded = ratio::Loader::new(&reg, &builtin).load(&ratio::QualifiedName::parse(&format!("user:{package_name}")).unwrap());
     assert!(loaded.is_clean(), "load: {:?}", loaded.diagnostics);
     let checked = ratio::check(&loaded);
     let diags: Vec<String> = checked.diagnostics.iter().map(ToString::to_string).collect();
@@ -123,18 +167,32 @@ fn run_scripted(func: &str, replies: Vec<Scripted>) -> Ran {
         host.op("tools.has", Ok(ratio::Value::bool(false)));
         host.op("eval.is_headless", Ok(ratio::Value::bool(true)));
         host.op("model.window", Ok(ratio::Value::int(32768)));
-        for op in ["eval.metric", "eval.label", "log.info", "log.warn", "log.debug", "session.notify"] {
+        // A conversation is a number to the scripted host.
+        host.op("context.main", Ok(ratio::Value::int(1)));
+        host.op("session.info", Ok(ratio::Value::record(vec![("max_steps", ratio::Value::int(8))]).expect("a record")));
+        for op in ["context.append_task", "context.notice", "tools.refuse", "eval.metric", "eval.label", "log.info", "log.warn", "log.debug", "session.notify"] {
             host.op(op, Ok(ratio::Value::unit()));
         }
     }
     for r in replies {
         host.script(r);
     }
+    setup(&host);
     host.load(&prepared);
+    // A harness run as the entry opens its own frame, which the host must have started.
+    let wanted = format!("::{func}");
+    for origin in prepared.loaded().harnesses {
+        if let ratio::frame::FrameOrigin::Harness { package, entry_hash, key } = origin
+            && !args.is_empty()
+            && key.ends_with(&wanted)
+        {
+            host.start_entry(ratio::frame::FrameOrigin::Entry { package, entry_hash, key });
+        }
+    }
     let session = host.session();
     let entry = prepared.find("main.ratio", func).unwrap_or_else(|| panic!("no scenario {func}"));
     let eval = ratio::evaluate_with(
-        Arc::clone(&prepared), entry, vec![], Limits::default(), CancelToken::new(), &session,
+        Arc::clone(&prepared), entry, args, Limits::default(), CancelToken::new(), &session,
         Arc::clone(&host) as Arc<dyn Host>,
     )
     .expect("starts");

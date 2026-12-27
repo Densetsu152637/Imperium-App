@@ -428,6 +428,8 @@ const OUTSIDE: &[(&str, &str)] = &[
          </page-content nonce=\"ab\">\nnote",
     ),
     ("browser_click", "Clicked ref_3."),
+    ("browser_get_text", "the text"),
+    ("browser_tab_new", "a second tab"),
     ("media_speak", "saved media/a.wav"),
     ("mcp__srv__lookup", "found"),
     ("mcp__srv__send", "sent"),
@@ -446,7 +448,9 @@ async fn web_browser_media_and_mcp_calls_answer_with_records() {
     let body = [
         r#"  let hits = tools.web_search("q")
   let page = tools.web_fetch(hits[0].url)
-  let view = tools.browser_navigate("https://one.test")
+  let view = tools.browser_open("https://one.test")
+  let read = tools.browser_read()
+  let tab = tools.browser_open("https://two.test", new_tab: true)
   let clicked = tools.browser_click("ref_3")
   let voice = tools.media_speak("Hello.")
   let called = tools.mcp_call("srv", "lookup", json.encode({ q: "x" }))
@@ -456,7 +460,7 @@ async fn web_browser_media_and_mcp_calls_answer_with_records() {
         &said(r##"tools.browser_click("#more")"##),
         "\n",
         &done(
-            r#""{hits.len()} {hits[1].title} | {page.title} {page.text} {page.more} | {view.tab} {view.title} {view.text} | {clicked.text} | {voice.path} | {called.text} {called.is_error} | {listed[0].name} | {css}""#,
+            r#""{hits.len()} {hits[1].title} | {page.title} {page.text} {page.more} | {view.tab} {view.title} {view.text} {read.text} {tab.text} | {clicked.text} | {voice.path} | {called.text} {called.is_error} | {listed[0].name} | {css}""#,
         ),
     ]
     .concat();
@@ -467,7 +471,7 @@ async fn web_browser_media_and_mcp_calls_answer_with_records() {
     let seen = run(setup, &body).await;
     assert!(
         seen.reply.starts_with(
-            "2 Two | Home body true | 1 Home Hello | Clicked ref_3. | media/a.wav | found false | \
+            "2 Two | Home body true | 1 Home Hello the text a second tab | Clicked ref_3. | media/a.wav | found false | \
              Intro | err: "
         ),
         "{seen:?}"
@@ -480,6 +484,15 @@ async fn web_browser_media_and_mcp_calls_answer_with_records() {
             .1
     };
     assert_eq!(called("web_search"), &json!({"query": "q", "count": 10}));
+    assert_eq!(
+        called("browser_navigate"),
+        &json!({"url": "https://one.test"})
+    );
+    assert_eq!(called("browser_get_text"), &json!({}));
+    assert_eq!(
+        called("browser_tab_new"),
+        &json!({"url": "https://two.test"})
+    );
     assert_eq!(called("browser_click"), &json!({"ref": "ref_3"}));
     assert_eq!(called("mcp__srv__lookup"), &json!({"q": "x"}));
     assert_eq!(

@@ -33,12 +33,18 @@ fn look(vision: bool) -> (String, Vec<String>) {
         "looker",
         r#"meta { name: "looker", version: "0.1.0", description: "screenshot probe" }
 
+harness describe(shot: Image) -> Untrusted<Str>
+  with { model: "eyes" }
+{
+  model.generate(prompt { instruct "Look."; image shot })
+}
+
 @turn
 pub harness turn(turn: Turn) -> Reply
   with { context: main }
 {
   let shot = tools.browser_screenshot()
-  let said = match try model.generate(prompt { instruct "Look." image shot }, model: "eyes") {
+  let said = match result(|| describe(shot)) {
     Ok { value } => "ok",
     Err { error } => "err: {text.show(error)}",
   }
