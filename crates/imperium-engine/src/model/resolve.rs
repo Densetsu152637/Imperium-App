@@ -226,3 +226,18 @@ mod pool_tests {
         assert!(!pool_counts_as_local(Never, PoolPath::Lan));
     }
 }
+
+#[cfg(test)]
+mod own_computers {
+    use super::*;
+
+    #[test]
+    fn a_model_placed_on_a_pool_worker_is_held_to_the_rules_for_local_work() {
+        let settings = Settings::default();
+        let mut model = pool_model(&settings, "pool/w/m", "w/m").expect("a pool spec");
+        model.local = false;
+        assert!(model.on_own_computers());
+        model.kind = "openai".into();
+        assert!(!model.on_own_computers());
+    }
+}
