@@ -347,3 +347,14 @@ fn a_book_written_before_review_timeouts_were_counted_loads() {
     let book: super::AgentBook = serde_json::from_str("{}").unwrap();
     assert_eq!(book.timeouts, 0);
 }
+
+#[test]
+fn a_run_of_timeouts_is_counted_until_a_review_succeeds() {
+    let book = book();
+    assert_eq!(book.note_timeout("e"), 1);
+    book.finish_review("e", 1, false, Some("it timed out".into()));
+    assert_eq!(book.note_timeout("e"), 2);
+    book.finish_review("e", 2, false, None);
+    assert_eq!(book.timeouts("e"), 0);
+    assert_eq!(book.note_timeout("e"), 1);
+}

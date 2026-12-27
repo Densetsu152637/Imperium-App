@@ -70,7 +70,11 @@ pub(crate) async fn run_review(
 
     let message = prompt::render(&review_facts, mode, tasks);
     // Subagents that exist now are not the review's to cancel.
-    let before: HashSet<String> = session.agents().into_iter().map(|agent| agent.id).collect();
+    let before: HashSet<String> = session
+        .agents()
+        .into_iter()
+        .map(|agent| agent.agent_id)
+        .collect();
     send_review(daemon, &session, &agent.id, message_id.clone(), message)?;
     let timeout = Duration::from_secs(settings.initiative.review_timeout_s.max(1));
     // The deadline is the review's own: it holds whether or not anyone still waits.
@@ -229,11 +233,11 @@ async fn watch_deadline(
                 .agents()
                 .into_iter()
                 .filter(|agent| {
-                    agent.id != ROOT_AGENT
-                        && !before.contains(&agent.id)
+                    agent.agent_id != ROOT_AGENT
+                        && !before.contains(&agent.agent_id)
                         && matches!(agent.status, AgentStatus::Running | AgentStatus::Paused)
                 })
-                .map(|agent| agent.id)
+                .map(|agent| agent.agent_id)
                 .collect();
             if running.is_empty() {
                 break;

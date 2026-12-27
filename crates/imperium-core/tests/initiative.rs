@@ -104,6 +104,21 @@ async fn fake_model(log: Log, hold: Hold, hold_reports: Hold) -> String {
                         _ => text_body("Read it."),
                     }
                 } else if said.starts_with("Initiative review for the environment")
+                    && said.contains("You are Delegator")
+                {
+                    // Starts a subagent, then does not answer while the test holds it.
+                    if tools_since == 0 {
+                        call_body("spawn_agent", json!({"brief": "look around (part 0)"}))
+                    } else {
+                        for _ in 0..2400 {
+                            if !hold_reports.load(Ordering::SeqCst) {
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_millis(25)).await;
+                        }
+                        text_body("Waited.")
+                    }
+                } else if said.starts_with("Initiative review for the environment")
                     && said.contains("You are Stubborn")
                 {
                     // Does not answer while the test holds it, then, when its turn goes on, tries to
@@ -1336,24 +1351,121 @@ async fn a_review_over_its_limit_is_cancelled_and_the_agent_stays_usable() {
     let session = fixture.daemon.project_agents().agent(&stuck.id).unwrap();
     let result = fixture.daemon.initiative_review_now(&stuck.id).await;
     assert!(result.unwrap_err().contains("timed out"));
+    let again = fixture.daemon.initiative_review_now(&stuck.id).await;
+    assert!(again.unwrap_err().contains("timed out"));
     fixture.hold_reports.store(false, Ordering::SeqCst);
     assert!(!session.is_stopped());
     assert_eq!(
         session.permission_mode(),
         imperium_api::PermissionMode::Default
     );
+    let mut failures = Vec::new();
     until("the failure notice", || {
-        std::iter::from_fn(|| notices.try_recv().ok()).any(|notice| {
-            notice.params["kind"] == "review_failed" && notice.params["agent_id"] == stuck.id
-        })
+        failures.extend(
+            std::iter::from_fn(|| notices.try_recv().ok()).filter(|notice| {
+                notice.params["kind"] == "review_failed" && notice.params["agent_id"] == stuck.id
+            }),
+        );
+        !failures.is_empty()
     })
     .await;
+    assert_eq!(failures.len(), 1, "one notice for the run of timeouts");
+    let body = failures[0].params["body"].as_str().unwrap();
+    assert!(
+        body.contains("2 s") && body.contains("review_timeout_s") && body.contains("model"),
+        "{body}"
+    );
     session.send("hello again".into()).unwrap();
     until("the next message to be answered", || {
         session.queue(None).is_ok_and(|queued| queued.is_empty())
             && session.turn_message().is_none()
     })
     .await;
+}
+
+/// The subagents of a timed-out review have ended by the time its restrictions are lifted.
+#[tokio::test]
+async fn a_timed_out_review_ends_its_subagents_before_the_restrictions_are_lifted() {
+    let fixture = fixture(
+        Initiative::Suggest,
+        "[initiative]\nreview_timeout_s = 2\nidle_min = 0\n",
+    )
+    .await;
+    fixture.hold.store(true, Ordering::SeqCst);
+    fixture.hold_reports.store(true, Ordering::SeqCst);
+    let agent = add_agent(&fixture, "Delegator", Initiative::Suggest);
+    let session = fixture.daemon.project_agents().agent(&agent.id).unwrap();
+    let result = fixture.daemon.initiative_review_now(&agent.id).await;
+    assert!(result.unwrap_err().contains("timed out"));
+    let subagents: Vec<_> = session
+        .agents()
+        .into_iter()
+        .filter(|a| a.agent_id != "root")
+        .collect();
+    assert!(!subagents.is_empty());
+    for subagent in subagents {
+        let status = format!("{:?}", subagent.status);
+        assert!(status != "Running" && status != "Paused", "{status}");
+    }
+    assert_eq!(
+        session.permission_mode(),
+        imperium_api::PermissionMode::Default
+    );
+    fixture.hold.store(false, Ordering::SeqCst);
+    fixture.hold_reports.store(false, Ordering::SeqCst);
+}
+
+/// A review still queued behind a user's turn at its deadline is removed, and that turn goes
+/// on. Nothing yields between the send and the review, so the review queues behind it.
+#[tokio::test]
+async fn a_deadline_on_a_queued_review_removes_it_and_leaves_the_users_turn() {
+    let fixture = fixture(
+        Initiative::Suggest,
+        "[initiative]\nreview_timeout_s = 2\nidle_min = 0\n",
+    )
+    .await;
+    fixture.hold_reports.store(true, Ordering::SeqCst);
+    let agent = add_agent(&fixture, "Queued", Initiative::Suggest);
+    let session = fixture.daemon.project_agents().agent(&agent.id).unwrap();
+    session.send("Session held finished".into()).unwrap();
+    let result = fixture.daemon.initiative_review_now(&agent.id).await;
+    assert!(result.unwrap_err().contains("timed out"));
+    assert!(session.queue(None).unwrap().is_empty());
+    assert!(session.turn_message().is_some(), "the user's turn goes on");
+    fixture.hold_reports.store(false, Ordering::SeqCst);
+    until("the user's turn to end", || {
+        session.turn_message().is_none()
+    })
+    .await;
+    assert_eq!(fixture.reviews_seen(), 0);
+}
+
+/// The deadline belongs to the review, not to whoever waits for it: a review left to finish
+/// in the background is still cancelled.
+#[tokio::test]
+async fn a_review_nobody_waits_for_still_times_out() {
+    let fixture = fixture(
+        Initiative::Suggest,
+        "[initiative]\nreview_timeout_s = 2\nidle_min = 0\n",
+    )
+    .await;
+    fixture.hold_reports.store(true, Ordering::SeqCst);
+    let agent = add_agent(&fixture, "Stubborn", Initiative::Suggest);
+    let session = fixture.daemon.project_agents().agent(&agent.id).unwrap();
+    let review = {
+        let daemon = Arc::clone(&fixture.daemon);
+        let id = agent.id.clone();
+        tokio::spawn(async move { daemon.initiative_review_now(&id).await })
+    };
+    until("the review's turn", || session.turn_message().is_some()).await;
+    review.abort();
+    until("the deadline to cancel the review", || {
+        session.turn_message().is_none()
+            && session.permission_mode() == imperium_api::PermissionMode::Default
+    })
+    .await;
+    assert!(!session.is_stopped());
+    fixture.hold_reports.store(false, Ordering::SeqCst);
 }
 
 /// Whether any file under `dir` contains `needle`.
