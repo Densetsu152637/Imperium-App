@@ -2,8 +2,8 @@
 // Restart, a fresh conversation, what Pause stopped and the activity record. PERSIST-26B adds notes,
 // proposals and the context list below.
 
-import { useEffect, useState } from "react";
-import type { DaemonClient } from "@imperium/client";
+import { useEffect, useState, type ReactNode } from "react";
+import type { DaemonClient, SessionState } from "@imperium/client";
 import type { AgentActivityEntry, EnvironmentAgent, PersistentAgentStatus } from "@imperium/protocol";
 import { Notice } from "@imperium/ui";
 
@@ -18,6 +18,8 @@ import {
   resumeAgent,
   statusOfNotification,
 } from "../../sessions/agentPage";
+import { AgentContextList } from "./AgentContextList";
+import { AgentNotesSection } from "./AgentNotesSection";
 import { AgentStatusDisplay } from "./AgentStatusDisplay";
 
 export interface AgentPageViewProps {
@@ -39,6 +41,8 @@ export interface AgentPageViewProps {
   onRestart: () => void;
   onFresh: (question: { clearNotes: boolean } | null) => void;
   onStartFresh: (clearNotes: boolean) => void;
+  /** The notes and context sections. */
+  children?: ReactNode;
 }
 
 export function AgentPageView(props: AgentPageViewProps) {
@@ -129,6 +133,7 @@ export function AgentPageView(props: AgentPageViewProps) {
           </ul>
         )}
       </section>
+      {props.children}
     </div>
   );
 }
@@ -138,16 +143,19 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 type Props = Pick<AgentPageViewProps, "agent" | "status" | "disabled" | "onBack" | "onEdit" | "onOpenSession"> & {
   client: DaemonClient | null;
   environmentId: string;
+  /** The agent's session as the window holds it, for its context list. */
+  session?: SessionState;
 };
 
 /** The page with its daemon calls; give it a `key` of the agent's id. */
-export function AgentPage({ client, environmentId, ...rest }: Props) {
+export function AgentPage({ client, environmentId, session, ...rest }: Props) {
   const agentId = rest.agent.id;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stopped, setStopped] = useState<string[] | null>(null);
   const [activity, setActivity] = useState<AgentActivityEntry[]>([]);
   const [fresh, setFresh] = useState<{ clearNotes: boolean } | null>(null);
+  const [notesKey, setNotesKey] = useState(0);
   const ref = { environment_id: environmentId, agent_id: agentId };
 
   useEffect(() => {
@@ -202,8 +210,13 @@ export function AgentPage({ client, environmentId, ...rest }: Props) {
         void run(async (c) => {
           await freshConversation(wideningCaller(c), ref, clearNotes);
           setFresh(null);
+          // The notes section reads again when it remounts.
+          if (clearNotes) setNotesKey((key) => key + 1);
         })
       }
-    />
+    >
+      <AgentNotesSection key={notesKey} client={client} environmentId={environmentId} agentId={agentId} />
+      <AgentContextList session={session} />
+    </AgentPageView>
   );
 }

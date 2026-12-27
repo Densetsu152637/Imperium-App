@@ -19,6 +19,9 @@ Steps
 | 7b | Stop and continue | Pause, then Resume or Restart | "Stopped by Pause" lists what was stopped ("Nothing was running." when empty); the status follows the daemon's events |
 | 7c | Start over | Fresh conversation | Text says the old conversation is archived and notes are kept; checkbox "Also clear the notes"; "Start fresh conversation" or Cancel |
 | 7d | Reach it from the sidebar | The session row's menu | "Agent settings" opens this page; Rename and Archive are disabled with the reason |
+| 7e | Read and edit its notes | "Notes" on the page | Each note with the time and "by turn N" or "by you"; "Edit note", "Remove note", "Add note" (textarea, "Save note"); "Clear notes" asks "Clear every note?" (Clear or Keep) |
+| 7f | Decide on a proposed note | "Proposed notes" -> Accept or Dismiss | Accept adds it to the notes; either removes the proposal; the section is absent with none |
+| 7g | See what it reads | "Context" on the page | The latest model call by category with token counts ("No model call yet." before one) and "Loaded skills: ..." or "No skills loaded." |
 | 8 | Set initiative | In the agent's Initiative group: select "Mode" (off, suggest, act) | Applies immediately; "Review now" button (title "Ask the agent to review the environment now, without waiting for idle time") |
 | 9 | Handle a suggestion | Suggestion list "Suggestions from <agent>" -> Start or Dismiss | Start opens a session told what the suggestion says (tooltip "What the new session is told"); Dismiss moves it to "Handled suggestions"; "Work left" shows the digest |
 | 10 | Delete an agent | Delete icon -> "Delete? Its history is archived." -> Delete or Keep | Agent removed, its sessions archived |
@@ -52,3 +55,4 @@ What changed
 - 2026-12-22 UIX/5: step 8: "Review now" explains itself in a tooltip on hover and keyboard focus; a suggestion says "The agent read: …" and "The new session is told: …" in words. Not yet walked.
 - 2026-12-23 AGENT-MODEL: step 6: a model selector for an agent; not yet walked.
 - 2026-12-27 PERSIST-26A: steps 7 to 7d: the agent page, status, Pause and the session menu; not yet walked.
+- 2026-12-27 PERSIST-26B: steps 7e to 7g: notes, proposed notes and the context list; not yet walked.

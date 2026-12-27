@@ -11,7 +11,7 @@ import { useImperativeHandle, useState, type Ref } from "react";
 import type { EnvironmentInfo } from "@imperium/protocol";
 
 import { Row } from "../components/SettingsRow";
-import type { DaemonClient } from "@imperium/client";
+import type { DaemonClient, SessionState } from "@imperium/client";
 import { draftOfPermissions } from "../sessions/agents";
 import { AgentForm } from "./agents/AgentForm";
 import { AgentPage } from "./agents/AgentPage";
@@ -26,6 +26,8 @@ type Props = {
   disabled?: boolean;
   /** Opens a session the user started from an agent's suggestion. */
   onOpenSession?: (sessionId: string) => void;
+  /** An agent's session, for the context list on its page. */
+  sessionOf?: (sessionId: string) => SessionState | undefined;
   /** The agent whose page shows first. */
   initialAgent?: string;
   /** Lets the window save the open agent form (Ctrl+S). */
@@ -37,7 +39,7 @@ type Props = {
 export type EnvironmentAgentsHandle = { save: () => void };
 
 /** The agents section: the list, or the form of one agent; a new environment has none yet. */
-export function EnvironmentAgents({ environment, client, disabled, onOpenSession, initialAgent, ref, onDraftChange }: Props) {
+export function EnvironmentAgents({ environment, client, disabled, onOpenSession, initialAgent, sessionOf, ref, onDraftChange }: Props) {
   const [shown, setShown] = useState<string | null>(initialAgent ?? null);
   const statusOf = useAgentStatuses(client, environment);
   const s = useAgentState(environment, onDraftChange);
@@ -86,6 +88,7 @@ export function EnvironmentAgents({ environment, client, disabled, onOpenSession
         client={client}
         environmentId={environment.id}
         agent={page}
+        session={page.session_id ? sessionOf?.(page.session_id) : undefined}
         status={statusOf(page)}
         disabled={disabled}
         onBack={() => setShown(null)}

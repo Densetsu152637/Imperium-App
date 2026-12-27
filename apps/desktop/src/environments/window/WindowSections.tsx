@@ -26,6 +26,7 @@ export function WindowSections({ w, a, props, current }: { w: WindowState; a: Wi
         <EnvironmentAgents
           ref={agentsRef}
           initialAgent={props.agentId}
+          sessionOf={props.sessionOf}
           environment={environment}
           client={client}
           disabled={busy}

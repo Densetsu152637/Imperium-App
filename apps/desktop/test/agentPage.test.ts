@@ -131,3 +131,53 @@ test("an agent's session menu has Agent settings and says why Rename and Archive
   assert.deepEqual([item("Rename").disabled, item("Rename").reason], [true, AGENT_RENAME_REASON]);
   assert.deepEqual([item("Archive").disabled, item("Archive").reason], [true, AGENT_ARCHIVE_REASON]);
 });
+
+const notes = await import("../src/sessions/agentNotes.ts");
+const { AgentNotesView } = await import("../src/panels/agents/AgentNotesSection.tsx");
+const { AgentContextList } = await import("../src/panels/agents/AgentContextList.tsx");
+
+test("notes show the time and turn of their last change, and proposals can be decided", () => {
+  const markup = renderToStaticMarkup(
+    createElement(AgentNotesView, {
+      notes: [{ id: "n1", text: "Use pnpm", written_at: 0, turn: "7" }],
+      proposals: [{ id: "p1", text: "Prefer small commits", created_at: 0, source: "review" }],
+      draft: null,
+      clearing: false,
+      busy: false,
+      error: null,
+    } as never),
+  );
+  for (const expected of ["Use pnpm", "by turn 7", "Edit note", "Clear notes", "Prefer small commits", "Accept", "Dismiss"]) {
+    assert.ok(markup.includes(expected), expected);
+  }
+});
+
+test("editing, clearing and deciding call their methods", async () => {
+  const made: [string, unknown][] = [];
+  const caller = {
+    call: async <T>(method: string, params?: unknown) => {
+      made.push([method, params]);
+      return {} as T;
+    },
+  };
+  const ref = { environment_id: "e", agent_id: "a1" };
+  await notes.writeNote(caller, ref, "new", "n1");
+  await notes.clearNotes(caller, ref);
+  await notes.decideProposal(caller, ref, "p1", false);
+  assert.deepEqual(made, [
+    ["environments.agent_note_write", { ...ref, entry_id: "n1", text: "new" }],
+    ["environments.agent_notes_clear", ref],
+    ["environments.agent_note_decide", { ...ref, proposal_id: "p1", accept: false }],
+  ]);
+});
+
+test("the context list shows categories with sizes and the loaded skills", () => {
+  const call = (tool: string, args: unknown, ok = true) => ({ kind: "tool", tool, ok, arguments: JSON.stringify(args) });
+  const session = {
+    breakdowns: { root: { categories: [{ key: "system_base", label: "System prompt", tokens: 1200 }] } },
+    entries: [call("load_skill", { name: "pdf" }), call("call_tool", { name: "load_skill", arguments: { name: "docs" } }), call("load_skill", { name: "no" }, false)],
+  };
+  const markup = renderToStaticMarkup(createElement(AgentContextList, { session: session as never }));
+  assert.match(markup, /System prompt: /);
+  assert.match(markup, /Loaded skills: pdf, docs/);
+});

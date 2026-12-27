@@ -1,6 +1,7 @@
 // The environment window's state: the drafts of everything it edits, what it read from the daemon,
 // and what is derived from them. Its calls are in windowActions.ts, its sections in window/*.tsx.
 
+import type { SessionState } from "@imperium/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DaemonClient } from "@imperium/client";
 import type {
@@ -30,6 +31,8 @@ export interface WindowProps {
   confirmDelete?: boolean;
   /** Open on this agent's page in the Agents section. */
   agentId?: string;
+  /** A session as the app holds it, for an agent page's context list. */
+  sessionOf?: (sessionId: string) => SessionState | undefined;
   /** An environment was created or changed. */
   onSaved: (env: EnvironmentInfo) => void;
   onDeleted: (id: string) => void;
