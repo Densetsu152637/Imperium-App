@@ -216,9 +216,13 @@ fn window_of(call: &ChatCall) -> Option<u64> {
         Some(runtime.window(&entry.model, None))
     } else {
         entry.card.window
-    }?;
-    let learned = call.host.fits.limit(&entry.spec);
-    Some(learned.map_or(window, |learned| learned.min(window)))
+    };
+    // A hosted model without a table value is planned with what its refusal reported.
+    match (window, call.host.fits.limit(&entry.spec)) {
+        (Some(window), Some(learned)) => Some(window.min(learned)),
+        (window, learned) => window.or(learned),
+    }
+}
 
 /// The conversation size above which the call's request is compacted, in the units of
 /// [`measure`]: the pinned package's hook may name one under `room`'s budget, and never over
@@ -851,8 +855,7 @@ async fn shrink(call: &ChatCall, draft: &Draft, room: &Room) -> Result<Option<Dr
     if !turn.may_summarise() {
         return Ok(None);
     }
-    turn.summary_asked();
-    let Some(mut summary) = summarise(call, &messages[1..cut], allowance).await? else {
+    let Some(mut summary) = summarise(call, &messages[1..cut], allowance, budget).await? else {
         turn.summary_failed();
         return Ok(None);
     };
@@ -874,32 +877,69 @@ async fn shrink(call: &ChatCall, draft: &Draft, room: &Room) -> Result<Option<Dr
 }
 
 /// A summary of `older` in about `allowance` tokens by the call's own model, which may read what
-/// the conversation holds; `None`, with a notice, when it wrote none.
+/// the conversation holds, asked in parts that fit `window`; `None`, with a notice, when it wrote
+/// none.
 async fn summarise(
     call: &ChatCall,
     older: &[ChatMessage],
     allowance: u64,
+    window: u64,
 ) -> Result<Option<String>, HostError> {
-    call.admit()?;
-    let request = compact::summary_request(older, allowance * 3 / 4);
-    let mut stream = call.start_summary(request);
-    let failed = match collect(&mut stream, None, Some(&call.cx.compactor)).await {
-        Ok(got) => {
-            if got.end.finish == Finish::Cancelled {
-                return Err(call.cancelled());
+    let words = allowance * 3 / 4;
+    let turn = &call.host.requests;
+    let parts = compact::summary_parts(older, words, Some(window), turn.summaries_left());
+    let mut so_far: Option<String> = None;
+    let mut retried = false;
+    let mut failed = compact::NO_SUMMARY.to_owned();
+    'parts: for part in &parts {
+        let written = loop {
+            if compact::summaries_made_to_fail() {
+                failed = "IMPERIUM_TEST_FAIL_SUMMARY is set".to_owned();
+                break 'parts;
             }
-            let text = got.text.trim();
-            if !text.is_empty() {
-                return Ok(Some(text.to_owned()));
+            if turn.summaries_left() == 0 {
+                failed = "this turn made its summary calls already".to_owned();
+                break 'parts;
             }
-            "the model wrote no summary".to_owned()
+            call.admit()?;
+            turn.summary_asked();
+            let request = compact::summary_request_part(part, words, so_far.as_deref());
+            let mut stream = call.start_summary(request);
+            match collect(&mut stream, None, Some(&call.cx.compactor)).await {
+                Ok(got) => {
+                    if got.end.finish == Finish::Cancelled {
+                        return Err(call.cancelled());
+                    }
+                    let text = got.text.trim();
+                    if !text.is_empty() {
+                        break text.to_owned();
+                    }
+                    if retried {
+                        failed = "the model wrote no summary".to_owned();
+                        break 'parts;
+                    }
+                    retried = true;
+                }
+                Err(error @ (HostError::Cancelled(_) | HostError::Timeout { .. })) => {
+                    return Err(error);
+                }
+                Err(HostError::ModelFailed {
+                    message: Labelled { value, .. },
+                }) => {
+                    failed = value;
+                    break 'parts;
+                }
+                Err(error) => {
+                    failed = format!("{error:?}");
+                    break 'parts;
+                }
+            }
+        };
+        so_far = Some(written);
+        if std::ptr::eq(part, &parts[parts.len() - 1]) {
+            return Ok(so_far);
         }
-        Err(error @ (HostError::Cancelled(_) | HostError::Timeout { .. })) => return Err(error),
-        Err(HostError::ModelFailed {
-            message: Labelled { value, .. },
-        }) => value,
-        Err(error) => format!("{error:?}"),
-    };
+    }
     call.notice(format!(
         "the conversation reached its context limit inside the turn and could not be summarised: \
          {failed}"

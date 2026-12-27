@@ -7,8 +7,8 @@ use std::sync::Arc;
 use base64::Engine;
 use imperium_engine::{QueueError, Session, SwitchError};
 use imperium_protocol::agents::{
-    AgentActivityParams, AgentFreshConversationParams, AgentItemParams, AgentNoteDecideParams,
-    AgentNoteWriteParams, EnvironmentAgentActivity, EnvironmentAgentCreate,
+    AgentActivityParams, AgentActivityResult, AgentFreshConversationParams, AgentItemParams,
+    AgentNoteDecideParams, AgentNoteWriteParams, EnvironmentAgentActivity, EnvironmentAgentCreate,
     EnvironmentAgentCreateParams, EnvironmentAgentCreated, EnvironmentAgentDelete,
     EnvironmentAgentFreshConversation, EnvironmentAgentItemContinue, EnvironmentAgentItemDiscard,
     EnvironmentAgentList, EnvironmentAgentListParams, EnvironmentAgentListResult,

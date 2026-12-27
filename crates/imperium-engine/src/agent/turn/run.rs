@@ -696,6 +696,11 @@ impl Agent {
         self.emit(self.with_growing_window(breakdown));
         if let Some(usage) = completion.usage.filter(|usage| usage.prompt_tokens > 0) {
             self.last_reported = Some((self.messages.len(), usage.prompt_tokens));
+            let accepted = self
+                .accepted_prompts
+                .entry(self.model.spec.clone())
+                .or_default();
+            *accepted = (*accepted).max(usage.prompt_tokens);
         }
     }
 

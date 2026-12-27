@@ -77,12 +77,15 @@ impl Agent {
 
     /// The window a local server's own refusal reported for `model`, if this agent has had one
     /// and the runtime still plans the window it did then (a restart with a new pool starts
-    /// afresh).
+    /// afresh). For a hosted model, the window its provider reported, kept for the session.
     pub(in crate::agent) fn learned_for(&self, model: &ResolvedModel) -> Option<u64> {
+        if !model.local {
+            return self.hosted_windows.get(&model.spec).copied();
+        }
         let planned = self.planned_for(model);
         self.learned_window
             .as_ref()
-            .filter(|(id, _, then)| model.local && *id == model.model && *then == planned)
+            .filter(|(id, _, then)| *id == model.model && *then == planned)
             .map(|(_, window, _)| *window)
     }
 

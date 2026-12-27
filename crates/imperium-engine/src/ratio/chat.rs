@@ -308,7 +308,9 @@ impl ChatCall {
     /// Takes in what a refusal said about the model's window and the request's size.
     fn learn(&self, overflow: &models::Overflow, estimated: u64) {
         let fits = &self.host.fits;
-        if let Some(limit) = overflow.limit {
+        // A small figure from a remote endpoint is not believed.
+        let local = self.entry.model.local;
+        if let Some(limit) = overflow.limit.filter(|limit| local || *limit >= 4_096) {
             fits.learn_limit(&self.entry.spec, limit);
             // The runtime keeps it too, so the next agent on this model starts with it.
             let model = &self.entry.model;

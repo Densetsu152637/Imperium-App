@@ -664,3 +664,171 @@ async fn a_window_that_shrinks_between_turns_is_fitted_without_a_summary() {
         );
     }
 }
+
+/// The events that follow, until the session has been quiet for half a second.
+async fn drain(events: &mut tokio::sync::broadcast::Receiver<AgentEvent>) -> Vec<SessionEvent> {
+    let mut seen = Vec::new();
+    while let Ok(Ok(AgentEvent { event, .. })) =
+        tokio::time::timeout(Duration::from_millis(500), events.recv()).await
+    {
+        seen.push(event);
+    }
+    seen
+}
+
+fn failures(events: &[SessionEvent]) -> usize {
+    events
+        .iter()
+        .filter(|event| matches!(event, SessionEvent::TurnFailed { .. }))
+        .count()
+}
+
+#[tokio::test]
+async fn a_message_that_cannot_fit_stays_queued_and_fails_once_until_a_retry() {
+    let fixed = fixed_tokens().await;
+    let fake = Arc::new(Fake::default());
+    let script: Script = Arc::new(|_: &[Value], _: usize| Reply::Text("ok"));
+    let url = serve(Arc::clone(&fake), Summaries::Fail, script).await;
+    let dir = workspace();
+    let session = start(&url, dir.path(), fixed / 2, None, 300);
+    let mut events = session.subscribe();
+
+    session.send(RESTRICTION.into()).unwrap();
+    assert_eq!(failures(&drain(&mut events).await), 1);
+    let queued = session.queue(None).unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].text, RESTRICTION);
+
+    // A new message is only queued.
+    session.send("and then this".into()).unwrap();
+    assert_eq!(failures(&drain(&mut events).await), 0);
+    assert_eq!(session.queue(None).unwrap().len(), 2);
+
+    // A resume tries once more.
+    session.resume_work();
+    assert_eq!(failures(&drain(&mut events).await), 1);
+    assert_eq!(session.queue(None).unwrap()[0].text, RESTRICTION);
+    assert!(fake.requests.lock().unwrap().is_empty());
+
+    // A larger model clears the latch, and both messages run.
+    session
+        .set_model(model("b:model", &url, 1_000_000))
+        .await
+        .unwrap();
+    let after = drain(&mut events).await;
+    assert_eq!(failures(&after), 0, "{after:?}");
+    assert!(session.queue(None).unwrap().is_empty());
+    assert!(!fake.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_turn_blocked_after_a_round_goes_on_from_it_without_the_message_again() {
+    let fixed = fixed_tokens().await;
+    let (window, _) = window_for(fixed + 60);
+    let fake = Arc::new(Fake::default());
+    let script: Script = Arc::new(|messages: &[Value], _: usize| {
+        if messages.last().is_some_and(|m| m["role"] == "user") {
+            Reply::Read(vec!["f0.txt".into()])
+        } else {
+            Reply::Text("finished")
+        }
+    });
+    let url = serve(Arc::clone(&fake), Summaries::Fail, script).await;
+    let dir = workspace();
+    let session = start(&url, dir.path(), window, None, 300);
+    let mut events = session.subscribe();
+    session.send(RESTRICTION.into()).unwrap();
+    assert_eq!(failures(&drain(&mut events).await), 1);
+
+    session
+        .set_model(model("b:model", &url, 1_000_000))
+        .await
+        .unwrap();
+    let after = drain(&mut events).await;
+
+    assert!(
+        after
+            .iter()
+            .any(|event| matches!(event, SessionEvent::TurnCompleted { .. })),
+        "{after:?}"
+    );
+    let last = fake.turns().pop().unwrap();
+    let sent = last["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["content"] == RESTRICTION)
+        .count();
+    assert_eq!(sent, 1, "{last}");
+}
+
+#[tokio::test]
+async fn a_blocked_queue_stays_blocked_over_a_restart() {
+    let fixed = fixed_tokens().await;
+    let fake = Arc::new(Fake::default());
+    let script: Script = Arc::new(|_: &[Value], _: usize| Reply::Text("ok"));
+    let url = serve(Arc::clone(&fake), Summaries::Fail, script).await;
+    let dir = workspace();
+    let session = start(&url, dir.path(), fixed / 2, None, 300);
+    let mut events = session.subscribe();
+    session.send(RESTRICTION.into()).unwrap();
+    assert_eq!(failures(&drain(&mut events).await), 1);
+    drop(session);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let session = Session::spawn(SessionConfig {
+        model: Some(model("a:model", &url, fixed / 2)),
+        resume: true,
+        ..common::session_config(
+            "s".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join(".sessions/s.jsonl"),
+        )
+    })
+    .unwrap();
+    let mut events = session.subscribe();
+
+    assert_eq!(failures(&drain(&mut events).await), 0);
+    assert_eq!(session.queue(None).unwrap().len(), 1);
+}
+
+/// One round that reads `f0.txt` in a window with `room` tokens beside the fixed part; the request
+/// sizes, the limit and the result the last request carried.
+async fn one_read(room: u64) -> (Vec<u64>, u64, String) {
+    let fixed = fixed_tokens().await;
+    let (window, limit) = window_for(fixed + room);
+    let fake = Arc::new(Fake::default());
+    let script: Script = Arc::new(|_: &[Value], before: usize| {
+        if before == 0 {
+            Reply::Read(vec!["f0.txt".into()])
+        } else {
+            Reply::Text("finished")
+        }
+    });
+    let url = serve(Arc::clone(&fake), Summaries::Fail, script).await;
+    let dir = workspace();
+    let session = start(&url, dir.path(), window, None, 300);
+    let events = turn(&session, RESTRICTION).await;
+    assert!(completed(&events), "the turn completed: {events:?}");
+    let turns = fake.turns();
+    let result = tool_texts(turns.last().unwrap()).remove(0);
+    (request_sizes(&events), limit, result)
+}
+
+#[tokio::test]
+async fn a_result_larger_than_the_room_left_is_cut_before_the_next_request() {
+    let (sizes, limit, result) = one_read(RESULT_TOKENS / 2).await;
+
+    assert!(result.starts_with("[spilled tool result]"), "{result}");
+    assert!(
+        sizes.iter().all(|size| *size <= limit),
+        "{sizes:?} of {limit}"
+    );
+}
+
+#[tokio::test]
+async fn a_result_smaller_than_the_room_left_is_appended_unchanged() {
+    let (_, _, result) = one_read(3 * RESULT_TOKENS).await;
+
+    assert_eq!(result.matches("word ").count() as u64, RESULT_TOKENS);
+}

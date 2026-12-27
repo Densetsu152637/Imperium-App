@@ -1524,6 +1524,16 @@ If the request still does not fit, nothing is sent and the turn fails with
 what helps: a model with a larger window, releasing loaded references, or a new conversation.
 Sending the same message again does not help.
 
+A conversation that ends a turn this way stops the session's queue, so it is not retried in a loop.
+A message that could not fit even alone (the system prompt, the tools and the message) is not added
+to the conversation: the turn fails once and the message goes back to the front of the queue. A turn
+that ran out of room after a tool round keeps its rounds and is continued from them, without the
+message being sent again. New messages only queue. The queue runs again when the model, its window
+or the conversation changes, when a pin changes, or when the user resumes the session
+(`session.control` `resume`), which tries once. This is kept across a daemon restart. A model that
+cannot be measured after a switch no longer fails the turn: the steps that need no model fit the
+conversation instead.
+
 The check needs a known window; an unknown one is not guarded. A task of a single model call
 (a chunk, a title) has nothing that can give way and is sized by its caller, so only the window
 itself bounds it. When a model with a smaller window takes over a conversation and no summary
@@ -1662,6 +1672,23 @@ effort](04-models-and-routing.md#reasoning-effort) (`session.control` `set_effor
 when the session's model cannot reason. The desktop has a model picker, and an effort selector
 beside it for models that can reason, in the session footer
 ([07](07-desktop-ui.md#environments-and-sessions-implemented)).
+
+**Summary requests.** A summary is asked in parts, each sized to the window of the model that
+reads it and each carrying the summary so far: at most the summary calls the turn has left (six
+for `/compact` and a model switch). Tool results and long messages are cut harder until the
+transcript fits. An empty reply is asked again once, counted as a call. The transcript is data:
+role headings and closing tags inside messages are escaped, and the summariser is told that a
+summary never carries approvals and must keep the user's restrictions. The stored block says a
+model wrote it; blocks written by earlier releases still read.
+
+**Unknown windows and hosted refusals.** A model with no known window is given an assumed one
+(32k tokens, or the largest prompt it has accepted) that can only start a summary, never trim,
+drop or block. A hosted provider's context-length refusal (OpenAI-compatible or Anthropic wording)
+is recovered like a local one: the reported window, if at least 4096 tokens, is kept for the
+session, the conversation is shrunk and the call is sent once more.
+
+**Reading a saved cut result.** When a range read from a saved copy still does not fit, its head is
+kept and the notice names the same file: no second copy is written.
 
 ## Queueing and steering
 

@@ -76,6 +76,57 @@ impl Agent {
         }))
     }
 
+    /// Whether a new message `text` can be taken at all: the system prompt, the tools and the
+    /// message alone must fit a request, since nothing of them can give way. Asked before the
+    /// message is added, and changes nothing.
+    pub(crate) fn could_take(&self, text: &str) -> Result<(), ladder::Blocked> {
+        let Some(room) = self.context_room() else {
+            return Ok(());
+        };
+        let limit = if self.single_call {
+            room.window
+        } else {
+            room.limit
+        };
+        let (_, tools) = self.offered_tools();
+        let mut messages: Vec<imperium_api::ChatMessage> = self
+            .messages
+            .iter()
+            .filter(|message| matches!(message, imperium_api::ChatMessage::System { .. }))
+            .cloned()
+            .collect();
+        messages.push(imperium_api::ChatMessage::user(text));
+        let tokens = Request {
+            messages: &messages,
+            spans: &std::collections::HashMap::new(),
+            tools: &tools,
+        }
+        .estimate();
+        if tokens <= limit {
+            return Ok(());
+        }
+        Err(ladder::Blocked::Fixed {
+            tokens,
+            window: room.window,
+            limit,
+        })
+    }
+
+    /// What of this agent's conversation and model a blocked queue waits to see change: the
+    /// model, its window, and the messages other than the system's.
+    pub(crate) fn latch_basis(&self) -> (String, Option<u64>, usize) {
+        let messages = self
+            .messages
+            .iter()
+            .filter(|message| !matches!(message, imperium_api::ChatMessage::System { .. }))
+            .count();
+        (
+            self.model.spec.clone(),
+            self.known_window(&self.model),
+            messages,
+        )
+    }
+
     /// Ends the turn when the next request cannot be made to fit
     /// ([`Self::fit_without_model`]): the outcome to return, or None to go on. The failure
     /// carries the reason `context_blocked`, and no request was sent.
@@ -296,6 +347,9 @@ impl Agent {
             // by name: neither needs a copy.
             let saved = if cut.tool == compact::CONTEXT_LOAD || spill::is_notice(content) {
                 None
+            } else if let Some(copy) = self.copy_read_by(cut.index) {
+                // A range of a saved copy: saving it again would only hand out another file.
+                Some(copy)
             } else {
                 self.save_cut_result(&cut.tool, content)
             };
@@ -327,6 +381,24 @@ impl Agent {
         true
     }
 
+    /// The saved copy that the call answered by the result at `index` read from, if it was one.
+    fn copy_read_by(&self, index: usize) -> Option<PathBuf> {
+        let dir = self.shared.spill_dir.as_ref()?;
+        let Some(ChatMessage::Tool { tool_call_id, .. }) = self.messages.get(index) else {
+            return None;
+        };
+        let call = self.messages[..index]
+            .iter()
+            .rev()
+            .find_map(|message| match message {
+                ChatMessage::Assistant { tool_calls, .. } => {
+                    tool_calls.iter().find(|call| call.id == *tool_call_id)
+                }
+                _ => None,
+            })?;
+        saved_copy_read(&effective_call(call), dir)
+    }
+
     /// Saves the whole of a result that is about to be cut, in the session's results folder.
     /// `None` when the session has none or the result cannot be saved; the cut result then
     /// says that the rest is gone.
@@ -356,6 +428,19 @@ impl Agent {
     }
 }
 
+/// The file under `dir` that a `read_file` call names.
+fn saved_copy_read(call: &ToolCall, dir: &Path) -> Option<PathBuf> {
+    if call.function.name != "read_file" {
+        return None;
+    }
+    let arguments: serde_json::Value = serde_json::from_str(&call.function.arguments).ok()?;
+    let path = PathBuf::from(arguments["path"].as_str()?);
+    let climbs = path
+        .components()
+        .any(|part| part == std::path::Component::ParentDir);
+    (!climbs && path.starts_with(dir)).then_some(path)
+}
+
 /// `messages` with `tools` as the heuristic counts them, message by message, without asking a
 /// server: the steps that need no model must not wait for one.
 fn estimated_request(
@@ -370,4 +455,31 @@ fn estimated_request(
         tools,
     };
     TokenCounter::estimate(&request, Some(window))
+}
+
+#[cfg(test)]
+mod saved_copy_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_read_of_a_file_in_the_results_folder_names_a_saved_copy() {
+        let dir = Path::new("/session/results");
+        let call = |name: &str, path: &str| ToolCall {
+            id: "1".into(),
+            kind: "function".into(),
+            function: imperium_api::FunctionCall {
+                name: name.into(),
+                arguments: serde_json::json!({ "path": path }).to_string(),
+            },
+        };
+        let saved = "/session/results/a.txt";
+        assert_eq!(
+            saved_copy_read(&call("read_file", saved), dir),
+            Some(PathBuf::from(saved))
+        );
+        assert_eq!(saved_copy_read(&call("grep", saved), dir), None);
+        assert_eq!(saved_copy_read(&call("read_file", "src/a.rs"), dir), None);
+        let climbing = "/session/results/../a.rs";
+        assert_eq!(saved_copy_read(&call("read_file", climbing), dir), None);
+    }
 }

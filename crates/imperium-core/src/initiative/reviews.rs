@@ -126,7 +126,7 @@ impl InitiativeBook {
     }
 
     /// Whether the message with this id is a report the daemon sent the agent.
-    pub(super) fn is_report(&self, agent_id: &str, message_id: &str) -> bool {
+    pub(crate) fn is_report(&self, agent_id: &str, message_id: &str) -> bool {
         self.read(agent_id, |agent| {
             agent
                 .reports

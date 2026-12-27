@@ -23,7 +23,7 @@ impl Agent {
         allowance: u64,
         bounded: bool,
     ) -> Result<(String, String), SwitchError> {
-        let request = compact::summary_request(&self.messages[1..cut], allowance * 3 / 4);
+        let words = allowance * 3 / 4;
         // After a switch, the model the conversation was last read by.
         let first = self.previous.as_ref().unwrap_or(&self.model);
         let mut candidates = vec![first];
@@ -31,6 +31,8 @@ impl Agent {
             candidates.push(target);
         }
         let mut failures = Vec::new();
+        // An empty reply is asked again once.
+        let mut retried = false;
         // Once this agent is on a local model its conversation stays on this machine: the hosted
         // model that read it before the switch is not asked.
         let on = |model: &ResolvedModel, wanted| {
@@ -53,18 +55,18 @@ impl Agent {
                 ));
                 continue;
             }
-            if bounded {
-                let calls = self.summary_calls.load(Ordering::SeqCst);
-                if calls >= compact::ladder::MAX_SUMMARY_CALLS {
-                    failures.push(format!(
-                        "{}: not asked, this turn made its {calls} summary calls already",
-                        model.spec
-                    ));
-                    break;
-                }
-                self.summary_calls.fetch_add(1, Ordering::SeqCst);
+            let calls = self.summary_calls.load(Ordering::SeqCst);
+            if bounded && calls >= compact::ladder::MAX_SUMMARY_CALLS {
+                failures.push(format!(
+                    "{}: not asked, this turn made its {calls} summary calls already",
+                    model.spec
+                ));
+                break;
             }
-            match self.complete_summary(model, &request).await? {
+            match self
+                .summarise_in_parts(model, cut, words, bounded, &mut retried)
+                .await?
+            {
                 Ok(summary) => return Ok((summary, model.spec.clone())),
                 Err(error) => failures.push(format!("{}: {error}", model.spec)),
             }
@@ -79,6 +81,54 @@ impl Agent {
         Err(SwitchError::Summary(failures.join("; ")))
     }
 
+    /// `model`'s summary of the messages before `cut`, asked in as many parts as its window needs
+    /// and the calls left allow, each carrying the summary so far.
+    async fn summarise_in_parts(
+        &self,
+        model: &ResolvedModel,
+        cut: usize,
+        words: u64,
+        bounded: bool,
+        retried: &mut bool,
+    ) -> Result<Result<String, String>, SwitchError> {
+        let left = if bounded {
+            compact::ladder::MAX_SUMMARY_CALLS
+                .saturating_sub(self.summary_calls.load(Ordering::SeqCst))
+        } else {
+            compact::MAX_UNBOUNDED_PARTS
+        };
+        let parts = compact::summary_parts(
+            &self.messages[1..cut],
+            words,
+            self.known_window(model),
+            left,
+        );
+        let mut so_far: Option<String> = None;
+        for part in parts {
+            let request = compact::summary_request_part(&part, words, so_far.as_deref());
+            loop {
+                if bounded {
+                    let calls = self.summary_calls.load(Ordering::SeqCst);
+                    if calls >= compact::ladder::MAX_SUMMARY_CALLS {
+                        return Ok(Err(format!(
+                            "this turn made its {calls} summary calls already"
+                        )));
+                    }
+                    self.summary_calls.fetch_add(1, Ordering::SeqCst);
+                }
+                match self.complete_summary(model, &request).await? {
+                    Ok(summary) => {
+                        so_far = Some(summary);
+                        break;
+                    }
+                    Err(error) if error == compact::NO_SUMMARY && !*retried => *retried = true,
+                    Err(error) => return Ok(Err(error)),
+                }
+            }
+        }
+        Ok(so_far.ok_or_else(|| compact::NO_SUMMARY.to_string()))
+    }
+
     /// One summary call: `request` to `model`, with no tools; a local model writes it without
     /// thinking first and under [`MAX_LOCAL_SUMMARY_REPLY`]. The summary, or why there is none (a
     /// budget stop, an unreachable model, a failed call, an empty reply, or a call that took
@@ -89,6 +139,9 @@ impl Agent {
         model: &ResolvedModel,
         request: &[ChatMessage],
     ) -> Result<Result<String, String>, SwitchError> {
+        if compact::summaries_made_to_fail() {
+            return Ok(Err("IMPERIUM_TEST_FAIL_SUMMARY is set".to_string()));
+        }
         if let Some(message) = self.budget_stop_for(&model.spec).await {
             return Ok(Err(message));
         }
@@ -165,7 +218,7 @@ impl Agent {
             Ok(completion) if !completion.text.trim().is_empty() => {
                 Ok(completion.text.trim().to_string())
             }
-            Ok(_) => Err("wrote no summary".to_string()),
+            Ok(_) => Err(compact::NO_SUMMARY.to_string()),
             Err(error) => Err(error.to_string()),
         })
     }
