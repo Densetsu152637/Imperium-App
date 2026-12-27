@@ -154,27 +154,36 @@ pub(super) fn apply(
     from: &Path,
     old: &Version,
     daemon: &mut impl Daemon,
+    going_back: bool,
 ) -> anyhow::Result<()> {
-    // Before the older backup is cleared: a daemon that cannot hand over leaves it as it was.
+    // Before the backup is touched: a daemon that will not stop leaves it as it was.
     let was_running = daemon.running();
     if was_running {
-        daemon
+        let handed = daemon
             .handoff()
-            .context("the daemon could not write its handoff snapshot; nothing is changed")?;
+            .context("the daemon could not write its handoff snapshot; nothing is changed");
+        // A daemon too broken to hand off is the one being gone back from.
+        if !going_back {
+            handed?;
+        }
         daemon.stop()?;
     }
-    let swapped = fresh_previous(dir).and_then(|previous| {
+    let previous = fresh_previous(dir).and_then(|previous| {
         fs::write(previous.join(VERSION_FILE), old.to_string())?;
-        swap(dir, from, &previous)?;
         Ok(previous)
     });
-    let previous = match swapped {
+    let previous = match previous {
         Ok(previous) => previous,
         Err(error) => {
             if was_running {
                 daemon.start(dir)?;
             }
             return Err(error.context("nothing is changed"));
+        }
+    };
+    if let Err(error) = swap(dir, from, &previous) {
+        if was_running {
+            daemon.start(dir)?;
         }
     };
     match daemon.start(dir) {
@@ -193,6 +202,10 @@ pub(super) fn apply(
                     previous.display()
                 )
             })?;
+            // Handed back to the caller, which may hold the only copy of them.
+            for item in items() {
+                let _ = fs::rename(failed.path().join(&item), from.join(&item));
+            }
             if was_running {
                 daemon
                     .start(dir)
@@ -217,19 +230,27 @@ pub(super) fn rollback(dir: &Path, daemon: &mut impl Daemon) -> anyhow::Result<S
     {
         bail!("there is no earlier version to go back to");
     }
-    let current = super::parse_version(crate::cli::BUILD_VERSION)?;
     let stage = Stage::create(dir)?;
-    let applied = items()
-        .try_for_each(|item| {
-            fs::rename(previous.join(&item), stage.path().join(&item))
-                .context("could not take the earlier version out of its backup")
-        })
-        .and_then(|()| apply(dir, stage.path(), &current, daemon));
-    if let Err(error) = applied {
-        // The staged files are the only copy of the earlier version: they go back.
-        restore(&previous, stage.path(), &version).with_context(|| {
-            format!("{error:#}; and the earlier version could not be put back in its backup")
-        })?;
+    let current = super::parse_version(crate::cli::BUILD_VERSION)?;
+    let done = items()
+        .try_for_each(|item| fs::rename(previous.join(&item), stage.path().join(&item)))
+        .map_err(anyhow::Error::from)
+        .and_then(|()| apply(dir, stage.path(), &current, daemon, true));
+    if let Err(error) = done {
+        // The staged files may be the only copy of the earlier version: back where they were.
+        let mut kept = fs::create_dir_all(&previous)
+            .and_then(|()| fs::write(previous.join(VERSION_FILE), &version));
+        for item in items() {
+            let staged = stage.path().join(&item);
+            if staged.exists() {
+                kept = kept.and(fs::rename(staged, previous.join(&item)));
+            }
+        }
+        if kept.is_err() {
+            let at = stage.path().display().to_string();
+            std::mem::forget(stage);
+            return Err(error.context(format!("the earlier version is left in {at}")));
+        }
         return Err(error);
     }
     Ok(version.trim().to_string())
@@ -327,7 +348,14 @@ mod tests {
             running: true,
             ..Fake::default()
         };
-        apply(dir.path(), stage.path(), &version("1.0.0"), &mut daemon).unwrap();
+        apply(
+            dir.path(),
+            stage.path(),
+            &version("1.0.0"),
+            &mut daemon,
+            false,
+        )
+        .unwrap();
         assert!(all(dir.path(), "1.1.0"));
         assert_eq!(daemon.calls, ["handoff", "stop", "start 1.1.0"]);
         assert_eq!(rollback(dir.path(), &mut daemon).unwrap(), "1.0.0");
@@ -344,10 +372,39 @@ mod tests {
             running: true,
             ..Fake::default()
         };
-        let error = apply(dir.path(), stage.path(), &version("1.0.0"), &mut daemon).unwrap_err();
+        let error = apply(
+            dir.path(),
+            stage.path(),
+            &version("1.0.0"),
+            &mut daemon,
+            false,
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("no answer"), "{error}");
         assert!(all(dir.path(), "old"));
         assert_eq!(daemon.calls.last().unwrap(), "start old");
+    }
+
+    #[test]
+    fn a_rollback_that_fails_keeps_the_earlier_version() {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "broken");
+        let stage = Stage::create(dir.path()).unwrap();
+        put(stage.path(), "new");
+        let mut daemon = Fake::default();
+        apply(
+            dir.path(),
+            stage.path(),
+            &version("1.0.0"),
+            &mut daemon,
+            false,
+        )
+        .unwrap();
+        drop(stage);
+        daemon.running = true;
+        assert!(rollback(dir.path(), &mut daemon).is_err());
+        assert!(all(dir.path(), "new"));
+        assert!(all(&dir.path().join(PREVIOUS), "broken"));
     }
 
     #[test]
@@ -358,7 +415,16 @@ mod tests {
         put(stage.path(), "new");
         fs::remove_dir_all(stage.path().join("pets")).unwrap();
         let mut daemon = Fake::default();
-        assert!(apply(dir.path(), stage.path(), &version("1.0.0"), &mut daemon).is_err());
+        assert!(
+            apply(
+                dir.path(),
+                stage.path(),
+                &version("1.0.0"),
+                &mut daemon,
+                false
+            )
+            .is_err()
+        );
         assert!(all(dir.path(), "old"));
     }
 

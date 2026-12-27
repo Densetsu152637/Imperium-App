@@ -1020,6 +1020,25 @@ impl Workspace {
                 .is_some_and(|results| resolved.starts_with(results))
     }
 
+    /// The folders opened beside the roots: `/add-dir` and `permissions.additionalDirectories`.
+    /// The file tools reach them like a root, so whoever shows the reach lists them too.
+    #[must_use]
+    pub fn added_folders(&self) -> Vec<PathBuf> {
+        // A workspace without grants (a headless run's) opens none of them.
+        if self.own_folders_only {
+            return Vec::new();
+        }
+        self.permissions
+            .global_lists
+            .directories()
+            .iter()
+            .map(|folder| PathBuf::from(imperium_policy::permissions::expand_home(folder)))
+            .chain(self.permissions.session_folders())
+            .filter(|folder| folder.is_absolute() && folder.parent().is_some())
+            .filter_map(|folder| folder.canonicalize().ok())
+            .collect()
+    }
+
     /// Whether a canonical path may be written: `None` outside every folder and grant. The
     /// deepest folder or grant containing it decides (a grant wins over a folder at the same
     /// depth). Project worktrees count as folders.
@@ -1035,23 +1054,8 @@ impl Workspace {
         {
             return Some(false);
         }
-        // `permissions.additionalDirectories`, read on every call. An entry that is not an
-        // existing absolute folder (after `~`) opens nothing.
-        // A workspace without grants (a headless run's) opens none of them, nor a session's
-        // own (`/add-dir`).
-        let added: Vec<PathBuf> = if self.own_folders_only {
-            Vec::new()
-        } else {
-            self.permissions
-                .global_lists
-                .directories()
-                .iter()
-                .map(|folder| PathBuf::from(imperium_policy::permissions::expand_home(folder)))
-                .chain(self.permissions.session_folders())
-                .filter(|folder| folder.is_absolute() && folder.parent().is_some())
-                .filter_map(|folder| folder.canonicalize().ok())
-                .collect()
-        };
+        // Read on every call. An entry that is not an existing absolute folder opens nothing.
+        let added = self.added_folders();
         self.roots()
             .into_iter()
             .chain(worktrees.iter().map(PathBuf::as_path))

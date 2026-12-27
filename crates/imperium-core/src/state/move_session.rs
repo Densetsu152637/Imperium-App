@@ -25,6 +25,7 @@ use serde_json::Value;
 use super::helpers::{recorded_unattended, same_path};
 use super::move_reach::{Reach, widened};
 use super::{DaemonState, Placement, write_meta};
+use crate::permissions::stricter;
 use crate::workspaces;
 
 /// A session that is being moved; dropping it ends the claim.
@@ -124,22 +125,6 @@ impl MovedScratch {
 
 fn project_name(env: Option<&EnvironmentInfo>) -> &str {
     env.map_or("Unsorted", |env| env.name.as_str())
-}
-
-/// The stricter of two modes ([`PermissionMode::ALL`] goes from the strictest to the loosest).
-pub(crate) fn stricter(a: PermissionMode, b: PermissionMode) -> PermissionMode {
-    // `ask` asks for allow-listed calls and `dont_ask` runs them: only `plan` is within both.
-    if matches!(
-        (a, b),
-        (PermissionMode::Ask, PermissionMode::DontAsk)
-            | (PermissionMode::DontAsk, PermissionMode::Ask)
-    ) {
-        return PermissionMode::Plan;
-    }
-    PermissionMode::ALL
-        .into_iter()
-        .find(|mode| *mode == a || *mode == b)
-        .unwrap_or(PermissionMode::Plan)
 }
 
 /// The records of the session's own worktrees in `env`: each worktree stands in for the folders of

@@ -78,44 +78,33 @@ fn read<T>(data: &Path, root: &Path, work: impl FnOnce(&Project) -> T) -> Result
     })
 }
 
-fn hash(path: &Path) -> String {
-    let size = std::fs::metadata(path).map_or(0, |meta| meta.len());
-    if size > MAX_HASHED {
-        return format!("size:{size}");
-    }
-    std::fs::read(path).map_or_else(
-        |_| "gone".to_owned(),
-        |bytes| {
-            Sha256::digest(&bytes)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect()
-        },
-    )
-}
-
-/// The SHA-256 of the whole file, whatever its size: what a program's approval stands on.
-/// (A build file's baseline may go by size, as [`hash`] does.)
-fn full_hash(path: &Path) -> String {
-    let digest = || -> std::io::Result<String> {
-        let mut file = std::fs::File::open(path)?;
-        let mut hasher = Sha256::new();
-        let mut buffer = vec![0; 64 * 1024];
-        loop {
-            let read = std::io::Read::read(&mut file, &mut buffer)?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
-        }
-        Ok(hasher
+/// The SHA-256 of the whole file, read in pieces.
+fn digest(path: &Path) -> String {
+    let mut sha = Sha256::new();
+    let hashed = std::fs::File::open(path).and_then(|mut file| std::io::copy(&mut file, &mut sha));
+    match hashed {
+        Ok(_) => sha
             .finalize()
             .iter()
             .map(|byte| format!("{byte:02x}"))
-            .collect())
-    };
-    digest().unwrap_or_else(|_| "gone".to_owned())
+            .collect(),
+        Err(_) => "gone".to_owned(),
+    }
 }
+
+fn hash(path: &Path) -> String {
+    // What a server loads from `node_modules` is code: always compared by its bytes.
+    let code = path
+        .components()
+        .any(|part| part.as_os_str() == "node_modules")
+        && path.extension().is_some_and(|ext| ext != "json");
+    let size = std::fs::metadata(path).map_or(0, |meta| meta.len());
+    if size > MAX_HASHED && !code {
+        return format!("size:{size}");
+    }
+    digest(path)
+}
+
 
 fn name(relative: &Path) -> String {
     relative.to_string_lossy().replace('\\', "/")
@@ -125,6 +114,16 @@ fn current(root: &Path) -> BTreeMap<String, String> {
     exec_files::scan(root)
         .iter()
         .map(|relative| (name(relative), hash(&root.join(relative))))
+        .collect()
+}
+
+/// The projects whose build files are on record and not paused yet.
+pub(super) fn watched(data: &Path) -> Vec<PathBuf> {
+    load(data)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, project)| project.baseline.is_some() && project.paused.is_none())
+        .map(|(root, _)| PathBuf::from(root))
         .collect()
 }
 
@@ -245,8 +244,7 @@ pub(super) fn approved(data: &Path, root: &Path, program: &Path) -> bool {
     let Ok(program) = inside_project(root, program) else {
         return false;
     };
-    // An old record that went by size alone matches no full hash, so it asks again.
-    let now = full_hash(&program);
+    let now = digest(&program);
     read(data, root, |project| {
         project.programs.get(&key(&program)) == Some(&now)
     })
@@ -255,7 +253,7 @@ pub(super) fn approved(data: &Path, root: &Path, program: &Path) -> bool {
 
 pub(super) fn approve(data: &Path, root: &Path, program: &Path, seen: &str) -> Result<(), String> {
     let program = inside_project(root, program)?;
-    if full_hash(&program) != seen {
+    if digest(&program) != seen {
         return Err("the program changed since it was shown: look again".into());
     }
     edit(data, root, |project| {
@@ -265,7 +263,7 @@ pub(super) fn approve(data: &Path, root: &Path, program: &Path, seen: &str) -> R
 
 /// The hash a dialog shows for `program`.
 pub(super) fn program_hash(program: &Path) -> String {
-    full_hash(program)
+    digest(program)
 }
 
 #[cfg(test)]
@@ -312,6 +310,11 @@ mod tests {
         approve(&data, &root, &program, &program_hash(&program)).unwrap();
         assert!(approved(&data, &root, &program));
         std::fs::write(&program, "two").unwrap();
+        assert!(!approved(&data, &root, &program));
+        // A large program is compared by its bytes too, not by its length.
+        std::fs::write(&program, vec![1u8; 5 * 1024 * 1024]).unwrap();
+        approve(&data, &root, &program, &program_hash(&program)).unwrap();
+        std::fs::write(&program, vec![2u8; 5 * 1024 * 1024]).unwrap();
         assert!(!approved(&data, &root, &program));
         assert!(!build_code(&data, &root, "rust-analyzer"));
         set_build_code(&data, &root, "rust-analyzer", true).unwrap();

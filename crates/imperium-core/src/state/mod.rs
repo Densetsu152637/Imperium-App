@@ -81,7 +81,7 @@ mod models;
 mod move_reach;
 mod move_session;
 pub(crate) use agent_worktree::{CreateWorktreeParams, CreateWorktreeResult};
-pub(crate) use move_session::stricter;
+pub(crate) use crate::permissions::stricter;
 mod owned;
 pub use owned::OwnedRecord;
 mod pack_note;

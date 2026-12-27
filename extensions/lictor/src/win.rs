@@ -278,9 +278,10 @@ impl Ask for Windowed {
         ))
     }
 
-    fn confirm(&mut self, action_class: &str, role: &str, name: &str) -> bool {
+    fn confirm(&mut self, action_class: &str, role: &str, name: &str, text: Option<&str>) -> bool {
+        let value = text.map_or_else(String::new, |text| format!("\n\nText to write:\n{text}"));
         yes(&format!(
-            "Allow this action in {}?\n\n{action_class} on {role}: {name}",
+            "Allow this action in {}?\n\n{action_class} on {role}: {name}{value}",
             self.target_title
         ))
     }

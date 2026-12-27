@@ -223,6 +223,7 @@ pub(crate) fn check(
     if let Some(why) = evidence.as_ref().and_then(|e| stale(&proposal, e)) {
         return Err(why);
     }
+    keeps_active(paths, &read(paths)?, &proposal)?;
     let built = trial(&UserCandidates(paths.config_dir().to_path_buf()), &proposal)?;
     let version = read(paths)?
         .records
@@ -294,6 +295,42 @@ pub(crate) fn redeem(token: &str, asked: &Asked, now_ms: u64) -> Result<(), Stri
         return Err("the candidate or its evidence changed since the challenge".into());
     }
     Ok(())
+}
+
+/// Candidates are built on the package on disk, so one that takes the place of a promoted
+/// version must tune every value that version tunes, or an approved change would vanish unsaid.
+fn keeps_active(paths: &Paths, store: &Store, proposal: &Proposal) -> Result<(), String> {
+    let Some(version) = store.active.get(&proposal.package) else {
+        return Ok(());
+    };
+    let knobs = |of: &Proposal| {
+        of.inputs
+            .get("values")
+            .and_then(|values| values.as_object())
+            .filter(|_| of.tool == "propose_overlay")
+            .cloned()
+    };
+    let active = std::fs::read(version_file(
+        paths.config_dir(),
+        &proposal.package,
+        *version,
+    ))
+    .ok()
+    .and_then(|bytes| serde_json::from_slice::<Proposal>(&bytes).ok());
+    let kept = active
+        .as_ref()
+        .and_then(knobs)
+        .zip(knobs(proposal))
+        .is_some_and(|(active, new)| active.keys().all(|knob| new.contains_key(knob)));
+    if kept {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} runs promoted version {version}, which this candidate was not built on and would \
+             undo: revert that version first, or propose a change that includes its values",
+            proposal.package
+        ))
+    }
 }
 
 /// Writes the version file and the approval record. Only `harnesses.promote` calls this, after
@@ -546,6 +583,7 @@ pub(crate) fn on_evaluated(
         return Ok(false);
     }
     let mut changed = false;
+    // A standing range applies only what passed: the same bar as a promotion's block list.
     if regressed(evidence) {
         for canaried in &mut store.canaried {
             let entry = &mut canaried.entry;
@@ -558,10 +596,12 @@ pub(crate) fn on_evaluated(
                 changed = true;
             }
         }
-    } else if values.iter().all(|(knob, value)| {
-        live(&store.ranges, &proposal.package, knob, now_ms)
-            .is_some_and(|r| r.values.contains(&text(value)))
-    }) {
+    } else if evidence.blocked.is_empty()
+        && values.iter().all(|(knob, value)| {
+            live(&store.ranges, &proposal.package, knob, now_ms)
+                .is_some_and(|r| r.values.contains(&text(value)))
+        })
+    {
         for (knob, value) in values {
             store.canaried.push(Canaried {
                 entry: imperium_protocol::methods::HarnessCanaried {
@@ -591,11 +631,20 @@ fn standing<'a>(
     package: &str,
     now_ms: u64,
 ) -> Option<&'a Canaried> {
+    let stands = |c: &Canaried| {
+        !c.entry.reverted
+            && live(&store.ranges, package, &c.entry.knob, now_ms)
+                .is_some_and(|range| range.values.contains(&c.entry.value))
+    };
+    let own = |c: &Canaried| c.entry.session_id == session && c.entry.package == package;
+    // The overlay is applied whole, so every one of its knobs must still stand.
     store.canaried.iter().rev().find(|c| {
-        c.entry.session_id == session
-            && c.entry.package == package
-            && !c.entry.reverted
-            && live(&store.ranges, package, &c.entry.knob, now_ms).is_some()
+        own(c)
+            && store
+                .canaried
+                .iter()
+                .filter(|other| own(other) && other.candidate == c.candidate)
+                .all(stands)
     })
 }
 
@@ -611,7 +660,10 @@ pub(crate) fn apply_canaried(paths: &Paths, session: &str, selection: &mut Selec
         canaried.environment_id.as_deref(),
         &canaried.candidate,
     )
-    .and_then(|(proposal, _)| trial(&UserCandidates(paths.config_dir().to_path_buf()), &proposal));
+    .and_then(|(proposal, _)| {
+        keeps_active(paths, &store, &proposal)?;
+        trial(&UserCandidates(paths.config_dir().to_path_buf()), &proposal)
+    });
     match built {
         Ok(built) => {
             let mut program = built.candidate;

@@ -138,6 +138,8 @@ struct Task {
     events: Mutex<(Vec<Value>, Option<Sink>)>,
     cancel: watch::Sender<bool>,
     grants: Arc<Grants>,
+    /// Held to renew the lease with its secrets, and to drop them: never between the two.
+    renewing: Mutex<()>,
     done: AtomicBool,
 }
 
@@ -323,6 +325,7 @@ impl Sessions {
         if task.epoch != start.epoch {
             return Err("the task is held under another epoch".into());
         }
+        let _renewing = lock(&task.renewing);
         if !task.done.load(Ordering::Acquire) {
             task.grants.set(&start.grants)?;
         }
@@ -361,6 +364,7 @@ impl Sessions {
             events: Mutex::new((Vec::new(), None)),
             cancel: watch::channel(false).0,
             grants: Arc::clone(&place.grants),
+            renewing: Mutex::new(()),
             done: AtomicBool::new(false),
         });
         let key = (peer.to_string(), start.task_id.clone());
@@ -388,7 +392,12 @@ impl Sessions {
                         while task.leased() == Standing::Live {
                             tokio::time::sleep(LOOK).await;
                         }
-                        task.grants.clear();
+                        {
+                            let _renewing = lock(&task.renewing);
+                            if task.leased() != Standing::Live {
+                                task.grants.clear();
+                            }
+                        }
                         tokio::time::sleep(LOOK).await;
                     }
                 } => {}

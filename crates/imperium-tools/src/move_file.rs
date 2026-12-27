@@ -141,6 +141,13 @@ pub(crate) async fn move_file(
             fs::create_dir_all(parent).map_err(io_error)?;
         }
     }
+    // Language servers hear of every file that leaves or arrives, before it does.
+    crate::project_hooks::before_write(&from);
+    crate::project_hooks::before_write(&to);
+    for entry in move_entries(workspace, source).await?.unwrap_or_default() {
+        crate::project_hooks::before_write(&from.join(&entry));
+        crate::project_hooks::before_write(&to.join(&entry));
+    }
     let (from, to, shown) = (from, to, source.to_string());
     tokio::task::spawn_blocking(move || rename_or_copy(&from, &to))
         .await

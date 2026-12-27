@@ -429,7 +429,25 @@ impl Pool {
         link: channel::Link<S>,
         desk: Option<Desk>,
     ) {
+        self.open_channel_on(peer, right, link, desk, false);
+    }
+
+    fn open_channel_on<S: channel::Frames>(
+        self: &Arc<Self>,
+        peer: Peer,
+        right: PoolRight,
+        link: channel::Link<S>,
+        desk: Option<Desk>,
+        relayed: bool,
+    ) {
         let number = self.next_number();
+        // Marked before it is listed: it never counts as local, not even for a moment.
+        #[cfg(feature = "pool-relay")]
+        if relayed {
+            lock(&self.relay.channels).insert(number);
+        }
+        #[cfg(not(feature = "pool-relay"))]
+        let _ = relayed;
         let (close, closing) = oneshot::channel();
         // Dropping the earlier one's `close` ends it without a word to the peer.
         drop(self.take_channel(&peer.id, right));

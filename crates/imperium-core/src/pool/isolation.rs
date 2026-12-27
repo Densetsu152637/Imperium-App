@@ -352,11 +352,19 @@ impl Commands for Contained {
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
-                .kill_on_drop(true);
-            match tokio::time::timeout(COMMAND_TIME, bounded_output(&mut client)).await {
-                Ok(Ok((status, out, err))) => {
+                .kill_on_drop(true)
+                .spawn();
+            let output = async {
+                let mut child = output?;
+                let (out, err) = (child.stdout.take(), child.stderr.take());
+                let (out, err) = tokio::join!(bounded(out), bounded(err));
+                let status = child.wait().await?;
+                Ok::<_, std::io::Error>((status, out?, err?))
+            };
+            match tokio::time::timeout(COMMAND_TIME, output).await {
+                Ok(Ok((status, stdout, stderr))) => {
                     let code = format!("exit {}", status.code().unwrap_or(-1));
-                    said(&code, &out, &err)
+                    said(&code, &stdout, &stderr)
                 }
                 Ok(Err(error)) => format!("the command was not run: {error}"),
                 Err(_) => "timed out".to_string(),
@@ -365,27 +373,18 @@ impl Commands for Contained {
     }
 }
 
-/// Most bytes kept of each output of a command: more than a result is cut to.
-const KEPT_OUTPUT: u64 = 128 * 1024;
+/// What one stream of a command may leave in this process's memory.
+const RUN_OUTPUT: u64 = 4 * 1024 * 1024;
 
-/// Runs `command`, keeping the start of each output and dropping the rest as it arrives, so a
-/// command that writes without end costs this computer no memory.
-async fn bounded_output(
-    command: &mut tokio::process::Command,
-) -> std::io::Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>)> {
-    async fn kept(pipe: Option<impl tokio::io::AsyncRead + Unpin>) -> std::io::Result<Vec<u8>> {
-        use tokio::io::AsyncReadExt;
-        let mut out = Vec::new();
-        if let Some(mut pipe) = pipe {
-            (&mut pipe).take(KEPT_OUTPUT).read_to_end(&mut out).await?;
-            tokio::io::copy(&mut pipe, &mut tokio::io::sink()).await?;
-        }
-        Ok(out)
+/// The first [`RUN_OUTPUT`] bytes of `pipe`; the rest is read and dropped, so the command ends.
+async fn bounded(pipe: Option<impl tokio::io::AsyncRead + Unpin>) -> std::io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let mut kept = Vec::new();
+    if let Some(mut pipe) = pipe {
+        (&mut pipe).take(RUN_OUTPUT).read_to_end(&mut kept).await?;
+        tokio::io::copy(&mut pipe, &mut tokio::io::sink()).await?;
     }
-    let mut child = command.spawn()?;
-    let (out, err) = (child.stdout.take(), child.stderr.take());
-    let (out, err) = tokio::try_join!(kept(out), kept(err))?;
-    Ok((child.wait().await?, out, err))
+    Ok(kept)
 }
 
 #[cfg(test)]

@@ -235,7 +235,7 @@ impl Cache {
         match request {
             PoolRequest::SnapshotHave(have) => self.have(peer, &have),
             PoolRequest::SnapshotPut(put) => self.put(peer, &put),
-            PoolRequest::Forget(_) => self.forget(peer),
+            PoolRequest::Forget(gone) => self.forget(peer, &gone.task_id),
             _ => Err("not a snapshot request".to_string()),
         }
     }
@@ -452,10 +452,31 @@ impl Cache {
         std::fs::write(folder.join("used"), "").map_err(io)
     }
 
-    /// Evicts the computer's oldest projects until it is within its cap. The one just taken is
-    /// removed too, with a refusal, when it alone is over.
+    /// The object folders that task folders read through.
+    fn borrowed(&self) -> Vec<PathBuf> {
+        std::fs::read_dir(self.pool.join("git"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|task| {
+                std::fs::read_to_string(task.path().join("objects/info/alternates")).ok()
+            })
+            .flat_map(|lines| lines.lines().map(str::to_owned).collect::<Vec<_>>())
+            .filter_map(|line| Path::new(&line).canonicalize().ok())
+            .collect()
+    }
+
+    /// Evicts the computer's oldest projects until it is within its cap, never one a task still
+    /// reads. The one just taken is removed too, with a refusal, when nothing else can go.
     fn trim(&self, peer: &str, newest: &str) -> Result<(), String> {
         let root = self.peer(peer);
+        let borrowed = self.borrowed();
+        let in_use = |project: &Path| {
+            project
+                .join("repo.git/objects")
+                .canonicalize()
+                .is_ok_and(|objects| borrowed.contains(&objects))
+        };
         loop {
             if size_of(&root) <= self.limits.cache {
                 return Ok(());
@@ -464,10 +485,7 @@ impl Cache {
                 .map_err(io)?
                 .flatten()
                 .filter(|entry| {
-                    // A project a task still reads objects from stays.
-                    entry.file_name() != newest
-                        && entry.path().is_dir()
-                        && !self.borrowed(&entry.path())
+                    entry.file_name() != newest && entry.path().is_dir() && !in_use(&entry.path())
                 })
                 .min_by_key(|entry| {
                     std::fs::metadata(entry.path().join("used"))
@@ -475,7 +493,7 @@ impl Cache {
                         .unwrap_or(SystemTime::UNIX_EPOCH)
                 });
             let Some(oldest) = oldest else {
-                if !self.borrowed(&root.join(newest)) {
+                if !in_use(&root.join(newest)) {
                     remove(&root.join(newest))?;
                 }
                 return Err("the project is over this computer's cache".to_string());
@@ -484,26 +502,16 @@ impl Cache {
         }
     }
 
-    /// Whether a task's git folder reads its objects from the project folder `project`.
-    fn borrowed(&self, project: &Path) -> bool {
-        let Ok(objects) = project.join("repo.git").join("objects").canonicalize() else {
-            return false;
-        };
-        let objects = crate::safe_git::plain(&objects)
-            .to_string_lossy()
-            .replace('\\', "/");
-        std::fs::read_dir(self.pool.join("git"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|task| {
-                std::fs::read_to_string(task.path().join("objects/info/alternates"))
-                    .is_ok_and(|lines| lines.lines().any(|line| line == objects))
-            })
-    }
-
-    /// Removes the computer's uploads and the task folders made from them.
-    fn forget(&self, peer: &str) -> Result<Value, String> {
+    /// Removes one task's folder, or, for no task, the computer's uploads and every task folder
+    /// made from them.
+    fn forget(&self, peer: &str, task: &str) -> Result<Value, String> {
+        if !task.is_empty() {
+            let folder = self.pool.join("git").join(id(task)?);
+            if std::fs::read_to_string(folder.join("peer")).is_ok_and(|owner| owner == peer) {
+                remove(&folder)?;
+            }
+            return Ok(json!({}));
+        }
         for entry in std::fs::read_dir(self.pool.join("git"))
             .into_iter()
             .flatten()

@@ -710,7 +710,7 @@ impl Processes {
             _ => None,
         };
         // Language servers are told, so the project's build files are watched while it lives.
-        let hooked = crate::project_hooks::background(workspace.root());
+        let hooked = crate::project_hooks::background(&workspace.command_roots());
         let mut capped =
             caps::Capped::spawn(process, spec, false, container_run.map(|run| run.guard))?;
         let killer = match capped.handle() {

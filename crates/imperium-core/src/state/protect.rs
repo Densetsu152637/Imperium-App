@@ -358,6 +358,8 @@ pub(super) fn hide_credentials_from_os_tier(paths: &Paths, settings: &Settings) 
     imperium_tools::leave_writable_in_guards([
         settings.workspaces.root(paths),
         paths.data_dir().join("worktrees"),
+        // A confined language server builds into its cache.
+        paths.data_dir().join("lsp-cache"),
     ]);
 }
 
@@ -373,6 +375,9 @@ mod tests {
             .settings()
             .expect("the default settings");
         protect_extension_dirs(&paths, &settings);
+        assert!(imperium_policy::permissions::refused_write(
+            &paths.data_dir().join(crate::lang::APPROVALS_FILE)
+        ));
         let note = paths.data_dir().join(AGENT_NOTES_DIR).join("a1.json");
         assert!(imperium_policy::permissions::refused_write(
             &note.to_string_lossy()

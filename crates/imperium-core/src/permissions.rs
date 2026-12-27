@@ -20,6 +20,7 @@ use imperium_protocol::methods::{EnvironmentUpdateParams, UNSORTED_ENVIRONMENT};
 use imperium_protocol::permissions as wire;
 
 use crate::state::DaemonState;
+use imperium_protocol::session::PermissionMode;
 
 /// The rules sessions hold, kept current as the user changes them.
 #[derive(Debug, Default)]
@@ -230,6 +231,22 @@ pub(crate) fn profile_rules(permissions: &AgentPermissions) -> ProfileRules {
         plugins: list(permissions.plugins, &permissions.plugin_names),
         local_files_only: permissions.local_files_only,
     }
+}
+
+/// The stricter of two modes ([`PermissionMode::ALL`] goes from the strictest to the loosest).
+pub(crate) fn stricter(a: PermissionMode, b: PermissionMode) -> PermissionMode {
+    // `ask` asks for allow-listed calls and `dont_ask` runs them: only `plan` is within both.
+    if matches!(
+        (a, b),
+        (PermissionMode::Ask, PermissionMode::DontAsk)
+            | (PermissionMode::DontAsk, PermissionMode::Ask)
+    ) {
+        return PermissionMode::Plan;
+    }
+    PermissionMode::ALL
+        .into_iter()
+        .find(|mode| *mode == a || *mode == b)
+        .unwrap_or(PermissionMode::Plan)
 }
 
 /// The strictest profile there is: local files only, no servers, no plugins.

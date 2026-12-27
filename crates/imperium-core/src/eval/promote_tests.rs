@@ -170,6 +170,9 @@ fn a_range_canaries_without_a_version_expires_and_reverts() {
     worse.change.canary_passed = false;
     assert!(on_evaluated(&paths, None, &proposal(), &worse, 3).unwrap());
     assert!(list(&paths, 3).unwrap().canaried.iter().all(|c| c.reverted));
+    let mut blocked = evidence();
+    blocked.blocked.push("the second run disagrees".into());
+    assert!(!on_evaluated(&paths, None, &proposal(), &blocked, 4).unwrap());
     assert!(run(4));
     revoke(&paths, "user:consul", "turns").unwrap();
     assert!(standing(&read(&paths).unwrap(), "s", "user:consul", 5).is_none());
@@ -219,4 +222,24 @@ fn choosing_another_variant_replaces_the_first_and_one_revert_clears_it() {
     store.active.insert("user:aedile".into(), 3);
     assert_eq!(previous_of(&store, "user:aedile", true), Some(1));
     assert_eq!(previous_of(&store, "user:aedile", false), Some(3));
+}
+
+#[test]
+fn revoking_one_knob_withdraws_the_whole_overlay() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::in_one_folder(home.path());
+    let mut both = proposal();
+    both.inputs = serde_json::json!({ "values": { "turns": 3, "width": 2 } });
+    for (knob, value) in [("turns", "3"), ("width", "2")] {
+        let range = HarnessRange {
+            package: "user:consul".into(),
+            knob: knob.into(),
+            values: vec![value.into()],
+            expires_ms: Some(u64::MAX),
+        };
+        grant(&paths, &range, 0).unwrap();
+    }
+    assert!(on_evaluated(&paths, None, &both, &evidence(), 1).unwrap());
+    revoke(&paths, "user:consul", "width").unwrap();
+    assert!(standing(&read(&paths).unwrap(), "s", "user:consul", 2).is_none());
 }

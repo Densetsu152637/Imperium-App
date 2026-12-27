@@ -35,34 +35,41 @@ pub(crate) fn before_write(path: &Path) {
 }
 
 /// Held while a command runs; dropping it says the command ended.
-pub(crate) struct CommandRun(PathBuf);
+pub(crate) struct CommandRun(Vec<PathBuf>);
 
-pub(crate) fn command(root: &Path) -> CommandRun {
-    hooks().iter().for_each(|hook| hook.command_started(root));
-    CommandRun(root.to_path_buf())
+/// `roots`: every folder the command may write in.
+pub(crate) fn command(roots: &[PathBuf]) -> CommandRun {
+    for root in roots {
+        hooks().iter().for_each(|hook| hook.command_started(root));
+    }
+    CommandRun(roots.to_vec())
 }
 
 impl Drop for CommandRun {
     fn drop(&mut self) {
-        hooks().iter().for_each(|hook| hook.command_ended(&self.0));
+        for root in &self.0 {
+            hooks().iter().for_each(|hook| hook.command_ended(root));
+        }
     }
 }
 
 /// Held while a background command and what it left running live.
-pub(crate) struct BackgroundRun(PathBuf);
+pub(crate) struct BackgroundRun(Vec<PathBuf>);
 
-pub(crate) fn background(root: &Path) -> BackgroundRun {
-    hooks()
-        .iter()
-        .for_each(|hook| hook.background_started(root));
-    BackgroundRun(root.to_path_buf())
+pub(crate) fn background(roots: &[PathBuf]) -> BackgroundRun {
+    for root in roots {
+        hooks()
+            .iter()
+            .for_each(|hook| hook.background_started(root));
+    }
+    BackgroundRun(roots.to_vec())
 }
 
 impl Drop for BackgroundRun {
     fn drop(&mut self) {
-        hooks()
-            .iter()
-            .for_each(|hook| hook.background_ended(&self.0));
+        for root in &self.0 {
+            hooks().iter().for_each(|hook| hook.background_ended(root));
+        }
     }
 }
 
@@ -104,8 +111,8 @@ mod tests {
         let root = PathBuf::from("hook-test-root");
         let seen = Arc::new(Seen(root.clone(), Mutex::new(Vec::new())));
         add_project_hook(seen.clone());
-        drop(command(&root));
-        drop(background(&root));
+        drop(command(std::slice::from_ref(&root)));
+        drop(background(std::slice::from_ref(&root)));
         assert_eq!(
             *seen.1.lock().unwrap(),
             ["started", "ended", "background started", "background ended"]

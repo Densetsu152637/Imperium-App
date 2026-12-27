@@ -50,30 +50,63 @@ pub fn patterns(root: &Path, watchers: &[Value]) -> Option<Vec<String>> {
 }
 
 /// Whether `path` matches a pattern: `**` any folders, `*` and `?` within a name, `{a,b}`.
+/// A pattern with more alternatives than [`MAX_EXPANSIONS`] matches nothing.
 #[must_use]
 pub fn matches(pattern: &str, path: &Path) -> bool {
     let path = path.to_string_lossy().replace('\\', "/");
-    if let Some((head, rest)) = pattern.split_once('{')
-        && let Some((choices, tail)) = rest.split_once('}')
-    {
-        return choices
-            .split(',')
-            .take(32)
-            .any(|choice| matches(&format!("{head}{choice}{tail}"), Path::new(&path)));
-    }
-    let pattern: Vec<&str> = pattern.split('/').collect();
     let path: Vec<&str> = path.split('/').collect();
-    segments(&pattern, &path)
+    expand(pattern).is_some_and(|patterns| {
+        patterns
+            .iter()
+            .any(|pattern| segments(&pattern.split('/').collect::<Vec<_>>(), &path))
+    })
 }
 
-fn segments(pattern: &[&str], path: &[&str]) -> bool {
-    match pattern.split_first() {
-        None => path.is_empty(),
-        Some((&"**", rest)) => (0..=path.len()).any(|skip| segments(rest, &path[skip..])),
-        Some((first, rest)) => path.split_first().is_some_and(|(name, tail)| {
-            name_matches(first.as_bytes(), name.as_bytes()) && segments(rest, tail)
-        }),
+/// A server's pattern is untrusted: its braces multiply.
+const MAX_EXPANSIONS: usize = 64;
+
+fn expand(pattern: &str) -> Option<Vec<String>> {
+    let mut open = vec![pattern.to_owned()];
+    let mut done = Vec::new();
+    while let Some(pattern) = open.pop() {
+        if let Some((head, rest)) = pattern.split_once('{')
+            && let Some((choices, tail)) = rest.split_once('}')
+        {
+            open.extend(
+                choices
+                    .split(',')
+                    .take(MAX_EXPANSIONS + 1)
+                    .map(|choice| format!("{head}{choice}{tail}")),
+            );
+        } else {
+            done.push(pattern);
+        }
+        if open.len() + done.len() > MAX_EXPANSIONS {
+            return None;
+        }
     }
+    Some(done)
+}
+
+/// Matched by a table over the path, never by backtracking.
+fn segments(pattern: &[&str], path: &[&str]) -> bool {
+    // `reached[n]`: the pattern so far can cover exactly the first `n` names.
+    let mut reached = vec![false; path.len() + 1];
+    reached[0] = true;
+    for part in pattern {
+        if *part == "**" {
+            for n in 1..reached.len() {
+                reached[n] |= reached[n - 1];
+            }
+        } else {
+            for n in (1..reached.len()).rev() {
+                reached[n] =
+                    reached[n - 1] && name_matches(part.as_bytes(), path[n - 1].as_bytes());
+            }
+            reached[0] = false;
+        }
+    }
+    reached[path.len()]
 }
 
 fn name_matches(pattern: &[u8], name: &[u8]) -> bool {
@@ -97,6 +130,14 @@ fn name_matches(pattern: &[u8], name: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hostile_pattern_is_answered_at_once() {
+        let path = Path::new("a/b/c/d/e/f/g/h/i/j/k/l/m.rs");
+        assert!(!matches(&format!("{}x", "**/".repeat(300)), path));
+        assert!(!matches(&"{a,b}".repeat(100), path));
+        assert!(matches("**/**/*.rs", path));
+    }
 
     #[test]
     fn a_registration_outside_the_folder_is_refused() {
