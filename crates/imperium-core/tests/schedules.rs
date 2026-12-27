@@ -1493,3 +1493,50 @@ async fn do_not_disturb_holds_a_due_run_until_the_user_runs_it_now() {
     let run = run_as(&mut app, &id, ENDED, 30).await;
     assert_eq!(run["status"], "completed", "{run}");
 }
+
+#[tokio::test]
+async fn a_run_the_daemon_stopped_before_it_began_is_made_up() {
+    let home = tempfile::tempdir().unwrap();
+    let due = chrono::Local::now() - chrono::Duration::hours(1);
+    let runs = imperium_config::Paths::under(home.path())
+        .data_dir()
+        .join("schedules");
+    std::fs::create_dir_all(&runs).unwrap();
+    let deferred = json!({"run_id": "report-1", "task_id": "report", "trigger": "at",
+        "due": due.to_rfc3339(), "status": "deferred"});
+    std::fs::write(runs.join("runs.jsonl"), format!("{deferred}\n")).unwrap();
+
+    let folder = home.path().display().to_string().replace('\\', "/");
+    // Due far in the future: only the owed run can start it.
+    let config = format!(
+        r#"
+        [models]
+        default = "fake:model"
+        [endpoints.fake]
+        base_url = "{model}"
+        [memory]
+        enabled = false
+
+        [[schedules]]
+        id = "report"
+        trigger = {{ at = "2099-01-01 00:00" }}
+        action = {{ project = "{folder}", agent = "ping" }}
+        "#,
+        model = fake_model().await
+    );
+    let settings = common::config::settings(config);
+    let daemon = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+    daemon.start_scheduler();
+    let mut app = user(&daemon);
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let answer = call(&mut app, "schedules.history", json!({"id": "report"})).unwrap();
+            if answer["runs"].as_array().unwrap().len() > 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the owed run is made up");
+}
