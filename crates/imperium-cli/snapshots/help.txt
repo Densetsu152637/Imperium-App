@@ -5281,8 +5281,11 @@ Options:
       --env <ENV>
           
 
-      --budget <USD>
-          Most US dollars the run may spend
+      --budget <TOKENS>
+          Most tokens the run may use
+
+      --wall <DURATION>
+          Most time the run may take, such as `30m` or `2h`
 
       --max-agents <N>
           Most agents the run may start

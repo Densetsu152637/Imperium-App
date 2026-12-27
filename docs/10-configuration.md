@@ -856,3 +856,18 @@ the loaded model's own record. `scheduler.hardware_lock` applies: `off`, or no l
 capacity alone. Hosted models take neither. An agent's own subagents run on its place.
 
 Stopping or archiving a run cancels every agent of it; nothing of it goes on later.
+
+## Workflow run commands
+
+`imperium workflow` (also `workflows`) drives the `workflows.*` methods, locally or with `--remote`.
+
+- `list [--json]`: the workflows that can be run.
+- `run <name> [--arg k=v]... [--env e] [--budget tokens] [--wall 30m] [--max-agents n] [--detach]
+  [--hosted-strong] [--read-only]`: unknown or missing arguments fail before the run starts.
+  Without `--detach` the tree is printed as it goes; permission requests and questions are asked on
+  a terminal and refused without one; Ctrl-C stops the run, which stays resumable. Without `--env`
+  the environment holding the current folder is used. Hosted `strong` models stay off without
+  `--hosted-strong`, and a run that states no limits gets the defaults.
+- `status <id> [--json]`, `resume <id>`, `stop <id>`. A run that failed, was stopped or exceeded
+  its budget exits non-zero.
+- `resolve` shows a load manifest.
