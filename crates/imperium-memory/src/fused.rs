@@ -1,7 +1,7 @@
 //! Fused retrieval of memories: a term arm, a vector arm when an embedding model is given, a
 //! mention arm that needs no model, and one hop of link expansion (docs/17-memory.md).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::graph::{self, LinkKind};
@@ -17,6 +17,18 @@ const EXPANDED: usize = 5;
 const HOP: f64 = 0.5;
 /// The most entries embedded in one search; the rest follow in later ones.
 const EMBED_BATCH: usize = 32;
+/// Personalized PageRank (MG/7): the share of a step that follows an edge, and how many steps.
+const DAMPING: f64 = 0.5;
+const ITERATIONS: usize = 20;
+
+/// How scores spread over links after fusion. Only [`OneHop`](Self::OneHop) is used by the
+/// product; [`PageRank`](Self::PageRank) is an experiment for the evaluation to compare.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Spread {
+    #[default]
+    OneHop,
+    PageRank,
+}
 
 /// An embedding model, and where its vectors are cached.
 pub struct Vectors<'a> {
@@ -38,6 +50,16 @@ pub struct Query<'a> {
 /// Those of `pool` that bear on the query, best first, the other side of a contradiction with
 /// them. `pool` holds only the entries that may be returned.
 pub fn retrieve(pool: &[Entry], query: &Query<'_>, vectors: Option<&Vectors<'_>>) -> Vec<Entry> {
+    retrieve_with(pool, query, vectors, Spread::OneHop)
+}
+
+/// [`retrieve`] with the way scores spread chosen.
+pub fn retrieve_with(
+    pool: &[Entry],
+    query: &Query<'_>,
+    vectors: Option<&Vectors<'_>>,
+    spread: Spread,
+) -> Vec<Entry> {
     let mut arms = vec![
         ranked(crate::score(pool, query.text), 0.0),
         ranked(mention_scores(pool, query), 0.0),
@@ -46,9 +68,13 @@ pub fn retrieve(pool: &[Entry], query: &Query<'_>, vectors: Option<&Vectors<'_>>
         arms.push(vector_arm(pool, query, vectors));
     }
     let mut scores: HashMap<usize, f64> = retrieval::fuse(&arms).into_iter().collect();
-    expand(pool, &mut scores);
-    let mut order: Vec<(usize, f64)> = scores.into_iter().collect();
-    order.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    let order = match spread {
+        Spread::OneHop => {
+            expand(pool, &mut scores);
+            by_score(&scores)
+        }
+        Spread::PageRank => page_rank(pool, &scores),
+    };
     let chosen = order
         .into_iter()
         .take(query.limit)
@@ -162,14 +188,94 @@ fn mention_scores(pool: &[Entry], query: &Query<'_>) -> Vec<f64> {
         .collect()
 }
 
-/// One hop from the best hits, over links in either direction.
-fn expand(pool: &[Entry], scores: &mut HashMap<usize, f64>) {
-    let weight = |kind| match kind {
+fn by_score(scores: &HashMap<usize, f64>) -> Vec<(usize, f64)> {
+    let mut order: Vec<(usize, f64)> = scores.iter().map(|(&at, &score)| (at, score)).collect();
+    order.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    order
+}
+
+/// What a link of each kind is worth.
+fn weight(kind: LinkKind) -> f64 {
+    match kind {
         LinkKind::DependsOn | LinkKind::Contradicts => 1.0,
         LinkKind::Related => 0.6,
         // Neither names another entry, and what is superseded is not in the pool.
         LinkKind::Supersedes | LinkKind::AppliesTo | LinkKind::DerivedFrom => 0.0,
-    };
+    }
+}
+
+/// Personalized PageRank seeded by the best fused hits, over the typed links (either direction)
+/// and a node for every mention key two or more entries share. Fused hits it does not reach keep
+/// their order after those it does; with no edge or no seed the fused order stands.
+fn page_rank(pool: &[Entry], scores: &HashMap<usize, f64>) -> Vec<(usize, f64)> {
+    let fused = by_score(scores);
+    let mut edges: Vec<Vec<(usize, f64)>> = vec![Vec::new(); pool.len()];
+    for (from, entry) in pool.iter().enumerate() {
+        for link in graph::links(entry) {
+            let weight = weight(link.kind);
+            for (to, other) in pool.iter().enumerate() {
+                if to != from && weight > 0.0 && other.name == link.target {
+                    edges[from].push((to, weight));
+                    edges[to].push((from, weight));
+                }
+            }
+        }
+    }
+    let mut mentioned: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (at, entry) in pool.iter().enumerate() {
+        for key in exact_keys(entry) {
+            mentioned.entry(key).or_default().push(at);
+        }
+    }
+    for having in mentioned.into_values().filter(|having| having.len() > 1) {
+        let node = edges.len();
+        edges.push(having.iter().map(|&at| (at, 1.0)).collect());
+        for at in having {
+            edges[at].push((node, 1.0));
+        }
+    }
+    let seeds = &fused[..fused.len().min(EXPANDED)];
+    let total: f64 = seeds.iter().map(|(_, score)| score).sum();
+    if total <= 0.0 || edges.iter().all(Vec::is_empty) {
+        return fused;
+    }
+    let mut teleport = vec![0.0; edges.len()];
+    for &(at, score) in seeds {
+        teleport[at] = score / total;
+    }
+    let mut mass = teleport.clone();
+    for _ in 0..ITERATIONS {
+        let mut next = vec![0.0; edges.len()];
+        let mut jump = 1.0 - DAMPING;
+        for (from, out) in edges.iter().enumerate() {
+            let sum: f64 = out.iter().map(|(_, weight)| weight).sum();
+            if sum <= 0.0 {
+                jump += DAMPING * mass[from];
+                continue;
+            }
+            for &(to, weight) in out {
+                next[to] += DAMPING * mass[from] * weight / sum;
+            }
+        }
+        for (at, share) in teleport.iter().enumerate() {
+            next[at] += jump * share;
+        }
+        mass = next;
+    }
+    let reached = mass
+        .iter()
+        .take(pool.len())
+        .enumerate()
+        .filter(|(_, mass)| **mass > 0.0)
+        .map(|(at, &mass)| (at, mass))
+        .collect();
+    let mut order = by_score(&reached);
+    order.extend(fused.into_iter().filter(|(at, _)| mass[*at] <= 0.0));
+    order
+}
+
+/// One hop from the best hits, over links in either direction.
+fn expand(pool: &[Entry], scores: &mut HashMap<usize, f64>) {
     let mut best: Vec<(usize, f64)> = scores.iter().map(|(&at, &score)| (at, score)).collect();
     best.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     for (at, score) in best.into_iter().take(EXPANDED) {
@@ -362,5 +468,32 @@ mod tests {
             )),
             ["build", "cache"]
         );
+    }
+}
+
+#[cfg(test)]
+mod page_rank_tests {
+    use super::*;
+
+    #[test]
+    fn without_edges_the_fused_order_stands() {
+        let data = tempfile::tempdir().unwrap();
+        let store = crate::Store::new(data.path());
+        for (name, body) in [("alpha", "deploy"), ("beta", "deploy deploy")] {
+            store
+                .save(crate::NewEntry {
+                    name: name.into(),
+                    description: body.into(),
+                    kind: "user".into(),
+                    scope: crate::Scope::Global,
+                    source: "test".into(),
+                    body: body.into(),
+                })
+                .unwrap();
+        }
+        let pool = store.list();
+        let scores = HashMap::from([(0, 0.1), (1, 0.2)]);
+        assert_eq!(page_rank(&pool, &scores), by_score(&scores));
+        assert_eq!(page_rank(&pool, &HashMap::new()), Vec::new());
     }
 }

@@ -534,3 +534,7 @@ folder that holds a `Memory.md`, and line endings are not rewritten.
   tools and sandboxed commands cannot reach it, and a command that names it asks.
 - Without git, or if a commit fails, the write still happens; the daemon logs one warning and
   `memory.history` returns it.
+
+## PageRank experiment (MG/7)
+
+`fused::retrieve_with(.., Spread::PageRank)` spreads the fused scores by personalized PageRank (damping 0.5, 20 iterations, seeds the top fused hits, edges the typed links and shared mention keys). It is not a setting: the product uses one hop, and the evaluation decides whether this is kept.
