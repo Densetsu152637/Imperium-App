@@ -76,7 +76,7 @@ async fn computers(bridge: State<'_, Bridge>) -> Result<Vec<ComputerView>, Bridg
     Ok(bridge.computers())
 }
 
-/// Pairs with a computer from a link or typed details, as the phone named `device`.
+/// Pairs with a computer from a pairing link, as the phone named `device`.
 #[tauri::command]
 async fn pair(
     app: AppHandle,
