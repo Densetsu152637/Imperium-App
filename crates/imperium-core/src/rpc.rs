@@ -262,6 +262,8 @@ pub struct Connection {
     handshake_done: bool,
     /// For a paired phone: the only methods it may call.
     allowed: Option<Vec<&'static str>>,
+    /// The paired phone's id, for the log.
+    pub(crate) device: Option<String>,
     /// What the client called itself in the handshake.
     client_name: Option<String>,
     /// The evaluation sessions this connection made (a prompt preview's too, while it runs):
@@ -318,6 +320,7 @@ impl Connection {
             state,
             handshake_done: false,
             allowed: None,
+            device: None,
             client_name: None,
             eval_sessions: Arc::default(),
             peer: None,
@@ -407,6 +410,7 @@ impl Connection {
             state,
             handshake_done: false,
             allowed: Some(allowed),
+            device: None,
             client_name: None,
             eval_sessions: Arc::default(),
             peer: None,

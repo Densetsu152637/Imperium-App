@@ -50,7 +50,8 @@ async fn serve(mut socket: WebSocket, daemon: Arc<DaemonState>, unfinished: Owne
     };
     drop(unfinished);
     let announcements = daemon.announcements();
-    let connection = Connection::restricted(Arc::clone(&daemon), admission.methods);
+    let mut connection = Connection::restricted(Arc::clone(&daemon), admission.methods);
+    connection.device = Some(admission.device.clone());
     let socket = NoiseSocket {
         socket,
         channel,

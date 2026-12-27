@@ -305,6 +305,8 @@ pub fn run() {
     });
     builder
         .invoke_handler(tauri::generate_handler![
+            #[cfg(feature = "e2e")]
+            e2e::e2e_pet_shown,
             app_ready,
             computers,
             get_lock,

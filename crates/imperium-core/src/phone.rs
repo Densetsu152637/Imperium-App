@@ -722,7 +722,8 @@ async fn upgrade(
     ws.protocols(["imperium.v0"])
         .on_upgrade(move |socket| async move {
             let announcements = daemon.announcements();
-            let connection = Connection::restricted(Arc::clone(&daemon), admission.methods);
+            let mut connection = Connection::restricted(Arc::clone(&daemon), admission.methods);
+            connection.device = Some(admission.device.clone());
             // The token was checked above, once; a revocation since then ends the connection, even
             // one that is stuck sending. It goes first, so no request is read after it.
             tokio::select! {

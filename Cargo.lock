@@ -3474,11 +3474,13 @@ version = "0.2.0"
 dependencies = [
  "imperium-config",
  "imperium-core",
+ "imperium-pets",
  "imperium-phone-link",
  "imperium-protocol",
  "serde_json",
  "tempfile",
  "tokio",
+ "tracing-subscriber",
 ]
 
 [[package]]
