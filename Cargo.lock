@@ -3486,6 +3486,7 @@ dependencies = [
  "imperium-config",
  "imperium-core",
  "imperium-protocol",
+ "imperium-remote-proto",
  "ring",
  "rustls",
  "rustls-platform-verifier",

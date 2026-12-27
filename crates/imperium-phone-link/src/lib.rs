@@ -30,6 +30,7 @@ mod connection;
 mod credential;
 mod error;
 pub mod fake;
+mod noise;
 mod pair_uri;
 mod pairing;
 mod reconnect;
@@ -40,7 +41,10 @@ mod transport;
 pub use connection::Connection;
 pub use credential::{Credential, CredentialError, MemoryCredential, Token};
 pub use error::LinkError;
-pub use pair_uri::{PairAddress, PairTransport, PairTrust, PairUri, PairUriError};
+pub use noise::NoiseTransport;
+pub use pair_uri::{
+    NoiseOffer, PairAddress, PairTransport, PairTrust, PairUri, PairUriError, hex_key,
+};
 pub use pairing::{PAIRING_URI_PREFIX, PairingUri, PairingUriError};
 pub use reconnect::{Backoff, connect_with_retry, random_unit};
 pub use spki::spki_of_certificate;

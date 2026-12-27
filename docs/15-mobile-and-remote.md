@@ -108,6 +108,17 @@ On Android a periodic job, every 15 minutes and kept across restarts, also check
 approvals with the app closed; it lists them and never answers. Two switches in Settings turn
 notifications and that check off. iOS notifies only while the app is open.
 
+### The app pairs by keys
+
+The link of `imperium phone pair --qr` is version 2: the address of `/noise`, the certificate key to
+pin, the computer's Noise public key and a one-time secret that lives 120 seconds. The app scans or
+pastes it and runs `IKpsk1` inside the TLS WebSocket; the computer records the phone's public key in
+`devices.json` once the first message decrypts, and the secret works once. Five failed tries
+withdraw it. Later connections run `IK`, and no token is sent. Frames are at most 65535 bytes; a
+reply may be up to 16 MiB, a request up to 4 MiB. An unknown or revoked key closes with 4401. The
+computer's private key is the secret `imperium.remote.noise`. Manual entry with a code, the browser
+app and phones paired before keep using a token.
+
 ## Scope
 
 - List paired computers, their projects, and sessions; see live status and telemetry.

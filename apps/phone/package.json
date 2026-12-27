@@ -16,6 +16,7 @@
     "@imperium/client": "workspace:*",
     "@imperium/ui": "workspace:*",
     "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-barcode-scanner": "2",
     "lucide-react": "1.61.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
