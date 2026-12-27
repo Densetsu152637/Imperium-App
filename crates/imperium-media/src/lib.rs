@@ -245,7 +245,8 @@ impl Media {
             .speech
             .as_ref()
             .ok_or(MediaError::NotConfigured("speech"))?;
-        Ok(generator.mp3(http, text, voice, speed).await?.bytes)
+        let voice = voice.unwrap_or_else(|| generator.default_voice());
+        generator.speak_mp3(http, text, voice, speed).await
     }
 
     /// Transcribes an audio file inside `root`.
@@ -271,25 +272,30 @@ impl Media {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "audio".into());
-        self.transcribe_bytes(http, bytes, &name).await
+        self.transcribe_bytes(http, bytes, &name, None).await
     }
 
     /// Transcribes recorded audio (push-to-talk); `file_name`'s extension tells the service
-    /// the format, such as `speech.webm`.
+    /// the format, such as `speech.webm`. `language` is a language tag, or `None` to let the
+    /// service detect it (the field is then not sent).
     pub async fn transcribe_bytes(
         &self,
         http: &reqwest::Client,
         bytes: Vec<u8>,
         file_name: &str,
+        language: Option<&str>,
     ) -> Result<String, MediaError> {
         let service = self
             .transcription
             .as_ref()
             .ok_or(MediaError::NotConfigured("transcription"))?;
         let part = reqwest::multipart::Part::bytes(bytes).file_name(file_name.to_string());
-        let form = reqwest::multipart::Form::new()
+        let mut form = reqwest::multipart::Form::new()
             .text("model", service.model.clone())
             .part("file", part);
+        if let Some(language) = language {
+            form = form.text("language", language.to_string());
+        }
         let response = authorized(
             http.post(format!("{}/audio/transcriptions", service.base_url)),
             service,
@@ -590,5 +596,46 @@ mod tests {
             generators.build("anything", &configured).unwrap().model(),
             "sdxl"
         );
+    }
+}
+
+#[cfg(test)]
+mod language_tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_hosted_request_carries_the_language_only_when_one_is_chosen() {
+        let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = Arc::clone(&bodies);
+        let app = axum::Router::new().route(
+            "/v1/audio/transcriptions",
+            axum::routing::post(move |body: String| async move {
+                seen.lock().unwrap().push(body);
+                axum::Json(json!({"text": "ok"}))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let media = Media {
+            transcription: Some(Service {
+                base_url,
+                api_key: None,
+                model: "whisper-1".into(),
+            }),
+            ..Media::default()
+        };
+        let http = reqwest::Client::new();
+        for language in [Some("de"), None] {
+            media
+                .transcribe_bytes(&http, vec![1], "speech.wav", language)
+                .await
+                .unwrap();
+        }
+        let bodies = bodies.lock().unwrap();
+        assert!(bodies[0].contains("name=\"language\"\r\n\r\nde"));
+        assert!(!bodies[1].contains("name=\"language\""));
     }
 }

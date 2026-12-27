@@ -45,6 +45,7 @@ import { wideningCaller } from "../daemon/userCall";
 import { ModsSection } from "./ModsSection";
 import { AgentChangesSection } from "./AgentChangesSection";
 import { VoiceConsents } from "./VoiceConsents";
+import { VoiceRow } from "./VoiceRow";
 import { PermissionsPane } from "./permissions/PermissionsPane";
 import { DataSection } from "./DataSection";
 import { AboutSection } from "./AboutSection";
@@ -224,6 +225,8 @@ export function SettingsWindow(props: Props) {
       </Fragment>
     ) : entry.key === "workspaces.root" && client ? (
       <WorkspacesRootRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
+    ) : entry.key === "voice.speak.voice" && client ? (
+      <VoiceRow key={entry.key} entry={entry} engine={String(config?.entries.find((other) => other.key === "voice.speak.engine")?.value ?? "auto")} client={client} onSet={setConfigValue} />
     ) : (
       <ConfigRow key={entry.key} entry={entry} server={onServer} disabled={!client} onSet={setConfigValue} />
     );
