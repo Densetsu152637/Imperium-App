@@ -4,6 +4,9 @@
 //! The steps are pure: a caller writes the new record with [`save`] before it sends the message
 //! a step returns, so a crash in between is only a lost message.
 
+// The steps between the two computers have no caller until the transport is built.
+#![cfg_attr(not(test), allow(dead_code))]
+
 mod epoch;
 #[cfg(test)]
 mod tests;

@@ -10,7 +10,7 @@ use imperium_config::{SecretName, SecretStore as _};
 use super::DaemonState;
 use super::branch::BranchRequest;
 use super::protect::HANDOVER_DIR;
-use crate::handover::{Ended, Far, Home, Loaded, Marker, Record, State, load, restored, save};
+use crate::handover::{Ended, Far, Loaded, Marker, Record, State, load, restored, save};
 
 const MARKER: &str = "marker.json";
 /// The sessions frozen by a detected restore, until the user decided about each.
@@ -245,7 +245,7 @@ impl DaemonState {
     #[cfg(any(test, feature = "handover"))]
     #[cfg_attr(not(test), expect(dead_code, reason = "the transport calls it"))]
     pub(crate) fn begin_handover(&self, id: &str, peer: &str) -> Result<(), String> {
-        use crate::handover::{Epoch, VERSION};
+        use crate::handover::{Epoch, Home, VERSION};
 
         let marks = self
             .placements
@@ -304,7 +304,7 @@ fn write_flushed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::handover::{Epoch, VERSION};
+    use crate::handover::{Epoch, Home, VERSION};
 
     fn daemon(home: &Path) -> std::sync::Arc<DaemonState> {
         let settings = imperium_config::merge(&[imperium_config::Layer::defaults()])
