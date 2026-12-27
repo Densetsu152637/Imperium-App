@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs the Kani proofs of the command screen's form readers (crates/imperium-policy, the `proofs`
-# module of src/auto_scope/forms.rs) for kani.yml. For each harness, in this order:
+# Runs the Kani proofs of the command screen's form readers (crates/imperium-policy,
+# src/auto_scope/forms/proofs.rs) for kani.yml. For each harness, in this order:
 #
 # 1. The proof holds within KANI_HARNESS_SECONDS (300 by default) and every `kani::cover!` in it is
 #    satisfied, so it is not vacuous (Kani itself passes a harness whose covers are not).
@@ -122,9 +122,9 @@ fi
 
 printf '%s\n' '| Harness | Proof (s) | Covers | Mutant |' '| --- | --- | --- | --- |' >>"$summary"
 
-found="$(grep -c '#\[kani::proof\]' "$sources/forms.rs")"
+found="$(grep -c '#\[kani::proof\]' "$sources/forms/proofs.rs")"
 if [ "$found" -ne "${#harnesses[@]}" ]; then
-  fail "forms.rs has $found harnesses and this script ${#harnesses[@]}: give each one a row"
+  fail "forms/proofs.rs has $found harnesses and this script ${#harnesses[@]}: give each one a row"
 fi
 
 for row in "${harnesses[@]}"; do
