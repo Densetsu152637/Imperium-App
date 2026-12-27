@@ -490,3 +490,15 @@ Private and `share: local-only` entries are never sent to the embedding model, a
 sent from a conversation that may read secrets. Without a model, or when it fails or takes more
 than three seconds, the other two rankings answer alone. Vectors are cached by content in
 `<data>/memory/vectors.json`. `memory_search` takes `as_of`, `since` and `until`.
+
+## Write rules
+
+An agent's `memory_remember` and `memory_edit` are checked before the permission prompt; a
+refusal names the rule. A lesson has `**Why:**` and `**How to apply:**` lines, a reference names
+a URL, path or command, feedback gives its reason, keywords are at most 10 of 40 characters,
+links point at memories the writer can see, `supersedes` makes no loop, and replacing or
+superseding a confirmed entry needs the user's approval (write policy `ask`). A new entry whose
+name, description and keywords largely repeat a saved one is refused with its name until the
+call says `on_duplicate`: `new` or `supersedes:<name>`. An edit of an entry that already broke a
+rule is allowed with a note unless it breaks another. The user's edits are never checked, and
+neither are lesson candidates the user approves.

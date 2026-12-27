@@ -15,6 +15,7 @@ pub mod migrate;
 pub mod models;
 pub mod policy;
 pub mod retrieval;
+pub mod rules;
 mod search;
 pub mod sessions;
 

@@ -1,6 +1,7 @@
 use ::ratio::host::DeniedBy;
 use imperium_memory::Confidence;
 use imperium_memory::graph::{self, Meta};
+use imperium_memory::rules::{self, OnDuplicate};
 use imperium_protocol::session::PermissionOption;
 use imperium_protocol::subagent_result::ResultLesson;
 
@@ -217,6 +218,41 @@ impl Agent {
         ))
     }
 
+    fn check_memory_rules(
+        &self,
+        memory: &SessionMemory,
+        args: &RememberArgs,
+        scope: Scope,
+    ) -> Result<(), String> {
+        let policy = if scope == Scope::Environment {
+            memory.environment_policy()
+        } else {
+            memory.policy(scope)
+        };
+        let new = imperium_memory::Entry {
+            name: args.name.clone(),
+            description: args.description.clone(),
+            kind: args.kind.clone(),
+            scope,
+            created: String::new(),
+            source: String::new(),
+            body: args.body.clone(),
+            private: false,
+            share: Default::default(),
+            confidence: Confidence::Inferred,
+            meta: args.meta()?,
+            path: Default::default(),
+        };
+        let all = both_scopes(memory);
+        rules::check_write(
+            &new,
+            &all,
+            &args.on_duplicate()?,
+            matches!(policy, WritePolicy::Ask),
+        )
+        .map_err(|broken| broken.to_string())
+    }
+
     /// What `memory_read` adds: why the entry no longer holds, and the entries it contradicts.
     fn read_marks(&self, memory: &SessionMemory, name: &str, wanted: &[Scope]) -> String {
         let all = both_scopes(memory);
@@ -257,6 +293,8 @@ impl Agent {
         let memory = self.memory()?;
         let scope = Scope::parse(&args.scope)
             .ok_or_else(|| format!("unknown scope {:?}; use global or environment", args.scope))?;
+        // A write that breaks a rule is refused before anyone is asked about it.
+        self.check_memory_rules(memory, &args, scope)?;
         // `project` and `project-private` were folded into the environment's memory; they are
         // still accepted, as that, for one protocol version (0.31).
         if scope == Scope::Environment {
@@ -332,6 +370,19 @@ impl Agent {
                 .check_edit(&args.name, &args.old_string, &args.new_string)
                 .map_err(|error| error.to_string())?,
         }
+        let notice = match both_scopes(memory)
+            .into_iter()
+            .find(|entry| entry.name == args.name && entry.scope == scope)
+        {
+            Some(before) => {
+                let mut after = before.clone();
+                after.body =
+                    imperium_memory::replace_once(&before.body, &args.old_string, &args.new_string)
+                        .map_err(|error| error.to_string())?;
+                rules::check_edit(&before, &after).map_err(|broken| broken.to_string())?
+            }
+            None => None,
+        };
         let summary = format!(
             "edit {} memory {}\n- {}\n+ {}",
             scope.as_str(),
@@ -372,6 +423,7 @@ impl Agent {
             name: args.name,
             scope: scope.as_str().into(),
         });
+        done.push_str(notice.as_deref().unwrap_or_default());
         if alias {
             done.push_str(LEGACY_SCOPE_NOTE);
         }
@@ -581,13 +633,21 @@ pub(super) struct RememberArgs {
     pub(super) valid_until: Option<String>,
     #[serde(default)]
     pub(super) keywords: Vec<String>,
+    #[serde(default)]
+    pub(super) on_duplicate: Option<String>,
 }
 
 impl RememberArgs {
+    fn on_duplicate(&self) -> Result<OnDuplicate, String> {
+        let text = self.on_duplicate.as_deref().unwrap_or_default();
+        OnDuplicate::parse(text)
+            .ok_or_else(|| format!("on_duplicate is \"new\" or \"supersedes:<name>\": {text:?}"))
+    }
+
     /// The optional fields, checked before anyone is asked about them.
     fn meta(&self) -> Result<Meta, String> {
         let plain = |text: &str| !text.contains([';', ',', '\n', '\r']);
-        let links = self
+        let mut links = self
             .links
             .iter()
             .map(|text| {
@@ -596,6 +656,15 @@ impl RememberArgs {
                     .ok_or_else(|| format!("a link is \"<kind> <target>\": {text:?}"))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        if let OnDuplicate::Supersedes(target) = self.on_duplicate()? {
+            let link = graph::Link {
+                kind: graph::LinkKind::Supersedes,
+                target,
+            };
+            if !links.contains(&link) {
+                links.push(link);
+            }
+        }
         let valid_until = match self.valid_until.as_deref() {
             None | Some("") => None,
             Some(text) => Some(

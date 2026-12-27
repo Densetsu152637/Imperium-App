@@ -326,7 +326,7 @@ async fn different_refused_memory_writes_end_the_turn_blocked_on_approval() {
                 return text_body("done");
             }
             let arguments = serde_json::json!({
-                "name": format!("note-{n}"), "description": "a note", "type": "feedback",
+                "name": format!("note-{n}"), "description": "a note", "type": "project", "on_duplicate": "new",
                 "scope": scope, "body": "text"});
             sse(serde_json::json!({"choices":[{"delta":{"tool_calls":[{
                 "index":0,"id":format!("call-{n}"),

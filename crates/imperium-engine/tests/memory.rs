@@ -36,7 +36,7 @@ async fn model(last_user: Arc<Mutex<String>>) -> String {
                     let arguments = json!({
                         "name": "release-checklist",
                         "description": "How releases are cut",
-                        "type": "feedback",
+                        "type": "project",
                         "scope": "global",
                         "body": "Releases are tagged vX.Y.Z from main after the CI gate passes."
                     });
