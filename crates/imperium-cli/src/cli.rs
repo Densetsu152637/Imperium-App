@@ -15,6 +15,7 @@ use crate::commands::config::ConfigCommand;
 use crate::commands::daemon::DaemonCommand;
 use crate::commands::env::EnvCommand;
 use crate::commands::harness::HarnessCommand;
+use crate::commands::hooks::HooksCommand;
 use crate::commands::limits::LimitsCommand;
 use crate::commands::lookup::LookupCommand;
 use crate::commands::mcp::McpCommand;
@@ -178,6 +179,12 @@ pub(crate) enum Command {
     Limits {
         #[command(subcommand)]
         command: LimitsCommand,
+    },
+    /// Approve the hooks whose explicit allow may skip a question.
+    #[command(hide = true)]
+    Hooks {
+        #[command(subcommand)]
+        command: HooksCommand,
     },
     /// What agents may do without asking: how saved permission rules convert to Claude Code's
     /// rule lists.
