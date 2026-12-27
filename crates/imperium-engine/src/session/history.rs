@@ -130,13 +130,15 @@ fn carry(trimmed: &[AgentEvent]) -> Vec<AgentEvent> {
                     carried.push(event.clone());
                 }
             },
-            SessionEvent::ScopeEjected { scope, .. } => match scopes.get(&(agent, scope)) {
-                Some(&at) => carried[at] = event.clone(),
-                None => {
-                    scopes.insert((agent, scope), carried.len());
-                    carried.push(event.clone());
+            SessionEvent::ScopeEjected { scope, .. } => {
+                match scopes.get(&(agent, scope.as_str())) {
+                    Some(&at) => carried[at] = event.clone(),
+                    None => {
+                        scopes.insert((agent, scope), carried.len());
+                        carried.push(event.clone());
+                    }
                 }
-            },
+            }
             SessionEvent::ExtensionLoaded { .. } => {
                 if !carried.contains(event) {
                     carried.push(event.clone());
