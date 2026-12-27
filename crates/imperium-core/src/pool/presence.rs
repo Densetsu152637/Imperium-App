@@ -66,6 +66,10 @@ fn tidied(mut report: PoolWorkerReport) -> PoolWorkerReport {
     for model in &mut report.models {
         *model = plain(model, MAX_TEXT);
     }
+    report.offered_models.truncate(MAX_MODELS);
+    for model in &mut report.offered_models {
+        *model = plain(model, MAX_TEXT);
+    }
     report.reason = report.reason.map(|reason| plain(&reason, MAX_TEXT));
     report
 }
