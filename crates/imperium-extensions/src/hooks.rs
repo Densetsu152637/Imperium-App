@@ -251,6 +251,7 @@ fn tool_aliases(tool: &str) -> &'static [&'static str] {
         "read_file" => &["Read"],
         "write_file" => &["Write"],
         "edit_file" => &["Edit", "MultiEdit"],
+        "move_file" | "move_text" => &["Edit"],
         "list_dir" => &["LS", "Glob"],
         "spawn_agent" => &["Task", "Agent"],
         _ => &[],

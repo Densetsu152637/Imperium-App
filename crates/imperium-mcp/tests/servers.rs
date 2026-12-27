@@ -20,7 +20,8 @@ fn answer(request: &Value) -> Option<Value> {
                                "serverInfo": {"name": "fake", "version": "1"}}),
         "tools/list" if request["params"]["cursor"].is_null() => json!({
             "tools": [{"name": "echo", "description": "Echo text",
-                       "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}}}],
+                       "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}},
+                       "annotations": {"readOnlyHint": true}}],
             "nextCursor": "2"}),
         "tools/list" => json!({"tools": [{"name": "fail", "description": "Always fails"}]}),
         "tools/call" if request["params"]["name"] == "echo" => json!({
@@ -188,6 +189,12 @@ async fn http_servers_list_tools_across_pages_and_call_them() {
         names,
         [("mcp__fake__echo", true), ("mcp__fake__fail", false)]
     );
+    // The hint is kept apart from the user's own read-only mark.
+    let marks: Vec<_> = servers
+        .tools()
+        .map(|t| (t.hinted_read_only, t.read_only))
+        .collect();
+    assert_eq!(marks, [(true, false), (false, false)]);
     assert_eq!(
         servers.tool_specs()[1].parameters,
         json!({"type": "object"})

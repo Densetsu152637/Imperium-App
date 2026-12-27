@@ -211,6 +211,8 @@ pub(crate) fn touched_dir(workspace: &Workspace, name: &str, arguments: &str) ->
         Invocation::ReadFile { path, .. }
         | Invocation::WriteFile { path, .. }
         | Invocation::EditFile { path, .. } => (path, false),
+        Invocation::MoveFile { destination, .. } => (destination, false),
+        Invocation::MoveText { target, .. } => (target, false),
         Invocation::RunCommand { .. }
         | Invocation::CommandOutput { .. }
         | Invocation::CommandStop { .. } => return None,

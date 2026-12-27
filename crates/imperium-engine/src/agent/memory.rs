@@ -24,7 +24,7 @@ impl Agent {
     /// result carries no label, so only the harness's typed built-ins read a private memory
     /// there. It is decided here, where the text is made, so it holds however the call came: from
     /// a program, a subagent, or with arguments a hook rewrote.
-    fn withholds_private(&self) -> bool {
+    pub(super) fn withholds_private(&self) -> bool {
         self.shared.workspace.permissions().secrecy().is_some()
             && (self.ratio.is_some() || lock(&self.shared.ratio_harness).is_some())
     }

@@ -110,6 +110,13 @@ impl ToolProvider for McpTools {
             .map(|tool| tool.server.clone())
     }
 
+    /// Only lets the call overlap other reads: the user's mark or the server's hint.
+    fn read_only(&self, name: &str) -> bool {
+        self.servers()
+            .and_then(|servers| servers.find(name))
+            .is_some_and(|tool| tool.read_only || tool.hinted_read_only)
+    }
+
     fn marked_read_only(&self, name: &str) -> bool {
         self.servers()
             .and_then(|servers| servers.find(name))

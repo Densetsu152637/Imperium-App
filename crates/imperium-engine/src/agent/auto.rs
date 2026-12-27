@@ -485,6 +485,27 @@ pub(super) fn builtin_input(invocation: &Invocation) -> CallInput {
             &format!(", \"timeout_s\": {timeout_s}, \"background\": {background}"),
         ),
         Invocation::WriteFile { path, content } => file_input(path, &[("content", content)]),
+        Invocation::MoveFile {
+            source,
+            destination,
+            ..
+        } => file_input(destination, &[("moved_from", source)]),
+        Invocation::MoveText {
+            source,
+            target,
+            first_line,
+            last_line,
+            anchor_line,
+            ..
+        } => file_input(
+            target,
+            &[
+                ("lines_from", source),
+                ("first_line", first_line),
+                ("last_line", last_line),
+                ("anchor_line", anchor_line),
+            ],
+        ),
         Invocation::EditFile {
             path,
             old_string,
