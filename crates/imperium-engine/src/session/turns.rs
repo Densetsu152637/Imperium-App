@@ -352,6 +352,9 @@ impl Loop<'_> {
                 None => None,
             }
         };
+        // A workflow's root only waits for its turn to begin: its agents are admitted one by
+        // one, and a place held by the root while it joins them would never come free.
+        let _place = _place.filter(|_| shared.controls.workflow.get().is_none());
         let prepared = match self
             .before_turn(
                 shared.prepare_prompt(text.clone(), user_typed),
