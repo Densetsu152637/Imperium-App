@@ -2,12 +2,13 @@
 // Restart, a fresh conversation, what Pause stopped and the activity record. PERSIST-26B adds notes,
 // proposals and the context list below.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { DaemonClient, SessionState } from "@imperium/client";
 import type { AgentActivityEntry, EnvironmentAgent, PersistentAgentStatus } from "@imperium/protocol";
-import { Notice } from "@imperium/ui";
+import { Notice, useConfirm } from "@imperium/ui";
 
 import { wideningCaller } from "../../daemon/userCall";
+import { discardThen, DraftContext } from "../../environments/window/drafts";
 import {
   FRESH_EXPLANATION,
   activityLink,
@@ -152,6 +153,19 @@ type Props = Pick<AgentPageViewProps, "agent" | "status" | "disabled" | "onBack"
 /** The page with its daemon calls; give it a `key` of the agent's id. */
 export function AgentPage({ client, environmentId, session, ...rest }: Props) {
   const agentId = rest.agent.id;
+  // The note and schedule drafts below are lost when the page unmounts, so leaving it asks. They
+  // are still passed on to the window, which asks before it closes.
+  const reportUp = useContext(DraftContext);
+  const drafts = useRef(new Set<string>());
+  const reportDraft = useCallback(
+    (key: string, dirty: boolean) => {
+      if (dirty) drafts.current.add(key);
+      else drafts.current.delete(key);
+      reportUp(key, dirty);
+    },
+    [reportUp],
+  );
+  const [confirmDialog, confirm] = useConfirm();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stopped, setStopped] = useState<string[] | null>(null);
@@ -192,8 +206,12 @@ export function AgentPage({ client, environmentId, session, ...rest }: Props) {
   };
 
   return (
+    <DraftContext.Provider value={reportDraft}>
+    {confirmDialog}
     <AgentPageView
       {...rest}
+      onBack={() => discardThen(drafts.current.size > 0, confirm, rest.onBack)}
+      onEdit={() => discardThen(drafts.current.size > 0, confirm, rest.onEdit)}
       busy={busy}
       error={error}
       stopped={stopped}
@@ -222,5 +240,6 @@ export function AgentPage({ client, environmentId, session, ...rest }: Props) {
       <AgentSchedules client={client} environmentId={environmentId} agent={rest.agent} disabled={rest.disabled} />
       <UnattendedSection client={client} disabled={rest.disabled} environmentId={environmentId} agentId={agentId} />
     </AgentPageView>
+    </DraftContext.Provider>
   );
 }

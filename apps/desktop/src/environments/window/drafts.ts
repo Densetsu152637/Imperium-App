@@ -12,3 +12,19 @@ export function useReportDraft(key: string, dirty: boolean): void {
     return () => report(key, false);
   }, [report, key, dirty]);
 }
+
+/** Asks a yes-or-no question (`useConfirm` of the UI package). */
+export type Confirm = (question: { title: string; body: string; confirmLabel: string; cancelLabel: string }) => Promise<boolean>;
+
+/** Runs `leave`, which drops unsaved text, after asking when there is some. */
+export function discardThen(dirty: boolean, confirm: Confirm, leave: () => void): void {
+  if (!dirty) return leave();
+  void confirm({
+    title: "Discard changes?",
+    body: "Your unsaved changes will be lost.",
+    confirmLabel: "Discard changes",
+    cancelLabel: "Keep editing",
+  }).then((discard) => {
+    if (discard) leave();
+  });
+}

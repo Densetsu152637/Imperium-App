@@ -1,6 +1,7 @@
 // Where the panels are: the global layout and each environment's own (shapes.ts), the panels in
 // windows of their own, and the layout presets being exported or imported.
 
+import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useRef, useState, type RefObject } from "react";
 
 import type { DaemonClient, SessionState } from "@imperium/client";
@@ -11,7 +12,9 @@ import { activeShape, editShape, hasOverride, type Shapes } from "../../layout/s
 import type { DetachedPanel, Layout } from "../../layout/state";
 import { useRepoLayout } from "../../layout/useRepoLayout";
 import type { LayoutNotice } from "../../settings/LayoutRows";
-import { emitPanelEvent } from "../../shared/panelWindows";
+import { insideTauri } from "../../daemon/connection";
+import { emitPanelEvent, panelLabel } from "../../shared/panelWindows";
+import { dockPanel } from "./dockPanel.ts";
 
 /** The layout state of the window and the edits made to it. */
 export type LayoutModel = ReturnType<typeof useLayoutModel>;
@@ -61,10 +64,13 @@ export function useLayoutModel({ saved, client, envId, envIdRef, selected, allSe
     setDetached(({ [id]: _gone, ...rest }) => rest);
   };
   /** Docks a panel from the main window, which also closes its window. */
-  const dock = (id: string) => {
-    emitPanelEvent({ kind: "close", id });
-    forget(id);
-  };
+  const dock = (id: string) =>
+    void dockPanel(
+      id,
+      (panel) => emitPanelEvent({ kind: "close", id: panel }),
+      async () => insideTauri() && (await WebviewWindow.getByLabel(panelLabel(id))) !== null,
+      forget,
+    );
   return {
     shapes,
     setShapes,

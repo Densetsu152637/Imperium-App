@@ -9,6 +9,7 @@ import { pickFolder } from "../../daemon/connection";
 import { isRemote, runtimeOf } from "../../panels/EnvironmentRuntimeFields";
 import { closeAction, environmentDirty, footerSaveBlocked, saveTarget, worktreeDirDraft } from "../environmentSections";
 import { sameFolder } from "../projectIcons";
+import { discardThen, type Confirm } from "./drafts";
 import { message, type WindowProps, type WindowState } from "./windowState";
 
 /** The window's actions. */
@@ -187,10 +188,10 @@ function saveActions(w: WindowState, props: WindowProps, attempt: Attempt) {
   return { remove, previewDelete, saveEnvironment, saveNow };
 }
 
-/** Whether anything is unsaved, and what Esc, the backdrop, the X and Cancel do about it. */
-function closeActions(w: WindowState, props: WindowProps) {
-  const { environment, creating, name, choice, initialChoice, pet, projectWorktrees, worktreeDir, runtime, runtimeChanged, newFolders, permissionsChanged, agentForm, drafts, discarding, setDiscarding } = w;
-  const unsaved = environmentDirty({
+/** Whether closing the window would lose anything typed or chosen. */
+function unsavedIn(w: WindowState): boolean {
+  const { environment, creating, name, choice, initialChoice, pet, projectWorktrees, worktreeDir, runtime, runtimeChanged, newFolders, permissionsChanged, agentForm, drafts } = w;
+  return environmentDirty({
     name: name !== (environment?.name ?? ""),
     icon: choice.icon !== initialChoice.icon || choice.color !== initialChoice.color,
     pet: pet !== (environment?.pet ?? ""),
@@ -203,6 +204,20 @@ function closeActions(w: WindowState, props: WindowProps) {
     agent: agentForm.dirty,
     drafts: Object.values(drafts).some(Boolean),
   });
+}
+
+/** Opens a chat from the window, which closes it: asked like any other way out. */
+export function openSession(w: WindowState, props: WindowProps, confirm: Confirm, sessionId: string): void {
+  discardThen(unsavedIn(w), confirm, () => {
+    props.onOpenSession?.(sessionId);
+    props.onClose();
+  });
+}
+
+/** What Esc, the backdrop, the X and Cancel do. */
+function closeActions(w: WindowState, props: WindowProps) {
+  const { discarding, setDiscarding } = w;
+  const unsaved = unsavedIn(w);
   return (fromKey = false) => {
     const action = closeAction(unsaved, discarding, fromKey);
     if (action === "confirm") setDiscarding(true);
