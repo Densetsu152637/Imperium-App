@@ -533,6 +533,9 @@ impl Agent {
                     {
                         text.push_str(&format!("\n\n{nudge}"));
                     }
+                    if let Some(collected) = &mut self.ratio_collected {
+                        collected.push(task);
+                    }
                     text
                 }
                 Err(error) => format!("## {id}\nthe subagent crashed: {error}"),

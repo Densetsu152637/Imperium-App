@@ -84,6 +84,7 @@ mod replay;
 mod requests;
 mod resend;
 mod store;
+mod subagents;
 mod thinking;
 mod turn;
 mod typed;
@@ -385,6 +386,8 @@ pub struct RatioHost {
     stopped: Arc<AtomicBool>,
     /// Numbers a program's own calls (`ratio-<n>`).
     calls: AtomicU64,
+    /// The subagents the program started, by task id.
+    subagents: Mutex<std::collections::BTreeMap<String, subagents::SubagentTask>>,
     redact_key: [u8; 32],
     tool_specs: Vec<imperium_api::ToolSpec>,
     context_accounting: Option<ContextAccounting>,
@@ -566,6 +569,7 @@ impl RatioHost {
             classes: config.classes,
             stopped: Arc::new(AtomicBool::new(false)),
             calls: AtomicU64::new(0),
+            subagents: Mutex::default(),
             redact_key: config.redact_key.unwrap_or_else(fresh_seed),
             tool_specs: config.tool_specs,
             context_accounting: config.context_accounting,

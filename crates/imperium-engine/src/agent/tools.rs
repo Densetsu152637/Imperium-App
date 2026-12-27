@@ -1884,6 +1884,7 @@ impl Agent {
         // A subagent this call starts is never wider than the frame it was made in.
         self.dispatch_scope = Some(Arc::clone(&call.scope));
         self.dispatch_ledger = Some(call.ledger.clone());
+        self.ratio_collected = call.agents.then(Vec::new);
         let done = match verdict {
             _ if missing.is_some() => missing.map(|(text, outcome)| crate::ratio::Dispatched {
                 text: self.tool_finished(&tool_call, &name, false, text, None),
@@ -1992,6 +1993,10 @@ impl Agent {
             } else {
                 watch.record(name, arguments, &done.text);
             }
+            if call.agents && done.outcome == crate::ratio::CallOutcome::Ok {
+                done.text = self.ratio_agent_result(name, arguments, &done.text);
+            }
+            self.ratio_collected = None;
             let _ = reply.send(done);
         }
     }

@@ -83,6 +83,7 @@ pub(crate) use catalog::{test_call, test_proxied};
 pub(crate) use compaction::MAX_LOCAL_SUMMARY_REPLY;
 use delegation::*;
 pub(crate) use delegation::{cancel_subagent, resume_subagent, resume_subagent_as};
+pub(crate) use delegation::{report_schema_supported, unmatched_report};
 pub(crate) use fork::run_fork;
 use memory::*;
 use prompts::*;
@@ -373,6 +374,9 @@ pub(crate) struct Agent {
     scopes: crate::scope::ScopeBook,
     /// Subagent tasks `await_tasks` collected in the round running, for their scopes.
     finished_tasks: Vec<String>,
+    /// The reports `await_tasks` collects for a Ratio program's `agents.*` operation, while
+    /// one runs.
+    ratio_collected: Option<Vec<TaskReport>>,
     /// The harness paragraph in the system prompt, for the model the agent has now: it is
     /// rewritten when the model is switched, so the prompt and the tools offered always agree.
     /// It sits in the swappable tail at the very end of the system message (see `fixed_len`).
@@ -749,6 +753,7 @@ impl Agent {
             plan_ids: crate::plan::PlanIds::default(),
             scopes,
             finished_tasks: Vec::new(),
+            ratio_collected: None,
             harness_text: String::new(),
             loader_text: String::new(),
             script_text: String::new(),

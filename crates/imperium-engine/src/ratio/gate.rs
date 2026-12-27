@@ -504,6 +504,9 @@ pub struct DispatchCall {
     /// Set for a built-in the host runs itself: the agent decides it under `name` and then runs
     /// this, never a tool of that name.
     pub host: Option<HostTool>,
+    /// The call carries out a program's `agents.*` operation: the agent answers with values
+    /// (`ratio_agent_result`) in place of the tool's prose.
+    pub agents: bool,
 }
 
 /// The future a dispatcher returns.
@@ -953,6 +956,7 @@ impl super::RatioHost {
             turn_appended: *super::lock(&self.turn_appended),
             offered: Vec::new(),
             host: None,
+            agents: false,
         }))
     }
 
@@ -995,6 +999,7 @@ impl super::RatioHost {
             turn_appended: *super::lock(&self.turn_appended),
             offered: Vec::new(),
             host,
+            agents: false,
         })
     }
 
@@ -1301,6 +1306,7 @@ impl super::RatioHost {
                     turn_appended: *super::lock(&self.turn_appended),
                     offered: offered.clone(),
                     host: None,
+                    agents: false,
                 };
                 Step::Run(c, dispatch)
             })

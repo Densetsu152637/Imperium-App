@@ -175,6 +175,12 @@ impl Host for RatioHost {
         true
     }
 
+    /// `agents.spawn_as` and `join_as` hold the subagent to the report's type, where there is
+    /// an agent to run it.
+    fn offers_typed_agent_reports(&self) -> bool {
+        self.dispatcher.is_some()
+    }
+
     fn is_secret_path(&self, _frame: &FrameCtx, path: &str) -> bool {
         self.secrecy.as_ref().is_some_and(|s| s.covers(path))
     }
@@ -315,6 +321,10 @@ impl Host for RatioHost {
         self.ask(&cx);
         if let Err(e) = ops::refuse_secret(&op) {
             return ready(Err(e));
+        }
+        // `agents.merge` and `agents.worktree` are among those refused, by name.
+        if op.builtin.starts_with("agents.") {
+            return self.agents_operation(frame, cx, op);
         }
         match &*op.builtin {
             "context.load" => return self.load_reference(&frame, &cx, &op),
