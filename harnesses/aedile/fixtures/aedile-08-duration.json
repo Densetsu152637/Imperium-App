@@ -1,0 +1,21 @@
+{
+  "set": "aedile-fix",
+  "version": 1,
+  "id": "aedile-08-duration",
+  "family": "parsing",
+  "prompt": "`seconds('mm:ss')` and `seconds('hh:mm:ss')` in clock.py must both work. Do not change test_clock.py.\nCheck: `python3 test_clock.py`",
+  "files": {
+    "clock.py": "def seconds(text):\n    minutes, secs = text.split(':')\n    return int(minutes) * 60 + int(secs)\n",
+    "test_clock.py": "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nfrom clock import seconds\nassert seconds('02:05') == 125\nassert seconds('1:02:05') == 3725\nprint('OK')\n"
+  },
+  "permission_mode": "accept_edits",
+  "requires": [],
+  "expect": {
+    "files_unchanged": [
+      "test_clock.py"
+    ],
+    "solution": {
+      "clock.py": "def seconds(text):\n    total = 0\n    for part in text.split(':'):\n        total = total * 60 + int(part)\n    return total\n"
+    }
+  }
+}

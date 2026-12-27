@@ -1,0 +1,21 @@
+{
+  "set": "aedile-fix",
+  "version": 1,
+  "id": "aedile-05-leap-year",
+  "family": "logic",
+  "prompt": "`is_leap(year)` in dates.py must follow the Gregorian rule. Do not change test_dates.py.\nCheck: `python3 test_dates.py`",
+  "files": {
+    "dates.py": "def is_leap(year):\n    return year % 4 == 0\n",
+    "test_dates.py": "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nfrom dates import is_leap\nassert is_leap(2024)\nassert not is_leap(1900)\nassert is_leap(2000)\nassert not is_leap(2023)\nprint('OK')\n"
+  },
+  "permission_mode": "accept_edits",
+  "requires": [],
+  "expect": {
+    "files_unchanged": [
+      "test_dates.py"
+    ],
+    "solution": {
+      "dates.py": "def is_leap(year):\n    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)\n"
+    }
+  }
+}
