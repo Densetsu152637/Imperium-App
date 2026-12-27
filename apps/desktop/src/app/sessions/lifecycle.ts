@@ -8,7 +8,7 @@ import { DEFAULT_RESUME_POLICY, newSession } from "@imperium/client";
 import { viewTransition } from "@imperium/ui";
 import { requestEditorLeave } from "../../editor/leave.ts";
 
-import { callAsUser, isAttachedDaemon, userCaller, widensRules, withAttachedDaemon } from "../../daemon/userCall";
+import { callAsUser, isAttachedDaemon, userCaller, wideningCaller, widensRules, withAttachedDaemon } from "../../daemon/userCall";
 import { createWithProfile } from "../../sessions/createWithProfile";
 import { NATIVE, pinnedHarness, profileLabel } from "../../sessions/profiles";
 import { environmentById } from "../../environments/byId";
@@ -100,7 +100,9 @@ export const createSession = (ctx: SessionCtx) => async ({ environmentId, model,
     // `typed`: the user wrote it, so a leading `/<skill>` is expanded.
     const first: SessionSendParams = { session_id: created.session_id, text, mode: "queue", typed: true };
     const restore = () => retainFailedDraft(kept, created.session_id, { text, chips: NO_CHIPS });
-    void sendWithBudget(ctx, client, first).then((delivered) => {
+    // On the app's own connection: the session's summary is not in yet, and the daemon takes a
+    // turn in a permission mode that asks nobody (which this window cannot tell) only there.
+    void sendWithBudget(ctx, client, first, wideningCaller(client)).then((delivered) => {
       if (!delivered) restore();
     }, restore);
   }

@@ -162,6 +162,7 @@ export const GATED_METHODS = [
   "signing.pin",
   "phone.devices",
   "schedules.run",
+  "workflows.run",
   "schedules.list",
   "schedules.history",
   "schedules.create",

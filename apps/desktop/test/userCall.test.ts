@@ -275,3 +275,27 @@ test("every user-only method the app sends is one the native command makes", () 
   const missing = userOnly.filter((name) => !name.startsWith("lang.") && sent.includes(`"${name}"`) && !made.has(name));
   assert.deepEqual(missing, []);
 });
+
+const source = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
+
+test("no user-only method is sent on the webview's plain connection", () => {
+  const rust = readFileSync(new URL("../../../crates/imperium-core/src/rpc/access.rs", import.meta.url), "utf8");
+  const from = rust.indexOf("USER_ONLY_METHODS: &[&str]");
+  const userOnly = [...rust.slice(from, rust.indexOf("\n];", from)).matchAll(/"([a-z_]+\.[a-z_]+)"/g)].map((m) => m[1]);
+  assert.ok(userOnly.includes("remote.status"));
+  const files = readdirSync(new URL("../src/", import.meta.url), { recursive: true }).map(String).filter((file) => /\.tsx?$/.test(file));
+  const plain = files.flatMap((file) => {
+    const text = source(file.replaceAll("\\", "/"));
+    return [...userOnly, "phone.devices"]
+      .filter((name) => !name.startsWith("lang."))
+      .filter((name) => new RegExp(`\\bclient\\s*\\??\\.call(<[^()]*>)?\\(\\s*"${name.replace(".", "\\.")}"`).test(text))
+      .map((name) => `${file}: ${name}`);
+  });
+  assert.deepEqual(plain, []);
+});
+
+// The daemon takes these, in a permission mode that asks nobody, only from the app's own connection.
+test("a new session's first message and a run's resume go on the app's own connection", () => {
+  assert.match(source("app/sessions/lifecycle.ts"), /sendWithBudget\(ctx, client, first, wideningCaller\(client\)\)/);
+  assert.match(source("workflows/WorkflowTree.tsx"), /callGated\(client, "workflows\.run"/);
+});

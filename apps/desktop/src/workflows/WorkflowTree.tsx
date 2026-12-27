@@ -8,6 +8,8 @@ import type { DaemonClient } from "@imperium/client";
 import type { WorkflowEventParams, WorkflowRun } from "@imperium/protocol";
 import { EmptyState } from "@imperium/ui";
 
+import { callGated } from "../daemon/userCall";
+
 import { modelName, useModelNames } from "../models/modelNames";
 import { AgentPlaceholder, AgentStatus } from "../panels/AgentRows";
 import { agentState, applyWorkflowEvent, applyWorkflowEvents, budgetUsed, cut, dotStatus, isLiveRun, missedEvents, type WorkflowView } from "./workflowRun";
@@ -94,8 +96,8 @@ export function WorkflowTree({
   // The daemon decides whether the run can resume, and asks the user where it must.
   const resume = () => {
     setResumeError(null);
-    client
-      ?.call("workflows.run", { workflow: run.workflow, resume: sessionId })
+    if (!client) return;
+    callGated(client, "workflows.run", { workflow: run.workflow, resume: sessionId })
       .then(() => setRound((value) => value + 1))
       .catch((reason: unknown) => setResumeError(`Could not resume the run: ${reason instanceof Error ? reason.message : String(reason)}`));
   };

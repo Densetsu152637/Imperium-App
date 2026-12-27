@@ -4,7 +4,7 @@
 import type { Attachment, BuiltinCommand, SendMode, SessionSendParams } from "@imperium/protocol";
 import type { DaemonClient, Sent } from "@imperium/client";
 
-import { attachedCaller } from "../../daemon/userCall";
+import { attachedCaller, type Caller } from "../../daemon/userCall";
 import { budgetStop } from "../../models/budgets";
 import { queueParams, type QueueChange } from "../../sessions/queue";
 import { builtinParams } from "../../sessions/slash";
@@ -22,10 +22,10 @@ function showPendingSend(ctx: SessionCtx, { session_id: id, text, mode }: Sessio
 }
 
 /** Keeps the original payload and composer completion pending across the budget decision. */
-export const sendWithBudget = (ctx: SessionCtx, daemon: DaemonClient, params: SessionSendParams) =>
+export const sendWithBudget = (ctx: SessionCtx, daemon: DaemonClient, params: SessionSendParams, caller?: Caller) =>
   deliverBudgetedSend(params, {
     call: (request) => {
-      const dispatch = () => turnCaller(ctx, params.session_id, daemon).call("session.send", request);
+      const dispatch = () => (caller ?? turnCaller(ctx, params.session_id, daemon)).call("session.send", request);
       return request.confirm_budget ? onOriginConnection(daemon, attachedCaller, dispatch) : dispatch();
     },
     ask: (message) => ctx.askSendBudget({
