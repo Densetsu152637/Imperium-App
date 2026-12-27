@@ -164,3 +164,88 @@ test("history opens a run's session; disable, run now, stop and a confirmed dele
   expect(daemon.called("schedules.run")).toEqual([{ id: "t1" }]);
   expect(daemon.called("schedules.stop")).toEqual([{ run_id: "t1-2" }]);
 });
+
+// The screens of docs/journeys/schedules/.
+
+test("a created nightly task shows its next run, and its run opens from the history (SCHD-01, SCHD-02)", async ({ page, daemon }) => {
+  let rows: ScheduleRow[] = [];
+  let runs: unknown[] = [];
+  listing(daemon, () => rows);
+  daemon.on("schedules.history", () => ({ runs }));
+  daemon.on("schedules.create", () => {
+    rows = [row({ approved: true, trigger: "cron 0 2 * * *", next_run: "2099-01-01T02:00:00+00:00" })];
+    return { task: task() };
+  });
+  await openApp(page);
+  const schedules = panel(page, "Schedules");
+  await schedules.getByRole("button", { name: "New schedule" }).click();
+  const dialog = page.getByRole("dialog", { name: "New schedule" });
+  await dialog.getByLabel("Name", { exact: true }).fill("Nightly audit");
+  await dialog.getByLabel("Prompt", { exact: true }).fill("Audit the dependencies");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(schedules.getByText("next 2099-01-01T02:00:00+00:00")).toBeVisible();
+
+  rows = [row({ approved: true, last_run: "2099-01-01T02:00:00+00:00", last_ok: true })];
+  runs = [{ run_id: "t1-1", schedule_id: "t1", status: "completed", session_id: "s1" }];
+  daemon.notify("schedule.event", { schedule_id: "t1", status: "completed", session_id: "s1", summary: "Done." });
+  await expect(schedules.getByText(/^Last run completed/)).toBeVisible();
+  await schedules.getByRole("button", { name: /^History of/ }).click();
+  await expect(schedules.getByRole("button", { name: "Open session" })).toBeVisible();
+});
+
+test("a waiting run shows the call asked about (SCHD-03)", async ({ page, daemon }) => {
+  listing(daemon, () => [row({ approved: true, running: true })]);
+  daemon.on("schedules.history", () => ({ runs: [{ run_id: "t1-1", schedule_id: "t1", status: "needs_you", session_id: "s1" }] }));
+  daemon.on("approvals.list", () => ({
+    approvals: [{ id: 7, kind: "tool", summary: "Write made.txt", session_id: "s1", requested_at: "2099-01-01T02:00:00Z" }],
+  }));
+  await openApp(page);
+  const schedules = panel(page, "Schedules");
+  await expect(schedules.getByText("Needs you", { exact: true })).toBeVisible();
+  await expect(schedules.getByText("Write made.txt")).toBeVisible();
+  await expect(schedules.getByRole("button", { name: /^Open approval for/ })).toBeVisible();
+});
+
+test("missed and over-budget runs say so in the history (SCHD-04, SCHD-06)", async ({ page, daemon }) => {
+  listing(daemon, () => [row({ approved: true })]);
+  daemon.on("schedules.history", () => ({
+    runs: [
+      { run_id: "t1-2", schedule_id: "t1", status: "budget_exceeded", session_id: "s1", reason: "token budget" },
+      { run_id: "t1-1", schedule_id: "t1", status: "skipped", session_id: null, reason: "missed while not running" },
+    ],
+  }));
+  await openApp(page);
+  const schedules = panel(page, "Schedules");
+  await schedules.getByRole("button", { name: /^History of/ }).click();
+  const runs = schedules.getByRole("list", { name: /^Runs of/ });
+  await expect(runs.getByText(/budget_exceeded.*token budget/)).toBeVisible();
+  await expect(runs.getByText(/skipped.*missed while not running/)).toBeVisible();
+  await expect(runs.getByRole("button", { name: "Open session" })).toHaveCount(1);
+});
+
+test("Pause all stops the schedules and Resume starts them again (SCHD-05)", async ({ page, daemon }) => {
+  let paused = false;
+  daemon.on("schedules.list", () => ({ schedules: [row({ approved: true })], paused }));
+  daemon.on("schedules.kill_switch", (params) => {
+    paused = (params as { engaged: boolean }).engaged;
+    daemon.notify("schedule.event", { schedule_id: "t1", status: "skipped", session_id: null, summary: "" });
+    return { engaged: paused, stopped: 0 };
+  });
+  await openApp(page);
+  const schedules = panel(page, "Schedules");
+  await schedules.getByRole("button", { name: "Pause all" }).click();
+  await expect(schedules.getByText("All schedules are paused.")).toBeVisible();
+  await schedules.getByRole("button", { name: "Resume" }).click();
+  await expect(schedules.getByRole("button", { name: "Pause all" })).toBeVisible();
+});
+
+test("a deferred run says what it waits for (SCHD-09)", async ({ page, daemon }) => {
+  listing(daemon, () => [
+    row({ approved: true, running: true, deferred: "do not disturb" }),
+    row({ id: "t2", name: "Build", approved: true, running: true, deferred: "hardware busy: gpu profiling" }),
+  ]);
+  await openApp(page);
+  const schedules = panel(page, "Schedules");
+  await expect(schedules.getByText("Waiting: do not disturb")).toBeVisible();
+  await expect(schedules.getByText("Waiting: hardware busy: gpu profiling")).toBeVisible();
+});
