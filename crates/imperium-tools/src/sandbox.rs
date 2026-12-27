@@ -3241,10 +3241,12 @@ mod tests {
             specs[0].program,
             if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }
         );
-        assert_eq!(
-            specs[0].args,
-            vec![OsString::from("-c"), OsString::from("ls")]
-        );
+        let args: &[&str] = if cfg!(windows) {
+            &["/D", "/C", "ls"]
+        } else {
+            &["-c", "ls"]
+        };
+        assert_eq!(specs[0].args, args);
         assert_eq!(specs[0].run.folder, run.folder);
         assert!(!specs[0].network);
         assert_eq!(specs[0].env, vec![("PATH".into(), "/usr/bin".into())]);

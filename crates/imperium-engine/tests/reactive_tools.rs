@@ -599,8 +599,11 @@ async fn with_loading_off_the_whole_list_is_offered_unchanged_and_nothing_is_che
         "read_file",
         "write_file",
         "edit_file",
+        "move_text",
+        "move_file",
         "list_dir",
         "glob",
+        "diagnostics",
         "grep",
         "run_command",
         "command_output",
@@ -620,6 +623,11 @@ async fn with_loading_off_the_whole_list_is_offered_unchanged_and_nothing_is_che
         // Stable entries: listed from the start although no knowledge agent exists yet.
         "list_knowledge_agents",
         "ask_agent",
+        // Task scopes, on by default.
+        "recall_scope",
+        "begin_task",
+        "end_task",
+        "done_with",
         // The outside tools come last, so a server or a plugin that adds tools appends.
         ALPHA,
         BETA,
