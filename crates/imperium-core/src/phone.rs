@@ -486,6 +486,14 @@ impl Devices {
         text
     }
 
+    /// Pairs a phone with the Noise key `key`, as a QR link would, and returns its device id.
+    #[cfg(test)]
+    pub(crate) fn pair_for_tests(&self, key: &str) -> String {
+        self.new_secret();
+        let secret = self.live_secret().expect("a live secret");
+        self.pair_key(&secret, key, None, "phone").expect("paired")
+    }
+
     fn live_secret(&self) -> Option<PairingSecret> {
         let codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
         let (secret, expires) = codes.secret.as_ref()?;

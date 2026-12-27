@@ -124,6 +124,8 @@ struct State {
     held: Option<(Direction, u64, Vec<u8>)>,
     recorded: Vec<Vec<u8>>,
     pushes: Vec<PushRequest>,
+    /// Push handles a phone registered, with the computer they are for.
+    push_handles: HashMap<[u8; 16], Addr>,
 }
 
 /// The fake relay. Cloning shares the same relay.
@@ -158,6 +160,7 @@ impl FakeRelay {
             held: None,
             recorded: Vec::new(),
             pushes: Vec::new(),
+            push_handles: HashMap::new(),
         };
         Self {
             state: Arc::new(Mutex::new(state)),
@@ -209,6 +212,12 @@ impl FakeRelay {
     #[must_use]
     pub fn pushes(&self) -> Vec<PushRequest> {
         self.lock().pushes.clone()
+    }
+
+    /// The push handles phones have registered and not removed.
+    #[must_use]
+    pub fn push_handles(&self) -> Vec<[u8; 16]> {
+        self.lock().push_handles.keys().copied().collect()
     }
 
     /// Opens a link to `endpoint` as the account `token` authenticates. The relay's challenge
@@ -390,6 +399,24 @@ impl State {
             (Phase::Daemon { key, .. }, _, None, Some(frame)) => {
                 let key = *key;
                 self.on_daemon_frame(link, &key, &frame);
+            }
+            (Phase::Phone { peer_id }, _, Some(control), None) => {
+                let peer = self.peers.get(peer_id);
+                // Only a paired phone, which a bound ticket names, may register.
+                let addr = peer.filter(|p| p.phone_key.is_some()).map(|p| p.addr);
+                match (addr, control) {
+                    (Some(addr), Control::PushRegister { .. }) => {
+                        let handle: [u8; 16] = random_bytes();
+                        self.push_handles.insert(handle, addr);
+                        self.deliver(link, Control::PushRegistered { handle }.encode());
+                    }
+                    (Some(addr), Control::PushUnregister { handle }) => {
+                        if self.push_handles.get(&handle) == Some(&addr) {
+                            self.push_handles.remove(&handle);
+                        }
+                    }
+                    _ => self.refuse(link),
+                }
             }
             (Phase::Phone { peer_id }, _, None, Some(frame)) => {
                 let peer_id = *peer_id;

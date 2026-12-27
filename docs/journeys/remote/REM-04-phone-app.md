@@ -43,3 +43,12 @@ What changed
 - 2026-12-27 PH/8: app lock added. Not walked.
 - 2026-12-27 PH/6: interact step added. Not walked.
 - 2026-12-27 P9/P2: pet card added. Not walked. Screenshots (dark, light, reduced transparency) to be taken.
+
+## Away from home (relay)
+
+1. Settings, "Away from home", "Sign in". The system browser opens Imperium's sign-in (never a view inside the app); the app gets this phone's own account key, kept in Keystore or Keychain. Not available on Android yet.
+2. Pair a computer whose link carries a relay address. The phone tries the local network, then the relay.
+3. Away from the network, sessions and approvals work as on it. A refusal reads "the computer could not be reached through the relay", with no reason, and the local network keeps working.
+4. "Sign out" deletes the account key and every computer's relay key and ticket. Pairings for the local network stay.
+
+The hosted relay has no domain yet, so only the local network works for now.

@@ -56,3 +56,10 @@ What changed
 - 2026-12-22 CLOSE-1: step 1, the settings table and a branch cover `phone.public_url` and `phone pair --qr`. Not walked.
 - 2026-12-23 LAND-547: step 7, revoking cuts off a connected phone. Not walked.
 - 2026-12-27 relay-R3/LINK: step 4a, the pairing link carries the relay while remote access is on. Not walked: no relay host is named yet and the phone app does not use the relay.
+
+## Away from home (desktop)
+
+1. Settings, "Away from home". Signed out, the section says how to sign in.
+2. "Turn on" shows what the relay sees and the residual risk; nothing changes until it is accepted.
+3. While on, the title bar shows the account email and this computer's fingerprint. Nothing hides it.
+4. Paired phones are listed with their scopes and can be revoked; "Turn off" closes the relay link.

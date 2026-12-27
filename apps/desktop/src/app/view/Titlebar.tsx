@@ -4,6 +4,7 @@
 import { RecordingIndicator } from "../../components/RecordingIndicator";
 import { SpeakingAnnouncer } from "../../components/SpeakingAnnouncer";
 import { PoolBadge } from "../../pool/PoolBadge";
+import { RemoteIndicator } from "../../settings/RemoteIndicator";
 import { Cpu, PackageSearch, PanelLeft, PanelRight, Puzzle, Settings } from "lucide-react";
 
 import { Badge, COPY } from "@imperium/ui";
@@ -146,6 +147,7 @@ export function Titlebar({ state, view, approvalsWaiting, environmentName, start
         )}
       </span>
       <PoolBadge client={status.kind === "connected" ? status.client : null} />
+      {status.kind === "connected" && <RemoteIndicator client={status.client} />}
       <span className="spacer" />
       <UpdateControl updates={updates} onOpen={() => { setSettingsRequest({ section: "updates" }); setShowSettings(true); }} />
       {morePanels.length > 0 && (

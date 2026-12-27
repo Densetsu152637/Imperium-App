@@ -24,6 +24,7 @@ mod links;
 mod lock;
 mod notify;
 mod pairing;
+mod relay;
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -39,7 +40,8 @@ use bridge::{Bridge, BridgeError, BridgeEvent, ComputerView};
 use computers::ComputerStore;
 use lock::{AppLock, Authenticator};
 use notify::{Notifier, NotifySettings};
-use pairing::{PairingEntry, PinnedDialer};
+use pairing::PairingEntry;
+use relay::{Account, RelayDialer};
 
 /// The line the smoke jobs wait for in logcat (Android) and in the simulator's unified log (iOS,
 /// where Tauri redirects stderr to os_log).
@@ -144,6 +146,32 @@ async fn set_notify_settings(
 #[tauri::command]
 async fn reconnect(bridge: State<'_, Bridge>, computer: String) -> Result<(), BridgeError> {
     bridge.reconnect(&computer)
+}
+
+/// Whether this phone holds an Imperium account key.
+#[tauri::command]
+async fn signed_in(account: State<'_, Account>) -> Result<bool, BridgeError> {
+    Ok(account.signed_in())
+}
+
+/// Signs in to Imperium Cloud in the system browser, for reaching computers away from home.
+#[tauri::command]
+async fn sign_in(app: AppHandle, account: State<'_, Account>) -> Result<(), BridgeError> {
+    account.sign_in(|url| links::open(&app, url)).await
+}
+
+/// Removes the account key and every computer's relay key and ticket.
+#[tauri::command]
+async fn sign_out(
+    bridge: State<'_, Bridge>,
+    account: State<'_, Account>,
+) -> Result<(), BridgeError> {
+    let computers: Vec<String> = bridge.computers().into_iter().map(|view| view.id).collect();
+    account.sign_out(&computers)?;
+    for computer in computers {
+        bridge.reconnect(&computer)?;
+    }
+    Ok(())
 }
 
 /// Calls a method on a computer.
@@ -261,9 +289,12 @@ fn shell() -> TauriPlugin<Wry> {
             let computers = ComputerStore::open(&dir)?;
             let paired = computers.all().len();
             let schedule = schedule(&api)?;
+            let credentials = credentials(api)?;
+            let account = Account::new(Arc::clone(&credentials));
+            app.manage(account.clone());
             app.manage(Bridge::new(
-                Arc::new(PinnedDialer),
-                credentials(api)?,
+                Arc::new(RelayDialer::new(account)),
+                credentials,
                 computers,
                 Arc::new(AppLock::open(&dir, authenticator(app))),
             ));
@@ -318,6 +349,9 @@ pub fn run() {
             rpc_subscribe,
             set_lock,
             set_notify_settings,
+            sign_in,
+            sign_out,
+            signed_in,
             unpair
         ])
         .run(tauri::generate_context!())

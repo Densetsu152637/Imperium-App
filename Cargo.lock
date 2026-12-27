@@ -3685,6 +3685,8 @@ dependencies = [
  "futures-util",
  "imperium-phone-link",
  "imperium-protocol",
+ "imperium-remote-client",
+ "imperium-remote-proto",
  "jni 0.21.1",
  "log",
  "security-framework 3.7.0",
@@ -3780,6 +3782,24 @@ dependencies = [
  "futures-util",
  "imperium-remote-proto",
  "tokio",
+ "tokio-tungstenite 0.30.0",
+]
+
+[[package]]
+name = "imperium-remote-client"
+version = "0.2.0"
+dependencies = [
+ "futures-util",
+ "imperium-cloud-client",
+ "imperium-config",
+ "imperium-phone-link",
+ "imperium-relay-fake",
+ "imperium-remote-proto",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
  "tokio-tungstenite 0.30.0",
 ]
 

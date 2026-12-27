@@ -43,6 +43,10 @@ pub trait Dialer: Send + Sync {
         request: &'a PairRequest,
         device: &'a str,
     ) -> BoxFuture<'a, Result<Paired, LinkError>>;
+    /// Records what the last pairing learned about `computer`, once it has its id.
+    fn adopted(&self, _computer: &mut Computer) {}
+    /// Deletes what the dialer keeps for a computer that is being forgotten.
+    fn forget(&self, _id: &str) {}
 }
 
 /// Where a computer's link stands.
@@ -323,7 +327,8 @@ impl Bridge {
 
     fn adopt(&self, request: &PairRequest, token: Token) -> Result<ComputerView, BridgeError> {
         let mut registry = self.shared.registry();
-        let computer = record_for(&registry.computers, request);
+        let mut computer = record_for(&registry.computers, request);
+        self.shared.dialer.adopted(&mut computer);
         self.shared
             .credentials
             .store(&computer.id, token)
@@ -345,6 +350,7 @@ impl Bridge {
             return Ok(());
         };
         registry.links.remove(id);
+        self.shared.dialer.forget(id);
         if let Err(error) = self.shared.credentials.delete(id) {
             self.start(&mut registry, computer);
             return Err(storage_failed(error));

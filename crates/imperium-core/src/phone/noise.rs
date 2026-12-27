@@ -134,6 +134,7 @@ async fn session<S: Frames>(
         socket,
         channel,
         first: Some(first),
+        phone: (Arc::clone(&daemon), admission.device.clone()),
     };
     // A bound ticket near its end is replaced, over the channel only this phone can read.
     if let Some(ticket) = crate::remote::link::ticket_key(&daemon)
@@ -150,6 +151,13 @@ async fn session<S: Frames>(
         {
             return;
         }
+    }
+    // The key sealed push titles are opened with, only while remote access is on.
+    if crate::remote::link::ticket_key(&daemon).is_some()
+        && let Some(notice) = crate::remote::push::key_notice(&daemon, &admission.device)
+        && !(&mut socket).transmit(Message::Text(notice.into())).await
+    {
+        return;
     }
     // As on `/rpc`: a revocation ends the connection, even one that is stuck sending.
     tokio::select! {
@@ -256,14 +264,23 @@ struct NoiseSocket<S> {
     socket: S,
     channel: Channel,
     first: Option<String>,
+    /// The daemon and the phone's device id.
+    phone: (Arc<DaemonState>, String),
 }
 
 impl<S: Frames> RpcSocket for &mut NoiseSocket<S> {
     async fn receive(&mut self) -> Option<Result<Message, axum::Error>> {
         let this = &mut **self;
-        let message = match this.first.take() {
-            Some(first) => first,
-            None => text(&mut this.socket, &mut this.channel).await?,
+        let message = loop {
+            let message = match this.first.take() {
+                Some(first) => first,
+                None => text(&mut this.socket, &mut this.channel).await?,
+            };
+            // The push handle stops here: it is the computer's own, not an RPC method.
+            let (daemon, device) = &this.phone;
+            if !crate::remote::push::take_handle(daemon, device, &message) {
+                break message;
+            }
         };
         Some(Ok(Message::Text(message.into())))
     }

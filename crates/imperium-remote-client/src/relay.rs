@@ -1,0 +1,319 @@
+//! One phone link through the relay: an outbound WebSocket, admitted by a daemon-signed ticket,
+//! carrying a Noise session with the computer.
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
+use futures_util::{SinkExt, StreamExt};
+use imperium_phone_link::{Duplex, LinkError, Token, Transport, hex_key};
+use imperium_remote_proto::control::{Connect, Control, LinkMessage, RelayHost};
+use imperium_remote_proto::frame::RelayMessage;
+use imperium_remote_proto::keys::{
+    Addr, KEY_LEN, NoiseKeypair, NoisePublicKey, PairingSecret, RelaySigningKey,
+};
+use imperium_remote_proto::limits::MAX_LARGE_REASSEMBLED;
+use imperium_remote_proto::noise::{Channel, Initiator, Mode};
+use imperium_remote_proto::ticket::Ticket;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::{HeaderValue, header};
+
+use crate::ticket::{decode_hex, encode_hex};
+
+const CONNECT: Duration = Duration::from_secs(12);
+/// The one text for every way the relay path fails: the relay gives no reason, so none is shown.
+const REFUSED: &str = "the computer could not be reached through the relay";
+
+trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
+type Socket = WebSocketStream<Box<dyn Io>>;
+
+fn refused() -> LinkError {
+    // Retryable on purpose: an untrusted relay must not be able to unpair the phone.
+    LinkError::Io(REFUSED.into())
+}
+
+/// The relay's phone endpoint for `host`. Only the hosted relay gets the account key, so a
+/// pairing link that names another host is refused.
+pub fn relay_url(host: &str) -> Result<String, LinkError> {
+    if host != imperium_config::DEFAULT_RELAY_HOST {
+        return Err(LinkError::InvalidUrl("not the Imperium relay".into()));
+    }
+    Ok(format!("wss://{host}/v1/connect"))
+}
+
+/// Where a computer is at the relay, and the key that signs the phone's connects.
+pub struct RelayRoute {
+    /// From [`relay_url`]; `ws://` is accepted for loopback only (tests).
+    pub url: String,
+    /// The host both ends sign.
+    pub host: String,
+    /// The computer's address.
+    pub addr: [u8; 16],
+}
+
+/// A computer reached through the relay. `connect`'s token is the phone's Noise private key.
+pub struct RelayTransport {
+    route: RelayRoute,
+    daemon: [u8; KEY_LEN],
+    account: Token,
+    phone: RelaySigningKey,
+    ticket: Arc<Mutex<Vec<u8>>>,
+}
+
+impl RelayTransport {
+    /// `ticket` is the bound ticket; its holder may replace it when the computer sends a new one.
+    pub fn new(
+        route: RelayRoute,
+        daemon: [u8; KEY_LEN],
+        account: Token,
+        phone: RelaySigningKey,
+        ticket: Arc<Mutex<Vec<u8>>>,
+    ) -> Self {
+        RelayTransport {
+            route,
+            daemon,
+            account,
+            phone,
+            ticket,
+        }
+    }
+
+    async fn open(&self, token: &Token) -> Result<Box<dyn Duplex>, LinkError> {
+        let key = hex_key(token.expose())
+            .map(|private| NoiseKeypair::from_private(&private))
+            .ok_or_else(|| LinkError::Credential("the stored key is not a Noise key".into()))?;
+        let ticket = self
+            .ticket
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let ticket = Ticket::decode(&ticket).map_err(|_| refused())?;
+        let host = RelayHost::new(self.route.host.clone()).map_err(|_| refused())?;
+        let addr = Addr(self.route.addr);
+        let (mut socket, challenge) = dial(&self.route.url, &self.account).await?;
+        let connect = Connect::bound(&self.phone, addr, ticket, &challenge, &host);
+        admit(&mut socket, connect).await?;
+        let channel = handshake(&mut socket, Mode::Bound, &key, &self.daemon, &addr).await?;
+        Ok(Box::new(RelayDuplex { socket, channel }))
+    }
+}
+
+impl Transport for RelayTransport {
+    fn connect<'a>(
+        &'a self,
+        token: &'a Token,
+    ) -> BoxFuture<'a, Result<Box<dyn Duplex>, LinkError>> {
+        Box::pin(async move {
+            tokio::time::timeout(CONNECT, self.open(token))
+                .await
+                .map_err(|_| refused())?
+        })
+    }
+}
+
+/// What a pairing through the relay gives the phone to keep.
+pub struct RelayPaired {
+    pub device_id: String,
+    /// The phone's Noise private key.
+    pub token: Token,
+    /// The first bound ticket.
+    pub ticket: Vec<u8>,
+}
+
+/// Pairs through the relay with the pairing link's `secret` and pairing `ticket`. `phone` is a
+/// fresh relay key for this computer only.
+pub async fn pair_through_relay(
+    route: &RelayRoute,
+    daemon: &[u8; KEY_LEN],
+    secret: &[u8; KEY_LEN],
+    ticket: &[u8],
+    account: &Token,
+    phone: &RelaySigningKey,
+    name: &str,
+) -> Result<RelayPaired, LinkError> {
+    let pairing = async {
+        let ticket = Ticket::decode(ticket).map_err(|_| refused())?;
+        let addr = Addr(route.addr);
+        let (psk, proof) = PairingSecret::from_bytes(secret).derive(&addr);
+        let (mut socket, _) = dial(&route.url, account).await?;
+        admit(&mut socket, Connect::pairing(addr, ticket, proof)).await?;
+        let key = NoiseKeypair::generate();
+        let channel = handshake(&mut socket, Mode::Pairing(&psk), &key, daemon, &addr).await?;
+        let mut duplex = RelayDuplex { socket, channel };
+        let hello = serde_json::json!({
+            "name": name,
+            "relay_key": encode_hex(&phone.public().to_bytes()),
+        });
+        duplex.send(hello.to_string()).await?;
+        let answer = duplex.recv().await?.ok_or_else(refused)?;
+        let answer: serde_json::Value = serde_json::from_str(&answer).map_err(|_| refused())?;
+        let device_id = answer["device_id"]
+            .as_str()
+            .ok_or_else(refused)?
+            .to_string();
+        let ticket = answer["ticket"]
+            .as_str()
+            .and_then(decode_hex)
+            .ok_or_else(refused)?;
+        Ok(RelayPaired {
+            device_id,
+            token: Token::new(encode_hex(&*key.private_bytes())),
+            ticket,
+        })
+    };
+    tokio::time::timeout(CONNECT, pairing)
+        .await
+        .map_err(|_| refused())?
+}
+
+/// Opens the WebSocket with the account key and returns the relay's challenge.
+async fn dial(url: &str, account: &Token) -> Result<(Socket, [u8; 32]), LinkError> {
+    let mut request = url.into_client_request().map_err(|_| refused())?;
+    let mut bearer =
+        HeaderValue::from_str(&format!("Bearer {}", account.expose())).map_err(|_| refused())?;
+    bearer.set_sensitive(true);
+    request.headers_mut().insert(header::AUTHORIZATION, bearer);
+    let uri = request.uri();
+    let secure = uri.scheme_str() == Some("wss");
+    let host = uri.host().ok_or_else(refused)?.to_string();
+    let port = uri.port_u16().unwrap_or(443);
+    let stream: Box<dyn Io> = if secure {
+        Box::new(crate::tls::connect(&host, port).await?)
+    } else if host == "127.0.0.1" {
+        let stream = tokio::net::TcpStream::connect((host.as_str(), port))
+            .await
+            .map_err(|_| refused())?;
+        Box::new(stream)
+    } else {
+        return Err(refused());
+    };
+    let (mut socket, _) = tokio_tungstenite::client_async(request, stream)
+        .await
+        .map_err(|_| refused())?;
+    match control(&mut socket).await? {
+        Control::Challenge(challenge) => Ok((socket, challenge)),
+        _ => Err(refused()),
+    }
+}
+
+async fn admit(socket: &mut Socket, connect: Connect) -> Result<(), LinkError> {
+    send(socket, Control::Connect(connect).encode()).await?;
+    match control(socket).await? {
+        Control::Accepted => Ok(()),
+        _ => Err(refused()),
+    }
+}
+
+async fn control(socket: &mut Socket) -> Result<Control, LinkError> {
+    let bytes = binary(socket).await?.ok_or_else(refused)?;
+    match LinkMessage::decode(&bytes) {
+        Ok(LinkMessage::Control(control)) => Ok(*control),
+        _ => Err(refused()),
+    }
+}
+
+async fn handshake(
+    socket: &mut Socket,
+    mode: Mode<'_>,
+    key: &NoiseKeypair,
+    daemon: &[u8; KEY_LEN],
+    addr: &Addr,
+) -> Result<Channel, LinkError> {
+    let (initiator, first) =
+        Initiator::start(mode, key, &NoisePublicKey(*daemon), Some(addr)).map_err(|_| refused())?;
+    send_data(socket, first).await?;
+    let reply = data(socket).await?.ok_or_else(refused)?;
+    let mut channel = initiator.finish(&reply).map_err(|_| refused())?;
+    channel.set_receive_cap(MAX_LARGE_REASSEMBLED);
+    Ok(channel)
+}
+
+async fn send(socket: &mut Socket, bytes: Vec<u8>) -> Result<(), LinkError> {
+    socket
+        .send(Message::Binary(bytes.into()))
+        .await
+        .map_err(|_| refused())
+}
+
+async fn send_data(socket: &mut Socket, message: Vec<u8>) -> Result<(), LinkError> {
+    // The relay rewrites a phone's peer id, so it is always 0 here.
+    let data = RelayMessage::Data {
+        peer_id: 0,
+        message,
+    };
+    send(socket, data.encode().map_err(|_| refused())?).await
+}
+
+/// The next binary message, `None` when the link closed. Safe to cancel.
+async fn binary(socket: &mut Socket) -> Result<Option<Vec<u8>>, LinkError> {
+    loop {
+        match socket.next().await {
+            Some(Ok(Message::Binary(bytes))) => return Ok(Some(bytes.to_vec())),
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+            None | Some(Ok(Message::Close(_))) => return Ok(None),
+            Some(_) => return Err(refused()),
+        }
+    }
+}
+
+/// The next Noise message from the computer, granting the relay credit for it.
+async fn data(socket: &mut Socket) -> Result<Option<Vec<u8>>, LinkError> {
+    loop {
+        let Some(bytes) = binary(socket).await? else {
+            return Ok(None);
+        };
+        match RelayMessage::decode(&bytes) {
+            Ok(RelayMessage::Data { message, .. }) => {
+                if let Ok(bytes) = u32::try_from(message.len())
+                    && let Ok(credit) = (RelayMessage::Credit { peer_id: 0, bytes }).encode()
+                {
+                    // A lost grant shows as a lost link; the message in hand is still good.
+                    let _ = socket.feed(Message::Binary(credit.into())).await;
+                }
+                return Ok(Some(message));
+            }
+            Ok(RelayMessage::Close { .. }) => return Ok(None),
+            Ok(RelayMessage::Credit { .. } | RelayMessage::Ping { .. }) => {}
+            _ => return Err(refused()),
+        }
+    }
+}
+
+struct RelayDuplex {
+    socket: Socket,
+    channel: Channel,
+}
+
+impl Duplex for RelayDuplex {
+    fn send(&mut self, message: String) -> BoxFuture<'_, Result<(), LinkError>> {
+        Box::pin(async move {
+            for part in self
+                .channel
+                .seal(message.as_bytes())
+                .map_err(|_| refused())?
+            {
+                send_data(&mut self.socket, part).await?;
+            }
+            Ok(())
+        })
+    }
+
+    fn recv(&mut self) -> BoxFuture<'_, Result<Option<String>, LinkError>> {
+        Box::pin(async move {
+            loop {
+                let Some(part) = data(&mut self.socket).await? else {
+                    return Ok(None);
+                };
+                // Flush the credit queued by `data`.
+                let _ = self.socket.flush().await;
+                if let Some(message) = self.channel.open(&part).map_err(|_| refused())? {
+                    return String::from_utf8(message).map(Some).map_err(|_| refused());
+                }
+            }
+        })
+    }
+}

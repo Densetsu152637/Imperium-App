@@ -269,6 +269,7 @@ async fn serve(daemon: &Arc<DaemonState>, wanted: &Wanted, mut socket: Socket) {
     let mut peers: HashMap<u32, mpsc::Sender<Vec<u8>>> = HashMap::new();
     let mut sessions = JoinSet::new();
     let mut beat = tokio::time::interval(BEAT);
+    let mut announced = daemon.announcements();
     let mut heard = Instant::now();
     loop {
         let changed = daemon.remote().changed.notified();
@@ -296,6 +297,19 @@ async fn serve(daemon: &Arc<DaemonState>, wanted: &Wanted, mut socket: Socket) {
                 Some(message)
             }
             Some(_) = sessions.join_next() => None,
+            // A lagged receiver only misses pushes; the phone still sees the approval.
+            announcement = announced.recv() => {
+                if let Ok(announcement) = announcement {
+                    for request in super::push::requests(daemon, &wanted.key, &announcement) {
+                        if let Some(message) = encoded(&RelayMessage::Push(request))
+                            && socket.send(message).await.is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+                None
+            }
             result = revocations.changed() => {
                 if result.is_err() || !revoke(daemon, &wanted.key, &mut socket).await {
                     return;

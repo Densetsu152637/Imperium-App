@@ -105,8 +105,8 @@ activity. Revoking a phone closes its open connections; the app then shows that 
 paired and deletes its token. When a computer's key changed, the app asks to pair again and never
 accepts the new key by itself. Links made with `--trust system` are not supported by the app yet.
 
-Not yet: everything under [Pairing](#pairing) and [Connectivity](#connectivity) below (key
-exchange, end-to-end encryption, mDNS, the relay), push notifications,
+Not yet: mDNS, a relay that can actually be reached (see [Connectivity](#connectivity)),
+push notifications,
 replying to sessions from the phone, and per-device scope editing.
 
 **Phone notifications.** The app posts a local notification, holding the computer's name and the
@@ -146,8 +146,8 @@ app and phones paired before keep using a token.
 
 ## Pairing
 
-Planned, not implemented: today's pairing is the code-for-token exchange above. Pairing is per
-computer:
+Planned, not implemented: pairing from the desktop app with scoped permissions chosen there. Today
+a computer is paired with `imperium phone pair`, per computer. The planned desktop flow:
 
 1. In the desktop app, *Settings → Devices → Pair phone* shows a QR code containing the
    computer's public key, a one-time pairing secret, and reachable addresses.
@@ -159,18 +159,22 @@ computer:
 
 ## Connectivity
 
-Planned, not implemented (today only the encryption a private overlay or proxy adds protects the
-link): all traffic is end-to-end encrypted between the phone and the daemon, whatever the path.
+A phone paired by keys runs a Noise session with the daemon, end to end, on the local network and
+through the relay; a phone paired by a code relies on TLS or a private overlay.
 
 | Path                    | When                                            | Notes                                  |
 | ----------------------- | ----------------------------------------------- | -------------------------------------- |
 | Direct (LAN)            | Same network                                    | Discovered via mDNS                    |
 | Private overlay network | Tailscale, ZeroTier, WireGuard already in use   | Recommended for away-from-home use     |
-| Relay                   | Neither of the above                            | Self-hostable relay forwards encrypted frames only; it cannot read them. A hosted relay is a later, optional decision |
+| Relay                   | Neither of the above                            | The hosted relay, optional and bound to your Imperium account; off until you turn it on. Not yet available |
+
+The hosted relay sees your account, which computer and phone connect, when and how much, and only
+ciphertext of what they say. It is not yet available: no relay host is named yet. There is no relay
+to run yourself; the local network and a private overlay need no relay at all.
 
 The relay's wire protocol and the end-to-end channel (`Noise_IKpsk1_25519_ChaChaPoly_BLAKE2s`
 to pair, `Noise_IK_25519_ChaChaPoly_BLAKE2s` after) exist as the `imperium-remote-proto` crate,
-with a fake relay for tests; the daemon uses them ([below](#remote-access-through-the-relay)), the phone app not yet. The same
+with a fake relay for tests; the daemon and the phone app use them ([below](#remote-access-through-the-relay)). The same
 channel serves the LAN and overlay paths, where a QR with no relay fields pairs with no relay
 address at all. The
 format, limits and test vectors are in `crates/imperium-remote-proto/README.md`.
@@ -389,3 +393,17 @@ this machine for a conversation confined to local models, whatever `pool.counts_
 When the month's relay bytes for the pool are used up, the daemon logs it and records it in the
 pool's audit log, and pooling on the local network goes on. `pool.status` has no field for it yet.
 
+### The phone's relay path
+
+`imperium-remote-client` implements the phone link's transport through the hosted relay, so the phone's handshake, resume and reconnection are the same as on the local network. The local network is tried first. The phone signs in with PKCE in the system browser, keeps the account key, a relay key per computer and its ticket in Keystore or Keychain, and sends the account key only to the built-in relay host. Every relay failure can be retried: the relay cannot unpair a phone.
+
+### Push through the relay
+
+While remote access is on, a waiting approval sends a push request for each paired phone that has
+registered a push handle. The phone gets its push key in a `relay.push_key` message on the
+end-to-end channel and answers with `relay.push_handle` `{handle, titles}`; a `null` handle removes
+it. Without `titles: true` the request carries no title. With it, the first line of the approval's
+summary is sealed (XChaCha20-Poly1305, associated data `imperium-push/v1 || handle || counter`,
+at most 256 bytes), which `imperium_remote_client::open_push` opens, refusing forged and replayed
+blobs. The phone app does not register for push yet: the iOS notification extension and the FCM
+service need store setup.

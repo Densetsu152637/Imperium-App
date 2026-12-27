@@ -91,6 +91,8 @@ pub use registry::{
     set_user_settings, setting, sync_class, sync_direction, sync_unit, team_unit,
 };
 pub use sealed::{open_sealed, seal, write_sealed_file};
+mod push_seal;
+pub use push_seal::{PushTitle, open_push, seal_push};
 pub use secret_owners::{
     CLOUD_KEY_SECRET, RESERVED_SECRET_PREFIX, SecretUser, cloud_secret, connector_owns,
     foreign_reference, reserved_secret,

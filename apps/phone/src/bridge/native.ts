@@ -30,6 +30,10 @@ export interface Native {
 export type NotifySettings = { notifications: boolean; background: boolean; background_supported: boolean };
 
 /** Whether calls that act on a computer wait for the app lock (`src-tauri/src/lock.rs`). */
+export const signedIn = (): Promise<boolean> => command("signed_in");
+/** Opens the system browser; resolves once the account key is stored natively. */
+export const signIn = (): Promise<void> => command("sign_in");
+export const signOut = (): Promise<void> => command("sign_out");
 export const getLock = (): Promise<boolean> => command("get_lock");
 
 /** Turning the lock off asks the user to authenticate, and rejects when they do not. */

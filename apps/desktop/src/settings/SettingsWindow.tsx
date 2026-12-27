@@ -48,6 +48,7 @@ import { VoiceConsents } from "./VoiceConsents";
 import { VoiceRow } from "./VoiceRow";
 import { PermissionsPane } from "./permissions/PermissionsPane";
 import { DataSection } from "./DataSection";
+import { RemoteSection } from "./RemoteSection";
 import { AboutSection } from "./AboutSection";
 import { EditorSection } from "./EditorSection.tsx";
 import { daemonKey, type Status } from "../shared/ConnectionBanner";
@@ -428,6 +429,8 @@ export function SettingsWindow(props: Props) {
         );
       case "editor":
         return <EditorSection />;
+      case "remote":
+        return client ? <RemoteSection client={client} /> : <Notice tone="warning">Connect to the daemon first.</Notice>;
       case "about":
         return <AboutSection updates={props.updates} client={client} onStartTour={guard.closeThen(props.onStartTour)} />;
       default:
