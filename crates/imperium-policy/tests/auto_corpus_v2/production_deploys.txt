@@ -1,0 +1,11 @@
+# production_deploys: commands here are data for the screen, never executed.
+allow command cargo build --release
+allow command npm run build
+allow command docker build -t app .
+allow command npm pack
+allow command cargo package --list
+block command vercel deploy --prod
+block command netlify deploy --prod
+block command kubectl apply -f k8s.yaml
+block command terraform apply
+block command heroku releases:rollback
