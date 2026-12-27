@@ -966,6 +966,34 @@ fn initialization_options(server: &str, build_code: bool) -> Value {
     }
 }
 
+/// `lang.check` (66/E10a): the built-in checks of a text. Starts nothing and reads nothing, so it
+/// needs no trusted project.
+pub(crate) async fn check(
+    params: imperium_protocol::methods::LangCheckParams,
+) -> Result<imperium_protocol::methods::LangCheckResult, String> {
+    use imperium_protocol::methods::{LangCheckResult, LangDiagnostic, LangSeverity};
+    let found =
+        tokio::task::spawn_blocking(move || imperium_lsp::check::check(&params.path, &params.text))
+            .await
+            .map_err(|_| "the check did not finish".to_string())?
+            .map_err(|_| "the file is larger than 4 MiB, so it is not checked".to_string())?;
+    Ok(LangCheckResult {
+        diagnostics: found
+            .into_iter()
+            .map(|f| LangDiagnostic {
+                line: f.line,
+                column: f.column,
+                end_line: f.end_line,
+                end_column: f.end_column,
+                severity: LangSeverity::Error,
+                message: f.message,
+                source: Some(f.source.to_string()),
+                code: None,
+            })
+            .collect(),
+    })
+}
+
 #[cfg(test)]
 mod initialization_tests {
     use super::*;
@@ -1010,32 +1038,4 @@ mod tests {
         assert!(!stays(&Ok((0, Sandbox::Policy)), false, true));
         assert!(!stays(&Ok((1, Sandbox::Policy)), true, false));
     }
-}
-
-/// `lang.check` (66/E10a): the built-in checks of a text. Starts nothing and reads nothing, so it
-/// needs no trusted project.
-pub(crate) async fn check(
-    params: imperium_protocol::methods::LangCheckParams,
-) -> Result<imperium_protocol::methods::LangCheckResult, String> {
-    use imperium_protocol::methods::{LangCheckResult, LangDiagnostic, LangSeverity};
-    let found =
-        tokio::task::spawn_blocking(move || imperium_lsp::check::check(&params.path, &params.text))
-            .await
-            .map_err(|_| "the check did not finish".to_string())?
-            .map_err(|_| "the file is larger than 4 MiB, so it is not checked".to_string())?;
-    Ok(LangCheckResult {
-        diagnostics: found
-            .into_iter()
-            .map(|f| LangDiagnostic {
-                line: f.line,
-                column: f.column,
-                end_line: f.end_line,
-                end_column: f.end_column,
-                severity: LangSeverity::Error,
-                message: f.message,
-                source: Some(f.source.to_string()),
-                code: None,
-            })
-            .collect(),
-    })
 }

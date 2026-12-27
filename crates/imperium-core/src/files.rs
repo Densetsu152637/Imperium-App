@@ -852,6 +852,13 @@ pub mod testing {
     }
 }
 
+/// What the folder at `path` is (links and junctions followed), in the form `open::identity`
+/// gives; `None` when it cannot be opened or the file system names no identity.
+pub(crate) fn folder_identity(path: &std::path::Path) -> Option<String> {
+    let dir = cap_std::fs::Dir::open_ambient_dir(path, cap_std::ambient_authority()).ok()?;
+    open::identity(&dir).ok()
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
@@ -883,11 +890,4 @@ mod tests {
         assert_eq!(service.open_handles(), 0);
         service.with_root(&files, 0, |_| Ok(())).unwrap();
     }
-}
-
-/// What the folder at `path` is (links and junctions followed), in the form `open::identity`
-/// gives; `None` when it cannot be opened or the file system names no identity.
-pub(crate) fn folder_identity(path: &std::path::Path) -> Option<String> {
-    let dir = cap_std::fs::Dir::open_ambient_dir(path, cap_std::ambient_authority()).ok()?;
-    open::identity(&dir).ok()
 }

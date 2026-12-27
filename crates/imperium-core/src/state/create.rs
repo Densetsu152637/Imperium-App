@@ -61,21 +61,6 @@ fn work_mode_only<T>(bound: Option<T>, work: bool, notices: &mut Vec<String>) ->
     bound
 }
 
-#[cfg(test)]
-mod escalation_mode_tests {
-    use super::*;
-
-    #[test]
-    fn chat_gets_no_takeover_and_one_notice_and_work_mode_gets_it() {
-        let mut notices = Vec::new();
-        assert_eq!(work_mode_only(Some(1), false, &mut notices), None);
-        assert_eq!(notices, [CHAT_ESCALATION_NOTICE]);
-        assert_eq!(work_mode_only(Some(1), true, &mut notices), Some(1));
-        assert_eq!(work_mode_only(None::<u8>, false, &mut notices), None);
-        assert_eq!(notices.len(), 1);
-    }
-}
-
 impl DaemonState {
     /// The workspace for a session in `project_dir` (plus `folders`) under `runtime`, with the
     /// path grants and permission rules of `environment_id` and the global ones. A remote
@@ -3080,5 +3065,20 @@ model = \"tts\"
             );
             assert!(state.media().is_none(), "{endpoint}");
         }
+    }
+}
+
+#[cfg(test)]
+mod escalation_mode_tests {
+    use super::*;
+
+    #[test]
+    fn chat_gets_no_takeover_and_one_notice_and_work_mode_gets_it() {
+        let mut notices = Vec::new();
+        assert_eq!(work_mode_only(Some(1), false, &mut notices), None);
+        assert_eq!(notices, [CHAT_ESCALATION_NOTICE]);
+        assert_eq!(work_mode_only(Some(1), true, &mut notices), Some(1));
+        assert_eq!(work_mode_only(None::<u8>, false, &mut notices), None);
+        assert_eq!(notices.len(), 1);
     }
 }

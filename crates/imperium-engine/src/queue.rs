@@ -22,23 +22,6 @@ use tokio::sync::watch;
 use crate::breakdown::PART_SEPARATOR;
 use crate::session::{Emitter, lock};
 
-#[cfg(test)]
-mod wording {
-    use super::QueueError;
-
-    #[test]
-    fn an_unknown_agent_is_reported_with_the_shared_wording() {
-        let text = QueueError::UnknownAgent("t1".into()).to_string();
-        assert_eq!(
-            text,
-            format!(
-                "{} \"t1\" in this session",
-                imperium_protocol::errors::NO_RUNNING_AGENT
-            )
-        );
-    }
-}
-
 /// Why a message could not be queued, edited, or removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QueueError {
@@ -609,43 +592,6 @@ fn merge(waiting: &mut VecDeque<QueuedMessage>, message: &QueuedMessage) -> bool
     true
 }
 
-#[cfg(test)]
-mod merging {
-    use super::*;
-
-    fn from(id: &str, sender: &str, text: &str) -> QueuedMessage {
-        QueuedMessage {
-            id: id.into(),
-            text: text.into(),
-            steer: false,
-            attachments: Vec::new(),
-            user_typed: false,
-            priority: Default::default(),
-            sender: Some(sender.into()),
-            count: 0,
-        }
-    }
-
-    #[test]
-    fn fifty_messages_of_one_sender_wait_as_one_and_others_stay_apart() {
-        let mut waiting = VecDeque::from([from("q1", "schedule:a", "run 1")]);
-        for n in 2..=50 {
-            assert!(merge(
-                &mut waiting,
-                &from("q9", "schedule:a", &format!("run {n}"))
-            ));
-        }
-        assert!(!merge(&mut waiting, &from("q9", "schedule:b", "other")));
-        assert_eq!(waiting.len(), 1);
-        assert_eq!(waiting[0].id, "q1");
-        assert_eq!(waiting[0].text, "run 50 (fired 50 times)");
-        // What an older journal holds has no sender and is never merged.
-        let old: QueuedMessage =
-            serde_json::from_str(r#"{"id":"q2","text":"t","steer":false}"#).unwrap();
-        assert!(!merge(&mut waiting, &old));
-    }
-}
-
 /// The number in a message id such as `q12`; 0 for anything else.
 fn id_number(id: &str) -> u64 {
     id.strip_prefix(TURN_DAEMON)
@@ -741,5 +687,59 @@ mod tests {
             .map(|message| message.text)
             .collect();
         assert_eq!(order, ["c", "a", "b", "d"]);
+    }
+}
+
+#[cfg(test)]
+mod wording {
+    use super::QueueError;
+
+    #[test]
+    fn an_unknown_agent_is_reported_with_the_shared_wording() {
+        let text = QueueError::UnknownAgent("t1".into()).to_string();
+        assert_eq!(
+            text,
+            format!(
+                "{} \"t1\" in this session",
+                imperium_protocol::errors::NO_RUNNING_AGENT
+            )
+        );
+    }
+}
+
+#[cfg(test)]
+mod merging {
+    use super::*;
+
+    fn from(id: &str, sender: &str, text: &str) -> QueuedMessage {
+        QueuedMessage {
+            id: id.into(),
+            text: text.into(),
+            steer: false,
+            attachments: Vec::new(),
+            user_typed: false,
+            priority: Default::default(),
+            sender: Some(sender.into()),
+            count: 0,
+        }
+    }
+
+    #[test]
+    fn fifty_messages_of_one_sender_wait_as_one_and_others_stay_apart() {
+        let mut waiting = VecDeque::from([from("q1", "schedule:a", "run 1")]);
+        for n in 2..=50 {
+            assert!(merge(
+                &mut waiting,
+                &from("q9", "schedule:a", &format!("run {n}"))
+            ));
+        }
+        assert!(!merge(&mut waiting, &from("q9", "schedule:b", "other")));
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].id, "q1");
+        assert_eq!(waiting[0].text, "run 50 (fired 50 times)");
+        // What an older journal holds has no sender and is never merged.
+        let old: QueuedMessage =
+            serde_json::from_str(r#"{"id":"q2","text":"t","steer":false}"#).unwrap();
+        assert!(!merge(&mut waiting, &old));
     }
 }

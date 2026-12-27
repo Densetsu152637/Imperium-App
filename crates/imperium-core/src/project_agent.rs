@@ -1902,21 +1902,6 @@ fn finished_report(id: &str, answer: &str) -> String {
     format!("Session {id} finished. Its report:\n\n{report}")
 }
 
-#[cfg(test)]
-mod report_tests {
-    use super::*;
-
-    #[test]
-    fn a_report_is_capped_on_a_character_and_names_the_session() {
-        let long = "é".repeat(REPORT_CAP + 1);
-        let report = finished_report("s1", &long);
-        assert_eq!(report.matches('é').count(), REPORT_CAP);
-        assert!(report.ends_with("The rest is in session s1.]"));
-        assert!(finished_report("s1", "").contains("completed"));
-        assert!(finished_report("s1", "done").ends_with("done"));
-    }
-}
-
 /// The mode and effort the agent is fixed to; `None` follows the global setting. A saved value
 /// this daemon does not know keeps the agent from starting rather than loosening it.
 /// [`launch_mode`] for a session agent `agent_id` starts in `environment_id`.
@@ -1946,20 +1931,6 @@ fn launch_mode(
     fixed.map_or(unattended, |fixed| {
         crate::state::stricter(unattended, fixed)
     })
-}
-
-#[cfg(test)]
-mod launch_mode_tests {
-    use imperium_api::PermissionMode::{AcceptEdits, Ask, Default, Full, Plan};
-
-    #[test]
-    fn an_agents_stricter_mode_reaches_what_it_starts() {
-        assert_eq!(super::launch_mode(Default, Some(Ask)), Ask);
-        assert_eq!(super::launch_mode(Default, Some(Plan)), Plan);
-        assert_eq!(super::launch_mode(Default, Some(Full)), Default);
-        assert_eq!(super::launch_mode(Default, Some(AcceptEdits)), Default);
-        assert_eq!(super::launch_mode(Default, None), Default);
-    }
 }
 
 fn fixed_settings(
@@ -2214,5 +2185,34 @@ mod retry_tests {
         assert_eq!(agents.start_retries(), 0);
         agents.record_start_errors("e", &failed);
         assert_eq!(delay(&agents), Some(RETRY_FIRST));
+    }
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    #[test]
+    fn a_report_is_capped_on_a_character_and_names_the_session() {
+        let long = "é".repeat(REPORT_CAP + 1);
+        let report = finished_report("s1", &long);
+        assert_eq!(report.matches('é').count(), REPORT_CAP);
+        assert!(report.ends_with("The rest is in session s1.]"));
+        assert!(finished_report("s1", "").contains("completed"));
+        assert!(finished_report("s1", "done").ends_with("done"));
+    }
+}
+
+#[cfg(test)]
+mod launch_mode_tests {
+    use imperium_api::PermissionMode::{AcceptEdits, Ask, Default, Full, Plan};
+
+    #[test]
+    fn an_agents_stricter_mode_reaches_what_it_starts() {
+        assert_eq!(super::launch_mode(Default, Some(Ask)), Ask);
+        assert_eq!(super::launch_mode(Default, Some(Plan)), Plan);
+        assert_eq!(super::launch_mode(Default, Some(Full)), Default);
+        assert_eq!(super::launch_mode(Default, Some(AcceptEdits)), Default);
+        assert_eq!(super::launch_mode(Default, None), Default);
     }
 }

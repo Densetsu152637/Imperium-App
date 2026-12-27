@@ -179,27 +179,6 @@ fn drop_unmarked_recall(text: &str) -> String {
     text
 }
 
-#[cfg(test)]
-mod recall_tests {
-    use super::*;
-
-    #[test]
-    fn an_unmarked_recall_block_is_left_out() {
-        let old = "<relevant-memories>\nSaved memories that may bear on this message. x\n\n\
-                   zebra-secret\n</relevant-memories>\n\nhello";
-        let out = drop_unmarked_recall(old);
-        assert!(!out.contains("zebra-secret"));
-        assert!(out.ends_with("hello"));
-    }
-
-    #[test]
-    fn a_withheld_recall_item_is_stripped() {
-        let item = withhold(&protect("zebra-secret"));
-        let block = mark(format!("<relevant-memories>\n{item}</relevant-memories>"));
-        assert!(!strip(&block).contains("zebra-secret"));
-    }
-}
-
 /// A system prompt stored before parts were marked, without its memory blocks.
 fn drop_unmarked(text: &str) -> String {
     let mut text = text.to_owned();
@@ -670,3 +649,24 @@ impl Tokenizer for Filtered {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod recall_tests {
+    use super::*;
+
+    #[test]
+    fn an_unmarked_recall_block_is_left_out() {
+        let old = "<relevant-memories>\nSaved memories that may bear on this message. x\n\n\
+                   zebra-secret\n</relevant-memories>\n\nhello";
+        let out = drop_unmarked_recall(old);
+        assert!(!out.contains("zebra-secret"));
+        assert!(out.ends_with("hello"));
+    }
+
+    #[test]
+    fn a_withheld_recall_item_is_stripped() {
+        let item = withhold(&protect("zebra-secret"));
+        let block = mark(format!("<relevant-memories>\n{item}</relevant-memories>"));
+        assert!(!strip(&block).contains("zebra-secret"));
+    }
+}

@@ -709,57 +709,6 @@ pub struct ProjectMessageResult {
     pub delivered: bool,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    /// `schedules.list` as clients have read it since before stored tasks: these fields keep
-    /// their names and types, and an old row is still a row.
-    #[test]
-    fn a_schedule_row_keeps_the_fields_it_had_before_stored_tasks() {
-        let before = json!({
-            "id": "triage",
-            "enabled": true,
-            "trigger": "cron 0 8 * * MON-FRI",
-            "action": "prompt",
-            "project": "/work/app",
-            "environment": null,
-            "next_run": "2026-11-09T08:00:00+00:00",
-            "last_run": null,
-            "last_ok": null,
-            "running": false,
-            "deferred": null,
-            "problem": null,
-        });
-        let row: ScheduleRow = serde_json::from_value(before.clone()).unwrap();
-        assert_eq!(row.name, None);
-        assert_eq!(row.origin, None);
-        assert_eq!(row.task, None);
-        assert_eq!(serde_json::to_value(row).unwrap(), before);
-    }
-
-    #[test]
-    fn full_is_refused_by_name_and_an_unknown_field_is_not_dropped() {
-        let refused = |fields: serde_json::Value| {
-            serde_json::from_value::<ScheduleTaskFields>(fields)
-                .unwrap_err()
-                .to_string()
-        };
-        assert!(refused(json!({"permission": "full"})).contains("never runs with permission full"));
-        assert!(refused(json!({"permission": "ask"})).contains("unknown permission"));
-        // A misspelt restriction must not become the default.
-        assert!(refused(json!({"permision": "plan"})).contains("unknown field"));
-        assert!(refused(json!({"budget": {"token": 5}})).contains("unknown field"));
-        assert!(refused(json!({"origin": "user"})).contains("unknown field"));
-        assert!(refused(json!({"approved_hash": "x"})).contains("unknown field"));
-        for word in ["auto", "default", "accept_edits", "plan", "dont_ask"] {
-            let permission: SchedulePermission = serde_json::from_value(json!(word)).unwrap();
-            assert_eq!(serde_json::to_value(permission).unwrap(), json!(word));
-        }
-    }
-}
-
 /// Every status of a scheduled run. A client that predates the last four decodes them as text.
 pub const SCHEDULE_RUN_STATUSES: [&str; 8] = [
     "deferred",
@@ -925,4 +874,55 @@ pub struct SchedulesStopParams {
 pub struct SchedulesStopResult {
     /// False when there is no such run going or waiting.
     pub stopped: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// `schedules.list` as clients have read it since before stored tasks: these fields keep
+    /// their names and types, and an old row is still a row.
+    #[test]
+    fn a_schedule_row_keeps_the_fields_it_had_before_stored_tasks() {
+        let before = json!({
+            "id": "triage",
+            "enabled": true,
+            "trigger": "cron 0 8 * * MON-FRI",
+            "action": "prompt",
+            "project": "/work/app",
+            "environment": null,
+            "next_run": "2026-11-09T08:00:00+00:00",
+            "last_run": null,
+            "last_ok": null,
+            "running": false,
+            "deferred": null,
+            "problem": null,
+        });
+        let row: ScheduleRow = serde_json::from_value(before.clone()).unwrap();
+        assert_eq!(row.name, None);
+        assert_eq!(row.origin, None);
+        assert_eq!(row.task, None);
+        assert_eq!(serde_json::to_value(row).unwrap(), before);
+    }
+
+    #[test]
+    fn full_is_refused_by_name_and_an_unknown_field_is_not_dropped() {
+        let refused = |fields: serde_json::Value| {
+            serde_json::from_value::<ScheduleTaskFields>(fields)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(refused(json!({"permission": "full"})).contains("never runs with permission full"));
+        assert!(refused(json!({"permission": "ask"})).contains("unknown permission"));
+        // A misspelt restriction must not become the default.
+        assert!(refused(json!({"permision": "plan"})).contains("unknown field"));
+        assert!(refused(json!({"budget": {"token": 5}})).contains("unknown field"));
+        assert!(refused(json!({"origin": "user"})).contains("unknown field"));
+        assert!(refused(json!({"approved_hash": "x"})).contains("unknown field"));
+        for word in ["auto", "default", "accept_edits", "plan", "dont_ask"] {
+            let permission: SchedulePermission = serde_json::from_value(json!(word)).unwrap();
+            assert_eq!(serde_json::to_value(permission).unwrap(), json!(word));
+        }
+    }
 }

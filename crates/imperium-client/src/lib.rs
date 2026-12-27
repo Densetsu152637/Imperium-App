@@ -700,6 +700,57 @@ fn protocol_error(error: serde_json::Error) -> ClientError {
     ClientError::Protocol(error.to_string())
 }
 
+/// The first protocol minor whose daemon knows `profile`; an older one ignores it.
+const PROFILE_PROTOCOL_MINOR: u32 = 131;
+
+/// `params` under the names the daemon knows: an older daemon is sent `harness`, never
+/// `profile`, which it would drop and then run its default.
+fn for_daemon(method: &str, mut params: serde_json::Value, minor: u32) -> serde_json::Value {
+    if minor >= PROFILE_PROTOCOL_MINOR {
+        return params;
+    }
+    let target = match method {
+        "session.create" | "session.control" => Some(&mut params),
+        method if method.starts_with("eval.") => params.get_mut("options"),
+        _ => None,
+    };
+    if let Some(object) = target.and_then(serde_json::Value::as_object_mut) {
+        for (new, old) in [
+            ("profile", "harness"),
+            ("subagent_profile", "subagent_harness"),
+            ("force_subagent_profile", "force_subagent_harness"),
+        ] {
+            if let Some(value) = object.remove(new) {
+                object.insert(old.to_string(), value);
+            }
+        }
+    }
+    params
+}
+
+#[cfg(test)]
+mod profile_name_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_older_daemon_is_sent_harness_and_never_profile() {
+        let sent = |minor| for_daemon("session.create", json!({"profile": "consul"}), minor);
+        assert_eq!(sent(130), json!({"harness": "consul"}));
+        assert_eq!(sent(131), json!({"profile": "consul"}));
+    }
+
+    #[test]
+    fn a_request_with_both_names_is_refused() {
+        let both = json!({
+            "session_id": "s", "action": "set_harness", "profile": "a", "harness": "b"
+        });
+        let parsed =
+            serde_json::from_value::<imperium_protocol::methods::SessionControlParams>(both);
+        assert!(parsed.is_err());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -908,56 +959,5 @@ mod tests {
         assert_eq!(answer.unwrap(), json!(1));
         // The notification read during the handshake is still queued for `next_notification`.
         assert_eq!(notification.unwrap().method, "early");
-    }
-}
-
-/// The first protocol minor whose daemon knows `profile`; an older one ignores it.
-const PROFILE_PROTOCOL_MINOR: u32 = 131;
-
-/// `params` under the names the daemon knows: an older daemon is sent `harness`, never
-/// `profile`, which it would drop and then run its default.
-fn for_daemon(method: &str, mut params: serde_json::Value, minor: u32) -> serde_json::Value {
-    if minor >= PROFILE_PROTOCOL_MINOR {
-        return params;
-    }
-    let target = match method {
-        "session.create" | "session.control" => Some(&mut params),
-        method if method.starts_with("eval.") => params.get_mut("options"),
-        _ => None,
-    };
-    if let Some(object) = target.and_then(serde_json::Value::as_object_mut) {
-        for (new, old) in [
-            ("profile", "harness"),
-            ("subagent_profile", "subagent_harness"),
-            ("force_subagent_profile", "force_subagent_harness"),
-        ] {
-            if let Some(value) = object.remove(new) {
-                object.insert(old.to_string(), value);
-            }
-        }
-    }
-    params
-}
-
-#[cfg(test)]
-mod profile_name_tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn an_older_daemon_is_sent_harness_and_never_profile() {
-        let sent = |minor| for_daemon("session.create", json!({"profile": "consul"}), minor);
-        assert_eq!(sent(130), json!({"harness": "consul"}));
-        assert_eq!(sent(131), json!({"profile": "consul"}));
-    }
-
-    #[test]
-    fn a_request_with_both_names_is_refused() {
-        let both = json!({
-            "session_id": "s", "action": "set_harness", "profile": "a", "harness": "b"
-        });
-        let parsed =
-            serde_json::from_value::<imperium_protocol::methods::SessionControlParams>(both);
-        assert!(parsed.is_err());
     }
 }

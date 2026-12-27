@@ -2694,6 +2694,29 @@ fn plain(text: &str) -> String {
         .collect()
 }
 
+/// The answer a typed line gives a plan review: only a plain yes or an `edit` approves; an
+/// empty line or `n` refuses, and any other text refuses with it as the comment.
+fn plan_answer(line: &str) -> (bool, Option<String>, Option<String>) {
+    let line = line.trim();
+    if let Some(plan) = line.strip_prefix("edit ").map(str::trim)
+        && !plan.is_empty()
+    {
+        return (true, Some(plan.to_string()), None);
+    }
+    match line.to_lowercase().as_str() {
+        "y" | "yes" => (true, None, None),
+        "" | "n" | "no" => (false, None, None),
+        _ => (false, None, Some(line.to_string())),
+    }
+}
+
+/// The plan without control characters, so it cannot redraw the terminal it is judged in.
+fn shown_plan(plan: &str) -> String {
+    plan.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
+}
+
 #[cfg(test)]
 mod plain_tests {
     #[test]
@@ -3387,22 +3410,6 @@ mod tests {
     }
 }
 
-/// The answer a typed line gives a plan review: only a plain yes or an `edit` approves; an
-/// empty line or `n` refuses, and any other text refuses with it as the comment.
-fn plan_answer(line: &str) -> (bool, Option<String>, Option<String>) {
-    let line = line.trim();
-    if let Some(plan) = line.strip_prefix("edit ").map(str::trim)
-        && !plan.is_empty()
-    {
-        return (true, Some(plan.to_string()), None);
-    }
-    match line.to_lowercase().as_str() {
-        "y" | "yes" => (true, None, None),
-        "" | "n" | "no" => (false, None, None),
-        _ => (false, None, Some(line.to_string())),
-    }
-}
-
 #[cfg(test)]
 mod plan_answer_tests {
     use super::plan_answer;
@@ -3416,11 +3423,4 @@ mod plan_answer_tests {
         }
         assert_eq!(plan_answer("smaller").2.as_deref(), Some("smaller"));
     }
-}
-
-/// The plan without control characters, so it cannot redraw the terminal it is judged in.
-fn shown_plan(plan: &str) -> String {
-    plan.chars()
-        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
-        .collect()
 }

@@ -2114,21 +2114,6 @@ fn answered_by(choice: BrowserSiteChoice, own: bool) -> BrowserSiteChoice {
     }
 }
 
-#[cfg(test)]
-mod history_after_tests {
-    use super::history_after;
-
-    #[test]
-    fn history_is_cut_at_the_cursor() {
-        let all = vec![1, 2, 3, 4];
-        assert_eq!(history_after(all.clone(), None), all);
-        assert_eq!(history_after(all.clone(), Some(0)), all);
-        assert_eq!(history_after(all.clone(), Some(3)), vec![4]);
-        assert_eq!(history_after(all.clone(), Some(4)), Vec::<i32>::new());
-        assert_eq!(history_after(all, Some(u64::MAX)), Vec::<i32>::new());
-    }
-}
-
 /// A prompt preview runs nothing, so it refuses the suite fields rather than drop them unread.
 fn preview_suite_refusal(params: &SessionEvalCreateParams) -> Result<(), ErrorObject> {
     if suite_fields_unset(params) {
@@ -2206,5 +2191,20 @@ mod site_choice_tests {
         assert_eq!(answered_by(Never, false), DenyOnce);
         assert_eq!(answered_by(Always, true), Always);
         assert_eq!(answered_by(Never, true), Never);
+    }
+}
+
+#[cfg(test)]
+mod history_after_tests {
+    use super::history_after;
+
+    #[test]
+    fn history_is_cut_at_the_cursor() {
+        let all = vec![1, 2, 3, 4];
+        assert_eq!(history_after(all.clone(), None), all);
+        assert_eq!(history_after(all.clone(), Some(0)), all);
+        assert_eq!(history_after(all.clone(), Some(3)), vec![4]);
+        assert_eq!(history_after(all.clone(), Some(4)), Vec::<i32>::new());
+        assert_eq!(history_after(all, Some(u64::MAX)), Vec::<i32>::new());
     }
 }

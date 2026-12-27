@@ -253,19 +253,6 @@ fn derived_keys(text: &str) -> Vec<String> {
     keys
 }
 
-#[cfg(test)]
-mod derived_key_tests {
-    use super::*;
-
-    #[test]
-    fn camel_case_and_file_names_become_keys() {
-        assert_eq!(
-            derived_keys("fix parseConfig in src/loadUser.ts"),
-            ["parse", "config", "loaduser", "load", "user"]
-        );
-    }
-}
-
 impl Indexed {
     fn add_chunk(&mut self, chunk: Chunk) {
         let index = u32::try_from(self.chunks.len()).unwrap_or(u32::MAX);
@@ -1130,5 +1117,18 @@ mod tests {
         assert_eq!(read, "bcd");
         std::fs::rename(folder.join("0001.jsonl"), folder.join("0002.jsonl")).unwrap();
         assert!(!super::journal_parts(&journal).unwrap().1);
+    }
+}
+
+#[cfg(test)]
+mod derived_key_tests {
+    use super::*;
+
+    #[test]
+    fn camel_case_and_file_names_become_keys() {
+        assert_eq!(
+            derived_keys("fix parseConfig in src/loadUser.ts"),
+            ["parse", "config", "loaduser", "load", "user"]
+        );
     }
 }

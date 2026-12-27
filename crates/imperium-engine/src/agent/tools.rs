@@ -3999,107 +3999,6 @@ pub(super) fn still_unloaded<'a>(
     out
 }
 
-#[cfg(test)]
-mod gate_tests {
-    use std::collections::HashSet;
-
-    use super::still_unloaded;
-
-    fn loaded(references: &[&str]) -> HashSet<String> {
-        references.iter().map(|r| r.to_string()).collect()
-    }
-
-    #[test]
-    fn a_fresh_session_gates_on_every_required_reference() {
-        let out = still_unloaded(["a", "b"].into_iter(), &loaded(&[]));
-        assert_eq!(out, ["a", "b"]);
-    }
-
-    #[test]
-    fn what_was_loaded_no_longer_gates() {
-        assert!(still_unloaded(["a", "b"].into_iter(), &loaded(&["a", "b"])).is_empty());
-    }
-
-    #[test]
-    fn a_partly_loaded_manifest_gates_on_the_rest() {
-        assert_eq!(
-            still_unloaded(["a", "b", "c"].into_iter(), &loaded(&["b"])),
-            ["a", "c"]
-        );
-    }
-
-    #[test]
-    fn a_new_required_reference_on_a_later_turn_still_gates() {
-        // Turn one loaded `a`; turn two's manifest adds `d`.
-        assert_eq!(
-            still_unloaded(["a", "d"].into_iter(), &loaded(&["a"])),
-            ["d"]
-        );
-    }
-
-    #[test]
-    fn a_reference_listed_twice_is_asked_for_once() {
-        assert_eq!(still_unloaded(["a", "a"].into_iter(), &loaded(&[])), ["a"]);
-    }
-}
-
-#[cfg(test)]
-mod scope_lists_tests {
-    use super::{FAN_OUT, HARNESS_READS};
-
-    /// A tool a narrowed frame lets through as read-only never runs other tools.
-    #[test]
-    fn no_harness_read_fans_out() {
-        for tool in HARNESS_READS {
-            assert!(!FAN_OUT.contains(tool), "{tool}");
-        }
-    }
-}
-
-#[cfg(test)]
-mod hook_payload_tests {
-    use super::*;
-
-    #[test]
-    fn a_subagents_tool_event_carries_agent_id_and_type_and_the_main_agents_does_not() {
-        let base = json!({"tool_input": {"command": "ls"}});
-        let sub = with_agent_fields(base.clone(), "t7", None);
-        assert_eq!(sub["agent_id"], "t7");
-        assert_eq!(sub["agent_type"], "general-purpose");
-        assert_eq!(sub["tool_input"]["command"], "ls");
-        let named = with_agent_fields(base.clone(), "t8", Some("reviewer"));
-        assert_eq!(named["agent_type"], "reviewer");
-        let root = with_agent_fields(base.clone(), ROOT_AGENT, None);
-        assert_eq!(root, base);
-        assert!(root.get("agent_id").is_none());
-    }
-
-    #[test]
-    fn a_subagent_stop_payload_has_each_documented_field() {
-        let payload = stop_payload("s1", "t7", Some("reviewer"), true, "all done");
-        let mut keys: Vec<&str> = payload
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        keys.sort_unstable();
-        // `cwd` and `hook_event_name` are added by the hook runner, not here.
-        let mut documented: Vec<&str> = imperium_extensions::hooks::SUBAGENT_STOP_FIELDS
-            .iter()
-            .copied()
-            .filter(|field| !matches!(*field, "cwd" | "hook_event_name"))
-            .collect();
-        documented.sort_unstable();
-        assert_eq!(keys, documented);
-        assert_eq!(payload["agent_id"], "t7");
-        assert_eq!(payload["agent_type"], "reviewer");
-        assert_eq!(payload["last_assistant_message"], "all done");
-        assert_eq!(payload["stop_hook_active"], false);
-        assert_eq!(payload["session_id"], "s1");
-    }
-}
-
 impl Agent {
     /// `submit_plan`: waits, with no timeout, for the user to answer. Only their approval opens
     /// the gate: a stop or a cancelled turn takes the review back with writes still refused.
@@ -4218,5 +4117,106 @@ mod media_notice_tests {
             message: message.clone(),
         });
         assert!(matches!(event, Some(SessionEvent::Notice { message: m }) if m == message));
+    }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use std::collections::HashSet;
+
+    use super::still_unloaded;
+
+    fn loaded(references: &[&str]) -> HashSet<String> {
+        references.iter().map(|r| r.to_string()).collect()
+    }
+
+    #[test]
+    fn a_fresh_session_gates_on_every_required_reference() {
+        let out = still_unloaded(["a", "b"].into_iter(), &loaded(&[]));
+        assert_eq!(out, ["a", "b"]);
+    }
+
+    #[test]
+    fn what_was_loaded_no_longer_gates() {
+        assert!(still_unloaded(["a", "b"].into_iter(), &loaded(&["a", "b"])).is_empty());
+    }
+
+    #[test]
+    fn a_partly_loaded_manifest_gates_on_the_rest() {
+        assert_eq!(
+            still_unloaded(["a", "b", "c"].into_iter(), &loaded(&["b"])),
+            ["a", "c"]
+        );
+    }
+
+    #[test]
+    fn a_new_required_reference_on_a_later_turn_still_gates() {
+        // Turn one loaded `a`; turn two's manifest adds `d`.
+        assert_eq!(
+            still_unloaded(["a", "d"].into_iter(), &loaded(&["a"])),
+            ["d"]
+        );
+    }
+
+    #[test]
+    fn a_reference_listed_twice_is_asked_for_once() {
+        assert_eq!(still_unloaded(["a", "a"].into_iter(), &loaded(&[])), ["a"]);
+    }
+}
+
+#[cfg(test)]
+mod scope_lists_tests {
+    use super::{FAN_OUT, HARNESS_READS};
+
+    /// A tool a narrowed frame lets through as read-only never runs other tools.
+    #[test]
+    fn no_harness_read_fans_out() {
+        for tool in HARNESS_READS {
+            assert!(!FAN_OUT.contains(tool), "{tool}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod hook_payload_tests {
+    use super::*;
+
+    #[test]
+    fn a_subagents_tool_event_carries_agent_id_and_type_and_the_main_agents_does_not() {
+        let base = json!({"tool_input": {"command": "ls"}});
+        let sub = with_agent_fields(base.clone(), "t7", None);
+        assert_eq!(sub["agent_id"], "t7");
+        assert_eq!(sub["agent_type"], "general-purpose");
+        assert_eq!(sub["tool_input"]["command"], "ls");
+        let named = with_agent_fields(base.clone(), "t8", Some("reviewer"));
+        assert_eq!(named["agent_type"], "reviewer");
+        let root = with_agent_fields(base.clone(), ROOT_AGENT, None);
+        assert_eq!(root, base);
+        assert!(root.get("agent_id").is_none());
+    }
+
+    #[test]
+    fn a_subagent_stop_payload_has_each_documented_field() {
+        let payload = stop_payload("s1", "t7", Some("reviewer"), true, "all done");
+        let mut keys: Vec<&str> = payload
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        // `cwd` and `hook_event_name` are added by the hook runner, not here.
+        let mut documented: Vec<&str> = imperium_extensions::hooks::SUBAGENT_STOP_FIELDS
+            .iter()
+            .copied()
+            .filter(|field| !matches!(*field, "cwd" | "hook_event_name"))
+            .collect();
+        documented.sort_unstable();
+        assert_eq!(keys, documented);
+        assert_eq!(payload["agent_id"], "t7");
+        assert_eq!(payload["agent_type"], "reviewer");
+        assert_eq!(payload["last_assistant_message"], "all done");
+        assert_eq!(payload["stop_hook_active"], false);
+        assert_eq!(payload["session_id"], "s1");
     }
 }
