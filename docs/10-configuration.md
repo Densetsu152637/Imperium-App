@@ -359,6 +359,10 @@ listed; edit them in the file.
 | `limits.models.mode`, `limits.models.margin_mb` | `"warn"`, `2048` | Local model servers' own mode (`"enforce"`, `"warn"` or `"off"`) and the margin added to their cap, which is 1.5 times the planner's estimate plus the margin |
 | `limits.watchdog.enabled`, `limits.watchdog.reserve_mb` | `true`, `"auto"` | The low-memory watchdog's switch and the free memory it keeps (8% of RAM, at least 2 GiB) |
 
+`profile.select` and `profile.offered` are the names of what was `harness.select` and `harness.offered`.
+The old names still work. When both are set the new one wins with a warning, and writing either
+writes `profile.*` and removes the old key. Only your own settings set them.
+
 Configuration is read when the daemon starts; restart it after editing.
 
 ### Permission rules, old and new shape
