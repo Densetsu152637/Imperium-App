@@ -346,6 +346,7 @@ pub(crate) fn glob_files(
         .take(scope.max_results)
         .map(|file| workspace.display(&file.full))
         .collect();
+    crate::hits::record(page.iter().cloned());
     Ok(glob_text(pattern, scope, total, &page, &walked.notes()))
 }
 
@@ -417,6 +418,7 @@ pub(crate) fn grep_files(
         cancel.check()?;
         if !hits.is_empty() {
             let shown_path = workspace.display(&file.full);
+            crate::hits::record([shown_path.clone()]);
             truncated = print_hits(&mut out, &shown_path, &lines, &hits, context);
             if truncated {
                 break;

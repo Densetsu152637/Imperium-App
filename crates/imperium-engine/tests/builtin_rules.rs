@@ -37,11 +37,12 @@ use serde_json::{Value, json};
 
 /// The agent's own tools that read, wait, ask or keep its notes: an ask rule asks about them in
 /// every mode, plan mode too.
-const READS: [&str; 14] = [
+const READS: [&str; 15] = [
     "update_plan",
     "update_state",
     "begin_task",
     "end_task",
+    "done_with",
     "await_tasks",
     "list_agents",
     "list_knowledge_agents",

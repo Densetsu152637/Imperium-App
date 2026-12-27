@@ -42,7 +42,7 @@ const PHONE_APP: &str = include_str!("phone.html");
 const TOKEN_SUBPROTOCOL_PREFIX: &str = "imperium.token.";
 
 /// Methods a phone may call, by scope.
-const READ_METHODS: &[&str] = &[
+pub(crate) const READ_METHODS: &[&str] = &[
     "system.handshake",
     "system.ping",
     "session.list",
@@ -59,7 +59,7 @@ const READ_METHODS: &[&str] = &[
     "cloud.usage",
     "cloud.catalogue",
 ];
-const APPROVE_METHODS: &[&str] = &["approvals.respond", "pet.interact"];
+pub(crate) const APPROVE_METHODS: &[&str] = &["approvals.respond", "pet.interact"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Device {

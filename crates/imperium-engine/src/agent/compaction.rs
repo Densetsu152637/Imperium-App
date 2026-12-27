@@ -254,7 +254,8 @@ impl Agent {
     /// compaction is due, so the prompt prefix a provider or local model has cached is not
     /// rewritten on every call. Returns whether it cleared.
     fn clear_stale_results(&mut self, tokens: u64, trigger: u64) -> bool {
-        if !self.shared.harness.clear_stale_results {
+        // Culling ages old results itself (S5); when it has failed, this runs as before.
+        if self.cull_active() || !self.shared.harness.clear_stale_results {
             return false;
         }
         let keep = self.shared.harness.clear_after_turns.max(1) as usize;

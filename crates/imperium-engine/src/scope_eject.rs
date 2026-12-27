@@ -139,7 +139,13 @@ const FILE_TOOLS: [&str; 6] = [
 
 /// The openings of the blocks and stubs ejection writes, matched in any ASCII case by
 /// [`defang`].
-const MARKERS: [&str; 3] = ["<scope-summary", "[ejected: scope", "<scope-index"];
+const MARKERS: [&str; 5] = [
+    "<scope-summary",
+    "[ejected: scope",
+    "<scope-index",
+    "[culled:",
+    "[recalled:",
+];
 
 /// The stub that stands in for every result of scope `id` but the first.
 pub(crate) fn stub(id: &ScopeRef) -> String {
@@ -222,7 +228,8 @@ fn agent_tool_label(tool: &str) -> Option<Label> {
         | "start_session"
         | crate::scope_recall::RECALL_TOOL
         | crate::scope_recall::BEGIN_TASK_TOOL
-        | crate::scope_recall::END_TASK_TOOL => Label::Trusted,
+        | crate::scope_recall::END_TASK_TOOL
+        | crate::scope_recall::DONE_WITH_TOOL => Label::Trusted,
         _ => return None,
     })
 }

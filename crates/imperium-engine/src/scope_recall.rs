@@ -35,7 +35,7 @@ use imperium_api::ChatMessage;
 use imperium_protocol::session::{AgentEvent, SessionEvent};
 
 use crate::scope::{ScopeBook, ScopeId, ScopeState, UNSCOPED};
-use crate::scope_eject::{Named, clean_line, fingerprints_naming, named, touched_path};
+use crate::scope_eject::{IndexLine, Named, clean_line, fingerprints_naming, named, touched_path};
 use crate::scope_store::{
     AgentKey, EJECTED_STUB_OPEN, Label, ScopeRef, ScopeStore, StoredPart, StoredScope, read_ref,
 };
@@ -48,7 +48,10 @@ pub(crate) const END_TASK_TOOL: &str = "end_task";
 /// Task scopes' tools. With `harness.task_scope` on they are the agent's own (another tool of one
 /// of these names is not offered, and a call runs the agent's); with it off the names mean
 /// nothing special.
-pub(crate) const SCOPE_TOOLS: [&str; 3] = [RECALL_TOOL, BEGIN_TASK_TOOL, END_TASK_TOOL];
+pub(crate) const SCOPE_TOOLS: [&str; 4] =
+    [RECALL_TOOL, BEGIN_TASK_TOOL, END_TASK_TOOL, DONE_WITH_TOOL];
+/// The tool that declares a sub-goal finished.
+pub(crate) const DONE_WITH_TOOL: &str = "done_with";
 
 /// How a recall result opens: `<recalled-scope id="7" ...>`.
 pub(crate) const RECALL_OPEN: &str = "<recalled-scope id=\"";
@@ -236,25 +239,43 @@ pub(crate) fn find(
             _ => format!("there is no stored scope {scope} in this session"),
         });
     }
+    if book.fingerprints(id).len() > 1 {
+        // The book remembers every copy the id was stored as, after compaction has dropped the
+        // older block and the index kept only the newest line.
+        return Err(format!(
+            "scope {scope} is no longer available: the id was used again: it was given to two \
+             scopes in this session"
+        ));
+    }
+    find_named(store, book.index(), messages, scope)
+}
+
+/// The stored copy of `scope` when it is the one the conversation (or `index`) names. The part of
+/// [`find`] that needs no scope book: a fork reads its source's items with it.
+pub(crate) fn find_named(
+    store: &ScopeStore,
+    index: &[IndexLine],
+    messages: &[ChatMessage],
+    scope: ScopeRef,
+) -> Result<Found, String> {
+    if scope.agent != *store.agent() {
+        return Err(format!(
+            "scope {scope} is another agent's: an agent recalls only its own scopes"
+        ));
+    }
+    let id = scope.id;
     let gone = |why: &str| format!("scope {scope} is no longer available: {why}");
     let stored = match store.get(id) {
         Ok(Some(stored)) => stored,
         Ok(None) => return Err(gone("its stored copy is gone")),
         Err(error) => return Err(format!("scope {scope} could not be read: {error}")),
     };
-    let Some(named) = named(messages, book.index(), &scope) else {
+    let Some(named) = named(messages, index, &scope) else {
         return Err(gone("nothing in the conversation names it any more"));
     };
-    if fingerprints_naming(messages, book.index(), &scope).len() > 1 {
+    if fingerprints_naming(messages, index, &scope).len() > 1 {
         return Err(gone(
             "the id was used again: the conversation names two different stored copies by it",
-        ));
-    }
-    // The book remembers every copy the id was stored as, after compaction has dropped the
-    // older block and the index kept only the newest line.
-    if book.fingerprints(id).len() > 1 {
-        return Err(gone(
-            "the id was used again: it was given to two scopes in this session",
         ));
     }
     if !same_scope(&stored, &named) {
@@ -401,7 +422,7 @@ fn open_tag(
     )
 }
 
-fn label_name(label: Label) -> String {
+pub(crate) fn label_name(label: Label) -> String {
     serde_json::to_value(label)
         .ok()
         .and_then(|value| value.as_str().map(str::to_string))

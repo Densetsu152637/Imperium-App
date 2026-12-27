@@ -249,6 +249,8 @@ pub(crate) enum ScopeChange {
 /// One agent's scopes and which message (or part of one) belongs to which.
 pub(crate) struct ScopeBook {
     enabled: bool,
+    /// Set for a knowledge agent's loading run ([`ScopeBook::keep_corpus`]).
+    corpus: bool,
     scopes: Vec<Scope>,
     /// Message index to scope. A message with parts (a user message with a preamble) may also
     /// have entries in `part_scope`.
@@ -289,6 +291,7 @@ impl ScopeBook {
     pub(crate) fn new(enabled: bool, policies: Vec<Box<dyn ScopePolicy>>) -> ScopeBook {
         ScopeBook {
             enabled,
+            corpus: false,
             scopes: Vec::new(),
             scope_of: HashMap::new(),
             part_scope: HashMap::new(),
@@ -337,10 +340,15 @@ impl ScopeBook {
         self.enabled
     }
 
-    /// Turns the book off for good: a knowledge agent keeps its own context on purpose, so
-    /// `auto` and `on` never apply to it (the setting's per-agent resolution).
-    pub(crate) fn disable(&mut self) {
-        self.enabled = false;
+    /// From here on no scope opens, so nothing tagged now can ever leave: a knowledge agent
+    /// loading the corpus it is kept for. Task scopes stay on for it otherwise.
+    pub(crate) fn keep_corpus(&mut self) {
+        self.corpus = true;
+    }
+
+    /// Whether this book keeps a corpus whole ([`ScopeBook::keep_corpus`]).
+    pub(crate) fn keeps_corpus(&self) -> bool {
+        self.corpus
     }
 
     pub(crate) fn scopes(&self) -> &[Scope] {
@@ -375,7 +383,7 @@ impl ScopeBook {
     /// Reads `event` with every policy and applies what they find; `at` is the conversation's
     /// length now. Returns what changed.
     pub(crate) fn handle(&mut self, event: &ScopeEvent, at: usize) -> Vec<ScopeChange> {
-        if !self.enabled {
+        if !self.enabled || self.corpus {
             return Vec::new();
         }
         let open = self.open_scopes();
@@ -699,6 +707,35 @@ impl ScopeBook {
         }
     }
 
+    /// Moves the tags after messages were removed or put in: `moved` says where each old
+    /// message went, `None` when it is gone.
+    pub(crate) fn removed(&mut self, moved: &[Option<usize>]) {
+        let at = |index: usize| moved.get(index).copied().flatten();
+        self.scope_of = std::mem::take(&mut self.scope_of)
+            .into_iter()
+            .filter_map(|(index, id)| at(index).map(|index| (index, id)))
+            .collect();
+        self.part_scope = std::mem::take(&mut self.part_scope)
+            .into_iter()
+            .filter_map(|((index, part), id)| at(index).map(|index| ((index, part), id)))
+            .collect();
+        // Positions are conversation lengths: after the last message kept before them.
+        let length = |len: usize| {
+            moved[..len.min(moved.len())]
+                .iter()
+                .rev()
+                .find_map(|new| *new)
+                .map_or(0, |new| new + 1)
+        };
+        for scope in &mut self.scopes {
+            scope.opened_at_message = length(scope.opened_at_message);
+            scope.closed_at_message = scope.closed_at_message.map(length);
+        }
+        for until in self.held.values_mut().flatten() {
+            *until = length(*until);
+        }
+    }
+
     /// Adds a line to the scope index (the newest [`scope_eject::MAX_INDEX`] are kept).
     pub(crate) fn record_index(&mut self, line: IndexLine) {
         if self.enabled {
@@ -726,11 +763,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_disabled_book_tags_nothing() {
+    fn a_book_keeping_a_corpus_stays_on_and_tags_nothing() {
         let mut book = ScopeBook::new(true, default_policies());
+        book.keep_corpus();
         assert!(book.enabled());
-        book.disable();
-        assert!(!book.enabled());
+        let mut ids = PlanIds::default();
+        let event = changed(&mut ids, &[("load", StepStatus::InProgress)]);
+        book.handle(&event, 0);
+        assert!(book.scopes().is_empty());
         book.tag(3);
         assert_eq!(book.scope_of(3), UNSCOPED);
     }

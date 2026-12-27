@@ -245,6 +245,8 @@ pub struct EnvironmentConfig {
     budgets: Vec<Budget>,
     /// The `[ratio]` table as written; narrowed key by key against the user's own (D15).
     ratio: Option<Table>,
+    /// A file set `harness.task_scope = "off"`, the one `[harness]` value a repository may set.
+    task_scope_off: bool,
     /// The `[limits]` table as written; checked leaf by leaf against the user's caps.
     limits: Option<Table>,
     refused: Vec<String>,
@@ -369,6 +371,7 @@ impl EnvironmentConfig {
         self.apply_routing(base, &mut out);
         self.apply_budgets(&mut out);
         self.apply_ratio(base, &mut out);
+        self.apply_task_scope(&mut out);
         self.apply_limits(base, &mut out);
         if let Err(error) = out.settings.validate() {
             // Narrowing cannot make the settings inconsistent on its own, but the user's own
@@ -573,6 +576,14 @@ impl EnvironmentConfig {
         // First match wins, and a local-only rule can only keep work on this machine.
         rules.append(&mut out.settings.routing.rules);
         out.settings.routing.rules = rules;
+    }
+
+    /// A repository may turn task scopes off, never on: off keeps every conversation whole.
+    fn apply_task_scope(&self, out: &mut EnvironmentSettings) {
+        if self.task_scope_off && out.settings.harness.task_scope != crate::HarnessMode::Off {
+            out.settings.harness.task_scope = crate::HarnessMode::Off;
+            out.applied.push("harness.task_scope = \"off\"".into());
+        }
     }
 
     /// The `[ratio]` keys narrow the user's own and never widen them (RatioHost D15):
@@ -916,6 +927,26 @@ enabled = false",
     /// not raise one, add to the secret lists but not remove an entry, and its `harness.select`,
     /// `harness.offered`, `ratio.trusted_projects` and `ratio.authored` are ignored with a notice
     /// naming each.
+    #[test]
+    fn a_project_may_only_turn_task_scopes_off() {
+        let off = project(&[("config.toml", "[harness]\ntask_scope = \"off\"")]);
+        let out = applied(&off, "");
+        assert_eq!(out.settings.harness.task_scope, crate::HarnessMode::Off);
+        assert!(out.refused.is_empty(), "{:?}", out.refused);
+        for value in ["\"on\"", "\"auto\"", "true"] {
+            let raise = project(&[("config.toml", &format!("[harness]\ntask_scope = {value}"))]);
+            let out = applied(&raise, "[harness]\ntask_scope = \"off\"");
+            assert_eq!(out.settings.harness.task_scope, crate::HarnessMode::Off);
+            assert!(
+                out.refused
+                    .iter()
+                    .any(|r| r.starts_with("harness.task_scope: ignored")),
+                "{:?}",
+                out.refused
+            );
+        }
+    }
+
     #[test]
     fn an_environment_only_narrows_the_ratio_and_harness_keys() {
         let user = "[ratio]

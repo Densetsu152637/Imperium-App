@@ -83,6 +83,11 @@ pub const FLAGS: &[(&str, &str)] = &[
         "on, off or auto: a small fixed tool list with tool_search and call_tool (default off)",
     ),
     (
+        "task_scope",
+        "on, off or auto: let finished tasks' tool results leave the conversation, and report \
+         the context figures as `task_scope` (default off)",
+    ),
+    (
         "result_spill",
         "true or false: save a tool result too large for the conversation to a file and show a preview and the path (default false, unlike the setting, so baselines stay comparable)",
     ),
@@ -281,7 +286,7 @@ pub struct RunArgs {
     pub prompt_overlay: Option<PathBuf>,
     /// A loop flag, `key=value`; repeatable. The flags are listed in docs/03-agent-engine.md:
     /// max_steps, effort, auto_compact, auto_compact_at, knowledge, attended, harness, tool_loading,
-    /// clear_stale_results, result_spill, parallel_reads. For a Ratio harness, `ratio.steps`,
+    /// clear_stale_results, result_spill, parallel_reads, task_scope. For a Ratio harness, `ratio.steps`,
     /// `ratio.heap_mb` and `ratio.call_depth` lower a limit of your `ratio.limits` (never raise
     /// it), and `ratio.trust` sets what its trust sites do.
     #[arg(long = "flag", value_name = "KEY=VALUE")]
@@ -769,6 +774,7 @@ pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> 
         "permission_requests": result.permissions,
         "questions_asked": result.questions,
         "compactions": log.compactions,
+        "task_scope": result.task_scope,
         "notices": log.notices,
         "endpoint_errors": result.errors,
         "sandbox": result.sandbox,

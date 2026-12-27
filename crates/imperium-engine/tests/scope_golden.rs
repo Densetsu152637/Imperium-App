@@ -1,7 +1,7 @@
-//! With `harness.task_scope` off or absent, the requests a session sends are the same bytes, and
-//! with it on they differ only by the task-scope tools in the tool list (nothing in this
-//! conversation is large enough to leave): a conversation with the setting off is exactly what it
-//! was, and the tools are absent from it. Every later stage keeps the off case identical.
+//! With `harness.task_scope` on (the default) and off, the requests a session sends differ only
+//! by the task-scope tools in the tool list (nothing in this conversation is large enough to
+//! leave): a conversation with the setting off is exactly what it was before task scopes, and
+//! the tools are absent from it. Every later stage keeps the off case identical.
 
 mod common;
 
@@ -18,7 +18,7 @@ use imperium_tools::Workspace;
 use serde_json::{Value, json};
 
 /// The tools only `harness.task_scope` adds.
-const SCOPE_TOOLS: [&str; 3] = ["recall_scope", "begin_task", "end_task"];
+const SCOPE_TOOLS: [&str; 4] = ["recall_scope", "begin_task", "end_task", "done_with"];
 
 const PLAN: &str = r#"{"goal":"ship it","steps":[{"title":"read the file","status":"in_progress"},{"title":"report","status":"pending"}]}"#;
 
@@ -141,8 +141,8 @@ async fn requests_with(harness: HarnessSettings) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn the_setting_defaults_off() {
-    assert_eq!(HarnessSettings::default().task_scope, HarnessMode::Off);
+async fn the_setting_defaults_on() {
+    assert_eq!(HarnessSettings::default().task_scope, HarnessMode::On);
 }
 
 /// The names of a request's tools.
@@ -172,23 +172,17 @@ fn without_scope_tools(body: &str) -> Value {
 }
 
 #[tokio::test]
-async fn requests_are_the_same_with_task_scope_off_default_or_on() {
+async fn requests_differ_only_by_the_scope_tools_between_off_and_the_default() {
     let default = requests_with(HarnessSettings::default()).await;
     let off = requests_with(HarnessSettings {
         task_scope: HarnessMode::Off,
         ..HarnessSettings::default()
     })
     .await;
-    let on = requests_with(HarnessSettings {
-        task_scope: HarnessMode::On,
-        ..HarnessSettings::default()
-    })
-    .await;
     assert!(default.len() >= 4, "{default:?}");
-    assert_eq!(default, off);
     // Off, the task-scope tools are absent; on, they are offered, and they are all that differs.
-    assert_eq!(default.len(), on.len());
-    for (plain, scoped) in default.iter().zip(&on) {
+    assert_eq!(default.len(), off.len());
+    for (plain, scoped) in off.iter().zip(&default) {
         let plain_names = tool_names(&serde_json::from_str(plain).unwrap());
         let scoped_names = tool_names(&serde_json::from_str(scoped).unwrap());
         assert!(!plain_names.is_empty());

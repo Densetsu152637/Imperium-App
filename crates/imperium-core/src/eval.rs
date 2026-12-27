@@ -11,6 +11,7 @@
 mod ratio;
 mod record;
 mod replay;
+mod task_scope;
 pub(crate) mod suite;
 mod throwaway;
 pub(crate) mod variant;
@@ -142,6 +143,8 @@ pub(crate) fn sandbox_refusal(
 struct Progress {
     ended: Option<EvalEnd>,
     plan: Option<serde_json::Value>,
+    /// The context figures of a run with the `task_scope` flag.
+    tally: task_scope::Tally,
 }
 
 #[derive(Debug, Default)]
@@ -446,8 +449,21 @@ impl Prepared {
                 HarnessMode::Auto => HarnessMode::Off,
                 other => other,
             },
+            // And for task scopes; its default is `off`.
+            task_scope: match flags.task_scope {
+                HarnessMode::Auto if options.model.local => HarnessMode::On,
+                HarnessMode::Auto => HarnessMode::Off,
+                other => other,
+            },
             ..flags
         };
+        let task_scope = variant.flags.contains_key("task_scope").then_some(
+            if flags.task_scope == HarnessMode::On {
+                "on"
+            } else {
+                "off"
+            },
+        );
         Ok(Prepared {
             escalation: false,
             run: Arc::new(EvalRun {
@@ -455,7 +471,10 @@ impl Prepared {
                 replay,
                 variant,
                 asks: Mutex::new(Asks::default()),
-                progress: Mutex::new(Progress::default()),
+                progress: Mutex::new(Progress {
+                    tally: task_scope::Tally::new(task_scope),
+                    ..Progress::default()
+                }),
                 ephemeral_env: Mutex::new(None),
                 sandbox: options.sandbox,
                 sandbox_options: options.sandbox_options.clone(),
@@ -806,6 +825,10 @@ impl EvalRun {
         };
         let asks = self.asks.lock().unwrap_or_else(PoisonError::into_inner);
         let progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
+        let task_scope = progress.tally.report(
+            record.root.prompt_tokens + record.subagents.prompt_tokens,
+            record.root.cached_tokens + record.subagents.cached_tokens,
+        );
         EvalResult {
             variant_config_hash: variant::config_hash(&self.variant),
             prompt_hash,
@@ -845,16 +868,19 @@ impl EvalRun {
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone(),
             code_mode: record.code_mode.clone(),
-            task_scope: None,
+            task_scope,
         }
     }
 
     /// Takes in one of the session's events: how the root's turn ended, and its plan.
     pub(crate) fn observe(&self, event: &AgentEvent) {
-        if event.agent_id != ROOT_AGENT && !matches!(event.event, SessionEvent::Paused { .. }) {
+        let mut progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
+        let root = event.agent_id == ROOT_AGENT;
+        // The figures count every agent of the run; the end and the plan are the root's.
+        progress.tally.observe(event, root);
+        if !root && !matches!(event.event, SessionEvent::Paused { .. }) {
             return;
         }
-        let mut progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
         let end = |reason: &str, message: Option<String>| EvalEnd {
             reason: reason.to_string(),
             message,

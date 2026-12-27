@@ -673,7 +673,8 @@ impl Agent {
         // it has them (it only decides what a later compaction lists).
         agent.inherit_loaded(&self.loaded_names());
         if let Some(topic) = knowledge {
-            agent.leave_task_scopes();
+            // What it loads now is the corpus it is kept for: none of it enters a scope.
+            agent.keep_corpus();
             self.shared.knowledge.expect(&task_id, topic.to_string());
         }
         let harness_name = sub_harness

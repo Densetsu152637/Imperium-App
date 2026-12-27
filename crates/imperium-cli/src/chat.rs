@@ -1005,11 +1005,6 @@ impl Chat {
             | SessionEvent::HarnessCallCompleted { .. }
             | SessionEvent::ConversationLabelled { .. }
             | SessionEvent::ScopeEjected { .. }
-            | SessionEvent::ScopeOpened { .. }
-            | SessionEvent::ScopeClosed { .. }
-            | SessionEvent::ScopeRecalled { .. }
-            | SessionEvent::ItemsCulled { .. }
-            | SessionEvent::CompactionFallback { .. }
             | SessionEvent::ConversationDeclassified {}
             | SessionEvent::BrowserHandoff { .. } => {}
             SessionEvent::HarnessAuthored {
@@ -1259,6 +1254,32 @@ impl Chat {
                 eprintln!("warning: {message}");
             }
             SessionEvent::Notice { message } => println!("\n{tag}note: {message}"),
+            // These come only with `harness.task_scope` on.
+            SessionEvent::ScopeOpened { id, title, .. } => {
+                println!("\n{tag}· task {id}: {title}");
+            }
+            SessionEvent::ScopeClosed {
+                id,
+                ejected_tokens,
+                summary_tokens,
+            } if ejected_tokens > 0 => println!(
+                "\n{tag}· task {id} set aside: {ejected_tokens} tokens kept as {summary_tokens}"
+            ),
+            SessionEvent::ScopeClosed { .. } => {}
+            SessionEvent::ScopeRecalled { id, tokens } => {
+                println!("\n{tag}· recalled task {id} ({tokens} tokens)");
+            }
+            SessionEvent::ItemsCulled {
+                dropped,
+                indexed,
+                tokens,
+                ..
+            } => println!(
+                "\n{tag}· culled results: {dropped} dropped, {indexed} indexed, {tokens} tokens"
+            ),
+            SessionEvent::CompactionFallback { reason } => {
+                println!("\n{tag}note: compacting the plain way: {reason}");
+            }
             SessionEvent::MemoryUsed { names } => {
                 println!("\n{tag}· recalled {}", names.join(", "));
             }

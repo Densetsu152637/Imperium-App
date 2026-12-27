@@ -47,6 +47,7 @@ import { canStop, isStopped } from "../sessions/stop";
 import { type QueueChange } from "../sessions/queue";
 import type { ToolEffects } from "../sessions/toolEffects";
 import { QueueView } from "./QueueView";
+import { FinishedTasks } from "./FinishedTasks";
 import { PlanView } from "./SessionEntries";
 import { HarnessInspector } from "./HarnessInspector";
 import { LabelledBanner } from "./LabelledBanner";
@@ -208,6 +209,13 @@ export function SessionPanel(props: SessionPanelProps) {
       )}
 
       {session.plan && <PlanView plan={session.plan} />}
+
+      <FinishedTasks
+        key={sessionId}
+        sessionId={sessionId}
+        revision={`${entryCount}:${runningTasks}:${described ? "busy" : "idle"}`}
+        client={client}
+      />
 
       <SessionTranscript {...props} {...{ items, conversation, rendered, archived, wait, stoppable }} />
       <JumpToLatest follow={follow} />

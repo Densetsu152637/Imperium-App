@@ -5,8 +5,9 @@
 use super::*;
 use crate::scope::{ScopeChange, ScopeEvent, ScopeId, ScopeKind};
 use crate::scope_eject::clean_line;
-use crate::scope_recall::{self, Reader, Recall, Selection};
-use crate::scope_store::ScopeRef;
+use crate::scope_recall::{self, Found, Reader, Recall, Selection};
+use crate::scope_search::{self, Item, Place};
+use crate::scope_store::{AgentKey, ScopeRef, ScopeStore};
 
 /// The longest task title kept.
 const MAX_TASK_TITLE_CHARS: usize = 120;
@@ -18,13 +19,16 @@ impl Agent {
         if !self.scopes.enabled() {
             return Vec::new();
         }
-        vec![recall_scope_spec(), begin_task_spec(), end_task_spec()]
+        vec![
+            recall_scope_spec(),
+            begin_task_spec(),
+            end_task_spec(),
+            done_with_spec(),
+        ]
     }
 
-    /// `recall_scope`: one page of one of this agent's own ejected scopes, read back from its
-    /// own part of the store when the stored copy is the one the conversation names, framed as
-    /// data, with each part's label; a part this model may not read is withheld, and the result
-    /// says so.
+    /// `recall_scope`: what was stored of this agent's own finished work, by id, by path or by
+    /// words. A fork reads its source's, and only reads.
     pub(super) fn recall_scope(&self, arguments: &str) -> Result<String, String> {
         #[derive(Deserialize, Default)]
         struct Range {
@@ -35,17 +39,84 @@ impl Agent {
         }
         #[derive(Deserialize)]
         struct Args {
-            id: serde_json::Value,
+            #[serde(default)]
+            id: Option<serde_json::Value>,
+            #[serde(default)]
+            path: Option<String>,
+            #[serde(default)]
+            query: Option<String>,
             #[serde(default)]
             part: Option<String>,
             #[serde(default)]
             range: Option<Range>,
         }
         let args: Args = parse(arguments)?;
-        let scope = scope_recall::requested(&args.id, &self.scope_agent())?;
-        let selection = Selection::parse(args.part.as_deref())?;
-        let found = scope_recall::find(&self.scope_store(), &self.scopes, &self.messages, scope)?;
         let range = args.range.unwrap_or_default();
+        match (args.id, args.path, args.query) {
+            (Some(id), None, None) => {
+                if let Some(culled) = self.culled_id(&id) {
+                    return self.recall_culled(culled, range.offset);
+                }
+                let own = self.recall_agent();
+                let scope = scope_recall::requested(&id, &own)?;
+                let selection = Selection::parse(args.part.as_deref())?;
+                let found = self.found_scope(&self.recall_store(), scope)?;
+                let name = found.scope.to_string();
+                let text = self.render_found(&found, selection, range.offset, range.limit)?;
+                self.emit(SessionEvent::ScopeRecalled {
+                    id: name,
+                    tokens: crate::breakdown::estimate_tokens(&text),
+                });
+                Ok(text)
+            }
+            (None, Some(path), None) => self.recall_path(&path, range.offset, range.limit),
+            (None, None, Some(query)) => Ok(self.recall_query(&query)),
+            _ => Err("recall_scope takes exactly one of id, path and query".into()),
+        }
+    }
+
+    /// Whose stored items this agent reads: its own, or for a fork its source's.
+    pub(super) fn recall_agent(&self) -> AgentKey {
+        match &self.fork {
+            Some(fork) => AgentKey::of_agent(&fork.source),
+            None => self.scope_agent(),
+        }
+    }
+
+    /// The part of the store recall reads. Writes go through [`Self::scope_store`].
+    pub(super) fn recall_store(&self) -> ScopeStore {
+        match &self.fork {
+            Some(_) => {
+                ScopeStore::at(self.shared.scopes_dir.clone()).for_agent(self.recall_agent())
+            }
+            None => self.scope_store(),
+        }
+    }
+
+    /// The number of the culled item `id` names (`m3`, or `<agent>/m3` for this agent's own).
+    fn culled_id(&self, id: &serde_json::Value) -> Option<u64> {
+        let own = ScopeRef::new(self.recall_agent(), 0).to_string();
+        let prefix = own.strip_suffix('0').unwrap_or_default();
+        let text = id.as_str()?.trim();
+        let text = text.strip_prefix(prefix).unwrap_or(text);
+        text.strip_prefix('m')?.parse().ok()
+    }
+
+    fn found_scope(&self, store: &ScopeStore, scope: ScopeRef) -> Result<Found, String> {
+        match &self.fork {
+            // A fork has no book of its source: the inherited conversation must name the copy.
+            Some(_) => scope_recall::find_named(store, &[], &self.messages, scope),
+            None => scope_recall::find(store, &self.scopes, &self.messages, scope),
+        }
+    }
+
+    fn render_found(
+        &self,
+        found: &Found,
+        selection: Selection,
+        offset: usize,
+        limit: Option<usize>,
+    ) -> Result<String, String> {
         let bound = spill::threshold_chars(
             self.expected_window(),
             self.shared.harness.result_spill_min_chars as usize,
@@ -56,8 +127,8 @@ impl Agent {
             &Recall {
                 scope: &found.scope,
                 selection,
-                offset: range.offset,
-                limit: range.limit,
+                offset,
+                limit,
                 bound,
                 reader: Reader {
                     local: self.model.local,
@@ -67,6 +138,143 @@ impl Agent {
                 outcome: &found.named.line.outcome,
             },
         )
+    }
+
+    /// The stored items the conversation still names, newest first, and whether some were left
+    /// out because only a model on this machine may read them.
+    fn stored_items(&self) -> (Vec<Item>, bool) {
+        let store = self.recall_store();
+        let own = self.recall_agent();
+        let mut items: Vec<(usize, Item)> = Vec::new();
+        for id in store.micro_ids(false) {
+            let Some(micro) = store.get_micro(id).filter(|micro| self.culled_named(micro)) else {
+                continue;
+            };
+            let at = self
+                .messages
+                .iter()
+                .position(|message| {
+                    matches!(message, ChatMessage::Tool { tool_call_id, .. }
+                        if *tool_call_id == micro.call_id)
+                })
+                .unwrap_or(0);
+            items.push((
+                at,
+                Item {
+                    place: Place::Culled(id),
+                    id: format!("m{id}"),
+                    tool: micro.tool,
+                    key: micro.key,
+                    label: micro.part.label,
+                    untrusted: micro.part.untrusted,
+                    local_only: micro.part.local_only,
+                    about: String::new(),
+                    content: micro.part.content,
+                },
+            ));
+        }
+        for id in store.ids() {
+            let scope = ScopeRef::new(own.clone(), id);
+            let Ok(found) = self.found_scope(&store, scope.clone()) else {
+                continue;
+            };
+            // A summary was written from every part, so one local-only part keeps it local.
+            let summary = if self.model.local || found.stored.parts.iter().all(|p| !p.local_only) {
+                found.named.summary.as_str()
+            } else {
+                ""
+            };
+            let about = format!("{} {summary}", found.named.line.title);
+            for (index, part) in found.stored.parts.iter().enumerate() {
+                let Some(tool) = part.tool_name.clone() else {
+                    continue;
+                };
+                let arguments = part
+                    .arguments
+                    .as_deref()
+                    .and_then(|text| serde_json::from_str(text).ok())
+                    .unwrap_or(serde_json::Value::Null);
+                items.push((
+                    found.stored.opened_at_message + index,
+                    Item {
+                        place: Place::Part(id, index + 1),
+                        id: scope.to_string(),
+                        tool,
+                        key: crate::cull::key_of(&arguments),
+                        label: part.label,
+                        untrusted: part.untrusted,
+                        local_only: part.local_only,
+                        about: about.clone(),
+                        content: part.content.clone(),
+                    },
+                ));
+            }
+        }
+        items.sort_by(|a, b| b.0.cmp(&a.0));
+        let all = items.len();
+        let items: Vec<Item> = items
+            .into_iter()
+            .map(|(_, item)| item)
+            .filter(|item| self.model.local || !item.local_only)
+            .collect();
+        let hidden = items.len() < all;
+        (items, hidden)
+    }
+
+    fn recall_path(
+        &self,
+        path: &str,
+        offset: usize,
+        limit: Option<usize>,
+    ) -> Result<String, String> {
+        let root = self.workspace.root().display().to_string();
+        let (items, hidden) = self.stored_items();
+        let matches = scope_search::path_key(path, &root)
+            .map(|wanted| scope_search::by_path(&items, &wanted, &root))
+            .unwrap_or_default();
+        let shown: Vec<&Item> = matches
+            .iter()
+            .take(scope_search::TOP)
+            .map(|at| &items[*at])
+            .collect();
+        let Some(newest) = shown.first() else {
+            return Ok(format!("no stored item has that path{}", left_out(hidden)));
+        };
+        let material = match newest.place {
+            Place::Culled(id) => self.recall_culled(id, offset)?,
+            Place::Part(id, n) => {
+                let scope = ScopeRef::new(self.recall_agent(), id);
+                let found = self.found_scope(&self.recall_store(), scope)?;
+                self.render_found(&found, Selection::Call(n), offset, limit)?
+            }
+        };
+        let list: Vec<String> = shown
+            .iter()
+            .map(|item| scope_search::describe(item, None))
+            .collect();
+        let body = format!(
+            "Matching items, newest first{}:\n{}\nThe newest:\n{material}",
+            left_out(hidden),
+            list.join("\n")
+        );
+        Ok(scope_search::framed("path", &shown, &body))
+    }
+
+    fn recall_query(&self, query: &str) -> String {
+        let (items, hidden) = self.stored_items();
+        let shown: Vec<&Item> = scope_search::search(&items, query)
+            .into_iter()
+            .map(|at| &items[at])
+            .collect();
+        if shown.is_empty() {
+            return format!("no stored item matches{}", left_out(hidden));
+        }
+        let list: Vec<String> = shown
+            .iter()
+            .map(|item| scope_search::describe(item, Some(query)))
+            .collect();
+        let body = format!("Best matches{}:\n{}", left_out(hidden), list.join("\n"));
+        scope_search::framed("search", &shown, &body)
     }
 
     /// This agent's name for its scope `id`: a bare id for the root agent, `<agent>/<id>` for a
@@ -94,6 +302,7 @@ impl Agent {
             },
             at,
         );
+        self.announce_scopes(&changes);
         let opened = changes.iter().find_map(|change| match change {
             ScopeChange::Opened(id) => Some(*id),
             ScopeChange::Closed(_) => None,
@@ -130,13 +339,23 @@ impl Agent {
             return Err("no task is open: end_task closes the task begin_task began".into());
         };
         let at = self.messages.len();
-        self.scopes.handle(&ScopeEvent::EndTask, at);
+        let changes = self.scopes.handle(&ScopeEvent::EndTask, at);
+        self.announce_scopes(&changes);
         let name = self.scope_name(id);
         Ok(format!(
             "task {name} ended: \"{title}\". Its tool results are summarised and moved out of the \
              conversation before your next step (unless they are small); recall_scope(id={name}) \
              reads them back."
         ))
+    }
+}
+
+/// What a result says when entries were kept from this model.
+fn left_out(hidden: bool) -> &'static str {
+    if hidden {
+        " (some entries were not searched: only a model on this machine may read them)"
+    } else {
+        ""
     }
 }
 

@@ -4,7 +4,14 @@ use imperium_protocol::methods::{
     HarnessesCheck, HarnessesCheckParams, HarnessesList, HarnessesListParams, HarnessesReplay,
     HarnessesReplayParams, HarnessesSource, HarnessesSourceParams,
 };
-use imperium_protocol::session::{ScopePin, ScopePinParams, ScopePinResult, ScopeUnpin};
+use std::path::PathBuf;
+
+use imperium_protocol::methods::scopes::{
+    ScopeList, ScopeListParams, ScopeListResult, ScopeRead, ScopeReadParams, ScopeReadResult,
+};
+use imperium_protocol::session::{
+    AgentEvent, ScopePin, ScopePinParams, ScopePinResult, ScopeUnpin,
+};
 
 impl Connection {
     /// The `harnesses` methods (RatioHost stage 4), and `scope.pin` and `scope.unpin`, which say
@@ -64,8 +71,45 @@ impl Connection {
             }
             ScopePin::NAME => call::<ScopePin>(c.params.take(), |p| self.pin_scope(&p, true)),
             ScopeUnpin::NAME => call::<ScopeUnpin>(c.params.take(), |p| self.pin_scope(&p, false)),
+            ScopeList::NAME => call::<ScopeList>(c.params.take(), |p| self.list_scopes(&p)),
+            ScopeRead::NAME => call::<ScopeRead>(c.params.take(), |p| self.read_scope(&p)),
             _ => return None,
         })
+    }
+
+    /// `scope.list`. Like `scope.read` it is the user's own call on the local socket: what an
+    /// agent set aside never goes to a phone, another machine or a pool client.
+    fn list_scopes(&self, params: &ScopeListParams) -> Result<ScopeListResult, ErrorObject> {
+        self.user_only("list what an agent set aside")?;
+        let (history, journal) = self.scope_record(&params.session_id)?;
+        imperium_engine::list_scopes(&history, &journal, params.agent_id.as_deref())
+            .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
+    }
+
+    /// `scope.read`: the stored text, shown to the user and added to no conversation.
+    fn read_scope(&self, params: &ScopeReadParams) -> Result<ScopeReadResult, ErrorObject> {
+        self.user_only("read what an agent set aside")?;
+        let (history, journal) = self.scope_record(&params.session_id)?;
+        imperium_engine::read_scope(
+            &history,
+            &journal,
+            params.agent_id.as_deref(),
+            &params.scope,
+            params.offset.unwrap_or(0),
+        )
+        .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
+    }
+
+    /// A session's events and journal, running or archived.
+    fn scope_record(&self, id: &str) -> Result<(Vec<AgentEvent>, PathBuf), ErrorObject> {
+        let history = match self.state.session(id) {
+            Some(session) => session.subscribe_with_history().0,
+            None => self
+                .state
+                .archived_history(id)
+                .ok_or_else(|| ErrorObject::new(codes::SESSION_NOT_FOUND, "no such session"))?,
+        };
+        Ok((history, self.state.journal_path(id)))
     }
 
     /// `scope.pin` and `scope.unpin`. What stays in an agent's conversation, and so what every

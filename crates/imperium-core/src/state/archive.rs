@@ -111,7 +111,7 @@ fn read_meta(path: &Path) -> Option<Value> {
 }
 
 impl DaemonState {
-    pub(super) fn journal_path(&self, id: &str) -> std::path::PathBuf {
+    pub(crate) fn journal_path(&self, id: &str) -> std::path::PathBuf {
         self.paths
             .data_dir()
             .join("sessions")

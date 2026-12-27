@@ -163,7 +163,7 @@ impl Default for HarnessSettings {
             clarify_below: 0.7,
             tool_loading: HarnessMode::Auto,
             workflow_core: HarnessMode::Auto,
-            task_scope: HarnessMode::Off,
+            task_scope: HarnessMode::On,
             task_scope_summary_tokens: 300,
             task_scope_min_tokens: 1_500,
             task_scope_store_mib: 512,

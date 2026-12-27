@@ -49,6 +49,23 @@ impl SessionMarks {
         }
     }
 
+    /// The task scope mode a session runs with. A new session takes `configured`; a restored
+    /// one keeps what it recorded. A record from before the mode was written is off, unless the
+    /// session has already ejected or culled material (`marked`), which only scopes can recall.
+    pub(super) fn task_scope_mode(
+        &self,
+        resume: bool,
+        marked: bool,
+        configured: HarnessMode,
+    ) -> HarnessMode {
+        match self.task_scope {
+            Some(recorded) => recorded,
+            None if !resume => configured,
+            None if marked => HarnessMode::On,
+            None => HarnessMode::Off,
+        }
+    }
+
     /// Writes the marks into a session record: a set one under its key, an unset one removed.
     pub(super) fn write_into(&self, meta: &mut Map<String, Value>) {
         for name in [
@@ -161,6 +178,20 @@ mod marks_tests {
         assert_eq!(meta.get("pinned"), Some(&Value::Bool(true)));
         assert!(!meta.contains_key("kind"));
         assert_eq!(SessionMarks::read(&Value::Object(meta)), marks);
+    }
+
+    #[test]
+    fn a_restored_session_keeps_its_task_scope_mode() {
+        use HarnessMode::{Auto, Off, On};
+        let none = SessionMarks::default();
+        assert_eq!(none.task_scope_mode(false, false, Auto), Auto);
+        assert_eq!(none.task_scope_mode(true, false, On), Off);
+        assert_eq!(none.task_scope_mode(true, true, Off), On);
+        let recorded = SessionMarks {
+            task_scope: Some(Off),
+            ..SessionMarks::default()
+        };
+        assert_eq!(recorded.task_scope_mode(true, true, On), Off);
     }
 
     #[test]

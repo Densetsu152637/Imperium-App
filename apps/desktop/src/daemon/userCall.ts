@@ -185,6 +185,10 @@ export const GATED_METHODS = [
   "harnesses.replay",
   "voice.consent_grant",
   "voice.consent_revoke",
+  "scope.list",
+  "scope.read",
+  "scope.pin",
+  "scope.unpin",
 ] as const;
 
 export type GatedMethod = (typeof GATED_METHODS)[number];

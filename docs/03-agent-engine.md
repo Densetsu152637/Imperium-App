@@ -135,7 +135,41 @@ ambiguity. They live in the harness, not in the model, and apply to the root age
 aids: it shrinks the tool list of an agent on a small model, see [reactive tool
 loading](#reactive-tool-loading-implemented).
 
-**Task scopes (in progress).** `harness.task_scope` (default `off`) tags context by the unit of
+**Culling.** With task scopes on, the native loop also removes, at cull points, single results and
+write bodies that are superseded, retried, duplicated, consumed or aged (`cull.rs`,
+`cull/point.rs`, `agent/culling.rs`). Each is stored as `m<N>.json` in the scope store before a
+one-line stub replaces it; `recall_scope(id="m<N>")` reads it back only while a stub names it
+with the stored tool and key, and a branch copies the items its stubs name. Three failed store
+writes turn it off for the session.
+
+**Declared sub-goals and search.** `done_with { note, keep? }` declares what was read since the
+previous call (or since the open task began) finished: at the next cull point those results become
+stubs that carry the note (one sanitised line, written by the model); the newest calls and the
+`keep` paths stay. A turn capped by its permissions is refused it. Besides `id`, `recall_scope`
+takes `path` (compared with the stored keys, never opened; lists the newest five matches and
+returns the newest) or `query` (searches the stored text and lists the best five with snippets),
+exactly one of the three. A model not on this machine never has local-only entries searched, and
+the result says so. A knowledge question's fork reads its source's items that its inherited
+conversation names, and writes nothing (`scope_search.rs`).
+
+**What the user sees.** With task scopes on, the engine emits `scope_opened`, `scope_closed` and
+`scope_recalled` events, which carry no ejected text and go only to clients of protocol 0.131 or
+newer. `scope.list` and `scope.read` (`task_scopes.rs`) answer from the journal and the scope store,
+so they hold after a restart; they are the user's own calls on this computer, refused to phones,
+other machines and pool clients, and add nothing to a conversation. The context breakdown counts
+summary blocks as `scope_summaries` and culled lines as `culled`.
+
+**Retiring old scopes.** The text, calls and stubs of ejected scopes may take 12 % of the window,
+and their summary blocks 8 % (half of each above 70 % full). The newest stay; an older one loses its
+own assistant and tool-result messages, only as whole call groups: user messages, pinned or needed
+scopes, subagent reports, groups shared with other work and the latest assistant message stay. The
+summary goes into the next user message; inside one long turn it is a user message after the
+preceding tool result for a hosted model, and a block inside that result for a local one. A block
+over the summary budget collapses to its scope index line. What leaves is added to the scope's store
+file first, so `recall_scope` reads it back; after three failed writes nothing more is removed and
+compaction alone manages the window. Compaction runs only after these steps.
+
+**Task scopes (in progress).** `harness.task_scope` (default `on`) tags context by the unit of
 work that loaded it, and moves a finished unit's tool results out of the conversation. The engine
 keeps, per agent, the scopes opened by a plan step going in progress or a finished subagent task
 (a scope closes when the step is done or skipped, or when the step is retitled, which makes it a
@@ -231,8 +265,12 @@ that hold what a conversation once held (`results` and `scopes`) are on one list
 a share or a sync must leave out; an export is safe by construction (it is built from the journal's
 events alone and never reads them), and the list is for surfaces that will copy a session's files.
 Each stored result also records whether only a model that runs on this machine may read it back.
-No migration is needed for the per-agent layout: the store is in no release (and
-`harness.task_scope` is off by default, in `crates/imperium-config/src/settings.rs`), so an old
+A session records the task scope mode it was created with and keeps it when restored; a record
+from before that restores as `off`, unless the session already holds ejected or culled material.
+A repository may set `off`, never anything else. A knowledge agent is not taken out of task scopes:
+no scope opens while it loads, so the corpus it is kept for stays whole.
+No migration is needed for the per-agent layout: the store is in no release (task scopes were
+off by default while it was built), so an old
 flat `<N>.json` directly in `<session id>.scopes/` can only be left by a development build. It is
 ignored: never read or copied to a branch (only an agent's folder is), though it still counts
 against the budget until the session is deleted.
@@ -248,8 +286,8 @@ isolation tier a command can still reach both folders, and any process of the sa
 key.
 
 With the setting on the agent also has three tools (with it off they are not in its list).
-`recall_scope { id, part?, range? }` reads one of the agent's own ejected scopes back from its
-own folder of the store; it is the only way in, takes an id and never a path, and needs no
+`recall_scope { id?, path?, query?, part?, range? }` reads one of the agent's own ejected scopes back from its
+own folder of the store; it is the only way in, never opens a path, and needs no
 approval (it reads what the session already held). A Ratio frame narrower than the session (its
 mode, rules, folders or tool set) refuses it, since the scope may hold what that frame could not
 have read ([05](05-tools-and-isolation.md#ratio-harness-calls-implemented-in-part)). The id is a number, which names the agent's
@@ -2837,6 +2875,23 @@ fail. `imperium run` checks the daemon's protocol in the handshake first: a daem
 exit code 4 (`sandbox_unavailable`, "restart or upgrade the daemon") before anything else is
 asked of it, and a result without a `sandbox` block fails the run (`exit_reason` `error`).
 
+### Task-scope evaluation
+
+A run that sets `--flag task_scope=...` also prints a `task_scope` object, counted by the daemon
+from the session's events: `mode`, `prompt_tokens` and `cached_tokens` (every agent),
+`compactions`, `peak_context` and `p95_context` (the root agent's prompt sizes, nearest rank),
+`recalls`, `refetches`, `culled_calls` and `fallbacks` by reason. A re-fetch is a read or search
+the root agent repeats, with the same arguments, after material left its conversation
+(compaction, an ejected scope or a cull), so it is counted the same way with scopes off.
+
+`scripts/eval/task-scope/` holds the suite (`suite.json`, written by `generate.mjs`: 120 short
+items and long sessions of 150 files) and `pair.mjs`, which runs every entry with scopes off and
+on through `imperium run` against one endpoint and prints the paired token reduction, the score
+difference in points and its noise bound (95 % half-width of the paired difference). A run under
+100 paired items, or a bound over 2 points, is `unproven`; an arm that did not run is listed as
+not run. Long sessions are judged against the on/off ratios given in `--targets`. Run one model
+at a time on an idle machine.
+
 ### Harness variants
 
 A variant is a TOML file, `<config>/harness-variants/<name>.toml` or any path, that changes what
@@ -2885,6 +2940,8 @@ asks for it),
 `code_mode` (`on`, `off`, `auto`, default `off`; `auto` is on with `--local`: the run is offered
 `run_script`) with `script_calls` (1 to 1000), `script_exec_secs` (1 to 600) and
 `script_output_chars` (100 to 1000000), which default as the settings of the same names do. An
+asks for it), and `task_scope` (`on`, `off`, `auto`, default `off`; `auto` is on with
+`--local`: `harness.task_scope`, see [task-scope evaluation](#task-scope-evaluation)). An
 unknown flag is an error. The variant id and a `config_hash` (over the edits, flags and overlay,
 not the name) are in the output next to the prompt hash.
 
