@@ -33,6 +33,9 @@ const IN_USE: &str = "this computer takes no pool work now: ";
 /// How often a running call looks whether the user wants the computer back.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 
+/// The key of a [`super::approvals::Decision`] on the channel.
+pub(super) const DECIDE: &str = "pool_decide";
+
 /// Most requests one channel may have arriving or running at once.
 const MAX_HELD: usize = 32;
 
@@ -108,12 +111,29 @@ pub(super) trait Runner: Send + Sync + 'static {
 /// Answers one snapshot request of the other computer.
 pub(super) type Files = Arc<dyn Fn(PoolRequest) -> Result<Value, String> + Send + Sync>;
 
+/// What a channel brings for the pool sessions, which outlive it.
+pub(super) enum ToSession {
+    /// A session start or cancel, or a forget, under this request id.
+    Request {
+        id: u64,
+        request: PoolRequest,
+        out: mpsc::UnboundedSender<Value>,
+        heard: Arc<Mutex<Instant>>,
+    },
+    /// The answer to a permission request.
+    Decide(Value),
+}
+
+/// What takes them; without it sessions are refused.
+pub(super) type Sessions = Arc<dyn Fn(ToSession) + Send + Sync>;
+
 /// The calls of one channel, on the computer that takes them. Dropped with the channel, which
 /// stops every one and frees its slot.
 pub(super) struct Calls {
     runner: Arc<dyn Runner>,
     /// What answers the snapshot requests; without it they are refused.
     files: Option<Files>,
+    sessions: Option<Sessions>,
     /// How long a call goes on without the other computer being heard.
     lease: Duration,
     heard: Arc<Mutex<Instant>>,
@@ -129,6 +149,7 @@ impl Calls {
         Calls {
             runner,
             files: None,
+            sessions: None,
             lease,
             heard: Arc::new(Mutex::new(Instant::now())),
             arriving: HashMap::new(),
@@ -144,6 +165,23 @@ impl Calls {
         self
     }
 
+    /// Hands the session requests and decisions to `sessions`.
+    pub(super) fn with_sessions(mut self, sessions: Sessions) -> Self {
+        self.sessions = Some(sessions);
+        self
+    }
+
+    fn to_session(&self, id: u64, request: PoolRequest) {
+        if let Some(sessions) = &self.sessions {
+            sessions(ToSession::Request {
+                id,
+                request,
+                out: self.out.clone(),
+                heard: Arc::clone(&self.heard),
+            });
+        }
+    }
+
     /// The other computer was heard: the leases are renewed.
     pub(super) fn renew(&self) {
         *lock(&self.heard) = Instant::now();
@@ -156,6 +194,12 @@ impl Calls {
             self.arriving.remove(&id);
             if let Some(task) = self.running.remove(&id) {
                 task.abort();
+            }
+            return true;
+        }
+        if let Some(decision) = message.get(DECIDE) {
+            if let Some(sessions) = &self.sessions {
+                sessions(ToSession::Decide(decision.clone()));
             }
             return true;
         }
@@ -189,7 +233,19 @@ impl Calls {
     fn start(&mut self, id: u64, body: &str) {
         let out = self.out.clone();
         let why = "this version of Imperium takes no such request yet";
-        let infer = match (serde_json::from_str(body), &self.files) {
+        let request = serde_json::from_str(body);
+        match &request {
+            Ok(start @ (PoolRequest::SessionStart(_) | PoolRequest::SessionCancel(_)))
+                if self.sessions.is_some() =>
+            {
+                self.to_session(id, start.clone());
+                return;
+            }
+            // Its tasks end too; the cache is cleared below.
+            Ok(forget @ PoolRequest::Forget(_)) => self.to_session(id, forget.clone()),
+            _ => {}
+        }
+        let infer = match (request, &self.files) {
             (Ok(PoolRequest::Infer(infer)), _) => infer,
             (
                 Ok(
