@@ -810,7 +810,8 @@ fn manifest_notice(manifest: &imperium_workflow::LoadManifest, window: u64) -> S
 
 #[cfg(test)]
 mod trim_tests {
-    use super::reported_after_trim;
+    use super::{assumed_window, reported_after_trim};
+    use crate::runtime::DEFAULT_WINDOW_TOKENS;
 
     #[test]
     fn a_trim_lowers_the_reported_size_by_what_it_freed_instead_of_dropping_it() {

@@ -350,6 +350,7 @@ impl Scheduler {
             ok: false,
             summary: format!("skipped: {reason}"),
             session_id: None,
+            outcome: None,
         };
         if let Err(error) = lock(&self.history).record(id, record) {
             tracing::warn!(schedule = %id, %error, "could not record the skipped run");

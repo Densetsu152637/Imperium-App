@@ -1283,6 +1283,7 @@ mod tests {
             harness: Mutex::default(),
             subagent_harness: Mutex::default(),
             secrets: Mutex::default(),
+            suite: suite::Slot::default(),
         }
     }
 

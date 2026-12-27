@@ -1397,7 +1397,7 @@ impl Connection {
                     None
                 }
                 "resume" => {
-                    if crate::project_agent::held_by_pause(&self.state, session.id()) {
+                    if crate::project_agent::held_by_pause(&state, session.id()) {
                         return Err(ErrorObject::new(
                             codes::INVALID_PARAMS,
                             "its agent is paused; resume the agent (environments.agent_resume)",

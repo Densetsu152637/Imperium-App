@@ -112,7 +112,9 @@ mod tests {
     #[test]
     fn the_block_goes_with_the_latest_message_whole_after_older_rounds_are_dropped() {
         let messages = [
-            ChatMessage::system("s"),
+            ChatMessage::System {
+                content: "s".into(),
+            },
             ChatMessage::user("a summary of older rounds"),
             ChatMessage::user("now"),
         ];

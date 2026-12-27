@@ -103,7 +103,7 @@ fn target(name: String, environment_id: Option<String>) -> MemoryHistoryTarget {
 
 /// `memory history`, and with `--purge` the deletion of one entry's history. Needs the daemon.
 pub async fn history(name: String, env: Option<String>, purge: bool) -> anyhow::Result<()> {
-    let (client, _) = crate::rpc::connect().await?;
+    let (mut client, _) = crate::rpc::connect().await?;
     if purge {
         client.call::<MemoryHistoryPurge>(target(name, env)).await?;
         println!("history purged");
@@ -127,7 +127,7 @@ pub async fn history(name: String, env: Option<String>, purge: bool) -> anyhow::
 }
 
 pub async fn show_at(name: String, rev: String) -> anyhow::Result<()> {
-    let (client, _) = crate::rpc::connect().await?;
+    let (mut client, _) = crate::rpc::connect().await?;
     let params = MemoryShowParams {
         target: target(name, None),
         rev: Some(rev),
@@ -137,7 +137,7 @@ pub async fn show_at(name: String, rev: String) -> anyhow::Result<()> {
 }
 
 pub async fn restore(name: String, rev: String, env: Option<String>) -> anyhow::Result<()> {
-    let (client, _) = crate::rpc::connect().await?;
+    let (mut client, _) = crate::rpc::connect().await?;
     let params = MemoryRestoreParams {
         target: target(name, env),
         rev,
@@ -149,7 +149,7 @@ pub async fn restore(name: String, rev: String, env: Option<String>) -> anyhow::
 
 /// `memory consolidate`: what it proposes waits for `memory overlay apply`.
 pub async fn consolidate() -> anyhow::Result<()> {
-    let (client, _) = crate::rpc::connect().await?;
+    let (mut client, _) = crate::rpc::connect().await?;
     let done = client
         .call::<MemoryConsolidate>(MemoryConsolidateParams {})
         .await?;
@@ -164,7 +164,7 @@ pub async fn consolidate() -> anyhow::Result<()> {
 }
 
 pub async fn overlay_list(session_id: String) -> anyhow::Result<()> {
-    let (client, _) = crate::rpc::connect().await?;
+    let (mut client, _) = crate::rpc::connect().await?;
     let result = client
         .call::<MemoryOverlayList>(MemoryOverlayListParams { session_id })
         .await?;
@@ -183,7 +183,7 @@ pub async fn overlay_list(session_id: String) -> anyhow::Result<()> {
 }
 
 pub async fn overlay_apply(session_id: String, id: Option<String>) -> anyhow::Result<()> {
-    let (client, _) = crate::rpc::connect().await?;
+    let (mut client, _) = crate::rpc::connect().await?;
     let done = client
         .call::<MemoryOverlayApply>(MemoryOverlayTarget { session_id, id })
         .await?;
@@ -197,7 +197,7 @@ pub async fn overlay_apply(session_id: String, id: Option<String>) -> anyhow::Re
 }
 
 pub async fn overlay_drop(session_id: String, id: Option<String>) -> anyhow::Result<()> {
-    let (client, _) = crate::rpc::connect().await?;
+    let (mut client, _) = crate::rpc::connect().await?;
     client
         .call::<MemoryOverlayDrop>(MemoryOverlayTarget { session_id, id })
         .await?;

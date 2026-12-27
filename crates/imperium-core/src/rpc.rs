@@ -514,10 +514,8 @@ impl Connection {
         permitted
             && self.events.allows(&notification.method)
             && (notification.method != imperium_protocol::session::SESSION_EVENT
-                || notification
-                    .params
-                    .as_ref()
-                    .and_then(|params| params["event"]["type"].as_str())
+                || notification.params["event"]["type"]
+                    .as_str()
                     .is_none_or(|kind| scope_events::known(self.client_protocol, kind)))
     }
 

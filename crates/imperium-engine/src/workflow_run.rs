@@ -224,3 +224,11 @@ pub struct WorkflowOffer {
     pub starter: WorkflowStarter,
     pub ask: Option<String>,
 }
+
+impl std::fmt::Debug for WorkflowOffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkflowOffer")
+            .field("ask", &self.ask)
+            .finish_non_exhaustive()
+    }
+}

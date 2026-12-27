@@ -16,8 +16,15 @@ use serde_json::{Value, json};
 
 #[tokio::test]
 async fn every_summary_call_fails_and_the_turn_goes_on_without_one() {
-    // SAFETY: the only test of this binary, set before anything else runs.
-    unsafe { std::env::set_var("IMPERIUM_TEST_FAIL_SUMMARY", "1") };
+    // The workspace forbids `unsafe`, so the test runs itself again with the variable set.
+    if std::env::var_os("IMPERIUM_TEST_FAIL_SUMMARY").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env("IMPERIUM_TEST_FAIL_SUMMARY", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
     let requests: Arc<Mutex<Vec<Value>>> = Arc::default();
     let seen = Arc::clone(&requests);
     let app = Router::new().route(

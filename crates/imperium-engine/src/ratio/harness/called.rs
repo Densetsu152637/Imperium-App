@@ -40,6 +40,8 @@ pub(crate) struct CallerSide {
     /// The specs of the caller's tools, for a harness that offers its model some.
     pub(crate) tool_specs: Vec<imperium_api::ToolSpec>,
     pub(crate) secrecy: Option<Arc<imperium_policy::permissions::Secrecy>>,
+    /// The caps of the workflow run the caller is, when it is one.
+    pub(crate) workflow: Option<Arc<crate::workflow_run::WorkflowGuard>>,
     pub(crate) throwaway_commands: bool,
     pub(crate) hooked: bool,
 }
@@ -226,6 +228,7 @@ pub(crate) async fn run_called(run: CalledRun) -> Result<String, String> {
             config.classes = side.classes;
             config.tool_specs = side.tool_specs;
             config.secrecy = side.secrecy;
+            config.workflow = side.workflow;
             config.throwaway_commands = side.throwaway_commands;
             config.hooked = side.hooked;
             None

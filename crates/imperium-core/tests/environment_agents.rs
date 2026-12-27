@@ -1712,7 +1712,7 @@ fn asked(log: &Log, text: &str) -> usize {
         .count()
 }
 
-async fn until(what: &str, mut done: impl FnMut() -> bool) {
+async fn until_what(what: &str, mut done: impl FnMut() -> bool) {
     tokio::time::timeout(Duration::from_secs(30), async {
         while !done() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1789,7 +1789,7 @@ async fn a_paused_agent_holds_its_work_also_after_a_restart_until_resumed() {
     assert!(state.session(&session).unwrap().is_stopped());
 
     call(&mut connection, "environments.agent_resume", which);
-    until("the held messages run", || asked(&log, "held two") > 0).await;
+    until_what("the held messages run", || asked(&log, "held two") > 0).await;
     let requests = log.lock().unwrap().clone();
     let first = |text: &str| {
         requests
@@ -1812,7 +1812,7 @@ async fn pausing_stops_the_sessions_an_agent_started_and_resume_restarts_none() 
     let id = new_environment(&mut connection, folder.path());
     let (_, which, session) = one_agent(&mut connection, &id);
     say(&state, &session, "please start a session now").await;
-    until("the started session asks the model", || {
+    until_what("the started session asks the model", || {
         asked(&log, "slow job") > 0
     })
     .await;
@@ -1848,7 +1848,7 @@ async fn deleting_an_agent_stops_the_sessions_it_started() {
     let id = new_environment(&mut connection, folder.path());
     let (_, which, session) = one_agent(&mut connection, &id);
     say(&state, &session, "please start a session now").await;
-    until("the started session asks the model", || {
+    until_what("the started session asks the model", || {
         asked(&log, "slow job") > 0
     })
     .await;
@@ -1945,7 +1945,7 @@ async fn restart_keeps_the_conversation_and_a_deleted_agent_comes_back_paused() 
     say(&state, &session, "keep this").await;
 
     call(&mut connection, "environments.agent_restart", which.clone());
-    until("it runs again", || {
+    until_what("it runs again", || {
         state
             .project_agents()
             .agent(agent["id"].as_str().unwrap())
@@ -1982,5 +1982,5 @@ async fn restart_keeps_the_conversation_and_a_deleted_agent_comes_back_paused() 
     settle().await;
     assert_eq!(asked(&log, "by name again"), 0);
     call(&mut connection, "environments.agent_resume", which);
-    until("it runs after resume", || asked(&log, "by name again") > 0).await;
+    until_what("it runs after resume", || asked(&log, "by name again") > 0).await;
 }

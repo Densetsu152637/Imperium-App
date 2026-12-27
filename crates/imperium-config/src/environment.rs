@@ -300,6 +300,12 @@ impl EnvironmentSettings {
 }
 
 impl EnvironmentConfig {
+    /// The Claude Code style rules the repository's files hold.
+    #[must_use]
+    pub fn repository_permissions(&self) -> &RepositoryPermissions {
+        &self.repository_permissions
+    }
+
     /// Reads the environment's files from `<folder>/.imperium/`. A missing file is not an error;
     /// one that cannot be read or parsed is reported in the result's `refused` and the rest
     /// still applies.

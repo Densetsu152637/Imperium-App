@@ -258,7 +258,7 @@ impl DaemonState {
             .environment_id
             .filter(|id| crate::workspaces::safe_id(id))
             .and_then(|id| {
-                let file = crate::workspaces::memory_file(&self.workspaces_root(), &id).ok()?;
+                let file = crate::workspaces::memory_file(&self.workspaces_root(), &id)?;
                 let memory = imperium_memory::environment::EnvironmentMemory::new(file)
                     .with_sink(id, crate::memory_history::sink(data));
                 Some(memory.by(by))

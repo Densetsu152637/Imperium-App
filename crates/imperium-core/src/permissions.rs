@@ -436,7 +436,9 @@ fn environment_rules_from(
 }
 
 fn repository_scope(state: &DaemonState, folder: &Path, id: &str) -> wire::ScopedRules {
-    let read = EnvironmentConfig::load(folder, id).repository_permissions;
+    let read = EnvironmentConfig::load(folder, id)
+        .repository_permissions()
+        .clone();
     let strings = |rules: &[RepositoryRule]| -> Vec<String> {
         rules.iter().map(|rule| rule.rule.clone()).collect()
     };

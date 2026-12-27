@@ -150,6 +150,12 @@ impl Record {
 #[derive(Default)]
 pub(crate) struct Runs(Mutex<HashMap<String, Arc<Mutex<Record>>>>);
 
+impl std::fmt::Debug for Runs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Runs").finish_non_exhaustive()
+    }
+}
+
 impl Runs {
     fn get(&self, id: &str) -> Option<Arc<Mutex<Record>>> {
         lock(&self.0).get(id).cloned()

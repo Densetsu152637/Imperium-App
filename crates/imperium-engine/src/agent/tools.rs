@@ -448,7 +448,7 @@ impl Agent {
         &self,
         tool: &str,
         decision: Decision,
-        rule: Option<imperium_policy::permissions::RuleAction>,
+        rule: Option<imperium_api::RuleAction>,
         floored: bool,
         kind: CallKind,
         target: &Target,

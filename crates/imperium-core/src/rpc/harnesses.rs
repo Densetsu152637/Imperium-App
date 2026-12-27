@@ -6,7 +6,7 @@ use imperium_protocol::methods::{
 };
 use std::path::PathBuf;
 
-use imperium_protocol::methods::scopes::{
+use imperium_protocol::methods::{
     ScopeList, ScopeListParams, ScopeListResult, ScopeRead, ScopeReadParams, ScopeReadResult,
 };
 use imperium_protocol::session::{

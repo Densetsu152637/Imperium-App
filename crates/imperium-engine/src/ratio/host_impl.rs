@@ -101,9 +101,10 @@ impl Host for RatioHost {
                 .await
                 .map_err(failed)?;
                 if let Some(usage) = &self.usage {
-                    let used = imperium_api::Usage {
-                        prompt_tokens: reply.prompt_tokens,
-                        ..Default::default()
+                    let used = ::ratio::host::Usage {
+                        input_tokens: reply.prompt_tokens,
+                        output_tokens: 0,
+                        cost: super::models::cost_of(&entry.card, reply.prompt_tokens, 0),
                     };
                     usage.charge(&entry.spec, &used);
                 }

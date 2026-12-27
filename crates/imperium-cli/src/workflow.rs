@@ -139,7 +139,7 @@ fn clean(text: &str) -> String {
 /// agent, MCP client or remote peer can ask for one; this command also refuses `--remote` and
 /// anything but a terminal.
 pub(crate) fn approve(workflow: &str, hash: Option<&str>) -> anyhow::Result<()> {
-    if crate::rpc::remote_selected().is_some() {
+    if crate::rpc::REMOTE.get().and_then(Option::as_deref).is_some() {
         bail!("a package is approved on the computer that runs it, not over --remote");
     }
     if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {

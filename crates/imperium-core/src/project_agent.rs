@@ -472,9 +472,6 @@ fn start_one(
     }
     .map_err(|error| error.to_string())?;
     launcher.agent.set(&session);
-    if !resumed {
-        crate::agent_store::status::session_started(daemon, &agent.id, session.id());
-    }
     let key = match environment_id {
         Some(id) => environment_key(id),
         None => canonical(&project.path),
@@ -925,6 +922,9 @@ fn start_environment_agent(
         session.stop();
     }
     launcher.agent.set(&session);
+    if !resumed {
+        crate::agent_store::status::session_started(daemon, &agent.id, session.id());
+    }
     // A new agent is listed under its name until its first exchange is worth titling; so is an
     // agent made from an older persistent session, whose title was its first message. Otherwise
     // a resumed session keeps the title it recorded; one with none recorded is given it.

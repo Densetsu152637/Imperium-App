@@ -20,6 +20,10 @@ use super::*;
 use crate::DaemonState;
 use crate::workflow_runs::{Record, watch};
 
+fn invalid_params(message: impl Into<String>) -> ErrorObject {
+    ErrorObject::new(codes::INVALID_PARAMS, message)
+}
+
 /// A stated cap only narrows the default.
 fn limits(asked: Option<WorkflowLimits>) -> WorkflowLimits {
     let asked = asked.unwrap_or_default();
@@ -339,7 +343,7 @@ impl DaemonState {
         }
         let found = workflow_trigger::detect(
             &self.settings().workflow,
-            self.paths.data_dir(),
+            self.paths().data_dir(),
             crate::state::bundled_pack(),
             text,
         )?;

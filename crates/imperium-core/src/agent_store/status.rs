@@ -341,10 +341,10 @@ fn announce(
 /// Puts each listed agent's status on it, after its start error.
 pub(crate) fn fill(daemon: &DaemonState, agents: &mut [EnvironmentAgent]) {
     for agent in agents {
-        agent.status = match &agent.start_error {
+        agent.status = Some(match &agent.start_error {
             Some(reason) => not_running(Some(reason.clone())),
             None => current(daemon, &agent.id).unwrap_or_else(|| not_running(None)),
-        };
+        });
     }
 }
 
