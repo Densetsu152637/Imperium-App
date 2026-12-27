@@ -120,8 +120,7 @@ impl History {
 
 impl Repo {
     fn git(&self, args: &[&str]) -> Result<String, String> {
-        safe_git::run(&mut self.command(args))
-            .map(|out| String::from_utf8_lossy(&out).into_owned())
+        safe_git::run(&mut self.command(args)).map(|out| String::from_utf8_lossy(&out).into_owned())
     }
 
     fn command(&self, args: &[&str]) -> std::process::Command {

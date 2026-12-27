@@ -39,8 +39,8 @@ pub use crate::floor::Secrecy;
 use crate::migrate::{Scope, convert_rules};
 use crate::read_only;
 use crate::rules::{
-    Call, Canonical, CommandAnalysis, Dialect, PathContext, PathTool, Redirect, RedirectKind, Rule,
-    RuleKind, RuleSet, PATH_NAMED_TOOLS, analyse, canonical_tool, normalise_path,
+    Call, Canonical, CommandAnalysis, Dialect, PATH_NAMED_TOOLS, PathContext, PathTool, Redirect,
+    RedirectKind, Rule, RuleKind, RuleSet, analyse, canonical_tool, normalise_path,
 };
 pub use suspended::AutoAllowRules;
 

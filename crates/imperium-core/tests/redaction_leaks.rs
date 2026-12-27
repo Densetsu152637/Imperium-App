@@ -541,7 +541,9 @@ async fn an_unreadable_source_shares_nothing() {
     assert!(why.contains("was not sent to a hosted model"), "{why}");
     assert!(why.contains("could not be read"), "{why}");
     let options = RedactionOptions::default();
-    let refused = world.state.redact_session(session.id(), Vec::new(), &options);
+    let refused = world
+        .state
+        .redact_session(session.id(), Vec::new(), &options);
     assert!(refused.is_err());
 
     let world = World::new(Arc::new(MemorySecrets::new()), "").await;
