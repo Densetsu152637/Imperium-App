@@ -110,6 +110,9 @@ impl Writer {
         excludes.push(crate::safe_git::plain(&self.scratch.join("empty")));
         let mut command = self.command(Some(&self.scratch.join("ignore")));
         command
+            // Git reads each folder's ignore file from where it stands.
+            .arg("-C")
+            .arg(crate::safe_git::plain(&self.scratch.join("ignore")))
             .arg("-c")
             .arg(excludes)
             .args(["check-ignore", "--no-index", "--stdin", "-z"])
