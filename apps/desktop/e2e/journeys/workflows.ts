@@ -52,8 +52,9 @@ export const J25: Journey = {
     await request.getByRole("button", { name: "Allow", exact: true }).click();
     await expect(request.getByText("Allowed", { exact: true })).toBeVisible();
 
-    await page.keyboard.press("ControlOrMeta+Shift+G");
+    // The Agents panel is open in a new window; its shortcut would hide it.
     const agents = panel(page, "Agents");
+    await expect(agents).toBeVisible();
     await expect(agents.getByRole("region", { name: "Phase Plan" })).toBeVisible();
     await agents.getByRole("button", { name: "Stop" }).click();
     await expect(agents.getByText("std:review · stopped")).toBeVisible();
@@ -85,8 +86,9 @@ export const J26: Journey = {
     await request.getByRole("button", { name: "Deny" }).click();
     await expect(request.getByText("Denied", { exact: true })).toBeVisible();
 
-    await page.keyboard.press("ControlOrMeta+Shift+G");
+    // The Agents panel is open in a new window; its shortcut would hide it.
     const agents = panel(page, "Agents");
+    await expect(agents).toBeVisible();
     await agents.getByRole("button", { name: "Resume" }).click();
     await expect(agents.getByRole("alert")).toContainText("resume refused");
 

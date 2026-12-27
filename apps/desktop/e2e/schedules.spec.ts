@@ -100,7 +100,10 @@ test("paused, needs you and a read-only configuration row", async ({ page, daemo
   await expect(schedules.getByText("A scheduled run needs you.")).toBeVisible();
   await expect(schedules.getByRole("button", { name: /^Open approval for/ })).toBeVisible();
   await expect(schedules.getByText(/Read-only: change its \[\[schedules\]\] entry/)).toBeVisible();
-  await expect(schedules.getByRole("button", { name: "Delete nightly" })).toHaveCount(0);
+  // The configuration row itself: an accessible name matches by substring, and "Delete Nightly …" is the agent row's.
+  const configured = schedules.getByRole("listitem", { name: "nightly", exact: true });
+  await expect(configured.getByRole("button", { name: "Run now" })).toBeVisible();
+  await expect(configured.getByRole("button", { name: /^(Delete|Edit|Enable|Disable)\b/ })).toHaveCount(0);
   await schedules.getByRole("button", { name: "Resume" }).click();
   await expect.poll(() => daemon.called("schedules.kill_switch")).toEqual([{ engaged: false }]);
 });

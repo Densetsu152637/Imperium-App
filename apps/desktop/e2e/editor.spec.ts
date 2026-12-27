@@ -40,7 +40,7 @@ test("type, save, dirty dot, undo, replace all, live preview, and leaving by key
   const { files, code } = await open(page, "notes.md");
   await typeAtEnd(page, code, "beta");
   await expect(files.getByText("Unsaved changes")).toBeVisible();
-  await expect(files.locator(".markdown, .md").last()).toContainText("beta");
+  await expect(files.getByRole("document", { name: "Preview of notes.md" })).toContainText("beta");
   await page.keyboard.press("ControlOrMeta+s");
   await expect.poll(() => fake.text("notes.md")).toBe("# Title\nalpha alpha\nbeta");
   await expect(files.getByText("Unsaved changes")).toHaveCount(0);

@@ -109,7 +109,7 @@ test("an added path survives a change of pane, and closing asks: keep editing, t
   await expect(nav(settings).getByRole("button", { name: /Permissions/ })).toContainText("Unsaved");
   await nav(settings).getByRole("button", { name: /Permissions/ }).click();
   await expect(settings.getByRole("list", { name: "Granted paths" })).toContainText("/work/shared");
-  await expect(settings.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  await expect(settings.getByRole("tabpanel").getByRole("button", { name: "Save", exact: true })).toBeEnabled();
 
   // Esc asks instead of closing; Keep editing (which has focus) leaves everything as it was.
   await page.keyboard.press("Escape");

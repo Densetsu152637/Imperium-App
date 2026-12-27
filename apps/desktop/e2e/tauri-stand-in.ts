@@ -111,6 +111,8 @@ export function installTauri(options: StandIn): void {
         }
         // A browser has no native window effect: the window stays solid unless a test says otherwise.
         if (command === "window_glass") return false;
+        // The machine pool's indicator (header and tray): none while nothing is paired.
+        if (command === "pool_indicator") return null;
         // The Browser panel's live pane; a still page sends no frame.
         if (command === "browser_pane") return {};
         unhandled.push(command);

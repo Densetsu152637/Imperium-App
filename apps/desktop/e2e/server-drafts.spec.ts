@@ -125,10 +125,11 @@ async function dropOnComposer(page: Page, paths: string[]) {
   );
 }
 
-test("picked and dropped files are not attached on a server, which says why", async ({ page, daemon, native }) => {
+// A server from before chunked uploads (protocol minor 131) keeps the refusal; a current one takes the files.
+test("picked and dropped files are not attached on a server too old for uploads, which says why", async ({ page, daemon, native }) => {
   daemon.on("session.attach", () => ({ id: "a1", name: "notes.txt", kind: "file", size_bytes: 1 }));
   native.on("plugin:dialog|open", () => ["/home/me/notes.txt"]);
-  await pretendServer(native, daemon);
+  await pretendServer(native, daemon, 130);
   await openApp(page);
   await switchFromAnotherWindow(page);
   await panel(page, "Projects").getByRole("list", { name: "Sessions in demo" }).getByRole("button", { name: /Fix the parser/ }).first().click();
@@ -146,6 +147,16 @@ test("picked and dropped files are not attached on a server, which says why", as
   await expect(reason).toHaveCount(0);
   expect(relayed(native, "session.attach")).toEqual([]);
   expect(daemon.called("session.attach")).toEqual([]);
+});
+
+test("a server that takes uploads does not block attaching", async ({ page, daemon, native }) => {
+  await pretendServer(native, daemon);
+  await openApp(page);
+  await switchFromAnotherWindow(page);
+  await panel(page, "Projects").getByRole("list", { name: "Sessions in demo" }).getByRole("button", { name: /Fix the parser/ }).first().click();
+  const attach = panel(page, "Session").getByRole("button", { name: "Attach files" });
+  await expect(attach).toBeEnabled();
+  await expect(attach).not.toHaveAttribute("aria-disabled", "true");
 });
 
 test("the terminal and Reveal in folder are not offered on a server, with the reason", async ({ page, daemon, native }) => {

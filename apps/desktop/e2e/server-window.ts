@@ -15,11 +15,12 @@ export async function openServers(page: Page) {
 }
 
 /** Answers the relay's commands from `daemon`. */
-export async function pretendServer(native: NativeCommands, daemon: FakeDaemon) {
+/** `minor` makes it an older daemon of that protocol minor. */
+export async function pretendServer(native: NativeCommands, daemon: FakeDaemon, minor?: number) {
   const handshake = await daemon.dispatch("system.handshake", {});
   if ("error" in handshake) throw new Error("The fixture did not supply a handshake.");
   native
-    .on("remote_open", ({ name }) => name ? { ...(handshake.result as HandshakeResult), server: true } : null)
+    .on("remote_open", ({ name }) => name ? { ...(handshake.result as HandshakeResult), server: true, ...(minor === undefined ? {} : { protocol: { major: 0, minor } }) } : null)
     .on("remote_call", async ({ method, params }) => {
       const answer = await daemon.dispatch(String(method), params);
       if ("error" in answer) throw new Error(answer.error.message);
