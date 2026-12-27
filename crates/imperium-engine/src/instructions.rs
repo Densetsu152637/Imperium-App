@@ -151,7 +151,11 @@ pub(crate) fn wrap(blocks: &[String]) -> String {
 /// this module's instruction files, or the images the round's calls made.
 pub(crate) fn is_message(message: &ChatMessage) -> bool {
     matches!(message, ChatMessage::User { content, .. }
-        if content.starts_with(OPEN) || content.starts_with(TOOL_IMAGES_OPEN))
+        if content.starts_with(OPEN)
+            || content.starts_with(TOOL_IMAGES_OPEN)
+            // A retired scope's summary, which the engine put in and nobody typed.
+            || (content.starts_with(crate::scope_store::SUMMARY_OPEN)
+                && content.ends_with(crate::scope_eject::SUMMARY_CLOSE)))
 }
 
 /// The instruction blocks (path and whole block) inside the wrappers in `content`.

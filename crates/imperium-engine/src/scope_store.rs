@@ -309,6 +309,14 @@ impl StoredScope {
         stored
     }
 
+    /// The fingerprint of `scope` as it is now, for one whose parts were added to.
+    pub(crate) fn fingerprint(scope: &StoredScope) -> String {
+        let mut scope = scope.clone();
+        scope.fingerprint = String::new();
+        scope.tag = None;
+        fingerprint_of(&scope)
+    }
+
     /// Marks a scope whose file did not verify: whatever it says of itself, its parts are the
     /// most restricted kind. The file may have been altered to hold no parts, so a reader that
     /// decides anything for the whole scope asks `unverified`, never the parts alone.

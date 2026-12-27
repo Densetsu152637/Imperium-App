@@ -56,6 +56,11 @@ impl Default for CullState {
 }
 
 impl CullState {
+    /// Counts a failed store write towards the breaker.
+    pub(super) fn fail(&mut self) {
+        self.failures = self.failures.saturating_add(1);
+    }
+
     /// The conversation was replaced: nothing is known of its calls. The breaker and the ids
     /// already given stay.
     pub(super) fn forget(&mut self) {

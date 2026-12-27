@@ -55,6 +55,7 @@ mod scope;
 mod scope_eject;
 mod scope_keys;
 mod scope_recall;
+mod scope_retire;
 mod scope_search;
 #[allow(
     dead_code,

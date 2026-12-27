@@ -524,6 +524,7 @@ impl Agent {
         // Finished work leaves first: it is lossless, and cheaper than a compaction.
         self.eject_closed_scopes().await;
         self.apply_culls(&run.tool_texts);
+        self.retire_scopes(&run.tool_texts);
         self.compact_near_limit(&run.tool_texts).await;
         if self.rules_lost >= MAX_RULES_LOST {
             return ControlFlow::Break(self.fail_turn(

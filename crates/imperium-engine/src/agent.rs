@@ -62,6 +62,7 @@ mod prompts;
 mod recall;
 mod rejections;
 mod result;
+mod retirement;
 mod sampling;
 mod scoping;
 mod script;

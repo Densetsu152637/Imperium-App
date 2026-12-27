@@ -152,6 +152,16 @@ exactly one of the three. A model not on this machine never has local-only entri
 the result says so. A knowledge question's fork reads its source's items that its inherited
 conversation names, and writes nothing (`scope_search.rs`).
 
+**Retiring old scopes.** The text, calls and stubs of ejected scopes may take 12 % of the window,
+and their summary blocks 8 % (half of each above 70 % full). The newest stay; an older one loses its
+own assistant and tool-result messages, only as whole call groups: user messages, pinned or needed
+scopes, subagent reports, groups shared with other work and the latest assistant message stay. The
+summary goes into the next user message; inside one long turn it is a user message after the
+preceding tool result for a hosted model, and a block inside that result for a local one. A block
+over the summary budget collapses to its scope index line. What leaves is added to the scope's store
+file first, so `recall_scope` reads it back; after three failed writes nothing more is removed and
+compaction alone manages the window. Compaction runs only after these steps.
+
 **Task scopes (in progress).** `harness.task_scope` (default `off`) tags context by the unit of
 work that loaded it, and moves a finished unit's tool results out of the conversation. The engine
 keeps, per agent, the scopes opened by a plan step going in progress or a finished subagent task

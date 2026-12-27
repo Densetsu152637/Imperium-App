@@ -699,6 +699,35 @@ impl ScopeBook {
         }
     }
 
+    /// Moves the tags after messages were removed or put in: `moved` says where each old
+    /// message went, `None` when it is gone.
+    pub(crate) fn removed(&mut self, moved: &[Option<usize>]) {
+        let at = |index: usize| moved.get(index).copied().flatten();
+        self.scope_of = std::mem::take(&mut self.scope_of)
+            .into_iter()
+            .filter_map(|(index, id)| at(index).map(|index| (index, id)))
+            .collect();
+        self.part_scope = std::mem::take(&mut self.part_scope)
+            .into_iter()
+            .filter_map(|((index, part), id)| at(index).map(|index| ((index, part), id)))
+            .collect();
+        // Positions are conversation lengths: after the last message kept before them.
+        let length = |len: usize| {
+            moved[..len.min(moved.len())]
+                .iter()
+                .rev()
+                .find_map(|new| *new)
+                .map_or(0, |new| new + 1)
+        };
+        for scope in &mut self.scopes {
+            scope.opened_at_message = length(scope.opened_at_message);
+            scope.closed_at_message = scope.closed_at_message.map(length);
+        }
+        for until in self.held.values_mut().flatten() {
+            *until = length(*until);
+        }
+    }
+
     /// Adds a line to the scope index (the newest [`scope_eject::MAX_INDEX`] are kept).
     pub(crate) fn record_index(&mut self, line: IndexLine) {
         if self.enabled {
