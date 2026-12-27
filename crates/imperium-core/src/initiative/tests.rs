@@ -25,7 +25,6 @@ fn a_review(max: u32) -> Review {
         added: 0,
         digest_given: false,
         digest_attempted: false,
-        before: imperium_api::PermissionMode::Default,
         session_id: "s".into(),
         started: false,
         reply: String::new(),

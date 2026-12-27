@@ -1,4 +1,7 @@
 use super::scope_events;
+use crate::attachments::uploads::{
+    UploadCancel, UploadChunk, UploadFinish, UploadLimit, UploadStart,
+};
 use imperium_protocol::jsonrpc::server_features;
 use imperium_protocol::methods::{SessionImport, SessionImportParams};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
@@ -183,6 +186,8 @@ impl Connection {
                 sessions.extend(self.state.archived_sessions());
                 // Sessions that could not be loaded stay listed, with the reason.
                 sessions.extend(self.state.unloadable_sessions());
+                // Review sessions are the daemon's own work.
+                sessions.retain(|s| !self.state.initiative().is_review_session(&s.session_id));
                 Ok(SessionListResult { sessions })
             }),
             SessionExport::NAME => call_later::<SessionExport, _>(
@@ -313,6 +318,40 @@ impl Connection {
                     }
                 })
             }
+            UploadLimit::NAME => call::<UploadLimit>(c.params.take(), |_| {
+                Ok(crate::attachments::uploads::limit(&self.state))
+            }),
+            UploadStart::NAME => call::<UploadStart>(c.params.take(), |params| {
+                let session = self.session(&params.session_id)?;
+                self.uploads.start(&self.state, session.id(), &params)
+            }),
+            UploadChunk::NAME => call::<UploadChunk>(c.params.take(), |params| {
+                // A session deleted meanwhile takes no more bytes.
+                let id = self.uploads.session_of(&params.upload_id)?;
+                if let Err(error) = self.session(&id) {
+                    self.uploads.cancel(&params.upload_id);
+                    return Err(error);
+                }
+                let limit = crate::attachments::uploads::limit(&self.state).max_bytes;
+                self.uploads.chunk(&params, limit)
+            }),
+            UploadFinish::NAME => {
+                call_later::<UploadFinish, _>(c.params.take(), c.later, |params| {
+                    let state = Arc::clone(&self.state);
+                    let taken = self.uploads.take(&params.upload_id).and_then(|upload| {
+                        let session = self.session(&upload.session_id)?;
+                        Ok((session, upload))
+                    });
+                    async move {
+                        let (session, upload) = taken?;
+                        crate::attachments::uploads::finish(&state, &session, upload)
+                    }
+                })
+            }
+            UploadCancel::NAME => call::<UploadCancel>(c.params.take(), |params| {
+                self.uploads.cancel(&params.upload_id);
+                Ok(crate::attachments::uploads::Empty {})
+            }),
             SessionFiles::NAME => {
                 call_later::<SessionFiles, _>(c.params.take(), c.later, |params| {
                     let session = self.session(&params.session_id);
@@ -701,7 +740,13 @@ impl Connection {
                     // An agent's questions are answered by the user: a token holder answering
                     // them (an agent's own command polling for them) could tell an agent "yes" to
                     // anything it asked, a floor question included.
-                    self.user_only_widening(false, "answer an agent's questions")?;
+                    // A phone with `interact` (the method list admits no other) answers in
+                    // a plain session only.
+                    let phone = self.allowed.is_some();
+                    if phone {
+                        self.steering_gate(&params.session_id, "answer in this session")?;
+                    }
+                    self.user_only_widening(phone, "answer an agent's questions")?;
                     let session = self.session(&params.session_id)?;
                     refuse_earlier_run(&session, params.request_id)?;
                     session
@@ -1643,6 +1688,10 @@ impl Connection {
         // whose own permissions allow more is the user's own to start or steer.
         self.steering_gate(&params.session_id, "send a message to this session")?;
         let session = self.session(&params.session_id)?;
+        // What the user writes into a session an agent started makes its work the user's.
+        if self.is_the_user() {
+            self.state.budgets().user_took(&params.session_id);
+        }
         // Anyone but the harness that made the session writing to it takes it over.
         self.state
             .release_taken_over(&params.session_id, self.release_id);

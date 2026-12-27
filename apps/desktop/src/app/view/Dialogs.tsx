@@ -159,6 +159,7 @@ export function EnvironmentDialog({ app }: DialogsProps) {
       environment={environmentById(environments, envWindow.id)}
       client={client}
       confirmDelete={envWindow.confirmDelete}
+      section={envWindow.section}
       onSaved={(env) => {
         const isNew = !environments.some((e) => e.id === env.id);
         replaceEnvironment(env);

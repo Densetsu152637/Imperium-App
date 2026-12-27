@@ -83,6 +83,21 @@ longer visible on the wire, but anyone on the network can still try the code, so
 after a few wrong tries stays. The staged fix continues with a PAKE-authenticated Noise channel
 for the native app.
 
+The phone app's Agents tab lists the persistent agents with status, reason, warning and open
+suggestions (`agents.status_list`: no role text, permissions or folder paths). `approve` adds
+Pause and Dismiss. Resume and starting a suggestion need the `resume` scope, off by default,
+given on the computer when pairing (`--qr --scopes read,approve,resume`); a phone cannot ask
+for it. It gives no restore, fresh conversation, create, update or delete. With the app lock on,
+these four actions wait for the phone to be unlocked.
+
+`imperium phone pair --qr --scopes read,approve,interact` pairs a phone that may drive agents. The
+default stays `read,approve`, and a device paired before keeps it. `interact` is paired by the QR
+link only (no numeric code is made) and adds `session.send` (no attachments, budget confirmation or
+reference expansion), `session.answer`, `session.control` with `stop` or `resume`, and
+`session.create` with `environment_id` alone, never for an environment whose own permissions allow
+more. A session that reaches further than a plain one stays read-only, and `interact` approves no
+tool call. With the app lock on, each of these waits for the phone to be unlocked.
+
 `imperium phone pair --qr` shows a QR code for the phone app, with the address, the key to pin and the
 one-time code. `--url` gives another address; `phone.public_url` saves one. Behind `tailscale serve`,
 add `--trust system`: the phone then checks the publicly trusted certificate instead of pinning a key.
@@ -100,6 +115,31 @@ accepts the new key by itself. Links made with `--trust system` are not supporte
 Not yet: everything under [Pairing](#pairing) and [Connectivity](#connectivity) below (key
 exchange, end-to-end encryption, mDNS, the relay), push notifications,
 replying to sessions from the phone, and per-device scope editing.
+
+**Phone notifications.** The app posts a local notification, holding the computer's name and the
+kind of event only, for a waiting approval, a failed scheduled task, a budget alert and a session
+that stopped working. While it is open it hears these over its links and looks every 30 seconds.
+On Android a periodic job, every 15 minutes and kept across restarts, also checks for waiting
+approvals with the app closed; it lists them and never answers. Two switches in Settings turn
+notifications and that check off. iOS notifies only while the app is open.
+
+**App lock.** On by default. Before the app answers an approval or a question, sends to a session,
+starts or controls one, or asks an agent, its native side asks for the phone's fingerprint, face or
+screen lock (`apps/phone/src-tauri/src/lock.rs`); the gate is in the command layer, so the page
+cannot skip it. One success counts for five minutes, and ends sooner with a clock set backwards or
+a restart. With no screen lock or biometric set up, or a cancelled prompt, nothing is sent.
+Turning the lock off in Settings asks too. The end-to-end test build, debug only, always passes.
+
+### The app pairs by keys
+
+The link of `imperium phone pair --qr` is version 2: the address of `/noise`, the certificate key to
+pin, the computer's Noise public key and a one-time secret that lives 120 seconds. The app scans or
+pastes it and runs `IKpsk1` inside the TLS WebSocket; the computer records the phone's public key in
+`devices.json` once the first message decrypts, and the secret works once. Five failed tries
+withdraw it. Later connections run `IK`, and no token is sent. Frames are at most 65535 bytes; a
+reply may be up to 16 MiB, a request up to 4 MiB. An unknown or revoked key closes with 4401. The
+computer's private key is the secret `imperium.remote.noise`. Manual entry with a code, the browser
+app and phones paired before keep using a token.
 
 ## Scope
 

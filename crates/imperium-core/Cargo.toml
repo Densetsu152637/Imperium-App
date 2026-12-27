@@ -49,7 +49,7 @@ imperium-script = { version = "0.2.0", path = "../imperium-script" }
 # subcommand.
 imperium-pty = { version = "0.2.0", path = "../imperium-pty" }
 # The machine pool's Noise channel and pairing secret (feature `pool`).
-imperium-remote-proto = { path = "../imperium-remote-proto", optional = true }
+imperium-remote-proto = { path = "../imperium-remote-proto" }
 imperium-policy = { version = "0.2.0", path = "../imperium-policy" }
 imperium-tools = { version = "0.2.0", path = "../imperium-tools" }
 # A headless run's throwaway sandbox: its run folder, copy, extraction and backend.
@@ -117,7 +117,7 @@ testing = []
 test-hooks = ["imperium-tools/test-hooks"]
 # The machine pool (`pool/`): pairing the user's own computers on the local network. Off by default
 # and in release builds (`scripts/check-rust.sh` checks); this crate's tests turn it on.
-pool = ["dep:imperium-remote-proto", "dep:tokio-tungstenite", "imperium-protocol/pool"]
+pool = ["dep:tokio-tungstenite", "imperium-protocol/pool"]
 
 [lints]
 workspace = true

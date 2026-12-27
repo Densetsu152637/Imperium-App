@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notify-settings"
+description = "Enables the notify_settings command without any pre-configured scope."
+commands.allow = ["notify_settings"]
+
+[[permission]]
+identifier = "deny-notify-settings"
+description = "Denies the notify_settings command without any pre-configured scope."
+commands.deny = ["notify_settings"]

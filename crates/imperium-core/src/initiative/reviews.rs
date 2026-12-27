@@ -18,6 +18,18 @@ impl InitiativeBook {
         true
     }
 
+    /// Notes a session that runs a review.
+    pub(crate) fn note_review_session(&self, id: &str) {
+        lock(&self.inner.live)
+            .review_sessions
+            .insert(id.to_string());
+    }
+
+    /// Whether the session ran, or runs, a review.
+    pub(crate) fn is_review_session(&self, id: &str) -> bool {
+        lock(&self.inner.live).review_sessions.contains(id)
+    }
+
     /// Ends a review, handing it back to say how.
     pub(crate) fn take_review(&self, agent_id: &str) -> Option<Review> {
         let mut live = lock(&self.inner.live);

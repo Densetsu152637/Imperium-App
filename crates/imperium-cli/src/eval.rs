@@ -300,8 +300,12 @@ pub struct RunArgs {
     /// (`user:consul`, `std:default`) or a `.ratio` file. Needs `ratio.enabled` (on by default) in your
     /// own configuration. A file under `<config>/harnesses/` has your trust, any other file a
     /// project's. With `--print-prompt`, prints the prompt as the harness's entry sees it, its
-    /// pinned hashes and texts, without calling a model. `--profile` is the same flag.
-    #[arg(long, alias = "profile", value_name = "PROFILE|PACKAGE|FILE")]
+    /// pinned hashes and texts, without calling a model. `--harness` is the old name.
+    #[arg(
+        long = "profile",
+        alias = "harness",
+        value_name = "PROFILE|PACKAGE|FILE"
+    )]
     pub harness: Option<String>,
     /// The run's mode, stated explicitly so a scored baseline cannot change with a default:
     /// `chat` is the native loop (no `--harness`), `code` runs the Ratio harness `--harness`
@@ -322,10 +326,18 @@ pub struct RunArgs {
     pub ratio_tape: Option<PathBuf>,
     /// The harness every subagent of the run starts with, given as for `--harness` (`native` for
     /// the native loop). A harness that `spawn_agent` or an agent file names still wins.
-    #[arg(long, value_name = "PROFILE|PACKAGE|FILE")]
+    #[arg(
+        long = "subagent-profile",
+        alias = "subagent-harness",
+        value_name = "PROFILE|PACKAGE|FILE"
+    )]
     pub subagent_harness: Option<String>,
     /// Use `--subagent-harness` for every subagent, whatever harness is named for it.
-    #[arg(long, requires = "subagent_harness")]
+    #[arg(
+        long = "force-subagent-profile",
+        alias = "force-subagent-harness",
+        requires = "subagent_harness"
+    )]
     pub force_subagent_harness: bool,
     /// What `--ratio-tape` does: `record` the turn, or `replay` it. `full` records a digest of
     /// every output too, which a replay checks. `lenient` replays, but makes an effect live when

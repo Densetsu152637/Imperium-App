@@ -126,17 +126,7 @@ pub(crate) fn state(
             .cmp(&(b.status != SuggestionStatus::Open))
             .then(b.created_at.cmp(&a.created_at))
     });
-    // A review whose agent was stopped has not ended; it is paused until the agent is resumed.
-    let paused = book.is_reviewing(&agent.id)
-        && daemon
-            .project_agents()
-            .agent(&agent.id)
-            .is_some_and(|session| session.is_stopped());
-    let waiting = if paused {
-        Some("paused: the review was stopped; resume the agent to let its turn end".to_string())
-    } else {
-        gate(daemon, env, agent, Trigger::Schedule).err()
-    };
+    let waiting = gate(daemon, env, agent, Trigger::Schedule).err();
     let next = data.last_review_at.map(|at| {
         at.saturating_add(backed_off(
             review_interval(daemon),
@@ -147,7 +137,7 @@ pub(crate) fn state(
         environment_id: env.id.clone(),
         agent_id: agent.id.clone(),
         mode: agent.initiative,
-        reviewing: book.is_reviewing(&agent.id) && !paused,
+        reviewing: book.is_reviewing(&agent.id),
         waiting: waiting.filter(|reason| reason != "a review is running"),
         last_review_at: data.last_review_at,
         next_review_at: next,
@@ -179,8 +169,8 @@ pub(crate) fn notice(
     body: String,
     session_id: Option<String>,
 ) {
-    daemon.announce(
-        INITIATIVE_NOTICE,
+    let notice = crate::agent_store::notices::add(
+        daemon.data_dir(),
         InitiativeNotice {
             environment_id: env.id.clone(),
             environment_name: env.name.clone(),
@@ -196,7 +186,9 @@ pub(crate) fn notice(
             read: Default::default(),
             actions: Default::default(),
         },
+        unix_ms(),
     );
+    daemon.announce(INITIATIVE_NOTICE, notice);
 }
 
 /// Starts looking for due reviews: every `initiative.poll_s` the daemon checks each persistent

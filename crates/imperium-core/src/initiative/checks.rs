@@ -184,14 +184,15 @@ pub(crate) fn review_restriction(
     daemon: &DaemonState,
     agent_id: &str,
     tool: &str,
+    review: bool,
 ) -> Option<String> {
-    let review = daemon.initiative().is_reviewing(agent_id);
     if !review && !follow_up_turn(daemon, agent_id) {
         return None;
     }
     // The follow-up to a report is held to the same tools, except that it records nothing:
     // `start_session` is its only way to act, through the same checks and limits.
     let recording = matches!(tool, "suggest_work" | "work_digest");
+    // `review` is true for a call made in the review's own session.
     if REVIEW_TOOLS.contains(&tool) && (review || !recording) {
         return None;
     }

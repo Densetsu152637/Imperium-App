@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { deliveryFor, downloadNotice, sessionNotice, updateNotice, type Attention } from "../src/shared/attention.ts";
+import { deliveryFor, downloadNotice, sessionNotice, updateNotice, type Attention, initiativeNotice, noticeTarget } from "../src/shared/attention.ts";
 import type { AppSettings } from "../src/settings/settings.ts";
 
 // The notification fields of DEFAULT_SETTINGS (settings.ts imports React, so is not loaded here).
@@ -92,4 +92,10 @@ test("only finished downloads notify", () => {
 
 test("an update notice names the version", () => {
   assert.match(updateNotice("0.2.0").body, /0\.2\.0/);
+});
+
+test("an agent notice without a session opens the agent's page", () => {
+  const base = { environment_id: "e1", environment_name: "e", agent_id: "a", agent_name: "A", kind: "blocked", title: "t", body: "b", id: "a.1.0", count: 1, created_at: 1, read: false } as const;
+  assert.deepEqual(noticeTarget(initiativeNotice(base), () => true), { environmentId: "e1" });
+  assert.deepEqual(noticeTarget(initiativeNotice({ ...base, session_id: "s" }), () => true), { sessionId: "s" });
 });
