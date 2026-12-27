@@ -48,16 +48,37 @@ fn canonical(value: Value) -> Value {
     }
 }
 
-fn digest(value: Value) -> String {
-    Sha256::digest(canonical(value).to_string().as_bytes())
+fn sha256(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
 
+fn digest(value: Value) -> String {
+    sha256(&canonical(value).to_string())
+}
+
+/// A workflow's arguments are the program's own, where an absent one takes the program's default:
+/// `false` or an empty text is not the same as nothing there. Arguments that hold such a value
+/// are hashed exactly as they are. Others stay as they were, so their approvals hold.
+fn keep_args(workflow: Option<&mut Value>) {
+    let Some(args) = workflow.and_then(|workflow| workflow.get_mut("args")) else {
+        return;
+    };
+    let none = args.is_null() || args.as_object().is_some_and(serde_json::Map::is_empty);
+    let dropped = matches!(&*args, Value::Bool(false))
+        || matches!(&*args, Value::String(text) if text.is_empty())
+        || matches!(&*args, Value::Array(items) if items.is_empty())
+        || canonical(args.clone()) != *args;
+    if !none && dropped {
+        *args = json!({ "exact": sha256(&args.to_string()) });
+    }
+}
+
 /// The fields of a stored task that decide what a run does.
 pub(super) fn run_fields(task: &ScheduleTask) -> Value {
-    json!({
+    let mut fields = json!({
         "prompt": task.prompt,
         "workflow": task.workflow,
         "environment": task.environment,
@@ -71,7 +92,9 @@ pub(super) fn run_fields(task: &ScheduleTask) -> Value {
         "budget": task.budget,
         "triggers": task.triggers,
         "to_agent": task.to_agent,
-    })
+    });
+    keep_args(fields.get_mut("workflow"));
+    fields
 }
 
 pub(super) fn task_hash(task: &ScheduleTask) -> String {
@@ -91,6 +114,7 @@ pub(crate) fn may_start(task: &ScheduleTask) -> Result<(), SkipReason> {
 pub(super) fn entry_fields(settings: &ScheduleSettings) -> Option<Value> {
     let mut value = serde_json::to_value(settings).ok()?;
     value.as_object_mut()?.remove("enabled");
+    keep_args(value.pointer_mut("/action/workflow"));
     Some(value)
 }
 
@@ -270,5 +294,36 @@ mod tests {
         assert!(again.may_start(&added).is_err());
         again.record("later", &entry_hash(&added).unwrap()).unwrap();
         assert!(again.may_start(&added).is_ok());
+    }
+
+    #[test]
+    fn a_workflow_argument_that_is_false_or_empty_is_part_of_the_approval() {
+        let entry = |args: Value| -> ScheduleSettings {
+            serde_json::from_value(json!({
+                "id": "s",
+                "trigger": {"every": "1h"},
+                "action": {
+                    "project": "p",
+                    "environment": "e",
+                    "workflow": {"name": "std:x", "args": args},
+                },
+            }))
+            .unwrap()
+        };
+        let none = entry(json!({}));
+        for args in [
+            json!({"dry_run": false}),
+            json!({"dry_run": ""}),
+            json!({"dry_run": []}),
+            json!({"nested": {"dry_run": false}}),
+        ] {
+            let other = entry(args.clone());
+            assert_ne!(entry_hash(&none), entry_hash(&other), "{args}");
+            let mut task = entry_task(&none);
+            task.workflow = serde_json::from_value(json!({"name": "std:x", "args": {}})).ok();
+            task.approved_hash = Some(task_hash(&task));
+            task.workflow = serde_json::from_value(json!({"name": "std:x", "args": args})).ok();
+            assert_eq!(may_start(&task), Err(SkipReason::NotApproved));
+        }
     }
 }
