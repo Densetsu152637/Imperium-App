@@ -1,8 +1,8 @@
 import { Badge, Notice, useConfirm } from "@imperium/ui";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { describe } from "../bridge/errors.ts";
-import type { ComputerView } from "../bridge/native.ts";
+import { getLock, notifySettings, setLock, setNotifySettings, type ComputerView, type NotifySettings } from "../bridge/native.ts";
 import { PairingForm, type PairingEntry } from "../pairing.tsx";
 import { LINK_STATUS } from "./status.ts";
 
@@ -36,6 +36,8 @@ export function Settings({
           {failure}
         </Notice>
       )}
+      {computers.length > 0 && <AppLock />}
+      {computers.length > 0 && <Notifications />}
       {computers.length > 0 && (
         <section className="stack">
           <h2>Paired computers</h2>
@@ -58,5 +60,82 @@ export function Settings({
         <PairingForm onPair={onPair} />
       </section>
     </>
+  );
+}
+
+/** The app lock switch, kept by the native side. */
+function AppLock() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    getLock().then(setEnabled, (reason: unknown) => setFailure(describe(reason)));
+  }, []);
+  const change = (next: boolean) => {
+    setFailure(null);
+    setLock(next).then(
+      () => setEnabled(next),
+      (reason: unknown) => setFailure(describe(reason)),
+    );
+  };
+  return (
+    <section className="stack">
+      <h2>App lock</h2>
+      {failure !== null && (
+        <Notice tone="danger" title="The app lock could not be changed">
+          {failure}
+        </Notice>
+      )}
+      {enabled !== null && (
+        <label className="row">
+          <input type="checkbox" checked={enabled} onChange={(event) => change(event.target.checked)} />
+          <span>Ask to unlock before answering or controlling</span>
+        </label>
+      )}
+    </section>
+  );
+}
+
+/** The two notification switches, kept by the native side. */
+function Notifications() {
+  const [settings, setSettings] = useState<NotifySettings | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    notifySettings().then(setSettings, (reason: unknown) => setFailure(describe(reason)));
+  }, []);
+  const change = (next: NotifySettings) => {
+    setFailure(null);
+    setNotifySettings(next).then(
+      () => setSettings(next),
+      (reason: unknown) => setFailure(describe(reason)),
+    );
+  };
+  return (
+    <section className="stack">
+      <h2>Notifications</h2>
+      {failure !== null && (
+        <Notice tone="danger" title="The notification settings could not be changed">
+          {failure}
+        </Notice>
+      )}
+      {settings !== null && (
+        <>
+          <label className="row">
+            <input type="checkbox" checked={settings.notifications} onChange={(event) => change({ ...settings, notifications: event.target.checked })} />
+            <span>Notifications</span>
+          </label>
+          {settings.background_supported && (
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={settings.background}
+                disabled={!settings.notifications}
+                onChange={(event) => change({ ...settings, background: event.target.checked })}
+              />
+              <span>Check for approvals while the app is closed</span>
+            </label>
+          )}
+        </>
+      )}
+    </section>
   );
 }
