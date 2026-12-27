@@ -3170,3 +3170,19 @@ Both fingerprints are shown at pairing; a finished pairing is noticed by reading
 them, or a daemon without the `pool` feature, gets the reason and no controls. "Last seen" comes from
 `pool.status` and only for computers this one sends work to. While worker mode is on, the header and
 a tray icon say so; both follow the local daemon and no setting or dismissal removes them.
+
+## The pool in the session and the Resources panel (implemented in the app)
+
+- Resources has a Pool group (paired workers: state, load, GPU, free GPU memory, the reason it takes
+  no work). A subagent on another computer has a chip with that computer's name in the Agents panel,
+  and its permission request says "on <computer>". Without the pool or a paired worker none of this
+  appears and nothing is reported as an error.
+- A dispatch preview waiting in a working session lists what would be sent and left out, with a
+  checkbox per grantable secret (unticked). Send and Cancel call `pool.dispatch_decide` as the user's
+  own call; Cancel sends nothing. The daemon does not serve `pool.dispatch_preview` or
+  `pool.dispatch_decide` yet, so the card does not appear.
+- Settings -> Machine pool -> Audit lists this computer's pool audit entries (`pool.audit`: user
+  only, read only, newest first, `before`/`limit`; names of secrets, never values) and exports them
+  to a file.
+- Names, paths and request texts from another computer are shown as plain text with hidden
+  characters made visible.

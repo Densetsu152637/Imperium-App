@@ -18,6 +18,7 @@ import { callAsUser, type Caller } from "../daemon/userCall";
 import { Row } from "../components/SettingsRow";
 import { LoadingState } from "../components/LoadingState";
 import { UNAVAILABLE, WHEN_CHOICES, newlyPaired, reachability, revokeQuestion } from "./model";
+import { PoolAudit } from "./PoolAudit";
 import { publishWorkerMode } from "./workerMode";
 
 type Data = { peers: PoolPeersResult; status: PoolStatusResult; mode: PoolWorkerMode };
@@ -240,6 +241,7 @@ export function PoolSection({ client, when, rows }: Props) {
         </fieldset>
       )}
       {rows}
+      <PoolAudit client={client} />
     </>
   );
 }

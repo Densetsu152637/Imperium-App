@@ -149,15 +149,21 @@ function PermissionView({
   toolEffects?: ToolEffects;
 }) {
   const { requestId, agentId } = entry;
-  const { headline, body } = splitSummary(entry.summary);
+  // A worker wrote its request's arguments: hidden characters are made visible.
+  const { headline, body } = splitSummary(entry.worker ? escapeHidden(entry.summary) : entry.summary);
   return (
     <ApprovalCard
       label="Permission request"
       origin={
-        agentId !== "root" && (
-          <Badge tone="accent" title={agentId}>
-            {agentName(agentId)}
-          </Badge>
+        (agentId !== "root" || entry.worker) && (
+          <>
+            {agentId !== "root" && (
+              <Badge tone="accent" title={agentId}>
+                {agentName(agentId)}
+              </Badge>
+            )}
+            {entry.worker && <Badge tone="accent">on {escapeHidden(entry.worker)}</Badge>}
+          </>
         )
       }
       summary={

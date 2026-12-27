@@ -6,6 +6,8 @@ import { Boxes, Cpu, Globe, Gpu, MemoryStick, PowerOff, Server } from "lucide-re
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import type { ResourceSnapshot } from "@imperium/protocol";
 import type { DaemonClient } from "@imperium/client";
+
+import { PoolGroup } from "../pool/PoolGroup";
 import { Badge, EmptyState, Notice } from "@imperium/ui";
 import { callGated } from "../daemon/userCall";
 import { IconButton } from "../components/IconButton";
@@ -147,6 +149,7 @@ export function ResourcesPanel({ client }: { client: DaemonClient | null }) {
         {snapshot.gpus.length === 0 && <p className="muted">No GPU reported (NVIDIA, AMD, Intel and Apple Silicon GPUs are read through their tools or drivers).</p>}
       </section>
 
+      <PoolGroup client={client} Section={Section} />
       <Section icon={Server} title="Local models">
         {snapshot.local_models.length === 0 ? (
           <EmptyState className="compact" title="No local model is loaded" />

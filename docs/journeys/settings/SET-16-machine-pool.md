@@ -14,6 +14,10 @@ Steps
 | 5 | Offer work | Switch "Worker mode" on, tick "Also on battery" if wanted | Header and tray say "Worker mode on"; any reason it takes no work is shown in words |
 | 6 | Pause | "Pause" | Header and tray say "Worker mode paused" |
 | 7 | Revoke one direction | "Stop taking work from it", confirm | Only that direction goes; the other stays |
+| 8 | See what happened | "Audit" -> "Show entries", "Load more", "Export" | Pool events newest first, secrets by name only; a file the user picks |
+| 9 | See the workers | Resources panel | Pool group with each worker's state, load and GPU |
+| 10 | Send a read-only task | The agent delegates to a worker; read the preview | Files sent and left out, secrets unticked; "Send" sends, "Cancel" sends nothing |
+| 11 | Approve its request | "Allow" on the request marked "on <computer>" | The worker's task goes on; the subagent has a machine chip |
 
 Edge and error branches
 | Step | Condition | Expected result and recovery |

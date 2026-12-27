@@ -7,7 +7,7 @@ import type { PoolPeer, PoolWorkerMode } from "@imperium/protocol";
 import { expectAccessible } from "./a11y.ts";
 import type { FakeDaemon } from "./fake-daemon.ts";
 import { expect, test } from "./fixtures.ts";
-import { openApp } from "./journeys/journey.ts";
+import { messageBox, openApp, panel } from "./journeys/journey.ts";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -92,4 +92,37 @@ test("a daemon without the pool gets the reason and no controls", async ({ page 
   await expect(settings.getByText(/machine pool is not available here/)).toBeVisible();
   await expect(settings.getByRole("button", { name: "Show pairing code" })).toHaveCount(0);
   await expect(settings.getByRole("switch", { name: "Worker mode" })).toHaveCount(0);
+});
+
+// docs/journeys/settings/SET-16-machine-pool.md: a read-only subagent sent to a worker.
+test("send a read-only subagent to a worker and approve its request", async ({ page, daemon }, info) => {
+  let waiting = [{ id: "pv1", worker: "Tower", sent: ["src/main.rs"], left_out: [{ path: ".env", reason: "secret" }], bytes: 2048, grantable: ["API_TOKEN"] }];
+  daemon.on("pool.status", () => ({ workers: [{ id: "fp-other", name: "Tower", state: "connected" }] }));
+  daemon.on("pool.dispatch_preview", () => ({ previews: waiting }));
+  daemon.on("pool.dispatch_decide", () => {
+    waiting = [];
+    return { accepted: true };
+  });
+  const live = daemon.live("s1");
+  await openApp(page);
+  const session = panel(page, "Session");
+  await messageBox(page).fill("Read the code on Tower");
+  await session.getByRole("button", { name: "Send" }).click();
+
+  const preview = session.getByRole("region", { name: "Send to a pool worker" });
+  await expect(preview).toContainText("Send to Tower? 1 files, 2 KB.");
+  await expect(preview.getByRole("checkbox", { name: "API_TOKEN" })).not.toBeChecked();
+  const cdp = await page.context().newCDPSession(page);
+  for (const [name, scheme, transparency] of [["dark", "dark", "no-preference"], ["light", "light", "no-preference"], ["reduced-transparency", "dark", "reduce"]] as const) {
+    await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-transparency", value: transparency }] });
+    await info.attach(`pool-preview-${name}`, { body: await page.screenshot(), contentType: "image/png" });
+  }
+  await preview.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(preview).toHaveCount(0);
+  expect(daemon.called("pool.dispatch_decide")).toHaveLength(1);
+
+  live.event({ type: "permission_requested", request_id: 7, tool: "run_command", summary: "Run cargo check", worker: "Tower" });
+  await expect(session.getByText("on Tower")).toBeVisible();
+  await session.getByRole("button", { name: /^Allow/ }).first().click();
+  await expect.poll(() => daemon.called("session.respond")).toHaveLength(1);
 });

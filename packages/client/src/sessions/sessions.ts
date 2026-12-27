@@ -60,6 +60,8 @@ type EntryBody =
       summary: string;
       /** The rule "Always allow" adds, when the daemon suggests one. */
       suggestedRule?: PermissionRule;
+      /** The paired computer whose task asks; absent for this one. */
+      worker?: string;
       /** The answers the daemon offers, in order; absent from one that predates them. */
       options?: PermissionOption[];
       /** The rules `allow_always` saves. */
@@ -586,6 +588,7 @@ export function applyEvent(
         suggestedRule: event.suggested_rule,
         options: event.options,
         suggestedRules: event.suggested_rules,
+        ...(event.worker ? { worker: event.worker } : {}),
         answered: false,
       },
     ];

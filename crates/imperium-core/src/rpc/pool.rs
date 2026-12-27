@@ -4,9 +4,10 @@
 use std::net::SocketAddr;
 
 use imperium_protocol::methods::{
-    PoolPairAccept, PoolPairAcceptResult, PoolPairBegin, PoolPairBeginResult, PoolPeers,
-    PoolPeersParams, PoolPeersResult, PoolRevoke, PoolRevokeResult, PoolStatus, PoolStatusParams,
-    PoolStatusResult, PoolWorkerEnable, PoolWorkerPause, PoolWorkerStatus, PoolWorkerStatusParams,
+    PoolAudit, PoolAuditParams, PoolAuditResult, PoolPairAccept, PoolPairAcceptResult,
+    PoolPairBegin, PoolPairBeginResult, PoolPeers, PoolPeersParams, PoolPeersResult, PoolRevoke,
+    PoolRevokeResult, PoolStatus, PoolStatusParams, PoolStatusResult, PoolWorkerEnable,
+    PoolWorkerPause, PoolWorkerStatus, PoolWorkerStatusParams,
 };
 
 use super::*;
@@ -124,6 +125,17 @@ impl Connection {
                     pool::status(&state).map_err(refused)
                 })
             }
+            PoolAudit::NAME => call::<PoolAudit>(c.params.take(), |params: PoolAuditParams| {
+                self.user_only("read the pool's audit log")?;
+                let pool = pool::of(&state).map_err(refused)?;
+                let entries = pool
+                    .audit_entries(params.before, params.limit)
+                    .map_err(|error| {
+                        let message = format!("the pool's audit log could not be read: {error}");
+                        ErrorObject::new(codes::INTERNAL_ERROR, message)
+                    })?;
+                Ok(PoolAuditResult { entries })
+            }),
             _ => return None,
         })
     }
