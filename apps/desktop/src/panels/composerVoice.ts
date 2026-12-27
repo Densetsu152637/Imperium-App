@@ -8,6 +8,7 @@ import { sendWithConsent, type ConsentAsk, type ConsentChoice } from "../session
 import { callGated, wideningCaller } from "../daemon/userCall";
 import type { VoiceStatusResult, VoiceTargetResult } from "@imperium/protocol";
 import { languageRefusal } from "../sessions/dictation";
+import { startPartials } from "../sessions/partials";
 import {
   DEFAULT_VOICE_INPUT,
   insertTranscript,
@@ -90,6 +91,11 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
     [client, readStatus],
   );
 
+  // Text of the recording so far: shown beside the draft, never put into it.
+  const [provisional, setProvisional] = useState("");
+  // The final text, announced once.
+  const [announced, setAnnounced] = useState("");
+
   const readInput = useCallback(() => {
     void client
       ?.call<ConfigDescribeResult>("config.describe", {})
@@ -138,6 +144,7 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
         });
         return next.text;
       });
+      setAnnounced(result.text);
       dispatch({ type: "done" });
     } catch (error) {
       dispatch({ type: "failed", message: transcribeError(error) });
@@ -153,6 +160,7 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
       if (effect === "start") {
         recordInto.current = setDraft;
         setNotice(null);
+        setAnnounced("");
         const refusal = languageRefusal(statusRef.current);
         readInput();
         if (refusal) {
@@ -196,6 +204,27 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
     return () => window.clearInterval(timer);
   }, [ptt.phase]);
 
+  // Provisional text while recording; ending the recording drops any reply still on its way.
+  useEffect(() => {
+    if (ptt.phase !== "recording" || !status?.partials || !client) return;
+    const { since } = ptt;
+    const stop = startPartials({
+      snapshot: (seconds) => recorder.current.snapshot(seconds),
+      send: async (audio, partial) =>
+        client.call<VoiceTranscribeResult>("voice.transcribe", {
+          audio: await readBase64(audio),
+          mime: "audio/wav",
+          partial,
+        }),
+      show: setProvisional,
+      elapsedMs: () => Date.now() - since,
+    });
+    return () => {
+      stop();
+      setProvisional("");
+    };
+  }, [ptt, status?.partials, client]);
+
   // Switching session, leaving the panel or closing the window ends any recording.
   useEffect(() => {
     const current = recorder.current;
@@ -211,7 +240,7 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
     };
   }, [sessionId]);
 
-  return { ptt, now, pttRef, dispatch, sentTo, consent, status, setLanguage, notice, dismissNotice: () => setNotice(null), mode: () => input.current.mode };
+  return { ptt, now, pttRef, dispatch, sentTo, consent, status, setLanguage, provisional, announced, notice, dismissNotice: () => setNotice(null), mode: () => input.current.mode };
 }
 
 type TalkKeys = Pick<VoiceInputs, "hidden" | "shortcut" | "root"> & {

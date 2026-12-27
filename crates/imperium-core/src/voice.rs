@@ -34,8 +34,9 @@ pub(crate) async fn transcribe(
     audio: Vec<u8>,
     file_name: &str,
     language: Option<&str>,
+    partial: bool,
 ) -> Result<String, ErrorObject> {
-    let server = server(state).await?;
+    let server = server(state, partial).await?;
     // The runtime of language models may have appeared since the last recording.
     if let Some(supervisor) = state.local_supervisor() {
         server.attach(&supervisor);
@@ -56,7 +57,8 @@ pub(crate) async fn transcribe(
         Ok(text) => Ok(text),
         Err(error) => {
             // A refused request (4xx) is the recording's fault, not the server's.
-            if !error.is_client_error() {
+            // A failed or slow provisional pass must not cost the final one its server.
+            if !partial && !error.is_client_error() {
                 lease.failed();
             }
             Err(ErrorObject::new(
@@ -147,13 +149,17 @@ pub(crate) fn partials_on(voice: &VoiceSettings) -> bool {
 }
 
 /// The supervised whisper, built from `[voice.local]` the first time it is needed.
-async fn server(state: &Arc<DaemonState>) -> Result<Arc<SpeechServer>, ErrorObject> {
+async fn server(state: &Arc<DaemonState>, partial: bool) -> Result<Arc<SpeechServer>, ErrorObject> {
     if let Some(server) = state.speech_server() {
         return Ok(server);
     }
     let settings = state.settings();
     let local = &settings.voice.local;
-    let model = model_path(state, local).await?;
+    let model = if partial {
+        present_model(state, local)?
+    } else {
+        model_path(state, local).await?
+    };
     let config = SpeechConfig {
         binary: find_binary(local.binary.as_deref()).map_err(speech_error)?,
         model,
@@ -170,6 +176,27 @@ async fn server(state: &Arc<DaemonState>) -> Result<Arc<SpeechServer>, ErrorObje
     let built = SpeechServer::new(config, Arc::new(ProcessSpeechLauncher::new()));
     // Two recordings may arrive together: the first server built is the one used.
     Ok(Arc::clone(state.speech_slot().get_or_init(|| built)))
+}
+
+/// The model file when it is already on disk: a provisional pass never downloads one.
+fn present_model(
+    state: &DaemonState,
+    local: &LocalWhisperSettings,
+) -> Result<PathBuf, ErrorObject> {
+    local
+        .model
+        .clone()
+        .filter(|model| !model.as_os_str().is_empty())
+        .or_else(|| {
+            Some(crate::downloads::destination(state, &local.model_repo).join(&local.model_file))
+                .filter(|model| model.is_file())
+        })
+        .ok_or_else(|| {
+            ErrorObject::new(
+                codes::INVALID_PARAMS,
+                "live transcripts wait until the whisper model is on this machine",
+            )
+        })
 }
 
 /// Downloads run one at a time, so two recordings do not write the same file.

@@ -228,6 +228,14 @@ pub(crate) async fn transcribe(
 ) -> Result<VoiceTranscribeResult, ErrorObject> {
     let settings = state.settings();
     let local = settings.voice.transcription == VoiceTranscription::Local;
+    // A provisional pass is served on this machine only, and only when the user turned it on.
+    let partial = params.partial;
+    if partial.is_some() && !crate::voice::partials_on(&settings.voice) {
+        return Err(ErrorObject::new(
+            codes::INVALID_PARAMS,
+            "live transcripts are off: they need voice.partials = \"on\" and local transcription",
+        ));
+    }
     let language = crate::voice::dictation_language(&settings.voice.language).map(str::to_string);
     if local {
         crate::voice::check_language(&settings.voice.local, language.as_deref())?;
@@ -294,11 +302,14 @@ pub(crate) async fn transcribe(
                 .await
                 .map_err(|error| ErrorObject::new(codes::INTERNAL_ERROR, error.to_string()))?
         }
-        None => crate::voice::transcribe(&state, audio, name, language.as_deref()).await?,
+        None => {
+            crate::voice::transcribe(&state, audio, name, language.as_deref(), partial.is_some())
+                .await?
+        }
     };
     Ok(VoiceTranscribeResult {
         text: text.trim().to_string(),
-        partial: None,
+        partial,
     })
 }
 

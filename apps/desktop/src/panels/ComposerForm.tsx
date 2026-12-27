@@ -17,10 +17,18 @@ import type { useComposerVoice } from "./composerVoice";
 type Voice = ReturnType<typeof useComposerVoice>;
 type Settings = ReturnType<typeof useSettings>;
 
-export function ComposerVoiceStatus({ ptt, now, dispatch, sentTo, consent, notice, dismissNotice, mode }: Voice) {
+export function ComposerVoiceStatus({ ptt, now, dispatch, sentTo, consent, notice, dismissNotice, mode, provisional, announced }: Voice) {
   const live = useSyncExternalStore(microphoneLive.subscribe, microphoneLive.get, microphoneLive.get);
   return (
     <>
+      <span className="visually-hidden" role="status">
+        {announced}
+      </span>
+      {provisional && (
+        <div className="ptt-provisional">
+          <span className="ptt-provisional-label">Provisional:</span> <em>{provisional}</em>
+        </div>
+      )}
       {(ptt.phase !== "idle" || live) && (
         <div className={`ptt-status ${ptt.phase}`} role="status">
           {(ptt.phase === "recording" || live) && (

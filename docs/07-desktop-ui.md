@@ -2523,6 +2523,8 @@ is built and ranked is in [17](17-memory.md#session-search-implemented).
 
 The composer has a dictation language menu beside the mic button (`voice.language`). `voice.status` answers the language, the model, whether it is English-only and whether live text is on; with an English-only model and another language the composer refuses before it opens the microphone, and the daemon refuses the recording too.
 
+With `voice.partials = "on"` and local transcription, the composer sends the last 20 s of audio every 1.5 s, one request at a time (`voice.transcribe` with `partial`). The text appears labelled "Provisional" outside the draft and outside any live region; release or cancel drops late replies, and the final text of the whole recording is announced once. A provisional pass never downloads a model, asks for consent or restarts the server. The voice spike measured too much lag for `auto` to turn it on.
+
 **Attaching files.** The session composer takes files three ways: the paperclip button (a native
 file picker in the app, the browser's in a browser), pasting (a screenshot or copied files), and
 dropping them on the composer, which shows a dashed ring while files are over it. In the app the

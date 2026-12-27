@@ -391,3 +391,47 @@ fn status_never_calls_a_hosted_model_english_only() {
         ("de", false)
     );
 }
+
+fn provisional(bytes: &[u8], sequence: u32) -> VoiceTranscribeParams {
+    VoiceTranscribeParams {
+        partial: Some(sequence),
+        ..recording(bytes)
+    }
+}
+
+#[tokio::test]
+async fn a_failed_provisional_pass_leaves_the_server_for_the_final_one() {
+    let setup = setup_with("partials = \"on\"\n").await;
+    let first = crate::attachments::transcribe(Arc::clone(&setup.state), provisional(b"a", 1))
+        .await
+        .unwrap();
+    assert_eq!(first.partial, Some(1));
+    setup.fake.broken.store(true, Ordering::SeqCst);
+    crate::attachments::transcribe(Arc::clone(&setup.state), provisional(b"ab", 2))
+        .await
+        .unwrap_err();
+    setup.fake.broken.store(false, Ordering::SeqCst);
+    let last = crate::attachments::transcribe(Arc::clone(&setup.state), recording(b"abc"))
+        .await
+        .unwrap();
+    assert_eq!(last.partial, None);
+    assert_eq!(setup.fake.launches.load(Ordering::SeqCst), 1);
+    assert_eq!(setup.fake.stops.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn auto_and_off_serve_no_provisional_pass() {
+    for extra in ["", "partials = \"off\"\n"] {
+        let setup = setup_with(extra).await;
+        let error = crate::attachments::transcribe(Arc::clone(&setup.state), provisional(b"a", 1))
+            .await
+            .unwrap_err();
+        assert!(
+            error.message.contains("voice.partials"),
+            "{}",
+            error.message
+        );
+        assert!(!crate::voice::status(&setup.state).partials);
+        assert!(setup.fake.requests.lock().unwrap().is_empty());
+    }
+}
