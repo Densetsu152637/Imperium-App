@@ -3587,3 +3587,19 @@ own configuration, is loaded. Writers, secrets and resumed conversations are ref
   `pool.worker.orphan_s` the task and its folders are deleted.
 - The sandbox still shows the system folders (`/usr`, `/etc`) read-only; it shows nothing of the
   user's home, the daemon's data or the snapshot cache.
+
+## Sending a read-only subagent to a pool worker
+
+`spawn_agent` with `run_there` (and a worker named by `machine`, or automatic placement) runs the
+whole subagent there. Writers, single calls, harness, knowledge, critic and report-schema
+subagents are refused.
+
+- The first time a project goes to a worker, only the user is asked, with the paths sent and left
+  out; no rule, mode or agent answers. The yes is remembered for that project and worker.
+- Each request is judged on its own arguments: a path that is outside the project or was left
+  out is denied, then this computer's deny rules apply, plan mode refuses commands, an allow rule
+  runs the call, and otherwise the user is asked.
+- Answers are signed with `imperium.pool.sign` (Ed25519), made on first use. The public key goes
+  over the paired channel before each task, so computers paired earlier need no new pairing. The
+  worker refuses an answer not signed for this call, task, epoch and its own key.
+- The report is the subagent's result. A lost worker ends it as interrupted; it is not retried.

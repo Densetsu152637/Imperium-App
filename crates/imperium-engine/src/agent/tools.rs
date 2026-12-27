@@ -258,6 +258,12 @@ impl Agent {
                         name to run the subagent's local model calls on, or \"here\". Left out: \
                         here, unless the user turned automatic pool placement on."}),
                 );
+                properties.insert(
+                    "run_there".into(),
+                    serde_json::json!({"type": "boolean", "description": "Run this whole \
+                        read-only subagent on the worker, on a copy of the project; the user is \
+                        asked before a project is first sent. Left out: false."}),
+                );
             }
             tools.extend([
                 spawn,

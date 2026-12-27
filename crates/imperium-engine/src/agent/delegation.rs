@@ -3,6 +3,7 @@ use super::*;
 mod chunks;
 mod controls;
 mod harness;
+mod remote;
 mod report;
 mod resume;
 mod retry;

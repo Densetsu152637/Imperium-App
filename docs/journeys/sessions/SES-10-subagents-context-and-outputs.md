@@ -50,3 +50,10 @@ What changed
 - 2026-12-26 APP-638 makes context and tool output details available on keyboard focus in step 7.
 - 2026-12-22 UIX/5: an Agents row keeps its model, cost and task id in a second line where the panel has room and in a tooltip on hover and keyboard focus (no native title); a knowledge agent's topic is in that tooltip. In the agent view a paused subagent's Resume button reads "Working…" while its action runs, and Cancel in its menu gives the reason while disabled. Not yet walked.
 - 2026-12-22 UIX/5: steps 4 to 6: Keep and Ask show why they cannot run in words under their form (also the button's description); "Keep as knowledge" and Retire explain themselves in a tooltip on hover and keyboard focus, and the buttons say what they are doing while they work. Not yet walked.
+
+## Running a subagent on a pool worker
+
+With a paired worker, an agent may start a read-only subagent with `run_there`. The user sees the
+usual approval prompt, which only they can answer: the first time, it lists the paths that would be
+sent and left out; after that, each command the worker asks to run, unless a rule decides it. A
+denied first prompt sends nothing. A lost connection ends the subagent as interrupted.

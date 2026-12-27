@@ -27,7 +27,7 @@ impl Agent {
             return stays("its model is hosted, and a worker runs only its own local models");
         }
         // Labelled text stays here.
-        if self.labelled {
+        if self.labelled != 0 {
             return stays("the conversation is labelled");
         }
         let asked = placer.place(&imperium_models::PlaceAsk {
@@ -100,6 +100,8 @@ impl Agent {
             repairs: Option<u32>,
             #[serde(default)]
             machine: Option<String>,
+            #[serde(default)]
+            run_there: bool,
         }
         let mut args: Args = parse(arguments)?;
         // The structured report the task must end with, checked before anything starts.
@@ -563,6 +565,28 @@ impl Agent {
         };
         let (placed, note) = self.place_in_pool(&mut model, pin, writes, confined);
         route_notes.extend(note);
+        // The whole task on the worker: only one that reads, and only where its model would run.
+        let remote = if args.run_there {
+            if writes
+                || args.single_call
+                || sub_harness.is_some()
+                || report.is_some()
+                || knowledge.is_some()
+                || critiques.is_some()
+            {
+                return Err("run_there takes only an ordinary read-only subagent".into());
+            }
+            let Some(name) = placed.clone() else {
+                return Err(
+                    "run_there needs a pool worker that may run this task's model: name one \
+                     with machine"
+                        .into(),
+                );
+            };
+            Some(((model.endpoint.base_url.clone(), name), model.model.clone()))
+        } else {
+            None
+        };
         let chosen = chosen.map(|_| model.spec.clone());
         let task_id = self.shared.next_task_id();
         // A writer gets worktrees of its own, so writers running together never edit the same
@@ -737,7 +761,12 @@ impl Agent {
                 });
             }
         }
-        self.launch_subagent(agent.pausable(), args.brief, &task_id, retry);
+        match remote {
+            Some((worker, model)) => {
+                self.launch_remote(agent.pausable(), args.brief, &task_id, worker, model);
+            }
+            None => self.launch_subagent(agent.pausable(), args.brief, &task_id, retry),
+        }
         let mut started = format!("started {task_id}; call await_tasks to collect its report");
         if let Some(named) = &named {
             started.push_str(&format!("; it runs as the agent {}", named.name));
