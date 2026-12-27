@@ -440,7 +440,7 @@ async fn credential_fields_read_as_masked_and_their_values_never_appear() {
     let (tools, _grant) = tools_in(&program, own.path(), &site, None);
     call(
         &tools,
-        "browser_open",
+        "browser_navigate",
         json!({"url": format!("{site}/shop")}),
     )
     .await
@@ -609,7 +609,7 @@ async fn where_a_read_was_taken_comes_from_the_browser_not_the_page_script() {
     let (tools, _grant) = tools_in(&program, own.path(), &site, None);
     let output = call(
         &tools,
-        "browser_open",
+        "browser_navigate",
         json!({"url": format!("{site}/spoof")}),
     )
     .await
@@ -635,8 +635,8 @@ async fn what_a_page_throws_at_the_browsers_scripts_never_reaches_the_agent() {
     // and nothing the page threw comes back.
     let url = format!("{site}/errors");
     let mut outputs = vec![(
-        "browser_open",
-        call(&tools, "browser_open", json!({"url": url})).await,
+        "browser_navigate",
+        call(&tools, "browser_navigate", json!({"url": url})).await,
     )];
     let press = super::input_tests::ref_of(&tools, "Press").await;
     let field = super::input_tests::ref_of(&tools, "Field").await;
@@ -803,10 +803,10 @@ async fn page_content_comes_back_framed_with_a_nonce_the_page_cannot_close() {
     let (tools, _grant) = tools_in(&program, dir.path(), &site, None);
 
     for (name, arguments) in [
-        ("browser_open", json!({"url": format!("{site}/notes")})),
+        ("browser_navigate", json!({"url": format!("{site}/notes")})),
         ("browser_read_page", json!({"filter": "all"})),
         ("browser_get_text", json!({})),
-        ("browser_read", json!({})),
+        ("browser_get_text", json!({})),
         ("browser_find", json!({"query": "download"})),
     ] {
         let output = call(&tools, name, arguments).await.unwrap();
@@ -907,7 +907,7 @@ async fn the_read_tools_say_who_they_are_and_end_with_the_tab_list() {
     let (tools, _grant) = tools_in(&program, dir.path(), &site, None);
     let opened = call(
         &tools,
-        "browser_open",
+        "browser_navigate",
         json!({"url": format!("{site}/shop")}),
     )
     .await
@@ -1166,7 +1166,7 @@ async fn a_tool_find_uses_the_models_picks_and_marks_them() {
     let (tools, _grant) = tools_in(&program, dir.path(), &site, Some(shared));
     call(
         &tools,
-        "browser_open",
+        "browser_navigate",
         json!({"url": format!("{site}/shop")}),
     )
     .await

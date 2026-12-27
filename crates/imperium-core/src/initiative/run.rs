@@ -49,7 +49,7 @@ pub(crate) async fn run_review(
         return Err("you are talking to the agent; the review waits".into());
     }
     let (done, finished) = oneshot::channel();
-    let message_id = session.reserve_message_id();
+    let message_id = imperium_engine::daemon_turn_id(&session.reserve_message_id());
     let review = Review {
         mode,
         max_suggestions: settings.initiative.max_suggestions,

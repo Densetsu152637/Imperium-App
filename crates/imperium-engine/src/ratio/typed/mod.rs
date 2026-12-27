@@ -183,8 +183,8 @@ fn parameters(builtin: &str) -> Option<&'static [(&'static str, &'static str, bo
         "tools.command_stop" => &[("p", "id", true)],
         "tools.web_search" => &[("query", "query", true), ("count", "count", false)],
         "tools.web_fetch" => &[("url", "url", true), ("offset", "offset", false), ("limit", "limit", false)],
-        "tools.browser_open" => &[("url", "url", true), ("new_tab", "new_tab", false)],
-        "tools.browser_read" | "tools.browser_tabs" | "tools.preview_close" | "tools.mcp_prompts" => &[],
+        "tools.browser_navigate" => &[("url", "url", true)],
+        "tools.browser_get_text" | "tools.browser_tabs" | "tools.preview_close" | "tools.mcp_prompts" => &[],
         "tools.browser_click" => &[("selector", "ref", true)],
         "tools.browser_type" => &[("selector", "ref", true), ("text", "text", true), ("submit", "submit", false)],
         "tools.browser_switch" | "tools.browser_close" => &[("tab", "tab", true)],
@@ -623,8 +623,8 @@ impl RatioHost {
             }
             "tools.web_search" => value_of(&parse::hits(text)),
             "tools.web_fetch" => value_of(&parse::page(given("url"), text)),
-            "tools.browser_open"
-            | "tools.browser_read"
+            "tools.browser_navigate"
+            | "tools.browser_get_text"
             | "tools.browser_click"
             | "tools.browser_type"
             | "tools.browser_switch" => value_of(&parse::page_view(text)),

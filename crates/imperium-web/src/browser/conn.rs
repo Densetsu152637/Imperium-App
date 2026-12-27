@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
+use super::diagnostics::{self, Log};
+use super::screencast::Slot;
 use super::{fetch_guard, log_tail};
 use crate::cdp::{Pipe, PipeSender};
 
@@ -60,6 +62,13 @@ struct Shared {
     /// Who may load what, and where the events that need an answer go (once guarding began).
     guards: Mutex<fetch_guard::State>,
     events: Mutex<Option<mpsc::UnboundedSender<Value>>>,
+    /// The screencasts that are running, by the tab's debugger session.
+    casts: Mutex<Vec<(String, Arc<Slot>)>>,
+    /// Where the console and request events of a tab go (`browser.diagnostics`), by its
+    /// debugger session, with the tab's label.
+    diagnostics: Mutex<Vec<(String, u32, Log)>>,
+    /// Frames taken in for a running screencast.
+    frames: AtomicU64,
 }
 
 /// An execution context a tab reported.
@@ -171,10 +180,51 @@ impl Conn {
             .unwrap_or_default()
     }
 
+    /// Keeps the events of tab `tab`, on debugger session `session`, in its browser's `log`.
+    pub(crate) fn watch_diagnostics(&self, session: &str, tab: u32, log: Log) {
+        let mut watched = locked(&self.shared.diagnostics);
+        watched.retain(|(known, ..)| known != session);
+        if watched.len() >= ATTACHED_SESSIONS {
+            watched.remove(0);
+        }
+        watched.push((session.to_string(), tab, log));
+    }
+
     /// Forgets what attached under a tab's session, which has ended; frames that attach later
     /// under it are ignored.
     pub(crate) fn forget_attached(&self, session: &str) {
         locked(&self.shared.attached).retain(|(known, _)| known != session);
+        locked(&self.shared.diagnostics).retain(|(known, ..)| known != session);
+    }
+
+    /// Where the screencast frames of a tab go from now on; one already there is ended.
+    pub(crate) fn cast(&self, session: &str) -> Arc<Slot> {
+        let slot = Arc::new(Slot::default());
+        let mut casts = locked(&self.shared.casts);
+        casts.retain(|(known, old)| {
+            if known == session {
+                old.end();
+            }
+            known != session
+        });
+        casts.push((session.to_string(), Arc::clone(&slot)));
+        if self.closed() {
+            slot.end();
+        }
+        slot
+    }
+
+    /// Forgets a screencast; false if another one has taken its tab over.
+    pub(crate) fn uncast(&self, session: &str, slot: &Arc<Slot>) -> bool {
+        let mut casts = locked(&self.shared.casts);
+        let before = casts.len();
+        casts.retain(|(known, other)| known != session || !Arc::ptr_eq(other, slot));
+        casts.len() < before
+    }
+
+    #[cfg(test)]
+    pub(crate) fn frames_taken_in(&self) -> u64 {
+        self.shared.frames.load(Ordering::SeqCst)
     }
 
     /// Whether the browser closed the pipe.
@@ -360,6 +410,15 @@ async fn read_loop(mut pipe: Pipe, shared: Arc<Shared>, mut stopped: oneshot::Re
                 };
                 let _ = waiter.reply.send(answer);
             }
+        } else if value["method"] == "Page.screencastFrame" {
+            let casts = locked(&shared.casts);
+            let slot = casts
+                .iter()
+                .find(|(known, _)| value["sessionId"].as_str() == Some(known.as_str()));
+            if let Some((_, slot)) = slot {
+                slot.push(&value["params"]);
+                shared.frames.fetch_add(1, Ordering::SeqCst);
+            }
         } else if value["method"] == "Target.attachedToTarget" {
             if let (Some(parent), Some(target)) = (
                 value["sessionId"].as_str(),
@@ -412,6 +471,14 @@ async fn read_loop(mut pipe: Pipe, shared: Arc<Shared>, mut stopped: oneshot::Re
             if let Some(session) = value["sessionId"].as_str() {
                 locked(&shared.contexts).retain(|context| context.session != session);
             }
+        } else if let Some(method) = value["method"].as_str()
+            && diagnostics::kept(method)
+        {
+            let session = value["sessionId"].as_str().unwrap_or_default();
+            let watched = locked(&shared.diagnostics);
+            if let Some((_, tab, log)) = watched.iter().find(|(known, ..)| known == session) {
+                locked(log).event(*tab, method, &value["params"]);
+            }
         } else if value["method"] == "Browser.downloadWillBegin" {
             let mut downloads = locked(&shared.downloads);
             downloads.push((Instant::now(), value["params"].clone()));
@@ -422,6 +489,9 @@ async fn read_loop(mut pipe: Pipe, shared: Arc<Shared>, mut stopped: oneshot::Re
     }
     shared.closed.store(true, Ordering::SeqCst);
     drop(locked(&shared.events).take());
+    for (_, slot) in locked(&shared.casts).iter() {
+        slot.end();
+    }
     let waiting: Vec<Waiter> = locked(&shared.pending).drain().map(|(_, w)| w).collect();
     for waiter in waiting {
         let _ = waiter.reply.send(Err("the browser closed".into()));

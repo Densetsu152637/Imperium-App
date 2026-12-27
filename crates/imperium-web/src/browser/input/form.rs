@@ -102,7 +102,7 @@ impl Browser {
 
     /// Calls `function` with the element as `this` in the browser's own isolated world (the
     /// page's scripts and prototypes are not there), and returns its value.
-    async fn on_element(
+    pub(in crate::browser) async fn on_element(
         &mut self,
         backend: i64,
         function: &str,

@@ -101,7 +101,7 @@ pub use model::{
     resolve_model, route, route_noted,
 };
 pub use permission_envelope::validate_permission_envelope;
-pub use queue::{QueueError, QueueStore, turn_capped_id};
+pub use queue::{QueueError, QueueStore, daemon_turn_id, is_daemon_turn, turn_capped_id};
 pub use quiet::{Background, RunNow, TurnTicket, UnattendedTurns, Waited, wait_for_quiet};
 #[cfg(feature = "testing")]
 pub use read_gate::ReadGate;

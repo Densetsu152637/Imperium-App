@@ -359,7 +359,7 @@ pub async fn runtime_user_call<R: Runtime>(
 /// webview names on each call) is the one on this computer's local socket, the only one the app's
 /// own connection reaches. Every own command that acts on the local daemon for the webview checks
 /// it first (`runtime_user_call`, `session_erase`, `plugin_approve`, `auto_merge_enable`,
-/// `browser_control`, `browser_act`, `mod_load_trusted`), so a session, plugin, pull request or
+/// `browser_control`, `browser_act`, `browser_pane`, `mod_load_trusted`), so a session, plugin, pull request or
 /// mod named for another daemon is never acted on here.
 pub(crate) fn attached_daemon_is_local<R: Runtime>(
     window: &WebviewWindow<R>,

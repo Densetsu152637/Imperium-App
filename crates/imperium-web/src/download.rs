@@ -379,6 +379,33 @@ impl Web {
             max_bytes,
             follow,
             refuse,
+            &|_| None,
+            DOWNLOAD_DEADLINE,
+        )
+        .await
+    }
+
+    /// [`Self::download`] sending the header `cookie` returns for each hop's URL (the
+    /// browser's sign-in cookies, for the approved origin only).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn download_with_cookie(
+        &self,
+        url: &str,
+        dir: &Path,
+        name_hint: Option<&str>,
+        max_bytes: u64,
+        follow: &(dyn Fn(&Url) -> bool + Sync),
+        refuse: &(dyn Fn(&Path) -> Option<String> + Sync),
+        cookie: crate::HopCookie<'_>,
+    ) -> Result<Downloaded, WebError> {
+        self.download_within(
+            url,
+            dir,
+            name_hint,
+            max_bytes,
+            follow,
+            refuse,
+            cookie,
             DOWNLOAD_DEADLINE,
         )
         .await
@@ -393,9 +420,10 @@ impl Web {
         max_bytes: u64,
         follow: &(dyn Fn(&Url) -> bool + Sync),
         refuse: &(dyn Fn(&Path) -> Option<String> + Sync),
+        cookie: crate::HopCookie<'_>,
         deadline: Duration,
     ) -> Result<Downloaded, WebError> {
-        let all = self.download_unbounded(url, dir, name_hint, max_bytes, follow, refuse);
+        let all = self.download_unbounded(url, dir, name_hint, max_bytes, follow, refuse, cookie);
         match tokio::time::timeout(deadline, all).await {
             Ok(outcome) => outcome,
             Err(_) => Err(WebError::Http(format!(
@@ -407,6 +435,7 @@ impl Web {
 
     /// The whole download, from the request through the redirects and headers to the rename;
     /// [`Self::download_within`] bounds all of it.
+    #[allow(clippy::too_many_arguments)]
     async fn download_unbounded(
         &self,
         url: &str,
@@ -415,13 +444,14 @@ impl Web {
         max_bytes: u64,
         follow: &(dyn Fn(&Url) -> bool + Sync),
         refuse: &(dyn Fn(&Path) -> Option<String> + Sync),
+        cookie: crate::HopCookie<'_>,
     ) -> Result<Downloaded, WebError> {
         let parsed = Url::parse(url)
             .ok()
             .filter(|parsed| matches!(parsed.scheme(), "http" | "https") && parsed.has_host())
             .ok_or_else(|| WebError::BadUrl(url.into()))?;
-        let (mut response, _) = self
-            .get_following_with(&self.download_http, &parsed, follow)
+        let (response, _) = self
+            .get_following_with(&self.download_http, &parsed, follow, cookie)
             .await?;
         let final_url = response.url().clone();
         let header = |name: &str| {
@@ -451,134 +481,195 @@ impl Web {
                 "the file is {length} bytes, more than the {max_bytes} allowed (web.download_max_mb)"
             )));
         }
-        let (name, changed) = safe_name(&suggested);
-        if let Some(why) = refused_name(&name) {
-            return Err(WebError::Http(why));
-        }
-        let mut notes = Vec::new();
-        if changed && !suggested.trim().is_empty() {
-            notes.push(format!(
-                "the suggested name {:?} was changed to {name:?} so it is a safe file name",
-                crate::tabs::one_line(&suggested, 80)
-            ));
-        }
-        if content_type == "text/html"
-            && !matches!(
-                extension(&name).as_deref(),
-                Some("html" | "htm" | "download")
-            )
-        {
-            notes.push(
-                "the server sent a web page, not the file the name suggests (an error or login \
-                 page, perhaps); read it before relying on it"
-                    .to_string(),
-            );
-        }
-        let secured = secure_dir(dir).await?;
-        let dir = secured.path.clone();
-        if let Some(why) = refuse(&dir.join(&name)) {
-            return Err(WebError::Http(why));
-        }
-        // The files are made with plain (synchronous) calls on the async thread, on purpose:
-        // with nothing awaited between making one and the guard that removes it, a cancellation
-        // (which can only land at an await) cannot fall in between. Moving the creation into
-        // `spawn_blocking` would put an await there, and a blocking call started by a dropped
-        // future still finishes, creating a file that no guard knows about. Creating an empty
-        // file is brief, so blocking the thread for it costs next to nothing.
-        let path = create_unique(&dir, &name)?;
-        let mut part_name = path.file_name().unwrap_or_default().to_os_string();
-        part_name.push(".part");
-        let part = path.with_file_name(part_name);
-        let mut guard = Partial {
-            paths: vec![path.clone(), part.clone()],
-        };
-        let mut file = match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&part)
-        {
-            Ok(file) => tokio::fs::File::from_std(file),
-            Err(error) => {
-                return Err(WebError::Http(format!(
-                    "could not create the file: {error}"
-                )));
-            }
-        };
-        let mut written: u64 = 0;
-        let transfer = async {
-            while let Some(chunk) = response
+        save(
+            Body::Response(response),
+            final_url,
+            dir,
+            suggested,
+            content_type,
+            max_bytes,
+            refuse,
+        )
+        .await
+    }
+}
+
+/// Where a file's bytes come from.
+enum Body {
+    Response(reqwest::Response),
+    Held(Option<Vec<u8>>),
+}
+
+impl Body {
+    async fn chunk(&mut self) -> Result<Option<Vec<u8>>, WebError> {
+        match self {
+            Body::Response(response) => response
                 .chunk()
                 .await
-                .map_err(|error| WebError::Http(error.to_string()))?
-            {
-                written += chunk.len() as u64;
-                if written > max_bytes {
-                    return Err(WebError::Http(format!(
-                        "the file is larger than the {max_bytes} bytes allowed (web.download_max_mb); \
-                         the download was stopped"
-                    )));
-                }
-                file.write_all(&chunk).await.map_err(|error| {
-                    WebError::Http(format!("could not write the file: {error}"))
-                })?;
-            }
-            file.flush()
-                .await
-                .map_err(|error| WebError::Http(format!("could not write the file: {error}")))
-        };
-        transfer.await?;
-        drop(file);
-        // The folder was checked before the file was made; check again that it still is that
-        // folder before anything more is done to the part file, and again once it is in place.
-        still_secured(&secured, &part).await?;
-        // The mark goes on the part file so the finished file is never there without it. On
-        // Windows a file that cannot be marked (a folder on FAT, exFAT or some network shares
-        // cannot hold the stream) is not kept; elsewhere it is saved with a note.
-        if let Err(why) = mark_from_web(&part, final_url.as_str()).await {
-            if cfg!(windows) {
-                return Err(WebError::Http(format!("the file was not kept: {why}")));
-            }
-            notes.push(why);
+                .map(|chunk| chunk.map(|chunk| chunk.to_vec()))
+                .map_err(|error| WebError::Http(error.to_string())),
+            Body::Held(bytes) => Ok(bytes.take()),
         }
-        still_secured(&secured, &part).await?;
-        // The part file's identity, taken just before it is moved, so that what is found at the
-        // destination afterwards can be told from something else.
-        let part_id = identity(&part).await.ok();
-        tokio::fs::rename(&part, &path)
-            .await
-            .map_err(|error| WebError::Http(format!("could not finish the file: {error}")))?;
-        if let Err(error) = still_secured(&secured, &path).await {
-            // It landed where it should not have: take it back, but only if what is there is
-            // the file just moved; anything else is not ours to delete.
-            let ours = match (&part_id, identity(&path).await) {
-                (Some(before), Ok(now)) => *before == now,
-                _ => false,
-            };
-            // The guard must not remove it either: that is decided here.
-            guard.paths.clear();
-            return Err(if ours {
-                let _ = tokio::fs::remove_file(&path).await;
-                error
-            } else {
-                WebError::Http(format!(
-                    "{error}; the file at {} was left in place because it could not be \
-                     confirmed to be the one just saved",
-                    path.display()
-                ))
-            });
-        }
-        guard.paths.clear();
-        if path.file_name().and_then(|file| file.to_str()) != Some(name.as_str()) {
-            notes.push("a file with that name already existed, so this one has another".into());
-        }
-        Ok(Downloaded {
-            path,
-            bytes: written,
-            content_type,
-            final_url: final_url.to_string(),
-            notes,
-        })
     }
+}
+
+/// Saves a `blob:` file already read from its page, under the same name, folder, size and mark
+/// rules as a download.
+pub(crate) async fn save_held(
+    url: &Url,
+    dir: &Path,
+    name_hint: Option<&str>,
+    content_type: &str,
+    bytes: Vec<u8>,
+    max_bytes: u64,
+    refuse: &(dyn Fn(&Path) -> Option<String> + Sync),
+) -> Result<Downloaded, WebError> {
+    let content_type = content_type.trim().to_ascii_lowercase();
+    save(
+        Body::Held(Some(bytes)),
+        url.clone(),
+        dir,
+        name_hint.unwrap_or_default().to_string(),
+        content_type,
+        max_bytes,
+        refuse,
+    )
+    .await
+}
+
+/// Writes `body` into `dir` under a safe form of `suggested`.
+async fn save(
+    mut body: Body,
+    final_url: Url,
+    dir: &Path,
+    suggested: String,
+    content_type: String,
+    max_bytes: u64,
+    refuse: &(dyn Fn(&Path) -> Option<String> + Sync),
+) -> Result<Downloaded, WebError> {
+    let (name, changed) = safe_name(&suggested);
+    if let Some(why) = refused_name(&name) {
+        return Err(WebError::Http(why));
+    }
+    let mut notes = Vec::new();
+    if changed && !suggested.trim().is_empty() {
+        notes.push(format!(
+            "the suggested name {:?} was changed to {name:?} so it is a safe file name",
+            crate::tabs::one_line(&suggested, 80)
+        ));
+    }
+    if content_type == "text/html"
+        && !matches!(
+            extension(&name).as_deref(),
+            Some("html" | "htm" | "download")
+        )
+    {
+        notes.push(
+            "the server sent a web page, not the file the name suggests (an error or login \
+                 page, perhaps); read it before relying on it"
+                .to_string(),
+        );
+    }
+    let secured = secure_dir(dir).await?;
+    let dir = secured.path.clone();
+    if let Some(why) = refuse(&dir.join(&name)) {
+        return Err(WebError::Http(why));
+    }
+    // The files are made with plain (synchronous) calls on the async thread, on purpose:
+    // with nothing awaited between making one and the guard that removes it, a cancellation
+    // (which can only land at an await) cannot fall in between. Moving the creation into
+    // `spawn_blocking` would put an await there, and a blocking call started by a dropped
+    // future still finishes, creating a file that no guard knows about. Creating an empty
+    // file is brief, so blocking the thread for it costs next to nothing.
+    let path = create_unique(&dir, &name)?;
+    let mut part_name = path.file_name().unwrap_or_default().to_os_string();
+    part_name.push(".part");
+    let part = path.with_file_name(part_name);
+    let mut guard = Partial {
+        paths: vec![path.clone(), part.clone()],
+    };
+    let mut file = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part)
+    {
+        Ok(file) => tokio::fs::File::from_std(file),
+        Err(error) => {
+            return Err(WebError::Http(format!(
+                "could not create the file: {error}"
+            )));
+        }
+    };
+    let mut written: u64 = 0;
+    let transfer = async {
+        while let Some(chunk) = body.chunk().await? {
+            written += chunk.len() as u64;
+            if written > max_bytes {
+                return Err(WebError::Http(format!(
+                    "the file is larger than the {max_bytes} bytes allowed (web.download_max_mb); \
+                         the download was stopped"
+                )));
+            }
+            file.write_all(&chunk)
+                .await
+                .map_err(|error| WebError::Http(format!("could not write the file: {error}")))?;
+        }
+        file.flush()
+            .await
+            .map_err(|error| WebError::Http(format!("could not write the file: {error}")))
+    };
+    transfer.await?;
+    drop(file);
+    // The folder was checked before the file was made; check again that it still is that
+    // folder before anything more is done to the part file, and again once it is in place.
+    still_secured(&secured, &part).await?;
+    // The mark goes on the part file so the finished file is never there without it. On
+    // Windows a file that cannot be marked (a folder on FAT, exFAT or some network shares
+    // cannot hold the stream) is not kept; elsewhere it is saved with a note.
+    if let Err(why) = mark_from_web(&part, final_url.as_str()).await {
+        if cfg!(windows) {
+            return Err(WebError::Http(format!("the file was not kept: {why}")));
+        }
+        notes.push(why);
+    }
+    still_secured(&secured, &part).await?;
+    // The part file's identity, taken just before it is moved, so that what is found at the
+    // destination afterwards can be told from something else.
+    let part_id = identity(&part).await.ok();
+    tokio::fs::rename(&part, &path)
+        .await
+        .map_err(|error| WebError::Http(format!("could not finish the file: {error}")))?;
+    if let Err(error) = still_secured(&secured, &path).await {
+        // It landed where it should not have: take it back, but only if what is there is
+        // the file just moved; anything else is not ours to delete.
+        let ours = match (&part_id, identity(&path).await) {
+            (Some(before), Ok(now)) => *before == now,
+            _ => false,
+        };
+        // The guard must not remove it either: that is decided here.
+        guard.paths.clear();
+        return Err(if ours {
+            let _ = tokio::fs::remove_file(&path).await;
+            error
+        } else {
+            WebError::Http(format!(
+                "{error}; the file at {} was left in place because it could not be \
+                     confirmed to be the one just saved",
+                path.display()
+            ))
+        });
+    }
+    guard.paths.clear();
+    if path.file_name().and_then(|file| file.to_str()) != Some(name.as_str()) {
+        notes.push("a file with that name already existed, so this one has another".into());
+    }
+    Ok(Downloaded {
+        path,
+        bytes: written,
+        content_type,
+        final_url: final_url.to_string(),
+        notes,
+    })
 }
 
 /// Creates `name` in `dir`, or `name (2)`, `name (3)` and so on if it is taken, without ever
@@ -619,6 +710,7 @@ mod tests {
     use super::*;
     use axum::Router;
     use axum::routing::get;
+    use std::sync::{Arc, Mutex};
 
     async fn serve(app: Router) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1103,6 +1195,7 @@ mod tests {
                 10_000,
                 &|_| true,
                 &|_| None,
+                &|_| None,
                 Duration::from_millis(500),
             )
             .await
@@ -1131,6 +1224,7 @@ mod tests {
                 None,
                 10_000,
                 &|_| true,
+                &|_| None,
                 &|_| None,
                 Duration::from_millis(500),
             )
@@ -1310,5 +1404,80 @@ mod tests {
             .output()
             .unwrap();
         assert!(output.status.success(), "{:?} {:?}", saved.notes, output);
+    }
+
+    /// Records each request's `Cookie` header and serves `/start` redirects to `to`.
+    async fn cookie_server(to: Option<String>) -> (String, Arc<Mutex<Vec<String>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let app = Router::new().fallback(
+            move |uri: axum::http::Uri, headers: axum::http::HeaderMap| {
+                let cookie = headers
+                    .get("cookie")
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or("-");
+                log.lock().unwrap().push(format!("{} {cookie}", uri.path()));
+                let to = to.clone().filter(|_| uri.path() == "/start");
+                async move {
+                    match to {
+                        Some(to) => axum::response::IntoResponse::into_response((
+                            axum::http::StatusCode::FOUND,
+                            [("location", to)],
+                        )),
+                        None => axum::response::IntoResponse::into_response("data"),
+                    }
+                }
+            },
+        );
+        (serve(app).await, seen)
+    }
+
+    #[tokio::test]
+    async fn the_cookie_goes_to_the_approved_origin_only() {
+        let (other, other_seen) = cookie_server(None).await;
+        let (site, seen) = cookie_server(Some(format!("{other}/end"))).await;
+        let approved = Url::parse(&site).unwrap().origin();
+        let cookie = |url: &Url| {
+            (url.origin() == approved)
+                .then(|| reqwest::header::HeaderValue::from_static("sid=s3cret"))
+        };
+        let dir = tempfile::tempdir().unwrap();
+        web()
+            .download_with_cookie(
+                &format!("{site}/start"),
+                dir.path(),
+                None,
+                100,
+                &|_| true,
+                &|_| None,
+                &cookie,
+            )
+            .await
+            .unwrap();
+        assert_eq!(*seen.lock().unwrap(), ["/start sid=s3cret"]);
+        assert_eq!(*other_seen.lock().unwrap(), ["/end -"]);
+    }
+
+    #[tokio::test]
+    async fn a_held_file_is_named_and_capped_like_a_download() {
+        let url = Url::parse("blob:https://a.example/1").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let saved = save_held(
+            &url,
+            dir.path(),
+            Some("../run.exe"),
+            "a/b",
+            b"abc".to_vec(),
+            10,
+            &|_| None,
+        )
+        .await
+        .unwrap();
+        assert!(saved.path.ends_with("run.exe.download"), "{saved:?}");
+        assert_eq!(saved.bytes, 3);
+        let empty = tempfile::tempdir().unwrap();
+        let too_big = save_held(&url, empty.path(), None, "", vec![0; 4], 3, &|_| None).await;
+        assert!(too_big.is_err());
+        assert_eq!(std::fs::read_dir(empty.path()).unwrap().count(), 0);
     }
 }

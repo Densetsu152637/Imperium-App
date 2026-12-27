@@ -324,8 +324,10 @@ the others and follow the open session.
   page, and replaces the bar with Back, Forward, Reload, an address field, and *Give back to
   agent*. While the user drives, a click on the screenshot clicks that spot, typed characters
   and keys (Enter, Backspace, arrows, and the like) go to the focused element, and the wheel
-  scrolls the page, each through `session.browser_act`, which answers with a fresh screenshot
-  (no streaming; the page updates on interaction). Tab and Escape stay with the app so the
+  scrolls the page, each through `session.browser_act`, which answers with a fresh screenshot.
+  While the panel is on screen the active tab also streams to it: the app asks for one frame at
+  a time (`session.browser_pane`, JPEG up to 1280x900, about ten a second), so a slow window
+  drops frames, and a hidden or closed panel stops the stream. Tab and Escape stay with the app so the
   keyboard is never trapped. The agent's `browser_*` tools are refused with a message saying the
   user is driving until *Give back to agent*; `browser_control` events keep every client's
   panel in step. Open tabs show in the shared Tabs above the page (arrow keys, Home and End move
@@ -335,8 +337,8 @@ the others and follow the open session.
   tab on screen and the plus button opens a new one (`switch_tab`, `close_tab`, `new_tab` in
   `session.browser_act`). The strip wraps onto more rows and long titles end in an ellipsis, so
   the panel never scrolls sideways. Downloads are not shown here: the browser refuses them and the agent's
-  `browser_download` result tells the transcript what was saved. Both calls go through the app's
-  own `browser_control` and `browser_act` commands, not the webview's daemon connection: the
+  `browser_download` result tells the transcript what was saved. All these calls go through the app's
+  own `browser_control`, `browser_act` and `browser_pane` commands, not the webview's daemon connection: the
   daemon answers them only to the desktop app's process on its local socket, so a mod's page
   cannot drive the signed-in browser
   ([05](05-tools-and-isolation.md#the-browsers-debugger-pipe-and-profile-implemented)). Outside
@@ -3300,3 +3302,8 @@ a tray icon say so; both follow the local daemon and no setting or dismissal rem
   to a file.
 - Names, paths and request texts from another computer are shown as plain text with hidden
   characters made visible.
+
+The Browser panel's **Cookies** menu lists the domains with a cookie after the user's own takeover
+or action (names only), takes the session off the saved sign-ins for good, and clears browsing
+data after a confirmation. Both go through the app's own connection
+([05](05-tools-and-isolation.md#browser-cookies-sign-ins-and-unattended-turns-implemented)).

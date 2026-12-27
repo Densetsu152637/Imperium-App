@@ -57,6 +57,15 @@ fn tool_spec(definition: contract::ToolDefinition) -> ToolSpec {
     }
 }
 
+/// `web_fetch` with its per-call "fetch fresh" option.
+fn with_fresh(mut spec: ToolSpec) -> ToolSpec {
+    spec.parameters["properties"]["fresh"] = serde_json::json!({
+        "type": "boolean",
+        "description": "Ignore the cached copy of this page and fetch it again"
+    });
+    spec
+}
+
 /// The User-Agent of every request the web tools make: stable, and it names Imperium.
 pub const USER_AGENT: &str = concat!(
     "Imperium/",
@@ -77,7 +86,7 @@ const MAX_REDIRECTS: usize = 10;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One search result.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Hit {
     pub title: String,
     pub url: String,
@@ -133,6 +142,9 @@ pub struct Web {
     /// Tests only: ask the archive about private and loopback hosts too.
     archive_private_hosts: bool,
 }
+
+/// The `Cookie` header, if any, to send with a request to one URL of a redirect chain.
+pub type HopCookie<'a> = &'a (dyn Fn(&Url) -> Option<reqwest::header::HeaderValue> + Sync);
 
 /// What a search found, who found it, and why the providers before it did not.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -313,7 +325,7 @@ impl Web {
     pub fn tool_specs(&self) -> Vec<ToolSpec> {
         // `web_search` is always offered: with no provider it says how to set one up.
         vec![
-            tool_spec(contract::web_fetch()),
+            with_fresh(tool_spec(contract::web_fetch())),
             tool_spec(contract::web_search()),
         ]
     }
@@ -335,7 +347,20 @@ impl Web {
         limit: usize,
         follow: &(dyn Fn(&Url) -> bool + Sync),
     ) -> Result<String, WebError> {
-        let (shown, reason) = match self.fetch_plain(url, offset, limit, follow).await {
+        self.fetch_opts(url, offset, limit, false, follow).await
+    }
+
+    /// [`fetch_with`](Self::fetch_with); `fresh` ignores the cached copy and replaces it (or
+    /// drops it, when the new answer may not be cached).
+    pub async fn fetch_opts(
+        &self,
+        url: &str,
+        offset: usize,
+        limit: usize,
+        fresh: bool,
+        follow: &(dyn Fn(&Url) -> bool + Sync),
+    ) -> Result<String, WebError> {
+        let (shown, reason) = match self.fetch_plain(url, offset, limit, fresh, follow).await {
             Err(WebError::Blocked { url, reason, .. }) => (url, reason),
             other => return other,
         };
@@ -372,6 +397,7 @@ impl Web {
         url: &str,
         offset: usize,
         limit: usize,
+        fresh: bool,
         follow: &(dyn Fn(&Url) -> bool + Sync),
     ) -> Result<String, WebError> {
         let parsed = Url::parse(url)
@@ -389,7 +415,14 @@ impl Web {
             .cache
             .as_ref()
             .zip(key.as_deref())
-            .and_then(|(cache, key)| cache.get(key));
+            .and_then(|(cache, key)| {
+                if fresh {
+                    cache.remove(key);
+                    None
+                } else {
+                    cache.get(key)
+                }
+            });
         let page = match held {
             Some(page) => page,
             None => self.load_page(&parsed, key.as_deref(), follow).await?,
@@ -407,15 +440,19 @@ impl Web {
         start: &Url,
         follow: &(dyn Fn(&Url) -> bool + Sync),
     ) -> Result<(reqwest::Response, bool), WebError> {
-        self.get_following_with(&self.http, start, follow).await
+        self.get_following_with(&self.http, start, follow, &|_| None)
+            .await
     }
 
-    /// [`get_following`](Self::get_following) with the client that makes the requests.
+    /// [`get_following`](Self::get_following) with the client that makes the requests. `cookie`
+    /// is asked for each hop's URL, so nothing carries over to a redirect by default; the
+    /// `robots.txt` request never gets it.
     async fn get_following_with(
         &self,
         client: &reqwest::Client,
         start: &Url,
         follow: &(dyn Fn(&Url) -> bool + Sync),
+        cookie: HopCookie<'_>,
     ) -> Result<(reqwest::Response, bool), WebError> {
         let mut url = start.clone();
         let mut same_origin = true;
@@ -423,7 +460,11 @@ impl Web {
             if self.respect_robots && !self.robots.allowed(&self.http, &url).await {
                 return Err(WebError::Robots(url.to_string()));
             }
-            let response = send_retrying(client.get(url.clone()), &self.retry)
+            let mut request = client.get(url.clone());
+            if let Some(cookie) = cookie(&url) {
+                request = request.header(reqwest::header::COOKIE, cookie);
+            }
+            let response = send_retrying(request, &self.retry)
                 .await
                 .map_err(|error| WebError::Http(error.to_string()))?;
             let target = response
@@ -529,6 +570,16 @@ impl Web {
             return Err(WebError::NoProvider);
         }
         let providers = self.search.len();
+        let backend: Vec<&str> = self.search.iter().map(|(name, _)| name.as_str()).collect();
+        let key = cache::FetchCache::search_key(&backend.join(","), count, query);
+        if let Some(found) = self.cache.as_ref().and_then(|cache| cache.get_search(&key)) {
+            return Ok(SearchOutcome {
+                provider: found.provider,
+                hits: found.hits,
+                notes: Vec::new(),
+                providers,
+            });
+        }
         let mut notes = Vec::new();
         let mut empty = None;
         for (name, provider) in &self.search {
@@ -536,6 +587,15 @@ impl Web {
                 Ok(mut hits) if !hits.is_empty() => {
                     hits.truncate(count);
                     imperium_tools::hits::record(hits.iter().map(|hit| hit.url.clone()));
+                    if let Some(cache) = &self.cache {
+                        cache.put_search(
+                            &key,
+                            cache::Hits {
+                                provider: name.clone(),
+                                hits: hits.clone(),
+                            },
+                        );
+                    }
                     return Ok(SearchOutcome {
                         provider: name.clone(),
                         hits,
@@ -955,6 +1015,67 @@ mod tests {
                 ..FetchOptions::default()
             },
         )
+    }
+
+    #[tokio::test]
+    async fn fresh_replaces_the_cached_copy_or_drops_it() {
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let base = serve(Router::new().route("/page", counted(&hits, &[]))).await;
+        let url = format!("{base}/page");
+        let dir = tempfile::tempdir().unwrap();
+        let web = cached_web(dir.path());
+        web.fetch(&url, 0, 0).await.unwrap();
+        web.fetch(&url, 0, 0).await.unwrap();
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        web.fetch_opts(&url, 0, 0, true, &|_| true).await.unwrap();
+        web.fetch(&url, 0, 0).await.unwrap();
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+        // A new answer that may not be cached leaves no old copy behind.
+        let private =
+            serve(Router::new().route("/page", counted(&hits, &[("cache-control", "no-store")])))
+                .await;
+        let private = format!("{private}/page");
+        let cache = FetchCache::new(dir.path().into(), Duration::from_secs(60), 1 << 20).unwrap();
+        let key = FetchCache::key(&Url::parse(&private).unwrap()).unwrap();
+        cache.put(
+            &key,
+            &Page {
+                title: None,
+                final_url: private.clone(),
+                text: "old".into(),
+            },
+            Duration::from_secs(60),
+        );
+        web.fetch_opts(&private, 0, 0, true, &|_| true)
+            .await
+            .unwrap();
+        assert!(cache.get(&key).is_none());
+    }
+
+    #[test]
+    fn a_search_answer_is_kept_within_its_lifetime_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = FetchCache::new(dir.path().into(), Duration::from_secs(60), 1 << 20).unwrap();
+        let key = FetchCache::search_key("a", 8, "q");
+        assert!(cache.get_search(&key).is_none());
+        let found = cache::Hits {
+            provider: "a".into(),
+            hits: vec![Hit {
+                title: "t".into(),
+                url: "https://e/".into(),
+                snippet: "s".into(),
+            }],
+        };
+        cache.put_search(&key, found.clone());
+        assert_eq!(cache.get_search(&key), Some(found));
+        assert!(
+            cache
+                .get_search(&FetchCache::search_key("a", 9, "q"))
+                .is_none()
+        );
+        // Zero lifetime or size turns the cache, and so search caching, off.
+        assert!(FetchCache::new(dir.path().into(), Duration::ZERO, 1).is_none());
+        assert!(FetchCache::new(dir.path().into(), Duration::from_secs(1), 0).is_none());
     }
 
     #[tokio::test]

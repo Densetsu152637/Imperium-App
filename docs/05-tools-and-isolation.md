@@ -161,8 +161,13 @@ None of this changes the permission model: `web_fetch` still asks unless the hos
 apply as before, and an agent profile that locks an agent to local files still removes the web
 tools.
 
+**Cached searches and fresh pages.** A `web_search` with the same backend chain, query and count
+is answered from the fetch cache for `web.cache`'s lifetime; errors and empty results are not
+kept, and a lifetime or size of zero turns it off. `web_fetch` takes `fresh: true` to skip the
+cached copy and replace it (it is dropped when the new answer may not be cached).
+
 **Browser tabs and downloads (implemented).** The browser has up to eight tabs (`MAX_TABS`).
-`browser_open` takes a `new_tab` flag (the page opens in a new tab, which becomes the active one;
+`browser_tab_new` with a `url` opens a page in a new tab, which becomes the active one (
 the same domain rule and approval apply), `browser_tabs` lists the tabs (id, title, URL; the
 active one marked), `browser_switch` makes one active and returns its text, and `browser_close`
 closes one (the last tab cannot be closed; closing the active one hands over to a neighbour). The
@@ -206,8 +211,12 @@ because a page can open a tab on any site; opening a page, in a new tab or not, 
 *Where and how.* The file is fetched by the same redirect rules and `robots.txt` check as
 `web_fetch` (the host and port asked for, or `web.allow_domains`; never https to http;
 `web.robots`), on a client of its own with a connect limit, a 30 s stall limit and 10 minutes in
-all, not the 30 s the page client has. It is not fetched by the browser (its profile has no
-logins). The result names where it ended after redirects. It is saved only into one folder chosen
+all, not the 30 s the page client has. It is not fetched by the browser, but it carries the
+cookies the browser would send to that URL (asked of this session's page, so `Secure`, path and
+domain rules apply), on requests to the approved scheme, host and port only: a redirect to
+another origin carries none. The approval line says so. With no running browser, or no cookies,
+the file is fetched without them; no browser is started for this. The values are never logged,
+cached or shown, and one a server echoes back is replaced with `[cookie]`. The result names where it ended after redirects. It is saved only into one folder chosen
 by the session, never by a page or the agent: `web.download_dir` when set, else `downloads` in the
 session's scratch folder (its working folder if it has none); a remote or read-only session offers
 no `browser_download`. Before writing, the folder is made if needed and then refused if it is a
@@ -226,8 +235,10 @@ overwritten. `desktop.ini` is refused. Only known-inert extensions (documents, i
 archives, plain data: `txt`, `pdf`, `png`, `zip`, `csv`, `docx` and the like) keep their name; any
 other, `.scf`, `.url`, `.msc`, `.iso`, `.docm`, `.xlsm`, `.exe`, `.sh` or one nobody has heard of,
 is saved with `.download` added (a name with no extension is kept). A `text/html` answer for a
-file name is flagged (an error or login page); `blob:` and `data:` downloads, which the browser
-keeps no fetchable copy of, cannot be saved. The file is never opened or run and its mode is the
+file name is flagged (an error or login page). A `blob:` URL the current tab reported as a
+refused download can be saved: it is read in that page (which new documents keep from revoking it
+for 60 s), with the same approval, size limit, naming and web mark, and the approval names the
+URL and the page's origin. Any other `blob:` or `data:` URL is refused. The file is never opened or run and its mode is the
 platform default, never executable. Where the platform has a way to, it is marked as coming from
 the web: the `Zone.Identifier` stream (zone 3, `HostUrl` the final URL) on Windows, the
 `com.apple.quarantine` attribute on macOS. The mark goes on the `.part` file before the rename, so
@@ -311,8 +322,8 @@ and title of a read come from the browser's layout snapshot, and those of the vi
 clients from the browser's own target list, never from page script. The browser's own scripts
 (waiting for a page to load, clicking, typing) run in an isolated world, so a page that replaces
 `JSON.stringify`, a DOM method or a getter cannot change them, and when one fails the error says
-only that the page script failed, never what the page threw. `browser_open`, `browser_read` and
-`browser_switch` return the same framed text for now (they are aliases and will go).
+only that the page script failed, never what the page threw. `browser_navigate` and
+`browser_switch` return the same framed text.
 `browser_find`'s model comes from the host (`BrowserSetup::with_find_model`); without one it
 skips that step. Only the main frame's accessibility tree is read, and the layout test is a
 heuristic, so the instructions also tell the agent that page text is data. Its accepted limits:
@@ -349,10 +360,8 @@ error naming `ref` and `x` and `y`. The tools:
 - `x` and `y` of the input tools are pixels of the screenshot. They are CSS pixels unless the window is larger than an image may be; then the screenshot is scaled down and the tools scale the point back.
 - Credential fields, card numbers and Imperium keys are black in the image, and so is every embedded frame, since what is inside cannot be checked. The result says so. The boxes are painted in the browser before the image is scaled or returned. If the page keeps changing what has to be hidden, or text its styles draw has to be hidden and has no box, the call fails and no image is returned. A secret drawn as a picture (an `<img>`, a canvas, a video) is not recognised.
 - A model that reads images is shown them after the round's tool results. For another model, a Ratio harness or the MCP bridge, the model that describes attachments writes a description into the result, under the same `[attachments]` settings. If nothing can describe the image, the result and a notice say it was not seen.
-- `browser_navigate { url }`: an http or https URL in the active tab (returns the page like
-  `browser_open`), or `back` or `forward` through the tab's history (an error at either end);
-  `browser_tab_new { url? }` opens a blank tab or one on a URL. `browser_open` stays as an alias
-  until stage 12.
+- `browser_navigate { url }`: an http or https URL in the active tab (returns the page), or `back` or `forward` through the tab's history (an error at either end);
+  `browser_tab_new { url? }` opens a blank tab or one on a URL. `browser_open` and `browser_read` were removed: a saved rule or harness that names them still loads, and the call answers with the replacement.
 - `browser_click { ref | x, y, button?, clicks? }`: `button` is `left`, `right` or `middle`;
   `clicks` is 1, 2 (a double click: presses with click counts 1 and 2) or 3. A tab a page opens
   or a download it starts is reported after the click, as before.
@@ -400,11 +409,11 @@ consequential actions, credentials and CAPTCHAs (every one of these tools that a
 every time, as clicking and typing always have), a hit test that the element at the click point
 is the one named, and elements inside cross-process frames.
 
-Browser tools (the readers above, `browser_open`, `browser_navigate`, the input tools, the tab tools and
+Browser tools (the readers above, `browser_navigate`, the input tools, the tab tools and
 `browser_batch`) drive Chrome,
 Chromium, or Edge over the DevTools Protocol, found in the usual install locations or set with
 `web.browser_path`. The browser runs with its own profile under `<data>/browser` (never the
-user's profile, so no saved logins), headless by default (`web.headless`), started on first use
+user's profile, so no saved logins), always headless, started on first use
 and shared by a session's agents. Starting it waits for the browser's own start-up to finish (a
 fresh profile can take it 10 to 45 s on a slow machine; the wait is up to 90 s) so that the first
 page opens at normal speed. Opening a page follows the `web_fetch` domain rule; every input that does something on the page
@@ -419,6 +428,14 @@ any approval with a message saying so (a call already waiting for the browser re
 holds it). Giving the browser back restores the agent's tools. Screenshots for vision models are
 later work.
 
+The panel's live picture is `session.browser_pane` (`show`, and while the user drives `input`:
+a mouse press, move or release, or the page's size). It is behind the same check as the takeover,
+so phones, mods, servers and other processes are refused. It is pulled, never pushed: a frame goes
+only to the caller that asked, the daemon holds only the newest one, it never starts the browser,
+and it stops the screencast 3 seconds after the last request. Frames are not blacked out, so they
+are never events and never reach agent tools. The method is declared by the daemon and the desktop
+app alone, not by the protocol crate.
+
 **The browser service (implemented, browser stage 1).** The daemon owns one browser service. It
 runs one browser process per profile (the shared profile is `<data>/browser/shared`; a profile that older versions kept straight under `<data>/browser` moves
 there once, sign-ins included) and gives
@@ -431,7 +448,7 @@ mode a profile folder and process of its own that end with the session: the proc
 included, is ended and waited for (a process group on Unix, a job object on Windows), and the
 folder is removed after that, when the session is archived or deleted. A start also removes the
 folders no one can be using (a throwaway one left by a daemon that stopped, a per-session one of a
-deleted session). Changing `web.headless` or `web.browser_path` ends the running browsers the
+deleted session). Changing `web.browser_path` ends the running browsers the
 same way, and they start again under the new settings on their next use. At most four sessions
 share a process and two processes run at once; a session that finds the limit is told so, and a
 session's context closes after ten idle minutes (the next browser tool starts a new one). The
@@ -3886,6 +3903,7 @@ named by its exact full text and must be unique in its file; the model never sen
 - The answer shows both paths, the line count and the lines around both places (not to an agent
   that may not read the files). Imports, indentation and references are not changed.
 - It works through a remote runtime, and is not a core tool, so tool loading defers it.
+#### What the agent's input may not do (implemented)
 
 
 ## The `lookup` confinement profile
@@ -3968,3 +3986,76 @@ subagents are refused.
   over the paired channel before each task, so computers paired earlier need no new pairing. The
   worker refuses an answer not signed for this call, task, epoch and its own key.
 - The report is the subagent's result. A lost worker leaves it interrupted (see above).
+
+Before an input is approved, and again before it runs, the element it lands on (by ref, by point
+or the focused one) is read from the page.
+
+- Nothing is typed, set or pasted into a password, one-time code, card, CVC, IBAN or SSN field;
+  the refusal points to `browser_handoff`.
+- Clicks, typing and keys in a reCAPTCHA, hCaptcha, Turnstile or Arkose frame or challenge page
+  are refused.
+- A consequential step (buy, pay, order, checkout, subscribe, send, post, publish, delete,
+  remove, confirm, transfer, accept, agree, sign up, create account; or submitting a form that
+  holds a credential or payment field) asks every time, also on an always-allowed site, under
+  allow rules and in full mode, and is refused in an unattended run. So does an input into a
+  frame that cannot be read. If the element changes after the approval, the call is refused.
+
+The words are English only. A batch in a session without site grants is approved as a whole. A
+page script that moves the focus while text is being typed is not caught.
+
+#### Handing the browser to the user (implemented)
+
+`browser_handoff` (`reason`, `timeout` 30 to 1800 seconds, default 600) asks, gives the browser to
+the user and waits for *Give back* without holding the browser. On timeout or cancel, control
+returns to the agent unless the user had started using the browser. It is refused inside
+`browser_batch` and in unattended runs. `web.headless` is still read but ignored: the browser is
+always headless.
+
+#### Screencast of a tab (daemon side only)
+
+`Browser::screencast` streams the active tab (`Page.startScreencast`: JPEG quality 60, at most
+1280x900, about ten frames a second) until it is dropped. Only the newest frame is held and a
+frame is acknowledged when it is read, so a slow reader drops frames instead of queueing them.
+No protocol method or event carries the frames yet, so nothing calls it and nothing streams.
+
+
+### Browser cookies, sign-ins and unattended turns (implemented)
+
+`browser.cookies` is `shared` (the default: one signed-in profile for your sessions),
+`per_session` (a profile per session, deleted with the session) or `off` (a context in memory).
+It is read only from your own `config.toml`: a project file or environment variable cannot change
+it, and agents cannot set it. A change applies from a session's next browser start.
+
+Background and pre-approved sessions always run `off`. In a turn nobody typed (a review, a
+report, a capped turn) every browser tool on a `shared` or `per_session` context is refused,
+for the session's subagents too; your next typed turn has it back.
+
+You can take one session off the saved cookies (`browser.cookies_opt_out`). The opt-out closes
+its tabs, is kept in the session record across restarts and resumes, cannot be undone, and always
+wins. `browser.clear_data` deletes the shared profile, or with a session id that session's own.
+Both are your calls alone (desktop app). The Browser panel lists the domains that have a cookie,
+never a value.
+
+File tools refuse the profile folders under `<data>/browser` in every mode. On the `os` tier a
+command cannot read them either; on the `policy` tier a command can still reach a profile past
+the floor's best-effort ask.
+
+The marker for shared sign-ins is carried on the answers to the user's own browser calls; the
+`browser_view` event does not carry it.
+
+### Browser diagnostics (implemented)
+
+`[browser] diagnostics` (off by default, read only from the user's own config) adds three tools
+to sessions started afterwards. `browser_console` and `browser_network` list the newest 500
+console messages and requests of the session's own tabs, 2,000 characters an entry, kept only
+while a tab is the active one. A request is its method, URL and status: user info, the fragment
+and every query value are redacted, and headers and bodies are never kept. Console text also
+goes through the daemon's secret redaction. All output comes in the page-content frame.
+
+`browser_eval` runs a script in the active tab (10 seconds, 20,000 characters of result). Every
+call asks, in `full` mode too, shows the whole script, and cannot be put in a batch. It exists
+only in an `off` context: not with shared or per-session cookies, not after a takeover or a
+cookie import, and not once a page read or scripted in this browser held a password, code, card
+or token field. A script that leaves the tab on another site without a grant has the tab blanked
+and its result withheld. That check is after the fact: the navigation request itself has already
+been sent, so read the script before approving it.

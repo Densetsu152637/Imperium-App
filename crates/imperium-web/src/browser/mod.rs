@@ -14,6 +14,7 @@
 //! - [`page_model`]: the page as an agent reads it (the accessibility tree with refs, what is
 //!   visible, what is masked, how page content is framed as data), and [`find`], the model
 //!   `browser_find` falls back on;
+//! - [`screencast`]: the live picture of a tab, while something shows it;
 //! - [`shot`]: pictures of the page for a model that reads images, secrets blacked out;
 //! - [`service`]: which process a session's context goes in, and the bounds on them;
 //! - [`tools`]: the `browser_*` tools ([`BrowserTools`]) and the user's takeover.
@@ -21,20 +22,26 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod blob;
 mod cleanup;
 mod conn;
 mod fetch_guard;
 #[cfg(test)]
 mod fetch_guard_tests;
+mod cookies;
+mod diagnostics;
 mod find;
+mod guards;
 mod host;
 mod input;
 #[cfg(test)]
 mod input_tests;
 mod page_model;
+mod pane;
 mod proxy;
 #[cfg(test)]
 mod read_tests;
+mod screencast;
 mod service;
 mod session;
 mod shot;
@@ -46,14 +53,17 @@ mod testing;
 pub use sites::{FILE_NAME as SITES_FILE_NAME, SiteStore, Verdict as SiteVerdictOnFile};
 mod tools;
 
+pub use cookies::{BrowserPolicy, CookieBadge, SIGNED_IN_REFUSED};
 pub use find::{FindFuture, FindModel, FindRequest};
 pub use host::{DirectLauncher, Launched, Launcher};
+pub use pane::{MousePhase, PaneInput};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use proxy::allow_loopback_for_tests;
 pub use proxy::{
     PortGrant, PreviewPorts, ProxyConfig, ProxyLimits, SessionPorts, SystemUpstream, Upstream,
 };
+pub use screencast::Screencast;
 pub use service::{Bounds, BrowserConfig, BrowserService, ProfileMode};
 pub use session::Browser;
 pub(crate) use tools::escaped;

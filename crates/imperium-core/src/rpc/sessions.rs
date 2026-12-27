@@ -3,7 +3,10 @@ use crate::attachments::uploads::{
     UploadCancel, UploadChunk, UploadFinish, UploadLimit, UploadStart,
 };
 use imperium_protocol::jsonrpc::server_features;
-use imperium_protocol::methods::{BrowserSitesList, BrowserSitesListResult, BrowserSitesRevoke};
+use imperium_protocol::methods::{
+    BrowserClearData, BrowserCookiesOptOut, BrowserSitesList, BrowserSitesListResult,
+    BrowserSitesRevoke,
+};
 use imperium_protocol::methods::{SessionImport, SessionImportParams};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
 use imperium_protocol::session::{
@@ -12,6 +15,7 @@ use imperium_protocol::session::{
 };
 
 use super::pull_requests::forbidden;
+use crate::browser_control::SessionBrowserPane;
 
 use super::*;
 
@@ -672,6 +676,26 @@ impl Connection {
                     }
                 })
             }
+            BrowserCookiesOptOut::NAME => {
+                call_later::<BrowserCookiesOptOut, _>(c.params.take(), c.later, |params| {
+                    let gate = self.browser_takeover_gate();
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        gate?;
+                        crate::browser_policy::opt_out(state, params).await
+                    }
+                })
+            }
+            BrowserClearData::NAME => {
+                call_later::<BrowserClearData, _>(c.params.take(), c.later, |params| {
+                    let gate = self.browser_takeover_gate();
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        gate?;
+                        crate::browser_policy::clear_data(state, params).await
+                    }
+                })
+            }
             BrowserSitesList::NAME => call::<BrowserSitesList>(c.params.take(), |_| {
                 let grants = self
                     .state
@@ -694,6 +718,16 @@ impl Connection {
                     async move {
                         gate?;
                         crate::browser_control::act(state, params).await
+                    }
+                })
+            }
+            SessionBrowserPane::NAME => {
+                call_later::<SessionBrowserPane, _>(c.params.take(), c.later, |params| {
+                    let gate = self.browser_takeover_gate();
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        gate?;
+                        crate::browser_control::pane(state, params).await
                     }
                 })
             }

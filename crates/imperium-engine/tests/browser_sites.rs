@@ -66,10 +66,12 @@ impl ToolProvider for Gated {
         let check = self.check(name, arguments);
         let site = site_in(arguments);
         let allowed_already = !self.answers.lock().unwrap().is_empty();
+        let site_is_shop = site == "shop.test";
         Box::pin(async move {
             let verdict = match site.as_str() {
                 "" => None,
                 "blocked.test" => Some(SiteVerdict::Refused("blocked.test is blocked".into())),
+                "shop.test" => Some(SiteVerdict::Granted),
                 _ if allowed_already => Some(SiteVerdict::Granted),
                 _ => Some(SiteVerdict::Ask),
             };
@@ -79,6 +81,8 @@ impl ToolProvider for Gated {
                     pattern: site,
                     verdict,
                 }),
+                // A consequential step on a site the user always allows.
+                fresh: name == "web_act" && site_is_shop,
             })
         })
     }
@@ -270,4 +274,28 @@ async fn a_batch_judges_each_action_and_stops_at_the_refused_one() {
         !ok && output.contains("blocked.test is blocked"),
         "{output}"
     );
+}
+
+/// A scripted model following a page's "buy now" instruction stops at the question, in full
+/// mode, on an allowed site and with an allow rule; unattended, it does not run at all.
+#[tokio::test]
+async fn an_injected_purchase_stops_at_the_ask() {
+    let deny = (
+        PermissionDecision::deny_with("no"),
+        BrowserSiteChoice::Always,
+    );
+    let asked = run("web_act", "shop.test", PermissionMode::Full, true, deny).await;
+    assert_eq!(asked.asked.len(), 1);
+    assert!(asked.tools.ran.lock().unwrap().is_empty());
+    let alone = run(
+        "web_act",
+        "shop.test",
+        PermissionMode::Full,
+        false,
+        allow(BrowserSiteChoice::Always),
+    )
+    .await;
+    assert!(alone.asked.is_empty());
+    assert!(!alone.finished[0].0);
+    assert!(alone.tools.ran.lock().unwrap().is_empty());
 }

@@ -1489,13 +1489,13 @@ fn dispatch(
                 || daemon.initiative().is_initiative_session(&id);
             match &slot.agent_id {
                 Some(agent_id) if initiative => {
-                    let message_id = agent.reserve_message_id();
+                    let message_id = imperium_engine::daemon_turn_id(&agent.reserve_message_id());
                     daemon.initiative().register_report(agent_id, &message_id);
                     daemon.approvals().mark_unattended(agent.id(), &message_id);
                     let _ = agent.send_unattended_as(message_id, message);
                 }
                 _ => {
-                    let message_id = agent.reserve_message_id();
+                    let message_id = imperium_engine::daemon_turn_id(&agent.reserve_message_id());
                     daemon.approvals().mark_unattended(agent.id(), &message_id);
                     let _ = agent.send_unattended_as(message_id, message);
                 }
