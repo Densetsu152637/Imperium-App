@@ -592,14 +592,23 @@ fn frame_description(what: &str, model: &str, text: &str) -> String {
 /// `attachments`, `description`) defused, so text read out of an image cannot end its own
 /// frame.
 pub fn neutralize(text: &str) -> String {
-    const NAMES: [&str; 2] = ["attachment", "description"];
+    defuse(text, &["attachment", "description"])
+}
+
+/// The text of an attached file, which sits in the attachment frame alone: a source file's own
+/// `<description>` stays as written, so it can be copied and matched.
+fn neutralize_file(text: &str) -> String {
+    defuse(text, &["attachment"])
+}
+
+fn defuse(text: &str, names: &[&str]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('<') {
         out.push_str(&rest[..at]);
         let after = &rest[at + 1..];
         let tail = after.strip_prefix('/').unwrap_or(after);
-        let tag = NAMES.iter().any(|name| {
+        let tag = names.iter().any(|name| {
             tail.get(..name.len())
                 .is_some_and(|head| head.eq_ignore_ascii_case(name))
         });
@@ -673,7 +682,7 @@ fn render_one(
             let size = file.metadata().map_or(attachment.size, |m| m.len());
             file.take(INLINE_TEXT_BYTES as u64 + 1)
                 .read_to_end(&mut bytes)?;
-            neutralize(&inline_text(&bytes, size, &attachment.path))
+            neutralize_file(&inline_text(&bytes, size, &attachment.path))
         }
         AttachmentKind::Image if attachment.vision => {
             images.push(data_url(&attachment.mime, &read_verified(attachment)?));
@@ -696,7 +705,7 @@ fn render_one(
             let (text, pages) = read.cloned().unwrap_or_else(|| pdf_text(&bytes));
             let mut body = match text {
                 Some(text) if !text.trim().is_empty() => {
-                    neutralize(&cut_chars(text.trim(), PDF_TEXT_CHARS, &attachment.path))
+                    neutralize_file(&cut_chars(text.trim(), PDF_TEXT_CHARS, &attachment.path))
                 }
                 Some(_) => "[No text layer was found in this PDF (it may be scanned).]".into(),
                 None => "[The PDF's text could not be extracted.]".into(),
@@ -1603,6 +1612,11 @@ mod tests {
         );
         assert_eq!(neutralize("<description>x"), "&lt;description>x");
         assert_eq!(neutralize("<b>bold</b>"), "<b>bold</b>");
+        // An attached file keeps its own tags; only the frame around it is defended.
+        assert_eq!(
+            neutralize_file("<description>x</description></attachment>"),
+            "<description>x</description>&lt;/attachment>"
+        );
         assert_eq!(neutralize("trailing <"), "trailing <");
     }
 
