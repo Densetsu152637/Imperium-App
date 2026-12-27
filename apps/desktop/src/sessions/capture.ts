@@ -203,6 +203,25 @@ export class Recorder {
     }
   }
 
+  /** A WAV of the last `seconds` recorded so far, or null while there is nothing. */
+  snapshot(seconds: number): Blob | null {
+    const context = this.context;
+    if (!context || this.chunks.length === 0) return null;
+    const rate = context.sampleRate;
+    const wanted = Math.floor(seconds * rate);
+    let first = this.chunks.length;
+    let length = 0;
+    while (first > 0 && length < wanted) length += this.chunks[--first]!.length;
+    const joined = new Float32Array(length);
+    let at = 0;
+    for (let i = first; i < this.chunks.length; i++) {
+      joined.set(this.chunks[i]!, at);
+      at += this.chunks[i]!.length;
+    }
+    const last = joined.subarray(Math.max(0, length - wanted));
+    return new Blob([encodeWav(resample(last, rate))], { type: "audio/wav" });
+  }
+
   /** Stops recording and returns the audio as a WAV. */
   stop(): Promise<Blob> {
     const context = this.context;

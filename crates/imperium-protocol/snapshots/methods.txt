@@ -335,6 +335,7 @@ method voice.consent_grant
 method voice.consent_list
 method voice.consent_revoke
 method voice.speak
+method voice.status
 method voice.stop
 method voice.target
 method voice.transcribe

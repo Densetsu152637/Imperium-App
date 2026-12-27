@@ -11,13 +11,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use imperium_config::{Effective, LocalWhisperSettings, VoiceTranscription};
+use imperium_config::{
+    Effective, HarnessMode, LocalWhisperSettings, VoiceSettings, VoiceTranscription,
+};
 use imperium_local::speech::{
     ProcessSpeechLauncher, SpeechConfig, SpeechError, SpeechServer, WATCH, find_binary,
 };
 use imperium_local::whisper_runtime;
 use imperium_media::{Media, Service};
 use imperium_protocol::jsonrpc::{ErrorObject, codes};
+use imperium_protocol::methods::VoiceStatusResult;
 
 use crate::state::DaemonState;
 
@@ -43,7 +46,10 @@ pub(crate) async fn transcribe(
     state: &Arc<DaemonState>,
     audio: Vec<u8>,
     file_name: &str,
+    language: Option<&str>,
+    partial: bool,
 ) -> Result<String, ErrorObject> {
+    // A provisional pass never fetches anything: a missing model is an error like any other.
     let server = server(state).await?;
     // The runtime of language models may have appeared since the last recording.
     if let Some(supervisor) = state.local_supervisor() {
@@ -59,13 +65,14 @@ pub(crate) async fn transcribe(
         ..Media::default()
     };
     match media
-        .transcribe_bytes(&reqwest::Client::new(), audio, file_name)
+        .transcribe_bytes(&reqwest::Client::new(), audio, file_name, language)
         .await
     {
         Ok(text) => Ok(text),
         Err(error) => {
             // A refused request (4xx) is the recording's fault, not the server's.
-            if !error.is_client_error() {
+            // A failed or slow provisional pass must not cost the final one its server.
+            if !partial && !error.is_client_error() {
                 lease.failed();
             }
             Err(ErrorObject::new(
@@ -78,6 +85,81 @@ pub(crate) async fn transcribe(
             ))
         }
     }
+}
+
+/// `voice.language` as the request's `language` field: none for `auto`.
+pub(crate) fn dictation_language(setting: &str) -> Option<&str> {
+    let tag = setting.trim();
+    (!tag.is_empty() && !tag.eq_ignore_ascii_case("auto")).then_some(tag)
+}
+
+/// The file name of the local model, without resolving or downloading anything.
+fn model_name(local: &LocalWhisperSettings) -> String {
+    local
+        .model
+        .as_ref()
+        .filter(|model| !model.as_os_str().is_empty())
+        .and_then(|model| model.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| local.model_file.clone())
+}
+
+/// English-only whisper models carry `.en.` in their name.
+fn english_only(model: &str) -> bool {
+    model.contains(".en.")
+}
+
+/// Refuses a non-English dictation language with an English-only model.
+pub(crate) fn check_language(
+    local: &LocalWhisperSettings,
+    language: Option<&str>,
+) -> Result<(), ErrorObject> {
+    let model = model_name(local);
+    let english = language.is_none_or(|tag| {
+        tag.split('-')
+            .next()
+            .unwrap_or_default()
+            .eq_ignore_ascii_case("en")
+    });
+    if english || !english_only(&model) {
+        return Ok(());
+    }
+    Err(ErrorObject::new(
+        codes::INVALID_PARAMS,
+        format!(
+            "{model} only transcribes English: set voice.local.model_file (or voice.local.model) \
+             to a multilingual model such as ggml-base.bin, or set voice.language to auto"
+        ),
+    ))
+}
+
+/// What `voice.status` answers.
+pub(crate) fn status(state: &DaemonState) -> VoiceStatusResult {
+    let settings = state.settings();
+    let voice = &settings.voice;
+    let local = voice.transcription == VoiceTranscription::Local;
+    let model = if local {
+        model_name(&voice.local)
+    } else {
+        settings
+            .media
+            .transcription
+            .as_ref()
+            .map(|t| t.model.clone())
+            .unwrap_or_default()
+    };
+    VoiceStatusResult {
+        language: voice.language.clone(),
+        english_only: local && english_only(&model),
+        model,
+        partials: partials_on(voice),
+    }
+}
+
+/// Provisional text is asked for only with `voice.partials = "on"` and local transcription:
+/// `auto` is off, as the voice spike decided.
+pub(crate) fn partials_on(voice: &VoiceSettings) -> bool {
+    voice.partials == HarnessMode::On && voice.transcription == VoiceTranscription::Local
 }
 
 /// Which whisper is kept for this daemon.

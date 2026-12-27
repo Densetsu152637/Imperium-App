@@ -84,8 +84,8 @@ use crate::state::{CreateError, DaemonState, SessionOptions};
 use imperium_engine::ModelError;
 use imperium_protocol::methods::{
     BuiltinCommand, SessionAttach, SessionBuiltin, SessionFiles, SessionInit, VoiceConsentGrant,
-    VoiceConsentList, VoiceConsentListResult, VoiceConsentRevoke, VoiceSpeak, VoiceStop,
-    VoiceTarget, VoiceTranscribe,
+    VoiceConsentList, VoiceConsentListResult, VoiceConsentRevoke, VoiceSpeak, VoiceStatus,
+    VoiceStop, VoiceTarget, VoiceTranscribe,
 };
 use imperium_protocol::methods::{
     ConfigChanges, ConfigChangesParams, ConfigChangesResult, ConfigDescribe, ConfigDescribeParams,
