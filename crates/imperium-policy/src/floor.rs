@@ -2848,4 +2848,19 @@ mod tests {
             assert!(!dangerous_command(line), "{line}");
         }
     }
+
+    #[test]
+    fn changing_the_lookup_packs_or_their_settings_is_a_persons_call() {
+        for line in [
+            "imperium lookup install wordnet",
+            "imperium lookup remove wordnet",
+            "imperium --remote box lookup install x --accept-licence MIT",
+            "imperium config set mcp.builtin.lookup.enabled true",
+            "imperium config set limits.lookup.memory_mb 4096",
+            "imperium config unset mcp.builtin.lookup.enabled",
+        ] {
+            assert!(dangerous_command(line), "{line}");
+        }
+        assert!(!dangerous_command("imperium lookup status"));
+    }
 }

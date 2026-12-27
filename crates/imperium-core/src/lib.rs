@@ -44,6 +44,7 @@ mod llama_runtime;
 mod load;
 mod local;
 mod local_search;
+pub mod lookup_packs;
 mod marketplaces;
 mod mcp;
 mod merge;

@@ -3618,3 +3618,11 @@ cannot be built the launch is refused with the reason; nothing runs unconfined.
 - Windows: `imperium-core confine --profile lookup` runs it in the AppContainer
   `Imperium.Lookup` with the inherited standard streams, no broker and no workers, in a job
   limited to one process.
+
+## Lookup pack store
+
+The offline reference packs live on the daemon's computer in `<data>/lookup/packs/<pack>/<version>/`, each with its licence file. The lock file `packs/lookup.lock` is compiled into the daemon and is the only source of addresses, sizes and hashes. `lookup.install` and `lookup.remove` are the user's own calls (CLI: `imperium lookup`); the daemon fetches nothing by itself, and a headless run only with `--fetch-lookup-packs`.
+
+A download is HTTPS only, to the lock's host or a listed redirect host, capped at the pinned size, resumed with a range request after an interruption, and moved into place only when pack and licence have their pinned SHA-256. Pending entries and share-alike entries without `licence_cleared` are not installable. A non-core pack needs its licence accepted. A removed core pack is not fetched again unless named. The packs may use 1500 MB.
+
+The daemon records each pack's hash, size, modification time and last full hash in `<data>/lookup/state.json`; the reference server is told to check the hash when size or time differ, after an update and after seven days.
