@@ -862,6 +862,12 @@ value. Removing a key from the repository, or leaving, takes its effect away. `p
 personality and `[desktop]` are not team settings and are warned about. `imperium config explain`
 names the team and commit of a value the team set.
 
+`imperium team status` and `imperium config explain permissions.allow|ask|deny` list each team rule
+in both spellings, with whether it is in force, ignored or not accepted. `imperium team ignore
+<rules|lists> <allow|ask|deny> <tool> [pattern]` turns one off on this computer (`unignore` turns it
+back on); the mark matches the rule exactly and is dropped when a pull changes or removes it. A team
+deny applies in every permission mode, and the safety floor is unchanged.
+
 ### Publishing to the team
 
 `imperium team push -m <message>` shows what would change, then commits your team-scope settings

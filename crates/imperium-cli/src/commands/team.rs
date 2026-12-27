@@ -2,8 +2,8 @@
 
 use clap::Subcommand;
 use imperium_protocol::methods::{
-    TeamBind, TeamBindParams, TeamJoin, TeamJoinParams, TeamLeave, TeamPull, TeamPush,
-    TeamPushParams, TeamStatus, TeamStatusParams, TeamStatusResult,
+    TeamBind, TeamBindParams, TeamIgnore, TeamIgnoreParams, TeamJoin, TeamJoinParams, TeamLeave,
+    TeamPull, TeamPush, TeamPushParams, TeamStatus, TeamStatusParams, TeamStatusResult,
 };
 
 use crate::rpc::{block_on, connect};
@@ -31,6 +31,10 @@ pub(crate) enum TeamCommand {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Turn a team rule off on this computer (see `status` for the rules).
+    Ignore(RuleArgs),
+    /// Turn an ignored team rule back on.
+    Unignore(RuleArgs),
     /// Fetch the team's changes.
     Pull,
     /// Show the team, its rules and notices.
@@ -38,6 +42,30 @@ pub(crate) enum TeamCommand {
         #[arg(long)]
         json: bool,
     },
+}
+
+/// A team rule, written as `status` lists it.
+#[derive(Debug, clap::Args)]
+pub(crate) struct RuleArgs {
+    /// `rules` or `lists`.
+    spelling: String,
+    /// `allow`, `ask` or `deny`.
+    action: String,
+    tool: String,
+    #[arg(default_value = "")]
+    pattern: String,
+}
+
+impl RuleArgs {
+    fn params(self, ignored: bool) -> TeamIgnoreParams {
+        TeamIgnoreParams {
+            spelling: self.spelling,
+            tool: self.tool,
+            pattern: self.pattern,
+            action: self.action,
+            ignored,
+        }
+    }
 }
 
 /// Runs one `imperium team` subcommand.
@@ -71,6 +99,14 @@ pub(crate) fn run(command: TeamCommand) -> anyhow::Result<()> {
                         println!("Published commit {commit}.");
                     }
                 }
+                Ok(())
+            }
+            TeamCommand::Ignore(rule) => {
+                client.call::<TeamIgnore>(rule.params(true)).await?;
+                Ok(())
+            }
+            TeamCommand::Unignore(rule) => {
+                client.call::<TeamIgnore>(rule.params(false)).await?;
                 Ok(())
             }
             TeamCommand::Pull => show(&client.call::<TeamPull>(none).await?, false),
@@ -111,6 +147,17 @@ fn show(status: &TeamStatusResult, json: bool) -> anyhow::Result<()> {
             status.url.as_deref().unwrap_or_default(),
             status.commit.as_deref().unwrap_or_default(),
         );
+        for rule in &status.rules {
+            let state = match (rule.ignored, rule.accepted) {
+                (true, _) => "ignored",
+                (false, false) => "not accepted",
+                (false, true) => "in force",
+            };
+            println!(
+                "{} {} {}({}): {state}",
+                rule.spelling, rule.action, rule.tool, rule.pattern
+            );
+        }
         for notice in &status.notices {
             println!("{notice}");
         }

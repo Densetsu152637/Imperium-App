@@ -2042,6 +2042,10 @@ mod tests {
         let mut calls = vec![
             ("session.import", json!({"path": "nope.imperium-session"})),
             ("team.bind", json!({"template": "none", "folders": {}})),
+            (
+                "team.ignore",
+                json!({"spelling": "rules", "tool": "x", "action": "deny", "ignored": true}),
+            ),
             ("team.push", json!({"message": "m", "dry_run": true})),
             (ModelTune::NAME, json!({"model": "nope"})),
             (ModelTuneCancel::NAME, json!({"run_id": "tune-1"})),

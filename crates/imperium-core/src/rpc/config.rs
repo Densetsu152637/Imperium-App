@@ -26,8 +26,8 @@ pub(super) async fn local_user(
 use imperium_protocol::jsonrpc::server_features;
 use imperium_protocol::methods::{
     Accepted, ConfigAccept, ConfigDecline, ConfigExport, ConfigExportResult, ConfigImport,
-    ConfigProposals, ConfigProposalsResult, TeamBind, TeamBindResult, TeamJoin, TeamLeave,
-    TeamPull, TeamPush, TeamStatus,
+    ConfigProposals, ConfigProposalsResult, TeamBind, TeamBindResult, TeamIgnore, TeamJoin,
+    TeamLeave, TeamPull, TeamPush, TeamStatus,
 };
 use imperium_protocol::methods::{ModLoadTrusted, ModLoadTrustedParams};
 
@@ -678,6 +678,13 @@ impl Connection {
                     .map_err(refused_params)
                 }));
                 Ok(Value::Null)
+            }),
+            TeamIgnore::NAME => call::<TeamIgnore>(c.params.take(), |params| {
+                self.user_only("change which team rules apply")?;
+                crate::team::set_ignored(&crate::team::folders(&self.state), params)
+                    .and_then(|()| crate::team::refresh(&self.state))
+                    .map(|()| Accepted {})
+                    .map_err(refused_params)
             }),
             TeamStatus::NAME => call::<TeamStatus>(c.params.take(), |_| {
                 self.user_only("read the team")?;

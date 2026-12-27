@@ -10,8 +10,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use imperium_config::{TeamAccepted, apply_team, apply_team_file, team_warnings};
-use imperium_protocol::methods::{ProposalKind, TeamStatusResult};
+use imperium_config::{
+    TeamAccepted, TeamCopy, TeamMark, apply_team, apply_team_file, team_rules, team_warnings,
+};
+use imperium_protocol::methods::{ProposalKind, TeamIgnoreParams, TeamRule, TeamStatusResult};
 use serde::{Deserialize, Serialize};
 
 use crate::state::DaemonState;
@@ -91,6 +93,9 @@ pub(crate) struct TeamFile {
     /// What the user accepted of the repository's proposals.
     #[serde(default)]
     pub accepted: Vec<TeamAccepted>,
+    /// The team rules the user turned off.
+    #[serde(default)]
+    pub ignored: Vec<TeamMark>,
     /// What signing is trusted; only the user widens it.
     #[serde(default)]
     pub require_signed: bool,
@@ -194,6 +199,36 @@ pub(crate) fn refresh(state: &DaemonState) -> Result<(), String> {
     apply_live(state)
 }
 
+fn copy_of(team: &TeamFile) -> TeamCopy {
+    TeamCopy {
+        name: team.name.clone(),
+        commit: team.commit.clone(),
+        settings: team.settings.clone(),
+        accepted: team.accepted.clone(),
+        ignored: team.ignored.clone(),
+    }
+}
+
+/// Marks a rule the repository holds as ignored, or clears the mark.
+pub(crate) fn set_ignored(folders: &Folders, params: TeamIgnoreParams) -> Result<(), String> {
+    let mark = TeamMark {
+        spelling: params.spelling,
+        tool: params.tool,
+        pattern: params.pattern,
+        action: params.action,
+    };
+    let _lock = lock();
+    let mut team = read(folders)?.ok_or("not in a team")?;
+    if params.ignored && !team_rules(&copy_of(&team)).iter().any(|r| r.mark == mark) {
+        return Err("the team holds no such rule".into());
+    }
+    team.ignored.retain(|old| *old != mark);
+    if params.ignored {
+        team.ignored.push(mark);
+    }
+    write(folders, &team)
+}
+
 pub(crate) fn source_of(team: &TeamFile) -> String {
     format!("team:{}@{}", team.name, team.commit)
 }
@@ -240,12 +275,7 @@ pub(crate) fn accept(
     if source_of(&team) != source {
         return Err(stale());
     }
-    let copy = imperium_config::TeamCopy {
-        name: team.name.clone(),
-        commit: team.commit.clone(),
-        settings: team.settings.clone(),
-        accepted: team.accepted.clone(),
-    };
+    let copy = copy_of(&team);
     let change = apply_team(&mut settings, &copy)
         .waiting
         .into_iter()
@@ -461,6 +491,7 @@ fn fetch(
         environments,
         templates: Vec::new(),
         accepted: Vec::new(),
+        ignored: Vec::new(),
         require_signed: trusted.require_signed,
         signers: trusted.signers,
         offered,
@@ -487,7 +518,17 @@ fn status_of(team: Option<&TeamFile>, at: u64) -> TeamStatusResult {
         name: Some(team.name.clone()),
         url: Some(team.url.clone()),
         commit: Some(team.commit.clone()),
-        rules: Vec::new(),
+        rules: team_rules(&copy_of(team))
+            .into_iter()
+            .map(|rule| TeamRule {
+                spelling: rule.mark.spelling,
+                tool: rule.mark.tool,
+                pattern: rule.mark.pattern,
+                action: rule.mark.action,
+                ignored: rule.ignored,
+                accepted: rule.accepted,
+            })
+            .collect(),
         notices,
     }
 }
@@ -521,8 +562,13 @@ pub(crate) fn pull(git: Git<'_>, folders: &Folders) -> Result<TeamStatusResult, 
             team = TeamFile {
                 accepted: std::mem::take(&mut team.accepted),
                 templates: std::mem::take(&mut team.templates),
+                ignored: std::mem::take(&mut team.ignored),
                 ..fetched
             };
+            // A rule that changed or went away is a new rule: its mark goes.
+            let held = team_rules(&copy_of(&team));
+            team.ignored
+                .retain(|mark| held.iter().any(|rule| rule.mark == *mark));
         }
         Err(error) => team.failure = Some(error),
     }
@@ -581,6 +627,33 @@ mod tests {
 
     fn manifest() -> (&'static str, &'static str, String) {
         ("team.toml", "100644", "format = 1\nname = \"ops\"\n".into())
+    }
+
+    #[test]
+    fn an_ignore_mark_goes_when_the_rule_changes_and_leave_drops_every_rule() {
+        let home = tempfile::tempdir().unwrap();
+        let folders = folders(home.path());
+        let calls = RefCell::default();
+        let file = |action: &str| {
+            format!("[[permissions.rules]]\ntool = \"write_file\"\naction = \"{action}\"\n")
+        };
+        let files = [manifest(), ("settings.toml", "100644", file("deny"))];
+        join(&double(&files, &calls), &folders, URL).unwrap();
+        let params = TeamIgnoreParams {
+            spelling: "rules".into(),
+            tool: "write_file".into(),
+            pattern: String::new(),
+            action: "deny".into(),
+            ignored: true,
+        };
+        set_ignored(&folders, params.clone()).unwrap();
+        assert!(status(&folders).unwrap().rules[0].ignored);
+        let changed = [manifest(), ("settings.toml", "100644", file("ask"))];
+        pull(&double(&changed, &calls), &folders).unwrap();
+        assert!(read(&folders).unwrap().unwrap().ignored.is_empty());
+        assert!(set_ignored(&folders, params).is_err());
+        leave(&folders).unwrap();
+        assert!(status(&folders).unwrap().rules.is_empty());
     }
 
     #[test]
