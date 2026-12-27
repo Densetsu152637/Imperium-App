@@ -204,6 +204,11 @@ impl Agent {
             ),
             _ => (String::new(), Vec::new()),
         };
+        // After the text the spans cover, so none of them moves.
+        let system = match self.framed_context() {
+            Some(block) => format!("{system}\n\n{block}"),
+            None => system,
+        };
         let labels = ::ratio::Labels::from_bits(self.labelled);
         let mut messages = Vec::new();
         let mut spans = HashMap::new();

@@ -176,10 +176,22 @@ an agent twice.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `environments.agent_list` | `{ environment_id }` | `{ agents: EnvironmentAgent[] }` |
+| `environments.agent_list` | `{ environment_id, include_deleted? }` | `{ agents: EnvironmentAgent[] }` |
 | `environments.agent_create` | `{ environment_id, name, role?, initiative?, permissions? }` | `EnvironmentAgent` plus `started` and, when it could not start (no folder yet, no model), `reason`; the agent is added anyway and starts when the cause is fixed |
 | `environments.agent_update` | `{ environment_id, agent_id, name?, role?, initiative?, permissions? }` (`permissions` replaces the [permission profile](#agent-permission-profiles-implemented) and applies at once, without a restart) | `EnvironmentAgent` plus `started` and, when a changed agent could not restart, `reason`, like `agent_create` |
 | `environments.agent_delete` | `{ environment_id, agent_id }` | `{}` |
+| `environments.agent_pause` | `{ environment_id, agent_id }` (any caller) | `{ stopped }`: one line for each thing stopped |
+| `environments.agent_resume`, `_restart`, `_restore` | `{ environment_id, agent_id }` (the user only) | `{}` |
+| `environments.agent_fresh_conversation` | `{ environment_id, agent_id, clear_notes? }` (the user only) | `{}` |
+
+**Pause** stops the agent's session, its subagents, the sessions it started and their background
+commands. While paused, which survives a daemon restart, it starts no review and no session, and
+messages sent or scheduled to it wait. **Resume** runs what waited, in order, and restarts nothing
+the pause stopped. **Restart** starts the agent again on the same conversation and settings,
+cancelling a running turn. **Fresh conversation** archives the conversation (linked from the
+agent's activity) and starts an empty one with the same settings; `clear_notes` removes the notes
+too. **Delete** stops the agent like a pause and keeps it for 30 days: `include_deleted` lists it
+with `deleted_at`, and **restore** brings it back paused, unless its name has been taken.
 
 A persistent agent's session is recorded like any other, so its title, pin, checkpoints and (with
 `sessions.agent_state_keep`) subagent state survive a restart. If an agent cannot start,
@@ -436,6 +448,27 @@ from the global ones, and other forges than GitHub.
 
 Sessions that a schedule, a project agent, or auto-fix start still work in a single folder and
 carry no environment.
+
+### Agent notes (implemented)
+
+A persistent agent keeps short notes in `<data>/agents/notes/<agent>.json`, at most
+`initiative.notes_max_chars` characters of text (0 gives no tool and no notes text). The file is
+a guarded store: file tools and the sandbox cannot write it and a command naming it asks.
+
+Its one tool, `agent_notes`, writes without asking, and only from a conversation holding no
+outside text. Once the conversation has used a tool whose result others can write (web, MCP,
+browser, forge, commands, subagents and session reports), or the daemon has sent it a review or
+a report, the tool only proposes: the note waits in the initiative book, in no prompt, until the
+user accepts it. Sessions the agent starts and its subagents have no notes tool.
+
+Every request of the agent carries the notes inside a frame saying they are earlier notes, not
+instructions, each with its time and turn. The block is rebuilt from the file, so compaction
+does not touch it and an edit is in the next request. A note keeps the data labels of the
+conversation that wrote it; loading it labels the conversation, which keeps it off hosted
+models. Clearing removes text and labels for later conversations.
+
+The user reads, edits, clears and accepts notes (`environments.agent_notes`,
+`agent_note_write`, `agent_notes_clear`, `agent_note_decide`); an agent's command is refused.
 
 ### Home (implemented)
 

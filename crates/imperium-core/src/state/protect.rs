@@ -337,6 +337,10 @@ mod tests {
             .settings()
             .expect("the default settings");
         protect_extension_dirs(&paths, &settings);
+        let note = paths.data_dir().join(AGENT_NOTES_DIR).join("a1.json");
+        assert!(imperium_policy::permissions::refused_write(
+            &note.to_string_lossy()
+        ));
         for store in guarded_stores(&paths) {
             let inside = store.join("x").to_string_lossy().into_owned();
             assert!(

@@ -358,3 +358,36 @@ fn a_run_of_timeouts_is_counted_until_a_review_succeeds() {
     assert_eq!(book.timeouts("e"), 0);
     assert_eq!(book.note_timeout("e"), 1);
 }
+
+#[test]
+fn a_proposed_note_waits_for_the_user_and_survives_a_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("initiative.json");
+    let first = InitiativeBook::load(path.clone());
+    first.propose_note("e", "from a web page", "m1", 2).unwrap();
+    let second = InitiativeBook::load(path);
+    let waiting = second.note_proposals("e");
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].source, "m1");
+    // Nothing is in the notes, so in no prompt, until the user accepts it.
+    let notes = crate::agent_store::notes::load(dir.path(), "e").unwrap();
+    assert!(crate::agent_store::notes::framed(&notes).is_none());
+    let keep = |proposal: &imperium_protocol::agents::NoteProposal, labels: u32| {
+        crate::agent_store::notes::append(
+            dir.path(),
+            "e",
+            100,
+            &proposal.text,
+            Some(proposal.source.clone()),
+            labels,
+        )
+    };
+    second
+        .decide_note("e", &waiting[0].id, Some(&keep))
+        .unwrap();
+    assert!(second.note_proposals("e").is_empty());
+    let notes = crate::agent_store::notes::load(dir.path(), "e").unwrap();
+    let (text, labels) = crate::agent_store::notes::framed(&notes).unwrap();
+    assert!(text.contains("from a web page"));
+    assert_eq!(labels, 2);
+}
