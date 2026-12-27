@@ -102,10 +102,10 @@ impl Resolved for std::path::Path {
 }
 
 fn skip(reason: &str) {
-    assert!(
-        std::env::var_os("IMPERIUM_REQUIRE_CONFINE").is_none(),
-        "the sandbox is required: {reason}"
-    );
+    // As the sibling tests read it: unset, empty and "0" all mean not required.
+    let required = std::env::var("IMPERIUM_REQUIRE_CONFINE")
+        .is_ok_and(|value| !matches!(value.as_str(), "" | "0"));
+    assert!(!required, "the sandbox is required: {reason}");
     eprintln!("skipped: {reason}");
 }
 
