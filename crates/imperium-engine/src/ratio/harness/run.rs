@@ -488,6 +488,7 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
     config.watch.clone_from(&harness.watch);
     config.recorded_subagents = side.recorded_subagents;
     config.memory = side.memory.clone();
+    config.scopes = side.scopes.clone();
     config.secrecy = side.secrecy.clone();
     config.checkpoints = side.checkpoints.clone();
     config.aid_state.clone_from(&side.aid_state);

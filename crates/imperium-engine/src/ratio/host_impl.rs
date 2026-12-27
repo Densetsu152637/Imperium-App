@@ -246,6 +246,11 @@ impl Host for RatioHost {
         true
     }
 
+    /// With `harness.task_scope` on. The culling built-ins it also opens are `Unsupported`.
+    fn offers_scoped_context(&self) -> bool {
+        self.scopes.is_some()
+    }
+
     /// `agents.spawn_as` and `join_as` hold the subagent to the report's type, where there is
     /// an agent to run it.
     fn offers_typed_agent_reports(&self) -> bool {

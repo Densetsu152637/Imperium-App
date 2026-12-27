@@ -146,6 +146,8 @@ pub trait HarnessWatch: std::fmt::Debug + Send + Sync {
 
 /// What a harness turn needs of its agent.
 pub(crate) struct AgentSide {
+    /// The task scopes of the program, with `harness.task_scope` on.
+    pub(crate) scopes: Option<crate::ratio::ProgramScopes>,
     /// An interrupted turn this one resumes.
     pub(crate) resume: Option<crate::ratio::Claimed>,
     /// Whether the turn is only its message, so a restart can run it again from its tape.

@@ -246,6 +246,10 @@ impl Agent {
             return;
         }
         let own = self.scope_agent();
+        self.program_scope_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .restore(history, &self.id);
         let journalled = crate::scope_recall::journalled_fingerprints(history, &self.id, &own);
         let floor = crate::scope_recall::journalled_floor(&journalled);
         if floor > self.scope_journal_floor {
