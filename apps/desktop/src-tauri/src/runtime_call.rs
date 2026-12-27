@@ -72,7 +72,7 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 103] = [
+const METHODS: [&str; 111] = [
     "voice.consent_grant",
     "voice.consent_revoke",
     "runtime.install",
@@ -117,6 +117,14 @@ const METHODS: [&str; 103] = [
     "environments.update",
     "environments.agent_create",
     "environments.agent_update",
+    "environments.agent_pause",
+    "environments.agent_resume",
+    "environments.agent_restart",
+    "environments.agent_fresh_conversation",
+    "environments.agent_notes",
+    "environments.agent_note_write",
+    "environments.agent_notes_clear",
+    "environments.agent_note_decide",
     "session.send",
     "session.builtin",
     "session.agent_resume",
@@ -551,6 +559,14 @@ mod tests {
             "approvals.respond",
             "permissions.add_rule",
             "environments.agent_update",
+            "environments.agent_pause",
+            "environments.agent_resume",
+            "environments.agent_restart",
+            "environments.agent_fresh_conversation",
+            "environments.agent_notes",
+            "environments.agent_note_write",
+            "environments.agent_notes_clear",
+            "environments.agent_note_decide",
             "session.compare",
             "session.merge",
             "session.move",

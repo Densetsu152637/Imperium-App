@@ -267,6 +267,8 @@ type ProjectsPanelProps = {
   /** Exports a session's transcript (running or archived) as Markdown or JSON; no export items without it. */
   onExport?: (sessionId: string, format: "markdown" | "json") => void;
   /** Searches sessions; no search box without one. */
+  /** Opens a persistent agent's page; no Agent settings item without it. */
+  onAgentSettings?: SessionRowActions["onAgentSettings"];
   client?: SearchClient | null;
   /** Opens a session at a search hit's history event. */
   onOpenHit?: (sessionId: string, eventIndex: number) => void;
@@ -295,6 +297,7 @@ export function ProjectsPanel({
   onDelete,
   onRename,
   onExport,
+  onAgentSettings,
   client = null,
   onOpenHit,
   connected = true,
@@ -331,6 +334,7 @@ export function ProjectsPanel({
     onDelete,
     onRename,
     onExport,
+    onAgentSettings,
   };
   const open = sessions.find((session) => session.summary.session_id === selected);
   /** The project row's move item: the open session, when it can come here. */

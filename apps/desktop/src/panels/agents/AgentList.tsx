@@ -1,7 +1,7 @@
 // The Agents section's list: one row per agent with its badges, Edit and Delete.
 
 import { Bot, Pencil, Plus, Trash } from "lucide-react";
-import type { EnvironmentAgent } from "@imperium/protocol";
+import type { EnvironmentAgent, PersistentAgentStatus } from "@imperium/protocol";
 
 import { Badge, EmptyState, Notice } from "@imperium/ui";
 import { IconButton } from "../../components/IconButton";
@@ -9,6 +9,7 @@ import { Row } from "../../components/SettingsRow";
 import { describePermissions, draftOfPermissions, suggestionsLabel } from "../../sessions/agents";
 import { type AgentModels, AgentModelBadge } from "./AgentModel";
 import type { Draft } from "./agentHooks";
+import { AgentStatusDisplay } from "./AgentStatusDisplay";
 
 /** What a row shows and does. */
 interface AgentRowProps {
@@ -21,13 +22,24 @@ interface AgentRowProps {
   onDeleting: (id: string | null) => void;
   onRemove: (agent: EnvironmentAgent) => void;
   onEdit: (draft: Draft) => void;
+  status: PersistentAgentStatus | undefined;
+  onShow: (agentId: string) => void;
+  onOpenSession?: (sessionId: string) => void;
 }
 
 /** One agent's row: name, role, badges, and its edit and delete tools (or the delete question). */
-function AgentRow({ agent, models, suggestions, deleting, busy, disabled, onDeleting, onRemove, onEdit }: AgentRowProps) {
+export function AgentRow({ agent, models, suggestions, deleting, busy, disabled, onDeleting, onRemove, onEdit, status, onShow, onOpenSession }: AgentRowProps) {
   return (
     <li className="environment-list-row">
-      <span className="agent-name">{agent.name}</span>
+      <button type="button" className="agent-name" title={`Open ${agent.name}'s page`} onClick={() => onShow(agent.id)}>
+        {agent.name}
+      </button>
+      <AgentStatusDisplay status={status} />
+      {agent.session_id && onOpenSession && (
+        <button type="button" onClick={() => agent.session_id && onOpenSession(agent.session_id)}>
+          Open chat
+        </button>
+      )}
       <span className="muted agent-role" title={agent.role}>
         {agent.role || "No role set"}
       </span>
@@ -44,14 +56,6 @@ function AgentRow({ agent, models, suggestions, deleting, busy, disabled, onDele
         <Badge tone="accent" title="Suggestions waiting for you: open Edit to start or dismiss them">
           {suggestionsLabel(suggestions)}
         </Badge>
-      )}
-      {!agent.session_id && (
-        <span
-          className="muted"
-          title="The agent is not running yet; it starts once the environment can run it."
-        >
-          not running
-        </span>
       )}
       {deleting ? (
         <span className="environment-delete-confirm" role="group" aria-label={`Delete ${agent.name}`}>
@@ -115,10 +119,13 @@ interface AgentListProps {
   onDeleting: (id: string | null) => void;
   onRemove: (agent: EnvironmentAgent) => void;
   onOpen: (draft: Draft) => void;
+  statusOf: (agent: EnvironmentAgent) => PersistentAgentStatus | undefined;
+  onShow: (agentId: string) => void;
+  onOpenSession?: (sessionId: string) => void;
 }
 
 /** The agents of the environment, with Add agent above. */
-export function AgentList({ agents, models, suggestions, deleting, busy, disabled, error, notice, onDeleting, onRemove, onOpen }: AgentListProps) {
+export function AgentList({ agents, models, suggestions, deleting, busy, disabled, error, notice, onDeleting, onRemove, onOpen, statusOf, onShow, onOpenSession }: AgentListProps) {
   return (
     <>
       <Row
@@ -157,6 +164,9 @@ export function AgentList({ agents, models, suggestions, deleting, busy, disable
               onDeleting={onDeleting}
               onRemove={onRemove}
               onEdit={onOpen}
+              status={statusOf(agent)}
+              onShow={onShow}
+              onOpenSession={onOpenSession}
             />
           ))}
         </ul>

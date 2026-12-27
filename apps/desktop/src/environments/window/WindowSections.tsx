@@ -25,6 +25,8 @@ export function WindowSections({ w, a, props, current }: { w: WindowState; a: Wi
       <div className="environment-section" hidden={paneHidden(current.id, "agents")}>
         <EnvironmentAgents
           ref={agentsRef}
+          initialAgent={props.agentId}
+          sessionOf={props.sessionOf}
           environment={environment}
           client={client}
           disabled={busy}

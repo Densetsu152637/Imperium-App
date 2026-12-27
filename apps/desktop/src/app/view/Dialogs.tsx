@@ -160,6 +160,8 @@ export function EnvironmentDialog({ app }: DialogsProps) {
       client={client}
       confirmDelete={envWindow.confirmDelete}
       section={envWindow.section}
+      agentId={envWindow.agentId}
+      sessionOf={(id) => app.state.store.allSessions.find((session) => session.summary.session_id === id)}
       onSaved={(env) => {
         const isNew = !environments.some((e) => e.id === env.id);
         replaceEnvironment(env);

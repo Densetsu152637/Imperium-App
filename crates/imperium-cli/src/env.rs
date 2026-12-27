@@ -1,5 +1,7 @@
 //! `imperium env`: environments, the named sets of folders sessions work in.
 
+pub(crate) mod agents;
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
@@ -187,7 +189,7 @@ pub fn agent_list(env: String) -> anyhow::Result<()> {
         let environment_id = resolve(&mut client, &env).await?.id;
         let result = client
             .call::<EnvironmentAgentList>(EnvironmentAgentListParams {
-                environment_id,
+                environment_id: environment_id.clone(),
                 include_deleted: Default::default(),
             })
             .await?;
@@ -196,9 +198,20 @@ pub fn agent_list(env: String) -> anyhow::Result<()> {
         }
         for agent in &result.agents {
             print!("{}", describe_agent(agent));
+            let last = agents::last_activity(&mut client, &environment_id, &agent.id).await;
+            print!("{}", agents::describe_state(agent, last));
         }
         Ok(())
     })
+}
+
+/// The model, permission mode and effort flags of `add` and `set`; "follow" for the mode or effort
+/// follows the global setting again.
+#[derive(Debug, Default)]
+pub struct Overrides {
+    pub model: Option<String>,
+    pub mode: Option<String>,
+    pub effort: Option<String>,
 }
 
 /// Permission profile flags of `imperium env agent add` and `set`. A flag not given keeps the
@@ -272,6 +285,7 @@ pub fn agent_add(
     name: String,
     role: Option<String>,
     initiative: Option<String>,
+    overrides: Overrides,
     profile: ProfileArgs,
 ) -> anyhow::Result<()> {
     let initiative = parse_initiative(initiative)?;
@@ -290,9 +304,9 @@ pub fn agent_add(
                 role,
                 initiative,
                 permissions,
-                model: None,
-                permission_mode: Default::default(),
-                effort: Default::default(),
+                model: overrides.model,
+                permission_mode: overrides.mode,
+                effort: overrides.effort,
                 request_expiry_minutes: Default::default(),
                 max_concurrent: Default::default(),
                 max_per_day: Default::default(),
@@ -316,6 +330,7 @@ pub fn agent_set(
     name: Option<String>,
     role: Option<String>,
     initiative: Option<String>,
+    overrides: Overrides,
     profile: ProfileArgs,
 ) -> anyhow::Result<()> {
     let initiative = parse_initiative(initiative)?;
@@ -336,9 +351,9 @@ pub fn agent_set(
                 role,
                 initiative,
                 permissions,
-                model: None,
-                permission_mode: Default::default(),
-                effort: Default::default(),
+                model: overrides.model,
+                permission_mode: overrides.mode,
+                effort: overrides.effort,
                 request_expiry_minutes: Default::default(),
                 max_concurrent: Default::default(),
                 max_per_day: Default::default(),
@@ -356,13 +371,13 @@ pub fn agent_set(
 }
 
 /// Deletes an agent; its session is archived.
-pub fn agent_remove(env: String, agent: String) -> anyhow::Result<()> {
+pub fn agent_remove(env: String, agent: String, yes: bool) -> anyhow::Result<()> {
     block_on(async {
         let (mut client, _) = connect().await?;
         let environment_id = resolve(&mut client, &env).await?.id;
-        let agent_id = resolve_agent(&mut client, &environment_id, &agent)
-            .await?
-            .id;
+        let found = resolve_agent(&mut client, &environment_id, &agent).await?;
+        agents::confirm_delete(&found.name, yes)?;
+        let agent_id = found.id;
         client
             .call::<EnvironmentAgentDelete>(EnvironmentAgentRef {
                 environment_id,

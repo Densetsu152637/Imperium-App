@@ -8,6 +8,7 @@ import type {
   EnvironmentAgentCreated,
   EnvironmentInfo,
   InitiativeState,
+  PersistentAgentStatus,
   LocalModelListResult,
   ModelListResult,
   Notification,
@@ -16,6 +17,7 @@ import type {
 
 import { type PermissionDraft, agentDraftDirty, nameProblem, nameTaken, notStartedNotice, openSuggestions, permissionsChanged, permissionsOfDraft } from "../../sessions/agents";
 import { callGated, wideningCaller } from "../../daemon/userCall";
+import { statusOfNotification } from "../../sessions/agentPage";
 import { type AgentModels, NO_AGENT_MODELS } from "./AgentModel";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -100,6 +102,22 @@ export function useAgentSuggestions(client: DaemonClient | null, environment: En
     };
   }, [client, environmentId, watched]);
   return suggestions;
+}
+
+/** Each agent's status: as listed, then as each `environments.agent_status` event says. */
+export function useAgentStatuses(client: DaemonClient | null, environment: EnvironmentInfo | null) {
+  const [changed, setChanged] = useState<{ of: EnvironmentInfo | null; by: Record<string, PersistentAgentStatus> }>({ of: null, by: {} });
+  const environmentId = environment?.id;
+  // A newly listed environment carries newer statuses than the events before it.
+  if (changed.of !== environment) setChanged({ of: environment, by: {} });
+  useEffect(() => {
+    if (!client || !environmentId) return;
+    return client.onNotification((notification: Notification) => {
+      const next = statusOfNotification(notification, environmentId);
+      if (next) setChanged((all) => ({ of: all.of, by: { ...all.by, [next.agentId]: next.status } }));
+    });
+  }, [client, environmentId]);
+  return (agent: EnvironmentAgent) => (changed.of === environment ? changed.by[agent.id] : undefined) ?? agent.status;
 }
 
 /**
