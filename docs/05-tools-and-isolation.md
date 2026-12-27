@@ -3604,3 +3604,17 @@ listener ([02](02-architecture.md#remote-tls-listener)) is reached directly, wit
   still send remote subagents to hosted endpoints or to local-machine models when the user
   allows cross-host routing.
 - Model folders, runtimes, and isolation tiers on a host are configured on that host.
+
+## The `lookup` confinement profile
+
+A second fixed profile beside the CAS one, for the reference lookup server. It runs one program,
+the daemon's own binary, which may read itself and the packs folder. It starts no other process
+and has no network, no home folder and none of the launcher's environment. Where the sandbox
+cannot be built the launch is refused with the reason; nothing runs unconfined.
+
+- Linux: bubblewrap as for CAS, plus a seccomp filter refusing `fork`, `vfork` and every `clone`
+  that does not make a thread (`clone3` answers `ENOSYS`).
+- macOS: the Seatbelt profile without `process-fork`, allowing `process-exec` of that binary only.
+- Windows: `imperium-core confine --profile lookup` runs it in the AppContainer
+  `Imperium.Lookup` with the inherited standard streams, no broker and no workers, in a job
+  limited to one process.

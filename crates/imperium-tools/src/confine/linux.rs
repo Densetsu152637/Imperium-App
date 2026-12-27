@@ -95,6 +95,9 @@ pub(crate) fn bwrap_args(
     let mut out = base_args(system);
     let root = profile.root();
     out.extend([os("--ro-bind"), root.into(), root.into()]);
+    if let Some(binary) = profile.program() {
+        out.extend([os("--ro-bind"), binary.into(), binary.into()]);
+    }
     for (name, value) in profile.env() {
         out.extend([os("--setenv"), os(name), os(value)]);
     }
@@ -169,9 +172,53 @@ pub(crate) fn launch(
     args: &[OsString],
 ) -> Result<Launch, Unavailable> {
     let bwrap = imperium_sandbox::bubblewrap_program().ok_or_else(missing)?;
+    if profile.program().is_some() {
+        return launch_without_processes(profile, bwrap, program, args);
+    }
     Ok(Launch {
         program: bwrap,
         args: bwrap_args(profile, &system_entries(), program, args),
+        env: Vec::new(),
+        cwd: profile.root().to_path_buf(),
+    })
+}
+
+/// `sh` opens the seccomp program on descriptor 9, which bubblewrap reads, and becomes
+/// bubblewrap. `$1` is the program's path.
+#[cfg(target_os = "linux")]
+const WITH_FILTER: &str = r#"f=$1; shift; exec "$@" 9<"$f""#;
+
+/// The lookup launch: the CAS sandbox plus a seccomp filter that refuses every new process.
+/// Without the filter, or a sandbox that runs, nothing starts.
+#[cfg(target_os = "linux")]
+fn launch_without_processes(
+    profile: &Profile,
+    bwrap: PathBuf,
+    program: &Path,
+    args: &[OsString],
+) -> Result<Launch, Unavailable> {
+    available()?;
+    let filter = imperium_sandbox::no_process_filter()
+        .ok_or_else(|| Unavailable::new("no seccomp filter is written for this architecture"))?;
+    let path = profile.temp().join("lookup-filter.bpf");
+    std::fs::create_dir_all(profile.temp())
+        .and_then(|()| std::fs::write(&path, filter))
+        .map_err(|error| {
+            Unavailable::new(format!("the seccomp program cannot be written: {error}"))
+        })?;
+    let mut full: Vec<OsString> = vec![
+        "-c".into(),
+        WITH_FILTER.into(),
+        "sh".into(),
+        path.into(),
+        bwrap.into(),
+        "--seccomp".into(),
+        "9".into(),
+    ];
+    full.extend(bwrap_args(profile, &system_entries(), program, args));
+    Ok(Launch {
+        program: "/bin/sh".into(),
+        args: full,
         env: Vec::new(),
         cwd: profile.root().to_path_buf(),
     })

@@ -67,7 +67,7 @@ fn within(name: &str, value: u32, (low, high): (u32, u32)) -> io::Result<()> {
 
 /// The environment of the front and its workers: nothing from the launcher but `SystemRoot`, the
 /// container's folders and a `PATH` of the interpreter's own folder.
-fn minimal_environment(
+pub(super) fn minimal_environment(
     program: &std::path::Path,
     container: &AppContainer,
 ) -> io::Result<Vec<(OsString, OsString)>> {
@@ -98,7 +98,7 @@ fn minimal_environment(
 }
 
 /// An inheritable copy of one of this process's standard handles, or `None` when it has none.
-fn standard(handle: io::Result<OwnedHandle>) -> io::Result<Option<Inheritable>> {
+pub(super) fn standard(handle: io::Result<OwnedHandle>) -> io::Result<Option<Inheritable>> {
     match handle {
         Ok(owned) => Ok(Some(Inheritable::new(&owned)?)),
         Err(_) => Ok(None),
