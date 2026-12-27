@@ -884,6 +884,44 @@ mod tests {
         }
     }
 
+    /// A reload keeps what a team budget has already alerted, so the alert is not sent again.
+    #[test]
+    fn a_reload_keeps_a_team_budgets_sent_alerts() {
+        let home = tempfile::tempdir().unwrap();
+        let (state, _) = daemon(home.path());
+        let folders = super::folders(&state);
+        let calls = RefCell::default();
+        let budget = "[[budgets.limits]]\nid = \"team\"\nwindow = \"daily\"\ntokens = 10\n";
+        let files = [manifest(), ("settings.toml", "100644", budget.to_string())];
+        join(&double(&files, &calls), &folders, URL).unwrap();
+        refresh(&state).unwrap();
+        let today = chrono::Utc::now().date_naive();
+        let spent = crate::budgets::CallUsage {
+            environment_id: None,
+            source: None,
+            spec: "a:m".into(),
+            agent_id: None,
+            unattended: false,
+            tokens: 100,
+            cost_usd: None,
+            currency: None,
+        };
+        assert!(!state.budgets().record(today, &spent).is_empty());
+        let alerted = || {
+            state
+                .budgets()
+                .standings(today)
+                .into_iter()
+                .find(|standing| standing.budget.id == "team")
+                .unwrap()
+                .alerted
+        };
+        let sent = alerted();
+        assert!(!sent.is_empty());
+        crate::sync::reload(&state).unwrap();
+        assert_eq!(alerted(), sent);
+    }
+
     /// A template waits as a proposal, is bound only after acceptance and with every slot
     /// filled, and a changed image is proposed again.
     #[tokio::test]

@@ -160,6 +160,8 @@ method models.downloads
 method models.hf_card
 method models.hf_files
 method models.hf_search
+method models.house
+method models.install_house
 method models.list
 method models.local
 method models.recommend
@@ -340,6 +342,7 @@ method voice.status
 method voice.stop
 method voice.target
 method voice.transcribe
+method voice.voices
 method workflows.get
 method workflows.list
 method workflows.run

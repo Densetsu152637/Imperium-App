@@ -358,6 +358,8 @@ pub(crate) fn reload(state: &DaemonState) -> Result<(), String> {
     next.permissions = fresh.permissions;
     next.pets = fresh.pets;
     next.policy.personality = fresh.policy.personality;
+    // `replace_settings` adds the team layer, so the live copies below are taken from its result:
+    // the files alone would forget the team's budgets and the alerts already sent for them.
     state.replace_settings(next);
     // Running sessions judge rules and budgets from their own live copies, which are only ever
     // set with the team layer: the budget book and the older rules and grants keep their own.
