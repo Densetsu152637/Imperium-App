@@ -36,6 +36,8 @@ const BYTES_BEFORE_SEARCH: u64 = 2 << 20;
 /// Chunks embedded per request, and requests per pass.
 const EMBED_BATCH: usize = 16;
 const EMBED_BATCHES_PER_PASS: usize = 4;
+/// The longest one embedding request of the indexing pass may take.
+const EMBED_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a search waits for its query to be embedded before ranking by keyword alone.
 const QUERY_EMBED_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_LIMIT: u32 = 20;
@@ -52,7 +54,6 @@ pub(crate) struct HttpEmbedder {
     request_model: String,
     base_url: String,
     api_key: Option<String>,
-    client: reqwest::Client,
 }
 
 impl std::fmt::Debug for HttpEmbedder {
@@ -66,37 +67,13 @@ impl std::fmt::Debug for HttpEmbedder {
 
 impl HttpEmbedder {
     pub(crate) async fn embed_async(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
-        #[derive(Deserialize)]
-        struct Item {
-            index: Option<usize>,
-            embedding: Vec<f32>,
-        }
-        #[derive(Deserialize)]
-        struct Reply {
-            data: Vec<Item>,
-        }
-        let mut request = self
-            .client
-            .post(format!(
-                "{}/embeddings",
-                self.base_url.trim_end_matches('/')
-            ))
-            .json(&serde_json::json!({"model": self.request_model, "input": texts}));
-        if let Some(key) = &self.api_key {
-            request = request.bearer_auth(key);
-        }
-        let response = request.send().await.map_err(|error| error.to_string())?;
-        if !response.status().is_success() {
-            return Err(format!(
-                "the embedding endpoint answered {}",
-                response.status()
-            ));
-        }
-        let mut reply: Reply = response.json().await.map_err(|error| error.to_string())?;
-        reply
-            .data
-            .sort_by_key(|item| item.index.unwrap_or(usize::MAX));
-        Ok(reply.data.into_iter().map(|item| item.embedding).collect())
+        let endpoint = imperium_models::Endpoint {
+            base_url: self.base_url.clone(),
+            api_key: self.api_key.clone(),
+        };
+        imperium_models::embed::embed(&endpoint, &self.request_model, texts, EMBED_TIMEOUT)
+            .await
+            .map(|reply| reply.vectors)
     }
 }
 
@@ -186,16 +163,11 @@ impl DaemonState {
             tracing::warn!(model = %id, "an Imperium Cloud model cannot embed; session search uses keywords only");
             return None;
         }
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(60))
-            .build()
-            .ok()?;
         Some(Arc::new(HttpEmbedder {
             spec: model.spec,
             request_model: model.model,
             base_url: model.endpoint.base_url,
             api_key: model.endpoint.api_key,
-            client,
         }))
     }
 

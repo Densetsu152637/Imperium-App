@@ -4,6 +4,18 @@ use super::chat::{check_tool_calls, collect};
 use super::requests::request_labels;
 use super::*;
 
+/// The alias a session's configured `memory.embedding_model` is offered under.
+pub const EMBEDDING_ALIAS: &str = "memory.embedding_model";
+/// Texts in one embedding request, and the longest one may take.
+const EMBED_BATCH: usize = 16;
+const EMBED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn failed(message: String) -> HostError {
+    HostError::ModelFailed {
+        message: Labelled::plain(message),
+    }
+}
+
 impl Host for RatioHost {
     fn generate(
         self: Arc<Self>,
@@ -65,20 +77,56 @@ impl Host for RatioHost {
 
     fn embed(
         self: Arc<Self>,
-        _frame: FrameCtx,
+        frame: FrameCtx,
         cx: EffectCtx,
-        _texts: Vec<Labelled<String>>,
-        _model: Option<ModelRef>,
+        texts: Vec<Labelled<String>>,
+        model: Option<ModelRef>,
     ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>> {
         self.ask(&cx);
-        ready(Err(HostError::unsupported(
-            "`model.embed` is not answered by RatioHost yet (memory, stage 7)",
-        )))
+        let entry = match self.embedder_entry(&frame, &texts, model) {
+            Ok(entry) => entry,
+            Err(e) => return ready(Err(e)),
+        };
+        let texts: Vec<String> = texts.into_iter().map(|t| t.value).collect();
+        self.clone().spawn(async move {
+            let mut vectors: Vec<Vec<f32>> = Vec::with_capacity(texts.len());
+            for batch in texts.chunks(EMBED_BATCH) {
+                self.admit(&frame, &entry)?;
+                let reply = imperium_models::embed::embed(
+                    &entry.model.endpoint,
+                    &entry.model.model,
+                    batch,
+                    EMBED_TIMEOUT,
+                )
+                .await
+                .map_err(failed)?;
+                if let Some(usage) = &self.usage {
+                    let used = imperium_api::Usage {
+                        prompt_tokens: reply.prompt_tokens,
+                        ..Default::default()
+                    };
+                    usage.charge(&entry.spec, &used);
+                }
+                if reply.vectors.len() != batch.len() {
+                    return Err(failed("the embedding reply is short".to_owned()));
+                }
+                for vector in reply.vectors {
+                    let norm = vector.iter().map(|x| x * x).sum::<f32>().sqrt();
+                    if vectors.first().is_some_and(|v| v.len() != vector.len())
+                        || !(norm > 0.0 && norm.is_finite())
+                    {
+                        return Err(failed("the embedding reply has a bad vector".to_owned()));
+                    }
+                    vectors.push(vector.into_iter().map(|x| x / norm).collect());
+                }
+            }
+            Ok(vectors)
+        })
     }
 
     fn count_tokens(
         self: Arc<Self>,
-        frame: FrameCtx,
+        _frame: FrameCtx,
         cx: Option<EffectCtx>,
         model: ModelRef,
         what: Countable,
@@ -86,18 +134,23 @@ impl Host for RatioHost {
         if let Some(cx) = &cx {
             self.ask(cx);
         }
-        let estimated = |text: &str| TokenCount {
-            tokens: estimate_tokens(text),
-            method: CountMethod::Estimated,
-        };
-        // The tokenizer counts bare text. A rendered request goes through no chat template here,
-        // so its count is an estimate however it is made.
-        let (text, labelled, bare) = match what {
+        // Bare text goes to the tokenizer; a rendered request goes through the server's chat
+        // template first (`/apply-template`), and is only an estimate without one.
+        let (text, labelled, wire) = match what {
             Countable::Text(t) => {
                 let labelled = t.is_labelled();
-                (t.value, labelled, true)
+                (t.value, labelled, None)
             }
-            Countable::Rendered(r) => (models::rendered_text(&r), !r.labels().is_empty(), false),
+            Countable::Rendered(r) => {
+                let wire = models::chat_messages(&r).map(|messages| {
+                    serde_json::Value::Array(messages.iter().map(|m| m.to_wire()).collect())
+                });
+                (
+                    models::rendered_text(&r),
+                    !r.labels().is_empty(),
+                    Some(wire),
+                )
+            }
         };
         // A local model has no tokenizer to ask without taking a slot: its count is the native
         // loop's estimate, margin and overheads included.
@@ -107,28 +160,32 @@ impl Host for RatioHost {
                 method: CountMethod::Estimated,
             }));
         }
-        let Some(entry) = self.frame_model(&frame).cloned() else {
-            return ready(Ok(estimated(&text)));
+        let estimate = TokenCount {
+            tokens: estimate_tokens(&text),
+            method: CountMethod::Estimated,
         };
-        // The tokenizer is the frame's model's: a count for another model is an estimate.
-        let own = self.model(&model.0).is_ok_and(|m| m.name == entry.name);
-        if !bare || !own {
-            return ready(Ok(estimated(&text)));
-        }
+        let Ok(entry) = self.model(&model.0).cloned() else {
+            return ready(Ok(estimate));
+        };
         // A secret is never sent to a hosted model's tokenizer: it is estimated instead.
         if labelled && entry.location != Location::Local {
-            return ready(Ok(estimated(&text)));
+            return ready(Ok(estimate));
         }
         self.spawn(async move {
-            match entry.count_tokens(&text).await {
-                // The model's own tokenizer, through its server.
-                Some(n) => Ok(TokenCount {
-                    tokens: n,
+            // The model's own tokenizer, through its server.
+            let counted = match wire {
+                None => entry.count_tokens(&text).await,
+                Some(Ok(messages)) => entry.template_tokens(&messages).await,
+                Some(Err(_)) => None,
+            };
+            Ok(match counted {
+                Some(tokens) => TokenCount {
+                    tokens,
                     method: CountMethod::Exact,
-                }),
+                },
                 // No tokenizer, or the server could not count: the estimate, as the engine does.
-                None => Ok(estimated(&text)),
-            }
+                None => estimate,
+            })
         })
     }
 
@@ -316,6 +373,12 @@ impl Host for RatioHost {
         if let Err(e) = ops::refuse_secret(&op) {
             return ready(Err(e));
         }
+        // A suite run's task and fixtures are the ones its task file gives.
+        if let Some(task) = &self.suite_task
+            && matches!(&*op.builtin, "eval.task" | "eval.fixture")
+        {
+            return Host::operate(Arc::clone(task), frame, cx, op);
+        }
         match &*op.builtin {
             "context.load" => return self.load_reference(&frame, &cx, &op),
             "eval.run_tests" => return self.run_tests(&frame, &cx, &op),
@@ -460,5 +523,55 @@ impl ModelStream for Refused {
             Some(e) => std::task::Poll::Ready(StreamItem::Failed(e, None)),
             None => std::task::Poll::Pending,
         }
+    }
+}
+
+impl RatioHost {
+    /// The model `model.embed` calls: the named one, else the configured embedding model.
+    fn embedder_entry(
+        &self,
+        frame: &FrameCtx,
+        texts: &[Labelled<String>],
+        model: Option<ModelRef>,
+    ) -> Result<ModelEntry, HostError> {
+        let name = model.as_ref().map_or(EMBEDDING_ALIAS, |m| &*m.0);
+        let entry = match self.model(name) {
+            Ok(entry) => entry.clone(),
+            Err(_) if model.is_none() => {
+                return Err(HostError::unsupported(
+                    "`model.embed` has no model: none is named and `memory.embedding_model` \
+                     is not set to one that can be called",
+                ));
+            }
+            Err(e) => return Err(e),
+        };
+        // A configured model the session's table does not have would be pinned to the run's own
+        // endpoint; nothing is sent there instead.
+        let pinned = model.is_none()
+            && entry.name == entry.model.model
+            && self.models.first().is_some_and(|m| m.spec == entry.spec);
+        if pinned || entry.model.local || entry.model.kind == imperium_config::IMPERIUM_KIND {
+            return Err(HostError::unsupported(format!(
+                "the model `{name}` cannot embed"
+            )));
+        }
+        entry.refuse_unavailable()?;
+        let here = imperium_models::is_this_machine(&entry.model.endpoint.base_url);
+        if !here && texts.iter().any(|t| t.is_labelled()) {
+            return Err(HostError::secrecy(format!(
+                "Imperium refuses a secret to the embedder `{name}`, which is not on this machine"
+            )));
+        }
+        let capped = self
+            .frames
+            .scope_of(&frame.path)
+            .is_some_and(|s| s.budget.cost.is_some());
+        if !here && capped && entry.card.prices.is_none() {
+            return Err(HostError::Denied {
+                by: DeniedBy::Rule,
+                message: format!("`{name}` has no configured price, and a cost cap is set"),
+            });
+        }
+        Ok(entry)
     }
 }

@@ -68,6 +68,7 @@ pub const USER_ONLY_ROOTS: &[&str] = &[
     // Whether plans wait for approval, how memory is rewritten, how updates arrive.
     "plan",
     "memory.consolidate",
+    "memory.branch_writes",
     "update",
     "editor.semantic_highlighting",
     "secrets",

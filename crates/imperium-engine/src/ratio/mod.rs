@@ -76,6 +76,7 @@ mod gate;
 mod harness;
 mod hooks;
 mod host_impl;
+pub use host_impl::EMBEDDING_ALIAS;
 mod models;
 mod observe;
 mod ops;
@@ -271,6 +272,9 @@ pub struct HostConfig {
     pub throwaway_commands: bool,
     /// Whether the session has hooks, which may rewrite a call after the host classed it.
     pub hooked: bool,
+    /// The testing host that answers a suite run's `eval.task` and `eval.fixture`: a task's
+    /// `raw` is a `Json` value, which only Ratio's own host can build. `None` outside a suite.
+    pub suite_task: Option<Arc<::ratio::interp::testing::TestingHost>>,
 }
 
 /// What `session.info` answers about the session the harness runs in.
@@ -334,6 +338,7 @@ impl HostConfig {
             session: None,
             throwaway_commands: false,
             hooked: false,
+            suite_task: None,
         }
     }
 }
@@ -411,6 +416,7 @@ pub struct RatioHost {
     session: Option<Arc<dyn SessionReads>>,
     throwaway_commands: bool,
     hooked: bool,
+    suite_task: Option<Arc<::ratio::interp::testing::TestingHost>>,
     /// The artefacts this turn stored: how many, and their characters.
     stored: Mutex<(usize, usize)>,
 }
@@ -588,6 +594,7 @@ impl RatioHost {
             session: config.session,
             throwaway_commands: config.throwaway_commands,
             hooked: config.hooked,
+            suite_task: config.suite_task,
             stored: Mutex::new((0, 0)),
         })
     }
@@ -659,6 +666,12 @@ impl RatioHost {
         *lock(&self.stored) = (0, 0);
         self.approvals.new_turn();
         self.convs.new_turn();
+    }
+
+    /// Seeds this turn's random draws, for a suite run seeded by Ratio's `run_seed`. Call it
+    /// after [`new_turn`](Self::new_turn), which draws a fresh seed.
+    pub fn seed_turn(&self, seed: [u8; 32]) {
+        *lock(&self.seed) = seed;
     }
 
     /// What the turn's `@turn` entry is started with, for `session.turn`.

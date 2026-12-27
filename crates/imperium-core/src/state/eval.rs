@@ -25,6 +25,11 @@ impl DaemonState {
             .cloned()
     }
 
+    /// Runs the suite of the evaluation `prepared` in the background.
+    pub(crate) fn start_suite(&self, prepared: Arc<Prepared>, files: crate::eval::suite::Files) {
+        crate::eval::suite::start(prepared, files, self.paths.config_dir().to_path_buf());
+    }
+
     /// Forgets what the evaluation session `id` recorded, and deletes the environment the run
     /// made for its folder.
     pub(super) fn forget_eval(&self, id: &str) {
@@ -36,6 +41,7 @@ impl DaemonState {
         let Some(run) = run else {
             return;
         };
+        run.suite.cancel();
         // The run folder goes with the session, read or not.
         run.discard_sandbox();
         if let Some(env) = run.take_ephemeral_env() {

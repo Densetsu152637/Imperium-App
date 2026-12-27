@@ -11,6 +11,7 @@
 mod ratio;
 mod record;
 mod replay;
+pub(crate) mod suite;
 mod throwaway;
 pub(crate) mod variant;
 mod workflow;
@@ -76,6 +77,8 @@ pub(crate) struct EvalRun {
     subagent_harness: Mutex<Option<EvalSubagentHarness>>,
     /// What the harness's requests carried that is labelled secret.
     secrets: Mutex<Secrets>,
+    /// A `--suite` run's state.
+    pub(crate) suite: suite::Slot,
 }
 
 /// A run's Ratio harness and its last turn.
@@ -460,6 +463,7 @@ impl Prepared {
                 harness: Mutex::new(None),
                 subagent_harness: Mutex::new(None),
                 secrets: Mutex::default(),
+                suite: suite::Slot::default(),
             }),
             model,
             extra_body,
@@ -808,10 +812,12 @@ impl EvalRun {
             system_prompt_template: template,
             first_request: record.first_root.as_ref().map(|r| secrets.request(r)),
             last_request: record.last_root.as_ref().map(|r| secrets.request(r)),
-            last_reply: record
-                .last_reply
-                .as_ref()
-                .map(|reply| secrets.reply(record.last_root.as_ref(), reply)),
+            last_reply: self.suite.reply().unwrap_or_else(|| {
+                record
+                    .last_reply
+                    .as_ref()
+                    .map(|reply| secrets.reply(record.last_root.as_ref(), reply))
+            }),
             effort_sent: record.effort_sent.clone(),
             root: record.root,
             subagents: record.subagents,

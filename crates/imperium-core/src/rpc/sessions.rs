@@ -111,6 +111,7 @@ impl Connection {
                     let forbidden = self
                         .eval_forbidden()
                         .and_then(|()| self.eval_gate(&params))
+                        .and_then(|()| preview_suite_refusal(&params))
                         .err();
                     let guarded = !self.is_the_user();
                     async move {
@@ -1138,6 +1139,8 @@ impl Connection {
         if escalation && !self.eval_is_the_users() {
             self.user_only_setting_gate("let a run escalate to Consul")?;
         }
+        let mut params = params;
+        let suite = self.suite_files(&mut params)?;
         // `--sandbox require` with no throwaway sandbox: refused before a session (and so a
         // model call) exists.
         if let Some(refusal) =
@@ -1148,12 +1151,13 @@ impl Connection {
         let mut prepared = crate::eval::Prepared::new(&params.options, false)
             .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))?;
         prepared.escalation = escalation;
+        let prepared = Arc::new(prepared);
         let (session, events) = self
             .state
             .create_eval(
                 params.environment_id.as_deref(),
                 params.project_dir.as_deref(),
-                Arc::new(prepared),
+                Arc::clone(&prepared),
                 !self.eval_is_the_users(),
             )
             .map_err(|error| {
@@ -1192,6 +1196,9 @@ impl Connection {
             let _ = self.state.delete_session(&id, false);
             return Err(error);
         }
+        if let Some(files) = suite {
+            self.state.start_suite(prepared, files);
+        }
         Ok((
             SessionCreateResult {
                 session_id: session.id().to_string(),
@@ -1207,6 +1214,40 @@ impl Connection {
             },
             events,
         ))
+    }
+
+    /// The suite a request asks to run, its files read; the harness under test leaves the
+    /// session's options, so no turn of the session runs it. The files are read and written as
+    /// the daemon, so only the user may ask.
+    fn suite_files(
+        &self,
+        params: &mut SessionEvalCreateParams,
+    ) -> Result<Option<crate::eval::suite::Files>, ErrorObject> {
+        if suite_fields_unset(params) {
+            return Ok(None);
+        }
+        if !self.eval_is_the_users() {
+            return Err(ErrorObject::new(
+                codes::FORBIDDEN,
+                "only the user may run a suite: it reads and writes the files it names",
+            ));
+        }
+        let invalid = |message: String| ErrorObject::new(codes::INVALID_PARAMS, message);
+        let (Some(suite), Some(harness)) = (&params.suite, params.options.harness.take()) else {
+            return Err(invalid("a suite run needs a suite and a harness".into()));
+        };
+        if params.options.replay.is_some() || params.options.ratio_tape.is_some() {
+            return Err(invalid("a suite run takes no replay or tape option".into()));
+        }
+        crate::eval::suite::Files::load(
+            suite,
+            params.baseline.as_deref(),
+            params.keep_tapes.as_deref(),
+            params.no_wall,
+            &harness,
+        )
+        .map(Some)
+        .map_err(invalid)
     }
 
     pub(super) fn agent_of(
@@ -1722,5 +1763,56 @@ mod history_after_tests {
         assert_eq!(history_after(all.clone(), Some(3)), vec![4]);
         assert_eq!(history_after(all.clone(), Some(4)), Vec::<i32>::new());
         assert_eq!(history_after(all, Some(u64::MAX)), Vec::<i32>::new());
+    }
+}
+
+/// A prompt preview runs nothing, so it refuses the suite fields rather than drop them unread.
+fn preview_suite_refusal(params: &SessionEvalCreateParams) -> Result<(), ErrorObject> {
+    if suite_fields_unset(params) {
+        return Ok(());
+    }
+    Err(ErrorObject::new(
+        codes::INVALID_PARAMS,
+        "a prompt preview takes no suite, baseline, keep_tapes or no_wall",
+    ))
+}
+
+/// Whether a request asks for no suite evaluation.
+fn suite_fields_unset(params: &SessionEvalCreateParams) -> bool {
+    params.suite.is_none()
+        && params.baseline.is_none()
+        && params.keep_tapes.is_none()
+        && !params.no_wall
+}
+
+#[cfg(test)]
+mod suite_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn any_suite_field_makes_a_suite_request_and_a_plain_one_is_not() {
+        let request = |field: Option<(&str, serde_json::Value)>| {
+            let mut value = json!({"options": {
+                "model": {"base_url": "http://127.0.0.1:1/v1", "model_id": "m"},
+            }});
+            if let Some((name, set)) = field {
+                value[name] = set;
+            }
+            serde_json::from_value::<SessionEvalCreateParams>(value).unwrap()
+        };
+        assert!(suite_fields_unset(&request(None)));
+        for field in [
+            ("suite", json!("s.toml")),
+            ("baseline", json!("r.json")),
+            ("keep_tapes", json!("tapes")),
+            ("no_wall", json!(true)),
+        ] {
+            let name = field.0;
+            let asked = request(Some(field));
+            assert!(!suite_fields_unset(&asked), "{name}");
+            assert!(preview_suite_refusal(&asked).is_err(), "{name}");
+        }
     }
 }

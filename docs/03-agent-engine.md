@@ -3046,3 +3046,23 @@ A subagent passes its own gate, every delegator's and the session's. A gate that
 delegator that cannot be restored, denies the call. A resumed session applies its pinned gate again.
 
 Declassifying (`session.declassify_challenge`, `session.declassify`) is served to the installed desktop app alone, which shows a native dialog first; the challenge is single-use, bound to one session and connection, and expires after two minutes. It is refused while a turn runs, is journalled as `conversation_declassified`, and lifts the labels of the main conversation only: subagents labelled from it stay labelled.
+### Scored suites (`run --suite`)
+
+`imperium run --headless --suite <file> --harness <package> --root-model <url> [--baseline <report>] [--keep-tapes <dir>] [--no-wall]` has the daemon run a Ratio suite on the run's endpoint and prints Ratio's report as Ratio wrote it, followed by the comparison when `--baseline` is given. Ratio does the running, scoring (scripted by `ratio_fixtures.scorer_model`, or `"self"`) and comparing; runs are one at a time, in task id then run order. Only the user may ask: the daemon reads and writes the files the request names. The runs' host has no tools, so no command runs and nothing is written but the tapes of `--keep-tapes`. `--cost-ceiling` and `--token-ceiling` cover every run together; once one is used up, or the run is cancelled or past `--timeout-s`, no further run starts, the suite fails and the error names the runs not started (no report is printed then). Exit code 0 when the suite completed, 1 on a package or scorer error, a baseline that does not compare (the field is named) or a stopped suite, 2 for usage or an unreadable file.
+
+## Token counts for Ratio programs (implemented)
+
+A program's count is `Exact` when the named model's own tokenizer answers: bare text through
+`/tokenize` (vLLM takes `{"model", "prompt"}` there), a rendered request through
+`/apply-template` and then `/tokenize`. Otherwise it is `Estimated`: a supervised local model
+(asking would take a slot), no tokenizer, a 404, error or 5 s timeout, or a rendered request on
+vLLM. Labelled text is never sent to a hosted endpoint, and no redirect is followed.
+
+## `model.embed` for Ratio programs (implemented)
+
+The named model, else `memory.embedding_model`, is called at `<base>/embeddings` in batches of
+16 (5 s each, no redirect), and each batch passes the session's budgets. Vectors come back in the
+reply's index order, normalised to unit length. No configured model, a supervised local model or
+an Imperium Cloud model is `Unsupported`; a failed status, a short, ragged or zero reply is
+`ModelFailed`. A labelled text goes only to an embedder on this machine, and an unpriced embedder
+elsewhere is refused while a cost cap is set.

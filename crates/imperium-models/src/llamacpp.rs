@@ -40,6 +40,27 @@ pub async fn count_tokens(
     Ok(tokens.tokens.len() as u64)
 }
 
+/// vLLM's count of `text` for `model` (`POST /tokenize` at the server root), with no BOS.
+pub(crate) async fn vllm_count_tokens(
+    http: &reqwest::Client,
+    endpoint: &Endpoint,
+    model: &str,
+    text: &str,
+) -> Result<u64, ModelError> {
+    #[derive(Deserialize)]
+    struct Count {
+        count: u64,
+    }
+    let url = format!("{}/tokenize", server_root(&endpoint.base_url));
+    let body = json!({"model": model, "prompt": text, "add_special_tokens": false});
+    let response = send(authorize(http.post(url).json(&body), endpoint)).await?;
+    let count: Count = response
+        .json()
+        .await
+        .map_err(|error| ModelError::Decode(format!("tokenize response: {error}")))?;
+    Ok(count.count)
+}
+
 /// The number of tokens the server's chat template renders for `messages` and `tools` (in the
 /// OpenAI wire shapes), from `POST /apply-template` and the tokenizer. Templates rewrite tool
 /// definitions (their own instructions, differently spaced JSON), so this is what the model

@@ -26,6 +26,8 @@ use tokio::net::TcpListener;
 
 #[path = "headless_eval/doctrine_lanes.rs"]
 mod doctrine_lanes;
+#[path = "headless_eval/parity.rs"]
+mod parity;
 
 #[derive(Parser)]
 struct Wrap {
@@ -974,6 +976,10 @@ fn eval_params(workspace: &std::path::Path) -> SessionEvalCreateParams {
             subagent_harness: None,
             force_subagent_harness: false,
         },
+        suite: None,
+        baseline: None,
+        keep_tapes: None,
+        no_wall: false,
     }
 }
 
@@ -4184,4 +4190,54 @@ async fn escalation_arms_differ_only_by_the_flag_and_config_never_binds() {
         let told = |arm: &Value| arm["notices"].to_string().matches("work mode only").count();
         assert_eq!((told(&arms[0]), told(&arms[1])), (0, 1));
     }
+}
+
+/// RH-LC/E: a suite runs each task in id order on the run's endpoint and prints Ratio's report;
+/// unreadable files are usage errors, and a used-up ceiling names what did not start.
+#[tokio::test]
+async fn a_suite_runs_on_the_endpoint_and_stops_at_its_ceiling() {
+    let daemon = Daemon::start(RATIO_ON).await;
+    let dir = tempfile::tempdir().unwrap();
+    let harness = write(&dir, "probe.ratio", PROBE);
+    let suite = write(
+        &dir,
+        "suite.json",
+        r#"{"suite":"s","entry":"turn","tasks":"tasks.jsonl","runs":2,"scorer":"self","pass_at":0.5}"#,
+    );
+    write(
+        &dir,
+        "tasks.jsonl",
+        "{\"id\":\"b\",\"text\":\"second\"}\n{\"id\":\"a\",\"text\":\"first\"}\n",
+    );
+    let tapes = dir.path().join("tapes").display().to_string();
+    let (url, seen) = endpoint(vec![text_body("yes")]).await;
+    let arguments = |suite: &str, extra: &[&str]| {
+        let mut list = strings(&["--headless", "--suite", suite, "--root-model", &url]);
+        list.extend(strings(&["--harness", &harness, "--no-wall"]));
+        list.extend(strings(extra));
+        list
+    };
+    let done = daemon
+        .run(&arguments(&suite, &["--keep-tapes", &tapes]))
+        .await;
+    assert_eq!(done.code, 0, "{:#}", done.json);
+    let report: Value =
+        serde_json::from_str(done.json["suite"]["report"].as_str().unwrap()).unwrap();
+    assert_eq!(report["tasks"][0]["id"], "a");
+    assert_eq!(report["tasks"][1]["id"], "b");
+    assert_eq!(seen.lock().unwrap().len(), 4);
+    assert_eq!(std::fs::read_dir(&tapes).unwrap().count(), 4);
+
+    let missing = dir.path().join("none.json").display().to_string();
+    assert_eq!(daemon.run(&arguments(&missing, &[])).await.code, 2);
+    assert_eq!(seen.lock().unwrap().len(), 4);
+
+    // The first call's 160 tokens use the ceiling up: no further run starts.
+    let stopped = daemon
+        .run(&arguments(&suite, &["--token-ceiling", "100"]))
+        .await;
+    assert_eq!(stopped.code, 1);
+    let error = stopped.json["suite"]["error"].as_str().unwrap();
+    assert!(error.contains("a#1, b#0, b#1"), "{error}");
+    assert_eq!(seen.lock().unwrap().len(), 5);
 }

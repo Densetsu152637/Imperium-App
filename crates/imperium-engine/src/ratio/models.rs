@@ -197,6 +197,14 @@ impl ModelEntry {
     pub(super) async fn count_tokens(&self, text: &str) -> Option<u64> {
         self.calls.runtime.count_tokens(&self.model, text).await
     }
+
+    /// The tokens the model's chat template renders for `messages`, when its server says.
+    pub(super) async fn template_tokens(&self, messages: &serde_json::Value) -> Option<u64> {
+        self.calls
+            .runtime
+            .template_tokens(&self.model, messages)
+            .await
+    }
 }
 
 impl std::fmt::Debug for ModelEntry {

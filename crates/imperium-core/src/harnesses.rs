@@ -617,6 +617,43 @@ fn path_package(path: &Path, config_dir: &Path, sources: &Sources) -> Result<Res
     compiled(&registry, &format!("{label}:{stem}"), label, Some(real))
 }
 
+/// Loads the package of the scorer file `real` (canonical), as a run's suite names it.
+///
+/// # Errors
+///
+/// A file whose folder name is no package name, or a package that does not load.
+pub(crate) fn load_scorer(
+    real: &Path,
+    config_dir: &Path,
+) -> Result<imperium_engine::ratio::lang::Loaded, String> {
+    use imperium_engine::ratio::lang::{Loader, QualifiedName, StdRegistry};
+    let stem = real
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .ok_or("a scorer file has a name")?;
+    let entry = real
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = match real.parent().and_then(Path::file_name) {
+        Some(folder) if stem == "main" => folder.to_string_lossy().into_owned(),
+        _ => stem,
+    };
+    let disk = DiskPackage {
+        id: package_id(Source::Project, &stem)?,
+        root: real
+            .parent()
+            .ok_or("a scorer file has a folder")?
+            .to_path_buf(),
+        entry: RelPath::parse(&entry).map_err(|e| format!("{entry}: {e:?}"))?,
+    };
+    let registry = UserRegistry::new(config_dir, Some(disk), &Sources::none())?;
+    let name = QualifiedName::parse(&format!("project:{stem}"))
+        .map_err(|e| format!("the scorer folder's name `{stem}`: {e}"))?;
+    let loaded = Loader::new(&registry, &StdRegistry::embedded()).load(&name);
+    Ok(loaded)
+}
+
 /// Resolves what a run names as its harness: a package or the absolute path of a `.ratio` file.
 /// Only `std:` and `user:` packages and files resolve; see [`resolve_in`] for plugins' and
 /// projects'.

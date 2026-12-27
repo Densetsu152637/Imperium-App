@@ -6,7 +6,21 @@ use super::*;
 pub enum MemoryConsolidate {
     #[default]
     Off,
-    On,
+    /// The documented cadence, and what the older `on` means.
+    #[serde(alias = "on")]
+    Weekly,
+    Monthly,
+}
+
+/// `memory.branch_writes`: where a branched session's memory writes go.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryBranchWrites {
+    /// Kept aside until the branch's changes are applied.
+    #[default]
+    Overlay,
+    /// Straight into the shared memory.
+    Shared,
 }
 
 /// Global memory and environments' `Memory.md` (see docs/17-memory.md).
@@ -22,6 +36,7 @@ pub struct MemorySettings {
     pub max_recall_tokens: usize,
     /// Consolidate memories in the background (model calls).
     pub consolidate: MemoryConsolidate,
+    pub branch_writes: MemoryBranchWrites,
     /// Index session journals in the background for `session.search` and offer agents the
     /// `search_sessions` tool.
     pub session_search: bool,
@@ -44,6 +59,7 @@ impl Default for MemorySettings {
             max_index_tokens: 1500,
             max_recall_tokens: 1500,
             consolidate: MemoryConsolidate::Off,
+            branch_writes: MemoryBranchWrites::Overlay,
             session_search: true,
             session_search_scope: SessionSearchScope::Environment,
             embedding_model: String::new(),
@@ -116,6 +132,23 @@ impl MemoryCloud {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn consolidation_cadence_and_branch_writes_are_read() {
+        let read = |text: &str| toml::from_str::<MemorySettings>(text).unwrap();
+        for (text, cadence) in [
+            ("off", MemoryConsolidate::Off),
+            ("on", MemoryConsolidate::Weekly),
+            ("weekly", MemoryConsolidate::Weekly),
+            ("monthly", MemoryConsolidate::Monthly),
+        ] {
+            let text = format!("consolidate = \"{text}\"");
+            assert_eq!(read(&text).consolidate, cadence, "{text}");
+        }
+        assert_eq!(read("").branch_writes, MemoryBranchWrites::Overlay);
+        let shared = read("branch_writes = \"shared\"").branch_writes;
+        assert_eq!(shared, MemoryBranchWrites::Shared);
+    }
 
     #[test]
     fn cloud_is_read_as_it_is_spelled_and_allows_by_default() {

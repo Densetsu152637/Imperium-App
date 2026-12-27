@@ -139,8 +139,12 @@ method mcp.save
 method mcp.set_enabled
 method mcp.test
 method media.setup
+method memory.consolidate
 method memory.history
 method memory.history_purge
+method memory.overlay_apply
+method memory.overlay_drop
+method memory.overlay_list
 method memory.restore
 method memory.show
 method models.add_endpoint
