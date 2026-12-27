@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use imperium_api::{Effort, PermissionMode, ToolProvider};
 use imperium_cloud_client::key::StreamRedactor;
+use imperium_config::MemoryCloud;
 use imperium_config::RoutingSettings;
 use imperium_protocol::methods::SessionHold;
 use imperium_protocol::session::{
@@ -44,6 +45,9 @@ use tokio::task::JoinHandle;
 use imperium_config::{Enforce, MemorySettings, WritePolicy};
 use imperium_extensions::{Extensions, HookEvent, Verdict};
 use imperium_memory::environment::EnvironmentMemory;
+use imperium_memory::fused;
+use imperium_memory::policy::Cloud;
+use imperium_memory::retrieval::Embedder;
 use imperium_memory::{Scope, Store};
 use imperium_models::ChatClients;
 use imperium_workflow::ContextIndex;
@@ -351,9 +355,90 @@ pub struct SessionMemory {
     pub settings: MemorySettings,
     /// The `Memory.md` of the session's environment, when it is in one on this machine.
     pub environment: Option<EnvironmentMemory>,
+    /// The embedding model of `memory.embedding_model`, for the vector arm of retrieval.
+    pub embedder: Option<Arc<dyn Embedder>>,
+}
+
+/// How long a retrieval waits for the embedding model before it goes on without it.
+const EMBED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The vectors of `texts`, or `None` when the call fails or takes too long. It runs on a thread
+/// of its own, since retrieval is called from the runtime's threads.
+fn embed_within(embedder: &Arc<dyn Embedder>, texts: &[String]) -> Option<Vec<Vec<f32>>> {
+    let (answer, answered) = std::sync::mpsc::channel();
+    let runtime = tokio::runtime::Handle::try_current().ok();
+    let (embedder, texts) = (Arc::clone(embedder), texts.to_vec());
+    std::thread::spawn(move || {
+        let _runtime = runtime.as_ref().map(tokio::runtime::Handle::enter);
+        let _ = answer.send(embedder.embed(&texts));
+    });
+    match answered.recv_timeout(EMBED_TIMEOUT) {
+        Ok(Ok(vectors)) => Some(vectors),
+        _ => {
+            tracing::warn!("the embedding model did not answer; memories are searched without it");
+            None
+        }
+    }
 }
 
 impl SessionMemory {
+    /// What `entry` names that is gone ([`imperium_memory::stale`]). Only in an environment on
+    /// this machine.
+    pub(crate) fn missing(
+        &self,
+        entry: &imperium_memory::Entry,
+        workspace: &Workspace,
+    ) -> Option<String> {
+        if self.environment.is_none() || workspace.runtime().is_some() {
+            return None;
+        }
+        let sessions = self
+            .store
+            .dir(Scope::Global)
+            .and_then(std::path::Path::parent)
+            .and_then(std::path::Path::parent)
+            .map(|data| data.join("sessions"));
+        imperium_memory::stale::missing(entry, &workspace.roots(), sessions.as_deref())
+    }
+
+    /// Those of `pool` that bear on `text` ([`fused::retrieve`]). `send` says whether this
+    /// conversation's text may reach the embedding model at all; `memory.cloud` decides too.
+    pub(crate) fn retrieve(
+        &self,
+        pool: &[imperium_memory::Entry],
+        text: &str,
+        limit: usize,
+        send: bool,
+    ) -> Vec<imperium_memory::Entry> {
+        let cloud = match self.settings.cloud {
+            MemoryCloud::Allow => Cloud::Allow,
+            MemoryCloud::IndexOnly => Cloud::IndexOnly,
+            MemoryCloud::Deny => Cloud::Deny,
+        };
+        let query = fused::Query {
+            text,
+            paths: &[],
+            limit,
+            cloud,
+        };
+        let embedder = self.embedder.as_ref().filter(|_| send);
+        let cache = self
+            .store
+            .dir(Scope::Global)
+            .and_then(std::path::Path::parent)
+            .map(|memory| memory.join("vectors.json"));
+        let Some((embedder, cache)) = embedder.zip(cache) else {
+            return fused::retrieve(pool, &query, None);
+        };
+        let embed = |texts: &[String]| embed_within(embedder, texts);
+        let vectors = fused::Vectors {
+            model: embedder.model(),
+            cache,
+            embed: &embed,
+        };
+        fused::retrieve(pool, &query, Some(&vectors))
+    }
+
     pub(crate) fn environment_policy(&self) -> WritePolicy {
         self.settings.write.environment
     }

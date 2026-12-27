@@ -482,6 +482,7 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
             tools: vec![server as Arc<dyn ToolProvider>],
             extensions: extensions(config.path(), &root),
             memory: Some(SessionMemory {
+                embedder: None,
                 store: Store::new(data.path()),
                 settings: MemorySettings {
                     write: MemoryWrite {

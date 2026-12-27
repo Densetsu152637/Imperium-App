@@ -346,6 +346,7 @@ pub harness turn(turn: Turn) -> Reply
             model: Some(common::openai_model("m", setup.model_url.clone())),
             tools: vec![Arc::new(Install(Arc::clone(&installed))) as Arc<dyn ToolProvider>],
             memory: Some(SessionMemory {
+                embedder: None,
                 store: store.clone(),
                 settings: imperium_config::MemorySettings::default(),
                 environment,

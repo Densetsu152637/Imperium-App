@@ -164,6 +164,7 @@ mod tests {
             private: false,
             share,
             confidence: Confidence::Confirmed,
+            meta: Default::default(),
             path: std::path::PathBuf::new(),
         }
     }
