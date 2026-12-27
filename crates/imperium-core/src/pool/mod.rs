@@ -17,6 +17,7 @@
 //! channel again ([`client`]) to each one the user paired it with as such, and to nothing else,
 //! and keeps what those report ([`presence`]). Nothing goes past the local network ([`is_lan`]).
 
+mod activity;
 mod audit;
 mod availability;
 mod channel;
@@ -26,6 +27,7 @@ mod infer;
 mod listener;
 mod pairing;
 mod peers;
+mod placement;
 mod presence;
 mod requests;
 mod worker;

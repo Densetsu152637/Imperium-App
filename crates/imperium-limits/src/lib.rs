@@ -39,6 +39,8 @@ mod notify;
 mod process_identity;
 mod registry;
 mod supervision;
+#[cfg(windows)]
+pub mod user_presence;
 #[cfg(target_os = "linux")]
 use linux as backend;
 pub use supervision::TreeExit;

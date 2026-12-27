@@ -232,6 +232,41 @@ each worker (remembered in `<data>/pool/notices.json`).
 `-32005`, and so does everyone on a server. A build without the `pool` feature answers every
 `pool.*` call with "not available in this build" and has no pool listener.
 
+### When a worker takes work
+
+By default (`pool.worker.when = "idle_or_away"`) a worker takes work only while none of its
+user's sessions runs a turn, the machine is not under load, and there was no keyboard or mouse
+input for `pool.worker.idle_s`; `away` waits `away_s` instead and `always` ignores input. A call
+that is running stops within a few seconds when the user comes back, the computer goes on battery
+(without `pool.worker.on_battery`) or another program takes the GPU, the model is unloaded if
+nothing else uses it, and the sender runs the call on its own model.
+
+- **Input.** Windows reads the time of the last input, macOS `ioreg` (`HIDIdleTime`), Linux
+  `xprintidle` (X11). A Linux computer with no graphical session counts as having nobody at it. A
+  session whose idle time cannot be read (Wayland, no `xprintidle`) counts as its user being
+  present, and `imperium pool status` says so.
+- **GPU.** With `pool.worker.gpu = "pause"`: a program other than Imperium's own above 30 % GPU
+  utilisation in two samples, or above 10 % while holding more than 1 GiB, as `nvidia-smi pmon`
+  reports. Where that cannot be read (macOS, AMD, Intel, a driver that gives no figures), the GPU
+  counts as free.
+- **Power.** Windows, macOS (`pmset`) and Linux (`/sys/class/power_supply`) say mains or battery.
+- **Review of what these use.** No package was added: two features of the already pinned
+  `windows-sys` (MIT or Apache-2.0), wrapped in one module of `imperium-limits`, and tools of the
+  operating system run without a shell. Nothing is hooked or recorded and nothing is sent anywhere.
+  `pool.worker.hours` is not enforced yet.
+
+### Placing subagents on workers
+
+A subagent's **local** model calls can run on a worker; its tools run here under this session's
+permissions. `spawn_agent`'s `machine` argument, or `machine:` in one of your own agent files
+(not a repository's or a plugin's), names the worker, and `here` keeps it on this computer. With
+`pool.dispatch.auto` (off by default) read-only subagents move without being asked: a worker that
+already has the model loaded wins, then the one with the most free GPU memory. A worker that is
+busy, in use, not connected, not one you may send work to, or does not offer the model is never
+chosen, and the subagent runs here with the reason shown. Hosted models and labelled conversations
+never move, a task confined to local models moves only with `pool.counts_as_local = "lan"`, and
+`pool.dispatch.writers = "never"` keeps writing subagents here.
+
 ## Notifications
 
 Push notifications need a relay to Apple/Google push services; payloads carry only an opaque ID,
