@@ -1685,6 +1685,28 @@ mod tests {
         assert!(!state.settings().daemon.server);
     }
 
+    /// Only text a person typed, from that person, may offer a workflow run: not what
+    /// `mcp-serve`, a schedule or an agent sends, and not a caller that is not the user.
+    #[test]
+    fn only_a_persons_typed_message_may_trigger_a_workflow() {
+        let user = handshaken().as_desktop_app_for_tests();
+        let other = Connection::new(Arc::clone(&user.state));
+        let send =
+            |typed: bool, agent: Option<&str>| imperium_protocol::methods::SessionSendParams {
+                session_id: "s".into(),
+                text: "swarm this".into(),
+                mode: None,
+                agent_id: agent.map(Into::into),
+                confirm_budget: None,
+                attachments: Vec::new(),
+                typed,
+            };
+        assert!(user.may_trigger_workflow(&send(true, None)));
+        assert!(!user.may_trigger_workflow(&send(false, None)));
+        assert!(!user.may_trigger_workflow(&send(true, Some("t1"))));
+        assert!(!other.may_trigger_workflow(&send(true, None)));
+    }
+
     /// `session.compare` branches a session, copying its environment, agent and starter, and
     /// sends the message into every branch; `session.queue` `edit` and `steer` rewrite or promote
     /// a turn's text; `session.merge` writes a branch's files into its source. In a session that

@@ -142,6 +142,21 @@ impl Agent {
             .ok_or_else(|| "you have no place on a shared board".into())
     }
 
+    /// Asks whether to run a workflow. Only a "yes" agrees: a blank answer, no answer in time
+    /// and a closing session do not.
+    pub(crate) async fn confirm_workflow(&self, question: String) -> bool {
+        let questions = [Question {
+            question,
+            options: vec!["Yes".into(), "No".into()],
+            recommended: "No".into(),
+        }];
+        matches!(
+            self.pause_for_answers(&questions).await,
+            Ok((answers, false))
+                if answers.first().is_some_and(|a| a.trim().eq_ignore_ascii_case("yes"))
+        )
+    }
+
     /// Pauses the agent, with no model calls, until the user answers the batch from any client.
     pub(in crate::agent) async fn ask_user(&self, arguments: &str) -> Result<String, String> {
         #[derive(Deserialize)]

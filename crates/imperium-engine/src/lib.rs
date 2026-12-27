@@ -119,5 +119,6 @@ pub fn default_resume_policy() -> imperium_protocol::session::ResumePolicy {
 
 mod workflow_run;
 pub use workflow_run::{
-    WORKFLOW_TEXT_CHARS, WorkflowGuard, WorkflowNote, WorkflowSink, WorkflowSlot, WorkflowStarter,
+    WORKFLOW_TEXT_CHARS, WorkflowGuard, WorkflowNote, WorkflowOffer, WorkflowSink, WorkflowSlot,
+    WorkflowStarter,
 };

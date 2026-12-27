@@ -608,24 +608,37 @@ impl Session {
         text: String,
         starter: crate::workflow_run::WorkflowStarter,
     ) -> Result<(), SessionClosed> {
+        let offer = crate::workflow_run::WorkflowOffer { starter, ask: None };
+        self.send_with_offer(text, Vec::new(), offer).map(drop)
+    }
+
+    /// A queued message a person typed, with its attachments, whose turn is offered
+    /// `run_workflow` as `offer` says. Answers the message's id.
+    pub fn send_with_offer(
+        &self,
+        text: String,
+        attachments: Vec<Attachment>,
+        offer: crate::workflow_run::WorkflowOffer,
+    ) -> Result<String, SessionClosed> {
         let id = self.inboxes.next_id();
-        let offers = &self.controls.workflow_offers;
-        offers
+        self.controls
+            .workflow_offers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id.clone(), starter);
+            .insert(id.clone(), offer);
         self.commands
             .send(Command::Message(QueuedMessage {
-                id,
+                id: id.clone(),
                 text,
                 steer: false,
-                attachments: Vec::new(),
+                attachments,
                 user_typed: true,
                 priority: Default::default(),
                 sender: Default::default(),
                 count: Default::default(),
             }))
-            .map_err(|_| SessionClosed)
+            .map_err(|_| SessionClosed)?;
+        Ok(id)
     }
 
     /// Tells the root agent, at the next safe point of a turn, how a run it started ended.
@@ -776,7 +789,15 @@ impl Session {
         id: &str,
         text: String,
     ) -> Result<(), QueueError> {
-        self.inboxes.edit(agent_id.unwrap_or(ROOT_AGENT), id, text)
+        self.inboxes
+            .edit(agent_id.unwrap_or(ROOT_AGENT), id, text)?;
+        // The new text is not what the offer was made for, and anyone may have written it.
+        self.controls
+            .workflow_offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id);
+        Ok(())
     }
 
     /// Drops a message that has not been delivered yet.

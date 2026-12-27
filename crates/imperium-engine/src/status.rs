@@ -123,7 +123,7 @@ pub(crate) struct Controls {
     pub(crate) workflow: std::sync::OnceLock<Arc<crate::workflow_run::WorkflowGuard>>,
     /// Messages that may start a workflow run, by id, until their turn takes them.
     pub(crate) workflow_offers:
-        Mutex<std::collections::HashMap<String, crate::workflow_run::WorkflowStarter>>,
+        Mutex<std::collections::HashMap<String, crate::workflow_run::WorkflowOffer>>,
     /// Whether the session's running turn was given up for good (`Session::abandon_kept_turn`):
     /// not even a stop holds it then.
     turn_abandoned: std::sync::atomic::AtomicBool,

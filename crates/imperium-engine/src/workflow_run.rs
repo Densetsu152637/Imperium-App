@@ -216,3 +216,11 @@ pub type WorkflowStarter = Arc<
         + Send
         + Sync,
 >;
+
+/// What one message is offered: the tool's starter, and the question to put to the user first
+/// when their words were not plainly an order. No "yes" means no tool.
+#[derive(Clone)]
+pub struct WorkflowOffer {
+    pub starter: WorkflowStarter,
+    pub ask: Option<String>,
+}

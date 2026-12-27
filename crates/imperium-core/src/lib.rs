@@ -83,6 +83,7 @@ mod token;
 mod voice;
 mod watchdog;
 mod workflow_runs;
+mod workflow_trigger;
 mod workspaces;
 mod worktrees;
 mod writers;

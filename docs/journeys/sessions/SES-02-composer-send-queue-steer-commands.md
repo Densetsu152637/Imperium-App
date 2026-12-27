@@ -58,3 +58,7 @@ What changed
 - 2026-12-23 BUG-730: step 10: a short scroll bar drag leaves the end; a wheel turn that cannot move the transcript, and content growing above the view, do not change following (#730).
 - 2026-12-26 APP-638 covers recovery in steps 1 and 7 when the composer already holds a newer draft.
 - 2026-12-26 APP-STAGE/COMMENT keeps the selection button and input within the window at step 9 and suspends them while Session is unavailable.
+- 2026-12-27 WF-ENG/TRIGGER: a sent (not steered) message such as "swarm the tests" offers a
+  workflow run for that turn; a doubtful one ("a swarm of bees") first shows a question card with
+  Yes and No (No recommended, no answer means no run). Quoted, code and negated words do nothing.
+  Not yet walked.

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use imperium_engine::{Session, WorkflowGuard, WorkflowStarter};
+use imperium_engine::{Session, WorkflowGuard, WorkflowOffer, WorkflowStarter};
 use imperium_protocol::methods::{
     WORKFLOW_DEFAULT_BUDGET_TOKENS, WORKFLOW_DEFAULT_LIMIT, WORKFLOW_DEFAULT_MAX_AGENTS,
     WORKFLOW_DEFAULT_WALL_SECONDS, WORKFLOW_SESSION_KIND, WorkflowEvent, WorkflowInfo,
@@ -13,6 +13,8 @@ use imperium_protocol::methods::{
     WorkflowsRunParams, WorkflowsRunResult, WorkflowsStop, WorkflowsStopResult,
 };
 use serde_json::Value;
+
+use crate::workflow_trigger;
 
 use super::*;
 use crate::DaemonState;
@@ -315,20 +317,39 @@ impl DaemonState {
                 let session = state
                     .session(&parent)
                     .ok_or("the starting session is not running")?;
-                let params = WorkflowsRunParams {
-                    workflow,
-                    args: (!args.is_null()).then_some(args),
-                    session_id: Some(parent),
-                    environment_id: None,
-                    read_only: false,
-                    limits: None,
-                    resume: None,
-                    hosted_strong: false,
-                };
+                let params = offered_run(workflow, args, parent);
                 state
                     .start_workflow(params, Some(session))
                     .map_err(|error| error.message)
             })
+        })
+    }
+
+    /// What a typed message's own words offer in session `session_id`: `run_workflow` for
+    /// that turn with the matched tier preset, or `None`. The caller has checked that a person
+    /// typed `text`.
+    pub(super) fn workflow_offer(
+        self: &Arc<Self>,
+        session_id: &str,
+        text: &str,
+    ) -> Option<WorkflowOffer> {
+        let session = self.session(session_id)?;
+        if self.summary(&session).kind.as_deref() == Some(WORKFLOW_SESSION_KIND) {
+            return None;
+        }
+        let found = workflow_trigger::detect(
+            &self.settings().workflow,
+            self.paths.data_dir(),
+            crate::state::bundled_pack(),
+            text,
+        )?;
+        let start = self.workflow_starter(session_id);
+        let tier = found.tier;
+        Some(WorkflowOffer {
+            starter: Arc::new(move |workflow, args| {
+                start(workflow, workflow_trigger::with_tier(args, tier))
+            }),
+            ask: (!found.clear).then(|| workflow_trigger::question(tier)),
         })
     }
 
@@ -344,5 +365,31 @@ impl DaemonState {
         session
             .send_offering_workflow(text, self.workflow_starter(session_id))
             .is_ok()
+    }
+}
+
+/// The run a `run_workflow` call starts. A trigger or a request opts in to the workflow only:
+/// hosted `strong` stays off, whatever the arguments say.
+fn offered_run(workflow: String, args: Value, parent: String) -> WorkflowsRunParams {
+    WorkflowsRunParams {
+        workflow,
+        args: (!args.is_null()).then_some(args),
+        session_id: Some(parent),
+        environment_id: None,
+        read_only: false,
+        limits: None,
+        resume: None,
+        hosted_strong: false,
+    }
+}
+
+#[cfg(test)]
+mod offer_tests {
+    #[test]
+    fn a_trigger_match_does_not_turn_on_hosted_strong() {
+        let args =
+            crate::workflow_trigger::with_tier(serde_json::json!({"hosted_strong": true}), 3);
+        let params = super::offered_run("std:x".into(), args, "s".into());
+        assert!(!params.hosted_strong);
     }
 }

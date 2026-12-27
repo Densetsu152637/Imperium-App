@@ -596,7 +596,17 @@ session.
   offered it by a user client; agents and workflow sessions never have it. It returns the run's
   session id at once, and the run's end reaches the starting session as a background notice. The
   run inherits the starter's mode, read-only state, schedule mark and unattended and capped
-  limits. The message flag that offers the tool is not in the protocol yet.
+  limits.
+- **Swarm trigger.** A message is offered the tool by its own words: `session.send` with `typed`,
+  to the root agent, from a person (their own client or a paired device). Text from `mcp-serve`,
+  schedules, agents, tool results, files or web pages never is. The words and tiers come from
+  `orchestrations/triggers.json` of a user-pinned pack, else the bundled one; listed and project
+  folders are not read. Code, quoted text and `>` lines are ignored, and a negated phrase does
+  nothing. A phrase that starts an order, or is followed by "this", "it", "the", "on" or "at",
+  is clear; any other hit asks "Run this as a workflow swarm (tier N)?" before the first model
+  call, and only "Yes" offers the tool. The matched tier (1 to 3) replaces the run's `tier`
+  argument. A match never turns on hosted `strong`. `workflow.triggers = off` or
+  `workflow.enabled = false` turns matching off. Steering messages never match.
 
 ### Pack packages (`pack:<pack>/<package>`)
 

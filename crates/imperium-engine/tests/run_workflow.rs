@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::routing::post;
-use imperium_engine::{ResolvedModel, Session, SessionConfig, WorkflowStarter};
+use imperium_engine::{ResolvedModel, Session, SessionConfig, WorkflowOffer, WorkflowStarter};
 use imperium_models::Endpoint;
 use imperium_protocol::session::SessionEvent;
 use imperium_tools::Workspace;
@@ -136,4 +136,59 @@ async fn run_workflow_is_offered_and_runs_only_in_the_offered_turn() {
     finish_turn(&mut events).await;
     assert!(!offered(&seen.lock().unwrap()[0]));
     assert_eq!(started.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_borderline_offer_needs_a_yes_before_the_first_model_call() {
+    let seen: Seen = Arc::default();
+    let endpoint = endpoint(Arc::clone(&seen)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let session = Session::spawn(SessionConfig {
+        model: Some(ResolvedModel {
+            spec: "fake:model".into(),
+            endpoint,
+            model: "model".into(),
+            local: false,
+            context_window: None,
+            kind: "openai".into(),
+            reasoning: None,
+            pricing: None,
+        }),
+        max_steps: 5,
+        ..common::session_config(
+            "test".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join(".journal/test.jsonl"),
+        )
+    })
+    .unwrap();
+    let mut events = session.subscribe();
+    for (answer, agreed) in [("No", false), ("", false), ("Yes", true)] {
+        seen.lock().unwrap().clear();
+        let starter: WorkflowStarter = Arc::new(|_, _| Box::pin(async { Ok("run-1".to_string()) }));
+        let ask = Some("Run this as a workflow swarm (tier 2)?".to_string());
+        session
+            .send_with_offer(
+                "a swarm of bees".into(),
+                Vec::new(),
+                WorkflowOffer { starter, ask },
+            )
+            .unwrap();
+        let request_id = loop {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("an event within 10 s")
+                .unwrap();
+            if let SessionEvent::QuestionsAsked { request_id, .. } = event.event {
+                break request_id;
+            }
+        };
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "asked before any model call"
+        );
+        session.answer(request_id, vec![answer.into()]).unwrap();
+        finish_turn(&mut events).await;
+        assert_eq!(offered(&seen.lock().unwrap()[0]), agreed, "{answer:?}");
+    }
 }
