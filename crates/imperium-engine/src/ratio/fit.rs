@@ -30,6 +30,7 @@ use imperium_api::framing::ratio::{DATA_LINE, frame_data};
 use imperium_api::{ChatMessage, ToolSpec};
 use imperium_protocol::session::TokenCountMethod;
 
+use super::ProfileHook;
 use super::chat::{ChatCall, chat_message, collect};
 use super::conv::Snapshot;
 use super::lock;
