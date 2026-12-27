@@ -2096,7 +2096,10 @@ fn a_restart_delivers_a_started_sessions_report_and_keeps_the_days_count() {
     let log: Log = Arc::default();
     let gate: Gate = Arc::new(tokio::sync::watch::channel(false).0);
     let url = server.block_on(fake_model_gated(Arc::clone(&log), Arc::clone(&gate)));
-    let counts = || std::fs::read_to_string(home.path().join("agent-starts.json")).unwrap();
+    let data = imperium_config::Paths::under(home.path())
+        .data_dir()
+        .to_path_buf();
+    let counts = || std::fs::read_to_string(data.join("agent-starts.json")).unwrap();
 
     let first = runtime();
     let before = first.block_on(async {

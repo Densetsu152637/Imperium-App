@@ -368,7 +368,9 @@ async fn a_task_that_names_no_permission_stores_auto_and_the_first_folder() {
     assert_eq!(task["catchup_max"], 3);
     // The user's own task is approved as it is made, for exactly what is stored.
     let approved = hash_of(&task["approved_hash"]);
-    let row = rows(&mut app).into_iter().find(|row| row["id"] == task["id"]);
+    let row = rows(&mut app)
+        .into_iter()
+        .find(|row| row["id"] == task["id"]);
     let row = row.unwrap();
     assert_eq!(row["approved"], true, "{row}");
     assert_eq!(row["hash"], approved.as_str(), "{row}");
