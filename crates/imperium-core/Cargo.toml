@@ -146,7 +146,7 @@ imperium-api = { path = "../imperium-api", features = ["cloud-test-origins"] }
 imperium-client = { path = "../imperium-client" }
 imperium-cloud-fake = { path = "../imperium-cloud-fake" }
 imperium-config = { path = "../imperium-config" }
-imperium-core = { path = ".", features = ["testing", "test-hooks", "pool", "pool-relay"] }
+imperium-core = { path = ".", features = ["testing", "test-hooks", "pool", "pool-relay", "handover"] }
 imperium-github = { path = "../imperium-github", features = ["test-host"] }
 imperium-github-fake = { path = "../imperium-github-fake" }
 imperium-relay-fake = { path = "../imperium-relay-fake" }
