@@ -175,6 +175,8 @@ impl Connection {
                 sessions.extend(self.state.archived_sessions());
                 // Sessions that could not be loaded stay listed, with the reason.
                 sessions.extend(self.state.unloadable_sessions());
+                // Review sessions are the daemon's own work.
+                sessions.retain(|s| !self.state.initiative().is_review_session(&s.session_id));
                 Ok(SessionListResult { sessions })
             }),
             SessionExport::NAME => call_later::<SessionExport, _>(
