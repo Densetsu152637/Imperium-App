@@ -46,6 +46,7 @@ mod marketplaces;
 mod mcp;
 mod merge;
 mod mod_install;
+mod model_check;
 mod model_config;
 mod mods;
 mod onboarding;

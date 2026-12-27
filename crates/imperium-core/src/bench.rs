@@ -354,7 +354,7 @@ pub(crate) fn fingerprint(
 }
 
 /// The fingerprint and description for models of `runtime` on this machine.
-fn current_fingerprints(state: &DaemonState, runtime: &str) -> (String, String) {
+pub(crate) fn current_fingerprints(state: &DaemonState, runtime: &str) -> (String, String) {
     match state.local_runtime() {
         Some(local) => {
             let (pack, server) = local.server();

@@ -110,7 +110,7 @@ pub(crate) enum FoldersCommand {
 /// Runs one `imperium models` subcommand.
 pub(crate) fn run(command: ModelsCommand) -> anyhow::Result<()> {
     match command {
-        ModelsCommand::Check { .. } => super::not_available("models check"),
+        ModelsCommand::Check { model } => crate::model_check::run(model),
         ModelsCommand::Local => local::list(),
         ModelsCommand::Unload { model } => resources::unload(model),
         ModelsCommand::Files { repo, revision } => pull::files(repo, revision),

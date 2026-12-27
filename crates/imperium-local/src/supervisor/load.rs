@@ -76,6 +76,9 @@ impl Supervisor {
             cache_room,
             on_cpu,
         } = chosen;
+        if mode == AcquireMode::NoSwap && !evict.is_empty() {
+            return Err(format!("needs eviction of {}", evict.join(", ")));
+        }
         // Out of the loaded set at once, so nobody takes a slot on them while they are saved.
         let victims: Vec<_> = evict
             .iter()

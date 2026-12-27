@@ -10,6 +10,8 @@ pub(super) enum AcquireMode {
     LoadedOnly,
     Automatic(Reason),
     UserTest,
+    /// A call that loads only if nothing loaded has to be swapped out for it.
+    NoSwap,
 }
 
 impl AcquireMode {
@@ -18,6 +20,7 @@ impl AcquireMode {
             Self::LoadedOnly => Reason::Call,
             Self::Automatic(reason) => reason,
             Self::UserTest => Reason::Request,
+            Self::NoSwap => Reason::Call,
         }
     }
 }
@@ -70,7 +73,7 @@ impl Supervisor {
         };
         let waiting = &adm.waiting;
         loop {
-            if matches!(mode, AcquireMode::Automatic(_))
+            if matches!(mode, AcquireMode::Automatic(_) | AcquireMode::NoSwap)
                 && let Some(problem) = self.recovery_problem(id)
             {
                 return Err(problem.into());
