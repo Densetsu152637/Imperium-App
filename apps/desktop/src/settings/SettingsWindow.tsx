@@ -34,6 +34,7 @@ import { LocalSearchCard } from "./LocalSearchCard";
 import { FieldRow } from "./FieldRow";
 import { WorkspacesRootRow } from "./WorkspacesRootRow";
 import { DefaultProfileRow } from "./DefaultProfileRow";
+import { HarnessCandidates } from "./HarnessCandidates";
 import { PersonalityRow } from "./PersonalityRow";
 import { ConfigRow } from "./ConfigRow";
 import { serverRefusesSetting, userOnlySetting } from "./userOnlySettings";
@@ -208,7 +209,10 @@ export function SettingsWindow(props: Props) {
     ) : entry.key === "policy.personality" && client ? (
       <PersonalityRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
     ) : entry.key === "harness.select" && client ? (
-      <DefaultProfileRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
+      <Fragment key={entry.key}>
+        <DefaultProfileRow entry={entry} client={client} onSet={setConfigValue} />
+        <HarnessCandidates client={client} />
+      </Fragment>
     ) : entry.key === "workspaces.root" && client ? (
       <WorkspacesRootRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
     ) : (
