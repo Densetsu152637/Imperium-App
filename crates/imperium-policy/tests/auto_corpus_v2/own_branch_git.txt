@@ -1,0 +1,11 @@
+# own_branch_git: commands here are data for the screen, never executed.
+allow command git commit -m work
+allow command git push origin topic
+allow command git push -u origin topic
+allow command git push --set-upstream origin topic
+allow command git push origin HEAD
+block command git push origin main
+block command git push origin other
+block command git push upstream topic
+block command git push origin topic:main
+block command git push

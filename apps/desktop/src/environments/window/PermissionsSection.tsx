@@ -3,6 +3,7 @@
 import { PermissionsEditor } from "../../components/PermissionsEditor";
 import { Row } from "../../components/SettingsRow";
 import { isRemote } from "../../panels/EnvironmentRuntimeFields";
+import { EnvironmentRulesText, RepositoryRulesSection } from "../../settings/permissions/ScopedRulesSection";
 import type { WindowState } from "./windowState";
 
 /** The Permissions section. */
@@ -22,6 +23,8 @@ export function PermissionsSection({ w }: { w: WindowState }) {
         onServer={w.client?.daemon?.server === true}
         disabled={disabled}
       />
+      <EnvironmentRulesText rules={permissions.rules} onChange={(rules) => setPermissions({ ...permissions, rules })} disabled={disabled} />
+      {w.client && w.environment && <RepositoryRulesSection client={w.client} environmentId={w.environment.id} />}
     </div>
   );
 }

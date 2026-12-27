@@ -67,7 +67,9 @@ use imperium_protocol::methods::{
     SystemLease, SystemLeaseParams, SystemLeaseResult, SystemLifetime, SystemLifetimeParams,
 };
 use imperium_protocol::permissions::{
-    PermissionsAddRule, PermissionsGet, PermissionsGetParams, PermissionsSet,
+    PermissionsAddRule, PermissionsApproveBlock, PermissionsApproveBlockResult, PermissionsBlocks,
+    PermissionsBlocksResult, PermissionsGet, PermissionsGetParams, PermissionsScopedGet,
+    PermissionsScopedSet, PermissionsSet,
 };
 use imperium_protocol::session::AgentEvent;
 use imperium_protocol::{PROTOCOL_VERSION, ProtocolVersion};
@@ -1315,6 +1317,14 @@ mod tests {
             ),
             (PermissionsSet::NAME, json!({"grants": [], "rules": []})),
             (
+                PermissionsScopedSet::NAME,
+                json!({"scope": "user", "allow": ["Bash(*)"]}),
+            ),
+            (
+                PermissionsApproveBlock::NAME,
+                json!({"session_id": session, "block_id": "x"}),
+            ),
+            (
                 PermissionsAddRule::NAME,
                 json!({"rule": {"tool": "*", "pattern": "", "action": "allow"}}),
             ),
@@ -1839,6 +1849,28 @@ mod tests {
         }
         // Nothing was committed: the folder is not even a repository.
         assert!(!dir.path().join(".git").exists());
+    }
+
+    /// Scoped rules read back as saved, and an older client's `permissions.set` keeps them.
+    #[tokio::test]
+    async fn scoped_rules_round_trip_and_outlive_an_older_clients_save() {
+        let mut user = handshaken().as_desktop_app_for_tests();
+        let saved = result_of(&user.handle_text(&request(
+            2,
+            PermissionsScopedSet::NAME,
+            json!({"scope": "user", "allow": ["Bash(cargo test *)"], "ask": ["Bash(rm *)"],
+                   "deny": ["Read(./.env)"]}),
+        )));
+        let old = user.handle_text(&request(
+            3,
+            PermissionsSet::NAME,
+            json!({"grants": [], "rules": []}),
+        ));
+        assert_eq!(error_code(&old), None, "{:?}", old.response);
+        let read = result_of(&user.handle_text(&request(4, PermissionsScopedGet::NAME, json!({}))));
+        assert_eq!(read, saved);
+        assert_eq!(read["scopes"][0]["allow"], json!(["Bash(cargo test *)"]));
+        assert_eq!(read["scopes"][0]["deny"], json!(["Read(./.env)"]));
     }
 
     /// When an environment's own permissions change, its sessions' summaries are announced

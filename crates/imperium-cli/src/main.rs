@@ -143,6 +143,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Daemon { command } => commands::daemon::run(command),
         Command::Limits { command } => commands::limits::run(command),
         Command::Permissions { command } => commands::permissions::run(command),
+        Command::Hooks { command } => commands::hooks::run(command),
         Command::AutoMode { command } => commands::auto_mode::run(command),
         Command::Sandbox { command } => commands::sandbox::run(command),
         Command::Project { command } => commands::project::run(command),

@@ -30,6 +30,7 @@ import { groupEntries } from "./configGroups";
 import { FIELDS, type Field } from "./fields";
 import { CONFIG_SECTIONS, APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, SERVERS_SECTION, TAIL_SECTIONS, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, type Section } from "./sections";
 import { WorktreeLocationNotice } from "./WorktreeLocationNotice";
+import { BrowserSitesCard } from "./BrowserSitesCard";
 import { LocalSearchCard } from "./LocalSearchCard";
 import { FieldRow } from "./FieldRow";
 import { WorkspacesRootRow } from "./WorkspacesRootRow";
@@ -40,7 +41,7 @@ import { serverRefusesSetting, userOnlySetting } from "./userOnlySettings";
 import { wideningCaller } from "../daemon/userCall";
 import { ModsSection } from "./ModsSection";
 import { AgentChangesSection } from "./AgentChangesSection";
-import { PermissionsSection } from "./PermissionsSection";
+import { PermissionsPane } from "./permissions/PermissionsPane";
 import { DataSection } from "./DataSection";
 import { AboutSection } from "./AboutSection";
 import { daemonKey, type Status } from "../shared/ConnectionBanner";
@@ -216,8 +217,8 @@ export function SettingsWindow(props: Props) {
     );
   const configRows = (entries: ConfigEntry[]) => entries.map(configRow);
   /** A pane's daemon settings under their sub-headings (S-19). */
-  const groupedRows = (pane: string) => {
-    const entries = paneEntries(config?.entries ?? [], pane);
+  const groupedRows = (pane: string, keep: (key: string) => boolean = () => true) => {
+    const entries = paneEntries(config?.entries ?? [], pane).filter((entry) => keep(entry.key));
     return (
       <>
         {entries.some(readOnly) && <ServerReadOnly />}
@@ -243,10 +244,12 @@ export function SettingsWindow(props: Props) {
     if (!paneClient) return null;
     if (id === "permissions")
       return (
-        <>
-          <PermissionsSection client={paneClient} saveOn={saveClient} />
-          {paneRows("permissions")}
-        </>
+        <PermissionsPane
+          client={paneClient}
+          saveOn={saveClient}
+          ruleRows={config && groupedRows("permissions", (key) => !key.startsWith("permissions.auto."))}
+          autoRows={config && groupedRows("permissions", (key) => key.startsWith("permissions.auto."))}
+        />
       );
     if (id === "budgets") return <BudgetsSection client={paneClient} saveOn={saveClient} />;
     if (client?.daemon?.server === true) {
@@ -295,6 +298,7 @@ export function SettingsWindow(props: Props) {
           <>
             <LocalSearchCard client={client} settings={JSON.stringify(search.map((entry) => entry.value))} />
             {rows}
+            <BrowserSitesCard client={client} />
           </>
         );
       }

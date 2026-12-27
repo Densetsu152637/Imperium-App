@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 
 use imperium_api::{
-    ContainedCall, ToolCheck, ToolContext, ToolFuture, ToolProvider, ToolSpec, parse_arguments,
+    ContainedCall, LiveCheck, SiteAnswer, ToolCheck, ToolContext, ToolFuture, ToolProvider,
+    ToolSpec, parse_arguments,
 };
 use imperium_tools::Workspace;
 use serde::Deserialize;
@@ -144,6 +145,36 @@ impl ToolProvider for WebTools {
             && self
                 .browser_tools()
                 .is_none_or(|browser| browser.always_asks(name))
+    }
+
+    fn site_gated(&self, name: &str) -> bool {
+        name.starts_with("browser_")
+            && self
+                .browser_tools()
+                .is_some_and(|browser| browser.site_gated(name))
+    }
+
+    fn check_live<'a>(&'a self, name: &'a str, arguments: &'a str) -> ToolFuture<'a, LiveCheck> {
+        Box::pin(async move {
+            match self.browser_tools() {
+                Some(browser) if name.starts_with("browser_") => {
+                    browser.check_live(name, arguments).await
+                }
+                _ => self
+                    .check(name, arguments)
+                    .map(|check| LiveCheck { check, site: None }),
+            }
+        })
+    }
+
+    fn site_answered(&self, pattern: &str, answer: SiteAnswer) {
+        if let Some(browser) = self.browser_tools() {
+            browser.site_answered(pattern, answer);
+        }
+    }
+
+    fn batch_calls(&self, name: &str, arguments: &str) -> Option<Vec<(String, String)>> {
+        self.browser_tools()?.batch_calls(name, arguments)
     }
 
     /// The browser's own answer (a batch's actions).

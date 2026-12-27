@@ -240,6 +240,26 @@ impl DaemonState {
     /// one, or `None` where the session cannot take downloads (a remote or read-only one).
     /// The folder is judged as a write by the session's workspace only when it is the default
     /// one (a folder the user named in `web.download_dir` is theirs to choose).
+    /// The browser's site grants; the first time, the user's own `web.allow_domains` become
+    /// read-only ones.
+    pub(crate) fn browser_sites(&self) -> imperium_web::SiteStore {
+        let sites =
+            imperium_web::SiteStore::new(self.paths.data_dir().join(imperium_web::SITES_FILE_NAME));
+        if let Some(layers) = self.config_layers() {
+            let allowed: Vec<String> = layers
+                .iter()
+                .filter(|layer| matches!(layer.source(), imperium_config::Source::User(_)))
+                .filter_map(|layer| layer.table().get("web")?.get("allow_domains")?.as_array())
+                .flatten()
+                .filter_map(|value| value.as_str().map(str::to_string))
+                .collect();
+            if let Err(error) = sites.migrate(&allowed) {
+                tracing::warn!(%error, "web.allow_domains was not turned into browser site grants");
+            }
+        }
+        sites
+    }
+
     pub(super) fn web_tools(
         &self,
         session_id: &str,
@@ -294,6 +314,10 @@ impl DaemonState {
                 // Shared cookies until the cookie modes have a setting (browser stage 8).
                 self.browser_service(program, web.headless)
                     .session(session_id, ProfileMode::Shared)
+                    .with_sites(
+                        Arc::new(self.browser_sites()),
+                        self.settings().browser.blocked_sites.clone(),
+                    )
             });
         Some(WebTools {
             web: Web::with_chain(
@@ -673,6 +697,44 @@ impl DaemonState {
             repository_rules,
         )?;
         envelopes::check_envelope_workspace(&options, &workspace)?;
+        // The repository's allow rules, which decide only while the user's signed record holds
+        // their hash. Read from the environment's first folder; never for an evaluation run.
+        if eval.is_none()
+            && let Some(environment) = options
+                .environment_id
+                .as_deref()
+                .and_then(|id| self.environments.get(id))
+            && !environment.runtime.is_remote()
+            && let Some(folder) = environment.folders.first()
+        {
+            let allows = imperium_config::repository_trust::session_allows(
+                self.paths.data_dir().to_path_buf(),
+                Arc::clone(self.secrets()),
+                std::path::PathBuf::from(folder),
+                environment.id.clone(),
+            );
+            let held = &env_config.repository_permissions.held_allow;
+            if let Some(hash) =
+                imperium_config::repository_trust::rules_hash(std::path::Path::new(folder), held)
+                && !imperium_config::repository_trust::is_trusted(
+                    self.paths.data_dir(),
+                    self.secrets().as_ref(),
+                    std::path::Path::new(folder),
+                    &hash,
+                )
+            {
+                notices.push(
+                    "This repository's allow rules are not trusted, so they decide nothing. To \
+                     review and trust them, run `imperium permissions trust` in its folder."
+                        .to_string(),
+                );
+            }
+            let permissions = workspace
+                .permissions()
+                .clone()
+                .with_repository_allows(allows);
+            workspace = workspace.with_permissions(permissions);
+        }
         // An evaluation session (a headless run) never starts a process on this machine, in any
         // permission mode and any tier: its commands run only in a throwaway sandbox, and none
         // exists yet. The flag is on the workspace, so every
