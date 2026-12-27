@@ -27,6 +27,7 @@ mod paths;
 mod permissions;
 mod ratio_keys;
 mod registry;
+pub mod repository_trust;
 mod sealed;
 mod secret_owners;
 mod secrets;

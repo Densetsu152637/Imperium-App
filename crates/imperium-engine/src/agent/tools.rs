@@ -2208,6 +2208,14 @@ impl Agent {
         }
         self.report_call(&effective.function.name, proxied);
         let output = self.run_effective(&effective).await;
+        // A command may have changed the repository's rules: its allows are read again.
+        let ran = self.engine_name(&effective.function.name);
+        if matches!(
+            ran.as_deref().unwrap_or(&effective.function.name),
+            "run_command" | "run_script"
+        ) {
+            self.workspace.permissions().refresh_repository_allows();
+        }
         self.with_schema_advice(&effective, proxied, output)
     }
 

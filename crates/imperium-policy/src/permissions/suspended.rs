@@ -58,6 +58,19 @@ fn left_out(rule: &Rule, kept: AutoAllowRules) -> bool {
     }
 }
 
+/// Whether an allow rule from a repository stays inert even when the user trusts it: it lets any
+/// command or agent run.
+pub(super) fn inert_repository_allow(rule: &Rule) -> bool {
+    match rule.tool() {
+        ToolPattern::Canonical(Canonical::Agent) => true,
+        ToolPattern::Canonical(Canonical::Bash) => {
+            matches!(rule.specifier(), Specifier::None)
+                || over_broad_command(command_pattern(rule.as_str())).is_some()
+        }
+        _ => false,
+    }
+}
+
 /// The text between the parentheses of a `Bash(...)` rule.
 fn command_pattern(rule: &str) -> &str {
     rule.split_once('(')
