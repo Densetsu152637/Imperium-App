@@ -11,14 +11,9 @@ on:
     - cron: "17 5 * * 3"
   workflow_dispatch:
   pull_request:
-    paths:
-      - ".github/workflows/kani.yml"
-      - "crates/imperium-policy/Cargo.toml"
-      - "crates/imperium-policy/src/auto_scope/forms.rs"
-      - "crates/imperium-policy/src/auto_scope/forms/proofs.rs"
-      - "crates/imperium-policy/src/auto_scope/words.rs"
-      - "crates/imperium-policy/src/rules/paths.rs"
-      - "scripts/ci/kani-mutants.sh"
+    # edited: a pull request moved out of a release train starts this for its new base.
+    types: [opened, synchronize, reopened, edited]
+    branches-ignore: ['release/**']
 
 permissions:
   contents: read
@@ -28,7 +23,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # No paths: filter above: GitHub reads a limited number of changed files, fewer than a release
+  # train has. A train's own pull request, and any other event, run everything.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: paths
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: >
+          bash scripts/ci/paths-changed.sh
+          '.github/workflows/kani.yml'
+          'crates/imperium-policy/Cargo.toml'
+          'crates/imperium-policy/src/auto_scope/forms.rs'
+          'crates/imperium-policy/src/auto_scope/forms/proofs.rs'
+          'crates/imperium-policy/src/auto_scope/words.rs'
+          'crates/imperium-policy/src/rules/paths.rs'
+          'scripts/ci/kani-mutants.sh'
+          'scripts/ci/paths-changed.sh'
+
   kani:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     name: kani proofs
     runs-on: ubuntu-24.04
     # Every harness runs twice (its proof and its mutant), each run at most 5 minutes.

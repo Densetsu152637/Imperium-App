@@ -10,6 +10,8 @@ name: Phone
 # Jobs skip pull requests into a release train (release/**); the train's own pull request runs them.
 on:
   pull_request:
+    # edited: a pull request moved out of a release train starts this for its new base.
+    types: [opened, synchronize, reopened, edited]
     paths:
       - .github/workflows/phone.yml
       - .github/workflows/release.yml

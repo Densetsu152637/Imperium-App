@@ -479,7 +479,8 @@ for base in experimental main; do
 done
 
 # The protocol check: a pull request into a release train that touches Rust code or the generated
-# types, never a documentation or web change, and not the train's own pull request (full suites).
+# types, never a documentation or web change, and always on the train's own pull request: node pull
+# requests start no CI, and only this mode removes the generated types before comparing them.
 protocol() { # protocol <diff base> <base ref> <head ref>
   DIFF_BASE="$1" BASE_REF="$2" HEAD_REF="$3" bash "$here/detect-train.sh" coverage |
     sed -n 's/^protocol=//p'
@@ -497,8 +498,10 @@ done
 expect "a missing diff runs the protocol check" true "$(protocol "" release/0.2.545 node)"
 expect "an unreadable diff runs the protocol check" true \
   "$(protocol 0000000000000000000000000000000000000000 release/0.2.545 node)"
-expect "the train's own pull request does not run the light protocol check" false \
-  "$(protocol "" main release/0.2.545)"
+for base in experimental main; do
+  expect "a release train into $base runs the protocol check" true "$(protocol "" "$base" release/0.2.545)"
+  expect "a direct pull request into $base leaves it to the Rust suite" false "$(protocol "" "$base" node)"
+done
 before="$(git rev-parse HEAD)"
 git mv crates/imperium-limits/src/lib.rs docs/old-limits.md
 git commit -qm "move a security path"
@@ -568,6 +571,70 @@ expect "the bundle check re-runs on a base change" true "$(
   grep -qF -- '    types: [opened, synchronize, reopened, ready_for_review, edited]' \
     "$here/../../.github/workflows/bundle-check.yml" && echo true || echo false
 )"
+# A pull request into a release train starts no hosted CI; one moved out of the train does.
+for workflow in ci bundle-check kani macos-cli-path; do
+  file="$here/../../.github/workflows/$workflow.yml"
+  trigger="$(sed -n '/^  pull_request:/,/^[^ #]/p' "$file")"
+  expect "$workflow.yml ignores pull requests into a release train" true "$(
+    grep -qF -- "    branches-ignore: ['release/**']" <<< "$trigger" && echo true || echo false
+  )"
+  expect "$workflow.yml starts on a base change" true "$(
+    grep -qE -- '^    types: \[opened, synchronize, reopened, (.*, )?edited(, .*)?\]' <<< "$trigger" &&
+      echo true || echo false
+  )"
+done
+for workflow in phone presence-live searxng-live skill-corpus advisories github-live lookup-packs; do
+  trigger="$(sed -n '/^  pull_request:/,/^[^ #]/p' "$here/../../.github/workflows/$workflow.yml")"
+  expect "$workflow.yml starts on a base change" true "$(
+    grep -qE -- '^    types: \[opened, synchronize, reopened, (.*, )?edited(, .*)?\]' <<< "$trigger" &&
+      echo true || echo false
+  )"
+done
+# The path-limited checks decide in a job: a paths: filter misses files of a large train.
+for workflow in bundle-check kani macos-cli-path; do
+  file="$here/../../.github/workflows/$workflow.yml"
+  expect "$workflow.yml has no paths filter" false "$(grep -qE '^ +paths:' "$file" && echo true || echo false)"
+  expect "$workflow.yml decides by paths-changed.sh" true "$(
+    grep -qF -- 'bash scripts/ci/paths-changed.sh' "$file" &&
+      grep -qF -- "needs.changes.outputs.run == 'true'" "$file" && echo true || echo false
+  )"
+done
+# paths_run <event> <base_ref> <head_ref>: the answer for HEAD's diff against its first parent.
+paths_run() {
+  EVENT_NAME="$1" BASE_REF="$2" HEAD_REF="$3" GITHUB_OUTPUT=/dev/stdout \
+    bash "$here/paths-changed.sh" 'watched/*' 'exact.txt' 2> /dev/null
+}
+paths_repo="$(mktemp -d)"
+(
+  cd "$paths_repo"
+  git init -q
+  git config user.email t@example.invalid
+  git config user.name t
+  git commit -q --allow-empty -m base
+  git commit -q --allow-empty -m empty
+)
+pushd "$paths_repo" > /dev/null
+expect "an unchanged path does not run" run=false "$(paths_run pull_request experimental feat/x)"
+expect "a train into experimental runs" run=true "$(paths_run pull_request experimental release/0.2.550)"
+expect "a train into main runs" run=true "$(paths_run pull_request main release/0.2.550)"
+expect "a manual or scheduled run runs" run=true "$(paths_run workflow_dispatch '' '')"
+mkdir -p watched/deep
+: > watched/deep/file
+git add -A
+git commit -qm watched
+expect "a nested watched file runs" run=true "$(paths_run pull_request experimental feat/x)"
+git mv watched/deep/file other
+git commit -qm moved
+expect "a file moved out of a watched path runs" run=true "$(paths_run pull_request experimental feat/x)"
+: > not-exact.txt
+git add -A
+git commit -qm other
+expect "another file does not run" run=false "$(paths_run pull_request experimental feat/x)"
+git checkout -q --orphan root
+git commit -qm root
+expect "an unreadable diff runs" run=true "$(paths_run pull_request experimental feat/x)"
+popd > /dev/null
+rm -rf "$paths_repo"
 full="steps.train.outputs.full == 'true' || "
 expect "ci.yml takes light and full from the branches alone" true \
   "$(wired 'bash scripts/ci/detect-train.sh coverage >> "$GITHUB_OUTPUT"')"

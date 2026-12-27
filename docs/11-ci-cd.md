@@ -8,7 +8,7 @@ updates.
 
 | Workflow            | Trigger                                              | Purpose                                       |
 | ------------------- | ---------------------------------------------------- | --------------------------------------------- |
-| `ci.yml`            | Pull requests (drafts run detect, lint and docs only), pushes to `train/**`, merge queue, nightly on `experimental`; no push to `main` or `experimental` | Required checks; `CI gate`, `CI gate (experimental)`, `CI gate (release train)` or `CI gate (staging)`, depending on the event |
+| `ci.yml`            | Pull requests (none into `release/<version>`; drafts run detect, lint and docs only), pushes to `train/**`, merge queue, nightly on `experimental`; no push to `main` or `experimental` | Required checks; `CI gate`, `CI gate (experimental)` or `CI gate (staging)`, depending on the event |
 | `build.yml`         | Called by release workflows and `bundle-check.yml` only | Builds desktop bundles and CLI archives (all OSes, or the ones its `os` input names; `arch: x64` limits it to the x86-64 bundles) |
 | `release.yml`       | Tags `v*` (for example `v0.4.0`, `v0.5.0-beta.1`)    | Main-channel GitHub Release                   |
 | `experimental.yml`  | A push to `experimental` (docs-only commits build nothing), manual run on it | Experimental-channel GitHub pre-release, each OS built and published on its own once the release pull request's CI passed it; the stability markers |
@@ -46,7 +46,7 @@ commit on `experimental` is a pull request merged after its gate passed. No fini
 none, one still running, or only cancelled ones. Pushes to `experimental` do not cancel a running
 CI (`cancel-in-progress` is false), but a queued run is cancelled when a newer push supersedes it,
 and a gate that was only cancelled never reached a verdict, so the pull request's gate decides.
-Only `CI gate` and `CI gate (experimental)` count. `CI gate (release train)` covers node checks.
+Only `CI gate` and `CI gate (experimental)` count. `CI gate (release train)`, on older commits, covers node checks only.
 `CI gate (staging)` applies only to temporary merge-train pushes. A gate with any run not yet
 completed counts as pending. A failed or timed-out gate (even beside a passed one), a cancelled or
 pending pull request gate, no single matching pull request and any API error give
@@ -93,12 +93,12 @@ into `experimental` only some of them gate (below); on every other event all of 
 **macOS legs run for main, the main merge queue, tags and temporary merge-train branches.**
 
 `needs:` waits for every leg of a matrix job, so a stuck macOS runner would hold a gate that needs
-`rust`. The gate jobs have distinct names, with the full gate using a separate name on release-node PRs:
+`rust`. The gate jobs have distinct names:
 
 | Event | `CI gate` (`gate`) | `CI gate (experimental)` (`gate-any-os`) |
 | ----- | ------------------ | ---------------------------------------- |
 | Pull request into `experimental` | skipped | runs |
-| Pull request into `release/<version>` | runs as `CI gate (release train)` | skipped |
+| Pull request into `release/<version>` | no run | no run |
 | Push to `train/**` | runs as `CI gate (staging)` with every applicable job and OS leg | skipped |
 | Everything else (pull request into `main`, push, merge queue) | runs: needs every job, every leg (`scripts/ci/gate.sh`) | skipped |
 
@@ -153,45 +153,33 @@ stability markers still run on their existing events.
 
 ### Node PRs into a release train
 
-A PR targeting `release/<version>` uses `CI gate (release train)`. Every one runs the same light
-checks, whether or not it carries the `security` label or touches a sensitive path: change
-detection, Markdown and workflow checks, Rust format and clippy, web lint and typechecking, and
-the dependency-pin checks, as applicable. The Ratio rule still requires the released tag to agree
-with the workspace lock and harness pin. Build, test, bundle and optional live suites run on the
-train's own pull request. Manual bundle runs remain available.
+A node pull request into `release/<version>` starts no hosted CI, and the train's own pull request
+into `experimental` or `main` runs the full tests; a push of a release branch starts and publishes
+nothing. The workflows do this with `branches-ignore: ['release/**']` or a job condition. A pull
+request moved from a release train to another branch starts `ci.yml` for its new base (`edited`).
 
 This repository's release trains hold up to 64 pull requests.
 
-**What merges an ordinary node pull request.** Either of two kinds of evidence, on the exact head
-being merged: green fast checks (`CI gate (release train)`), or, under `merge_evidence:
-local-proof`, a verified local-proof receipt plus a converged critic. The maintainer merging checks
-the receipt; no workflow does. The setting and its full conditions are in Doctrine's merge evidence
-rule (`policy/imperium-doctrine/skills/git-publication/SKILL.md`), and `hosted-ci` requires the
-hosted gate. A check that has already failed on that head blocks the merge under either. A failure
-reported after the merge is fixed forward or reverted on the train.
+**What merges an ordinary node pull request.** With no hosted CI on it, the evidence is local: under
+`merge_evidence: local-proof`, a verified local-proof receipt plus a converged critic, both on the
+exact head being merged. The maintainer merging checks the receipt; no workflow does. The setting and
+its full conditions are in Doctrine's merge evidence rule
+(`policy/imperium-doctrine/skills/git-publication/SKILL.md`); `hosted-ci` requires a hosted gate,
+which these pull requests do not start. A check that has already failed on that head blocks the
+merge. A failure reported after the merge is fixed forward or reverted on the train.
 
 Security pull requests and a train's own pull request are not covered: they wait for their hosted
 gates on the exact head.
 
-One test run is the exception: **the protocol check**. A node pull request that changes Rust code
-(`.rs` files, Cargo manifests and lockfile, the toolchain file, `.cargo/`), the generated protocol
-types (`packages/protocol`), the protocol crate's files or `scripts/check-rust.sh` also runs
-`bash scripts/check-rust.sh protocol`, so stale generated types are caught on the pull request that
-caused them. It removes `packages/protocol/src/generated`, runs the tests of the `imperium-protocol`
-crate only (they write the types, tool schemas and method names; they compare nothing) and fails on
-any difference from what is checked in, including a file whose type no longer exists. It is a step of
-the `lint` job on one Linux runner, so it needs no second runner or toolchain setup (it builds the
-crate and its dependencies again: clippy's output is of little use to a test build), and
-`CI gate (release train)` requires its pass: a failed, cancelled, skipped or missing run does not
-pass, and neither does a diff that cannot be read (the check runs).
-
-The reason: nothing in a release train reaches `experimental` or `main` except through the train's
-own pull request, which runs and gates the full suites on the combined change. Running them on each
-node as well repeats that work without protecting either branch.
+The train's pull request also runs **the protocol check**, `bash scripts/check-rust.sh protocol`, a
+step of the `lint` job: it removes `packages/protocol/src/generated`, runs the tests of the
+`imperium-protocol` crate (they write the types, tool schemas and method names) and fails on any
+difference from what is checked in, including a file whose type no longer exists, which the full Rust
+suite alone would not notice.
 
 `scripts/ci/detect-train.sh` (the base branch's copy) still recognises paths that decide or enforce
-authority. It only tells people: when a pull request into a train, or a train's pull request into
-`experimental`, touches such a path (or its changes cannot be read) and has no `security` label, the
+authority. It only tells people: when a train's pull request into
+`experimental` touches such a path (or its changes cannot be read) and has no `security` label, the
 gate raises a warning and the job summary says that it needs a security review and a merge by hand.
 The gate does not fail and no further suites start. Maintainers merge security PRs by hand after
 critic review.
@@ -263,8 +251,7 @@ the new ones appear, among them a skipped `CI gate (experimental)`, which is not
 `edited` also fires on title and body edits, which therefore restart the run, a train's full suites
 included. They are not filtered out, because a skipped `CI gate` would satisfy `main`'s protection.
 
-**Draft pull requests** run `detect`, `lint`, `docs`, `workflows` and `source branch`. Ordinary
-release nodes also run the web lint/typecheck and pin checks, as applicable. The gate passes a draft
+**Draft pull requests** run `detect`, `lint`, `docs`, `workflows` and `source branch`. The gate passes a draft
 on those, since a draft cannot merge; marking it ready for review (`ready_for_review`) starts the full run, which
 replaces the draft's. The bundle check does not run on drafts either.
 
@@ -322,6 +309,10 @@ After a release train merges, nothing is tested again; these runs say which job 
   request from `experimental` into `main`, with an equal tree and its CI run passed. Pre-release tags (`v*-rc`, `v*-beta`)
   carry no proof: nothing checks their commit.
 - **Nightly** (above).
+
+The bundle check, the macOS CLI PATH check and the Kani proofs have no `paths:` filter, because GitHub reads a
+limited number of changed files and a release train has more: `scripts/ci/paths-changed.sh` decides in their
+`changes` job, and a train's own pull request runs them all.
 
 The bundle check (`bundle-check.yml`) on a pull request into `experimental` builds Linux x64 and Windows x64 only (arm
 and macOS bundles are built by the Experimental push run, macOS only for `main`); into `main`, or by hand, it
