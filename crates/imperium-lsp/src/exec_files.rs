@@ -52,14 +52,14 @@ pub fn scan(root: &Path) -> Vec<PathBuf> {
     let mut seen = 0;
     let mut modules = Vec::new();
     let mut plugins = Vec::new();
-    while let Some(folder) = folders.pop() {
+    'walk: while let Some(folder) = folders.pop() {
         let Ok(entries) = std::fs::read_dir(&folder) else {
             continue;
         };
         for entry in entries.flatten() {
             seen += 1;
             if seen > MAX_ENTRIES {
-                return found;
+                break 'walk;
             }
             let Ok(kind) = entry.file_type() else {
                 continue;
