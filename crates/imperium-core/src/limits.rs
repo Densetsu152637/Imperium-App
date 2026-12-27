@@ -86,6 +86,13 @@ static STATE: OnceLock<Arc<LimitsState>> = OnceLock::new();
 /// Where `resource.limited` goes: every connected client.
 static ANNOUNCE: OnceLock<broadcast::Sender<Notification>> = OnceLock::new();
 
+/// Sends `notification` to the connected clients, when anything listens.
+pub(crate) fn announce(notification: Notification) {
+    if let Some(announcements) = ANNOUNCE.get() {
+        let _ = announcements.send(notification);
+    }
+}
+
 /// Connects the notices to the daemon's clients.
 pub(crate) fn connect(announcements: broadcast::Sender<Notification>) {
     let _ = ANNOUNCE.set(announcements);
@@ -585,6 +592,7 @@ impl imperium_tools::CapSource for LimitsState {
             Class::Browser => &effective.browser,
             Class::Search => &SEARCH_CAPS,
             Class::Lookup => &effective.lookup,
+            Class::Lsp => &effective.lsp,
             Class::Internal => &effective.internal,
             // The other classes get their units in later stages.
             _ => return None,
@@ -609,7 +617,10 @@ impl imperium_tools::CapSource for LimitsState {
 
     fn requires_unit(&self, class: Class) -> bool {
         self.limits.is_none()
-            && matches!(class, Class::Mcp | Class::Browser | Class::Lookup)
+            && matches!(
+                class,
+                Class::Mcp | Class::Browser | Class::Lookup | Class::Lsp
+            )
             && self.enforcing()
     }
 

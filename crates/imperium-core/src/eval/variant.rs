@@ -43,12 +43,15 @@ pub(crate) struct LoopFlags {
     /// (`harness.parallel_reads`). Unlike a session's, its default is 0 (one after another), so
     /// evaluations run as before unless a run asks for it.
     pub parallel_reads: u32,
+    /// Whether the `diagnostics` tool is offered (`harness.diagnostics_tool`). Off unless a
+    /// run asks for it, so baselines stay comparable.
+    pub diagnostics_tool: bool,
     /// `ratio.<limit>` and `ratio.trust`, for the run's Ratio harnesses.
     pub ratio: RatioFlags,
 }
 
 /// The flags and what they do, for error messages.
-const FLAG_NAMES: [&str; 11] = [
+const FLAG_NAMES: [&str; 12] = [
     "max_steps",
     "effort",
     "auto_compact",
@@ -60,6 +63,7 @@ const FLAG_NAMES: [&str; 11] = [
     "result_spill",
     "clear_stale_results",
     "parallel_reads",
+    "diagnostics_tool",
 ];
 
 impl LoopFlags {
@@ -78,6 +82,7 @@ impl LoopFlags {
             result_spill: false,
             clear_stale_results: true,
             parallel_reads: 0,
+            diagnostics_tool: false,
             ratio: RatioFlags::default(),
         };
         for (key, value) in flags {
@@ -132,6 +137,9 @@ impl LoopFlags {
                         "auto" => HarnessMode::Auto,
                         _ => return Err(bad("on, off or auto")),
                     };
+                }
+                "diagnostics_tool" => {
+                    parsed.diagnostics_tool = value.parse().map_err(|_| bad("true or false"))?;
                 }
                 "result_spill" => {
                     parsed.result_spill = value.parse().map_err(|_| bad("true or false"))?;
@@ -415,5 +423,18 @@ mod tests {
         assert_eq!(catalog_hash(&forward), catalog_hash(&forward));
         assert_ne!(catalog_hash(&forward), catalog_hash(&backward));
         assert!(catalog_hash(&[]).starts_with("sha256:"));
+    }
+}
+
+#[cfg(test)]
+mod diagnostics_flag_tests {
+    use super::*;
+
+    #[test]
+    fn a_variant_without_the_flag_does_not_offer_the_diagnostics_tool() {
+        let mut flags = std::collections::BTreeMap::new();
+        assert!(!LoopFlags::parse(&flags).unwrap().diagnostics_tool);
+        flags.insert("diagnostics_tool".into(), "true".into());
+        assert!(LoopFlags::parse(&flags).unwrap().diagnostics_tool);
     }
 }

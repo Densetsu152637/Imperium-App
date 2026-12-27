@@ -907,9 +907,8 @@ impl DaemonState {
         let (mut mcp, mcp_notices) = if eval.is_some() {
             (Vec::new(), Vec::new())
         } else {
-            crate::mcp::session_servers(&mcp_settings, project_dir_path, |name| {
-                self.secrets.load(name)
-            })
+            let held = crate::project_trust::verified(&self.paths, &mcp_settings, project_dir_path);
+            crate::mcp::session_servers(&held, project_dir_path, |name| self.secrets.load(name))
         };
         notices.extend(mcp_notices);
         // Plugins' servers are not among `mcp`: they start when an agent activates the plugin.
@@ -1117,6 +1116,7 @@ impl DaemonState {
                 session_id: id.clone(),
             }));
         }
+        crate::lang::diagnostics::register(&self.me);
         if self.settings().memory.session_search {
             tools.push(Arc::new(session_search::SessionSearchTool {
                 daemon: self.me.clone(),
@@ -1483,6 +1483,7 @@ impl DaemonState {
                         // A run is judged with the workflow it names, whole.
                         workflow_core: imperium_config::HarnessMode::Off,
                         result_spill: flags.result_spill,
+                        diagnostics_tool: flags.diagnostics_tool,
                         clear_stale_results: flags.clear_stale_results,
                         parallel_reads: flags.parallel_reads,
                         ..imperium_config::HarnessSettings::default()

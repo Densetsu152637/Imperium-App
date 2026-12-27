@@ -757,6 +757,30 @@ impl Sandbox {
         Ok((process, confinement))
     }
 
+    /// The process that runs `argv` itself (a program and its arguments, not a shell line) under
+    /// the OS sandbox, with `write` folders writable and `read` paths readable. Only the OS
+    /// sandbox tiers are served: any other tier is refused, never loosened.
+    ///
+    /// # Errors
+    /// For another tier, an argument that cannot be quoted, or when the sandbox is unavailable.
+    pub fn argv_command(
+        &self,
+        write: &[&Path],
+        read: &[GrantedPath],
+        argv: &[String],
+    ) -> Result<Command, ToolError> {
+        // Landlock is applied by a hook this path does not carry into a cap unit: refused.
+        if cfg!(windows) || !matches!(self, Sandbox::Os { .. }) {
+            return Err(ToolError::Failed("no OS sandbox for this program".into()));
+        }
+        let quoted: Vec<String> = argv
+            .iter()
+            .map(|argument| format!("'{}'", argument.replace('\'', "'\\''")))
+            .collect();
+        let line = format!("exec {}", quoted.join(" "));
+        self.named_command_for(write, read, &line, None, false, false)
+    }
+
     /// The process that runs `command` for a tool call in `workspace`, under the workspace's
     /// tier, in its command roots, with its grants, mount and `gh` login (a container is given
     /// `name`). This is how `run_command` and background commands build their process. A

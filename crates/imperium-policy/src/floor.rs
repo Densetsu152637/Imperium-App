@@ -706,6 +706,21 @@ fn has_parameter(args: &[String], name: &str, shortest: usize) -> bool {
     })
 }
 
+/// Installs a program for the whole user, which later runs outside any project (language
+/// servers and their like): a person decides each time.
+fn installs_tool(name: &str, args: &[String]) -> bool {
+    let has = |word: &str| args.iter().any(|arg| arg == word);
+    let installs = has("install") || has("i") || has("add");
+    match name {
+        "npm" | "pnpm" => installs && (has("-g") || has("--global") || has("--location=global")),
+        "yarn" => has("global") && installs,
+        "pipx" | "go" | "cargo" => has("install"),
+        "uv" => has("tool") && has("install"),
+        "rustup" => (has("component") || has("target")) && has("add") || has("install"),
+        _ => false,
+    }
+}
+
 fn dangerous_program(name: &str, args: &[String]) -> bool {
     match name {
         "rm" => {
@@ -729,6 +744,11 @@ fn dangerous_program(name: &str, args: &[String]) -> bool {
         | "sudo" | "su" | "doas" | "runas" | "format-volume" | "clear-disk" => true,
         name if name.starts_with("mkfs") => true,
         "git" => git_dangerous(args),
+        "npm" | "pnpm" | "yarn" | "pipx" | "uv" | "go" | "cargo" | "rustup"
+            if installs_tool(name, args) =>
+        {
+            true
+        }
         "imperium" => changes_agents(args),
         _ => false,
     }
@@ -1073,7 +1093,8 @@ fn shares_or_syncs(line: &str) -> bool {
 /// a false alarm needs `imperium`, `config`, `set`/`unset` and the key all on one line. The
 /// [`SHARING_VERBS`] are refused too.
 pub(crate) fn command_refused(line: &str) -> bool {
-    if shares_or_syncs(line) {
+    // The language-service approvals are the user's answers; no agent command names them.
+    if shares_or_syncs(line) || line.to_ascii_lowercase().contains("lsp-approvals") {
         return true;
     }
     // A PowerShell backtick escape (`mcp.trusted` + backtick + `_projects`) is no part of the
@@ -2847,5 +2868,27 @@ mod tests {
         ] {
             assert!(!dangerous_command(line), "{line}");
         }
+    }
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::*;
+
+    #[test]
+    fn every_language_server_install_asks() {
+        for line in [
+            "rustup component add rust-analyzer",
+            "npm install -g pyright",
+            "npm i -g typescript-language-server",
+            "pipx install ruff",
+            "uv tool install ruff",
+            "go install golang.org/x/tools/gopls@latest",
+            "cargo install taplo-cli --locked",
+        ] {
+            assert!(dangerous_command(line), "{line}");
+        }
+        assert!(!dangerous_command("npm install"));
+        assert!(command_refused("echo x > lsp-approvals.json"));
     }
 }

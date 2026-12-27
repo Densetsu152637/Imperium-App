@@ -13,6 +13,7 @@
 //! connection, and nobody on a server. It runs before the params are read. `files.write_enabled`
 //! turns saving off for the app too.
 
+use imperium_protocol::methods::{Accepted, ProjectTrustParams, ProjectsTrust, ProjectsUntrust};
 use imperium_protocol::methods::{
     FILE_BUSY, FILE_CONFLICT, FileContent, FilesBaseline, FilesBaselineParams, FilesBaselineResult,
     FilesList, FilesListParams, FilesListResult, FilesLocate, FilesLocateParams, FilesLocateResult,
@@ -159,10 +160,37 @@ impl Connection {
                 call_later::<FilesWrite, _>(c.params.take(), c.later, |params: FilesWriteParams| {
                     let state = Arc::clone(&self.state);
                     async move {
+                        let (session, path, text) = (
+                            params.session_id.clone(),
+                            params.path.clone(),
+                            params.text.clone(),
+                        );
                         let saved: FilesWriteResult =
                             state.files_write(params).await.map_err(files_error)?;
+                        // The user's own save of a build file pauses no language server.
+                        crate::lang::user_saved(&state, &session, &path, &text);
                         Ok(saved)
                     }
+                })
+            }
+            ProjectsTrust::NAME => {
+                if let Err(refused) = self.save_admitted() {
+                    return Some(Err(refused));
+                }
+                call::<ProjectsTrust>(c.params.take(), |params: ProjectTrustParams| {
+                    crate::project_trust::trust(&self.state, &params.path)
+                        .map_err(|why| ErrorObject::new(codes::INVALID_PARAMS, why))?;
+                    Ok(Accepted::default())
+                })
+            }
+            ProjectsUntrust::NAME => {
+                if let Err(refused) = self.save_admitted() {
+                    return Some(Err(refused));
+                }
+                call::<ProjectsUntrust>(c.params.take(), |params: ProjectTrustParams| {
+                    crate::project_trust::untrust(&self.state, &params.path)
+                        .map_err(|why| ErrorObject::new(codes::INVALID_PARAMS, why))?;
+                    Ok(Accepted::default())
                 })
             }
             _ => return None,
