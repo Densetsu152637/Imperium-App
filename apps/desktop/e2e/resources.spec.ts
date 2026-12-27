@@ -119,7 +119,7 @@ test("in a side column a worktree's reasons run the table's width and its action
   }));
   await openApp(page);
   const worktrees = panel(page, "Worktrees");
-  for (const other of ["Agents", "Review", "Models", "Telemetry", "Resources", "Usage", "Preview", "Browser"]) {
+  for (const other of ["Agents", "Review", "Models", "Telemetry", "Resources", "Usage", "Preview", "Browser", "Schedules"]) {
     await page.getByRole("button", { name: `Collapse ${other}`, exact: true }).click();
   }
   const edge = await worktrees.evaluate((element) => element.getBoundingClientRect().right);
