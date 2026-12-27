@@ -233,6 +233,17 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
+    #[cfg(test)]
+    pub(crate) fn pricing(&self) -> Option<&Pricing> {
+        self.pricing.as_ref()
+    }
+
+    /// Runs on `model`, a resolved one, priced as it is priced.
+    pub(crate) fn use_model(&mut self, model: ResolvedModel) {
+        self.pricing = model.pricing;
+        self.model = model;
+    }
+
     /// The model clients for the session: the endpoint's own, wrapped to record and to apply
     /// the variant.
     pub(crate) fn clients(&self) -> ChatClients {

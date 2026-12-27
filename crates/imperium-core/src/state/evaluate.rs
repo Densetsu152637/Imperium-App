@@ -75,10 +75,50 @@ struct Live {
     spent: std::sync::atomic::AtomicU64,
     /// The session whose program asked; `None` for the user. Its budgets hold the evaluation.
     caller: Option<String>,
+    /// Whose limits a user's own evaluation counts under.
+    environment: Option<String>,
     cancel: Arc<AtomicBool>,
     /// The candidate passed the frame gate: every session of the evaluation is tool-less and
     /// in plan mode, and there is no sandbox.
     thought: bool,
+}
+
+/// The user's own evaluation is held to the limits that block. A limit that only asks does not
+/// stop it: the user started it.
+fn user_may_spend(
+    state: &DaemonState,
+    environment: Option<&str>,
+    spec: &str,
+) -> Result<(), String> {
+    let blocked = crate::budgets::stops_for(state, environment, Some(spec))
+        .into_iter()
+        .any(|stop| stop.budget.action == imperium_config::BudgetAction::Block);
+    if blocked {
+        return Err("a budget is used up".into());
+    }
+    Ok(())
+}
+
+/// Books a case of the user's own evaluation, in no agent's name.
+fn book_users(
+    state: &DaemonState,
+    session_id: &str,
+    environment_id: Option<String>,
+    spec: &str,
+    tokens: u64,
+    cost_usd: Option<f64>,
+) {
+    let call = crate::budgets::CallUsage {
+        environment_id,
+        source: state.budgets().source_of(session_id),
+        spec: spec.to_string(),
+        agent_id: None,
+        unattended: false,
+        tokens,
+        cost_usd,
+        currency: None,
+    };
+    crate::budgets::record(state, &call, None);
 }
 
 /// Closes a thought's session: no tools, so no delegation, and plan mode.
@@ -135,15 +175,16 @@ impl Live {
         if left == 0 {
             return Err("the evaluation's token ceiling is used up".into());
         }
-        if let Some(caller) = &self.caller {
-            crate::budgets::may_spend(&self.state, caller, &model.spec)?;
+        match &self.caller {
+            Some(caller) => crate::budgets::may_spend(&self.state, caller, &model.spec)?,
+            None => user_may_spend(&self.state, self.environment.as_deref(), &model.spec)?,
         }
         let workspace = Workspace::new()?;
         let folder = workspace.0.to_string_lossy().into_owned();
         let spec = harness.as_ref().map(|(spec, _)| *spec);
         let options = options(&model.model, model.local, spec, write, left)?;
         let mut prepared = crate::eval::Prepared::new(&options, false)?;
-        prepared.model = model.clone();
+        prepared.use_model(model.clone());
         prepared.candidate = harness.map(|(_, program)| program);
         if self.thought {
             model_only(&mut prepared);
@@ -166,8 +207,20 @@ impl Live {
             .map(|l| l.prompt_tokens.saturating_add(l.completion_tokens))
             .sum();
         self.spent.fetch_add(tokens, Ordering::Relaxed);
-        if let Some(caller) = &self.caller {
-            crate::budgets::record_for(&self.state, caller, &model.spec, tokens, cost);
+        // Without prices, a hosted model's cost is unknown, not nothing.
+        let cost = (model.local || model.pricing.is_some()).then_some(cost);
+        match &self.caller {
+            Some(caller) => {
+                crate::budgets::record_for(&self.state, caller, &model.spec, tokens, cost);
+            }
+            None => book_users(
+                &self.state,
+                &id,
+                self.environment.clone(),
+                &model.spec,
+                tokens,
+                cost,
+            ),
         }
         let (output, steps) = result?;
         Ok(Turn {
@@ -359,8 +412,9 @@ impl DaemonState {
             .transpose()
             .map_err(|e| e.to_string())?;
         // Refused before the first model call.
-        if let Some(caller) = caller {
-            crate::budgets::may_spend(&state, caller, &model.spec)?;
+        match caller {
+            Some(caller) => crate::budgets::may_spend(&state, caller, &model.spec)?,
+            None => user_may_spend(&state, environment_id, &model.spec)?,
         }
         let token_ceiling = self.settings().eval.token_ceiling;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -381,6 +435,7 @@ impl DaemonState {
             token_ceiling,
             spent: std::sync::atomic::AtomicU64::new(0),
             caller: caller.map(str::to_owned),
+            environment: environment_id.map(str::to_owned),
             cancel: Arc::clone(&cancel),
             thought,
         };
@@ -453,6 +508,44 @@ impl DaemonState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_case_is_priced_as_its_resolved_model() {
+        let options = options("y", false, None, false, 10).unwrap();
+        let mut prepared = crate::eval::Prepared::new(&options, false).unwrap();
+        let mut model = prepared.model.clone();
+        model.pricing = Some(imperium_api::Pricing {
+            input_usd_per_mtok: 1.0,
+            output_usd_per_mtok: 2.0,
+            cached_input_usd_per_mtok: None,
+            cache_write_usd_per_mtok: None,
+        });
+        let priced = model.pricing;
+        prepared.use_model(model);
+        assert_eq!(prepared.pricing(), priced.as_ref());
+    }
+
+    #[test]
+    fn the_users_own_evaluation_is_booked_and_a_blocking_limit_refuses_it() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = imperium_config::Paths::under(home.path());
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(
+            paths.user_config_file(),
+            "[[budgets.limits]]\nid = \"day\"\nwindow = \"daily\"\ntokens = 10\n\
+             action = \"block\"\n",
+        )
+        .unwrap();
+        let settings = imperium_config::load(&paths, None, Vec::new())
+            .unwrap()
+            .settings()
+            .unwrap();
+        let secrets = Arc::new(imperium_config::MemorySecrets::new());
+        let state = DaemonState::with_secrets(paths, settings, None, secrets);
+        assert!(user_may_spend(&state, None, "openrouter:m").is_ok());
+        book_users(&state, "eval", None, "openrouter:m", 10, Some(0.5));
+        assert!(user_may_spend(&state, None, "openrouter:m").is_err());
+    }
 
     #[test]
     fn a_thought_runs_without_tools_in_plan_mode_and_never_writes() {

@@ -907,10 +907,10 @@ pub(crate) fn record_for(
     session_id: &str,
     spec: &str,
     tokens: u64,
-    cost_usd: f64,
+    cost_usd: Option<f64>,
 ) {
     if let Some(scheduler) = state.scheduler() {
-        scheduler.spend(session_id, tokens, cost_usd);
+        scheduler.spend(session_id, tokens, cost_usd.unwrap_or(0.0));
     }
     let (agent_id, unattended) = bound(state, session_id);
     let environment_id = state
@@ -923,7 +923,7 @@ pub(crate) fn record_for(
         source: state.budgets().source_of(session_id),
         spec: spec.to_string(),
         tokens,
-        cost_usd: Some(cost_usd),
+        cost_usd,
         currency: None,
     };
     record(state, &call, Some(session_id));
