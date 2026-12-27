@@ -100,7 +100,8 @@ class Kokoro:
                     INTERNAL_ERROR, "kokoro is not installed: run `imperium media setup`"
                 ) from None
             # Local paths only; `KModel` reads the weights with `torch.load(weights_only=True)`.
-            model = KModel(repo_id=REPO, config=str(root / "config.json"), model=str(root / WEIGHTS))
+            config, weights = str(root / "config.json"), str(root / WEIGHTS)
+            model = KModel(repo_id=REPO, config=config, model=weights)
             self._model = model.to(self._device).eval()
 
     def unload(self) -> None:

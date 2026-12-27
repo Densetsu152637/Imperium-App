@@ -1,4 +1,4 @@
-"""Setup's one download: the pinned Kokoro weights and English voices, into `$IMPERIUM_MEDIA_MODELS`.
+"""Setup's one download: the pinned Kokoro weights and English voices into the models folder.
 
 Run only by the daemon's setup, after the user consented. No token is sent.
 """
