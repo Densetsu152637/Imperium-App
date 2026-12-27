@@ -476,6 +476,8 @@ async fn preview_commands_follow_run_command_rules_and_suggestions() {
     assert!(!listening(port).await);
 
     // A deny rule refuses it outright.
+    // The first session ends before the next takes its journal.
+    drop(session);
     let deny = PermissionRule {
         tool: "run_command".into(),
         pattern: String::new(),
@@ -530,6 +532,8 @@ async fn preview_commands_meet_the_safety_floor_and_permission_modes() {
     assert!(turn.results[1].1.contains("denied"), "{turn:?}");
 
     // Plan mode only reads: a preview command is refused without asking.
+    // The first session ends before the next takes its journal.
+    drop(session);
     let (port, command) = stand_in(dir.path());
     let workspace = Workspace::new(dir.path())
         .unwrap()

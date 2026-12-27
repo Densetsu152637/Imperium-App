@@ -487,6 +487,7 @@ async fn the_creators_key_answers_the_session_after_a_daemon_restart() {
         Ok(json!({}))
     );
 
+    end_journals(&again);
     let third = restarted(&daemon);
     assert!(third.resume_sessions() >= 1);
     assert_eq!(recorded_digest(&daemon, &id), Some(digest));
@@ -738,6 +739,8 @@ async fn a_permission_envelope_requires_a_trusted_creator_and_stays_with_one_ses
     );
     assert!(state.session(id).unwrap().has_permission_envelope());
 
+    // Its tasks may still hold the daemon, so end its hold on the journals as its end would.
+    end_journals(&state);
     drop((creator, loopback, state));
     let again = envelope_daemon(home.path(), &url);
     assert!(again.resume_sessions() >= 1);
