@@ -21,9 +21,12 @@ import { useThemes } from "../editor/themes/store.ts";
 import { useEditorDoc } from "../editor/tabStore.ts";
 import { EditorNotices } from "../editor/EditorNotices.tsx";
 import { ProblemsView } from "../editor/lang/ProblemsView.tsx";
-import { langSettings } from "../editor/lang/server.ts";
+import { langSettings, languageOf } from "../editor/lang/server.ts";
 import { openAt } from "../files/openAt.ts";
 import { useEditor } from "../editor/useEditor.ts";
+import { saveModes } from "../editor/lang/edits.ts";
+import type { BeforeSave } from "../editor/lang/extension.ts";
+import { ReviewDialog, type Review } from "../editor/lang/ReviewDialog.tsx";
 import { useExternal } from "../editor/useExternal.ts";
 import { useSettings } from "../settings/settings";
 import { triggers } from "../settings/shortcuts.ts";
@@ -181,22 +184,42 @@ function TextContent({
   const rootPath = file?.root.path;
   const filePath = file?.path;
   const { entries, request } = model.lang;
+  const [review, setReview] = useState<Review | null>(null);
+  const [saveNote, setSaveNote] = useState<string | null>(null);
+  const beforeSave = useRef<BeforeSave | null>(null);
   const server = useMemo(() => {
     if (!model.sessionId || !request || !rootPath || !filePath) return undefined;
     const settings = langSettings(entries, filePath);
     if (!settings.enabled) return undefined;
-    return { sessionId: model.sessionId, path: `${rootPath.replace(/[\\/]$/, "")}/${filePath}`, request, settings };
+    return { sessionId: model.sessionId, path: `${rootPath.replace(/[\\/]$/, "")}/${filePath}`,
+      request,
+      settings,
+      onSave: saveModes(entries, languageOf(filePath)),
+      review: setReview,
+      bind: (run: BeforeSave | null) => void (beforeSave.current = run),
+    };
   }, [model.sessionId, request, rootPath, filePath, entries]);
   const colours = useThemes().find((theme) => theme.id === prefs.theme)?.colours;
   // Auto save, off unless chosen; a file that would ask for a confirmation waits for the user.
-  const autoSave = prefs.autoSave && editor.dirty && editor.auto;
+  const autoSave = prefs.autoSave && editor.dirty;
   const latestSave = useRef(editor.save);
   latestSave.current = editor.save;
+  const shown = useRef("");
+  shown.current = `${rootPath}/${filePath}`;
+  // A save first fixes and formats as the user chose. An auto save writes only what needs no question.
+  const runSave = async (explicit: boolean, write: boolean) => {
+    const at = shown.current;
+    setSaveNote(null);
+    const note = editor.reason === null && beforeSave.current ? await beforeSave.current(explicit) : null;
+    if (shown.current !== at) return;
+    setSaveNote(note);
+    if (write) latestSave.current();
+  };
   useEffect(() => {
     if (!autoSave) return;
-    const timer = window.setTimeout(() => latestSave.current(), 1000);
+    const timer = window.setTimeout(() => void runSave(false, editor.auto), 1000);
     return () => window.clearTimeout(timer);
-  }, [autoSave, editor.text]);
+  }, [autoSave, editor.auto, editor.text]);
   useExternal(
     () => (file ? model.stat(file.root.index, file.path) : Promise.resolve(undefined)),
     editor.hash,
@@ -233,7 +256,7 @@ function TextContent({
         onKeyDown={(event) => {
           if (!triggers(event.nativeEvent, shortcuts, "editor.save")) return;
           event.preventDefault();
-          editor.save();
+          void runSave(true, true);
         }}
       >
         <EditorNotices key={`${model.sessionId}:${file?.root.index}:${file?.path}`} editor={editor} byAgent={model.changed} />
@@ -241,6 +264,10 @@ function TextContent({
         {markers && <Notice tone="warn">{markers}</Notice>}
         {view.cut && <Notice tone="info">{cutNotice(view.cut)}</Notice>}
         {view.note && <Notice tone="info">{view.note}</Notice>}
+        {saveNote && <Notice tone="info">{saveNote}</Notice>}
+        {review && file && rootPath && model.sessionId && (
+          <ReviewDialog review={review} sessionId={model.sessionId} root={file.root.index} rootPath={rootPath} read={model.read} onClose={() => setReview(null)} />
+        )}
         {file && isMarkdownName(file.name) ? (
           <MarkdownSplit
             size={view.size}

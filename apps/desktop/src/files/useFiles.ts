@@ -27,6 +27,7 @@ import {
   locate,
   namesFile,
   readFile,
+  type ReadResult,
   splitPath,
   type FileView,
 } from "./content.ts";
@@ -90,6 +91,8 @@ export type FilesModel = {
   retry(): void;
   /** The text of a file before the session changed it. */
   baseline(root: number, path: string): Promise<FilesBaselineResult>;
+  /** A fresh read of one file, for the review of a language server's edits. */
+  read(root: number, path: string): Promise<ReadResult>;
   /** What is at the path now, with its hash. */
   stat(root: number, path: string): Promise<FileStat | undefined>;
   copy(kind: CopyKind): void;
@@ -448,6 +451,10 @@ export function useFiles({ session, client, active }: { session: SessionState | 
         own && sessionId
           ? own.call<FilesBaselineResult>("files.baseline", { session_id: sessionId, root, path })
           : Promise.reject(new Error("The daemon is not connected.")),
+      [own, sessionId],
+    ),
+    read: useCallback(
+      (root: number, path: string) => (own && sessionId ? readFile(own, sessionId, root, path) : Promise.reject(new Error("The daemon is not connected."))),
       [own, sessionId],
     ),
     stat: useCallback(

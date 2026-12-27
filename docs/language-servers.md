@@ -96,3 +96,17 @@ With `editor.lang.enabled` the Files editor opens each file with its server thro
 the built-in checks and are listed under Problems; hover and documentation Markdown keep no links,
 images or attributes. Edits outside the buffer are dropped. `lang.show_document` opens a background
 tab. Outside the desktop app there are no servers.
+
+## Quick fixes and format on save
+
+`Ctrl+.` lists the server's code actions, preferred first. The open file's part of an edit changes the
+buffer as one undo step and writes nothing until you save. Other files open in a review dialog with
+one diff each; files that configure the agent or hold secrets start unticked, and a file that changed
+since the server's edit is not written. An edit is at most 50 files and 4 MiB; creating, renaming and
+deleting files is not offered, and edits outside the project folder are dropped. An edit a server
+asks for on its own is discarded.
+
+`editor.lang.<language>.format_on_save` and `fix_on_save` are `off` (default), `explicit` (your
+saves) or `always` (auto saves too); only your own settings count. A request that takes over 2 s is
+left and the file is saved as it is, with a note. `fix_on_save` runs the server's first preferred
+action and writes no other file. `lang_request` also passes on `actions`, `run_action` and `format`.

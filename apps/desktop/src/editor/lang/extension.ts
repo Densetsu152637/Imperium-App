@@ -4,16 +4,29 @@
 import { autocompletion, pickedCompletion, snippet, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { ChangeSet, EditorState, type Extension, type Text } from "@codemirror/state";
-import { EditorView, hoverTooltip, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { EditorView, hoverTooltip, keymap, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import type { LangResponse } from "@imperium/protocol";
 
+import { minimalChange, offeredActions, planEdits, runsOnSave, SAVE_TIMEOUT_MS, within, type SaveModes } from "./edits.ts";
+import type { Review } from "./ReviewDialog.tsx";
 import { markdownDom } from "./markdown.ts";
 import { publishedFor, subscribeProblems, type Published } from "./problemStore.ts";
 import { completionItems, debounceMs, editIn, mapDiagnostics, markdownOf, snippetTemplate, type Item, type LangSettings } from "./server.ts";
 
 export type Request = (method: string, params: unknown) => Promise<unknown>;
 
-export type ServerFile = { sessionId: string; path: string; request: Request; settings: LangSettings };
+/** What a save runs first; the answer is the note to show, if any. */
+export type BeforeSave = (explicit: boolean) => Promise<string | null>;
+
+export type ServerFile = {
+  sessionId: string;
+  path: string;
+  request: Request;
+  settings: LangSettings;
+  onSave?: SaveModes;
+  review?(review: Review): void;
+  bind?(beforeSave: BeforeSave | null): void;
+};
 
 let versions = 0;
 
@@ -57,6 +70,7 @@ export function serverView(file: ServerFile): { extension: Extension; current: (
 
   const plugin = ViewPlugin.define((view) => {
     void send("lang.open", view.state.doc);
+    file.bind?.((explicit) => beforeSave(view, explicit));
     const stop = subscribeProblems(() => show(view));
     queueMicrotask(() => show(view));
     return {
@@ -72,6 +86,8 @@ export function serverView(file: ServerFile): { extension: Extension; current: (
         timer = setTimeout(() => flush(update.view), debounceMs(update.state.doc.lines));
       },
       destroy() {
+        file.bind?.(null);
+        closeMenu();
         clearTimeout(timer);
         stop();
         void call("lang.close", target).catch(() => undefined);
@@ -85,6 +101,122 @@ export function serverView(file: ServerFile): { extension: Extension; current: (
     const answer = (await call(method, { file: target, line: line.number - 1, column: pos - line.from })) as LangResponse;
     return answer.result;
   };
+
+  const range = (view: EditorView, from: number, to: number) => {
+    const start = view.state.doc.lineAt(from);
+    const end = view.state.doc.lineAt(to);
+    return { file: target, line: start.number - 1, column: from - start.from, end_line: end.number - 1, end_column: to - end.from };
+  };
+
+  // One change, so one undo step; it only marks the buffer dirty, a save is what writes.
+  const apply = (view: EditorView, text: string) => {
+    const change = minimalChange(view.state.doc.toString(), text.replace(/\r\n?/g, "\n"));
+    if (change) view.dispatch({ changes: change, userEvent: "input.lang" });
+  };
+
+  /** Asks for a whole-file or action edit; null when the text moved on while the server worked. */
+  const edits = async (view: EditorView, method: "lang.format" | "lang.run_action", params: unknown, late: () => boolean) => {
+    const doc = view.state.doc;
+    const answer = (await call(method, params)) as LangResponse;
+    return late() || view.state.doc !== doc ? null : planEdits(answer, file.path);
+  };
+
+  const beforeSave = async (view: EditorView, explicit: boolean): Promise<string | null> => {
+    const modes = file.onSave;
+    if (!modes) return null;
+    let note: string | null = null;
+    const step = async (work: (late: () => boolean) => Promise<void>, skipped: string) => {
+      try {
+        const done = await within(SAVE_TIMEOUT_MS, async (late) => {
+          await work(late);
+          return true;
+        });
+        if (done === null) note = `${skipped}: the language server did not answer in 2 s.`;
+      } catch (failure) {
+        note = `${skipped}: ${(failure as { message?: string }).message ?? String(failure)}`;
+      }
+    };
+    if (runsOnSave(modes.fix, explicit)) {
+      await step(async (late) => {
+        flush(view);
+        const answer = (await call("lang.actions", range(view, 0, view.state.doc.length))) as LangResponse;
+        const fix = offeredActions(answer.result).find((one) => one.preferred);
+        if (!fix || late()) return;
+        const plan = await edits(view, "lang.run_action", { file: target, action: fix.id }, late);
+        if (!plan) return;
+        if (plan.buffer !== undefined) apply(view, plan.buffer);
+        // Another file is never written by a save: a save the user made offers them, an auto save drops them.
+        if (plan.review.length === 0) return;
+        if (explicit) file.review?.({ review: plan.review, refused: plan.refused });
+        else note = `${plan.review.length} changes to other files were dropped.`;
+      }, "Saved without fixes");
+    }
+    if (runsOnSave(modes.format, explicit)) {
+      await step(async (late) => {
+        flush(view);
+        const plan = await edits(view, "lang.format", range(view, 0, view.state.doc.length), late);
+        if (plan?.buffer !== undefined) apply(view, plan.buffer);
+      }, "Saved without formatting");
+    }
+    return note;
+  };
+
+  let menu: HTMLElement | null = null;
+  const closeMenu = () => {
+    menu?.remove();
+    menu = null;
+  };
+
+  const quickFix = async (view: EditorView) => {
+    closeMenu();
+    const box = document.createElement("div");
+    box.className = "files-quickfix";
+    box.setAttribute("role", "menu");
+    box.setAttribute("aria-label", "Quick fix");
+    box.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      closeMenu();
+      view.focus();
+    });
+    const say = (text: string) => {
+      const line = document.createElement("p");
+      line.textContent = text;
+      box.append(line);
+    };
+    menu = box;
+    view.dom.append(box);
+    const { from, to } = view.state.selection.main;
+    try {
+      flush(view);
+      const answer = (await call("lang.actions", range(view, from, to))) as LangResponse;
+      if (menu !== box) return;
+      const offered = offeredActions(answer.result);
+      if (offered.length === 0) say("No quick fixes here.");
+      for (const action of offered) {
+        const button = document.createElement("button");
+        button.setAttribute("role", "menuitem");
+        button.textContent = action.title;
+        button.addEventListener("click", () => {
+          closeMenu();
+          view.focus();
+          void edits(view, "lang.run_action", { file: target, action: action.id }, () => false)
+            .then((plan) => {
+              if (!plan) return;
+              if (plan.buffer !== undefined) apply(view, plan.buffer);
+              if (plan.review.length > 0 || plan.refused.length > 0) file.review?.({ review: plan.review, refused: plan.refused });
+            })
+            .catch(() => undefined);
+        });
+        box.append(button);
+      }
+      box.querySelector("button")?.focus();
+    } catch (failure) {
+      if (menu === box) say(`Quick fix is not available: ${(failure as { message?: string }).message ?? String(failure)}`);
+    }
+  };
+
+  const fixKeys = keymap.of([{ key: "Mod-.", run: (view) => (void quickFix(view), true) }]);
 
   const option = (item: Item, synced: boolean): Completion => ({
     label: item.label,
@@ -130,7 +262,7 @@ export function serverView(file: ServerFile): { extension: Extension; current: (
   });
 
   return {
-    extension: [plugin, autocompletion(), EditorState.languageData.of(() => [{ autocomplete: complete }]), hover],
+    extension: [plugin, autocompletion(), EditorState.languageData.of(() => [{ autocomplete: complete }]), hover, fixKeys],
     current: () => list,
     saved: (view) => {
       flush(view);
