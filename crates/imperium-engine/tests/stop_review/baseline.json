@@ -1,11 +1,11 @@
 {
   "schema": "stop-review-baseline/1",
   "task": "H-STOP-REVIEW",
-  "revision": "9ff3cbf569b4c2790f0843bbe02cda6884720d2f",
+  "revision": "170c052e3eff3ca61e04e82fbfe5420862667da0",
   "ratio_version": "0.12.0",
   "ratio_revision": "67fc5c1f585c47187fa00f60c68e534dc28becfa",
   "source_sha256": {
-    "harnesses/consul/main.ratio": "e1cefbab1f76a6b171e07cfd2b5105c022f8629ea866acab9ac717565df2810f",
+    "harnesses/consul/main.ratio": "32d684b570f605076ae27c4fb0eb9dcf77d1f29491f4a4c1869aaf0bb0dbc07b",
     "harnesses/consul/review.ratio": "0ea40a7d201b0e1b2609a297d83ae9b3188a3652bfc54ac3e9ec4bb877ff9d72",
     "harnesses/consul/methods.ratio": "2874632d7fa8345a41866bf9b99c38f0a832f5d5f7970987f72b0c865075f6b1",
     "harnesses/consul/shots.ratio": "adcfe8437353cdcff82d8db487678fcb42045efecb88c37d478d03e86f3387a9",

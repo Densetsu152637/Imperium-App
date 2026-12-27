@@ -160,6 +160,24 @@ fn seconds(duration: &str) -> Option<u64> {
     })
 }
 
+/// The session tool that answers a call. Ratio names two browser built-ins `browser_open` and
+/// `browser_read`; the session's tools for them are `browser_navigate`, `browser_tab_new` (for
+/// `new_tab: true`) and `browser_get_text`.
+pub(super) fn tool_of(call: &ToolInvocation) -> &str {
+    match &*call.builtin {
+        "tools.browser_open" => {
+            let new_tab = call.arg("new_tab").and_then(|value| value.as_bool());
+            if new_tab == Some(true) {
+                "browser_tab_new"
+            } else {
+                "browser_navigate"
+            }
+        }
+        "tools.browser_read" => "browser_get_text",
+        _ => &call.tool,
+    }
+}
+
 /// A built-in's parameters, each with the tool's name for it and whether it must be given. `None`
 /// for a built-in this host does not know.
 #[rustfmt::skip]
@@ -184,8 +202,8 @@ fn parameters(builtin: &str) -> Option<&'static [(&'static str, &'static str, bo
         "tools.command_stop" => &[("p", "id", true)],
         "tools.web_search" => &[("query", "query", true), ("count", "count", false)],
         "tools.web_fetch" => &[("url", "url", true), ("offset", "offset", false), ("limit", "limit", false)],
-        "tools.browser_navigate" => &[("url", "url", true)],
-        "tools.browser_get_text"
+        "tools.browser_open" => &[("url", "url", true)],
+        "tools.browser_read"
         | "tools.browser_screenshot"
         | "tools.browser_tabs"
         | "tools.preview_close"
@@ -706,8 +724,8 @@ impl RatioHost {
             }
             "tools.web_search" => value_of(&parse::hits(text)),
             "tools.web_fetch" => value_of(&parse::page(given("url"), text)),
-            "tools.browser_navigate"
-            | "tools.browser_get_text"
+            "tools.browser_open"
+            | "tools.browser_read"
             | "tools.browser_click"
             | "tools.browser_type"
             | "tools.browser_switch" => value_of(&parse::page_view(text)),

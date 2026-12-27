@@ -20,7 +20,8 @@ const FRAME: &str =
 
 fn source(header: &str) -> String {
     format!(
-        "tune(evolvable) ROUNDS: Int in 2..=5 = 3\n\n\
+        "meta {{ canary: \"t\" }}\n\n\
+         tune(evolvable) ROUNDS: Int in 2..=5 = 3\n\n\
          pub harness thought(q: Untrusted<Str>) -> Untrusted<Str>\n  {header}\n{{\n  \
          let samples = think.self_consistency(ROUNDS, || model.generate(prompt {{ data q as \"q\" }}), \
          key: |a| a)\n  samples.winner\n}}\n"

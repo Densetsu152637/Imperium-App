@@ -38,7 +38,7 @@ pub harness turn(turn: Turn) -> Reply
   with { context: main }
 {
   let shot = tools.browser_screenshot()
-  let said = match try model.generate(prompt { instruct "Look." image shot }, model: "eyes") {
+  let said = match result(|| model.generate(prompt { instruct "Look." image shot }, model: "eyes")) {
     Ok { value } => "ok",
     Err { error } => "err: {text.show(error)}",
   }

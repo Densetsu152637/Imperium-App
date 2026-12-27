@@ -63,9 +63,15 @@ fn the_worker_harnesses_decide_as_designed() {
         "aedile: a fourth candidate is not",
         "aedile: a check that cannot run ends the sampling",
     ];
-    let ran = run("worker_cases", &[]);
-    let text = ran.outcome.unwrap_or_else(|e| panic!("raised: {e}"));
-    let got: Vec<bool> = serde_json::from_str(&text).expect("a list of booleans");
+    // The cases that depend on an evolvable knob are their own scenario, listed last.
+    let got: Vec<bool> = ["worker_cases", "aedile_step_cases"]
+        .into_iter()
+        .flat_map(|scenario| {
+            let ran = run(scenario, &[]);
+            let text = ran.outcome.unwrap_or_else(|e| panic!("{scenario} raised: {e}"));
+            serde_json::from_str::<Vec<bool>>(&text).expect("a list of booleans")
+        })
+        .collect();
     assert_eq!(got.len(), names.len());
     let wrong: Vec<&str> = names.iter().zip(&got).filter(|(_, ok)| !**ok).map(|(n, _)| *n).collect();
     assert!(wrong.is_empty(), "wrong: {wrong:?}");

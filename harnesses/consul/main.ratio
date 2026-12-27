@@ -663,13 +663,32 @@ test "the persona slot reaches every model-pass method's prompt" {
   assert(not list.any(off.findings, _.impact == "Marker."), "no request held the persona text")
 }
 
+/// Like `script_quiet`, but no request matches two different replies: `ratio test` refuses that
+/// in concurrent methods, which `script_quiet` leaves to the scripted-host tests.
+fn script_quiet_per_method() -> [ScriptedReply] {
+  let empty = json.parse(r"""{"findings": []}""")
+  [
+    { when: "Copy out what can be re-checked", json: json.parse(r"""{"arithmetic": []}""") },
+    { when: "Copy out each claim in the artifact that cites a URL", json: json.parse(r"""{"claims": []}""") },
+    { when: "Name the strongest alternative", text: "none" },
+    { when: "Write one web search query", text: "dual write migration experience" },
+    { when: "for each step or claim, what kind of", json: empty },
+    { when: "does a rule actually license", json: empty },
+    { when: "what defeats the artifact's conclusions", json: empty },
+    { when: "in what concrete situation does this fail", json: empty },
+    { when: "which steps or claims rest only", json: empty },
+    { when: "is each step small enough", json: empty },
+    { when: "when others tried this approach", json: empty },
+  ]
+}
+
 test "a skipped method does not run and every other triaged one does" {
-  eval.script_model(script_quiet())
-  eval.script_tool("web_search", [{ ok: true, text: "[]" }])
+  eval.script_model(script_quiet_per_method())
+  eval.script_tool("web_search", [{ when: json.parse(r"""{"query": "dual write migration experience"}"""), ok: true, text: "[]" }])
   let req = fixture_request("h2-plan-clean")
   let all = consul(req.artifact, req.kind, req.goals, sources: req.sources)
-  eval.script_model(script_quiet())
-  eval.script_tool("web_search", [{ ok: true, text: "[]" }])
+  eval.script_model(script_quiet_per_method())
+  eval.script_tool("web_search", [{ when: json.parse(r"""{"query": "dual write migration experience"}"""), ok: true, text: "[]" }])
   let c = consul(req.artifact, req.kind, req.goals, sources: req.sources, skip: Method.warrant)
   assert_eq(c.methods, [x for x in all.methods if not (x is warrant)])
   assert(list.any(all.methods, _ is warrant), "it was triaged")
