@@ -90,7 +90,10 @@ async fn agents_generate_images_and_audio() {
             image: Some(Arc::new(OpenAiImages {
                 service: service("sdxl"),
             })),
-            speech: Some((service("tts"), "alloy".into())),
+            speech: Some(Arc::new(imperium_media::OpenAiSpeech {
+                service: service("tts"),
+                voice: "alloy".into(),
+            })),
             transcription: Some(service("whisper")),
             ..Media::default()
         })))],

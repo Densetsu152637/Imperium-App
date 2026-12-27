@@ -13,15 +13,31 @@ use crate::{Media, VideoRequest};
 
 /// Media tools for a session. Every call asks first (it may cost money or send data to a
 /// service) unless the user allowed the tool for the session.
+pub type SetupFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>>;
+
+/// Run before speech, so a local backend that is not set up can ask the user first.
+pub trait SetupHook: Send + Sync + std::fmt::Debug {
+    fn ensure_speech(&self) -> SetupFuture<'_>;
+}
+
 #[derive(Debug, Clone)]
 pub struct MediaTools {
+    setup: Option<Arc<dyn SetupHook>>,
     media: Arc<Media>,
     http: reqwest::Client,
 }
 
 impl MediaTools {
+    /// Runs `hook` before each speech call.
+    pub fn with_setup(mut self, hook: Arc<dyn SetupHook>) -> Self {
+        self.setup = Some(hook);
+        self
+    }
+
     pub fn new(media: Arc<Media>) -> Self {
         MediaTools {
+            setup: None,
             media,
             http: reqwest::Client::new(),
         }
@@ -141,23 +157,28 @@ impl ToolProvider for MediaTools {
                     });
                     format!("saved {path}")
                 }),
-                "media_speak" => media
-                    .speak(
-                        http,
-                        root,
-                        &args.text,
-                        args.voice.as_deref(),
-                        args.name.as_deref(),
-                    )
-                    .await
-                    .map(|path| {
-                        (context.emit)(ToolEvent::MediaCreated {
-                            path: path.clone(),
-                            kind: "speech".into(),
-                            prompt: args.text.clone(),
-                        });
-                        format!("saved {path}")
-                    }),
+                "media_speak" => {
+                    if let Some(hook) = &self.setup {
+                        hook.ensure_speech().await?;
+                    }
+                    media
+                        .speak(
+                            http,
+                            root,
+                            &args.text,
+                            args.voice.as_deref(),
+                            args.name.as_deref(),
+                        )
+                        .await
+                        .map(|path| {
+                            (context.emit)(ToolEvent::MediaCreated {
+                                path: path.clone(),
+                                kind: "speech".into(),
+                                prompt: args.text.clone(),
+                            });
+                            format!("saved {path}")
+                        })
+                }
                 _ => media.transcribe(http, root, &args.path).await,
             };
             result.map_err(|error| error.to_string())
