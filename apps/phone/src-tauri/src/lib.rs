@@ -156,8 +156,15 @@ async fn signed_in(account: State<'_, Account>) -> Result<bool, BridgeError> {
 
 /// Signs in to Imperium Cloud in the system browser, for reaching computers away from home.
 #[tauri::command]
-async fn sign_in(app: AppHandle, account: State<'_, Account>) -> Result<(), BridgeError> {
-    account.sign_in(|url| links::open(&app, url)).await
+async fn sign_in(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+    account: State<'_, Account>,
+) -> Result<(), BridgeError> {
+    account.sign_in(|url| links::open(&app, url)).await?;
+    // Running links were made without the relay path.
+    bridge.restart_all();
+    Ok(())
 }
 
 /// Removes the account key and every computer's relay key and ticket.
@@ -167,11 +174,10 @@ async fn sign_out(
     account: State<'_, Account>,
 ) -> Result<(), BridgeError> {
     let computers: Vec<String> = bridge.computers().into_iter().map(|view| view.id).collect();
-    account.sign_out(&computers)?;
-    for computer in computers {
-        bridge.reconnect(&computer)?;
-    }
-    Ok(())
+    let removed = account.sign_out(&computers);
+    // A running link holds the keys and the ticket in memory: it is replaced, not woken.
+    bridge.restart_all();
+    removed
 }
 
 /// Calls a method on a computer.

@@ -361,6 +361,18 @@ impl Bridge {
             .map_err(|error| BridgeError::new(ErrorKind::Storage, error))
     }
 
+    /// Replaces every running link, so that each takes its way to its computer afresh from the
+    /// credential store. Links that never ran stay so.
+    pub fn restart_all(&self) {
+        let mut registry = self.shared.registry();
+        let computers = registry.computers.all().to_vec();
+        for computer in computers {
+            if registry.links.contains_key(&computer.id) {
+                self.start(&mut registry, computer);
+            }
+        }
+    }
+
     /// Tries a computer again now: at once when the link waits, with a check when it seems
     /// connected (the phone may have slept), and from the start when it had stopped. A changed
     /// key is refused again: the pin stays the paired one.

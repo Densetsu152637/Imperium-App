@@ -485,3 +485,15 @@ async fn agent_resume_and_suggestion_start_wait_for_the_authenticator() {
     }
     assert!(sent.lock().unwrap().is_empty());
 }
+
+#[tokio::test(start_paused = true)]
+async fn restarting_the_links_makes_their_transport_again() {
+    let f = fixture();
+    let (_transport, listener) = f.dialer.computer(HOST);
+    fake::serve_daemon(listener, PROTOCOL_VERSION, named("a"));
+    let id = f.pair(HOST, "aa", "token").await;
+    f.call(&id, "session.list").await.unwrap();
+    f.bridge.restart_all();
+    f.call(&id, "session.list").await.unwrap();
+    assert_eq!(f.dialer.pins.lock().unwrap().len(), 2);
+}

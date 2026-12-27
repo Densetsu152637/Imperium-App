@@ -113,7 +113,7 @@ impl RelayDialer {
     }
 
     /// The relay path of `computer`, when everything it needs is there.
-    fn relay(&self, computer: &Computer) -> Option<Arc<dyn Transport>> {
+    fn relay(&self, computer: &Computer) -> Option<(Arc<dyn Transport>, Arc<Mutex<Vec<u8>>>)> {
         let daemon = hex_key(computer.daemon_key.as_deref()?)?;
         let addr = decode_hex(computer.relay_addr.as_deref()?)?;
         let account = self.account.load(ACCOUNT)?;
@@ -122,22 +122,30 @@ impl RelayDialer {
         let ticket = self.account.load(&ticket_id(&computer.id))?;
         let ticket = Arc::new(Mutex::new(decode_hex(ticket.expose())?));
         let route = Self::route(addr.try_into().ok()?).ok()?;
-        Some(Arc::new(RelayTransport::new(
-            route, daemon, account, phone, ticket,
-        )))
+        let transport = RelayTransport::new(route, daemon, account, phone, Arc::clone(&ticket));
+        Some((Arc::new(transport), ticket))
     }
 }
 
 impl Dialer for RelayDialer {
     fn transport(&self, computer: &Computer) -> Result<Arc<dyn Transport>, LinkError> {
         let lan = PinnedDialer.transport(computer)?;
-        let Some(relay) = self.relay(computer) else {
+        let Some((relay, current)) = self.relay(computer) else {
             return Ok(lan);
         };
         let account = self.account.clone();
         let id = ticket_id(&computer.id);
-        // The next link reads the renewed ticket; a failed save keeps the old one.
+        // This link dials with the renewed ticket from now on, and the next one reads it from the
+        // store; a failed save keeps the old one there.
         let on_ticket = Arc::new(move |ticket: Vec<u8>| {
+            // One that arrives after signing out must not come back into the store.
+            if !account.signed_in() {
+                return;
+            }
+            current
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone_from(&ticket);
             let _ = account.0.store(&id, Token::new(encode_hex(&ticket)));
         });
         Ok(Arc::new(LanFirst::new(lan, relay, on_ticket)))
@@ -151,8 +159,7 @@ impl Dialer for RelayDialer {
         Box::pin(async move {
             *self.pending() = None;
             let noise = &request.noise;
-            let (Some(offer), Some(account)) = (&request.relay, self.account.load(ACCOUNT))
-            else {
+            let (Some(offer), Some(account)) = (&request.relay, self.account.load(ACCOUNT)) else {
                 return PinnedDialer.pair(request, device).await;
             };
             if offer.host != DEFAULT_RELAY_HOST {
