@@ -87,6 +87,7 @@ async fn a_paired_phone_approves_a_queued_action() {
     let http = reqwest::Client::new();
     let wrong = http
         .post(format!("{base}/pair"))
+        .header("Origin", base.to_string())
         .json(&json!({"code": "12345678", "name": "Phone"}))
         .send()
         .await
@@ -95,6 +96,7 @@ async fn a_paired_phone_approves_a_queued_action() {
     let code = daemon.devices().new_code().code;
     let paired: Value = http
         .post(format!("{base}/pair"))
+        .header("Origin", base.to_string())
         .json(&json!({"code": code, "name": "Pixel 9"}))
         .send()
         .await
@@ -208,6 +210,7 @@ async fn connected_phone(
     let code = daemon.devices().new_code().code;
     let paired: Value = reqwest::Client::new()
         .post(format!("http://{address}/pair"))
+        .header("Origin", format!("http://{address}"))
         .json(&json!({"code": code, "name": name}))
         .send()
         .await
@@ -296,6 +299,7 @@ async fn a_paired_phone_cannot_open_or_type_into_a_terminal() {
     let code = daemon.devices().new_code().code;
     let paired: Value = reqwest::Client::new()
         .post(format!("http://{address}/pair"))
+        .header("Origin", format!("http://{address}"))
         .json(&json!({"code": code, "name": "Phone"}))
         .send()
         .await
@@ -376,6 +380,7 @@ enabled = false"
     let code = daemon.devices().new_code().code;
     let paired: Value = reqwest::Client::new()
         .post(format!("http://{address}/pair"))
+        .header("Origin", format!("http://{address}"))
         .json(&json!({"code": code, "name": "Phone"}))
         .send()
         .await
@@ -488,6 +493,7 @@ async fn guessing_pairing_codes_withdraws_them() {
     for _ in 0..imperium_core::MAX_PAIR_FAILURES {
         let wrong = http
             .post(format!("http://{address}/pair"))
+            .header("Origin", format!("http://{address}"))
             .json(&json!({"code": guess, "name": "Guesser"}))
             .send()
             .await
@@ -498,6 +504,7 @@ async fn guessing_pairing_codes_withdraws_them() {
     assert!(last.contains("too many wrong codes"), "{last}");
     let late = http
         .post(format!("http://{address}/pair"))
+        .header("Origin", format!("http://{address}"))
         .json(&json!({"code": code, "name": "Phone"}))
         .send()
         .await
@@ -551,6 +558,7 @@ async fn pair(daemon: &imperium_core::DaemonState, address: std::net::SocketAddr
     let code = daemon.devices().new_code().code;
     let paired: Value = reqwest::Client::new()
         .post(format!("http://{address}/pair"))
+        .header("Origin", format!("http://{address}"))
         .json(&json!({"code": code, "name": "Phone"}))
         .send()
         .await
@@ -975,6 +983,7 @@ async fn a_rebound_host_is_not_answered() {
     let code = daemon.devices().new_code().code;
     let paired: Value = reqwest::Client::new()
         .post(format!("http://{address}/pair"))
+        .header("Origin", format!("http://{address}"))
         .json(&json!({"code": code, "name": "Phone"}))
         .send()
         .await
@@ -1087,6 +1096,7 @@ async fn a_tls_client_pinning_the_fingerprint_pairs_and_connects() {
     let code = daemon.devices().new_code().code;
     let paired: Value = http
         .post(format!("https://{address}/pair"))
+        .header("Origin", format!("https://{address}"))
         .json(&json!({"code": code, "name": "Phone"}))
         .send()
         .await
