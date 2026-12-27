@@ -1480,7 +1480,7 @@ impl Connection {
         {
             let id = session
                 .send_with_offer(params.text, attachments, offer)
-                .map_err(|error| ErrorObject::new(codes::INTERNAL_ERROR, error.to_string()))?;
+                .map_err(|_| queue_error(QueueError::Closed))?;
             return Ok(SessionSendResult { id });
         }
         let id = session

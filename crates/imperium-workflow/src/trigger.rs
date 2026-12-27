@@ -11,7 +11,7 @@ use serde::Deserialize;
 /// Where a pack keeps its trigger words.
 pub const TRIGGERS_PATH: &str = "orchestrations/triggers.json";
 
-const NEGATIONS: [&str; 5] = ["don't", "dont", "not", "no", "stop"];
+const NEGATIONS: [&str; 6] = ["don't", "dont", "not", "no", "stop", "never"];
 /// Words that may come before an order without changing that it is one.
 const FILLERS: [&str; 16] = [
     "go", "please", "then", "now", "just", "and", "so", "ok", "okay", "hey", "let's", "lets",
@@ -133,10 +133,12 @@ impl Lexicon {
             }
             at = end;
             let first = &tokens[start];
-            if tokens[..start].iter().rev().take(3).any(|t| {
-                t.sentence == first.sentence
-                    && (NEGATIONS.contains(&t.word.as_str()) || t.word == "never")
-            }) {
+            if tokens[..start]
+                .iter()
+                .rev()
+                .take(3)
+                .any(|t| t.sentence == first.sentence && NEGATIONS.contains(&t.word.as_str()))
+            {
                 negated = true;
                 continue;
             }
