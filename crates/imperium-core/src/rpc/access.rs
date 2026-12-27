@@ -836,7 +836,8 @@ mod profile_name_tests {
     #[test]
     fn only_the_user_sets_the_profile_keys() {
         for key in ["profile.select", "profile.offered"] {
-            assert!(user_only_setting(key), "{key}");
+            assert!(imperium_policy::settings::user_only_class(key), "{key}");
+            assert!(widening_setting(key), "{key}");
         }
     }
 }
