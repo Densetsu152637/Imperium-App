@@ -82,6 +82,7 @@ pub mod tls_listener;
 mod token;
 mod voice;
 mod voice_consent;
+mod voice_speak;
 mod watchdog;
 mod workspaces;
 mod worktrees;

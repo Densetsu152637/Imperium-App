@@ -68,3 +68,5 @@ What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/settings-1: step 1: descriptions no longer end in the key (S-20) and rows that apply after a restart carry a "Needs restart" badge (F-03); step 2 notice is "Restart to apply" and Esc saves a typed value; step 4 button reads "Reset"; the config file row is "Config file". Rows now sit under sub-headings (S-19). Not walked.
+
+Speech: Settings, Media and voice lists the hosted services speech is always allowed to (each with Remove) and, on a computer with no system voices, shows "No system voices found" with the Linux fix (speech-dispatcher).

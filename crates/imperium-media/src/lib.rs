@@ -200,6 +200,38 @@ impl Media {
         )
     }
 
+    /// Speech for `text` as MP3 bytes; nothing is written.
+    pub async fn speech_bytes(
+        &self,
+        http: &reqwest::Client,
+        text: &str,
+        voice: Option<&str>,
+        speed: f64,
+    ) -> Result<Vec<u8>, MediaError> {
+        let (service, default_voice) = self
+            .speech
+            .as_ref()
+            .ok_or(MediaError::NotConfigured("speech"))?;
+        let response = authorized(
+            http.post(format!("{}/audio/speech", service.base_url)),
+            service,
+        )
+        .json(&json!({
+            "model": service.model, "input": text, "speed": speed,
+            "voice": voice.unwrap_or(default_voice), "response_format": "mp3",
+        }))
+        .timeout(TIMEOUT)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(service_error)?;
+        let bytes = refuse_redirect(response)?
+            .bytes()
+            .await
+            .map_err(service_error)?;
+        Ok(bytes.to_vec())
+    }
+
     /// Transcribes an audio file inside `root`.
     pub async fn transcribe(
         &self,

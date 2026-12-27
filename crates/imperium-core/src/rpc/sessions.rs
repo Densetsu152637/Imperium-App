@@ -292,6 +292,18 @@ impl Connection {
                 crate::voice_consent::revoke(self.state.data_dir(), &params)?;
                 Ok(Accepted::default())
             }),
+            VoiceSpeak::NAME => call::<VoiceSpeak>(c.params.take(), |params| {
+                crate::voice_speak::speak(
+                    &self.state,
+                    self.release_id,
+                    self.terminal.outbox(),
+                    &params,
+                )
+            }),
+            VoiceStop::NAME => call::<VoiceStop>(c.params.take(), |params| {
+                crate::voice_speak::stop(self.release_id, params.speak_id.as_deref());
+                Ok(Accepted::default())
+            }),
             VoiceTranscribe::NAME => {
                 call_later::<VoiceTranscribe, _>(c.params.take(), c.later, |params| {
                     crate::attachments::transcribe(Arc::clone(&self.state), params)

@@ -2694,6 +2694,13 @@ process can change it; a missing or unreadable file means no consent) and listed
 Settings, Media and voice. Speech requests follow no redirect and use no proxy. While a hosted
 transcription is in flight the status line reads *Transcribing on <host>*.
 
+**Reading replies aloud (daemon API).** `voice.speak` strips markdown, leaves out code blocks unless
+`voice.speak.read_code` is on, and streams one `voice.audio` chunk per sentence to the requesting
+connection only; nothing is written to disk or the session log. `voice.stop`, a new `voice.speak` or
+closing the connection ends it. `voice.speak.engine = "auto"` uses a local engine, else the system
+voices, never the hosted one; `"hosted"` uses `[media.speech]` behind the consent gate. No button
+reads a reply yet. Settings, Media and voice says when the system has no voices.
+
 **Local whisper (implemented).** With `[voice] transcription = "local"` (default `hosted`) the
 daemon transcribes on this machine instead: it runs whisper.cpp's `whisper-server` as a
 supervised child process and sends the recording to its OpenAI-compatible

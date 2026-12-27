@@ -2,6 +2,7 @@ import type { DaemonClient } from "@imperium/client";
 import type { VoiceConsent, VoiceConsentListResult } from "@imperium/protocol";
 import { useCallback, useEffect, useState } from "react";
 import { callGated } from "../daemon/userCall";
+import { NO_VOICES, hasOsVoices } from "../sessions/speech";
 
 /** The hosted services speech may be sent to without asking again; each can be removed. */
 export function VoiceConsents({ client }: { client: DaemonClient | null }) {
@@ -14,6 +15,15 @@ export function VoiceConsents({ client }: { client: DaemonClient | null }) {
       .catch(() => setConsents([]));
   }, [client]);
   useEffect(load, [load]);
+  // The system lists its voices a moment after the first ask, and says so with an event.
+  const [voices, setVoices] = useState(() => hasOsVoices());
+  useEffect(() => {
+    if (typeof speechSynthesis === "undefined") return;
+    const read = () => setVoices(hasOsVoices());
+    read();
+    speechSynthesis.addEventListener("voiceschanged", read);
+    return () => speechSynthesis.removeEventListener("voiceschanged", read);
+  }, []);
 
   const remove = ({ endpoint, origin, kind }: VoiceConsent) => {
     if (!client) return;
@@ -38,6 +48,7 @@ export function VoiceConsents({ client }: { client: DaemonClient | null }) {
         ))}
       </ul>
       {error && <p role="alert">{error}</p>}
+      {!voices && <p>{NO_VOICES}</p>}
     </section>
   );
 }
