@@ -10,12 +10,13 @@ The desktop interface driven in Chromium and WebKit against a fake daemon. Run w
 | `fake-daemon.ts` | A WebSocket JSON-RPC server that answers as `imperium-core` does: the handshake, what the app asks at start, `session.create` and `session.control`, and whatever a test registers with `on`. `live(sessionId)` scripts a session (turns, streamed text, tool calls, permission requests, the queue, subagents); `fail(method, message)` makes a call fail; `drop()` and `resume()` take the daemon away and bring it back. Its own checks are `fake-daemon.test.ts` (`pnpm test`). |
 | `fake-data.ts` | The data journeys give the daemon, typed by `@imperium/protocol`: a model table, connectors (`fakeConnectors`), plugins (`fakePlugins`), a review with two files (`fakeReview`), local models and the runtime (`fakeLocalModels`). |
 | `tauri-stand-in.ts` | Replaces Tauri's native side in the page. It keeps the documents the app stores for the life of the tab, so a reload opens as it was left, and hands a native command a test registered (`native.on`) to that test. It checks no access rule. |
+| `voice-standin.ts` | The microphone and audio a test browser does not have: an empty capture stream, clips that are only counted, and a switch that refuses the microphone. Used by J8, J23 and J24. |
 | `fake-harnesses.ts` | The Ratio packages and profiles `harnesses.list` reports on a fresh install (`fakeHarnesses`: Consul and Emperor can run a session, Aedile, Apparitor and Quaestor cannot), with `ratio.enabled`, `harness.select`, and an option that makes `session.create` refuse profiles with `-32005`. `profiles.spec.ts` covers the picker's other states and writes `test-results/profile-picker/<browser>-<state>-<dark or light>.png`. |
 | `fixtures.ts` | The `test` to import: `daemon`, `terminals`, `native`, and the option `store` (local documents that replace the seeded settings and layout). The seed has the first-run tour skipped and every first-use tip seen. A refused `runtime_user_call` rejects with the native command's text, `imperium-core returned error <code>: <message>`. |
 
 ## Journeys
 
-`journeys/` holds the usability journeys of the UI plan (J1 to J16 and J19, and J20: a new session on the Emperor Ratio profile, picked by keyboard and still shown after reopening) as functions over the
+`journeys/` holds the usability journeys of the UI plan (J1 to J16 and J19, and J20: a new session on the Emperor Ratio profile, picked by keyboard and still shown after reopening; J21 to J24 too, with voice in J22 to J24) as functions over the
 page and the fake daemon; `journeys.spec.ts` runs each to its end state at 1440 × 900 in the dark
 theme. They select by role and accessible name, never by class, so restyling does not break them.
 

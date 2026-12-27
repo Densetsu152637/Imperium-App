@@ -206,3 +206,12 @@ replaces the profile's voice. A profile with no voice for the engine keeps the u
 rate and effects. `voice.speak` takes an optional `personality` for a preview, and `voice.audio`
 text chunks carry the profile's voice, rate and pitch for the operating system's voices.
 `personalities.list` reports `has_voice`.
+
+## Voice smoke test (by hand)
+
+`node scripts/voice-smoke.mjs <path-to-daemon.json>` speaks a sentence with real Kokoro through a running daemon,
+transcribes the result with the real local whisper base model and fails unless at least 80% of the words come back.
+It needs both installed and `voice.speak.engine` set to `kokoro` (or `auto` with the media sidecar set up). It takes
+the GPU or many cores, so run it under the hardware lock. It changes no setting, downloads nothing and is not a CI job.
+The browser journeys (J8, J22 to J24) cover the app against a fake daemon on Chromium and WebKit; nothing runs the
+desktop app end to end on Windows or macOS.

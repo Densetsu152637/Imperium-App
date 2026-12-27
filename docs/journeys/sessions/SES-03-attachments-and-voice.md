@@ -57,6 +57,7 @@ Variants
 
 What changed
 
+- 2026-12-27 VOICE/E2E: desktop journeys J23 (dictate by holding and by toggling, cancel, hosted consent, refused microphone) and J24 (read aloud, stop, auto-read interrupted by a recording) cover these steps on the fake daemon; not yet walked on a real machine.
 - 2026-12-27 APP-UPLOAD-SERVER: attaching and dropping work in server windows, with progress and cancel; not yet walked.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-27 VOICE/T-PLAY: speaker button, stop keys and auto-read (steps 10-12); not yet walked.
