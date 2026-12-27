@@ -101,6 +101,13 @@ impl Connection {
                     // scope); declining narrows, so anyone may.
                     if params.approve {
                         self.user_only_widening(true, "approve a request")?;
+                        // A schedule is approved by the user, never by a paired phone.
+                        let schedule = self.state.approvals().list().iter().any(|card| {
+                            card.id == params.id && card.kind == crate::scheduler::APPROVAL_KIND
+                        });
+                        if schedule {
+                            self.user_only_widening(false, "approve a schedule")?;
+                        }
                     }
                     // A paired phone may approve or decline a reply, not write its text.
                     if params.text.is_some() && self.allowed.is_some() {

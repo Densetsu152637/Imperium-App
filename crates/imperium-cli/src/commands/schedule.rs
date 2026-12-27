@@ -97,6 +97,7 @@ pub(crate) fn run(command: ScheduleCommand) -> anyhow::Result<()> {
     match command {
         ScheduleCommand::List { json: false } => schedule::list(),
         ScheduleCommand::Run { id } => schedule::run(id),
+        ScheduleCommand::Approve { id } => schedule::approve(id),
         _ => super::not_available("schedule"),
     }
 }
