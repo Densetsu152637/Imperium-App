@@ -116,13 +116,16 @@ pub(crate) fn continue_item(
         .item;
     let text = format!("{INTERRUPTED}\n\n{}", item.message.text);
     let id = session.reserve_message_id();
-    let sent = if item.limit == Some(Limit::Nothing) && item.origin == Origin::User {
-        session.send_as(id, text)
+    if item.limit == Some(Limit::Nothing) && item.origin == Origin::User {
+        session
+            .send_as(id, text)
+            .map_err(|error| error.to_string())?;
     } else {
         daemon.initiative().register_report(agent_id, &id);
-        session.send_unattended_as(id, text)
-    };
-    sent.map_err(|error| error.to_string())?;
+        session
+            .send_unattended_as(id, text)
+            .map_err(|error| error.to_string())?;
+    }
     inbox.with(|inbox| inbox.take_waiting(item_id))?;
     agent_store::status::publish(daemon, agent_id);
     Ok(())
