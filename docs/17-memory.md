@@ -502,3 +502,13 @@ name, description and keywords largely repeat a saved one is refused with its na
 call says `on_duplicate`: `new` or `supersedes:<name>`. An edit of an entry that already broke a
 rule is allowed with a note unless it breaks another. The user's edits are never checked, and
 neither are lesson candidates the user approves.
+
+## Out-of-date memories
+
+In an environment on this machine, an entry whose `applies-to` path or named file is gone, or
+whose `derived-from` session no longer exists, is marked "may be out of date" by `memory_read`
+and recall and ranks below the others in recall and `memory_search`. Only paths inside the
+session's folders are looked at, links are never followed, and symbols are not resolved.
+
+Session search also indexes the file names and `camelCase` parts of each chunk, and those of the
+user's message with the replies to it. The index rebuilds itself from the journals once.

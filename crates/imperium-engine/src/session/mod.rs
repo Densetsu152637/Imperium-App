@@ -377,6 +377,25 @@ fn embed_within(embedder: &Arc<dyn Embedder>, texts: &[String]) -> Option<Vec<Ve
 }
 
 impl SessionMemory {
+    /// What `entry` names that is gone ([`imperium_memory::stale`]). Only in an environment on
+    /// this machine.
+    pub(crate) fn missing(
+        &self,
+        entry: &imperium_memory::Entry,
+        workspace: &Workspace,
+    ) -> Option<String> {
+        if self.environment.is_none() || workspace.runtime().is_some() {
+            return None;
+        }
+        let sessions = self
+            .store
+            .dir(Scope::Global)
+            .and_then(std::path::Path::parent)
+            .and_then(std::path::Path::parent)
+            .map(|data| data.join("sessions"));
+        imperium_memory::stale::missing(entry, &workspace.roots(), sessions.as_deref())
+    }
+
     /// Those of `pool` that bear on `text` ([`fused::retrieve`]). `send` says whether this
     /// conversation's text may reach the embedding model at all; `memory.cloud` decides too.
     pub(crate) fn retrieve(

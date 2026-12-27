@@ -18,6 +18,7 @@ pub mod retrieval;
 pub mod rules;
 mod search;
 pub mod sessions;
+pub mod stale;
 
 use std::path::{Path, PathBuf};
 

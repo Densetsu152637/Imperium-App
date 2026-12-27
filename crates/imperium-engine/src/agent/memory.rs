@@ -102,6 +102,7 @@ impl Agent {
                 .map(|outdated| format!(" [{outdated}]"))
                 .unwrap_or_default()
         };
+        found.sort_by_key(|entry| memory.missing(entry, &self.shared.workspace).is_some());
         found.retain(|entry| !(withhold && entry.private));
         found.truncate(MAX_FOUND);
         let mut text = if found.is_empty() {
@@ -268,6 +269,9 @@ impl Agent {
         let mut text = String::new();
         if let Some(outdated) = &outdated[at] {
             text.push_str(&format!("\n\n(This memory is outdated: {outdated}.)"));
+        }
+        if let Some(missing) = memory.missing(&all[at], &self.shared.workspace) {
+            text.push_str(&format!("\n\n(This memory may be out of date: {missing}.)"));
         }
         let pool = graph::current(all.clone(), &today);
         let paired = graph::with_contradictions(vec![all[at].clone()], &pool);
