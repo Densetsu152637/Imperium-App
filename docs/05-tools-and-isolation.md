@@ -3053,6 +3053,31 @@ environment folder and none of the launcher's environment.
   `available()` opens the profile; `launch()` returns the launcher's command line and fails
   closed. The only `unsafe` code is in `imperium-ipc`.
 
+#### The calculator's environment (implemented; not yet usable on any platform)
+
+`imperium cas setup [--yes]`, `status` and `remove` manage `<data>/runtimes/cas`. Setup first shows
+the size, the sources and the folder, and runs and downloads nothing before a yes (`--yes`, or `y`
+at a terminal). It downloads the `uv` release pinned in `runtimes/cas.env`, checks its SHA-256 and
+runs `uv sync --frozen --no-build --no-dev` with an environment built from an allow-list (proxy and
+certificate variables; on Windows also the system and temporary folders). The environment is
+`<digest>/{project,python,venv}`, the digest over the lock, the Python version, the `uv` version and
+the platform; new calculator code alone rewrites `project/` without a download. Under the base
+interpreter it writes `imperium_cas.pth` and the lock probe file `imperium-cas-probe`, on Windows
+grants the CAS AppContainer read and execute on that folder, and writes `managed.json` last. A
+failure removes the folder. `runtimes/cas.env` carries no `uv` digests yet, so setup refuses on
+every platform until they are filled in from the release's `.sha256` files.
+
+#### The `cas` tool (implemented; offered only over a set-up environment)
+
+One tool, `cas` (`function`: one of eleven, `args`), runs one calculation per call with the base
+interpreter of that environment inside the CAS confinement, always with `--outer`. It reads only, so
+it asks for no approval; deny rules and agent profiles still refuse it, and `tools.cas.enabled`
+turns it off. A session is offered it when the environment is ready, the sandbox is available and
+one `status` run inside it reports every protection; otherwise the session is told why, or, when
+nothing is set up, `imperium cas status` says so. Evaluation sessions and remote machines are not
+offered it. `crates/imperium-tools/src/cas_functions.json` is the package's own function listing,
+checked in CI.
+
 ### Programs (`run_script`): the interpreter worker (implemented in part)
 
 Code mode is **not reachable yet**: there is no

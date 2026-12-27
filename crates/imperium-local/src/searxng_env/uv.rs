@@ -1,6 +1,6 @@
 //! Finding or downloading the `uv` the install uses.
 
-use super::fetch::{GITHUB, download_host_ok, sha256_file};
+use super::fetch::{Fetch, GITHUB, download_host_ok, sha256_file};
 use super::install::{Event, Tools};
 use super::plan::{Plan, UvAsset};
 use std::path::Path;
@@ -65,25 +65,37 @@ pub(super) fn download_uv(
     asset: &UvAsset,
     tools: &Tools<'_>,
 ) -> Result<PathBuf, String> {
-    let url = format!(
-        "{GITHUB}/astral-sh/uv/releases/download/{}/{}",
-        plan.uv_version, asset.name
-    );
+    fetch_uv(
+        dir,
+        &plan.uv_version,
+        &asset.name,
+        &asset.sha256,
+        tools.fetch,
+    )
+}
+
+/// Downloads the uv release asset `name` of `version` into `dir`, checks it against `sha256`,
+/// unpacks it and returns the `uv` program. The caller removes `dir` when this fails.
+pub(crate) fn fetch_uv(
+    dir: &Path,
+    version: &str,
+    name: &str,
+    sha256: &str,
+    fetch: &dyn Fetch,
+) -> Result<PathBuf, String> {
+    let url = format!("{GITHUB}/astral-sh/uv/releases/download/{version}/{name}");
     if !download_host_ok(&url) {
         return Err("uv's release address is not a GitHub address".into());
     }
-    let archive = dir.join(&asset.name);
-    tools
-        .fetch
-        .get(&url, "application/octet-stream", &archive)?;
+    let archive = dir.join(name);
+    fetch.get(&url, "application/octet-stream", &archive)?;
     let actual = sha256_file(&archive).map_err(|error| error.to_string())?;
-    if actual != asset.sha256 {
+    if actual != sha256 {
         return Err(format!(
-            "the downloaded {} has the digest {actual}, not the pinned {}; nothing was installed",
-            asset.name, asset.sha256
+            "the downloaded {name} has the digest {actual}, not the pinned {sha256}; nothing was installed"
         ));
     }
     crate::runtime::extract(&archive, dir).map_err(|error| error.to_string())?;
     let _ = std::fs::remove_file(&archive);
-    find_file(dir, uv_program_name(), 3).ok_or_else(|| format!("{} holds no uv", asset.name))
+    find_file(dir, uv_program_name(), 3).ok_or_else(|| format!("{name} holds no uv"))
 }
