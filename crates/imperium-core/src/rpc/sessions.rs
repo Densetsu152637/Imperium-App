@@ -1,4 +1,7 @@
 use imperium_protocol::jsonrpc::server_features;
+use imperium_protocol::methods::browser_sites::{
+    BrowserSitesList, BrowserSitesListResult, BrowserSitesRevoke,
+};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
 use imperium_protocol::session::{
     BrowserSiteChoice, PermissionDecision, PermissionOption, SessionEvent,
@@ -527,6 +530,21 @@ impl Connection {
                     }
                 })
             }
+            BrowserSitesList::NAME => call::<BrowserSitesList>(c.params.take(), |_| {
+                let grants = self
+                    .state
+                    .browser_sites()
+                    .list()
+                    .map_err(|error| forbidden(&error))?;
+                Ok(BrowserSitesListResult { grants })
+            }),
+            BrowserSitesRevoke::NAME => call::<BrowserSitesRevoke>(c.params.take(), |params| {
+                self.state
+                    .browser_sites()
+                    .revoke(&params.pattern)
+                    .map_err(|error| forbidden(&error))?;
+                Ok(Accepted {})
+            }),
             SessionBrowserAct::NAME => {
                 call_later::<SessionBrowserAct, _>(c.params.take(), c.later, |params| {
                     let gate = self.browser_takeover_gate();
