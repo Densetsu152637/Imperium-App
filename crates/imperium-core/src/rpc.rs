@@ -651,7 +651,7 @@ impl Connection {
             },
             protocol: PROTOCOL_VERSION,
             server: self.on_server(),
-            secrets_fallback: None,
+            secrets_fallback: self.state.secrets_fallback(),
         })
     }
 }
@@ -884,6 +884,28 @@ mod tests {
             Some("first connection")
         );
         assert_eq!(second_store.load(&name).unwrap(), None);
+    }
+
+    #[test]
+    fn the_handshake_carries_the_fallback_warning_only_while_one_is_recorded() {
+        let params = || HandshakeParams {
+            client: Peer {
+                name: "t".into(),
+                version: "1".into(),
+            },
+            protocol: PROTOCOL_VERSION,
+        };
+        let mut plain = connection();
+        assert_eq!(plain.handshake(params()).unwrap().secrets_fallback, None);
+        let mut weak = connection();
+        weak.state.set_secrets_fallback("kept in a file".into());
+        assert_eq!(
+            weak.handshake(params())
+                .unwrap()
+                .secrets_fallback
+                .as_deref(),
+            Some("kept in a file")
+        );
     }
 
     fn result_of(handled: &Handled) -> Value {

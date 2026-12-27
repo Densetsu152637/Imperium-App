@@ -267,6 +267,8 @@ pub struct DaemonState {
     config_layers: Mutex<Option<Vec<Layer>>>,
     /// Where API keys and tokens are read from: the OS keychain unless the caller chose another.
     secrets: Arc<dyn SecretStore>,
+    /// The warning to show while secrets are in the file fallback; unset otherwise.
+    secrets_fallback: std::sync::OnceLock<String>,
     /// The sessions' Ratio state, in the data folder and in `secrets`.
     ratio: crate::ratio_state::RatioState,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
@@ -452,6 +454,15 @@ impl DaemonState {
         )
     }
 
+    /// Records, once at start, that secrets are in the file fallback; the handshake says so.
+    pub fn set_secrets_fallback(&self, warning: String) {
+        let _ = self.secrets_fallback.set(warning);
+    }
+
+    pub fn secrets_fallback(&self) -> Option<String> {
+        self.secrets_fallback.get().cloned()
+    }
+
     /// Like [`DaemonState::new`], reading every secret from `secrets`.
     pub fn with_secrets(
         paths: Paths,
@@ -503,6 +514,7 @@ impl DaemonState {
             config_layers: Mutex::new(None),
             ratio,
             secrets,
+            secrets_fallback: Default::default(),
             sessions: Mutex::new(HashMap::new()),
             placements: Mutex::new(HashMap::new()),
             harness_infos: Mutex::new(HashMap::new()),
