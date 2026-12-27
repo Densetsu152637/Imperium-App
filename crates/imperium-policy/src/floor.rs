@@ -1019,7 +1019,9 @@ fn changes_limits_setting(args: &[String]) -> bool {
 /// (`every_sharing_method_is_a_user_only_call`) holds new methods to that.
 const SHARING_VERBS: &[(&str, &[&str])] = &[
     ("config", &["import", "accept", "decline"]),
-    ("session", &["import"]),
+    ("session", &["import", "continue-on", "bring-back"]),
+    // `imperium server handover keep|erase` decides who goes on with a session.
+    ("handover", &["keep", "erase"]),
     ("signing", &["pin"]),
     (
         "team",
@@ -2524,6 +2526,14 @@ mod tests {
     #[test]
     fn session_import_is_refused() {
         assert_sharing_verb_refused("session", "import");
+    }
+
+    #[test]
+    fn hand_over_verbs_are_refused() {
+        assert_sharing_verb_refused("session", "continue-on");
+        assert_sharing_verb_refused("session", "bring-back");
+        assert_sharing_verb_refused("handover", "keep");
+        assert_sharing_verb_refused("handover", "erase");
     }
 
     #[test]
