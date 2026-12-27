@@ -75,11 +75,12 @@ fn thought_section(
             |s| format!("{}/{} cases passed", s.passed, s.cases),
         )
     };
-    let changes: String = evidence
+    let changes = evidence
         .behavior_diff
         .iter()
         .map(|line| format!("\n  {}", show(line)))
-        .collect();
+        .collect::<Vec<_>>()
+        .concat();
     Ok(format!(
         "\n\nThought change, as plain text:{changes}\nBaseline: {}\nCandidate: {}\nCanary: {}",
         score(evidence.baseline.as_ref()),
