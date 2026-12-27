@@ -35,6 +35,26 @@ pub struct QrRequest {
     pub system_trust: bool,
 }
 
+/// The first protocol minor whose daemon reads `phone.pair`'s `scopes`.
+const SCOPES_MINOR: u32 = 131;
+
+/// An older daemon drops `scopes` unread and grants its default set, which may hold more than the
+/// scopes asked for, so nothing is paired.
+fn refuse_scopes_on_old_daemon(
+    scopes: &[String],
+    protocol: imperium_protocol::ProtocolVersion,
+) -> anyhow::Result<()> {
+    if !scopes.is_empty() && protocol.major == 0 && protocol.minor < SCOPES_MINOR {
+        bail!(
+            "the daemon speaks protocol {}.{}, older than 0.{SCOPES_MINOR}, and would ignore \
+             --scopes: restart or upgrade the daemon",
+            protocol.major,
+            protocol.minor
+        );
+    }
+    Ok(())
+}
+
 pub fn pair(
     new_certificate: bool,
     qr: Option<QrRequest>,
@@ -50,6 +70,7 @@ pub fn pair(
     };
     block_on(async {
         let (mut client, _) = connect().await?;
+        refuse_scopes_on_old_daemon(&scopes, client.daemon().protocol)?;
         let address = match (&qr, typed) {
             (Some(request), None) => {
                 let settings = client
@@ -509,4 +530,14 @@ mod tests {
             assert!(Cli::try_parse_from(line).is_err(), "{args:?}");
         }
     }
+
+    #[test]
+    fn scopes_are_refused_on_a_daemon_that_ignores_them() {
+        let version = |minor| imperium_protocol::ProtocolVersion { major: 0, minor };
+        let read = ["read".to_owned()];
+        assert!(refuse_scopes_on_old_daemon(&read, version(130)).is_err());
+        assert!(refuse_scopes_on_old_daemon(&read, version(131)).is_ok());
+        assert!(refuse_scopes_on_old_daemon(&[], version(130)).is_ok());
+    }
 }
+
