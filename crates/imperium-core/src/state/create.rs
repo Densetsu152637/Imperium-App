@@ -1699,6 +1699,9 @@ impl DaemonState {
         session.set_unattended_turns(Arc::new(crate::unattended::SessionTurns {
             load: self.load_view(),
             gate: Arc::clone(&self.load_monitor().unattended),
+            session_id: id.clone(),
+            schedule: options.schedule.as_ref().map(|run| run.task_id.clone()),
+            run_now: options.run_now,
         }));
         if scheduled {
             session.set_always_unattended();

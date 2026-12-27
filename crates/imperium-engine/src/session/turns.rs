@@ -238,31 +238,45 @@ impl Loop<'_> {
         // Until the turn itself runs, the session is just as busy: whatever the steps before it
         // await (hooks, loading the model, compacting for it) must not leave commands unanswered.
         let mut handles_open = true;
-        // An unattended turn on a local model waits its turn and keeps it until it ends.
+        // An unattended turn on a local model, and every turn of a deferrable session, waits for
+        // its permit and keeps it until it ends.
         // Dropped on every way out of this function.
         let _place = if priority.is_user() {
             None
         } else {
-            match (shared.controls.unattended_turns(), root.local_slots()) {
-                (Some(host), Some((model, slots))) => {
-                    let admitted = host.admit(model, slots);
+            let seat = shared.controls.unattended_turns().and_then(|host| {
+                let (lane, slots) = match root.local_slots() {
+                    Some((model, slots)) => (imperium_api::Lane::local(model), slots),
+                    None if host.deferrable() => {
+                        let spec = root.model().spec.to_string();
+                        let endpoint = spec.split(':').next().unwrap_or_default();
+                        (imperium_api::Lane::remote(endpoint), 0)
+                    }
+                    None => return None,
+                };
+                Some((host, lane, slots))
+            });
+            match seat {
+                Some((host, lane, slots)) => {
+                    let admitted = host.admit(lane, slots);
                     let wait = async {
                         tokio::select! {
-                            place = admitted => Some(place),
+                            place = admitted => place.map(Some),
                             // A user came to wait: the turn goes on without queueing.
-                            () = shared.controls.raised() => None,
+                            () = shared.controls.raised() => Some(None),
                         }
                     };
                     match self.before_turn(wait, &mut handles_open).await {
-                        Ok(Some(place)) => place,
-                        Ok(None) => {
+                        Ok(Some(Some(place))) => place,
+                        // Cancelled while it waited, or refused by the gate.
+                        Ok(Some(None) | None) => {
                             self.cancel_unstarted(&text, &attachments);
                             return Ok(());
                         }
                         Err(()) => return Err("stopped"),
                     }
                 }
-                _ => None,
+                None => None,
             }
         };
         let prepared = match self

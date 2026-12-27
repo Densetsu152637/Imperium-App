@@ -4,6 +4,7 @@ mod common;
 
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use imperium_api::{Load, LoadView};
@@ -30,10 +31,10 @@ impl UnattendedTurns for Host {
 
     fn admit(
         &self,
-        _model: String,
+        _lane: imperium_api::Lane,
         _slots: u32,
-    ) -> Pin<Box<dyn std::future::Future<Output = TurnTicket> + Send>> {
-        Box::pin(async { Box::new(()) as TurnTicket })
+    ) -> Pin<Box<dyn std::future::Future<Output = Option<TurnTicket>> + Send>> {
+        Box::pin(async { Some(Box::new(()) as TurnTicket) })
     }
 }
 
@@ -133,4 +134,81 @@ async fn every_turn_of_a_scheduled_session_is_unattended() {
     let mut events = session.subscribe();
     session.send("the scheduled prompt".into()).unwrap();
     assert!(pauses(&mut events).await);
+}
+
+/// A gate that admits at once and counts the permits still held.
+#[derive(Default)]
+struct Counting {
+    held: Arc<AtomicUsize>,
+    taken: Arc<AtomicUsize>,
+}
+
+struct Held(Arc<AtomicUsize>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl UnattendedTurns for Counting {
+    fn load(&self) -> Arc<dyn LoadView> {
+        Arc::new(Busy)
+    }
+
+    fn admit(
+        &self,
+        _lane: imperium_api::Lane,
+        _slots: u32,
+    ) -> Pin<Box<dyn std::future::Future<Output = Option<TurnTicket>> + Send>> {
+        self.taken.fetch_add(1, Ordering::SeqCst);
+        self.held.fetch_add(1, Ordering::SeqCst);
+        let held = Held(Arc::clone(&self.held));
+        Box::pin(async move { Some(Box::new(held) as TurnTicket) })
+    }
+}
+
+async fn released(gate: &Counting) {
+    let wait = async {
+        while gate.taken.load(Ordering::SeqCst) == 0 || gate.held.load(Ordering::SeqCst) != 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), wait)
+        .await
+        .expect("the permit is released");
+}
+
+#[tokio::test]
+async fn a_failed_turn_releases_its_permit() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(dir.path());
+    let gate = Arc::new(Counting::default());
+    session.set_unattended_turns(Arc::clone(&gate) as Arc<dyn UnattendedTurns>);
+    session.set_always_unattended();
+    // Run now, so the turn reaches the dead endpoint instead of waiting out the load.
+    session.run_now().release();
+    session.send("the scheduled prompt".into()).unwrap();
+    released(&gate).await;
+}
+
+#[tokio::test]
+async fn a_stopped_turn_releases_its_permit() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(dir.path());
+    let gate = Arc::new(Counting::default());
+    session.set_unattended_turns(Arc::clone(&gate) as Arc<dyn UnattendedTurns>);
+    session.set_always_unattended();
+    let mut events = session.subscribe();
+    session.send("the scheduled prompt".into()).unwrap();
+    // It holds its permit while it waits out the load.
+    assert!(pauses(&mut events).await);
+    assert_eq!(gate.held.load(Ordering::SeqCst), 1);
+    assert!(
+        session
+            .cancel_turn(imperium_protocol::session::StopCause::User)
+            .await
+            .unwrap()
+    );
+    released(&gate).await;
 }
