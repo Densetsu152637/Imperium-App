@@ -380,11 +380,18 @@ impl Agent {
         // with: a frame narrower than its starter never resumes it wider than itself.
         let scope = self.delegation_scope();
         // In a workflow run a follow-up counts as a start, under the same caps.
-        if let Some(run) = self.shared.controls.workflow.get() {
-            drop(run.admit()?);
-        }
-        let (handle, model) =
-            resume_subagent(&self.shared, &args.agent_id, args.text, frame, Some(&scope))?;
+        let slot = match self.shared.controls.workflow.get() {
+            Some(run) => Some(run.admit()?),
+            None => None,
+        };
+        let (handle, model) = resume_subagent_held(
+            &self.shared,
+            &args.agent_id,
+            args.text,
+            frame,
+            Some(&scope),
+            slot,
+        )?;
         self.tasks.insert(args.agent_id.clone(), handle);
         self.pausable_tasks.insert(args.agent_id.clone());
         Ok(format!(
@@ -504,9 +511,20 @@ impl Agent {
         let _waiting = self
             .local_models()
             .map(|local| local.waiting(&self.model.model, &self.holder()));
+        let args_all = args.task_ids.is_none();
         let mut ids = args
             .task_ids
             .unwrap_or_else(|| self.tasks.keys().cloned().collect());
+        // Children a resumed workflow run took up again are its root's to collect.
+        if self.id == imperium_protocol::session::ROOT_AGENT {
+            let mut continued = crate::session::lock(&self.shared.continued);
+            for (id, handle) in continued.drain() {
+                if !ids.contains(&id) && args_all {
+                    ids.push(id.clone());
+                }
+                self.tasks.insert(id, handle);
+            }
+        }
         ids.sort();
         if ids.is_empty() {
             return Ok("no tasks are running".into());

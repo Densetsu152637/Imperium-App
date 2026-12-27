@@ -84,6 +84,10 @@ pub(crate) struct Shared {
     pub enforce: Enforce,
     pub launcher: Option<Arc<dyn SessionLauncher>>,
     pub budget_gate: Option<Arc<dyn crate::BudgetGate>>,
+    /// The handles of a resumed workflow run's children, until its root takes them.
+    pub continued: std::sync::Mutex<
+        std::collections::HashMap<String, tokio::task::JoinHandle<crate::agent::TaskReport>>,
+    >,
     /// Held while a budget approval is asked, so agents running in parallel raise one prompt.
     pub budget_ask: tokio::sync::Mutex<()>,
     pub instructions: Option<String>,
@@ -167,6 +171,20 @@ impl Drop for OpenGate {
 }
 
 impl Shared {
+    /// Counts a finished model call against whatever budget holds the session.
+    pub(crate) fn count_model_call(&self, event: &imperium_protocol::session::SessionEvent) {
+        if let imperium_protocol::session::SessionEvent::ModelCallCompleted {
+            usage, cost_usd, ..
+        } = event
+            && let Some(gate) = &self.budget_gate
+        {
+            gate.used(
+                usage.prompt_tokens.saturating_add(usage.completion_tokens),
+                cost_usd.unwrap_or(0.0),
+            );
+        }
+    }
+
     /// Whether the user's "for this session" answers cover a call to `tool` on `target`. None
     /// covers a `run_command` call; a tool-wide entry for it is ignored, with a warning logged
     /// once.
@@ -279,6 +297,20 @@ pub(super) fn replay_extensions(
 }
 
 impl Shared {
+    /// Counts a finished model call against whatever budget holds the session.
+    pub(crate) fn count_model_call(&self, event: &imperium_protocol::session::SessionEvent) {
+        if let imperium_protocol::session::SessionEvent::ModelCallCompleted {
+            usage, cost_usd, ..
+        } = event
+            && let Some(gate) = &self.budget_gate
+        {
+            gate.used(
+                usage.prompt_tokens.saturating_add(usage.completion_tokens),
+                cost_usd.unwrap_or(0.0),
+            );
+        }
+    }
+
     /// The labels agent `id` was given while it ran (see [`Shared::labels`]).
     pub(crate) fn labels_of(&self, id: &str) -> u32 {
         lock(&self.labels).get(id).copied().unwrap_or(0)
@@ -493,6 +525,20 @@ impl Shared {
 }
 
 impl Shared {
+    /// Counts a finished model call against whatever budget holds the session.
+    pub(crate) fn count_model_call(&self, event: &imperium_protocol::session::SessionEvent) {
+        if let imperium_protocol::session::SessionEvent::ModelCallCompleted {
+            usage, cost_usd, ..
+        } = event
+            && let Some(gate) = &self.budget_gate
+        {
+            gate.used(
+                usage.prompt_tokens.saturating_add(usage.completion_tokens),
+                cost_usd.unwrap_or(0.0),
+            );
+        }
+    }
+
     /// The memories most relevant to a message, as a data block to put before it.
     pub(super) fn recall(&self, text: &str) -> Option<String> {
         let memory = self

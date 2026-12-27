@@ -313,8 +313,13 @@ impl Agent {
                     brief: text.to_owned(),
                     title,
                     profile,
-                    follow_up: index > 0,
-                    labels: ::ratio::Labels::from_bits(self.labelled),
+                    // A workflow's root has one task however often the run is resumed: the
+                    // taped entries bring back what the earlier attempt read.
+                    follow_up: workflow.is_none() && index > 0,
+                    labels: ::ratio::Labels::from_bits(match workflow {
+                        Some(_) => 0,
+                        None => self.labelled,
+                    }),
                 })
             })
             .flatten();
@@ -351,7 +356,11 @@ impl Agent {
             model_runtime: Arc::clone(&self.shared.runtime),
             holder: self.holder(),
             priority: self.call_priority(),
-            emit: Arc::new(move |event| shared.emitter.emit(&agent_id, event)),
+            emit: Arc::new(move |event| {
+                // A program's model calls are paid for like any other.
+                shared.count_model_call(&event);
+                shared.emitter.emit(&agent_id, event);
+            }),
             // Set by the turn, which owns its cancellation.
             turn_over: Arc::new(|| false),
             effort: Arc::new(move || own_effort.unwrap_or_else(|| session.effort.get())),

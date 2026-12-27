@@ -344,7 +344,7 @@ impl Agent {
             return Ok(());
         };
         let text = takeover_text(&takeover, &profile);
-        match resume_subagent_as(&self.shared, task, text, None, None, Some(&profile)) {
+        match resume_subagent_as(&self.shared, task, text, None, None, Some(&profile), None) {
             Ok(_) => Ok(()),
             Err(error) => {
                 // It cannot start: the takeover ends here, and the task stays as it was.

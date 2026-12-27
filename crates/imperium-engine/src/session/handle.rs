@@ -1142,6 +1142,24 @@ impl Session {
         Ok(model)
     }
 
+    /// Takes up a child the daemon stopped under, for a resumed workflow run: it counts
+    /// against the run's `limit`, and its report is the root's to collect.
+    pub fn continue_agent(&self, agent_id: &str, text: String) -> Result<(), String> {
+        let shared = self
+            .shared
+            .0
+            .get()
+            .ok_or("the session is still starting; try again in a moment")?;
+        let slot = match shared.controls.workflow.get() {
+            Some(run) => Some(run.admit()?),
+            None => None,
+        };
+        let (handle, _) =
+            crate::agent::resume_subagent_held(shared, agent_id, text, None, None, slot)?;
+        lock(&shared.continued).insert(agent_id.to_owned(), handle);
+        Ok(())
+    }
+
     /// Keeps a finished, read-only subagent as a knowledge agent under `topic`, or (`retire`)
     /// makes a knowledge agent an ordinary idle subagent again, as the root agent does with
     /// `keep_as_knowledge`. Returns the card after the change, or `None` once retired.

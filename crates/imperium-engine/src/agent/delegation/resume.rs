@@ -76,7 +76,20 @@ pub(crate) fn resume_subagent(
     frame: Option<crate::ratio::RunFrame>,
     caller: Option<&::ratio::frame::Scope>,
 ) -> Result<(JoinHandle<TaskReport>, String), String> {
-    resume_subagent_as(shared, agent_id, text, frame, caller, None)
+    resume_subagent_as(shared, agent_id, text, frame, caller, None, None)
+}
+
+/// [`resume_subagent`] for a workflow run's agent, which keeps `slot` of the run's `limit`
+/// while it works.
+pub(crate) fn resume_subagent_held(
+    shared: &Arc<Shared>,
+    agent_id: &str,
+    text: String,
+    frame: Option<crate::ratio::RunFrame>,
+    caller: Option<&::ratio::frame::Scope>,
+    slot: Option<crate::workflow_run::WorkflowSlot>,
+) -> Result<(JoinHandle<TaskReport>, String), String> {
+    resume_subagent_as(shared, agent_id, text, frame, caller, None, slot)
 }
 
 /// [`resume_subagent`], as an escalation takeover when `takeover` names the profile that takes
@@ -88,6 +101,7 @@ pub(crate) fn resume_subagent_as(
     frame: Option<crate::ratio::RunFrame>,
     caller: Option<&::ratio::frame::Scope>,
     takeover: Option<&imperium_extensions::AgentDef>,
+    slot: Option<crate::workflow_run::WorkflowSlot>,
 ) -> Result<(JoinHandle<TaskReport>, String), String> {
     if text.trim().is_empty() {
         return Err("the follow-up must not be empty".into());
@@ -95,6 +109,8 @@ pub(crate) fn resume_subagent_as(
     // One that worked under a review wake's permission limit is not continued without it.
     let capped = shared.workspace.permissions().is_capped();
     let before = shared.agents.claim(agent_id, capped)?;
+    // A stop that left it behind no longer holds for the work it takes up now.
+    shared.controls.reclaim(agent_id);
     // A writer goes back to its worktrees (kept for the session, and recorded for a restart);
     // one whose worktrees are gone is not resumed in the delegator's folders instead.
     let mut tree = None;
@@ -291,7 +307,11 @@ pub(crate) fn resume_subagent_as(
     };
     let end = Abandonment::of(&agent);
     let work = end.or(run_subagent(agent, text, None, true));
-    Ok((tokio::spawn(work), spec))
+    let held = async move {
+        let _slot = slot;
+        work.await
+    };
+    Ok((tokio::spawn(held), spec))
 }
 
 /// Ends the lost worker's hold on the task: refused while it may still be running it. A

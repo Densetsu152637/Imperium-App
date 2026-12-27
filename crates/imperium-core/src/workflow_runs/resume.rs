@@ -24,8 +24,8 @@ const CONTINUE: &str =
 pub(super) fn continue_children(session: &Session) {
     for agent in session.agents() {
         if agent.agent_id != "root"
-            && agent.status == AgentStatus::Interrupted
-            && let Err(error) = session.resume_agent(&agent.agent_id, CONTINUE.to_owned())
+            && matches!(agent.status, AgentStatus::Interrupted | AgentStatus::Paused)
+            && let Err(error) = session.continue_agent(&agent.agent_id, CONTINUE.to_owned())
         {
             tracing::warn!(agent = %agent.agent_id, %error, "a workflow child was not resumed");
         }

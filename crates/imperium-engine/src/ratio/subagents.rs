@@ -58,8 +58,8 @@ fn unsupported(message: impl Into<String>) -> HostError {
 /// Ratio's tier names as the engine's.
 fn engine_tier(tier: &str) -> Result<&'static str, HostError> {
     match tier {
-        "basic" => Ok("economy"),
-        "standard" => Ok("specialist"),
+        "basic" => Ok("basic"),
+        "standard" => Ok("standard"),
         "strong" | "frontier" => Ok("frontier"),
         other => Err(invalid(format!("no tier `{other}`"))),
     }
