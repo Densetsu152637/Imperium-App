@@ -14,6 +14,7 @@ pub mod graph;
 pub mod lessons;
 pub mod migrate;
 pub mod models;
+pub mod overlay;
 pub mod policy;
 pub mod retrieval;
 pub mod rules;

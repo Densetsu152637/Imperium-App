@@ -91,6 +91,34 @@ impl EnvironmentMemory {
         memory
     }
 
+    /// The text of the section `name`, heading included.
+    pub fn section_text(&self, name: &str) -> Option<String> {
+        let text = read_existing(&self.file()).ok()?;
+        span_of(&text, name).map(|span| text[span].to_string())
+    }
+
+    /// Replaces the section `name` with `section` (its whole text), appends it when there is
+    /// none, or with `None` removes it. The other bytes of the file stay.
+    pub fn set_section(&self, name: &str, section: Option<&str>) -> Result<(), MemoryError> {
+        if let Some(reason) = section.and_then(crate::looks_secret) {
+            return Err(MemoryError::LooksSecret(reason));
+        }
+        self.update(|existing| {
+            let mut text = existing.to_string();
+            match (span_of(existing, name), section) {
+                (Some(span), section) => text.replace_range(span, section.unwrap_or_default()),
+                (None, Some(section)) => {
+                    if !text.is_empty() && !text.ends_with('\n') {
+                        text.push('\n');
+                    }
+                    text.push_str(section);
+                }
+                (None, None) => return Ok(None),
+            }
+            Ok(Some(text))
+        })
+    }
+
     /// Writes an earlier text of the whole file back, as a new write.
     pub fn restore(&self, text: &str) -> Result<(), MemoryError> {
         if let Some(reason) = crate::looks_secret(text) {
