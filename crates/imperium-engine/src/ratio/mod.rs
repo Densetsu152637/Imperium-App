@@ -626,6 +626,12 @@ impl RatioHost {
         self.frames.start_entry(origin);
     }
 
+    /// Whether a model call of this turn was not sent because its conversation does not fit the
+    /// context window.
+    pub(crate) fn context_blocked(&self) -> bool {
+        self.requests.blocked()
+    }
+
     /// A new turn: a fresh seed from the operating system's generator.
     pub fn new_turn(&self) {
         *lock(&self.seed) = fresh_seed();
