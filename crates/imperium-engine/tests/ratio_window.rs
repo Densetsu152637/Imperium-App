@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use imperium_api::{AcquireFuture, Availability, LocalLease, LocalModels, Priority, Usage};
 use imperium_engine::ratio::{
-    ConvCall, ConvMessage, HarnessTurn, HarnessWatch, HostConfig, LastUsage, ModelEntry, RatioHost,
-    SafePoints, TurnInput, chain, compile, run_turn,
+    ConvCall, ConvMessage, HarnessTurn, HarnessWatch, HostConfig, LastUsage, ModelEntry,
+    PinnedHooks, RatioHost, SafePoints, TurnInput, chain, compile, run_turn,
 };
 use imperium_engine::{BudgetGate, BudgetVerdict};
 use imperium_models::{ChatClient, ChatFuture, ChatRequest, Completion, ModelError};
@@ -903,4 +903,58 @@ fn a_conversation_no_summary_was_written_for_ends_with_the_endpoints_error() {
     assert_refused(fixture.chat(conv));
     assert_eq!(fixture.client.summaries(), 1);
     assert_eq!(fixture.stored(conv).len(), 1 + 2 * 16);
+}
+
+/// A fixture package whose `hook_compact` has `body`.
+fn compaction_package(body: &str) -> Result<PinnedHooks, String> {
+    let source = format!(
+        "meta {{ name: \"p\", version: \"0.1.0\", description: \"compaction\" }}\n\
+         pub const HOOKS_VERSION = 1\n\
+         type At = {{ at_tokens: Int }}\n\
+         pub harness hook_compact(tokens: Int, window: Int) -> At {{\n  {body}\n}}\n"
+    );
+    let mut registry = MemoryRegistry::new();
+    let id = PackageId::new(
+        ratio::names::Area::User,
+        PackageName::parse("p").expect("a name"),
+    );
+    let entry = RelPath::parse("main.ratio").expect("a path");
+    registry.set_entry(&id, entry.clone());
+    registry.add_file(&id, entry, source.into_bytes());
+    let program = compile(&registry, "user:p").map_err(|e| e.to_string())?;
+    Ok(PinnedHooks::new(&program, true))
+}
+
+/// The summaries written while the conversation grows to about three quarters of the window,
+/// under the budget, and the notices of the hook.
+fn summaries_under_the_budget(hook: Option<&str>) -> (usize, usize) {
+    let hook = hook.map(|body| compaction_package(body).expect("the package loads"));
+    let fixture = Fixture::with(Endpoint::default(), |config| config.compact_hook = hook);
+    let conv = fixture.start_main(TASK);
+    fixture.work(conv, 0..7);
+    let notices = fixture
+        .host
+        .notices()
+        .iter()
+        .filter(|n| n.contains("hook_compact"))
+        .count();
+    (fixture.client.summaries(), notices)
+}
+
+#[test]
+fn a_profile_moves_compaction_earlier() {
+    assert_eq!(summaries_under_the_budget(None).0, 0);
+    let (summaries, _) = summaries_under_the_budget(Some("{ at_tokens: window / 2 }"));
+    // Compacted, and never twice without progress.
+    assert!((1..=4).contains(&summaries), "{summaries}");
+}
+
+#[test]
+fn a_hook_that_asks_to_wait_still_compacts_at_the_budget() {
+    let hook = compaction_package("{ at_tokens: window }").expect("loads");
+    let fixture = Fixture::with(Endpoint::default(), |config| {
+        config.compact_hook = Some(hook);
+    });
+    let conv = fixture.start_main(TASK);
+    fills_and_finishes(&fixture, conv);
 }

@@ -206,14 +206,19 @@ pub struct Hooked<T> {
     pub notice: Option<String>,
 }
 
-/// What the compaction hook may set.
+/// What the compaction hook may set: only when to compact.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CompactChoice {
-    /// Added to what the summary is asked to keep.
-    pub instructions: Option<String>,
-    /// How many of the latest messages stay as they are.
-    pub keep_recent: Option<u32>,
+    /// The conversation size, in the model's tokens, above which it is compacted: between half
+    /// the window and the window. The engine never waits past its own fit budget.
+    pub at_tokens: Option<u64>,
+}
+
+impl CompactChoice {
+    fn at_tokens_outside(&self, least: u64, most: u64) -> bool {
+        self.at_tokens.is_some_and(|at| at < least || at > most)
+    }
 }
 
 /// What the review hook may set: more review, never less.
@@ -443,10 +448,21 @@ impl ProfileHook for PinnedHooks {
         let arguments = serde_json::json!({ "tokens": tokens, "window": window });
         match self.answer(HookKind::Compact, &arguments) {
             None => EngineDefaults.compact(tokens, window),
-            Some(Ok(value)) => Hooked {
-                value,
-                notice: None,
-            },
+            Some(Ok(value)) => {
+                let least = (window as f64 * crate::compact::MIN_TRIGGER) as u64;
+                let out = value.at_tokens_outside(least, window);
+                if out {
+                    let then = "the engine's default is used";
+                    return Hooked {
+                        value: CompactChoice::default(),
+                        notice: self.failed(HookKind::Compact, "answered out of range", then),
+                    };
+                }
+                Hooked {
+                    value,
+                    notice: None,
+                }
+            }
             Some(Err(notice)) => Hooked {
                 notice,
                 ..Hooked::default()

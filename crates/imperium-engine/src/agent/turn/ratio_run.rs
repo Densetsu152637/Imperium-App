@@ -289,6 +289,7 @@ impl Agent {
                 labels: ::ratio::Labels::from_bits(self.labelled),
             });
         crate::ratio::AgentSide {
+            early_compaction: self.shared.auto_compact_at.is_some_and(|at| at > 0.0),
             agent: if sub.is_some() {
                 self.id.clone()
             } else {

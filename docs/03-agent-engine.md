@@ -2881,7 +2881,7 @@ calls each hook from its own call site as that site is wired, and until then beh
 
 | Hook | Parameters | Answer | When it fails |
 |---|---|---|---|
-| `hook_compact` | `tokens: Int, window: Int` | `{ instructions?, keep_recent? }` | engine default |
+| `hook_compact` | `tokens: Int, window: Int` | `{ at_tokens? }` | engine default |
 | `hook_spawn` | `task, model, location: Untrusted<Str>, tokens: Int` | `{ model?, location?, tokens? }` | engine default |
 | `hook_review` | `summary: Untrusted<Str>, required: Bool` | `{ require?, instructions? }` | engine default |
 | `hook_tool` | `tool, arguments: Untrusted<Str>` | `"keep"`, `"hide"` or `"deny"` | the call is denied |
@@ -2894,3 +2894,14 @@ calls each hook from its own call site as that site is wired, and until then beh
 - A failure (an error, a limit, a wrong shape) is told to the session as a notice in fixed words.
 - An unknown `hook_*` name is noticed and not run. Model-authored packages get no hooks, and
   `ratio.enabled = false` turns every hook off.
+
+### Compaction trigger
+
+A Ratio session fits each `model.chat` request into its model's window. `hook_compact` may move the
+point at which older messages are summarised: `at_tokens`, in the model's tokens, between half the
+window and the window. It is asked before the request is fitted, and only when `context.auto_compact_at`
+is above 0. The engine never waits past its own fit budget, so a later value than the default is cut to
+it, and the hook can only move compaction earlier in effect. An early compaction that cannot be done
+leaves the request as it is, and is not tried again before two more messages. A hook that fails, times
+out or answers out of range leaves the default, with one notice a turn. Native sessions and packages
+without the hook compact as before.

@@ -178,3 +178,26 @@ fn ratio_disabled_turns_every_hook_off() {
     let off = PinnedHooks::new(&program, false);
     assert_eq!(off.tool("shell", "{}"), Hooked::default());
 }
+
+#[test]
+fn a_compaction_hook_answers_only_when_within_range_and_holds_no_tool() {
+    let at = |body: &str| {
+        hooks(&format!(
+            "type At = {{ at_tokens: Int }}\n\
+             pub harness hook_compact(tokens: Int, window: Int) -> At {{ {body} }}\n"
+        ))
+        .compact(10, 100)
+    };
+    assert_eq!(at("{ at_tokens: 60 }").value.at_tokens, Some(60));
+    for out in ["{ at_tokens: 0 }", "{ at_tokens: 101 }"] {
+        let answered = at(out);
+        assert_eq!(answered.value, CompactChoice::default());
+        assert!(answered.notice.is_some());
+    }
+    // A hook that uses a tool is not loaded, so nothing it asks for is ever decided.
+    let acting = format!(
+        "{VERSION}pub harness hook_compact(tokens: Int, window: Int) -> Int {{\n  \
+         let n = session.info().max_steps\n  tokens\n}}\n"
+    );
+    assert!(package(&acting).is_err());
+}
