@@ -4,7 +4,9 @@ use std::net::IpAddr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
-use imperium_phone_link::{NoiseOffer, PairAddress, PairTrust, PairUri, SpkiPin, hex_key};
+use imperium_phone_link::{
+    NoiseOffer, PairAddress, PairTrust, PairUri, RelayOffer, SpkiPin, hex_key,
+};
 use imperium_protocol::methods::Method;
 use imperium_protocol::methods::{
     ConfigDescribe, ConfigDescribeParams, PhoneDevices, PhoneDevicesParams, PhonePair,
@@ -84,6 +86,11 @@ pub fn pair(
         let offer = key("noise_key")
             .zip(key("pair_secret"))
             .map(|(daemon_key, secret)| NoiseOffer { daemon_key, secret });
+        let text = |field: &str| answer.get(field).and_then(|v| v.as_str());
+        let relay = text("relay_addr")
+            .zip(text("relay_host"))
+            .zip(text("relay_ticket"))
+            .and_then(|((addr, host), ticket)| RelayOffer::from_text(addr, host, ticket));
         let result: PhonePairResult = serde_json::from_value(answer)?;
         if new_certificate && result.fingerprint.is_some() {
             println!(
@@ -98,7 +105,7 @@ pub fn pair(
             let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
             print!(
                 "{}",
-                qr_text(&result, address, request.system_trust, offer, now)?
+                qr_text(&result, address, request.system_trust, offer, relay, now)?
             );
             return Ok(());
         }
@@ -213,6 +220,7 @@ fn qr_text(
     address: Option<PairAddress>,
     system_trust: bool,
     offer: Option<NoiseOffer>,
+    relay: Option<RelayOffer>,
     now: u64,
 ) -> anyhow::Result<String> {
     let address = match address {
@@ -239,7 +247,11 @@ fn qr_text(
     let url = address.url();
     let expires_at = now.saturating_add(result.pairing.expires_in_s);
     if let Some(offer) = offer {
-        let link = PairUri::new_noise(address, trust, offer, expires_at)?.to_uri();
+        let mut link = PairUri::new_noise(address, trust, offer, expires_at)?;
+        if let Some(relay) = relay {
+            link = link.with_relay(relay);
+        }
+        let link = link.to_uri();
         let qr = terminal_qr(&link)?;
         let minutes = result.pairing.expires_in_s / 60;
         return Ok(format!(
@@ -434,7 +446,7 @@ The code works once and expires in 2 minutes; a few wrong tries withdraw it.
         ];
         assert!(Cli::try_parse_from(args).is_ok());
         let address = pair_address("wss://example.ts.net", false).unwrap();
-        let text = qr_text(&answer(None, true), Some(address), false, None, NOW).unwrap();
+        let text = qr_text(&answer(None, true), Some(address), false, None, None, NOW).unwrap();
         assert_eq!(text, SNAPSHOT, "\n{text}");
     }
 
@@ -442,7 +454,7 @@ The code works once and expires in 2 minutes; a few wrong tries withdraw it.
     fn system_trust_is_marked_and_needs_no_listener_key() {
         let address = pair_address("https://pc.tail1234.ts.net/", true).unwrap();
         let listener = answer(Some("http://127.0.0.1:7681/"), false);
-        let text = qr_text(&listener, Some(address.clone()), true, None, NOW).unwrap();
+        let text = qr_text(&listener, Some(address.clone()), true, None, None, NOW).unwrap();
         let link = format!(
             "imperium-pair:1?u=wss://pc.tail1234.ts.net/rpc&t=system&c={CODE}&e={}",
             NOW + 120
@@ -453,7 +465,7 @@ The code works once and expires in 2 minutes; a few wrong tries withdraw it.
             PairTrust::System
         );
         // Without the flag nothing falls back to system trust.
-        let refused = qr_text(&listener, Some(address), false, None, NOW).unwrap_err();
+        let refused = qr_text(&listener, Some(address), false, None, None, NOW).unwrap_err();
         assert!(refused.to_string().contains("--trust system"), "{refused}");
     }
 
@@ -497,6 +509,7 @@ The code works once and expires in 2 minutes; a few wrong tries withdraw it.
             None,
             false,
             None,
+            None,
             NOW,
         )
         .unwrap();
@@ -508,7 +521,7 @@ The code works once and expires in 2 minutes; a few wrong tries withdraw it.
             (Some("https://0.0.0.0:9443/"), true, "can reach"),
             (Some("https://[::]:9443/"), true, "can reach"),
         ] {
-            let refused = qr_text(&answer(url, tls), None, false, None, NOW)
+            let refused = qr_text(&answer(url, tls), None, false, None, None, NOW)
                 .unwrap_err()
                 .to_string();
             assert!(refused.contains(why), "{url:?}: {refused}");
