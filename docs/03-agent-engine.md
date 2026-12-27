@@ -2880,3 +2880,12 @@ A program's count is `Exact` when the named model's own tokenizer answers: bare 
 `/apply-template` and then `/tokenize`. Otherwise it is `Estimated`: a supervised local model
 (asking would take a slot), no tokenizer, a 404, error or 5 s timeout, or a rendered request on
 vLLM. Labelled text is never sent to a hosted endpoint, and no redirect is followed.
+
+## `model.embed` for Ratio programs (implemented)
+
+The named model, else `memory.embedding_model`, is called at `<base>/embeddings` in batches of
+16 (5 s each, no redirect), and each batch passes the session's budgets. Vectors come back in the
+reply's index order, normalised to unit length. No configured model, a supervised local model or
+an Imperium Cloud model is `Unsupported`; a failed status, a short, ragged or zero reply is
+`ModelFailed`. A labelled text goes only to an embedder on this machine, and an unpriced embedder
+elsewhere is refused while a cost cap is set.

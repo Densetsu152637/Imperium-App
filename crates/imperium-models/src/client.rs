@@ -367,6 +367,16 @@ impl Tokenizer for LlamaCpp {
     }
 }
 
+/// Whether `base_url` names this machine (a literal loopback address or `localhost`).
+pub fn is_this_machine(base_url: &str) -> bool {
+    local_client(base_url).is_some()
+}
+
+/// A client for `base_url` that follows no redirect: pinned to this machine when it is this one.
+pub(crate) fn client_without_redirects(base_url: &str) -> reqwest::Client {
+    local_client(base_url).unwrap_or_else(no_redirect_client)
+}
+
 /// vLLM's token count of `text`, over a client that follows no redirect; `None` when the server
 /// does not answer it within the tokenizer's timeout.
 pub async fn vllm_token_count(endpoint: &Endpoint, model: &str, text: &str) -> Option<u64> {

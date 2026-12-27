@@ -496,6 +496,14 @@ impl DaemonState {
         // The model the shipped packages name: the session's own.
         aliases.insert("princeps".to_owned(), None);
         aliases.insert(ROOT_MODEL.to_owned(), None);
+        // `model.embed` with no model named: the embedding model memory search uses, only when
+        // it can be called (`embedder` refuses a local or Imperium Cloud one).
+        if self.embedder().is_some() {
+            aliases.insert(
+                imperium_engine::ratio::EMBEDDING_ALIAS.to_owned(),
+                Some(self.settings().memory.embedding_model.trim().to_owned()),
+            );
+        }
         Ok(Harness {
             program: selection.resolved.program.clone(),
             source: selection.resolved.source.clone(),

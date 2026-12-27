@@ -394,3 +394,21 @@ fn a_recorded_turn_replays_without_its_session() {
     assert_eq!(kind, "Replay");
     assert_eq!(other.report.diverged.len(), 1, "{:?}", other.report);
 }
+
+#[test]
+fn embed_with_no_configured_model_is_unsupported() {
+    let rt = runtime();
+    let scope = session_scope();
+    let host = host_with(&rt, scope.clone(), Vec::new());
+    let refused = ratio::block_on(host.embed(
+        root_frame(&scope),
+        effect(&CancelToken::new()),
+        Vec::new(),
+        None,
+    ))
+    .expect_err("no model");
+    assert!(
+        matches!(refused, ratio::host::HostError::Unsupported { .. }),
+        "{refused:?}"
+    );
+}

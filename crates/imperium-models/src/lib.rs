@@ -8,6 +8,7 @@
 mod anthropic;
 mod chat;
 mod client;
+pub mod embed;
 mod imperium;
 pub mod llamacpp;
 mod seam;
@@ -19,11 +20,11 @@ pub use chat::{
     ReasoningStyle, SeamWire, StreamDelta, StreamFailure, stream_chat, stream_chat_deltas,
     stream_chat_seam, stream_chat_with, stream_completion, stream_failure,
 };
-pub use client::vllm_token_count;
 pub use client::{
     ChatClient, ChatClientBuilder, ChatClients, ChatFuture, DEFAULT_KIND, LlamaCpp,
     OpenAiCompatible, SeamFuture, TokenFuture, Tokenizer,
 };
+pub use client::{is_this_machine, vllm_token_count};
 pub use imperium::{ImperiumClient, ImperiumOptions, new_request_id};
 pub use seam::{
     Applied, Enforced, RequestSeam, SamplingFields, SeamCompletion, SeamSupport, TokenLogprob,

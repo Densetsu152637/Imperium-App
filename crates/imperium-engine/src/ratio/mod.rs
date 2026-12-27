@@ -70,6 +70,7 @@ mod frames;
 mod gate;
 mod harness;
 mod host_impl;
+pub use host_impl::EMBEDDING_ALIAS;
 mod models;
 mod observe;
 mod ops;
