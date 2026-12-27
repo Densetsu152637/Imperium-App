@@ -1,6 +1,6 @@
 //! The engine operations a Ratio program makes (`Host::operate`), by family. Stage 1 answers every operation in Consul's prepared program: the main
 //! conversation (`context.main`, `context.append_turn`, `context.append_assistant`), the run
-//! (`eval.task`, `eval.label`, `eval.metric`, `eval.is_headless`), `tools.has`, `model.window`
+//! (`eval.task`, `eval.label`, `eval.metric`, `eval.is_headless`), `tools.has`, `model.window`, `model.current`
 //! and `meta.setting`; stage 3 adds `tools.refuse`, `session.info`, `session.plan` and
 //! `context.pending`. Any other built-in is `Unsupported`, naming it. Tool calls are not
 //! operations: they reach `call_tool` (`gate.rs`).
@@ -508,6 +508,12 @@ impl RatioHost {
                     .and_then(|e| e.card.window)
                     .and_then(|w| i64::try_from(w).ok())
                     .map_or_else(Value::none, Value::int))
+            }
+            // The frame's model: the one a `model.chat` naming none calls.
+            "model.current" => {
+                model_card(self.frame_model(frame).ok_or_else(|| HostError::NotFound {
+                    message: "no model in this session".to_owned(),
+                })?)
             }
             "model.resolve" => {
                 let named = arg(op, "m")
