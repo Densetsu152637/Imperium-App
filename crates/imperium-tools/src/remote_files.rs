@@ -79,6 +79,23 @@ pub(crate) async fn read_text(workspace: &Workspace, path: &str) -> Result<Strin
         .map_err(|_| ToolError::Invalid(format!("{path} is not UTF-8 text")))
 }
 
+/// Whether two paths reach one file there: symlinks followed, hard links by their inode. An
+/// answer that cannot be had is an error.
+pub(crate) async fn same_file(workspace: &Workspace, a: &str, b: &str) -> Result<bool, ToolError> {
+    let remote = remote(workspace)?;
+    let script = format!(
+        "if [ {} -ef {} ]; then echo same; else echo distinct; fi",
+        sh_quote(&workspace.resolve_remote(a, false)?),
+        sh_quote(&workspace.resolve_remote(b, false)?)
+    );
+    let output = run(workspace, remote, &script, None, FILE_TIMEOUT).await?;
+    match String::from_utf8_lossy(&output.stdout).trim() {
+        "same" if output.success() => Ok(true),
+        "distinct" if output.success() => Ok(false),
+        _ => Err(failed(b, &output)),
+    }
+}
+
 /// Writes `content` to `path` (making its folder), returning the path as shown to the model.
 pub(crate) async fn write(
     workspace: &Workspace,
