@@ -54,15 +54,17 @@
 //! (`authored.rs`) and runs one of their harnesses, or an offered package's (`harness/called.rs`).
 //! Contained, it has no tool, no main conversation, no secret, the caller's own model and a small
 //! budget. At the caller tier it has the caller's own tools, once the user approved that version
-//! at that authority (`authored/approval.rs`). `meta.harness` stays `Unsupported`: Ratio gives a
-//! host no way to build the harness value it answers with.
+//! at that authority (`authored/approval.rs`). `meta.harness` stays `Unsupported`: this host
+//! declares no packages for it when it prepares a turn. It offers no scoped context either
+//! (`Host::offers_scoped_context` keeps its default), so Ratio refuses `context.scope_open`,
+//! `scope_close`, `recall`, `cull_candidates` and `cull` without asking it.
 //!
 //! **Executors.** Ratio polls host futures from its own scheduler, with no tokio context, so
 //! every asynchronous call runs as a task on Imperium's runtime and the returned future only
 //! awaits it.
 
 // The host this module is written for (Ratio chapter 10, "Versions").
-const _: () = assert!(::ratio::HOST_API_VERSION == 12);
+const _: () = assert!(::ratio::HOST_API_VERSION == 13);
 
 mod accounting;
 mod approvals;

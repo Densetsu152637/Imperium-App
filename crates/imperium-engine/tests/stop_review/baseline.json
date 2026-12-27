@@ -2,8 +2,8 @@
   "schema": "stop-review-baseline/1",
   "task": "H-STOP-REVIEW",
   "revision": "9ff3cbf569b4c2790f0843bbe02cda6884720d2f",
-  "ratio_version": "0.10.0",
-  "ratio_revision": "694384d324858c212b5753ce1b83d2ec0718858e",
+  "ratio_version": "0.12.0",
+  "ratio_revision": "67fc5c1f585c47187fa00f60c68e534dc28becfa",
   "source_sha256": {
     "harnesses/consul/main.ratio": "e1cefbab1f76a6b171e07cfd2b5105c022f8629ea866acab9ac717565df2810f",
     "harnesses/consul/review.ratio": "0ea40a7d201b0e1b2609a297d83ae9b3188a3652bfc54ac3e9ec4bb877ff9d72",

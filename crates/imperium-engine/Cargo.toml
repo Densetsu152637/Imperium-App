@@ -25,7 +25,7 @@ imperium-script = { version = "0.2.0", path = "../imperium-script" }
 imperium-tools = { version = "0.2.0", path = "../imperium-tools" }
 imperium-workflow = { version = "0.2.0", path = "../imperium-workflow" }
 # Ratio, the harness language, at the release tag for `harnesses/RATIO_REV`.
-ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.10.0" }
+ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.12.0" }
 reqwest = "0.13.5"
 serde = { version = "1.0.229", features = ["derive"] }
 # `raw_value`: `run_harness` passes its arguments on as the model wrote them.
@@ -62,6 +62,6 @@ imperium-tools = { path = "../imperium-tools", features = ["test-support"] }
 imperium-web = { path = "../imperium-web", features = ["test-support"] }
 imperium-workflow = { path = "../imperium-workflow" }
 # Ratio's host contract suite (`ratio::host_tests`), run against `RatioHost`.
-ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.10.0", features = ["host-tests"] }
+ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.12.0", features = ["host-tests"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "test-util"] }
