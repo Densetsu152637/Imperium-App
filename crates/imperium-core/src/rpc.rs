@@ -1659,6 +1659,38 @@ mod tests {
         assert_eq!(error_code(&set), None, "{:?}", set.response);
     }
 
+    /// Saving the user's lists keeps the team's rules on the running sessions.
+    #[test]
+    fn saving_a_rule_list_keeps_the_teams_rules_running() {
+        let mut user = handshaken().as_desktop_app_for_tests();
+        let state = Arc::clone(&user.state);
+        let config = state.paths().config_dir();
+        std::fs::create_dir_all(config).unwrap();
+        std::fs::write(
+            config.join("team.toml"),
+            concat!(
+                "name = \"t\"\n",
+                "commit = \"c\"\n",
+                "settings = '''\n[permissions]\ndeny = [\"Bash(rm *)\"]\n'''\n",
+            ),
+        )
+        .unwrap();
+        let session = state.permissions().for_session(None);
+        let saved = user.handle_text(&request(
+            2,
+            PermissionsScopedSet::NAME,
+            json!({"scope": "user", "allow": ["Read"]}),
+        ));
+        assert_eq!(error_code(&saved), None, "{:?}", saved.response);
+        assert_eq!(
+            session.evaluate(
+                "run_command",
+                &imperium_policy::permissions::Target::Command("rm x".into()),
+            ),
+            Some(imperium_protocol::permissions::RuleAction::Deny),
+        );
+    }
+
     /// A plain `session.create` stays open to anyone (it starts in the configured mode under the
     /// user's rules, and every answer in it is the user's own), and a mode or profile named in
     /// the request is ignored. One in an environment whose own permissions allow more (an allow
@@ -1710,6 +1742,12 @@ mod tests {
             let refused = loopback.handle_text(&request(5, SessionCreate::NAME, params.clone()));
             assert_eq!(error_code(&refused), Some(codes::FORBIDDEN), "{params}");
         }
+        let run = loopback.handle_text(&request(
+            7,
+            imperium_protocol::methods::WorkflowsRun::NAME,
+            json!({"workflow": "std:none", "environment_id": env_id}),
+        ));
+        assert_eq!(error_code(&run), Some(codes::FORBIDDEN));
         assert_eq!(state.sessions().len(), before, "no session was started");
         let mine = user.handle_text(&request(
             6,

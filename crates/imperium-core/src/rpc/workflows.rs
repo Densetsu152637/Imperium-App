@@ -142,6 +142,19 @@ impl Connection {
             None => None,
         };
         let made = self.folder_environment(&mut params)?;
+        // A named environment that allows more is the user's to start in, as in `session.create`.
+        if made.is_none()
+            && params
+                .environment_id
+                .as_deref()
+                .and_then(|id| self.state.environments().get(id))
+                .is_some_and(|env| widening_permissions(&env.permissions))
+        {
+            self.user_only_widening(
+                false,
+                "start a run in an environment whose own permissions allow more",
+            )?;
+        }
         let started = self.state.start_workflow(params, parent);
         let id = self.settle_environment(made, started)?;
         self.created_sessions.insert(id.clone());

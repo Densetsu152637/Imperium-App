@@ -510,7 +510,11 @@ pub(crate) fn scoped_set(
             let saved =
                 imperium_config::save_permission_lists(state.paths(), &settings, std::env::vars())
                     .map_err(|error| invalid(error.to_string()))?;
-            state.permissions().set_lists(&saved);
+            // The running lists are the file's with the team's laid over them, as `set` applies.
+            let mut live = (*state.settings()).clone();
+            live.permissions = saved;
+            imperium_config::apply_team_file(state.paths().config_dir(), &mut live);
+            state.permissions().set_lists(&live.permissions);
         }
         wire::RuleScope::Environment => {
             let id = params
