@@ -241,7 +241,8 @@ async function nurseryPanel(ctx: ModContext): Promise<void> {
   await lib.load().catch(() => {});
   const stored = await reading<string | null>(ctx, "resident", null);
   const nameOf = (id: string | null): string => lib.get(id)?.name ?? id ?? "";
-  mine = stored !== null && lib.get(stored) ? stored : (lib.pets[0]?.id ?? null);
+  // Your choice, else Imperium's mascot once it is installed (`galea`), else the first pet.
+  mine = stored !== null && lib.get(stored) ? stored : ((lib.get("galea") ?? lib.pets[0])?.id ?? null);
   nursery.setResident(mine, nameOf(mine), Date.now());
 
   // Your pet: always in the nursery; this chooses which one it is.
