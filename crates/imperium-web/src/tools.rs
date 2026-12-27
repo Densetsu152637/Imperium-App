@@ -546,7 +546,7 @@ mod tests {
         assert!(tools.check("browser_download", "{}").is_err());
         assert!(
             tools
-                .check("browser_download", r#"{"url":"blob:http://x/1"}"#)
+                .check("browser_download", r#"{"url":"blob:null/1"}"#)
                 .is_err()
         );
         assert!(
@@ -661,10 +661,20 @@ mod tests {
         let tools = with_downloads(dir.path(), 1000);
         let error = download(&tools, json!({})).await.unwrap_err();
         assert!(error.contains("name the file's URL"), "{error}");
-        for url in ["blob:http://x/1", "data:text/plain,hi"] {
+        for url in ["blob:null/1", "data:text/plain,hi"] {
             let error = download(&tools, json!({"url": url})).await.unwrap_err();
             assert!(error.contains("script"), "{url}: {error}");
         }
+        // A page's blob: file is read in that page: without a browser there is none.
+        let error = download(&tools, json!({"url": "blob:http://x/1"}))
+            .await
+            .unwrap_err();
+        assert!(error.contains("no browser is open"), "{error}");
+        let summary = tools
+            .check("browser_download", r#"{"url":"blob:http://x/1"}"#)
+            .unwrap()
+            .summary;
+        assert!(summary.contains("the page at http://x"), "{summary}");
         let error = download(&tools, json!({"url": "file:///etc/passwd"}))
             .await
             .unwrap_err();

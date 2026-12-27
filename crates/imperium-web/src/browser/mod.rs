@@ -22,6 +22,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod blob;
 mod cleanup;
 mod conn;
 mod cookies;

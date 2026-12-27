@@ -235,8 +235,10 @@ overwritten. `desktop.ini` is refused. Only known-inert extensions (documents, i
 archives, plain data: `txt`, `pdf`, `png`, `zip`, `csv`, `docx` and the like) keep their name; any
 other, `.scf`, `.url`, `.msc`, `.iso`, `.docm`, `.xlsm`, `.exe`, `.sh` or one nobody has heard of,
 is saved with `.download` added (a name with no extension is kept). A `text/html` answer for a
-file name is flagged (an error or login page); `blob:` and `data:` downloads, which the browser
-keeps no fetchable copy of, cannot be saved. The file is never opened or run and its mode is the
+file name is flagged (an error or login page). A `blob:` URL the current tab reported as a
+refused download can be saved: it is read in that page (which new documents keep from revoking it
+for 60 s), with the same approval, size limit, naming and web mark, and the approval names the
+URL and the page's origin. Any other `blob:` or `data:` URL is refused. The file is never opened or run and its mode is the
 platform default, never executable. Where the platform has a way to, it is marked as coming from
 the web: the `Zone.Identifier` stream (zone 3, `HostUrl` the final URL) on Windows, the
 `com.apple.quarantine` attribute on macOS. The mark goes on the `.part` file before the rename, so

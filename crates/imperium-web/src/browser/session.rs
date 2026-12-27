@@ -702,6 +702,16 @@ impl Browser {
                 .await;
         }
         self.call_within(limit, "Page.enable", json!({})).await?;
+        if let Err(error) = self
+            .call_within(
+                limit,
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({"source": super::blob::KEEP_BLOBS}),
+            )
+            .await
+        {
+            tracing::debug!(%error, "blob files may be revoked before they can be saved");
+        }
         self.conn.watch(&self.session);
         self.watch_diagnostics().await?;
         // Frames in other processes (cross-site iframes) attach to this session and are named
@@ -970,6 +980,13 @@ impl Browser {
     pub fn forget_download(&mut self, url: &str) {
         self.pending_downloads
             .retain(|download| download.url != url);
+    }
+
+    /// Whether a refused download of `url` is waiting to be saved.
+    pub(super) fn has_pending(&self, url: &str) -> bool {
+        self.pending_downloads
+            .iter()
+            .any(|download| download.url == url)
     }
 
     /// The name the page suggested for a download of `url`, if it started one.
@@ -1486,12 +1503,53 @@ mod tests {
                 // The old tab's session is let go once the new one is attached.
                 "Target.detachFromTarget browser",
                 "Page.enable S1",
+                "Page.addScriptToEvaluateOnNewDocument S1",
                 "Target.setAutoAttach S1",
                 "Page.bringToFront S1",
                 "Page.reload S1",
             ]
         );
         assert_eq!(browser.active, 2);
+    }
+
+    #[tokio::test]
+    async fn only_a_reported_blob_of_the_current_page_is_read_within_the_limit() {
+        let (mut browser, _dir, _) = mock_browser("", false, |command| {
+            let expression = command["params"]["expression"].as_str().unwrap_or_default();
+            match command["method"].as_str().unwrap_or_default() {
+                "Target.getTargetInfo" => Reply::Answer(json!({"targetInfo": {
+                    "url": "https://a.example/p", "title": ""
+                }})),
+                "Runtime.evaluate" if expression.contains("fetch(") => {
+                    if expression.contains("/gone") {
+                        Reply::Refuse("revoked")
+                    } else {
+                        Reply::Answer(json!({"result": {"value": {"size": 3, "type": "a/b"}}}))
+                    }
+                }
+                "Runtime.evaluate" => Reply::Answer(json!({"result": {"value": "ab\u{ff}"}})),
+                _ => answering(command),
+            }
+        });
+        let ok = "blob:https://a.example/1";
+        let gone = "blob:https://a.example/gone";
+        let other = "blob:https://b.example/1";
+        for url in [ok, gone, other] {
+            browser.pending_downloads.push(PendingDownload {
+                url: url.into(),
+                filename: "f.txt".into(),
+            });
+        }
+        let error = browser.read_blob("blob:https://a.example/2", 10).await;
+        assert!(error.unwrap_err().contains("reported"));
+        let error = browser.read_blob(other, 10).await;
+        assert!(error.unwrap_err().contains("another page"));
+        let error = browser.read_blob(gone, 10).await;
+        assert!(error.unwrap_err().contains("no longer has"));
+        let error = browser.read_blob(ok, 2).await;
+        assert!(error.unwrap_err().contains("larger than"));
+        let (kind, bytes) = browser.read_blob(ok, 10).await.unwrap();
+        assert_eq!((kind.as_str(), bytes), ("a/b", vec![b'a', b'b', 0xff]));
     }
 
     #[tokio::test]
