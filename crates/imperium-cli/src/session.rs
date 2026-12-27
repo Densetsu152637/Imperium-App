@@ -7,7 +7,9 @@ use imperium_protocol::methods::{
     ExportFormat, SessionControl, SessionControlParams, SessionExport, SessionExportParams,
     SessionList, SessionListParams, SessionSummary,
 };
-use imperium_protocol::methods::{SessionImport, SessionImportParams};
+use imperium_protocol::methods::{
+    SessionBranch, SessionBranchParams, SessionImport, SessionImportParams,
+};
 
 use crate::rpc::{block_on, connect};
 
@@ -111,6 +113,25 @@ pub fn import(file: &std::path::Path, searchable: bool) -> anyhow::Result<()> {
         if let Some(notice) = imported.notice {
             println!("{notice}");
         }
+        Ok(())
+    })
+}
+
+/// Forks an imported session into an environment.
+pub fn fork(session_id: String, environment: &str) -> anyhow::Result<()> {
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let environment = crate::env::resolve(&mut client, environment).await?;
+        let forked = client
+            .call::<SessionBranch>(SessionBranchParams {
+                session_id,
+                at: None,
+                title: None,
+                worktree: false,
+                environment_id: Some(environment.id),
+            })
+            .await?;
+        println!("Forked into session {}", forked.session_id);
         Ok(())
     })
 }

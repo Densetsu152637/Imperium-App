@@ -486,6 +486,9 @@ impl DaemonState {
             .workspaces_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        if let Some(why) = self.handover_refusal(id) {
+            return Err(why);
+        }
         if self.is_moving(id) {
             return Err(format!(
                 "session {id} is being moved to another project; try again in a moment"

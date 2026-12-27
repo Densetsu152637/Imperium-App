@@ -21,6 +21,9 @@ Steps
 | 10 | Palette actions | Ctrl+K: "Archive session", "Pin session", "Compact conversation", "Next session"/"Previous session" (Ctrl+PageDown/PageUp) | Same effects as the menu; next/previous skip archived sessions |
 | 11 | Move to another project | Menu -> "Move to project…" (or a project row's menu "More for <project>" -> "Move the open session here…") | Dialog "Move “<title>”" with the select "Project" (every other project, "Unsorted" last) and buttons Cancel and "Move session". When the project allows no more than now, the row moves under it at once, its project unfolds and the row has the focus |
 | 12 | Agree to what changes | The project allows more than now | Nothing has moved; a warning "In <project> this session can do more than now" lists each change (folders, rules that no longer ask, network, plugins); Cancel has the focus; "Allow and move" moves it |
+| 13 | Share as a bundle | Menu -> "Share as bundle…" | Dialog with the line "No finding does not mean there are no secrets. Read the session before you share it.", each replacement as plain text, a "Keep" box only on findings that merely look like secrets; unticked boxes for added memory, personal names and each binary file (ticking a file warns it is not redacted); a changed choice previews again; "Make bundle" then shows the file's path and size, and on a server "Save to this computer…" opens a save dialog |
+| 14 | Import a bundle | Menu -> "Import session…", "Choose file…" | The bundle is stored as a read-only archived session; a refusal shows the reason and stores nothing. Not offered on a server |
+| 15 | Fork an imported session | Its menu -> "Fork into an environment…", choose one, "Fork" | A new session opens in that environment with the conversation; "Fork" is off until an environment is chosen; a fork before a compaction is refused with the reason |
 
 Success criteria
 
@@ -67,3 +70,4 @@ What changed
 - 2026-12-22 UIX/3: step 1: the selected row is wash, bar and weight, and a project's folders are in a tooltip (no native title); step 2: the row's "More for" button is visible at rest and no longer takes the place of the time, the pin mark or the count.
 - 2026-12-22 UIX/3/fix-r1: step 1: a session row's details (status, place, model and cost, worktrees) are in the shared tooltip, reached by keyboard focus too, not a native title.
 - 2026-12-22 UIX/3/walk-fix-r1: step 1: in a rail narrower than 16 rem a session's row drops its time and gives the room to the title (at 860 px the titles read "Wri…"); the time is the tooltip's last line ("Last active: …"). Walked at 860 px in chromium.
+- 11/6: steps 13 to 15 are new: share as a bundle, import, fork an imported session; the row menu has these items. Not walked.

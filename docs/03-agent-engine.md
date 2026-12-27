@@ -1762,6 +1762,12 @@ session, the conversation is shrunk and the call is sent once more.
 
 **Reading a saved cut result.** When a range read from a saved copy still does not fit, its head is
 kept and the notice names the same file: no second copy is written.
+Switching from a hosted model to a local one asks the hosted model nothing, unless the call sets
+`summarize_with_previous` (`/model <id> --summarize-with-previous`): then it is asked once, before
+`model_changed`. A local model whose window cannot hold the older messages summarises them in parts,
+split between messages and never between a tool call and its result, and folds the summaries. The
+switch is refused while a subagent the user picked no model for still runs on a hosted one; a paused
+one continues on the session's local model.
 
 ## Queueing and steering
 

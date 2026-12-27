@@ -1,5 +1,6 @@
 use super::pull_requests::forbidden;
 use super::*;
+use imperium_protocol::methods::{RemoteDisable, RemoteEnable, RemoteParams, RemoteStatus};
 
 /// The settings that are ways into this machine (the phone listener and the address a pairing QR
 /// code sends a phone to, the OpenAI-compatible API): only the user changes them through `config.set` ([`Connection::user_only`]), and nobody on a
@@ -247,23 +248,62 @@ impl Connection {
         c: &mut Dispatch<'_>,
     ) -> Option<Result<Value, ErrorObject>> {
         Some(match c.method {
-            PhonePair::NAME => call::<PhonePair>(c.params.take(), |params: PhonePairParams| {
-                self.user_only("pair a phone")?;
-                if params.new_certificate == Some(true) {
-                    self.state
-                        .regenerate_phone_certificate()
-                        .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
-                }
-                Ok(PhonePairResult {
-                    pairing: self.state.devices().new_code(),
-                    url: self.state.phone_url(),
-                    fingerprint: self.state.phone_fingerprint(),
-                    spki_sha256: self
-                        .state
-                        .phone_spki_sha256()
-                        .map(|spki| crate::tls_listener::normalise_fingerprint(&spki)),
+            PhonePair::NAME => {
+                // `noise` is the CLI's own addition to the parameters: it asks for what a
+                // version 2 pairing link needs. Only that caller is told the secret.
+                let noise = c
+                    .params
+                    .as_mut()
+                    .and_then(Value::as_object_mut)
+                    .and_then(|params| params.remove("noise"))
+                    == Some(Value::Bool(true));
+                call::<PhonePair>(c.params.take(), |params: PhonePairParams| {
+                    self.user_only("pair a phone")?;
+                    let scopes = crate::phone::pairing_scopes(params.scopes.as_deref())
+                        .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))?;
+                    if !noise && !crate::phone::code_may_grant(&scopes) {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            "these scopes are paired by the QR link only: `imperium phone pair \
+                             --qr`",
+                        ));
+                    }
+                    if params.new_certificate == Some(true) {
+                        self.state
+                            .regenerate_phone_certificate()
+                            .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
+                    }
+                    Ok(PhonePairResult {
+                        pairing: self.state.devices().new_code_for(scopes),
+                        url: self.state.phone_url(),
+                        fingerprint: self.state.phone_fingerprint(),
+                        spki_sha256: self
+                            .state
+                            .phone_spki_sha256()
+                            .map(|spki| crate::tls_listener::normalise_fingerprint(&spki)),
+                    })
                 })
-            }),
+                .and_then(|mut result| {
+                    if noise {
+                        let devices = self.state.devices();
+                        let key = devices
+                            .noise_key(self.state.secrets().as_ref())
+                            .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
+                        result["noise_key"] =
+                            Value::String(imperium_api::encoding::hex(&key.public().0));
+                        let secret = devices.new_secret();
+                        if let Some(offer) =
+                            crate::remote::link::pairing_offer(&self.state, &secret)
+                        {
+                            result["relay_addr"] = Value::String(offer.addr);
+                            result["relay_host"] = Value::String(offer.host);
+                            result["relay_ticket"] = Value::String(offer.ticket);
+                        }
+                        result["pair_secret"] = Value::String(secret);
+                    }
+                    Ok(result)
+                })
+            }
             PhoneDevices::NAME => call::<PhoneDevices>(c.params.take(), |_: PhoneDevicesParams| {
                 self.user_only("list the paired phones")?;
                 Ok(PhoneDevicesResult {
@@ -295,6 +335,21 @@ impl Connection {
             ApiToken::NAME => call::<ApiToken>(c.params.take(), |params| {
                 self.secret_write_gate(params.rotate, "read or rotate the API token")?;
                 crate::openai::token(&self.state, params)
+            }),
+            RemoteEnable::NAME => call::<RemoteEnable>(c.params.take(), |_: RemoteParams| {
+                self.refuse_on_server("remote access")?;
+                self.user_only("turn remote access on")?;
+                crate::remote::enable(&self.state)
+            }),
+            RemoteDisable::NAME => call::<RemoteDisable>(c.params.take(), |_: RemoteParams| {
+                self.refuse_on_server("remote access")?;
+                self.user_only("turn remote access off")?;
+                crate::remote::disable(&self.state)
+            }),
+            RemoteStatus::NAME => call::<RemoteStatus>(c.params.take(), |_: RemoteParams| {
+                self.refuse_on_server("remote access")?;
+                self.user_only("read the state of remote access")?;
+                Ok(crate::remote::status(&self.state))
             }),
             #[cfg(feature = "pool")]
             _ => return self.dispatch_pool(c),

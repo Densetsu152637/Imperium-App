@@ -60,18 +60,16 @@ SHA-256 fingerprint (`phone.pair`'s `fingerprint`) next to the code: on the phon
 certificate details from the browser's warning, compare the fingerprint, and accept only if they
 match. A different fingerprint means something else is answering.
 
-**Pairing URI.** A native phone client pairs from one line of text (later a QR code), version 1:
-`imperium-pair:v1?host=<host>&port=<port>&code=<code>&spki=<spki>`. `host` is a name the
-listener answers to: an IP address (IPv6 unbracketed), `localhost`, the daemon's own host name or
-a `*.ts.net` name (any other is refused with 421). `port` is its port, `code` the one-time pairing
-code and `spki` the `spki_sha256` above (64 hexadecimal characters, written lowercase; read in
-either case). Parameters may come in any
-order, a reader ignores ones it does not know and refuses a known one given twice, and no value
-needs percent-encoding. The client (`imperium-phone-link`) connects with TLS 1.3 pinned to `spki`,
-sends `POST /pair` with the code only after the handshake has verified the key, and then opens
-`wss://<host>:<port>/rpc` with the device token it was given. The `imperium-phone-harness` test
-binary prints such a URI for a daemon in a temporary folder and queues one approval, for testing a
-phone client end to end.
+**Which clients pair how.** The native app pairs only by Noise keys, from the version 2 link of
+`imperium phone pair --qr` (below). The numeric code is for the browser page, which is served over
+loopback (or an encrypting proxy to it) and over `phone.allow_lan` TLS only, never through the
+relay. `POST /pair` answers 403 unless its `Origin` names its `Host`, as a request from that page
+does. This keeps native clients off the token path; it is not a security boundary, since a custom
+client can send any `Origin`, and the daemon cannot tell whether a caller could have used Noise.
+The one live code and the five-failure limit are what stop guessing. An app that was paired for a
+token keeps working until it is revoked. The `imperium-phone-harness` test binary prints a version
+2 link for a daemon in a temporary folder and queues one approval, for testing a phone client end
+to end.
 
 Whether Safari on iOS and Chrome on Android keep a WebSocket working after the certificate
 exception is accepted has not yet been checked on a real device; this stays open. If Safari
@@ -80,15 +78,26 @@ Tailscale address with `phone.allow_lan` and relied on the tailnet alone, the li
 HTTPS with this certificate there too, so the phone shows the warning once; for a certificate the
 phone trusts, bind loopback and use `tailscale serve`. The pairing code and device token are no
 longer visible on the wire, but anyone on the network can still try the code, so the withdrawal
-after a few wrong tries stays. The staged fix continues with a PAKE-authenticated Noise channel
-for the native app.
+after a few wrong tries stays. The native app uses the Noise channel described below instead.
 
-`imperium phone pair --qr` shows a QR code for the phone app, with the address, the key to pin and the
-one-time code. `--url` gives another address; `phone.public_url` saves one. Behind `tailscale serve`,
+`imperium phone pair --qr --scopes read,approve,interact` pairs a phone that may drive agents. The
+default stays `read,approve`, and a device paired before keeps it. `interact` is paired by the QR
+link only (no numeric code is made) and adds `session.send` (no attachments, budget confirmation or
+reference expansion), `session.answer`, `session.control` with `stop` or `resume`, and
+`session.create` with `environment_id` alone, never for an environment whose own permissions allow
+more. A session that reaches further than a plain one stays read-only, and `interact` approves no
+tool call. With the app lock on, each of these waits for the phone to be unlocked.
+
+`interact` also lets the phone ask a session's knowledge agents (`session.agent_ask`), under the same
+reaches-further refusal. The app waits up to two minutes on a short connection of its own, so approvals
+keep arriving, and the app lock holds the call until the user has authenticated.
+
+`imperium phone pair --qr` shows a QR code for the phone app, with the address, the key to pin and a
+one-time secret. `--url` gives another address; `phone.public_url` saves one. Behind `tailscale serve`,
 add `--trust system`: the phone then checks the publicly trusted certificate instead of pinning a key.
 This works only for `*.ts.net` addresses.
 
-**The phone app** (`apps/phone`, Tauri 2) pairs from that link or from typed details, with one or
+**The phone app** (`apps/phone`, Tauri 2) pairs from that link, with one or
 more computers. Its native side owns the connections, over TLS 1.3 pinned to the paired key
 (`PinnedTls`), and keeps each device token in the Android Keystore or the iOS Keychain, on that
 device only; the page never sees a token and its content security policy allows no network origin.
@@ -100,6 +109,31 @@ accepts the new key by itself. Links made with `--trust system` are not supporte
 Not yet: everything under [Pairing](#pairing) and [Connectivity](#connectivity) below (key
 exchange, end-to-end encryption, mDNS, the relay), push notifications,
 replying to sessions from the phone, and per-device scope editing.
+
+**Phone notifications.** The app posts a local notification, holding the computer's name and the
+kind of event only, for a waiting approval, a failed scheduled task, a budget alert and a session
+that stopped working. While it is open it hears these over its links and looks every 30 seconds.
+On Android a periodic job, every 15 minutes and kept across restarts, also checks for waiting
+approvals with the app closed; it lists them and never answers. Two switches in Settings turn
+notifications and that check off. iOS notifies only while the app is open.
+
+**App lock.** On by default. Before the app answers an approval or a question, sends to a session,
+starts or controls one, or asks an agent, its native side asks for the phone's fingerprint, face or
+screen lock (`apps/phone/src-tauri/src/lock.rs`); the gate is in the command layer, so the page
+cannot skip it. One success counts for five minutes, and ends sooner with a clock set backwards or
+a restart. With no screen lock or biometric set up, or a cancelled prompt, nothing is sent.
+Turning the lock off in Settings asks too. The end-to-end test build, debug only, always passes.
+
+### The app pairs by keys
+
+The link of `imperium phone pair --qr` is version 2: the address of `/noise`, the certificate key to
+pin, the computer's Noise public key and a one-time secret that lives 120 seconds. The app scans or
+pastes it and runs `IKpsk1` inside the TLS WebSocket; the computer records the phone's public key in
+`devices.json` once the first message decrypts, and the secret works once. Five failed tries
+withdraw it. Later connections run `IK`, and no token is sent. Frames are at most 65535 bytes; a
+reply may be up to 16 MiB, a request up to 4 MiB. An unknown or revoked key closes with 4401. The
+computer's private key is the secret `imperium.remote.noise`. The app refuses older (version 1) links and typed codes and says to run `imperium phone pair --qr`.
+The browser page and phones paired before keep using a token.
 
 ## Scope
 
@@ -137,7 +171,7 @@ link): all traffic is end-to-end encrypted between the phone and the daemon, wha
 
 The relay's wire protocol and the end-to-end channel (`Noise_IKpsk1_25519_ChaChaPoly_BLAKE2s`
 to pair, `Noise_IK_25519_ChaChaPoly_BLAKE2s` after) exist as the `imperium-remote-proto` crate,
-with an in-process fake relay for tests; neither the daemon nor a phone uses them yet. The same
+with a fake relay for tests; the daemon uses them ([below](#remote-access-through-the-relay)), the phone app not yet. The same
 channel serves the LAN and overlay paths, where a QR with no relay fields pairs with no relay
 address at all. The
 format, limits and test vectors are in `crates/imperium-remote-proto/README.md`.
@@ -306,3 +340,26 @@ A returned bundle is imported only when it has the one ref `refs/pool/<task>/hea
 wire commit that was sent and passes the wire snapshot replay (docs/24). Changes to
 `.gitattributes`, `.lfsconfig` or `.gitmodules` are held for the user. No branch or work tree
 changes.
+## Remote access through the relay
+
+`imperium phone away on|off|status` turns remote access on or off, or says which it is. It is
+off by default. Only a command of your own on this computer may call `remote.enable`,
+`remote.disable` or `remote.status`: agents, mods, loopback token holders and paired phones are
+refused, and a server refuses them too. The state is `<data>/remote/state.json`, signed with a
+key in the keychain; a missing, unreadable or badly signed file means off, and no setting or
+environment variable turns it on. This build names no relay host yet, so enabling fails.
+
+While it is on and this computer is signed in to Imperium Cloud, the daemon keeps one outbound
+`wss` connection to the relay (TLS 1.3, checked as the system checks certificates). It sends the
+Cloud device key only as that request's bearer token, registers with its relay key, and runs one
+Noise session per phone the relay forwards, with the same scopes and method limits as on the
+local network. The relay sees ciphertext only and admits nobody by itself. Turning remote access
+off or signing out closes the connection and every session on it. It serves at most 16 phones.
+
+`imperium phone pair --qr` (with the phone listener on) then adds the daemon's relay address,
+the relay host and a short-lived pairing ticket to the link. A phone that names its relay key
+while pairing gets a ticket that lasts 30 days; when fewer than 7 days are left the daemon sends
+a new one in a `relay.ticket` notice over the channel. A phone that was paired without a relay
+key pairs again to use the relay. `imperium phone revoke` ends the phone's sessions and tells
+the relay to refuse its tickets, at once or at the next connection. Your own clients get a
+`phone.paired` notice when a phone pairs over the channel.

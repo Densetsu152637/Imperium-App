@@ -920,6 +920,7 @@ pub(super) async fn wait_for_model(
             Command::SetModel {
                 model: target,
                 reply,
+                ..
             } => {
                 let (root, fit) = first_model(shared, model, *target);
                 needs_model(false);

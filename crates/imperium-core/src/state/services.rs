@@ -142,6 +142,7 @@ impl DaemonState {
     /// the retries of revocations queued by an offline sign-out.
     pub fn start_cloud(self: &Arc<Self>) {
         crate::cloud::start(self);
+        crate::remote::link::start(self);
     }
 
     /// Model download suggestions and the live `models.suggest_downloads` switch.
@@ -219,6 +220,10 @@ impl DaemonState {
     /// Starts running `[[schedules]]`. Call once, inside the Tokio runtime.
     pub fn start_scheduler(self: &Arc<Self>) -> Arc<Scheduler> {
         Arc::clone(self.scheduler.get_or_init(|| Scheduler::start(self)))
+    }
+
+    pub fn remote(&self) -> &crate::remote::Remote {
+        &self.remote
     }
 
     pub fn devices(&self) -> &Devices {
@@ -337,6 +342,11 @@ impl DaemonState {
     /// What persistent agents suggested and started on their own initiative.
     pub fn initiative(&self) -> &crate::initiative::InitiativeBook {
         &self.initiative
+    }
+
+    /// Keeps the joined team's copy fresh. Does nothing until the user joins one.
+    pub fn start_team(self: &Arc<Self>) {
+        crate::team::start(self);
     }
 
     /// Starts the timetable on which persistent agents with initiative review their

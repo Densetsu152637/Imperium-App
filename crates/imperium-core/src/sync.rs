@@ -9,11 +9,9 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
-use imperium_api::{PermissionRule, RuleAction};
 use imperium_config::{
-    Budget, CatalogEntry, Config, EndpointSettings, RuleSpelling, SYNC_UNITS, Source, SyncChange,
-    SyncClass, SyncRule, read_user_document, sync_direction, sync_row_id, valid_endpoint_id,
-    write_sync_entry,
+    Config, SYNC_UNITS, Source, SyncClass, TeamChange, classify_entry, merged_entry,
+    read_user_document, unit_entries, valid_endpoint_id, write_sync_entry,
 };
 use imperium_protocol::methods::{
     ConfigChange, ConfigImportResult, ConfigProposal, ProposalKind, ProposalState,
@@ -145,40 +143,8 @@ fn unit_value(config: &Config, unit: &str) -> Option<Json> {
     serde_json::to_value(config.explain(unit)?.value).ok()
 }
 
-fn is_list_of_strings(unit: &str) -> bool {
-    matches!(
-        unit,
-        "permissions.allow" | "permissions.ask" | "permissions.deny"
-    )
-}
-
-/// The entries of a unit's value by their ids; a plain setting is one entry with an empty id.
-fn entries(unit: &str, value: &Json) -> Option<Vec<(String, Json)>> {
-    match unit {
-        "endpoints" => Some(
-            value
-                .as_object()?
-                .iter()
-                .map(|(name, row)| (name.clone(), row.clone()))
-                .collect(),
-        ),
-        "models.catalog" | "budgets.limits" | "permissions.rules" => value
-            .as_array()?
-            .iter()
-            .map(|row| Some((sync_row_id(unit, row)?, row.clone())))
-            .collect(),
-        unit if is_list_of_strings(unit) => value
-            .as_array()?
-            .iter()
-            .map(|item| Some((item.as_str()?.to_string(), item.clone())))
-            .collect(),
-        _ => (value.is_boolean() || value.is_number() || value.is_string())
-            .then(|| vec![(String::new(), value.clone())]),
-    }
-}
-
 fn entry_of(document: Option<&Json>, unit: &str, id: &str) -> Option<Json> {
-    entries(unit, document?)?
+    unit_entries(unit, document?)?
         .into_iter()
         .find(|(entry, _)| entry == id)
         .map(|(_, value)| value)
@@ -363,95 +329,8 @@ fn unknown_keys(prefix: &str, table: &Map<String, Json>, notices: &mut Vec<Strin
     }
 }
 
-fn parse<T: serde::de::DeserializeOwned>(unit: &str, value: &Json) -> Result<T, String> {
-    // The error could quote the file, so only the unit is named.
-    serde_json::from_value(value.clone())
-        .map_err(|_| format!("{unit} holds an entry that is not valid"))
-}
-
-fn list_action(unit: &str) -> RuleAction {
-    match unit {
-        "permissions.allow" => RuleAction::Allow,
-        "permissions.ask" => RuleAction::Ask,
-        _ => RuleAction::Deny,
-    }
-}
-
-/// Whether the change of one entry applies at once or waits for the user.
-fn classify(unit: &str, before: Option<&Json>, after: &Json) -> Result<SyncClass, String> {
-    Ok(match unit {
-        "models.catalog" => {
-            let before: Option<CatalogEntry> = before.map(|b| parse(unit, b)).transpose()?;
-            let after: CatalogEntry = parse(unit, after)?;
-            sync_direction(&SyncChange::Model {
-                before: before.as_ref(),
-                after: Some(&after),
-            })
-        }
-        "budgets.limits" => {
-            let before: Option<Budget> = before.map(|b| parse(unit, b)).transpose()?;
-            let after: Budget = parse(unit, after)?;
-            sync_direction(&SyncChange::Budget {
-                before: before.as_ref(),
-                after: Some(&after),
-            })
-        }
-        "endpoints" => {
-            let before: Option<EndpointSettings> = before.map(|b| parse(unit, b)).transpose()?;
-            let after: EndpointSettings = parse(unit, after)?;
-            sync_direction(&SyncChange::Endpoint {
-                before: before.as_ref(),
-                after: Some(&after),
-            })
-        }
-        "permissions.rules" => {
-            let rule = |value: &Json| {
-                parse::<PermissionRule>(unit, value).map(|rule| SyncRule {
-                    spelling: RuleSpelling::Rules,
-                    action: rule.action,
-                })
-            };
-            sync_direction(&SyncChange::Rule {
-                before: before.map(rule).transpose()?,
-                after: Some(rule(after)?),
-            })
-        }
-        unit if is_list_of_strings(unit) => {
-            let rule = SyncRule {
-                spelling: RuleSpelling::Lists,
-                action: list_action(unit),
-            };
-            sync_direction(&SyncChange::Rule {
-                before: before.map(|_| rule),
-                after: Some(rule),
-            })
-        }
-        key => sync_direction(&SyncChange::Value(key)),
-    })
-}
-
-/// What the entry would be with the file's `incoming` over `current`. A model row or endpoint
-/// keeps the fields the file does not name, except that a key is never carried to a new address.
-fn merged(unit: &str, current: Option<&Json>, incoming: Json) -> Json {
-    if !matches!(unit, "models.catalog" | "endpoints") {
-        return incoming;
-    }
-    let (Some(Json::Object(current)), Json::Object(new)) = (current, &incoming) else {
-        return incoming;
-    };
-    let mut row = current.clone();
-    if new
-        .get("base_url")
-        .is_some_and(|url| row.get("base_url") != Some(url))
-    {
-        row.remove("api_key");
-    }
-    row.extend(new.clone());
-    Json::Object(row)
-}
-
 /// Reloads what an import, accept or undo may have changed, so it applies without a restart.
-fn reload(state: &DaemonState) -> Result<(), String> {
+pub(crate) fn reload(state: &DaemonState) -> Result<(), String> {
     let config = effective(state)?;
     let fresh = config.settings().map_err(|error| error.to_string())?;
     let _saving = state
@@ -531,17 +410,17 @@ pub(crate) fn import(
             continue;
         };
         let incoming =
-            entries(unit, value).ok_or_else(|| format!("{unit} is not in the right shape"))?;
+            unit_entries(unit, value).ok_or_else(|| format!("{unit} is not in the right shape"))?;
         for (id, value) in incoming {
             if unit == "endpoints" && !valid_endpoint_id(&id) {
                 return Err("an endpoint has a name that is not valid".into());
             }
             let before = effective_entry(&current, unit, &id);
-            let after = merged(unit, before.as_ref(), value);
+            let after = merged_entry(unit, before.as_ref(), value);
             if before.as_ref() == Some(&after) {
                 continue;
             }
-            let class = classify(unit, before.as_ref(), &after)?;
+            let class = classify_entry(unit, before.as_ref(), &after)?;
             changes.push(Change {
                 unit,
                 id,
@@ -628,11 +507,66 @@ fn pending<'a>(store: &'a mut Store, id: &str) -> Result<&'a mut ConfigProposal,
         .ok_or_else(|| format!("no waiting proposal {id}"))
 }
 
+/// Replaces the waiting team proposals with `changes` from `source`. A value the user declined
+/// is not proposed again.
+pub(crate) fn record_team(
+    state: &DaemonState,
+    source: &str,
+    changes: Vec<TeamChange>,
+) -> Result<(), String> {
+    let _store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut store = read_store(state)?;
+    store
+        .proposals
+        .retain(|old| old.state != ProposalState::Pending || !old.source.starts_with("team:"));
+    for change in changes {
+        let declined = store.proposals.iter().any(|old| {
+            old.state == ProposalState::Declined
+                && old.source.starts_with("team:")
+                && old.unit == change.unit
+                && old.entry_id == change.id
+                && old.after.as_ref() == Some(&change.after)
+        });
+        if declined {
+            continue;
+        }
+        store.next_id += 1;
+        store.proposals.push(ConfigProposal {
+            id: format!("p{}", store.next_id),
+            kind: ProposalKind::Setting,
+            source: source.into(),
+            unit: change.unit.into(),
+            entry_id: change.id,
+            before: change.before,
+            after: Some(change.after),
+            state: ProposalState::Pending,
+            note: None,
+        });
+    }
+    write_store(state, &mut store)
+}
+
 pub(crate) fn accept(state: &DaemonState, id: &str) -> Result<(), String> {
     let _store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut store = read_store(state)?;
     let proposal = pending(&mut store, id)?;
-    // Team proposals are recorded by the team layer, never written into the user file.
+    // A team's proposal is recorded in the team layer, never written into the user file.
+    if proposal.kind == ProposalKind::Setting && proposal.source.starts_with("team:") {
+        let after = proposal
+            .after
+            .clone()
+            .ok_or_else(|| format!("proposal {id} holds no value"))?;
+        crate::team::accept(
+            state,
+            &proposal.source,
+            &proposal.unit,
+            &proposal.entry_id,
+            &after,
+        )?;
+        proposal.state = ProposalState::Accepted;
+        write_store(state, &mut store)?;
+        return crate::team::apply_live(state);
+    }
     if proposal.kind != ProposalKind::Setting || proposal.source != SOURCE_IMPORT {
         return Err(format!("proposal {id} cannot be accepted here"));
     }

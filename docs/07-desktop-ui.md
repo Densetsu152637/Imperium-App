@@ -2515,8 +2515,8 @@ notices, and the files attached to messages or created by agents. Subagents of a
 session open in the agent view like any other (read-only: no *Resume* or *Cancel*, no
 composer). The CLI does the same with `imperium session export <id> [--format md|json]
 [--no-subagents] [-o file]` ([02](02-architecture.md)). A redacted copy to share is made with
-`imperium session bundle` only ([02](02-architecture.md#session-bundles)); the app has no button for
-it yet.
+`imperium session bundle` or *Share as bundle* ([02](02-architecture.md#session-bundles),
+[below](#sharing-sessions)).
 
 ### Session search (implemented)
 
@@ -3274,3 +3274,13 @@ a tray icon say so; both follow the local daemon and no setting or dismissal rem
   to a file.
 - Names, paths and request texts from another computer are shown as plain text with hidden
   characters made visible.
+## Sharing sessions
+
+A session's row menu offers *Share as bundle* (a preview of every replacement, then the file),
+*Import session* and, on an imported session, *Fork into an environment*. All three are calls
+made as the user (`runtime_user_call`). Text from a session or a bundle is drawn as plain text.
+A file that is not text is listed unticked and ticking it warns that nothing in it is replaced;
+memory and personal names are left out unless ticked, and every changed choice asks for a new
+preview before the bundle can be made. On a server the made bundle is fetched with
+`session.bundle_read`, saved through the same save dialog as an export and then removed there, and
+*Import session* is not offered.

@@ -386,7 +386,7 @@ cost; *Keep as knowledge* and *Retire* sit beside *Continue with…*.
 **Moved into stage 3:** an *Ask* box and `session.agent_ask` for the user (see
 [stage 3 as built](#stage-3-as-built)).
 
-**Later, not built:** fork streaming events, phone access, `ask_agent` in `imperium mcp-serve`
+**Later, not built:** fork streaming events, `ask_agent` in `imperium mcp-serve`
 ([20](20-claude-harness.md)), task-tree edges for waiting questions, and a wait-for map for deeper
 asking.
 
@@ -540,8 +540,16 @@ questions and for a fork finishing after its session closed.
   for asking when there is nothing to ask. A re-read is found by path (separators, `./`, absolute
   or relative forms) and by `list_dir`, `grep` or `glob` over a covering folder or pattern. A hold-out, like the clarification cases.
 - **Not built:** a browser-preview check of the panel (the panel is reviewed as code and its rules
-  are tested), the acceptance measurement of the item, phone access, fork streaming events,
+  are tested), the acceptance measurement of the item, fork streaming events,
   `ask_agent` in `imperium mcp-serve`, task-tree edges for waiting questions and a wait-for map.
+
+## Phone access
+
+The phone app's session view lists the session's knowledge agents (from `session.agents`) with topic,
+status, question count and source names. A phone with `interact` also gets an Ask box
+(`session.agent_ask`), except in a session that reaches further than a plain one; the answer is shown
+as untrusted session content. `session.agent_knowledge`, `session.agent_cancel` and
+`session.agent_resume` stay refused to every phone. See [15](15-mobile-and-remote.md).
 
 ## Settings
 

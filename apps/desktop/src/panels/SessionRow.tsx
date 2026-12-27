@@ -11,6 +11,7 @@ import type { EnvironmentInfo } from "@imperium/protocol";
 
 import { formatCost, sessionTitle, totals, type SessionState } from "@imperium/client";
 import { Menu, type MenuItem } from "../components/Menu";
+import type { SharingKind } from "../sessions/sharing";
 import { Tooltip } from "../components/Tooltip";
 import { projectName } from "../environments/projectIcons";
 import { modelAliases, modelName } from "../models/modelNames";
@@ -32,6 +33,9 @@ export type SessionRowActions = {
   onExport?: (sessionId: string, format: "markdown" | "json") => void;
   /** Opens a persistent agent's page in its environment's window. */
   onAgentSettings?: (environmentId: string, agentId: string) => void;
+  onSharing?: (sessionId: string, kind: SharingKind) => void;
+  /** False on a server, whose files are not this computer's. */
+  canImport?: boolean;
 };
 
 /** Why a persistent agent's session is neither renamed nor archived from its row. */
@@ -98,6 +102,18 @@ const filingItems = (session: SessionState, persistent: boolean, actions: Sessio
   ];
 };
 
+/** Sharing: a bundle of a session of the user's own, or a fork of an imported one; importing from any row. */
+const sharingItems = (session: SessionState, { onSharing, canImport = true }: SessionRowActions): MenuItem[] => {
+  const id = session.summary.session_id;
+  if (!onSharing) return [];
+  return [
+    session.summary.imported_from
+      ? { label: "Fork into an environment…", icon: FolderInput, onSelect: () => onSharing(id, "fork") }
+      : { label: "Share as bundle…", icon: Download, onSelect: () => onSharing(id, "share") },
+    ...(canImport ? [{ label: "Import session…", icon: FolderInput, onSelect: () => onSharing(id, "import") }] : []),
+  ];
+};
+
 /** The row's ⋯ menu. */
 export const menuItems = (
   session: SessionState,
@@ -118,6 +134,7 @@ export const menuItems = (
           { label: "Export as JSON", icon: Download, onSelect: () => onExport(id, "json") },
         ]
       : []),
+    ...sharingItems(session, actions),
     ...(onDelete ? [{ ...deleteItem(session.summary), icon: Trash, separatorBefore: true, onSelect: () => onDelete(id) }] : []),
   ];
 };

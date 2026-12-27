@@ -481,8 +481,25 @@ impl Connection {
                 c.params.take(),
                 c.later,
                 |params: SessionBranchParams| {
+                    let imported = self
+                        .state
+                        .session_marks(&params.session_id)
+                        .imported_from
+                        .is_some();
+                    let forked = imported.then(|| self.fork_imported(&params));
+                    let refused = (!imported && params.environment_id.is_some()).then(|| {
+                        invalid_params("only a fork of an imported session takes an environment")
+                    });
                     let state = Arc::clone(&self.state);
-                    async move { blocking(move || state.branch(&params)).await }
+                    async move {
+                        if let Some(forked) = forked {
+                            return forked;
+                        }
+                        if let Some(error) = refused {
+                            return Err(error);
+                        }
+                        blocking(move || state.branch(&params)).await
+                    }
                 },
             ),
             SessionCompare::NAME => call_later::<SessionCompare, _>(
@@ -758,7 +775,13 @@ impl Connection {
                     // An agent's questions are answered by the user: a token holder answering
                     // them (an agent's own command polling for them) could tell an agent "yes" to
                     // anything it asked, a floor question included.
-                    self.user_only_widening(false, "answer an agent's questions")?;
+                    // A phone with `interact` (the method list admits no other) answers in
+                    // a plain session only.
+                    let phone = self.allowed.is_some();
+                    if phone {
+                        self.steering_gate(&params.session_id, "answer in this session")?;
+                    }
+                    self.user_only_widening(phone, "answer an agent's questions")?;
                     let session = self.session(&params.session_id)?;
                     refuse_earlier_run(&session, params.request_id)?;
                     session
@@ -1507,7 +1530,12 @@ impl Connection {
                         .check_selectable(&model)
                         .map_err(|error| ErrorObject::new(codes::MODEL_UNAVAILABLE, error))?;
                     let spec = model.spec.clone();
-                    let switched = session.set_model(model).await.map_err(switch_error)?;
+                    let switched = if params.summarize_with_previous {
+                        session.set_model_summarizing(model).await
+                    } else {
+                        session.set_model(model).await
+                    };
+                    let switched = switched.map_err(switch_error)?;
                     if is_user {
                         state.note_agent_choice(session.id(), Some(spec), None, None);
                     }

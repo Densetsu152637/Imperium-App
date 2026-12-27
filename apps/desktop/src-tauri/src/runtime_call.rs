@@ -39,6 +39,8 @@
 //!   `session.compare`, `session.merge`, `session.queue`), confirming a commit or a pull request the rules do not
 //!   already allow (`session.review_commit`, `session.review_pull_request` with `confirmed`), and the
 //!   triggers that run agents' work (`initiative.start`, `schedules.run`, `projects.message`);
+//! - sharing a session (`session.bundle`), importing one (`session.import`) and forking an
+//!   imported one (`session.branch`);
 //! - moving a session to another project (`session.move`), whose folders and rules it then has;
 //! - the file pane's reads (`files.roots`, `files.read`, `files.list`, and `files.locate` and
 //!   `files.stat`, which also place the links of a transcript), which the daemon answers only to
@@ -74,7 +76,7 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 132] = [
+const METHODS: [&str; 135] = [
     "voice.consent_grant",
     "runtime.whisper_install",
     "runtime.whisper_update",
@@ -131,6 +133,9 @@ const METHODS: [&str; 132] = [
     "environments.agent_note_write",
     "environments.agent_notes_clear",
     "environments.agent_note_decide",
+    "session.bundle",
+    "session.import",
+    "session.branch",
     "session.send",
     "session.builtin",
     "session.agent_resume",

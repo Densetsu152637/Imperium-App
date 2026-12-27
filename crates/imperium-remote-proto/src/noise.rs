@@ -32,7 +32,7 @@ use zeroize::Zeroizing;
 use crate::PROTOCOL_VERSION;
 use crate::frame::PeerKind;
 use crate::keys::{ADDR_LEN, Addr, KEY_LEN, NoiseKeypair, NoisePublicKey, Psk};
-use crate::limits::{MAX_CHUNK_PAYLOAD, MAX_NOISE_MESSAGE, MAX_REASSEMBLED};
+use crate::limits::{MAX_CHUNK_PAYLOAD, MAX_LARGE_REASSEMBLED, MAX_NOISE_MESSAGE, MAX_REASSEMBLED};
 
 /// The pairing handshake pattern.
 pub const PAIRING_PATTERN: &str = "Noise_IKpsk1_25519_ChaChaPoly_BLAKE2s";
@@ -261,6 +261,8 @@ pub struct Channel {
     remote: NoisePublicKey,
     handshake_hash: [u8; 32],
     pending: Zeroizing<Vec<u8>>,
+    send_cap: usize,
+    receive_cap: usize,
     poisoned: bool,
     confirmed: bool,
 }
@@ -290,9 +292,22 @@ impl Channel {
             remote,
             handshake_hash,
             pending: Zeroizing::new(Vec::new()),
+            send_cap: MAX_REASSEMBLED,
+            receive_cap: MAX_REASSEMBLED,
             poisoned: false,
             confirmed,
         })
+    }
+
+    /// Sets the largest message [`Channel::seal`] takes, at most [`MAX_LARGE_REASSEMBLED`].
+    pub fn set_send_cap(&mut self, cap: usize) {
+        self.send_cap = cap.min(MAX_LARGE_REASSEMBLED);
+    }
+
+    /// Sets the largest message [`Channel::open`] reassembles, at most
+    /// [`MAX_LARGE_REASSEMBLED`]. A daemon leaves this at [`MAX_REASSEMBLED`].
+    pub fn set_receive_cap(&mut self, cap: usize) {
+        self.receive_cap = cap.min(MAX_LARGE_REASSEMBLED);
     }
 
     /// The peer's Noise static key.
@@ -335,7 +350,7 @@ impl Channel {
         if self.poisoned {
             return Err(NoiseError::Poisoned);
         }
-        if message.len() > MAX_REASSEMBLED {
+        if message.len() > self.send_cap {
             return Err(NoiseError::TooLarge);
         }
         let mut chunks: Vec<&[u8]> = message.chunks(MAX_CHUNK_PAYLOAD).collect();
@@ -386,7 +401,7 @@ impl Channel {
         if flag != FLAG_LAST && flag != FLAG_MORE {
             return self.fail(NoiseError::BadFlag);
         }
-        if self.pending.len() + chunk.len() > MAX_REASSEMBLED {
+        if self.pending.len() + chunk.len() > self.receive_cap {
             return self.fail(NoiseError::TooLarge);
         }
         self.pending.extend_from_slice(chunk);
@@ -413,6 +428,23 @@ mod tests {
             .accept()
             .unwrap();
         (init.finish(&m2).unwrap(), resp)
+    }
+
+    #[test]
+    fn a_raised_cap_carries_a_large_reply_one_way_only() {
+        let (mut phone, mut daemon) = pair();
+        daemon.set_send_cap(usize::MAX);
+        phone.set_receive_cap(MAX_LARGE_REASSEMBLED);
+        let reply = vec![7u8; MAX_REASSEMBLED + 1];
+        let mut whole = None;
+        for chunk in daemon.seal(&reply).unwrap() {
+            assert!(chunk.len() <= MAX_NOISE_MESSAGE);
+            whole = phone.open(&chunk).unwrap();
+        }
+        assert_eq!(whole, Some(reply.clone()));
+        assert!(daemon.seal(&vec![0; MAX_LARGE_REASSEMBLED + 1]).is_err());
+        // The other direction keeps the default.
+        assert!(phone.seal(&reply).is_err());
     }
 
     #[test]

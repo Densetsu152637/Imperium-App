@@ -62,12 +62,14 @@ mod environments;
 mod eval;
 mod evaluate;
 mod extensions;
+mod handover;
 pub(crate) mod harness;
 mod isolation;
 mod lang;
 pub(crate) use extensions::plugin_switch;
 mod agent_worktree;
 mod config_access;
+mod fork_import;
 mod helpers;
 mod import;
 mod lifetime;
@@ -345,6 +347,8 @@ pub struct DaemonState {
     initiative: crate::initiative::InitiativeBook,
     pets: OnceLock<Option<Arc<PetEngine>>>,
     devices: Devices,
+    /// Remote access through the relay.
+    remote: crate::remote::Remote,
     phone_address: OnceLock<std::net::SocketAddr>,
     /// The phone listener's certificate, when it serves TLS (`phone.allow_lan`).
     phone_tls: OnceLock<Arc<crate::tls_listener::TlsServer>>,
@@ -493,6 +497,8 @@ impl DaemonState {
         local: Option<LocalRuntime>,
         secrets: Arc<dyn SecretStore>,
     ) -> Arc<Self> {
+        let mut settings = settings;
+        imperium_config::apply_team_file(paths.config_dir(), &mut settings);
         protect_extension_dirs(&paths, &settings);
         hide_credentials_from_os_tier(&paths, &settings);
         let devices = Devices::load(paths.data_dir().join("devices.json"));
@@ -573,6 +579,7 @@ impl DaemonState {
             initiative,
             pets: OnceLock::new(),
             devices,
+            remote: crate::remote::Remote::default(),
             phone_address: OnceLock::new(),
             phone_tls: OnceLock::new(),
             openai: crate::openai::OpenAiApi::default(),

@@ -87,6 +87,7 @@ async fn a_paired_phone_approves_a_queued_action() {
     let http = reqwest::Client::new();
     let wrong = http
         .post(format!("{base}/pair"))
+        .header("Origin", base.to_string())
         .json(&json!({"code": "12345678", "name": "Phone"}))
         .send()
         .await
@@ -95,6 +96,7 @@ async fn a_paired_phone_approves_a_queued_action() {
     let code = daemon.devices().new_code().code;
     let paired: Value = http
         .post(format!("{base}/pair"))
+        .header("Origin", base.to_string())
         .json(&json!({"code": code, "name": "Pixel 9"}))
         .send()
         .await
@@ -125,7 +127,7 @@ async fn a_paired_phone_approves_a_queued_action() {
     .await;
     assert!(next(&mut phone, Some(1), None).await["result"].is_object());
 
-    // Phones cannot start sessions.
+    // A phone paired with the default scopes (read, approve) cannot start sessions.
     send(&mut phone, 2, "session.create", json!({"project_dir": "."})).await;
     let refused = next(&mut phone, Some(2), None).await;
     assert_eq!(refused["error"]["code"], -32005, "{refused}");
@@ -208,6 +210,7 @@ async fn connected_phone(
     let code = daemon.devices().new_code().code;
     let paired: Value = reqwest::Client::new()
         .post(format!("http://{address}/pair"))
+        .header("Origin", format!("http://{address}"))
         .json(&json!({"code": code, "name": name}))
         .send()
         .await
@@ -296,6 +299,7 @@ async fn a_paired_phone_cannot_open_or_type_into_a_terminal() {
     let code = daemon.devices().new_code().code;
     let paired: Value = reqwest::Client::new()
         .post(format!("http://{address}/pair"))
+        .header("Origin", format!("http://{address}"))
         .json(&json!({"code": code, "name": "Phone"}))
         .send()
         .await
@@ -376,6 +380,7 @@ enabled = false"
     let code = daemon.devices().new_code().code;
     let paired: Value = reqwest::Client::new()
         .post(format!("http://{address}/pair"))
+        .header("Origin", format!("http://{address}"))
         .json(&json!({"code": code, "name": "Phone"}))
         .send()
         .await
@@ -488,6 +493,7 @@ async fn guessing_pairing_codes_withdraws_them() {
     for _ in 0..imperium_core::MAX_PAIR_FAILURES {
         let wrong = http
             .post(format!("http://{address}/pair"))
+            .header("Origin", format!("http://{address}"))
             .json(&json!({"code": guess, "name": "Guesser"}))
             .send()
             .await
@@ -498,6 +504,7 @@ async fn guessing_pairing_codes_withdraws_them() {
     assert!(last.contains("too many wrong codes"), "{last}");
     let late = http
         .post(format!("http://{address}/pair"))
+        .header("Origin", format!("http://{address}"))
         .json(&json!({"code": code, "name": "Phone"}))
         .send()
         .await
@@ -551,6 +558,7 @@ async fn pair(daemon: &imperium_core::DaemonState, address: std::net::SocketAddr
     let code = daemon.devices().new_code().code;
     let paired: Value = reqwest::Client::new()
         .post(format!("http://{address}/pair"))
+        .header("Origin", format!("http://{address}"))
         .json(&json!({"code": code, "name": "Phone"}))
         .send()
         .await
@@ -888,7 +896,8 @@ async fn pair_with_host(address: std::net::SocketAddr, host: &str, code: &str) -
     let body = json!({"code": code, "name": "Phone"}).to_string();
     let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
     let request = format!(
-        "POST /pair HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n\
+        "POST /pair HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
+         Content-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
@@ -901,6 +910,42 @@ async fn pair_with_host(address: std::net::SocketAddr, host: &str, code: &str) -
         .nth(1)
         .and_then(|code| code.parse().ok())
         .unwrap_or_else(|| panic!("no status line in {response:?}"))
+}
+
+/// `POST /pair` is for the browser page: without an `Origin` naming the `Host` it is refused, and
+/// the refusal does not count against the code.
+#[tokio::test]
+async fn pairing_by_code_needs_the_pages_origin() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let home = tempfile::tempdir().unwrap();
+    let daemon = imperium_core::DaemonState::new(
+        imperium_config::Paths::under(home.path()),
+        settings("127.0.0.1:0", ""),
+        None,
+    );
+    let address = daemon.start_phone().await.unwrap().unwrap();
+    let code = daemon.devices().new_code().code;
+    let body = json!({"code": code, "name": "Phone"}).to_string();
+    for origin in [
+        "",
+        "Origin: http://attacker.example\r\n",
+        "Origin: null\r\n",
+    ] {
+        for _ in 0..imperium_core::MAX_PAIR_FAILURES {
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            let request = format!(
+                "POST /pair HTTP/1.1\r\nHost: 127.0.0.1\r\n{origin}Content-Type: \
+                 application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut response = Vec::new();
+            stream.read_to_end(&mut response).await.unwrap();
+            assert!(response.starts_with(b"HTTP/1.1 403"), "{origin:?}");
+        }
+    }
+    assert!(daemon.devices().list().is_empty());
+    assert_eq!(pair_with_host(address, "127.0.0.1", &code).await, 200);
 }
 
 /// DNS rebinding: a page that points its own domain at the listener sends that domain as the
@@ -938,6 +983,7 @@ async fn a_rebound_host_is_not_answered() {
     let code = daemon.devices().new_code().code;
     let paired: Value = reqwest::Client::new()
         .post(format!("http://{address}/pair"))
+        .header("Origin", format!("http://{address}"))
         .json(&json!({"code": code, "name": "Phone"}))
         .send()
         .await
@@ -1050,6 +1096,7 @@ async fn a_tls_client_pinning_the_fingerprint_pairs_and_connects() {
     let code = daemon.devices().new_code().code;
     let paired: Value = http
         .post(format!("https://{address}/pair"))
+        .header("Origin", format!("https://{address}"))
         .json(&json!({"code": code, "name": "Phone"}))
         .send()
         .await

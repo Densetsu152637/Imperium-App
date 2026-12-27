@@ -1,0 +1,639 @@
+//! The team repository (`team.join`, `team.pull`, `team.status`, `team.leave`).
+//!
+//! The repository is someone else's content. It is fetched into a bare repository, so nothing is
+//! ever checked out: no hook, filter or submodule of it can run, and a link in it is only an
+//! entry to refuse. Only `https`, `ssh` and `file` are spoken. What passes validation is copied
+//! into `<config>/team.toml`, so an unreachable remote or a damaged repository leaves the last
+//! good copy in use.
+
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use imperium_config::{TeamAccepted, apply_team, apply_team_file, team_warnings};
+use imperium_protocol::methods::TeamStatusResult;
+use serde::{Deserialize, Serialize};
+
+use crate::state::DaemonState;
+use crate::state::protect::{TEAM_CHECKOUT_DIR, TEAM_FILE};
+
+/// How often a joined daemon fetches.
+pub(crate) const PULL_INTERVAL: Duration = Duration::from_secs(60 * 60);
+/// A copy older than this is said to be stale.
+const STALE_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const MAX_FILE: u64 = 1024 * 1024;
+const REPO: &str = "repo";
+
+/// Runs git in a folder with these arguments. Tests give a recording double.
+pub(crate) type Git<'a> = &'a dyn Fn(&Path, &[&str]) -> Result<Vec<u8>, String>;
+
+/// The real git: the daemon's hardened command with only the three transports, no prompts and no
+/// links written.
+pub(crate) fn system_git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut command = crate::safe_git::command(dir);
+    command
+        .args([
+            "-c",
+            "core.symlinks=false",
+            "-c",
+            "http.lowSpeedLimit=1000",
+            "-c",
+            "http.lowSpeedTime=60",
+        ])
+        .args(args)
+        .env("GIT_ALLOW_PROTOCOL", "https:ssh:file")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env(
+            "GIT_SSH_COMMAND",
+            "ssh -o BatchMode=yes -o ConnectTimeout=20",
+        );
+    crate::safe_git::run(&mut command).map_err(|error| {
+        if error.starts_with("could not run git") {
+            "a team needs git, and it could not be run: install git".to_string()
+        } else {
+            error
+        }
+    })
+}
+
+/// Serialises every change to the team file and the repository.
+static LOCK: Mutex<()> = Mutex::new(());
+
+/// `<config>/team.toml`: what was joined and the last good copy of it.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub(crate) struct TeamFile {
+    pub url: String,
+    pub name: String,
+    pub commit: String,
+    /// Unix seconds of the last fetch that passed validation.
+    pub pulled_at: u64,
+    /// Why the last pull kept the earlier copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    /// The text of `settings.toml`, `extensions.toml` and `environments.toml`; empty when the
+    /// repository has none.
+    #[serde(default)]
+    pub settings: String,
+    #[serde(default)]
+    pub extensions: String,
+    #[serde(default)]
+    pub environments: String,
+    /// What the user accepted of the repository's proposals.
+    #[serde(default)]
+    pub accepted: Vec<TeamAccepted>,
+}
+
+/// The repository root's `team.toml`.
+#[derive(Debug, Deserialize)]
+struct Manifest {
+    format: u32,
+    name: String,
+    #[serde(default)]
+    require_signed: bool,
+    #[serde(default)]
+    allowed_signers: Option<String>,
+}
+
+/// Where the daemon keeps the team.
+#[derive(Debug, Clone)]
+pub(crate) struct Folders {
+    pub file: PathBuf,
+    pub checkout: PathBuf,
+}
+
+impl Folders {
+    pub(crate) fn new(config: &Path, data: &Path) -> Self {
+        Self {
+            file: config.join(TEAM_FILE),
+            checkout: data.join(TEAM_CHECKOUT_DIR),
+        }
+    }
+}
+
+pub(crate) fn folders(state: &DaemonState) -> Folders {
+    Folders::new(state.paths().config_dir(), state.paths().data_dir())
+}
+
+/// The settings the files give, without the team layer.
+fn files_only(state: &DaemonState) -> Result<imperium_config::Settings, String> {
+    imperium_config::load(state.paths(), None, std::env::vars())
+        .and_then(|config| config.settings())
+        .map_err(|error| error.to_string())
+}
+
+/// Puts the team layer as it is now into the running daemon: settings, budgets and rules.
+pub(crate) fn apply_live(state: &DaemonState) -> Result<(), String> {
+    crate::sync::reload(state)?;
+    let settings = state.settings();
+    state.budgets().set_settings(settings.budgets.clone());
+    state.permissions().set_global(&settings.permissions);
+    Ok(())
+}
+
+/// After a join, pull or leave: proposes what waits for the user and applies the rest.
+pub(crate) fn refresh(state: &DaemonState) -> Result<(), String> {
+    let team = read(&folders(state))?;
+    let (source, waiting) = match &team {
+        Some(team) => {
+            let mut settings = files_only(state)?;
+            let waiting = match apply_team_file(state.paths().config_dir(), &mut settings) {
+                Some((_, outcome)) => outcome.waiting,
+                None => Vec::new(),
+            };
+            for warning in team_warnings(&team.settings) {
+                tracing::warn!("{warning}");
+            }
+            (source_of(team), waiting)
+        }
+        None => (String::new(), Vec::new()),
+    };
+    crate::sync::record_team(state, &source, waiting)?;
+    apply_live(state)
+}
+
+fn source_of(team: &TeamFile) -> String {
+    format!("team:{}@{}", team.name, team.commit)
+}
+
+/// Records the user's acceptance of one proposal in the team file, if the repository still holds
+/// the value that was proposed.
+pub(crate) fn accept(
+    state: &DaemonState,
+    source: &str,
+    unit: &str,
+    id: &str,
+    after: &serde_json::Value,
+) -> Result<(), String> {
+    let folders = folders(state);
+    let mut settings = files_only(state)?;
+    let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let stale = || "the team's settings changed since; pull and look again".to_string();
+    let mut team = read(&folders)?.ok_or_else(stale)?;
+    if source_of(&team) != source {
+        return Err(stale());
+    }
+    let copy = imperium_config::TeamCopy {
+        name: team.name.clone(),
+        commit: team.commit.clone(),
+        settings: team.settings.clone(),
+        accepted: team.accepted.clone(),
+    };
+    let change = apply_team(&mut settings, &copy)
+        .waiting
+        .into_iter()
+        .find(|change| change.unit == unit && change.id == id && change.after == *after)
+        .ok_or_else(stale)?;
+    team.accepted.retain(|old| old.unit != unit || old.id != id);
+    team.accepted.push(TeamAccepted {
+        unit: unit.to_string(),
+        id: id.to_string(),
+        value: change.incoming.to_string(),
+    });
+    write(&folders, &team)
+}
+
+/// Pulls now and every [`PULL_INTERVAL`] while a team is joined. It never holds up the daemon's
+/// start.
+pub(crate) fn start(state: &Arc<DaemonState>) {
+    let folders = folders(state);
+    let state = Arc::clone(state);
+    tokio::spawn(async move {
+        let mut timer = tokio::time::interval(PULL_INTERVAL);
+        loop {
+            timer.tick().await;
+            let folders = folders.clone();
+            let state = Arc::clone(&state);
+            let pulled = tokio::task::spawn_blocking(move || match read(&folders)? {
+                Some(_) => {
+                    pull(&system_git, &folders)?;
+                    refresh(&state)
+                }
+                None => Ok(()),
+            });
+            if let Ok(Err(error)) = pulled.await {
+                tracing::warn!("could not pull the team's settings: {error}");
+            }
+        }
+    });
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// The joined team, or none. A file that cannot be read is an error, never "not joined".
+pub(crate) fn read(folders: &Folders) -> Result<Option<TeamFile>, String> {
+    match std::fs::read_to_string(&folders.file) {
+        Ok(text) => toml::from_str(&text)
+            .map(Some)
+            .map_err(|_| "the team file cannot be read; leave the team and join again".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("the team file cannot be read: {error}")),
+    }
+}
+
+fn write(folders: &Folders, team: &TeamFile) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("could not save the team file: {error}");
+    if let Some(dir) = folders.file.parent() {
+        std::fs::create_dir_all(dir).map_err(failed)?;
+    }
+    let text = toml::to_string(team).map_err(|error| error.to_string())?;
+    let temporary = folders.file.with_extension("toml.tmp");
+    std::fs::write(&temporary, text).map_err(failed)?;
+    std::fs::rename(&temporary, &folders.file).map_err(failed)
+}
+
+/// Only `https://`, `ssh://`, `file://` and `user@host:path`, with no password in it and nothing
+/// git would read as an option or as a transport helper.
+fn check_url(url: &str) -> Result<(), String> {
+    let refused = |why: &str| {
+        Err(format!(
+            "this is not a repository URL the app will use: {why}"
+        ))
+    };
+    if url.starts_with('-') || url.contains("::") || url.chars().any(|c| c.is_control() || c == ' ')
+    {
+        return refused("it starts with '-' or holds '::', spaces or control characters");
+    }
+    if let Some((scheme, rest)) = url.split_once("://") {
+        let authority = rest.split('/').next().unwrap_or_default();
+        return match (scheme, authority.rsplit_once('@')) {
+            ("https", Some(_)) => refused("do not put a user or password in an https URL"),
+            ("ssh", Some((user, _))) if user.contains(':') => refused("it holds a password"),
+            ("https" | "ssh" | "file", _) => Ok(()),
+            _ => refused("only https, ssh and file are allowed"),
+        };
+    }
+    match url.split_once(':') {
+        Some((host, _)) if host.contains('@') && !host.contains('/') && !host.contains('\\') => {
+            Ok(())
+        }
+        _ => refused("only https, ssh and file are allowed"),
+    }
+}
+
+/// Text from the repository, safe to show on one line.
+fn shown(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(200).collect()
+}
+
+/// The text of the file `name` at `commit`, or none when there is none. Only a plain file of at
+/// most 1 MiB inside the repository is read.
+fn blob(git: Git<'_>, repo: &Path, commit: &str, name: &str) -> Result<Option<String>, String> {
+    let plain = !name.is_empty()
+        && !name.contains('\\')
+        && !name.contains(':')
+        && Path::new(name)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)));
+    if !plain {
+        return Err(format!("{} is not a file of the repository", shown(name)));
+    }
+    let listed = git(repo, &["ls-tree", commit, "--", name])?;
+    let listed = String::from_utf8_lossy(&listed);
+    let Some(entry) = listed.lines().next() else {
+        return Ok(None);
+    };
+    let mut fields = entry.split_whitespace();
+    let (mode, kind, object) = (fields.next(), fields.next(), fields.next());
+    let (Some("100644" | "100755"), Some("blob"), Some(object)) = (mode, kind, object) else {
+        return Err(format!("{name} is a link or not a plain file"));
+    };
+    let size = git(repo, &["cat-file", "-s", object])?;
+    let size: u64 = String::from_utf8_lossy(&size)
+        .trim()
+        .parse()
+        .map_err(|_| format!("the size of {name} is unknown"))?;
+    if size > MAX_FILE {
+        return Err(format!("{name} is over 1 MiB"));
+    }
+    String::from_utf8(git(repo, &["cat-file", "blob", object])?)
+        .map(Some)
+        .map_err(|_| format!("{name} is not text"))
+}
+
+/// Fetches `url` and returns the validated copy of it.
+fn fetch(git: Git<'_>, folders: &Folders, url: &str) -> Result<TeamFile, String> {
+    let repo = folders.checkout.join(REPO);
+    std::fs::create_dir_all(&folders.checkout)
+        .map_err(|error| format!("could not make the team folder: {error}"))?;
+    // A damaged repository is made again; the good copy is in the team file, not here.
+    if !repo.join("HEAD").is_file() || git(&repo, &["rev-parse", "--git-dir"]).is_err() {
+        if repo.exists() {
+            std::fs::remove_dir_all(&repo).map_err(|error| error.to_string())?;
+        }
+        git(&folders.checkout, &["init", "--bare", "--quiet", REPO])?;
+    }
+    git(
+        &repo,
+        &[
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--",
+            url,
+            "HEAD",
+        ],
+    )?;
+    let commit = git(&repo, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?;
+    let commit = String::from_utf8_lossy(&commit).trim().to_string();
+    if commit.len() < 40 || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("the repository gave no commit".into());
+    }
+    let manifest = blob(git, &repo, &commit, "team.toml")?
+        .ok_or("this is not a team repository: it has no team.toml")?;
+    let manifest: Manifest = toml::from_str(&manifest)
+        .map_err(|_| "the repository's team.toml cannot be read".to_string())?;
+    if manifest.format != 1 {
+        return Err("the team repository is in a format this version does not know".into());
+    }
+    if let Some(signers) = &manifest.allowed_signers {
+        blob(git, &repo, &commit, signers)?
+            .ok_or("the file of allowed signers is not in the repository")?;
+    }
+    // No signature is checked yet, so a repository that asks for it is refused.
+    if manifest.require_signed {
+        return Err("the team asks for signed commits, which cannot be checked yet".into());
+    }
+    let name = shown(manifest.name.trim());
+    if name.is_empty() {
+        return Err("the team has no name".into());
+    }
+    let mut texts = [String::new(), String::new(), String::new()];
+    for (text, file) in
+        texts
+            .iter_mut()
+            .zip(["settings.toml", "extensions.toml", "environments.toml"])
+    {
+        if let Some(found) = blob(git, &repo, &commit, file)? {
+            toml::from_str::<toml::Table>(&found).map_err(|_| format!("{file} is not TOML"))?;
+            *text = found;
+        }
+    }
+    let [settings, extensions, environments] = texts;
+    Ok(TeamFile {
+        url: url.to_string(),
+        name,
+        commit,
+        pulled_at: now(),
+        failure: None,
+        settings,
+        extensions,
+        environments,
+        accepted: Vec::new(),
+    })
+}
+
+fn status_of(team: Option<&TeamFile>, at: u64) -> TeamStatusResult {
+    let Some(team) = team else {
+        return TeamStatusResult::default();
+    };
+    let mut notices = Vec::new();
+    if let Some(failure) = &team.failure {
+        notices.push(format!("Using the last good copy: {failure}"));
+    }
+    if at.saturating_sub(team.pulled_at) > STALE_AFTER.as_secs() {
+        notices.push("The team's settings are more than 30 days old.".to_string());
+    }
+    notices.extend(team_warnings(&team.settings));
+    TeamStatusResult {
+        joined: true,
+        name: Some(team.name.clone()),
+        url: Some(team.url.clone()),
+        commit: Some(team.commit.clone()),
+        rules: Vec::new(),
+        notices,
+    }
+}
+
+pub(crate) fn status(folders: &Folders) -> Result<TeamStatusResult, String> {
+    Ok(status_of(read(folders)?.as_ref(), now()))
+}
+
+pub(crate) fn join(git: Git<'_>, folders: &Folders, url: &str) -> Result<TeamStatusResult, String> {
+    check_url(url)?;
+    let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    if read(folders)?.is_some() {
+        return Err("already in a team: leave it first".into());
+    }
+    let team = fetch(git, folders, url).inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&folders.checkout);
+    })?;
+    write(folders, &team)?;
+    Ok(status_of(Some(&team), now()))
+}
+
+/// Fetches again. Any failure keeps the last good copy and says why.
+pub(crate) fn pull(git: Git<'_>, folders: &Folders) -> Result<TeamStatusResult, String> {
+    let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(mut team) = read(folders)? else {
+        return Err("not in a team".into());
+    };
+    check_url(&team.url)?;
+    match fetch(git, folders, &team.url) {
+        Ok(fetched) => {
+            team = TeamFile {
+                accepted: std::mem::take(&mut team.accepted),
+                ..fetched
+            };
+        }
+        Err(error) => team.failure = Some(error),
+    }
+    write(folders, &team)?;
+    Ok(status_of(Some(&team), now()))
+}
+
+pub(crate) fn leave(folders: &Folders) -> Result<(), String> {
+    let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let gone = |removed: std::io::Result<()>| match removed {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("could not leave the team: {error}"))
+        }
+        _ => Ok(()),
+    };
+    gone(std::fs::remove_file(&folders.file))?;
+    gone(std::fs::remove_dir_all(&folders.checkout))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    const COMMIT: &str = "0123456789012345678901234567890123456789";
+    const URL: &str = "https://example.test/team.git";
+
+    /// A repository of `(name, mode, content)` files that records what git was asked.
+    fn double<'a>(
+        files: &'a [(&'a str, &'a str, String)],
+        calls: &'a RefCell<Vec<String>>,
+    ) -> impl Fn(&Path, &[&str]) -> Result<Vec<u8>, String> + 'a {
+        move |_, args| {
+            calls.borrow_mut().push(args.join(" "));
+            let object = |id: &str| files[id.parse::<usize>().unwrap()].2.clone();
+            Ok(match args {
+                ["rev-parse", "--verify", _] => COMMIT.into(),
+                ["ls-tree", _, _, name] => files
+                    .iter()
+                    .position(|file| file.0 == *name)
+                    .map(|at| format!("{} blob {at}\t{name}\n", files[at].1))
+                    .unwrap_or_default()
+                    .into_bytes(),
+                ["cat-file", "-s", id] => object(id).len().to_string().into_bytes(),
+                ["cat-file", "blob", id] => object(id).into_bytes(),
+                _ => Vec::new(),
+            })
+        }
+    }
+
+    fn folders(home: &Path) -> Folders {
+        Folders::new(&home.join("config"), &home.join("data"))
+    }
+
+    fn manifest() -> (&'static str, &'static str, String) {
+        ("team.toml", "100644", "format = 1\nname = \"ops\"\n".into())
+    }
+
+    #[test]
+    fn only_https_ssh_and_file_urls_pass() {
+        for good in [
+            URL,
+            "ssh://git@host/x",
+            "git@host:x/y.git",
+            "file:///srv/team",
+        ] {
+            assert!(check_url(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "-oProxyCommand=x",
+            "ext::sh -c id",
+            "ext::sh",
+            "http://host/x",
+            "git://host/x",
+            "https://user:secret@host/x",
+            "../folder",
+        ] {
+            assert!(check_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_join_checks_nothing_out_and_contacts_only_the_url_given() {
+        let home = tempfile::tempdir().unwrap();
+        let calls = RefCell::default();
+        let files = [manifest()];
+        let status = join(&double(&files, &calls), &folders(home.path()), URL).unwrap();
+        assert_eq!(status.name.as_deref(), Some("ops"));
+        for call in calls.borrow().iter() {
+            assert!(!call.starts_with("checkout") && !call.starts_with("submodule"));
+            assert!(!call.contains("://") || call.contains(URL), "{call}");
+        }
+    }
+
+    #[test]
+    fn a_link_an_outside_path_or_a_large_file_keeps_the_last_good_copy() {
+        let home = tempfile::tempdir().unwrap();
+        let calls = RefCell::default();
+        let folders = folders(home.path());
+        join(&double(&[manifest()], &calls), &folders, URL).unwrap();
+        let outside = (
+            "team.toml",
+            "100644",
+            "format = 1\nname = \"x\"\nallowed_signers = \"../keys\"\n".to_string(),
+        );
+        for bad in [
+            vec![
+                manifest(),
+                ("settings.toml", "120000", "/etc/passwd".into()),
+            ],
+            vec![
+                manifest(),
+                ("settings.toml", "100644", "#".repeat(1024 * 1024 + 1)),
+            ],
+            vec![outside],
+        ] {
+            let status = pull(&double(&bad, &calls), &folders).unwrap();
+            assert_eq!(status.name.as_deref(), Some("ops"));
+            assert!(status.notices[0].starts_with("Using the last good copy"));
+        }
+    }
+
+    #[test]
+    fn an_unreachable_remote_or_no_git_keeps_or_refuses() {
+        let home = tempfile::tempdir().unwrap();
+        let calls = RefCell::default();
+        let folders = folders(home.path());
+        let down = |_: &Path, _: &[&str]| Err("a team needs git".to_string());
+        assert!(join(&down, &folders, URL).unwrap_err().contains("git"));
+        join(&double(&[manifest()], &calls), &folders, URL).unwrap();
+        let status = pull(&down, &folders).unwrap();
+        assert_eq!(status.commit.as_deref(), Some(COMMIT));
+        leave(&folders).unwrap();
+        assert!(!status_of(read(&folders).unwrap().as_ref(), 0).joined);
+    }
+
+    const USER: &str = "[[budgets.limits]]\nid = \"day\"\nwindow = \"daily\"\ntokens = 1000\n";
+
+    fn daemon(home: &Path) -> (Arc<DaemonState>, PathBuf) {
+        let paths = imperium_config::Paths::under(home);
+        let file = paths.user_config_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, USER).unwrap();
+        let settings = imperium_config::load(&paths, None, std::iter::empty())
+            .unwrap()
+            .settings()
+            .unwrap();
+        (DaemonState::new(paths, settings, None), file)
+    }
+
+    fn repository(tokens: u32) -> [(&'static str, &'static str, String); 2] {
+        let budget =
+            format!("[[budgets.limits]]\nid = \"day\"\nwindow = \"daily\"\ntokens = {tokens}\n");
+        [manifest(), ("settings.toml", "100644", budget)]
+    }
+
+    fn tokens(state: &DaemonState) -> Option<u64> {
+        state.budgets().settings().limits[0].tokens
+    }
+
+    /// Join, pull and leave: a lowered budget applies, a raised one waits and can be accepted,
+    /// dropping the key or leaving takes the effect away, and the user's file never changes.
+    #[test]
+    fn the_team_layer_narrows_proposes_and_goes_away_again() {
+        let home = tempfile::tempdir().unwrap();
+        let (state, user) = daemon(home.path());
+        let folders = super::folders(&state);
+        let calls = RefCell::default();
+
+        join(&double(&repository(10), &calls), &folders, URL).unwrap();
+        refresh(&state).unwrap();
+        assert_eq!(tokens(&state), Some(10));
+
+        pull(&double(&repository(5000), &calls), &folders).unwrap();
+        refresh(&state).unwrap();
+        assert_eq!(tokens(&state), Some(1000));
+        let waiting = crate::sync::proposals(&state).unwrap();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].source, format!("team:ops@{COMMIT}"));
+        crate::sync::accept(&state, &waiting[0].id).unwrap();
+        assert_eq!(tokens(&state), Some(5000));
+
+        pull(&double(&[manifest()], &calls), &folders).unwrap();
+        refresh(&state).unwrap();
+        assert_eq!(tokens(&state), Some(1000));
+
+        pull(&double(&repository(10), &calls), &folders).unwrap();
+        refresh(&state).unwrap();
+        leave(&folders).unwrap();
+        refresh(&state).unwrap();
+        assert_eq!(tokens(&state), Some(1000));
+        assert_eq!(std::fs::read_to_string(user).unwrap(), USER);
+        for call in calls.borrow().iter() {
+            assert!(!call.contains("://") || call.contains(URL), "{call}");
+        }
+    }
+}
