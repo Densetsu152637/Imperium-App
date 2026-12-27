@@ -3168,3 +3168,9 @@ Resources panel's loaded models, the session list's hover, the context breakdown
 the Agents panel and task lines, and notices such as *Switched model from … to …*. The real id or
 spec is the secondary text or hover. Ids and specs sent to the daemon and stored in settings are
 unchanged. A notice already shown keeps the name it was written with.
+
+## Sharing sessions
+
+A session's row menu offers *Share as bundle* (a preview of every replacement, then the file),
+*Import session* and, on an imported session, *Fork into an environment*. All three are calls
+made as the user (`runtime_user_call`). Text from a session or a bundle is drawn as plain text.
