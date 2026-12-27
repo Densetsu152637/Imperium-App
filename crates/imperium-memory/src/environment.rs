@@ -12,6 +12,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use crate::graph::Meta;
 use crate::policy::{self, Confidence, Share};
 use crate::{KINDS, MemoryError, io, looks_secret};
 
@@ -103,9 +104,27 @@ impl EnvironmentMemory {
         body: &str,
         confidence: Confidence,
     ) -> Result<bool, MemoryError> {
+        let meta = Meta::default();
+        self.remember_with(name, description, kind, body, confidence, &meta)
+    }
+
+    /// [`remember_as`](Self::remember_as) with links, a last valid day and keywords; a field of
+    /// `meta` left empty keeps what the section had.
+    pub fn remember_with(
+        &self,
+        name: &str,
+        description: &str,
+        kind: &str,
+        body: &str,
+        confidence: Confidence,
+        meta: &Meta,
+    ) -> Result<bool, MemoryError> {
         Self::check(name, description, kind, body)?;
+        if let Some(reason) = looks_secret(&meta.to_line()) {
+            return Err(MemoryError::LooksSecret(reason));
+        }
         self.write_section(name, |existing| {
-            replacement(existing, name, description, kind, body, confidence)
+            replacement(existing, name, description, kind, body, confidence, meta)
         })
     }
 
@@ -122,7 +141,15 @@ impl EnvironmentMemory {
         Self::check(name, description, kind, body)?;
         let existing = std::fs::read_to_string(self.file()).unwrap_or_default();
         let confidence = Confidence::Inferred;
-        let section = replacement(&existing, name, description, kind, body, confidence);
+        let section = replacement(
+            &existing,
+            name,
+            description,
+            kind,
+            body,
+            confidence,
+            &Meta::default(),
+        );
         let (updated, _) = upsert_section(&existing, name, &section);
         within_cap(&updated)
     }
@@ -320,10 +347,11 @@ fn edited_text(
         Confidence::Inferred => Confidence::Inferred,
     };
     let updated = format!(
-        "{}{}{}{}{}{}",
+        "{}{}{}{}{}{}{}",
         &text[..span.start],
         parts.heading,
         parts.meta,
+        parts.links,
         marked(
             parts.policy,
             found.share,
@@ -422,6 +450,8 @@ pub struct Section {
     pub share: Share,
     /// See [`Entry::confidence`](crate::Entry::confidence).
     pub confidence: Confidence,
+    /// The `Links:` line under the description ([`crate::graph`]).
+    pub meta: Meta,
 }
 
 /// A section as the file holds it, cut into its lines: joined, they are the section again.
@@ -431,6 +461,8 @@ struct Parts<'a> {
     heading: &'a str,
     /// The description and type line; empty when there is none.
     meta: &'a str,
+    /// The `Links:` line directly under that one; empty when there is none.
+    links: &'a str,
     /// The comments with the section's marks, one a line; empty when there are none.
     policy: &'a str,
     /// The rest, blank lines included.
@@ -447,6 +479,9 @@ fn parts(unit: &str) -> Option<Parts<'_>> {
     let line = first_line(rest);
     let is_meta = meta_line(&rest[..line]).is_some();
     let (meta, rest) = rest.split_at(if is_meta { line } else { 0 });
+    let line = first_line(rest);
+    let is_links = is_meta && rest.starts_with(crate::graph::LINE_PREFIX);
+    let (links, rest) = rest.split_at(if is_links { line } else { 0 });
     let marks: usize = rest
         .split_inclusive('\n')
         .take_while(|line| policy_fields(line).is_some())
@@ -457,6 +492,7 @@ fn parts(unit: &str) -> Option<Parts<'_>> {
         unit,
         heading,
         meta,
+        links,
         policy,
         body,
     })
@@ -502,6 +538,7 @@ impl Parts<'_> {
             private,
             share,
             confidence,
+            meta: Meta::from_line(self.links),
             body: self
                 .body
                 .lines()
@@ -688,18 +725,19 @@ fn meta_line(line: &str) -> Option<(String, String)> {
 /// The sections of `text` best matching `query`, best first, as entries of the
 /// [`Scope::Environment`](crate::Scope::Environment) scope, for `memory_search`.
 pub fn search(text: &str, query: &str, limit: usize) -> Vec<crate::Entry> {
-    let entries = entries(text);
+    let entries = crate::graph::current(entries(text), &crate::today());
     let mut scored: Vec<(f64, crate::Entry)> = crate::score(&entries, query)
         .into_iter()
         .zip(entries)
         .filter(|(score, _)| *score > 0.0)
         .collect();
     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-    scored
+    let chosen = scored
         .into_iter()
         .take(limit)
         .map(|(_, entry)| entry)
-        .collect()
+        .collect();
+    crate::graph::with_contradictions(chosen, &entries)
 }
 
 /// The sections of `text` as entries of the [`Scope::Environment`](crate::Scope::Environment)
@@ -722,6 +760,7 @@ pub fn entries(text: &str) -> Vec<crate::Entry> {
             private: section.private,
             share: section.share,
             confidence: section.confidence,
+            meta: section.meta,
             path: PathBuf::new(),
         })
         .collect()
@@ -736,6 +775,7 @@ fn replacement(
     kind: &str,
     body: &str,
     confidence: Confidence,
+    meta: &Meta,
 ) -> String {
     let span = span_of(existing, name);
     let old = span.and_then(|span| parts(&existing[span]));
@@ -745,7 +785,21 @@ fn replacement(
     });
     let kind = format!("{kind}{}", if private { PRIVATE } else { "" });
     let marks = marked(old.map_or("", |old| old.policy), share, confidence, "\n");
-    section_text(name, description, &kind, &marks, body)
+    let links = old
+        .map(|old| old.section().meta)
+        .unwrap_or_default()
+        .merged(meta)
+        .to_line();
+    let section = section_text(name, description, &kind, &marks, body);
+    if links.is_empty() {
+        return section;
+    }
+    // Directly under the description line, the second one.
+    let at = section
+        .match_indices('\n')
+        .nth(1)
+        .map_or(section.len(), |(at, _)| at + 1);
+    format!("{}{links}\n{}", &section[..at], &section[at..])
 }
 
 /// The marks line of a section new to the file; empty when both are the defaults.
@@ -776,7 +830,7 @@ fn without_marks(text: &str) -> String {
             let unit = &text[span];
             parts(unit).map_or_else(
                 || unit.to_string(),
-                |parts| [parts.heading, parts.meta, parts.body].concat(),
+                |parts| [parts.heading, parts.meta, parts.links, parts.body].concat(),
             )
         })
         .collect()
@@ -908,13 +962,29 @@ fn newest(text: &str, cap: usize) -> String {
 /// sections, without the private ones and the marks lines, and unable to close the [`BLOCK_TAG`]
 /// block it is shown in.
 pub fn for_context(text: &str) -> String {
+    for_context_beside(text, &[])
+}
+
+/// [`for_context`] where the `global` entries may supersede sections too.
+pub fn for_context_beside(text: &str, global: &[crate::Entry]) -> String {
+    let mut all = entries(text);
+    let own = all.len();
+    all.extend_from_slice(global);
+    let hidden: Vec<String> = all[..own]
+        .iter()
+        .zip(crate::graph::outdated(&all, &crate::today()))
+        .filter(|(_, outdated)| outdated.is_some())
+        .map(|(entry, _)| entry.name.clone())
+        .collect();
+    let left_out =
+        |section: &Section| section.private || hidden.iter().any(|name| *name == section.name);
     let text = &without_marks(text);
-    if !sections(text).iter().any(|section| section.private) {
+    if !sections(text).iter().any(left_out) {
         return neutralise(&newest(text, MAX_CONTEXT_CHARS));
     }
     let shown: String = units(text)
         .into_iter()
-        .filter(|unit| !sections(unit).iter().any(|section| section.private))
+        .filter(|unit| !sections(unit).iter().any(left_out))
         .collect();
     neutralise(&newest(&shown, MAX_CONTEXT_CHARS))
 }

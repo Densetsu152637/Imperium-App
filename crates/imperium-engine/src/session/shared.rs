@@ -490,10 +490,23 @@ impl Shared {
         let mut block = String::new();
         let mut names = Vec::new();
         // A private entry is read only when it is asked for by name.
-        let found = memory.store.search(text, 5).into_iter();
-        for entry in found.filter(|entry| !entry.private) {
+        let mut pool = memory.store.current();
+        pool.retain(|entry| !entry.private);
+        // A conversation that may read secrets is not sent to the embedding model.
+        let send = self.workspace.permissions().secrecy().is_none();
+        let mut found: Vec<_> = memory
+            .retrieve(&pool, text, 5, send)
+            .into_iter()
+            .map(|entry| (memory.missing(&entry, &self.workspace), entry))
+            .collect();
+        // What may be out of date ranks below what is not.
+        found.sort_by_key(|(missing, _)| missing.is_some());
+        for (missing, entry) in found {
+            let mark = missing.map_or_else(String::new, |missing| {
+                format!(" (may be out of date: {})", defuse_harness_tags(&missing))
+            });
             let item = format!(
-                "## {} ({})\n{}\n\n",
+                "## {} ({}){mark}\n{}\n\n",
                 defuse_harness_tags(&entry.name),
                 entry.scope.as_str(),
                 defuse_harness_tags(&entry.body)

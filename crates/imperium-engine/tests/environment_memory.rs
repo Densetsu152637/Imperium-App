@@ -87,6 +87,7 @@ fn start(
             reasoning: None,
         }),
         memory: Some(SessionMemory {
+            embedder: None,
             store: Store::new(&dir.join("data")),
             settings: MemorySettings {
                 write: imperium_config::MemoryWrite {

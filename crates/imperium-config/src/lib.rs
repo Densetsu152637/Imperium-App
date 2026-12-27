@@ -147,3 +147,5 @@ pub use settings::{
     local_search_engines,
 };
 pub use settings::{SuggestionCandidate, check_llama_server, default_suggestions, is_local_spec};
+
+pub use settings::MemoryCloud;

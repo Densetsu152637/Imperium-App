@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::retrieval::{self, Embedder, Snippet};
 
 /// Bumped when the chunking changes, so older indexes are rebuilt.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// A reply is split into chunks of about this many bytes.
 const MAX_CHUNK: usize = 2000;
 /// Tool summaries are cut to this many bytes.
@@ -217,10 +217,72 @@ struct Indexed {
     labelled_from: Option<usize>,
 }
 
+/// The most derived keys of one text.
+const MAX_DERIVED: usize = 40;
+
+/// The paths and symbols `text` names, in the forms a query would use that its words do not
+/// give: a file's name whole, and the parts of a `camelCase` symbol.
+fn derived_keys(text: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    for word in text.split(|c: char| !(c.is_alphanumeric() || "_./\\".contains(c))) {
+        if keys.len() >= MAX_DERIVED {
+            break;
+        }
+        let name = word.rsplit(['/', '\\']).next().unwrap_or(word);
+        if let Some((stem, _)) = name.split_once('.')
+            && stem.len() >= MIN_WORD
+        {
+            keys.push(stem.to_lowercase());
+        }
+        // A file's extension is no part of its symbol.
+        let name = name.split('.').next().unwrap_or(name);
+        let mut start = 0;
+        let mut lower = false;
+        for (at, c) in name.char_indices() {
+            if c.is_uppercase() && lower {
+                keys.push(name[start..at].to_lowercase());
+                start = at;
+            }
+            lower = c.is_lowercase();
+        }
+        if start > 0 {
+            keys.push(name[start..].to_lowercase());
+        }
+    }
+    keys.retain(|key| key.len() >= MIN_WORD);
+    keys
+}
+
+#[cfg(test)]
+mod derived_key_tests {
+    use super::*;
+
+    #[test]
+    fn camel_case_and_file_names_become_keys() {
+        assert_eq!(
+            derived_keys("fix parseConfig in src/loadUser.ts"),
+            ["parse", "config", "loaduser", "load", "user"]
+        );
+    }
+}
+
 impl Indexed {
     fn add_chunk(&mut self, chunk: Chunk) {
         let index = u32::try_from(self.chunks.len()).unwrap_or(u32::MAX);
-        let words = retrieval::words(&chunk.text, MIN_WORD);
+        let mut words = retrieval::words(&chunk.text, MIN_WORD);
+        // Derived keys are searched with the chunk and never shown. Those of a user's statement
+        // also go to what answers it, which comes later, so a key never moves from a labelled
+        // chunk to an earlier, visible one.
+        words.extend(derived_keys(&chunk.text));
+        if chunk.kind != ChunkKind::User
+            && let Some(asked) = self
+                .chunks
+                .iter()
+                .rev()
+                .find(|earlier| earlier.kind == ChunkKind::User && earlier.agent == chunk.agent)
+        {
+            words.extend(derived_keys(&asked.text));
+        }
         self.lengths
             .push(u32::try_from(words.len()).unwrap_or(u32::MAX));
         let mut counts: HashMap<String, u32> = HashMap::new();

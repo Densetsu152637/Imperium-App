@@ -475,6 +475,7 @@ async fn a_ratio_turn_carries_attached_files_images_and_recalled_memories() {
         .unwrap();
     let setup = Setup {
         memory: Some(SessionMemory {
+            embedder: None,
             store,
             settings: Default::default(),
             environment: None,
