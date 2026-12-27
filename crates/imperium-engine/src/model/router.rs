@@ -548,10 +548,10 @@ impl<'a> Router<'a> {
         }
         let wanted = self.routing.knowledge_model.trim();
         let row = if wanted.is_empty() {
-            // The first Emperor row that can take the task, not the first Emperor row.
-            self.catalog
-                .iter()
-                .filter(|c| is_emperor(c))
+            // The first Princeps row that can take the task, else the first such Emperor row.
+            let princeps = self.catalog.iter().filter(|c| is_princeps(c));
+            princeps
+                .chain(self.catalog.iter().filter(|c| is_emperor(c)))
                 .find(|c| self.usable(c) && c.tier >= self.tier && self.in_location(c))
         } else {
             self.catalog

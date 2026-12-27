@@ -235,6 +235,20 @@ impl ProcessLauncher {
         } else {
             None
         };
+        // The approved package's alias and folder load only as the package: every file as
+        // approved, on the `ncm-server` release it names, within its context.
+        if crate::house::governed(&spec.model_id, &spec.model_path) {
+            let runtime = ncm
+                .as_ref()
+                .and_then(|verified| verified.approval.version.clone());
+            let (path, context) = (spec.model_path.clone(), spec.context);
+            tokio::task::spawn_blocking(move || {
+                let catalogue = crate::house::catalogue();
+                crate::house::check_launch(&catalogue, &path, runtime.as_deref(), context)
+            })
+            .await
+            .map_err(|error| format!("checking the model package failed: {error}"))??;
+        }
         let mut program = match &ncm {
             Some(verified) => verified.program.clone(),
             None => self.program(spec.backend.id())?,

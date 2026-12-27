@@ -204,6 +204,7 @@ const METHODS: [&str; 173] = [
     "models.remove_folder",
     "models.add_endpoint",
     "models.remove",
+    "models.install_house",
     "worktrees.list",
     "worktrees.remove",
     "worktrees.merge",
@@ -601,6 +602,7 @@ mod tests {
             "models.remove_folder",
             "models.add_endpoint",
             "models.remove",
+            "models.install_house",
         ] {
             assert!(allowed(method, &serde_json::json!({})), "{method}");
         }

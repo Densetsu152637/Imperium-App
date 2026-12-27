@@ -20,6 +20,7 @@ pub mod gpu_profile;
 pub mod gpu_windows;
 pub mod hardware;
 pub mod hf;
+pub mod house;
 pub mod ledger;
 pub mod media_sidecar;
 pub mod moe_fit;
