@@ -551,6 +551,18 @@ Not yet there: the `memory.branch_writes = shared` setting, approving or droppin
 own, and a separate prompt for each change under `ask` (asking to merge is the approval). Apply
 skips the duplicate check of the write rules.
 
+## Consolidation as proposals (MG/8)
+
+`imperium_memory::consolidate::run` is the job: with `memory.consolidate` off (the default) it makes
+no model call. Otherwise it shows at most three batches of 20 entries to a model that has no tools,
+never private ones, and to a hosted model only what may be sent off the machine. It proposes
+`related`, `contradicts` and `supersedes` links, missing keywords, descriptions and stale flags
+(valid until today). Each proposal is put to the user; declined ones, and all of them where nobody
+can be asked, change nothing. Bodies are never rewritten and every write is in the history.
+
+Not yet wired: there is no `imperium memory consolidate` command, daemon method or schedule, so
+nothing runs today.
+
 ## PageRank experiment (MG/7)
 
 `fused::retrieve_with(.., Spread::PageRank)` spreads the fused scores by personalized PageRank (damping 0.5, 20 iterations, seeds the top fused hits, edges the typed links and shared mention keys). It is not a setting: the product uses one hop, and the evaluation decides whether this is kept.
