@@ -67,3 +67,29 @@ model = "whisper-large-v3"
 
 Generated files are session artefacts with provenance (model, seed, parameters, prompt), shown
 in a gallery pane and addressable by agents for follow-up edits.
+
+## Voice and speech model licences
+
+`crates/imperium-media/voices.toml` lists every bundled or downloadable voice and speech model with its
+source URL at a pinned revision, SPDX licence, attribution, SHA-256 and whether it may be
+redistributed and used commercially. `imperium_media::licenses::check` refuses an entry that fails the
+rules and returns the attribution; downloads and pickers call it first. An ordinary `cargo test` fails
+when a catalogue id has no entry, a licence outside the allow list or no checksum. Allowed:
+`Apache-2.0`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `CC0-1.0`, `CC-BY-4.0`.
+
+Checked on 2026-12-27 from public file metadata, without downloading weights:
+
+- whisper.cpp ggml `tiny`, `base`, `small`, `large-v3-turbo-q5_0`: MIT
+  (<https://huggingface.co/ggerganov/whisper.cpp>, revision `5359861c739e955e79d9a303bcbc70fb988958b1`).
+- Kokoro-82M and its voices: Apache-2.0 (<https://huggingface.co/hexgrad/Kokoro-82M>, revision
+  `f3ff3571791e39611d31c381e3a41a3af07b4987`). Its `config.json` is not listed: the publisher's file
+  metadata gives no SHA-256 for it, so whatever needs it must add a verified entry first.
+
+Piper, reviewed and not in the catalogue until the open decision on copyleft engines is made:
+
+- Engine: `rhasspy/piper` is MIT and archived; its successor `OHF-Voice/piper1-gpl` is GPL-3.0
+  (<https://github.com/OHF-Voice/piper1-gpl>, checked 2026-12-27).
+- Voices: the `rhasspy/piper-voices` repository card says MIT, but each voice has its own training
+  data terms (<https://huggingface.co/rhasspy/piper-voices>, checked 2026-12-27). For example
+  `en_US-lessac` was trained on Blizzard 2013 data with its own licence, so each voice needs its own
+  review before it could be listed.
