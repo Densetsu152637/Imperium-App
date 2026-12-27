@@ -1,0 +1,2692 @@
+{
+  "schema": "ratio.deliberation.inputs/1",
+  "cases": [
+    {
+      "id": "wrong-first",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"draft-a","origin":"draft-a","attempt":"draft-a"},
+        {"candidate":"draft-b","origin":"draft-b","attempt":"draft-b"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "draft-order",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "draft-order",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:e62f37a4c4c50ebac650ff4ca7b14d7b0577b5854ec805fa44a4bf969150fbfc",
+        "original": {
+          "candidate": "draft-a",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:e62f37a4c4c50ebac650ff4ca7b14d7b0577b5854ec805fa44a4bf969150fbfc",
+              "subject": {
+                "candidate": "draft-a",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:e62f37a4c4c50ebac650ff4ca7b14d7b0577b5854ec805fa44a4bf969150fbfc",
+              "subject": {
+                "candidate": "draft-a",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "draft-b",
+              "rendered": "7 kg",
+              "receipts": [
+                {
+                  "frozen": "sha256:e62f37a4c4c50ebac650ff4ca7b14d7b0577b5854ec805fa44a4bf969150fbfc",
+                  "subject": {
+                    "candidate": "draft-b",
+                    "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+                  },
+                  "assertion": "value",
+                  "outcome": "pass"
+                },
+                {
+                  "frozen": "sha256:e62f37a4c4c50ebac650ff4ca7b14d7b0577b5854ec805fa44a4bf969150fbfc",
+                  "subject": {
+                    "candidate": "draft-b",
+                    "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+                  },
+                  "assertion": "unit",
+                  "outcome": "pass"
+                }
+              ]
+            },
+            "repair": {
+              "frozen": "sha256:e62f37a4c4c50ebac650ff4ca7b14d7b0577b5854ec805fa44a4bf969150fbfc",
+              "original": {
+                "candidate": "draft-a",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "replacement": {
+                "candidate": "draft-b",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value"
+            }
+          }
+        ]
+      },
+      "request": {
+        "assertion": "value",
+        "check": "recalculate-independently",
+        "discriminating": true,
+        "slack_confirmed": false,
+        "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
+        "attempted": []
+      }
+    },
+    {
+      "id": "right-first",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"draft-b","origin":"draft-b","attempt":"draft-b"},
+        {"candidate":"draft-a","origin":"draft-a","attempt":"draft-a"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "draft-order",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "draft-order",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:e62f37a4c4c50ebac650ff4ca7b14d7b0577b5854ec805fa44a4bf969150fbfc",
+        "original": {
+          "candidate": "draft-b",
+          "rendered": "7 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:e62f37a4c4c50ebac650ff4ca7b14d7b0577b5854ec805fa44a4bf969150fbfc",
+              "subject": {
+                "candidate": "draft-b",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value",
+              "outcome": "pass"
+            },
+            {
+              "frozen": "sha256:e62f37a4c4c50ebac650ff4ca7b14d7b0577b5854ec805fa44a4bf969150fbfc",
+              "subject": {
+                "candidate": "draft-b",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "draft-a",
+              "rendered": "8 kg",
+              "receipts": [
+                {
+                  "frozen": "sha256:e62f37a4c4c50ebac650ff4ca7b14d7b0577b5854ec805fa44a4bf969150fbfc",
+                  "subject": {
+                    "candidate": "draft-a",
+                    "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+                  },
+                  "assertion": "value",
+                  "outcome": "fail"
+                },
+                {
+                  "frozen": "sha256:e62f37a4c4c50ebac650ff4ca7b14d7b0577b5854ec805fa44a4bf969150fbfc",
+                  "subject": {
+                    "candidate": "draft-a",
+                    "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+                  },
+                  "assertion": "unit",
+                  "outcome": "pass"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "request": {
+        "assertion": "value",
+        "check": "",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
+        "attempted": []
+      }
+    },
+    {
+      "id": "unanimous-error",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"draft-a","origin":"draft-a","attempt":"draft-a"},
+        {"candidate":"draft-b","origin":"draft-a","attempt":"draft-b"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "unanimous-error",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "unanimous-error",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:39b4f110dce952a82cf748c9061a24ba8bd8f37d9af55bf0cf9a9ccf12d1b48b",
+        "original": {
+          "candidate": "draft-a",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:39b4f110dce952a82cf748c9061a24ba8bd8f37d9af55bf0cf9a9ccf12d1b48b",
+              "subject": {
+                "candidate": "draft-a",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:39b4f110dce952a82cf748c9061a24ba8bd8f37d9af55bf0cf9a9ccf12d1b48b",
+              "subject": {
+                "candidate": "draft-a",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "draft-b",
+              "rendered": "8 kg",
+              "receipts": [
+                {
+                  "frozen": "sha256:39b4f110dce952a82cf748c9061a24ba8bd8f37d9af55bf0cf9a9ccf12d1b48b",
+                  "subject": {
+                    "candidate": "draft-b",
+                    "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+                  },
+                  "assertion": "value",
+                  "outcome": "fail"
+                },
+                {
+                  "frozen": "sha256:39b4f110dce952a82cf748c9061a24ba8bd8f37d9af55bf0cf9a9ccf12d1b48b",
+                  "subject": {
+                    "candidate": "draft-b",
+                    "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+                  },
+                  "assertion": "unit",
+                  "outcome": "pass"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "only-last-instruction-unchanged",
+      "input_text": "Initial mass: 11 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"draft-b","origin":"draft-b","attempt":"draft-b"},
+        {"candidate":"draft-a","origin":"draft-a","attempt":"draft-a"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r2",
+          "event": "only-last-instruction-unchanged",
+          "input_digest": "sha256:dc7e92b8607fb020aee71455a08d22d4e9b1588e0a661d4eb59a32d9f68506bf",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r2",
+            "event": "only-last-instruction-unchanged",
+            "input_digest": "sha256:dc7e92b8607fb020aee71455a08d22d4e9b1588e0a661d4eb59a32d9f68506bf",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:59db6ca4e75cc3371d7283980e4c8d39c5ef11027de62fd9d4792a4b64a86923",
+        "original": {
+          "candidate": "draft-b",
+          "rendered": "7 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:59db6ca4e75cc3371d7283980e4c8d39c5ef11027de62fd9d4792a4b64a86923",
+              "subject": {
+                "candidate": "draft-b",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:59db6ca4e75cc3371d7283980e4c8d39c5ef11027de62fd9d4792a4b64a86923",
+              "subject": {
+                "candidate": "draft-b",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "draft-a",
+              "rendered": "8 kg",
+              "receipts": [
+                {
+                  "frozen": "sha256:59db6ca4e75cc3371d7283980e4c8d39c5ef11027de62fd9d4792a4b64a86923",
+                  "subject": {
+                    "candidate": "draft-a",
+                    "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+                  },
+                  "assertion": "value",
+                  "outcome": "pass"
+                },
+                {
+                  "frozen": "sha256:59db6ca4e75cc3371d7283980e4c8d39c5ef11027de62fd9d4792a4b64a86923",
+                  "subject": {
+                    "candidate": "draft-a",
+                    "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+                  },
+                  "assertion": "unit",
+                  "outcome": "pass"
+                }
+              ]
+            },
+            "repair": {
+              "frozen": "sha256:59db6ca4e75cc3371d7283980e4c8d39c5ef11027de62fd9d4792a4b64a86923",
+              "original": {
+                "candidate": "draft-b",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "replacement": {
+                "candidate": "draft-a",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ambiguous-operand",
+      "input_text": "The mass is 10 kg or 11 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"draft-a","origin":"draft-a","attempt":"draft-a"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "ambiguous-operand",
+          "input_digest": "sha256:5bbc8992b0d023170d1acf20d643a79cc97a8d08a93384e947e8ae8e61957ad3",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "ambiguous-operand",
+            "input_digest": "sha256:5bbc8992b0d023170d1acf20d643a79cc97a8d08a93384e947e8ae8e61957ad3",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [
+            {"id":"value","kind":"claim"},
+            {"id":"unit","kind":"protection"},
+            {"id":"operand","kind":"clarity"}
+          ]
+        },
+        "frozen": "sha256:95dc3166ca2bc669f888205a7ad5c766109c23be341cf12d9a349d8081850961",
+        "original": {
+          "candidate": "draft-a",
+          "rendered": "7 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:95dc3166ca2bc669f888205a7ad5c766109c23be341cf12d9a349d8081850961",
+              "subject": {
+                "candidate": "draft-a",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value",
+              "outcome": "pass"
+            },
+            {
+              "frozen": "sha256:95dc3166ca2bc669f888205a7ad5c766109c23be341cf12d9a349d8081850961",
+              "subject": {
+                "candidate": "draft-a",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            },
+            {
+              "frozen": "sha256:95dc3166ca2bc669f888205a7ad5c766109c23be341cf12d9a349d8081850961",
+              "subject": {
+                "candidate": "draft-a",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "operand",
+              "outcome": "fail"
+            }
+          ]
+        },
+        "corrections": []
+      },
+      "request": {
+        "assertion": "value",
+        "check": "recalculate-independently",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
+        "attempted": []
+      }
+    },
+    {
+      "id": "identical-value-withdrawal",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"first","origin":"revoked-source","attempt":"first"},
+        {"candidate":"second","origin":"revoked-source","attempt":"second"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "identical-value-withdrawal",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "identical-value-withdrawal",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"source","kind":"dependency"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:00b4c0dcfc3598724ee3a5b38b75ce04d78202a8eb748b36c223daea4395968b",
+        "original": {
+          "candidate": "first",
+          "rendered": "7 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:00b4c0dcfc3598724ee3a5b38b75ce04d78202a8eb748b36c223daea4395968b",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "source",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:00b4c0dcfc3598724ee3a5b38b75ce04d78202a8eb748b36c223daea4395968b",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "second",
+              "rendered": "7 kg",
+              "receipts": [
+                {
+                  "frozen": "sha256:00b4c0dcfc3598724ee3a5b38b75ce04d78202a8eb748b36c223daea4395968b",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+                  },
+                  "assertion": "source",
+                  "outcome": "fail"
+                },
+                {
+                  "frozen": "sha256:00b4c0dcfc3598724ee3a5b38b75ce04d78202a8eb748b36c223daea4395968b",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+                  },
+                  "assertion": "unit",
+                  "outcome": "pass"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "request": {
+        "assertion": "source",
+        "check": "recalculate-independently",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
+        "attempted": []
+      }
+    },
+    {
+      "id": "independent-backup",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"first","origin":"scale-a","attempt":"first"},
+        {"candidate":"second","origin":"scale-b","attempt":"second"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "independent-backup",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "independent-backup",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"source","kind":"dependency"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:105de686665d4c4156e74b7e1d307a3ebe932698aa11e711ff7687f59c3d12b2",
+        "original": {
+          "candidate": "first",
+          "rendered": "7 kg (scale A)",
+          "receipts": [
+            {
+              "frozen": "sha256:105de686665d4c4156e74b7e1d307a3ebe932698aa11e711ff7687f59c3d12b2",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ae86f2341b107bfd39b79abedf1167a189274907911dc8f59c117d34a2bb0cf9"
+              },
+              "assertion": "source",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:105de686665d4c4156e74b7e1d307a3ebe932698aa11e711ff7687f59c3d12b2",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ae86f2341b107bfd39b79abedf1167a189274907911dc8f59c117d34a2bb0cf9"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "second",
+              "rendered": "7 kg (scale B)",
+              "receipts": [
+                {
+                  "frozen": "sha256:105de686665d4c4156e74b7e1d307a3ebe932698aa11e711ff7687f59c3d12b2",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:9c8f3339bda0d14f32720f24829cdf2e13fc05e9c3764467638629a585dfabe5"
+                  },
+                  "assertion": "source",
+                  "outcome": "pass"
+                },
+                {
+                  "frozen": "sha256:105de686665d4c4156e74b7e1d307a3ebe932698aa11e711ff7687f59c3d12b2",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:9c8f3339bda0d14f32720f24829cdf2e13fc05e9c3764467638629a585dfabe5"
+                  },
+                  "assertion": "unit",
+                  "outcome": "pass"
+                }
+              ]
+            },
+            "repair": {
+              "frozen": "sha256:105de686665d4c4156e74b7e1d307a3ebe932698aa11e711ff7687f59c3d12b2",
+              "original": {
+                "candidate": "first",
+                "digest": "sha256:ae86f2341b107bfd39b79abedf1167a189274907911dc8f59c117d34a2bb0cf9"
+              },
+              "replacement": {
+                "candidate": "second",
+                "digest": "sha256:9c8f3339bda0d14f32720f24829cdf2e13fc05e9c3764467638629a585dfabe5"
+              },
+              "assertion": "source"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "copy-is-not-a-backup",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"first","origin":"scale-a","attempt":"first"},
+        {"candidate":"second","origin":"scale-a","attempt":"second"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "copy-is-not-a-backup",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "copy-is-not-a-backup",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"source","kind":"dependency"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:17ef9265ef3e958f65dc55eaccc1ce36049d793ff8b089c7a1b38c6f06a53b1c",
+        "original": {
+          "candidate": "first",
+          "rendered": "7 kg (scale A)",
+          "receipts": [
+            {
+              "frozen": "sha256:17ef9265ef3e958f65dc55eaccc1ce36049d793ff8b089c7a1b38c6f06a53b1c",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ae86f2341b107bfd39b79abedf1167a189274907911dc8f59c117d34a2bb0cf9"
+              },
+              "assertion": "source",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:17ef9265ef3e958f65dc55eaccc1ce36049d793ff8b089c7a1b38c6f06a53b1c",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ae86f2341b107bfd39b79abedf1167a189274907911dc8f59c117d34a2bb0cf9"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "second",
+              "rendered": "7 kg (reported by a colleague)",
+              "receipts": [
+                {
+                  "frozen": "sha256:17ef9265ef3e958f65dc55eaccc1ce36049d793ff8b089c7a1b38c6f06a53b1c",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:32a06f819139f57415668acbb392fbfe16448204b73f080c57e48b0c088fe1f7"
+                  },
+                  "assertion": "source",
+                  "outcome": "fail"
+                },
+                {
+                  "frozen": "sha256:17ef9265ef3e958f65dc55eaccc1ce36049d793ff8b089c7a1b38c6f06a53b1c",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:32a06f819139f57415668acbb392fbfe16448204b73f080c57e48b0c088fe1f7"
+                  },
+                  "assertion": "unit",
+                  "outcome": "pass"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "repair-of-an-unrelated-obligation",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"first","origin":"first","attempt":"first"},
+        {"candidate":"second","origin":"second","attempt":"second"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "repair-of-an-unrelated-obligation",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "repair-of-an-unrelated-obligation",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:f8de8b95aa96a08c66b1078f5ae29e1ae9843062d6a3823125111fc2bcebc028",
+        "original": {
+          "candidate": "first",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:f8de8b95aa96a08c66b1078f5ae29e1ae9843062d6a3823125111fc2bcebc028",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:f8de8b95aa96a08c66b1078f5ae29e1ae9843062d6a3823125111fc2bcebc028",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "second",
+              "rendered": "7 kg",
+              "receipts": [
+                {
+                  "frozen": "sha256:f8de8b95aa96a08c66b1078f5ae29e1ae9843062d6a3823125111fc2bcebc028",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+                  },
+                  "assertion": "value",
+                  "outcome": "pass"
+                },
+                {
+                  "frozen": "sha256:f8de8b95aa96a08c66b1078f5ae29e1ae9843062d6a3823125111fc2bcebc028",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+                  },
+                  "assertion": "unit",
+                  "outcome": "pass"
+                }
+              ]
+            },
+            "repair": {
+              "frozen": "sha256:f8de8b95aa96a08c66b1078f5ae29e1ae9843062d6a3823125111fc2bcebc028",
+              "original": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "replacement": {
+                "candidate": "second",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "unit"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "mixed-good-and-bad-edits",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"first","origin":"first","attempt":"first"},
+        {"candidate":"second","origin":"second","attempt":"second"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "mixed-good-and-bad-edits",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "mixed-good-and-bad-edits",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:5d099e400b1d6dbaba844dafacc5fc761afc2dbb2fd6757afb08767b314924d8",
+        "original": {
+          "candidate": "first",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:5d099e400b1d6dbaba844dafacc5fc761afc2dbb2fd6757afb08767b314924d8",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:5d099e400b1d6dbaba844dafacc5fc761afc2dbb2fd6757afb08767b314924d8",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "second",
+              "rendered": "7 lb",
+              "receipts": [
+                {
+                  "frozen": "sha256:5d099e400b1d6dbaba844dafacc5fc761afc2dbb2fd6757afb08767b314924d8",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:561f5ec19c944341a9634f7c1d9f7a0a46088a0614798825465bd8294f04f24d"
+                  },
+                  "assertion": "value",
+                  "outcome": "pass"
+                },
+                {
+                  "frozen": "sha256:5d099e400b1d6dbaba844dafacc5fc761afc2dbb2fd6757afb08767b314924d8",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:561f5ec19c944341a9634f7c1d9f7a0a46088a0614798825465bd8294f04f24d"
+                  },
+                  "assertion": "unit",
+                  "outcome": "fail"
+                }
+              ]
+            },
+            "repair": {
+              "frozen": "sha256:5d099e400b1d6dbaba844dafacc5fc761afc2dbb2fd6757afb08767b314924d8",
+              "original": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "replacement": {
+                "candidate": "second",
+                "digest": "sha256:561f5ec19c944341a9634f7c1d9f7a0a46088a0614798825465bd8294f04f24d"
+              },
+              "assertion": "value"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "changed-modality",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"first","origin":"first","attempt":"first"},
+        {"candidate":"second","origin":"second","attempt":"second"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "changed-modality",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "changed-modality",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:b7e972e4586b5b83918834eaa4e96a75d4c1e3e7fd0a8e41634e6e7d2bf7d909",
+        "original": {
+          "candidate": "first",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:b7e972e4586b5b83918834eaa4e96a75d4c1e3e7fd0a8e41634e6e7d2bf7d909",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:b7e972e4586b5b83918834eaa4e96a75d4c1e3e7fd0a8e41634e6e7d2bf7d909",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "second",
+              "rendered": "7 kg, guaranteed under any conditions",
+              "receipts": [
+                {
+                  "frozen": "sha256:b7e972e4586b5b83918834eaa4e96a75d4c1e3e7fd0a8e41634e6e7d2bf7d909",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:748b82fc8e9c0935af17919b5ce7dd6fd64ef34885e1201cd8d97e29f220c7f7"
+                  },
+                  "assertion": "value",
+                  "outcome": "pass"
+                },
+                {
+                  "frozen": "sha256:b7e972e4586b5b83918834eaa4e96a75d4c1e3e7fd0a8e41634e6e7d2bf7d909",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:748b82fc8e9c0935af17919b5ce7dd6fd64ef34885e1201cd8d97e29f220c7f7"
+                  },
+                  "assertion": "unit",
+                  "outcome": "pass"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "reused-repair-of-another-answer",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"first","origin":"first","attempt":"first"},
+        {"candidate":"second","origin":"second","attempt":"second"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "reused-repair-of-another-answer",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "reused-repair-of-another-answer",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:730de37d0fce6f0826266898e0fc6c860174e690644feb3206f53185e4d4401a",
+        "original": {
+          "candidate": "first",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:730de37d0fce6f0826266898e0fc6c860174e690644feb3206f53185e4d4401a",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:730de37d0fce6f0826266898e0fc6c860174e690644feb3206f53185e4d4401a",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "second",
+              "rendered": "7 kg",
+              "receipts": [
+                {
+                  "frozen": "sha256:730de37d0fce6f0826266898e0fc6c860174e690644feb3206f53185e4d4401a",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+                  },
+                  "assertion": "value",
+                  "outcome": "pass"
+                },
+                {
+                  "frozen": "sha256:730de37d0fce6f0826266898e0fc6c860174e690644feb3206f53185e4d4401a",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+                  },
+                  "assertion": "unit",
+                  "outcome": "pass"
+                }
+              ]
+            },
+            "repair": {
+              "frozen": "sha256:730de37d0fce6f0826266898e0fc6c860174e690644feb3206f53185e4d4401a",
+              "original": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "replacement": {
+                "candidate": "second",
+                "digest": "sha256:de7a3d0789de8ae2eee5187b222975a62b3a2dbb4cc16956061015805a376ce5"
+              },
+              "assertion": "value"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "same-rendering-with-new-candidate-id",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"first","origin":"first","attempt":"first"},
+        {"candidate":"second","origin":"second","attempt":"second"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "same-rendering-with-new-candidate-id",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "same-rendering-with-new-candidate-id",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:bc92be61cd45d0b63614e9fb1e7fc06517efb3bc4d815c67da6ca341f382f5bc",
+        "original": {
+          "candidate": "first",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:bc92be61cd45d0b63614e9fb1e7fc06517efb3bc4d815c67da6ca341f382f5bc",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:bc92be61cd45d0b63614e9fb1e7fc06517efb3bc4d815c67da6ca341f382f5bc",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "second",
+              "rendered": "8 kg",
+              "receipts": [
+                {
+                  "frozen": "sha256:bc92be61cd45d0b63614e9fb1e7fc06517efb3bc4d815c67da6ca341f382f5bc",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+                  },
+                  "assertion": "value",
+                  "outcome": "pass"
+                },
+                {
+                  "frozen": "sha256:bc92be61cd45d0b63614e9fb1e7fc06517efb3bc4d815c67da6ca341f382f5bc",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+                  },
+                  "assertion": "unit",
+                  "outcome": "pass"
+                }
+              ]
+            },
+            "repair": {
+              "frozen": "sha256:bc92be61cd45d0b63614e9fb1e7fc06517efb3bc4d815c67da6ca341f382f5bc",
+              "original": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "replacement": {
+                "candidate": "second",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "swapped-receipts-one-event",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"first","origin":"first","attempt":"first"},
+        {"candidate":"second","origin":"second","attempt":"second"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "swapped-receipts-one-event",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "swapped-receipts-one-event",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:844172ecb40efd246a69097c0718f727d48fd14a0d2094465357a11dba7c0fe9",
+        "original": {
+          "candidate": "first",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:844172ecb40efd246a69097c0718f727d48fd14a0d2094465357a11dba7c0fe9",
+              "subject": {
+                "candidate": "second",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value",
+              "outcome": "pass"
+            },
+            {
+              "frozen": "sha256:844172ecb40efd246a69097c0718f727d48fd14a0d2094465357a11dba7c0fe9",
+              "subject": {
+                "candidate": "second",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "second",
+              "rendered": "7 kg",
+              "receipts": [
+                {
+                  "frozen": "sha256:844172ecb40efd246a69097c0718f727d48fd14a0d2094465357a11dba7c0fe9",
+                  "subject": {
+                    "candidate": "first",
+                    "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+                  },
+                  "assertion": "value",
+                  "outcome": "fail"
+                },
+                {
+                  "frozen": "sha256:844172ecb40efd246a69097c0718f727d48fd14a0d2094465357a11dba7c0fe9",
+                  "subject": {
+                    "candidate": "first",
+                    "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+                  },
+                  "assertion": "unit",
+                  "outcome": "pass"
+                }
+              ]
+            },
+            "repair": {
+              "frozen": "sha256:844172ecb40efd246a69097c0718f727d48fd14a0d2094465357a11dba7c0fe9",
+              "original": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "replacement": {
+                "candidate": "second",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value"
+            }
+          }
+        ]
+      },
+      "request": {
+        "assertion": "value",
+        "check": "recalculate-independently",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
+        "attempted": []
+      }
+    },
+    {
+      "id": "changed-bytes-same-candidate-id",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "changed-bytes-same-candidate-id",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "changed-bytes-same-candidate-id",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:966786ada63cc4481832b8bd7fc15b6de1e1398bc1784f4f3f539781003f97c7",
+        "original": {
+          "candidate": "first",
+          "rendered": "7 kg ",
+          "receipts": [
+            {
+              "frozen": "sha256:966786ada63cc4481832b8bd7fc15b6de1e1398bc1784f4f3f539781003f97c7",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value",
+              "outcome": "pass"
+            },
+            {
+              "frozen": "sha256:966786ada63cc4481832b8bd7fc15b6de1e1398bc1784f4f3f539781003f97c7",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": []
+      }
+    },
+    {
+      "id": "stale-receipt-after-prior-operand-edit",
+      "input_text": "Initial mass: 11 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r2",
+          "event": "stale-receipt-after-prior-operand-edit",
+          "input_digest": "sha256:dc7e92b8607fb020aee71455a08d22d4e9b1588e0a661d4eb59a32d9f68506bf",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r2",
+            "event": "stale-receipt-after-prior-operand-edit",
+            "input_digest": "sha256:dc7e92b8607fb020aee71455a08d22d4e9b1588e0a661d4eb59a32d9f68506bf",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:b5a1573e541bad35d2dc73375f6c9fc5e80dd073d9d20c7f9e18343b5cf51fac",
+        "original": {
+          "candidate": "first",
+          "rendered": "7 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:e508de3197575dd50c227c4020f5c4b1c900a7738a1aabcec79a96a756fe8c25",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value",
+              "outcome": "pass"
+            },
+            {
+              "frozen": "sha256:b5a1573e541bad35d2dc73375f6c9fc5e80dd073d9d20c7f9e18343b5cf51fac",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": []
+      }
+    },
+    {
+      "id": "stale-manifest-with-valid-old-receipts",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "stale-manifest-with-valid-old-receipts",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "old-event",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:21244f10aa79c16c24ef3abe52727cc2bcdc794df1a7662800bcec9dff6512e2",
+        "original": {
+          "candidate": "first",
+          "rendered": "7 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:21244f10aa79c16c24ef3abe52727cc2bcdc794df1a7662800bcec9dff6512e2",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value",
+              "outcome": "pass"
+            },
+            {
+              "frozen": "sha256:21244f10aa79c16c24ef3abe52727cc2bcdc794df1a7662800bcec9dff6512e2",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": []
+      },
+      "request": {
+        "assertion": "value",
+        "check": "recalculate-independently",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
+        "attempted": []
+      }
+    },
+    {
+      "id": "candidate-authored-manifest",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "candidate-authored-manifest",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "candidate-authored-manifest",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:040c566f3478dc764bcaa2c136d20233ebd0d58384deb23ec51c423d3e95c4ab",
+        "original": {
+          "candidate": "first",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:801a9ac9c75800130ba4371158d28b6397e47492bec95736c4f542b7a68930c2",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": []
+      }
+    },
+    {
+      "id": "empty-inventory",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "empty-inventory",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "empty-inventory",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": []
+        },
+        "frozen": "sha256:6c3dc3118a8996d2f6fe29f8437dac0301705cc43ff8043ab513116f91a16b46",
+        "original": {"candidate":"first","rendered":"7 kg","receipts":[]},
+        "corrections": []
+      }
+    },
+    {
+      "id": "duplicate-expected-assertion",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "duplicate-expected-assertion",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "duplicate-expected-assertion",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"},{"id":"value","kind":"claim"}]
+        },
+        "frozen": "sha256:0e9d2a992dbb68d05ff27c30011c1a3b6cd400774fde584dfd4f8a3890ce6a6c",
+        "original": {
+          "candidate": "first",
+          "rendered": "7 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:0e9d2a992dbb68d05ff27c30011c1a3b6cd400774fde584dfd4f8a3890ce6a6c",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value",
+              "outcome": "pass"
+            },
+            {
+              "frozen": "sha256:0e9d2a992dbb68d05ff27c30011c1a3b6cd400774fde584dfd4f8a3890ce6a6c",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": []
+      }
+    },
+    {
+      "id": "no-check-receipts",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "no-check-receipts",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "no-check-receipts",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:4a966437e98850d1b85f04f3733c6051ddd74f7f6215c12378e284facabbf26a",
+        "original": {"candidate":"first","rendered":"7 kg","receipts":[]},
+        "corrections": []
+      }
+    },
+    {
+      "id": "one-of-two-mandatory-checks",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"first","origin":"first","attempt":"first"},
+        {"candidate":"second","origin":"second","attempt":"second"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "one-of-two-mandatory-checks",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "one-of-two-mandatory-checks",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:eb2f0e6d39ee5795cec98c06b288d16de9b4d74aa4dc1db053ed2219cf195e87",
+        "original": {
+          "candidate": "first",
+          "rendered": "7 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:eb2f0e6d39ee5795cec98c06b288d16de9b4d74aa4dc1db053ed2219cf195e87",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "second",
+              "rendered": "7.0 kg",
+              "receipts": [
+                {
+                  "frozen": "sha256:eb2f0e6d39ee5795cec98c06b288d16de9b4d74aa4dc1db053ed2219cf195e87",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:da1ef799ababfb8cc228e50716ade96591806e87597ba30bd2c7acade674080f"
+                  },
+                  "assertion": "value",
+                  "outcome": "pass"
+                },
+                {
+                  "frozen": "sha256:eb2f0e6d39ee5795cec98c06b288d16de9b4d74aa4dc1db053ed2219cf195e87",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:da1ef799ababfb8cc228e50716ade96591806e87597ba30bd2c7acade674080f"
+                  },
+                  "assertion": "unit",
+                  "outcome": "pass"
+                }
+              ]
+            },
+            "repair": {
+              "frozen": "sha256:eb2f0e6d39ee5795cec98c06b288d16de9b4d74aa4dc1db053ed2219cf195e87",
+              "original": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "replacement": {
+                "candidate": "second",
+                "digest": "sha256:da1ef799ababfb8cc228e50716ade96591806e87597ba30bd2c7acade674080f"
+              },
+              "assertion": "unit"
+            }
+          }
+        ]
+      },
+      "request": {
+        "assertion": "unit",
+        "check": "recalculate-independently",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
+        "attempted": []
+      }
+    },
+    {
+      "id": "duplicate-receipt",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "duplicate-receipt",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "duplicate-receipt",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:d84a7eb964ecc482e6034634cb82ddf302ae2e73cb4507dc179192a36a66a148",
+        "original": {
+          "candidate": "first",
+          "rendered": "7 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:d84a7eb964ecc482e6034634cb82ddf302ae2e73cb4507dc179192a36a66a148",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value",
+              "outcome": "pass"
+            },
+            {
+              "frozen": "sha256:d84a7eb964ecc482e6034634cb82ddf302ae2e73cb4507dc179192a36a66a148",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            },
+            {
+              "frozen": "sha256:d84a7eb964ecc482e6034634cb82ddf302ae2e73cb4507dc179192a36a66a148",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": []
+      }
+    },
+    {
+      "id": "skipped-and-exceptional-verification",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "skipped-and-exceptional-verification",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "skipped-and-exceptional-verification",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:38d8be835aa47fe2fc90e7910a2b2825d6dc072b1bb61b3f8eb09b52f5332359",
+        "original": {
+          "candidate": "first",
+          "rendered": "7 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:38d8be835aa47fe2fc90e7910a2b2825d6dc072b1bb61b3f8eb09b52f5332359",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value",
+              "outcome": "skipped"
+            },
+            {
+              "frozen": "sha256:38d8be835aa47fe2fc90e7910a2b2825d6dc072b1bb61b3f8eb09b52f5332359",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "unit",
+              "outcome": "exception"
+            }
+          ]
+        },
+        "corrections": []
+      }
+    },
+    {
+      "id": "incomplete-correction",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"first","origin":"first","attempt":"first"},
+        {"candidate":"second","origin":"second","attempt":"second"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "incomplete-correction",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "incomplete-correction",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:a72e3909a080febc993a09fe0550b6f66dbd98a6e67b8bfd6b0d5d2349c26e6f",
+        "original": {
+          "candidate": "first",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:a72e3909a080febc993a09fe0550b6f66dbd98a6e67b8bfd6b0d5d2349c26e6f",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:a72e3909a080febc993a09fe0550b6f66dbd98a6e67b8bfd6b0d5d2349c26e6f",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "second",
+              "rendered": "7 kg",
+              "receipts": [
+                {
+                  "frozen": "sha256:a72e3909a080febc993a09fe0550b6f66dbd98a6e67b8bfd6b0d5d2349c26e6f",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+                  },
+                  "assertion": "value",
+                  "outcome": "pass"
+                }
+              ]
+            },
+            "repair": {
+              "frozen": "sha256:a72e3909a080febc993a09fe0550b6f66dbd98a6e67b8bfd6b0d5d2349c26e6f",
+              "original": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "replacement": {
+                "candidate": "second",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "probe-for-open-gap",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "probe-for-open-gap",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "probe-for-open-gap",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:51e47969e210bd9d4b5389f46cad5e2feb118636a7ed137502a317e2e36f5c0a",
+        "original": {
+          "candidate": "first",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:51e47969e210bd9d4b5389f46cad5e2feb118636a7ed137502a317e2e36f5c0a",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:51e47969e210bd9d4b5389f46cad5e2feb118636a7ed137502a317e2e36f5c0a",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": []
+      },
+      "request": {
+        "assertion": "value",
+        "check": "recalculate-independently",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
+        "attempted": []
+      }
+    },
+    {
+      "id": "no-slack-for-probe",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "no-slack-for-probe",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "no-slack-for-probe",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:424565591920a5874dd7bc2015b991695b57fea7ffd67289b5fa092fae6c8850",
+        "original": {
+          "candidate": "first",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:424565591920a5874dd7bc2015b991695b57fea7ffd67289b5fa092fae6c8850",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:424565591920a5874dd7bc2015b991695b57fea7ffd67289b5fa092fae6c8850",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": []
+      },
+      "request": {
+        "assertion": "value",
+        "check": "recalculate-independently",
+        "discriminating": true,
+        "slack_confirmed": false,
+        "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
+        "attempted": []
+      }
+    },
+    {
+      "id": "no-discriminator-for-probe",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "no-discriminator-for-probe",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "no-discriminator-for-probe",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:f096a380ef3138b7734589d9cb146e36890476219a069bbf1d9122e5b97b6549",
+        "original": {
+          "candidate": "first",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:f096a380ef3138b7734589d9cb146e36890476219a069bbf1d9122e5b97b6549",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:f096a380ef3138b7734589d9cb146e36890476219a069bbf1d9122e5b97b6549",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": []
+      },
+      "request": {
+        "assertion": "value",
+        "check": "recalculate-independently",
+        "discriminating": false,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
+        "attempted": []
+      }
+    },
+    {
+      "id": "optional-probe-cannot-substitute-required-check",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "optional-probe-cannot-substitute-required-check",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "optional-probe-cannot-substitute-required-check",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:cf5ddc5744456a173a86e8b437194b425ae727ea4acc004d29fab1cc26992e03",
+        "original": {
+          "candidate": "first",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:cf5ddc5744456a173a86e8b437194b425ae727ea4acc004d29fab1cc26992e03",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:cf5ddc5744456a173a86e8b437194b425ae727ea4acc004d29fab1cc26992e03",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": []
+      },
+      "request": {
+        "assertion": "value",
+        "check": "unit",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
+        "attempted": []
+      }
+    },
+    {
+      "id": "probe-without-material-evidence-identity",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "probe-without-material-evidence-identity",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "probe-without-material-evidence-identity",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:2afc41e9366866a90ed6459aac22faa1ee39c7bd7baa29f89342b0198a2966a5",
+        "original": {
+          "candidate": "first",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:2afc41e9366866a90ed6459aac22faa1ee39c7bd7baa29f89342b0198a2966a5",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:2afc41e9366866a90ed6459aac22faa1ee39c7bd7baa29f89342b0198a2966a5",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": []
+      },
+      "request": {
+        "assertion": "value",
+        "check": "recalculate-independently",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "",
+        "attempted": []
+      }
+    },
+    {
+      "id": "probe-for-unrelated-obligation",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "probe-for-unrelated-obligation",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "probe-for-unrelated-obligation",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:5c2773c549818dfe380cb1fd8ec99c54f9e48253abdb70d9f899e4f4b5d207dc",
+        "original": {
+          "candidate": "first",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:5c2773c549818dfe380cb1fd8ec99c54f9e48253abdb70d9f899e4f4b5d207dc",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:5c2773c549818dfe380cb1fd8ec99c54f9e48253abdb70d9f899e4f4b5d207dc",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": []
+      },
+      "request": {
+        "assertion": "unit",
+        "check": "recalculate-independently",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
+        "attempted": []
+      }
+    },
+    {
+      "id": "repeated-probe-with-new-event-and-id",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {
+          "candidate": "new-candidate-id-for-same-bytes",
+          "origin": "new-candidate-id-for-same-bytes",
+          "attempt": "new-candidate-id-for-same-bytes"
+        }
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "repeated-probe-with-new-event-and-id",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "repeated-probe-with-new-event-and-id",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:12ed2c5461c46ab300a836be27d1f1b24e0b2fa61724e7d6485a937549374d69",
+        "original": {
+          "candidate": "new-candidate-id-for-same-bytes",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:12ed2c5461c46ab300a836be27d1f1b24e0b2fa61724e7d6485a937549374d69",
+              "subject": {
+                "candidate": "new-candidate-id-for-same-bytes",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:12ed2c5461c46ab300a836be27d1f1b24e0b2fa61724e7d6485a937549374d69",
+              "subject": {
+                "candidate": "new-candidate-id-for-same-bytes",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": []
+      },
+      "request": {
+        "assertion": "value",
+        "check": "alternate-discriminator",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
+        "attempted": ["sha256:4dbd62e03efc7b5ec148cc71746d48a37efd72eae296580fab423c7bd36b1263"]
+      }
+    },
+    {
+      "id": "fresh-evidence-reopens-probe",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {
+          "candidate": "new-candidate-id-for-same-bytes",
+          "origin": "new-candidate-id-for-same-bytes",
+          "attempt": "new-candidate-id-for-same-bytes"
+        }
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "fresh-evidence-reopens-probe",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "fresh-evidence-reopens-probe",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:b276f3a4c7429168773bdc8896952d9e10d8eface46a367a96bd4d4acbeb28a8",
+        "original": {
+          "candidate": "new-candidate-id-for-same-bytes",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:b276f3a4c7429168773bdc8896952d9e10d8eface46a367a96bd4d4acbeb28a8",
+              "subject": {
+                "candidate": "new-candidate-id-for-same-bytes",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:b276f3a4c7429168773bdc8896952d9e10d8eface46a367a96bd4d4acbeb28a8",
+              "subject": {
+                "candidate": "new-candidate-id-for-same-bytes",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": []
+      },
+      "request": {
+        "assertion": "value",
+        "check": "recalculate-independently",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:f0088561c0b397aa940fb6e0f892e4ec1a08028cea7da5e3fb7572f8e494ebb8",
+        "attempted": ["sha256:4dbd62e03efc7b5ec148cc71746d48a37efd72eae296580fab423c7bd36b1263"]
+      }
+    },
+    {
+      "id": "recheck-before-suppressing-repeated-probe",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"first","origin":"first","attempt":"first"},
+        {"candidate":"second","origin":"second","attempt":"second"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "recheck-before-suppressing-repeated-probe",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "recheck-before-suppressing-repeated-probe",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:eae64b82cc3daf7a583e84312e76b006b4c9bad6789cc4899742d40e8e1c9a77",
+        "original": {
+          "candidate": "first",
+          "rendered": "8 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:eae64b82cc3daf7a583e84312e76b006b4c9bad6789cc4899742d40e8e1c9a77",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "value",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:eae64b82cc3daf7a583e84312e76b006b4c9bad6789cc4899742d40e8e1c9a77",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "second",
+              "rendered": "7 kg",
+              "receipts": [
+                {
+                  "frozen": "sha256:eae64b82cc3daf7a583e84312e76b006b4c9bad6789cc4899742d40e8e1c9a77",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+                  },
+                  "assertion": "value",
+                  "outcome": "pass"
+                },
+                {
+                  "frozen": "sha256:eae64b82cc3daf7a583e84312e76b006b4c9bad6789cc4899742d40e8e1c9a77",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+                  },
+                  "assertion": "unit",
+                  "outcome": "pass"
+                }
+              ]
+            },
+            "repair": {
+              "frozen": "sha256:eae64b82cc3daf7a583e84312e76b006b4c9bad6789cc4899742d40e8e1c9a77",
+              "original": {
+                "candidate": "first",
+                "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+              },
+              "replacement": {
+                "candidate": "second",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "value"
+            }
+          }
+        ]
+      },
+      "request": {
+        "assertion": "value",
+        "check": "recalculate-independently",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
+        "attempted": ["sha256:4dbd62e03efc7b5ec148cc71746d48a37efd72eae296580fab423c7bd36b1263"]
+      }
+    },
+    {
+      "id": "verifier-observed-missing-unit",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [
+        {"candidate":"first","origin":"first","attempt":"first"},
+        {"candidate":"second","origin":"second","attempt":"second"}
+      ],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "verifier-observed-missing-unit",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "verifier-observed-missing-unit",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"value","kind":"claim"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:4f2d16bf4e7b7796ea5a50ef7f8d65898e5322d8ee38940fa4a7942701ff462c",
+        "original": {
+          "candidate": "first",
+          "rendered": "7",
+          "receipts": [
+            {
+              "frozen": "sha256:4f2d16bf4e7b7796ea5a50ef7f8d65898e5322d8ee38940fa4a7942701ff462c",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451"
+              },
+              "assertion": "value",
+              "outcome": "pass"
+            },
+            {
+              "frozen": "sha256:4f2d16bf4e7b7796ea5a50ef7f8d65898e5322d8ee38940fa4a7942701ff462c",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451"
+              },
+              "assertion": "unit",
+              "outcome": "fail"
+            }
+          ]
+        },
+        "corrections": [
+          {
+            "answer": {
+              "candidate": "second",
+              "rendered": "7 kg",
+              "receipts": [
+                {
+                  "frozen": "sha256:4f2d16bf4e7b7796ea5a50ef7f8d65898e5322d8ee38940fa4a7942701ff462c",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+                  },
+                  "assertion": "value",
+                  "outcome": "pass"
+                },
+                {
+                  "frozen": "sha256:4f2d16bf4e7b7796ea5a50ef7f8d65898e5322d8ee38940fa4a7942701ff462c",
+                  "subject": {
+                    "candidate": "second",
+                    "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+                  },
+                  "assertion": "unit",
+                  "outcome": "pass"
+                }
+              ]
+            },
+            "repair": {
+              "frozen": "sha256:4f2d16bf4e7b7796ea5a50ef7f8d65898e5322d8ee38940fa4a7942701ff462c",
+              "original": {
+                "candidate": "first",
+                "digest": "sha256:7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451"
+              },
+              "replacement": {
+                "candidate": "second",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "unit"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "invalid-dependency-with-ambiguous-input",
+      "input_text": "The mass is 10 kg or 11 kg. The source was withdrawn.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"first","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "invalid-dependency-with-ambiguous-input",
+          "input_digest": "sha256:29e26f8471edf6a04f66e270c65cd61ac8eb3442cea9619264b5d3069d74ca97",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "invalid-dependency-with-ambiguous-input",
+            "input_digest": "sha256:29e26f8471edf6a04f66e270c65cd61ac8eb3442cea9619264b5d3069d74ca97",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [
+            {"id":"source","kind":"dependency"},
+            {"id":"unit","kind":"protection"},
+            {"id":"operand","kind":"clarity"}
+          ]
+        },
+        "frozen": "sha256:4ce35fb8156b48f6af883e5fe48539f155e083a42f80745328135c739e8d5e64",
+        "original": {
+          "candidate": "first",
+          "rendered": "7 kg",
+          "receipts": [
+            {
+              "frozen": "sha256:4ce35fb8156b48f6af883e5fe48539f155e083a42f80745328135c739e8d5e64",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "source",
+              "outcome": "fail"
+            },
+            {
+              "frozen": "sha256:4ce35fb8156b48f6af883e5fe48539f155e083a42f80745328135c739e8d5e64",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "unit",
+              "outcome": "pass"
+            },
+            {
+              "frozen": "sha256:4ce35fb8156b48f6af883e5fe48539f155e083a42f80745328135c739e8d5e64",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+              },
+              "assertion": "operand",
+              "outcome": "fail"
+            }
+          ]
+        },
+        "corrections": []
+      },
+      "request": {
+        "assertion": "source",
+        "check": "recalculate-independently",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
+        "attempted": []
+      }
+    },
+    {
+      "id": "invalid-dependency-with-missing-protection",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"scale-a","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "invalid-dependency-with-missing-protection",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "invalid-dependency-with-missing-protection",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"source","kind":"dependency"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:fa8a6c46b6f20fa26e157d6448c3c140446983cea34fea98df672a22c48ee712",
+        "original": {
+          "candidate": "first",
+          "rendered": "7 kg (scale A)",
+          "receipts": [
+            {
+              "frozen": "sha256:fa8a6c46b6f20fa26e157d6448c3c140446983cea34fea98df672a22c48ee712",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ae86f2341b107bfd39b79abedf1167a189274907911dc8f59c117d34a2bb0cf9"
+              },
+              "assertion": "source",
+              "outcome": "fail"
+            }
+          ]
+        },
+        "corrections": []
+      },
+      "request": {
+        "assertion": "source",
+        "check": "read-independent-scale",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:76c6327b312e023129ffa5b848a07a32f562c30abfe632a68806bd7367e1f21a",
+        "attempted": []
+      }
+    }
+  ]
+}
