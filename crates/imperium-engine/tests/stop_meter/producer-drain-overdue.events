@@ -1,0 +1,22 @@
+finish-reserve/3 finish-reserve vectors-3 producer-drain-overdue
+node root - 100,-,-,-,- 4 50
+node tool root -,-,-,-,- - -
+node department root 100,-,-,-,- 3 40
+node reviewer department -,-,-,-,- - -
+required final reviewer 40,0,0,1,0 0 0
+subject review reviewer final open - - -
+subject lookup tool - open final 40,0,0,1,0 8
+
+event producer-drain-overdue/01 0 grant original review 40,0,0,1,0 5,5,5,5 guarded | granted 0
+event producer-drain-overdue/02 0 queue original | ready 0
+event producer-drain-overdue/03 1 send original | sent 0
+event producer-drain-overdue/04 2 cancel original | draining 0
+event producer-drain-overdue/05 21 grant unsafe lookup 0,0,0,0,1 1,1,1,1 guarded | denied-producer-drain:final 0
+event producer-drain-overdue/06 21 ledger department | ledger:0,0,0,0,0/40,0,0,1,0/40,0,0,1,0/1/1/0 0
+event producer-drain-overdue/07 22 receipt original reviewer producer-drain-overdue/03 15 40,0,0,1,0 success | breach 1
+event producer-drain-overdue/08 22 grant replacement review 40,0,0,1,0 2,2,2,2 guarded | granted 1
+event producer-drain-overdue/09 22 queue replacement | ready 1
+event producer-drain-overdue/10 23 send replacement | sent 1
+event producer-drain-overdue/11 30 receipt replacement reviewer producer-drain-overdue/10 28 40,0,0,1,0 success | settled 2
+event producer-drain-overdue/12 30 ledger root | ledger:80,0,0,2,0/0,0,0,0,0/0,0,0,0,0/0/0/0 2
+event producer-drain-overdue/13 30 finish | incomplete 2

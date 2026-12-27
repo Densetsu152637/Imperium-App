@@ -1,0 +1,33 @@
+finish-reserve/3 finish-reserve vectors-3 reforecast
+node root - 100,-,-,-,- 4 40
+node review root -,-,-,-,- - -
+node sibling root -,-,-,-,- - -
+required final review 20,0,0,1,0 10,0,0,0,0 0
+subject review review final open - - -
+subject peer sibling - open - - -
+
+event reforecast/01 0 grant first review 40,0,0,1,0 4,4,4,4 guarded | granted 0
+event reforecast/02 0 queue first | ready 0
+event reforecast/03 0 grant large peer 40,0,0,1,0 4,4,4,4 guarded | granted 0
+event reforecast/04 0 queue large | ready 0
+event reforecast/05 1 send first | sent 0
+event reforecast/06 1 forecast final 20,0,0,1,0 40,0,0,0,0 0 | forecast 1
+event reforecast/07 1 ledger root | ledger:0,0,0,0,0/80,0,0,2,0/60,0,0,1,0/2/1/0 1
+event reforecast/08 1 send large | denied-cap:root:tokens 2
+event reforecast/09 1 grant free-tool peer 0,0,0,0,1 4,4,4,4 guarded | granted 2
+event reforecast/10 1 queue free-tool | ready 2
+event reforecast/11 2 send free-tool | sent 2
+event reforecast/12 2 forecast final 20,0,0,1,0 ? 0 | forecast 3
+event reforecast/13 2 grant unknown peer 0,0,0,0,1 4,4,4,4 guarded | denied-forecast:root 3
+event reforecast/14 2 forecast final 20,0,0,1,0 10,0,0,0,0 0 | forecast 4
+event reforecast/15 2 ledger root | ledger:0,0,0,0,0/40,0,0,1,1/30,0,0,1,0/2/1/0 4
+event reforecast/16 3 forecast final 20,0,0,1,0 40,0,0,0,0 0 | forecast 5
+event reforecast/17 3 receipt free-tool sibling reforecast/11 3 0,0,0,0,1 success | settled 6
+event reforecast/18 3 receipt first review reforecast/05 3 40,0,0,1,0 success | settled-incomplete 7
+event reforecast/19 3 ledger root | ledger:40,0,0,1,1/0,0,0,0,0/60,0,0,1,0/0/1/0 7
+event reforecast/20 3 grant replacement review 60,0,0,1,0 4,4,4,4 guarded | granted 7
+event reforecast/21 3 queue replacement | ready 7
+event reforecast/22 4 send replacement | sent 7
+event reforecast/23 5 receipt replacement review reforecast/22 5 60,0,0,1,0 success | settled 8
+event reforecast/24 5 ledger root | ledger:100,0,0,2,1/0,0,0,0,0/0,0,0,0,0/0/0/0 8
+event reforecast/25 5 finish | complete 8

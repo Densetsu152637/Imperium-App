@@ -1,0 +1,31 @@
+finish-reserve/3 finish-reserve vectors-3 producer-deadline
+node root - 200,-,-,-,- 6 40
+node tool root -,-,-,-,- - 8
+node department-a root 100,-,-,-,- 3 20
+node department-b root 100,-,-,-,- 3 20
+node reviewer-a department-a -,-,-,-,- - -
+node reviewer-b department-b -,-,-,-,- - -
+required final-a reviewer-a 40,0,0,1,0 0 0
+required final-b reviewer-b 40,0,0,1,0 0 0
+subject first-a reviewer-a final-a open - - -
+subject first-b reviewer-b final-b open - - -
+subject lookup-a tool - open final-a 40,0,0,1,0 8
+subject lookup-b tool - open final-b 40,0,0,1,0 8
+
+event producer-deadline/01 0 grant review-a first-a 40,0,0,1,0 5,5,5,5 guarded | granted 0
+event producer-deadline/02 0 queue review-a | ready 0
+event producer-deadline/03 0 grant waiting lookup-b 0,0,0,0,1 1,1,1,1 guarded | granted 0
+event producer-deadline/04 0 queue waiting | ready 0
+event producer-deadline/05 0 grant review-b first-b 40,0,0,1,0 5,5,5,5 guarded | granted 0
+event producer-deadline/06 0 queue review-b | ready 0
+event producer-deadline/07 1 send review-a | sent 0
+event producer-deadline/08 1 grant too-late lookup-a 0,0,0,0,1 1,1,1,1 guarded | denied-deadline:department-a 0
+event producer-deadline/09 1 send too-late | bad-binding 0
+event producer-deadline/10 1 send review-b | sent 0
+event producer-deadline/11 1 extend waiting 1,0,0,0,1 | denied-deadline:department-b 0
+event producer-deadline/12 1 send waiting | denied-deadline:department-b 1
+event producer-deadline/13 1 ledger department-b | ledger:0,0,0,0,0/40,0,0,1,0/0,0,0,0,0/1/0/0 1
+event producer-deadline/14 20 receipt review-a reviewer-a producer-deadline/07 15 40,0,0,1,0 success | settled 2
+event producer-deadline/15 20 receipt review-b reviewer-b producer-deadline/10 15 40,0,0,1,0 success | settled 3
+event producer-deadline/16 20 ledger root | ledger:80,0,0,2,0/0,0,0,0,0/0,0,0,0,0/0/0/0 3
+event producer-deadline/17 20 finish | complete 3

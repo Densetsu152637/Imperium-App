@@ -1,0 +1,35 @@
+finish-reserve/3 finish-reserve vectors-3 growth
+node root - 100,-,-,-,- 5 40
+node tool root -,-,-,-,- - -
+node optional root -,-,-,-,- - -
+node review root -,-,-,-,- - -
+required final review 10,0,1,1,0 10,0,0,0,0 10,0,0,0,0
+subject work-approval optional - approval - - -
+subject look-up tool - open final 65,0,1,1,0 16
+subject sibling optional - open - - -
+
+event growth/01 0 grant work work-approval 20,0,1,1,0 6,6,6,6 guarded | granted 0
+event growth/02 0 queue work | pending 0
+event growth/03 0 grant waiting sibling 5,0,0,1,0 6,6,6,6 guarded | granted 0
+event growth/04 0 queue waiting | ready 0
+event growth/05 0 grant lookup look-up 0,0,0,0,1 6,6,6,6 guarded | granted 0
+event growth/06 0 queue lookup | ready 0
+event growth/06a 0 grant second look-up 0,0,0,0,1 6,6,6,6 guarded | denied-producer-busy:final 0
+event growth/06b 0 grant pre-dispatch sibling 30,0,0,1,0 6,6,6,6 guarded | denied-cap:root:tokens 0
+event growth/07 1 send lookup | sent 0
+event growth/08 1 grant before sibling 1,0,0,1,0 6,6,6,6 guarded | denied-forecast:root 0
+event growth/09 2 receipt-forecast lookup tool growth/07 2 0,0,0,0,1 success unrelated 10,0,1,1,0 30,0,0,0,0 25,0,0,0,0 | bad-binding 0
+event growth/10 2 receipt-forecast lookup tool growth/07 2 0,0,0,0,1 success final 10,0,1,1,0 30,0,0,0,0 25,0,0,0,0 | settled 1
+event growth/10a 2 receipt-forecast lookup tool growth/07 2 0,0,0,0,1 success final 10,0,1,1,0 30,0,0,0,0 25,0,0,0,0 | duplicate 1
+event growth/10b 2 receipt-forecast lookup tool growth/07 2 0,0,0,0,1 success final 10,0,1,1,0 20,0,0,0,0 25,0,0,0,0 | bad-binding 1
+event growth/11 2 send waiting | sent 1
+event growth/11a 2 receipt waiting optional growth/11 2 5,0,0,1,0 success | settled 2
+event growth/12 2 grant after sibling 30,0,0,1,0 6,6,6,6 guarded | denied-cap:root:tokens 2
+event growth/13 2 extend work 30,0,1,1,0 | extended 2
+event growth/14 2 extend work 40,0,1,1,0 | denied-cap:root:tokens 2
+event growth/15 2 ledger root | ledger:5,0,0,1,1/30,0,1,1,0/65,0,1,1,0/1/1/0 2
+event growth/16 3 forecast final 10,0,1,1,0 40,0,0,0,0 25,0,0,0,0 | forecast 3
+event growth/17 3 approval work allow | ready 3
+event growth/18 3 send work | denied-cap:root:tokens 4
+event growth/19 3 send work | wrong-phase 4
+event growth/20 3 finish | incomplete 4
