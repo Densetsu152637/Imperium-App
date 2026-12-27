@@ -850,3 +850,11 @@ validation. A repository that asks for signed commits is refused for now. The la
 kept in `<config>/team.toml`, so an unreachable remote or a damaged repository changes nothing;
 `imperium team status` says so. The daemon pulls at start and every hour, and says when the copy is
 over 30 days old. `imperium team leave` removes the copy and the repository.
+
+`settings.toml` is laid over your settings entry by entry, never written into your files. An entry
+that only narrows (a lower or new budget, a new deny or ask rule) applies at once. Everything else
+waits in `imperium config proposals`, with the source `team:<name>@<commit>`; `imperium config
+accept <id>` records it in `<config>/team.toml`, and it applies while the repository still holds that
+value. Removing a key from the repository, or leaving, takes its effect away. `pets.*`, the
+personality and `[desktop]` are not team settings and are warned about. `imperium config explain`
+names the team and commit of a value the team set.

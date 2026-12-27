@@ -86,7 +86,7 @@ impl PermissionStore {
         self.global_lists.set(user_lists(settings));
     }
 
-    fn set_global(&self, settings: &PermissionSettings) {
+    pub(crate) fn set_global(&self, settings: &PermissionSettings) {
         self.global_rules.set(settings.rules.clone());
         self.set_lists(settings);
         *self
@@ -340,7 +340,10 @@ pub(crate) fn set(
     };
     let saved = imperium_config::save_permissions(state.paths(), &settings, std::env::vars())
         .map_err(|error| invalid(error.to_string()))?;
-    state.permissions().set_global(&saved);
+    let mut live = (*state.settings()).clone();
+    live.permissions = saved.clone();
+    imperium_config::apply_team_file(state.paths().config_dir(), &mut live);
+    state.permissions().set_global(&live.permissions);
     tracing::info!(
         grants = saved.grants.len(),
         rules = saved.rules.len(),

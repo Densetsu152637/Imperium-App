@@ -10,6 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use imperium_config::{TeamAccepted, apply_team, apply_team_file, team_warnings};
 use imperium_protocol::methods::TeamStatusResult;
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +78,9 @@ pub(crate) struct TeamFile {
     pub extensions: String,
     #[serde(default)]
     pub environments: String,
+    /// What the user accepted of the repository's proposals.
+    #[serde(default)]
+    pub accepted: Vec<TeamAccepted>,
 }
 
 /// The repository root's `team.toml`.
@@ -110,17 +114,100 @@ pub(crate) fn folders(state: &DaemonState) -> Folders {
     Folders::new(state.paths().config_dir(), state.paths().data_dir())
 }
 
+/// The settings the files give, without the team layer.
+fn files_only(state: &DaemonState) -> Result<imperium_config::Settings, String> {
+    imperium_config::load(state.paths(), None, std::env::vars())
+        .and_then(|config| config.settings())
+        .map_err(|error| error.to_string())
+}
+
+/// Puts the team layer as it is now into the running daemon: settings, budgets and rules.
+pub(crate) fn apply_live(state: &DaemonState) -> Result<(), String> {
+    crate::sync::reload(state)?;
+    let settings = state.settings();
+    state.budgets().set_settings(settings.budgets.clone());
+    state.permissions().set_global(&settings.permissions);
+    Ok(())
+}
+
+/// After a join, pull or leave: proposes what waits for the user and applies the rest.
+pub(crate) fn refresh(state: &DaemonState) -> Result<(), String> {
+    let team = read(&folders(state))?;
+    let (source, waiting) = match &team {
+        Some(team) => {
+            let mut settings = files_only(state)?;
+            let waiting = match apply_team_file(state.paths().config_dir(), &mut settings) {
+                Some((_, outcome)) => outcome.waiting,
+                None => Vec::new(),
+            };
+            for warning in team_warnings(&team.settings) {
+                tracing::warn!("{warning}");
+            }
+            (source_of(team), waiting)
+        }
+        None => (String::new(), Vec::new()),
+    };
+    crate::sync::record_team(state, &source, waiting)?;
+    apply_live(state)
+}
+
+fn source_of(team: &TeamFile) -> String {
+    format!("team:{}@{}", team.name, team.commit)
+}
+
+/// Records the user's acceptance of one proposal in the team file, if the repository still holds
+/// the value that was proposed.
+pub(crate) fn accept(
+    state: &DaemonState,
+    source: &str,
+    unit: &str,
+    id: &str,
+    after: &serde_json::Value,
+) -> Result<(), String> {
+    let folders = folders(state);
+    let mut settings = files_only(state)?;
+    let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let stale = || "the team's settings changed since; pull and look again".to_string();
+    let mut team = read(&folders)?.ok_or_else(stale)?;
+    if source_of(&team) != source {
+        return Err(stale());
+    }
+    let copy = imperium_config::TeamCopy {
+        name: team.name.clone(),
+        commit: team.commit.clone(),
+        settings: team.settings.clone(),
+        accepted: team.accepted.clone(),
+    };
+    let change = apply_team(&mut settings, &copy)
+        .waiting
+        .into_iter()
+        .find(|change| change.unit == unit && change.id == id && change.after == *after)
+        .ok_or_else(stale)?;
+    team.accepted.retain(|old| old.unit != unit || old.id != id);
+    team.accepted.push(TeamAccepted {
+        unit: unit.to_string(),
+        id: id.to_string(),
+        value: change.incoming.to_string(),
+    });
+    write(&folders, &team)
+}
+
 /// Pulls now and every [`PULL_INTERVAL`] while a team is joined. It never holds up the daemon's
 /// start.
 pub(crate) fn start(state: &Arc<DaemonState>) {
     let folders = folders(state);
+    let state = Arc::clone(state);
     tokio::spawn(async move {
         let mut timer = tokio::time::interval(PULL_INTERVAL);
         loop {
             timer.tick().await;
             let folders = folders.clone();
+            let state = Arc::clone(&state);
             let pulled = tokio::task::spawn_blocking(move || match read(&folders)? {
-                Some(_) => pull(&system_git, &folders).map(|_| ()),
+                Some(_) => {
+                    pull(&system_git, &folders)?;
+                    refresh(&state)
+                }
                 None => Ok(()),
             });
             if let Ok(Err(error)) = pulled.await {
@@ -296,6 +383,7 @@ fn fetch(git: Git<'_>, folders: &Folders, url: &str) -> Result<TeamFile, String>
         settings,
         extensions,
         environments,
+        accepted: Vec::new(),
     })
 }
 
@@ -310,6 +398,7 @@ fn status_of(team: Option<&TeamFile>, at: u64) -> TeamStatusResult {
     if at.saturating_sub(team.pulled_at) > STALE_AFTER.as_secs() {
         notices.push("The team's settings are more than 30 days old.".to_string());
     }
+    notices.extend(team_warnings(&team.settings));
     TeamStatusResult {
         joined: true,
         name: Some(team.name.clone()),
@@ -345,7 +434,12 @@ pub(crate) fn pull(git: Git<'_>, folders: &Folders) -> Result<TeamStatusResult, 
     };
     check_url(&team.url)?;
     match fetch(git, folders, &team.url) {
-        Ok(fetched) => team = fetched,
+        Ok(fetched) => {
+            team = TeamFile {
+                accepted: std::mem::take(&mut team.accepted),
+                ..fetched
+            };
+        }
         Err(error) => team.failure = Some(error),
     }
     write(folders, &team)?;
@@ -480,5 +574,66 @@ mod tests {
         assert_eq!(status.commit.as_deref(), Some(COMMIT));
         leave(&folders).unwrap();
         assert!(!status_of(read(&folders).unwrap().as_ref(), 0).joined);
+    }
+
+    const USER: &str = "[[budgets.limits]]\nid = \"day\"\nwindow = \"daily\"\ntokens = 1000\n";
+
+    fn daemon(home: &Path) -> (Arc<DaemonState>, PathBuf) {
+        let paths = imperium_config::Paths::under(home);
+        let file = paths.user_config_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, USER).unwrap();
+        let settings = imperium_config::load(&paths, None, std::iter::empty())
+            .unwrap()
+            .settings()
+            .unwrap();
+        (DaemonState::new(paths, settings, None), file)
+    }
+
+    fn repository(tokens: u32) -> [(&'static str, &'static str, String); 2] {
+        let budget =
+            format!("[[budgets.limits]]\nid = \"day\"\nwindow = \"daily\"\ntokens = {tokens}\n");
+        [manifest(), ("settings.toml", "100644", budget)]
+    }
+
+    fn tokens(state: &DaemonState) -> Option<u64> {
+        state.budgets().settings().limits[0].tokens
+    }
+
+    /// Join, pull and leave: a lowered budget applies, a raised one waits and can be accepted,
+    /// dropping the key or leaving takes the effect away, and the user's file never changes.
+    #[test]
+    fn the_team_layer_narrows_proposes_and_goes_away_again() {
+        let home = tempfile::tempdir().unwrap();
+        let (state, user) = daemon(home.path());
+        let folders = super::folders(&state);
+        let calls = RefCell::default();
+
+        join(&double(&repository(10), &calls), &folders, URL).unwrap();
+        refresh(&state).unwrap();
+        assert_eq!(tokens(&state), Some(10));
+
+        pull(&double(&repository(5000), &calls), &folders).unwrap();
+        refresh(&state).unwrap();
+        assert_eq!(tokens(&state), Some(1000));
+        let waiting = crate::sync::proposals(&state).unwrap();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].source, format!("team:ops@{COMMIT}"));
+        crate::sync::accept(&state, &waiting[0].id).unwrap();
+        assert_eq!(tokens(&state), Some(5000));
+
+        pull(&double(&[manifest()], &calls), &folders).unwrap();
+        refresh(&state).unwrap();
+        assert_eq!(tokens(&state), Some(1000));
+
+        pull(&double(&repository(10), &calls), &folders).unwrap();
+        refresh(&state).unwrap();
+        leave(&folders).unwrap();
+        refresh(&state).unwrap();
+        assert_eq!(tokens(&state), Some(1000));
+        assert_eq!(std::fs::read_to_string(user).unwrap(), USER);
+        for call in calls.borrow().iter() {
+            assert!(!call.contains("://") || call.contains(URL), "{call}");
+        }
     }
 }

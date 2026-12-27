@@ -479,6 +479,8 @@ impl DaemonState {
         local: Option<LocalRuntime>,
         secrets: Arc<dyn SecretStore>,
     ) -> Arc<Self> {
+        let mut settings = settings;
+        imperium_config::apply_team_file(paths.config_dir(), &mut settings);
         protect_extension_dirs(&paths, &settings);
         hide_credentials_from_os_tier(&paths, &settings);
         let devices = Devices::load(paths.data_dir().join("devices.json"));

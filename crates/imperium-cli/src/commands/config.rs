@@ -89,6 +89,13 @@ fn explain(key: &str, project: Option<PathBuf>) -> anyhow::Result<()> {
             println!("project file refused: {line}");
         }
     }
+    if let Some(team) = imperium_config::team_explain(paths.config_dir(), &config.settings()?, key)
+    {
+        println!("{team}");
+        if config.explain(key).is_none() {
+            return Ok(());
+        }
+    }
     let Some(explained) = config.explain(key) else {
         bail!("{key} is not set");
     };

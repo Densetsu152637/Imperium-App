@@ -153,3 +153,8 @@ pub use settings::MemoryCloud;
 pub use sync_write::{read_user_document, sync_row_id, sync_rule_id, write_sync_entry};
 mod relay_endpoint;
 pub use relay_endpoint::DEFAULT_RELAY_HOST;
+mod team_overlay;
+pub use team_overlay::{
+    TeamAccepted, TeamChange, TeamCopy, TeamOutcome, apply_team, apply_team_file, classify_entry,
+    is_rule_list, merged_entry, team_explain, team_warnings, unit_entries,
+};

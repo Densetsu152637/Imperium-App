@@ -642,6 +642,7 @@ impl Connection {
             TeamLeave::NAME => call::<TeamLeave>(c.params.take(), |_| {
                 self.user_only("leave the team")?;
                 crate::team::leave(&crate::team::folders(&self.state))
+                    .and_then(|()| crate::team::refresh(&self.state))
                     .map(|()| Accepted {})
                     .map_err(refused_params)
             }),
@@ -657,10 +658,15 @@ impl Connection {
         join: Option<String>,
     ) -> Result<Value, ErrorObject> {
         let folders = crate::team::folders(&self.state);
+        let state = Arc::clone(&self.state);
         *c.later = Some(Box::pin(async move {
-            tokio::task::spawn_blocking(move || match &join {
-                Some(url) => crate::team::join(&crate::team::system_git, &folders, url),
-                None => crate::team::pull(&crate::team::system_git, &folders),
+            tokio::task::spawn_blocking(move || {
+                let status = match &join {
+                    Some(url) => crate::team::join(&crate::team::system_git, &folders, url),
+                    None => crate::team::pull(&crate::team::system_git, &folders),
+                }?;
+                crate::team::refresh(&state)?;
+                Ok::<_, String>(status)
             })
             .await
             .map_err(|error| refused_params(error.to_string()))?
