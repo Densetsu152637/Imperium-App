@@ -45,3 +45,4 @@ What changed
 - 2026-12-27 PH/6: interact step added. Not walked.
 - 2026-12-27 P9/P2: pet card added. Not walked. Screenshots (dark, light, reduced transparency) to be taken.
 - 2026-12-27 PT/4: pairing by link only; typed details removed. Not walked.
+- 2026-12-27 A session handed to a paired server shows as one entry: "Runs on <name>", opening the server's copy to read and answer. Not walked.

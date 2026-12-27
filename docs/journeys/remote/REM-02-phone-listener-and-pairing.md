@@ -57,3 +57,4 @@ What changed
 - 2026-12-23 LAND-547: step 7, revoking cuts off a connected phone. Not walked.
 - 2026-12-27 relay-R3/LINK: step 4a, the pairing link carries the relay while remote access is on. Not walked: no relay host is named yet and the phone app does not use the relay.
 - 2026-12-27 PT/4: the code pairs the browser page only; the app needs `--qr`. Not walked.
+- 2026-12-27 A server's operator pairs from the server's shell: `imperium server phone-pair` (also `phone-list`, `phone-unpair`), after `phone.bind` is set in the server's configuration file. Not walked.

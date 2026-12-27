@@ -153,6 +153,14 @@ Name the same override files (`-f`) as when you started the stack, or set them o
 `COMPOSE_FILE` in `.env`. Stop the stack with `docker compose down`; adding `--volumes` also
 deletes your data.
 
+## Pairing a phone with the server
+
+Set `phone.bind` (and `phone.allow_lan` for other computers) in the server's configuration file;
+pairing is refused while the listener is off. Then, from the server's own shell (local or SSH):
+`imperium server phone-pair [--qr]`, `phone-list` and `phone-unpair <id>`. A remote token, a
+forwarded socket, a phone and a process an agent ran are refused, and the code is printed only to
+a terminal. A paired phone has the usual scopes and no hand-over call.
+
 ## Taking a handed-over conversation
 
 A build with the `handover` cargo feature can take a conversation from another of your computers.

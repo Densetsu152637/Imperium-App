@@ -6,7 +6,7 @@ import { describe } from "./bridge/errors.ts";
 import type { Native } from "./bridge/native.ts";
 import { OpenLink } from "./content.tsx";
 import { reportReady } from "./ready.ts";
-import { selectedComputer, waiting, type ComputerState } from "./state/phone.ts";
+import { runsOn, selectedComputer, waiting, type ComputerState } from "./state/phone.ts";
 import { usePhone, type Phone } from "./state/usePhone.ts";
 import { Activity } from "./views/Activity.tsx";
 import { Approvals } from "./views/Approvals.tsx";
@@ -61,7 +61,11 @@ function ShownView({ view, computer, phone }: { view: View; computer: ComputerSt
         />
       );
     case "sessions":
-      return <Sessions sessions={computer.sessions} failed={computer.failure !== null} client={client} interact={computer.view.scopes?.includes("interact") ?? false} onRefresh={() => phone.refresh(id)} />;
+      return <Sessions sessions={computer.sessions} failed={computer.failure !== null} client={client} interact={computer.view.scopes?.includes("interact") ?? false} onRefresh={() => phone.refresh(id)} elsewhere={(session) => {
+        const host = runsOn(phone.state.computers ?? [], id, session);
+        const found = host?.sessions?.find((other) => other.session_id === session.session_id);
+        return host && found ? { session: found, client: phone.client(host.view.id), interact: host.view.scopes?.includes("interact") ?? false } : null;
+      }} />;
     case "activity":
       return <Activity activity={computer.activity} sessions={computer.sessions} client={client} />;
     case "settings":
