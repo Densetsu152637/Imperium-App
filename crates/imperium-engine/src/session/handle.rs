@@ -523,6 +523,19 @@ impl Session {
             run.halt();
         }
         self.stop_for(StopCause::User);
+        self.abandon_subagents("Cancelled: the workflow run was stopped.");
+    }
+
+    /// Ends what a completed workflow run left running: no agent starts after this and every
+    /// subagent still working is cancelled. The root's finished turn is left as it is.
+    pub fn end_workflow_agents(&self) {
+        if let Some(run) = self.controls.workflow.get() {
+            run.halt();
+        }
+        self.abandon_subagents("Cancelled: the workflow run ended.");
+    }
+
+    fn abandon_subagents(&self, report: &str) {
         let Some(shared) = self.shared.0.get() else {
             return;
         };
@@ -535,7 +548,7 @@ impl Session {
                 SessionEvent::TaskFinished {
                     task_id: agent.agent_id.clone(),
                     ok: false,
-                    report: "Cancelled: the workflow run was stopped.".into(),
+                    report: report.into(),
                     usage: TokenUsage::default(),
                     cost_usd: None,
                     result: None,
