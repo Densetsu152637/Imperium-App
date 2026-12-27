@@ -2914,7 +2914,7 @@ impl Agent {
                 }
             }
             Hooked::Allowed(hook) => {
-                let kind = call_kind(invocation);
+                let kind = call_kind(&invocation);
                 let rule = self
                     .workspace
                     .permissions()

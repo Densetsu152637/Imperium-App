@@ -3291,7 +3291,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "sysinfo",
  "tempfile",
  "thiserror 2.0.23",
@@ -3399,6 +3399,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "webkit2gtk",
  "winreg 0.56.0",
 ]
 

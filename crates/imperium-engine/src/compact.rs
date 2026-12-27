@@ -214,7 +214,7 @@ pub(crate) fn summary_request_part(
          Leave out pleasantries and anything later superseded. If the conversation starts with \
          an earlier summary, fold it in, but do not repeat its <current-task> and \
          <working-files> blocks: they are kept word for word.\n\n<conversation>\n{}</conversation>",
-        transcript(older)
+        part
     );
     vec![
         ChatMessage::System {

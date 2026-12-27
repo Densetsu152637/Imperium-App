@@ -42,7 +42,6 @@ import { serverRefusesSetting, userOnlySetting } from "./userOnlySettings";
 import { wideningCaller } from "../daemon/userCall";
 import { ModsSection } from "./ModsSection";
 import { AgentChangesSection } from "./AgentChangesSection";
-import { PermissionsSection } from "./PermissionsSection";
 import { VoiceConsents } from "./VoiceConsents";
 import { PermissionsPane } from "./permissions/PermissionsPane";
 import { DataSection } from "./DataSection";

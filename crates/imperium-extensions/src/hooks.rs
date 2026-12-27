@@ -347,6 +347,7 @@ impl Hooks {
     /// A set of hooks that runs them in order, with no secret reader.
     pub fn new(hooks: Vec<Hook>) -> Self {
         Hooks {
+            approvals: None,
             hooks,
             secrets: None,
         }

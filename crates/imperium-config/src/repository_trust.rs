@@ -11,7 +11,8 @@ use imperium_policy::permissions::{RepositoryAllows, parse_lists};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{EnvironmentConfig, RepositoryRule, SecretName, SecretStore, Settings};
+use crate::{EnvironmentConfig, RepositoryRule, SecretName, SecretStore};
+use crate::{Config, Layer};
 
 /// In `<data>`; one of the guarded approval records (`state::protect::APPROVAL_FILES`).
 pub const TRUST_FILE: &str = "permission-trust.json";
@@ -109,7 +110,11 @@ pub fn make_key(secrets: &dyn SecretStore) -> Result<[u8; 32], TrustError> {
 /// The `allow` rules the files of `folder` hold now.
 pub fn read_allow(folder: &Path, environment_id: &str) -> Vec<RepositoryRule> {
     EnvironmentConfig::load(folder, environment_id)
-        .apply(&Settings::default())
+        .apply(
+            &Config::from_layers([Layer::defaults()])
+                .settings()
+                .expect("built-in defaults are valid settings (covered by tests)"),
+        )
         .repository_permissions
         .held_allow
 }

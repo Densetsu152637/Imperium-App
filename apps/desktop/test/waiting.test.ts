@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import type { SessionState } from "@imperium/client";
 
-import { waitingItems } from "./waiting";
+import { waitingItems } from "../src/sessions/waiting.ts";
 
 const session = (entries: unknown[], planReviews?: { requestId: number; plan: string }[]) =>
   ({ summary: { session_id: "s", title: "s" }, entries, planReviews }) as unknown as SessionState;
@@ -15,6 +16,6 @@ describe("waitingItems", () => {
       { id: 11, kind: "push", summary: "push", requested_at: "" },
       { id: 12, kind: "push", summary: "gone", requested_at: "", withdrawn: "late" },
     ]);
-    expect(items.map((item) => item.key)).toEqual(["s:permission:1", "s:plan:3", "approval:11"]);
+    assert.deepStrictEqual(items.map((item) => item.key), ["s:permission:1", "s:plan:3", "approval:11"]);
   });
 });

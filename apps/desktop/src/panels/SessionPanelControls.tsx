@@ -171,7 +171,7 @@ export function SessionFooter({ session, models, localModels, localRuntime = nul
           icon={FolderPlus}
           label="Add folder to this session"
           disabled={archived}
-          onClick={() => void pickFolder("Add folder to this session").then((folder) => folder && onCommand("add_dir", folder))}
+          onClick={() => void pickFolder("Add folder to this session").then((folder) => (folder ? onCommand("add_dir", folder) : null))}
         />
       )}
       {session.summary.capped && (

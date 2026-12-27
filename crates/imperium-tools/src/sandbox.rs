@@ -771,7 +771,7 @@ impl Sandbox {
     ) -> Result<Command, ToolError> {
         // Landlock is applied by a hook this path does not carry into a cap unit: refused.
         if cfg!(windows) || !matches!(self, Sandbox::Os { .. }) {
-            return Err(ToolError::Failed("no OS sandbox for this program".into()));
+            return Err(ToolError::Io("no OS sandbox for this program".into()));
         }
         let quoted: Vec<String> = argv
             .iter()
