@@ -14,7 +14,8 @@ from pathlib import Path
 SKIP_DIRS = {".git", "node_modules", "target", "policy", "dist", "skill-corpus"}
 LINK = re.compile(r"!?\[(?:[^\[\]]|\[[^\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 REFERENCE = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s+.*)?$", re.MULTILINE)
-INLINE_CODE = re.compile(r"`[^`\n]*`")
+# A run of backticks up to the next run of the same length, so ``a ` b`` is one span.
+INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)")
 HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$", re.MULTILINE)
 EXPLICIT_ANCHOR = re.compile(r"<a\s+(?:id|name)=\"([^\"]+)\"")
 EXTERNAL = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
@@ -51,7 +52,8 @@ def anchors(path: Path, cache: dict[Path, set[str]]) -> set[str]:
         seen: dict[str, int] = {}
         found: set[str] = set()
         # Inline code in a heading keeps its text in the anchor (backticks are punctuation).
-        body = strip_code(path.read_text(encoding="utf-8"), inline=False)
+        text_of_file = path.read_text(encoding="utf-8")
+        body = strip_code(text_of_file, inline=False)
         for heading in HEADING.findall(body):
             text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)  # links keep their text
             text = re.sub(r"<[^>]+>", "", text).strip().lower()
@@ -59,8 +61,10 @@ def anchors(path: Path, cache: dict[Path, set[str]]) -> set[str]:
             count = seen.get(slug, 0)
             seen[slug] = count + 1
             found.add(slug if count == 0 else f"{slug}-{count}")
-        # GitHub also resolves an explicit `<a id="...">` anchor placed in the prose.
-        found.update(name.lower() for name in EXPLICIT_ANCHOR.findall(body))
+        # GitHub also resolves an explicit `<a id="...">` anchor placed in the prose; one written
+        # inside inline code is shown as text and is not an anchor.
+        prose = strip_code(text_of_file)
+        found.update(name.lower() for name in EXPLICIT_ANCHOR.findall(prose))
         cache[path] = found
     return cache[path]
 

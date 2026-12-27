@@ -1,4 +1,4 @@
-# The Imperium daemon as a long-lived server (docs/15-mobile-and-remote.md, "Running on a server").
+# The Imperium daemon as a long-lived server (docs/24-server.md).
 #
 # This file publishes nothing: the daemon's WebSocket stays on 127.0.0.1 inside the container. Reach
 # it over SSH (the socket folder below) or add docker-compose.tls.yml for the opt-in TLS listener.

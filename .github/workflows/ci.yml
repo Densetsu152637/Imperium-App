@@ -108,6 +108,8 @@ jobs:
       - uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
         with:
           globs: "**/*.md"
+      - name: Link check fixture tests
+        run: python3 scripts/ci/test-check-links.py
       # Offline, with nothing to download: GitHub's release downloads were failing on runners.
       - name: Check relative links
         run: python3 scripts/ci/check-links.py .
