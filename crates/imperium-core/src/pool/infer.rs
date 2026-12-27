@@ -40,6 +40,8 @@ pub(super) const APPROVAL_KEY: &str = "pool_key";
 
 /// Most requests one channel may have arriving or running at once.
 const MAX_HELD: usize = 32;
+/// Most bytes of request bodies one channel may have arriving or running at once.
+const MAX_HELD_BYTES: u64 = 4 * POOL_BODY_BYTES;
 
 /// The body of a `pool.infer`.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -143,6 +145,8 @@ pub(super) struct Calls {
     heard: Arc<Mutex<Instant>>,
     arriving: HashMap<u64, String>,
     running: HashMap<u64, AbortHandle>,
+    /// The size of each running call's request body.
+    sizes: HashMap<u64, usize>,
     out: mpsc::UnboundedSender<Value>,
     replies: mpsc::UnboundedReceiver<Value>,
 }
@@ -158,6 +162,7 @@ impl Calls {
             heard: Arc::new(Mutex::new(Instant::now())),
             arriving: HashMap::new(),
             running: HashMap::new(),
+            sizes: HashMap::new(),
             out,
             replies,
         }
@@ -194,6 +199,8 @@ impl Calls {
     /// Takes `message` if it is about a call; `false` when it is something else.
     pub(super) fn take(&mut self, message: &Value) -> bool {
         self.running.retain(|_, task| !task.is_finished());
+        let running = &self.running;
+        self.sizes.retain(|id, _| running.contains_key(id));
         if let Some(id) = message.get(CANCEL).and_then(Value::as_u64) {
             self.arriving.remove(&id);
             if let Some(task) = self.running.remove(&id) {
@@ -226,7 +233,14 @@ impl Calls {
         let held: usize = self.arriving.values().map(String::len).sum();
         let too_many = !self.arriving.contains_key(&id)
             && self.arriving.len() + self.running.len() >= MAX_HELD;
-        if too_many || (held + data.len()) as u64 > POOL_BODY_BYTES {
+        // An id in use would replace the call's handle, and the call could not be stopped.
+        let taken = self.running.contains_key(&id);
+        let all = held + data.len() + self.sizes.values().sum::<usize>();
+        if too_many
+            || taken
+            || (held + data.len()) as u64 > POOL_BODY_BYTES
+            || all as u64 > MAX_HELD_BYTES
+        {
             self.arriving.remove(&id);
             let why = "the request is over what this computer takes at once";
             let _ = self.out.send(json!({REPLY: {"id": id, "error": why}}));
@@ -236,6 +250,9 @@ impl Calls {
         body.push_str(data);
         if last && let Some(body) = self.arriving.remove(&id) {
             self.start(id, &body);
+            if self.running.contains_key(&id) {
+                self.sizes.insert(id, body.len());
+            }
         }
         true
     }
@@ -758,5 +775,19 @@ mod tests {
         tokio::task::yield_now().await;
         assert_eq!(running.load(Ordering::SeqCst), 0);
         assert!(!calls.take(&json!({"id": 1, "method": "pool.hello"})));
+    }
+
+    #[tokio::test]
+    async fn a_call_id_in_use_is_refused() {
+        let (mut calls, running) = calls(false);
+        let part = json!({PART: {"id": 1, "data": body(), "last": true}});
+        for _ in 0..100 {
+            assert!(calls.take(&part));
+        }
+        tokio::task::yield_now().await;
+        assert!(running.load(Ordering::SeqCst) <= 1);
+        drop(calls);
+        tokio::task::yield_now().await;
+        assert_eq!(running.load(Ordering::SeqCst), 0);
     }
 }
