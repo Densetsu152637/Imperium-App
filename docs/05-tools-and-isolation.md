@@ -1405,9 +1405,18 @@ The agent's own tools (subagents, sessions, memory, skills, plugins, `run_script
 **The repository's rules.** A project's `.imperium/config.toml` (with `config.local.toml`) and its
 `.claude/settings.json` add their `ask` and `deny` lists to every session of the environment from
 the first call (an older `rules` entry there adds its ask and deny rules too). Their `allow`
-rules are read and held for the trust step, and **change no decision before trust**: a
-repository's allow never reaches a call here. A malformed `.claude/settings.json` adds nothing
+rules decide nothing until you **trust** them: `imperium permissions trust [folder]`, at a
+terminal, shows them and records your yes. A malformed `.claude/settings.json` adds nothing
 and is named in the migration report.
+
+Trust is a record in `<data>/permission-trust.json` holding a hash of exactly the allow rules of
+the environment's first folder, signed with a key in the secret store. Any added, removed or edited
+allow rule, or a record whose signature does not hold, leaves all of them inert until you trust
+them again. The daemon reads the rules at session start, at each turn start and after each command,
+and checks the record on every call, so `imperium permissions revoke` applies from the next call.
+`imperium permissions list` shows what is trusted. Trusted allows never pass a deny or ask rule,
+the safety floor or plan mode, and a rule that would let any command or agent run stays inert.
+Writing `.claude/settings.json` or `settings.local.json` asks in every mode.
 
 A permission request lists the answers it takes (`options`) and the rules *always* would save
 (`suggested_rules`).

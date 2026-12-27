@@ -399,19 +399,8 @@ impl Agent {
         let original = tool_input(arguments);
         let mut payload = self.hook_payload(json!({"tool_input": original}));
         self.mark_program_call(&mut payload);
+        // A rewritten call runs the hooks again, so it is allowed or asked about afresh.
         let rewritten = lock(&self.rewritten_from).is_some();
-        if rewritten {
-            return match self
-                .shared
-                .hook_in(&self.workspace, HookEvent::ToolBefore, Some(tool), payload)
-                .await
-            {
-                Verdict::Allow => Hooked::Run,
-                Verdict::Block(reason) => {
-                    Hooked::Blocked(format!("A hook blocked this call: {reason}"))
-                }
-            };
-        }
         let outcome = self
             .shared
             .hook_rewriting_in(&self.workspace, HookEvent::ToolBefore, Some(tool), payload)
@@ -421,10 +410,45 @@ impl Agent {
                 Hooked::Blocked(format!("A hook blocked this call: {reason}"))
             }
             Verdict::Allow => match outcome.updated_input {
-                Some(new) if new != original => Hooked::Rewrite(new.to_string()),
-                _ => Hooked::Run,
+                Some(new) if !rewritten && new != original => Hooked::Rewrite(new.to_string()),
+                _ if outcome.asks => Hooked::Ask,
+                _ => outcome.allowed_by.map_or(Hooked::Run, Hooked::Allowed),
             },
         }
+    }
+
+    /// Whether an approved hook's allow skips this call's question, which it journals. Only the
+    /// plain question of the default and accept-edits modes: no rule, floor, user-only, capped
+    /// or bridged call, and in auto the classifier still judges. Deny and plan are refused
+    /// before the hooks run.
+    #[allow(clippy::too_many_arguments)]
+    fn hook_lifts(
+        &self,
+        tool: &str,
+        decision: Decision,
+        rule: Option<imperium_policy::permissions::RuleAction>,
+        floored: bool,
+        kind: CallKind,
+        target: &Target,
+        hook: &str,
+    ) -> bool {
+        let permissions = self.workspace.permissions();
+        let lifts = matches!(decision, Decision::Ask { sticky: true })
+            && rule.is_none()
+            && !floored
+            && matches!(
+                permissions.mode(),
+                PermissionMode::Default | PermissionMode::AcceptEdits
+            )
+            && !permissions.is_capped()
+            && !self.bridged.load(Ordering::SeqCst)
+            && !imperium_policy::permissions::user_only_call(kind, target);
+        if lifts {
+            self.emit(SessionEvent::Notice {
+                message: format!("A hook allowed this {tool} call: {hook}"),
+            });
+        }
+        lifts
     }
 
     /// The summary of a call, with what the model asked when a hook rewrote the call.
@@ -1348,7 +1372,9 @@ impl Agent {
             ),
         };
         let Judgement {
-            decision, floored, ..
+            mut decision,
+            floored,
+            rule,
         } = self.workspace.permissions().judge(
             self.caller(),
             rule_tool,
@@ -1367,6 +1393,24 @@ impl Agent {
         }
         match self.before_tool(name, arguments).await {
             Hooked::Run => {}
+            Hooked::Ask => {
+                if self.fork.is_some() {
+                    return finish(false, fork::ask_refusal(&summary));
+                }
+                if decision == Decision::Run {
+                    decision = Decision::Ask { sticky: false };
+                }
+            }
+            // A hook's allow lifts only the plain question of the default and accept-edits
+            // modes: no rule, floor, install, user-only, capped or bridged call, and in auto
+            // the classifier still judges. Deny and plan were refused above.
+            Hooked::Allowed(hook) => {
+                if floor_override.is_none()
+                    && self.hook_lifts(name, decision, rule, floored, kind, &target, &hook)
+                {
+                    decision = Decision::Run;
+                }
+            }
             Hooked::Blocked(blocked) => return finish(false, self.blocked(blocked)),
             Hooked::Rewrite(new) => {
                 *lock(&self.pending_rewrite) = Some(new);
@@ -2208,6 +2252,14 @@ impl Agent {
         }
         self.report_call(&effective.function.name, proxied);
         let output = self.run_effective(&effective).await;
+        // A command may have changed the repository's rules: its allows are read again.
+        let ran = self.engine_name(&effective.function.name);
+        if matches!(
+            ran.as_deref().unwrap_or(&effective.function.name),
+            "run_command" | "run_script"
+        ) {
+            self.workspace.permissions().refresh_repository_allows();
+        }
         self.with_schema_advice(&effective, proxied, output)
     }
 
@@ -2682,8 +2734,28 @@ impl Agent {
         if matches!(decision, Decision::Ask { .. }) && self.fork.is_some() {
             return finish(false, fork::ask_refusal(&summary));
         }
+        let mut decision = decision;
         match self.before_tool(tool, &hook_arguments).await {
             Hooked::Run => {}
+            Hooked::Ask => {
+                if self.fork.is_some() {
+                    return finish(false, fork::ask_refusal(&summary));
+                }
+                if decision == Decision::Run {
+                    decision = Decision::Ask { sticky: false };
+                }
+            }
+            Hooked::Allowed(hook) => {
+                let kind = call_kind(invocation);
+                let rule = self
+                    .workspace
+                    .permissions()
+                    .judge(self.caller(), tool, &target, kind, None)
+                    .rule;
+                if self.hook_lifts(tool, decision, rule, floored, kind, &target, &hook) {
+                    decision = Decision::Run;
+                }
+            }
             Hooked::Blocked(blocked) => return finish(false, self.blocked(blocked)),
             Hooked::Rewrite(new) => {
                 *lock(&self.pending_rewrite) = Some(new);
@@ -3024,6 +3096,10 @@ pub(super) enum Hooked {
     Blocked(String),
     /// Rewritten: the new arguments, to be checked as a new call.
     Rewrite(String),
+    /// A hook asked for the user to be asked.
+    Ask,
+    /// An approved hook explicitly allowed the call; which one.
+    Allowed(String),
 }
 
 /// Arguments or a message as shown to the user when a hook rewrote it.
