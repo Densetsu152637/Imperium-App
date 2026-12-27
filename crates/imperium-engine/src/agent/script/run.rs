@@ -14,6 +14,42 @@ struct Budgets {
     output: usize,
 }
 
+/// What a program cost, for the evaluation's record.
+#[derive(Debug, Default)]
+struct Spent {
+    /// Time spent waiting for the interpreter (the program's own calls left out).
+    exec: Duration,
+    /// Characters printed, before the output cap.
+    printed: u64,
+}
+
+/// A program's recorded outcome (`done`, `error`, `budget`, `stopped` or `crashed`) and, when it
+/// is not `done`, what kind of end it was.
+fn outcome_of(ended: &Ended) -> (&'static str, Option<&str>) {
+    match ended {
+        Ended::Done(Ok(())) => ("done", None),
+        Ended::Done(Err(error)) => match error {
+            ScriptError::Program { exc_type, .. } => {
+                let budget = matches!(exc_type.as_str(), "TimeoutError" | "MemoryError");
+                (if budget { "budget" } else { "error" }, Some(exc_type))
+            }
+            ScriptError::OutOfMemory => ("budget", Some("memory")),
+            ScriptError::TooManyRequests => ("budget", Some("suspensions")),
+            ScriptError::WallBudget => ("budget", Some("wall")),
+            ScriptError::Refused(_) => ("error", Some("refused")),
+            ScriptError::Misuse(_) => ("error", Some("misuse")),
+            ScriptError::Unavailable(_) => ("crashed", Some("unavailable")),
+            ScriptError::Misbehaved(_) => ("crashed", Some("misbehaved")),
+            ScriptError::Crashed(_) => ("crashed", Some("crashed")),
+            ScriptError::Unresponsive => ("crashed", Some("unresponsive")),
+        },
+        Ended::Stopped => ("stopped", None),
+        Ended::Declined => ("stopped", Some("declined")),
+        Ended::TooManyCalls(_) => ("budget", Some("calls")),
+        Ended::OutOfTime(_) => ("budget", Some("wall")),
+    }
+}
+
 impl Agent {
     /// Runs one `run_script` call: the tool's own hooks, the program, and its result. `name`
     /// and `arguments` are the call as the tool runner resolved it, so this file reads no raw
@@ -129,12 +165,19 @@ impl Agent {
         let begun = Instant::now();
         let mut printed = Printed::new(budgets.output);
         let mut made: Vec<Made> = Vec::new();
+        let mut spent = Spent::default();
         // Waiting for a free worker counts against the wall budget.
         let mut program = match tokio::time::timeout(budgets.wall, runner.start(code, limits)).await
         {
             Ok(Ok(program)) => program,
-            Ok(Err(error)) => return (false, format!("error: {error}")),
+            Ok(Err(error)) => {
+                let failed = Ended::Done(Err(error.clone()));
+                let (outcome, kind) = outcome_of(&failed);
+                self.note_program(call, &made, outcome, kind, &spent, begun);
+                return (false, format!("error: {error}"));
+            }
             Err(_) => {
+                self.note_program(call, &made, "budget", Some("no_worker"), &spent, begun);
                 return (
                     false,
                     "error: no worker was free in time, so the program did not run".to_string(),
@@ -149,8 +192,14 @@ impl Agent {
             }
             // The wall budget leaves out the time spent waiting on approvals.
             let deadline = begun + budgets.wall + self.program_waited();
-            match program.next_until(Some(deadline)).await {
-                ScriptEvent::Print(text) => printed.push(&text),
+            let asked = Instant::now();
+            let event = program.next_until(Some(deadline)).await;
+            spent.exec += asked.elapsed();
+            match event {
+                ScriptEvent::Print(text) => {
+                    spent.printed += text.chars().count() as u64;
+                    printed.push(&text);
+                }
                 ScriptEvent::NameLookup(name) => {
                     let function = self.lookup(&name, &mut handles);
                     if let Err(error) = program.resume_name(function).await {
@@ -216,7 +265,45 @@ impl Agent {
                 program.finish().await;
             }
         }
+        let (outcome, kind) = outcome_of(&ended);
+        self.note_program(call, &made, outcome, kind, &spent, begun);
         assemble(&ended, printed, &made)
+    }
+
+    /// Tells the evaluation's watcher, if any, how a program ended.
+    fn note_program(
+        &self,
+        call: &ToolCall,
+        made: &[Made],
+        outcome: &str,
+        error_kind: Option<&str>,
+        spent: &Spent,
+        begun: Instant,
+    ) {
+        let Some(watch) = self
+            .shared
+            .tool_edits
+            .as_ref()
+            .and_then(|editing| editing.watch.as_ref())
+        else {
+            return;
+        };
+        let millis = |time: Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
+        watch.program(EvalProgram {
+            call: call.id.clone(),
+            inner: made
+                .iter()
+                .map(|made| EvalInnerCall {
+                    name: made.tool.clone(),
+                    ok: made.ok,
+                })
+                .collect(),
+            outcome: outcome.to_string(),
+            exec_ms: millis(spent.exec),
+            wall_ms: millis(begun.elapsed()),
+            output_chars: spent.printed,
+            error_kind: error_kind.map(str::to_string),
+        });
     }
 
     /// Answers a name the program read: a host function when the program may call a tool of

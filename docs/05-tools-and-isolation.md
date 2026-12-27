@@ -824,6 +824,11 @@ files) and allowed in plan mode.
 
 ### Programs (code mode)
 
+One exception to "no process where the workspace starts none": in an evaluation session asked for
+code mode, the script worker starts, because it is confined by the OS and every capability it has
+goes through dispatch. The workspace still starts no other process, so a command a program calls
+is refused.
+
 `run_script` runs a short Python program in a confined worker process, one per program (see
 [03](03-agent-engine.md#programs-code-mode) for the tool and its budgets). The program has no
 file, network, environment or process capability of its own: it reaches the world only by

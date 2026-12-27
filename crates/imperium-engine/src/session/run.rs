@@ -52,6 +52,7 @@ pub(super) struct Started {
     pub(super) subagent_harnesses: Option<Arc<dyn crate::ratio::SubagentHarnesses>>,
     pub(super) authored: Option<crate::ratio::AuthoredConfig>,
     pub(super) script: Option<Arc<dyn imperium_script::ScriptRunner>>,
+    pub(super) script_confined: bool,
     #[cfg(feature = "testing")]
     pub(super) read_gate: Option<Arc<dyn crate::ReadGate>>,
 }
@@ -262,6 +263,7 @@ fn build_shared(
             .authored
             .map(|authored| crate::ratio::AuthoredStore::new(authored, &config.journal_path)),
         script: started.script,
+        script_confined: started.script_confined,
         #[cfg(feature = "testing")]
         read_gate: started.read_gate,
         tool_edits: (started.tool_watch.is_some()

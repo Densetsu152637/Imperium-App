@@ -127,6 +127,8 @@ pub(crate) struct Shared {
     pub(crate) authored: Option<crate::ratio::AuthoredStore>,
     /// Starts the programs of `run_script`; `None` when code mode is not available.
     pub script: Option<Arc<dyn imperium_script::ScriptRunner>>,
+    /// See [`super::SessionOptions::script_confined`].
+    pub script_confined: bool,
     /// Held by every read of a parallel run before it reads (tests only).
     #[cfg(feature = "testing")]
     pub read_gate: Option<Arc<dyn crate::ReadGate>>,

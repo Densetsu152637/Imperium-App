@@ -13,6 +13,10 @@ pub(super) struct EarlyHarness {
     pub notice: Option<String>,
 }
 
+/// Why a run with the `code_mode` flag has no `run_script`.
+const MISSING_WORKER: &str = "code mode is unavailable: the worker imperium-script is not \
+                              installed beside the daemon (IMPERIUM_SCRIPT_WORKER names it)";
+
 impl EarlyHarness {
     pub(super) fn new(
         spec: String,
@@ -1205,6 +1209,33 @@ impl DaemonState {
         let attended = eval
             .as_ref()
             .map_or_else(|| session_attended(&options), |eval| eval.flags.attended);
+        // For both kinds, a runner exists only when code mode is on or `auto` and the worker
+        // is installed beside the daemon.
+        let script = match &eval {
+            // A run takes code mode from its own flag, never the user's setting.
+            Some(eval) => {
+                let harness = imperium_config::HarnessSettings {
+                    code_mode: eval.flags.code_mode,
+                    script_workers: self.settings().harness.script_workers,
+                    ..imperium_config::HarnessSettings::default()
+                };
+                let runner =
+                    crate::code_mode::runner(&self.paths, &self.workspaces_root(), &harness);
+                if runner.is_none() && harness.code_mode != imperium_config::HarnessMode::Off {
+                    // Never run elsewhere: `on` is refused, `auto` goes without.
+                    if harness.code_mode == imperium_config::HarnessMode::On {
+                        return Err(CreateError::Start(MISSING_WORKER.to_string()));
+                    }
+                    eval.run.warn(MISSING_WORKER);
+                }
+                runner
+            }
+            None => crate::code_mode::runner(
+                &self.paths,
+                &self.workspaces_root(),
+                &self.settings().harness,
+            ),
+        };
         let eval_flags = eval.as_ref().map(|eval| eval.flags.clone());
         // A run's Ratio harness: only when the user's own
         // configuration turns `ratio.enabled` on and the environment's does not turn it off.
@@ -1488,6 +1519,10 @@ impl DaemonState {
                         result_spill: flags.result_spill,
                         clear_stale_results: flags.clear_stale_results,
                         parallel_reads: flags.parallel_reads,
+                        code_mode: flags.code_mode,
+                        script_calls: flags.script_calls,
+                        script_exec_secs: flags.script_exec_secs,
+                        script_output_chars: flags.script_output_chars,
                         ..imperium_config::HarnessSettings::default()
                     },
                     None => self.settings().harness.clone(),
@@ -1566,17 +1601,10 @@ impl DaemonState {
                             &self.settings().endpoints,
                         ),
                     }),
-                // An evaluation session is given no runner (code mode there waits for the
-                // throwaway sandbox); for the rest, a runner exists only when code mode is on or
-                // `auto` and the worker is installed beside the daemon.
-                script: match &eval {
-                    Some(_) => None,
-                    None => crate::code_mode::runner(
-                        &self.paths,
-                        &self.workspaces_root(),
-                        &self.settings().harness,
-                    ),
-                },
+                script,
+                // The worker is OS-confined and each of its calls goes through dispatch, so a
+                // run's programs start although its workspace starts no process here.
+                script_confined: eval.is_some(),
                 // `read_gate` exists only with the engine's `testing` feature.
                 ..imperium_engine::SessionOptions::default()
             },

@@ -187,8 +187,11 @@ pub struct SessionOptions {
     /// `run_harness`). Without it, the default, neither tool exists.
     pub authored: Option<crate::ratio::AuthoredConfig>,
     /// Starts the programs of `run_script` (code mode). Without one the tool is never offered,
-    /// whatever `harness.code_mode` says: an evaluation session, for one, is given none.
+    /// whatever `harness.code_mode` says.
     pub script: Option<Arc<dyn imperium_script::ScriptRunner>>,
+    /// The runner's worker is OS-confined, so programs start even where the workspace allows no
+    /// host process (evaluation sessions). Commands a program calls stay refused there.
+    pub script_confined: bool,
     /// Held by every read a step runs ahead together before it reads (tests only).
     #[cfg(feature = "testing")]
     pub read_gate: Option<Arc<dyn crate::ReadGate>>,

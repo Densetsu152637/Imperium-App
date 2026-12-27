@@ -225,6 +225,12 @@ jobs:
       # The container sandbox's tests use this image and never pull one themselves.
       - if: runner.os == 'Linux'
         run: docker pull debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+      # The headless code mode tests run real programs in the worker.
+      - name: Build the script worker
+        shell: bash
+        run: |
+          cargo build --locked -p imperium-script-worker
+          echo "IMPERIUM_SCRIPT_WORKER=$PWD/target/debug/imperium-script${{ runner.os == 'Windows' && '.exe' || '' }}" >> "$GITHUB_ENV"
       - shell: bash
         env:
           # The OS isolation tier's tests must run here (bubblewrap, Seatbelt), not skip.

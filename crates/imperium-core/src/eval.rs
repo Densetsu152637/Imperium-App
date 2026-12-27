@@ -405,7 +405,18 @@ impl Prepared {
         let subagent_replay = replay
             .clone()
             .map(|replay| -> Arc<dyn SubagentReplay> { replay });
+        if flags.code_mode != HarnessMode::Off {
+            let on = flags.code_mode == HarnessMode::On || options.model.local;
+            record::lock(&record).code_mode = Some(imperium_protocol::methods::EvalCodeMode {
+                mode: if on { "on" } else { "auto" }.to_string(),
+                programs: Vec::new(),
+            });
+        }
         let flags = LoopFlags {
+            code_mode: match flags.code_mode {
+                HarnessMode::Auto if options.model.local => HarnessMode::On,
+                other => other,
+            },
             // `auto` means on for a model that runs on this machine, which the engine cannot
             // tell here (it has no local runtime), so the request says it.
             harness: match flags.harness {
@@ -642,6 +653,13 @@ impl EvalRun {
         self.variant.tools.clone()
     }
 
+    /// Adds a line to the result's warnings.
+    pub(crate) fn warn(&self, message: &str) {
+        record::lock(&self.record)
+            .warnings
+            .push(message.to_string());
+    }
+
     /// What the engine reports about the root agent's tools.
     pub(crate) fn tool_watch(&self) -> Arc<dyn ToolWatch> {
         Arc::new(Watch {
@@ -805,7 +823,7 @@ impl EvalRun {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone(),
-            code_mode: None,
+            code_mode: record.code_mode.clone(),
             task_scope: None,
         }
     }
