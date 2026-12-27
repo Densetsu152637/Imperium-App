@@ -158,15 +158,30 @@ impl Agent {
                 Some(RuleAction::Deny | RuleAction::Ask)
             )
         });
-        let offer = placer
-            .offer(RemoteAsk {
-                worker: id.clone(),
-                model,
-                session: self.shared.session_id.clone(),
-                project: root,
-                guarded,
-            })
-            .await?;
+        // Registered so that cancelling this agent, and a stop, reach it, also
+        // while the project is still on its way there.
+        let cancel = ::ratio::CancelToken::new();
+        let shared = Arc::clone(&self.shared);
+        let _cancel_entry = crate::ratio::CancelEntry::register(
+            &shared.ratio_cancels,
+            &self.id,
+            cancel.clone(),
+            Arc::new(::ratio::frame::Scope::session()),
+        );
+        self.shared
+            .agents
+            .save_conversation(&self.id, &checkpoint(&brief, &name, &[]));
+        let offering = placer.offer(RemoteAsk {
+            worker: id.clone(),
+            model,
+            session: self.shared.session_id.clone(),
+            project: root,
+            guarded,
+        });
+        let offer = match self.unless_halted(&cancel, offering).await {
+            Ok(offer) => offer?,
+            Err(halt) => return Ok(halt),
+        };
         if !offer.approved() {
             let question = question(&name, offer.sent(), &offer.left_out());
             let answer = self.confirm_with_user("pool_dispatch", &question).await;
@@ -174,7 +189,12 @@ impl Agent {
                 return Err("the user did not allow this project to be sent".into());
             }
         }
-        let mut task: Box<dyn RemoteTask> = offer.start(brief.clone()).await?;
+        // Dropping the start cancels on the worker what it has begun.
+        let starting = offer.start(brief.clone());
+        let mut task: Box<dyn RemoteTask> = match self.unless_halted(&cancel, starting).await {
+            Ok(task) => task?,
+            Err(halt) => return Ok(halt),
+        };
         let (task_id, lease_s) = task.sent_as();
         let sent = PoolTask {
             peer: id,
@@ -188,15 +208,6 @@ impl Agent {
         self.shared
             .agents
             .save_conversation(&self.id, &checkpoint(&brief, &name, &calls));
-        // Registered so that cancelling this agent, and a stop, reach it.
-        let cancel = ::ratio::CancelToken::new();
-        let shared = Arc::clone(&self.shared);
-        let _cancel_entry = crate::ratio::CancelEntry::register(
-            &shared.ratio_cancels,
-            &self.id,
-            cancel.clone(),
-            Arc::new(::ratio::frame::Scope::session()),
-        );
         let mut reported = 0_usize;
         loop {
             let event = {
@@ -276,6 +287,24 @@ impl Agent {
 }
 
 impl Agent {
+    /// Awaits `work`, dropping it when the task is to be given up first.
+    async fn unless_halted<F: std::future::Future>(
+        &mut self,
+        cancel: &::ratio::CancelToken,
+        work: F,
+    ) -> Result<F::Output, Ended> {
+        tokio::pin!(work);
+        loop {
+            if let Some(halt) = self.halt_of_remote(cancel) {
+                return Err(halt);
+            }
+            tokio::select! {
+                output = &mut work => return Ok(output),
+                () = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
+            }
+        }
+    }
+
     /// Why a task on a worker is to be given up now, if it is.
     fn halt_of_remote(&self, cancel: &::ratio::CancelToken) -> Option<Ended> {
         if self.shared.controls.is_stopped() || self.pause_requested() {
