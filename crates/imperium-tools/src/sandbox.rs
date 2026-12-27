@@ -575,7 +575,7 @@ impl Throwaway {
         self.backend.name()
     }
 
-    /// The confined process for `command` (`sh -c`), in `cwd`, which must be the run's copy or a
+    /// The confined process for `command` (`sh -c`; `cmd /C` on Windows), in `cwd`, which must be the run's copy or a
     /// folder inside it: a command is never built for a host folder, and never unconfined.
     fn command(&self, cwd: &Path, command: &str) -> Result<Command, ToolError> {
         let inside = |root: &Path| {
@@ -591,11 +591,16 @@ impl Throwaway {
                 cwd.display()
             )));
         }
-        let mut spec = imperium_sandbox::SandboxSpec::new(
-            self.run.clone(),
-            OsString::from("/bin/sh"),
-            vec![OsString::from("-c"), OsString::from(command)],
-        );
+        // The shell of an unsandboxed command on this OS ([`crate::CommandShell::HOST`]).
+        let (program, flags): (&str, &[&str]) = if cfg!(windows) {
+            ("cmd.exe", &["/D", "/C"])
+        } else {
+            ("/bin/sh", &["-c"])
+        };
+        let mut args: Vec<OsString> = flags.iter().map(OsString::from).collect();
+        args.push(OsString::from(command));
+        let mut spec =
+            imperium_sandbox::SandboxSpec::new(self.run.clone(), OsString::from(program), args);
         spec.cwd = cwd.to_path_buf();
         spec.env.clone_from(&self.env);
         spec.network = self.network;
@@ -3232,7 +3237,10 @@ mod tests {
         assert_eq!(process.as_std().get_program(), "confined-marker");
         let specs = backend.0.lock().unwrap().clone();
         assert_eq!(specs.len(), 1);
-        assert_eq!(specs[0].program, "/bin/sh");
+        assert_eq!(
+            specs[0].program,
+            if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }
+        );
         assert_eq!(
             specs[0].args,
             vec![OsString::from("-c"), OsString::from("ls")]

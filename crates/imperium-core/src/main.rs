@@ -138,6 +138,8 @@ fn main() -> anyhow::Result<()> {
     {
         std::process::exit(imperium_lookup::run_serve(std::env::args_os().skip(2)));
     }
+    // Before anything reads the environment: a confined command starts through this program.
+    imperium_core::run_sandbox_launcher_if_asked();
     imperium_core::run_pty_supervisor_if_asked();
     imperium_core::run_limit_if_asked();
     imperium_core::run_runtime_promote_if_asked();

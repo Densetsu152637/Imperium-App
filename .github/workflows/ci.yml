@@ -274,14 +274,17 @@ jobs:
           else
             IMPERIUM_REQUIRE_CAS=1 cargo test --locked -p imperium-core --test cas_tool -- --nocapture
           fi
-      # The headless tests read the same flag, and a headless run has no backend on Windows yet, so
-      # there the suite is required on its own. It opens the runner's Python to the AppContainer.
+      # The workspace's tests do not require the sandbox on Windows, so the escape suite (which
+      # opens the runner's Python to the AppContainer) and the headless tests are required here.
       - name: Throwaway sandbox escape suite (AppContainer)
         if: runner.os == 'Windows'
         shell: bash
         env:
           IMPERIUM_REQUIRE_THROWAWAY: '1'
-        run: cargo test --locked -p imperium-sandbox --test escape -- --nocapture --test-threads=1
+        run: |
+          cargo test --locked -p imperium-sandbox --test escape -- --nocapture --test-threads=1
+          cargo test --locked -p imperium-cli --test headless_eval -- --test-threads=1
+          cargo test --locked -p imperium-cli --test sandbox_exec_windows
 
   # A pull request into a release train runs lint and typechecking only.
   web:

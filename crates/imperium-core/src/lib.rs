@@ -216,3 +216,4 @@ mod unattended;
 pub use eval::evaluation;
 pub use eval::suite as eval_suite;
 pub use eval::trace as eval_trace;
+pub use eval::{run_sandbox_launcher_if_asked, set_sandbox_launcher};

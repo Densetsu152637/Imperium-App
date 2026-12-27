@@ -19,7 +19,7 @@ use imperium_config::Paths;
 use imperium_limits::Caps;
 use imperium_sandbox::{
     ApplyOptions, Backend, Bubblewrap, Container, CopyOptions, EnvSpec, ExecOptions, FinishOptions,
-    HostPaths, Outcome, PrepareOptions, Probe, RunRoot, SandboxSpec, build_environment,
+    HostPaths, Outcome, PrepareOptions, Probe, RunRoot, SandboxSpec, Seatbelt, build_environment,
     canonical_path, default_path_dirs, execute, folder_size, host_limits, sweep,
 };
 use serde::Serialize;
@@ -83,7 +83,7 @@ pub struct ExecArgs {
     /// The command's time limit, in seconds.
     #[arg(long, default_value_t = 600)]
     timeout_s: u64,
-    /// Which backend to use (only `bwrap` exists so far).
+    /// Which backend to use (`auto`: the one of this OS).
     #[arg(long, value_enum, default_value = "auto")]
     backend: BackendChoice,
     /// After the command, write the copy's changes back onto the workspace.
@@ -157,13 +157,8 @@ fn caps(memory_mb: Option<u64>, processes: Option<u32>) -> Caps {
     }
 }
 
-/// Whether `sandbox exec` and `status` use the AppContainer on Windows. Off until the backend's
-/// tests have passed there; meanwhile no command runs in it.
-#[cfg(windows)]
-const APPCONTAINER_ON: bool = false;
-
-/// This machine's backend, and the bubblewrap program it runs, if it is that one. On Windows that is
-/// the AppContainer when it is switched on ([`APPCONTAINER_ON`]) and bubblewrap was not asked for.
+/// This machine's backend, and the bubblewrap program it runs, if it is that one. `auto` takes the
+/// backend headless runs use: bubblewrap on Linux, Seatbelt on macOS, the AppContainer on Windows.
 struct Found {
     backend: Box<dyn Backend>,
     bubblewrap: Option<PathBuf>,
@@ -172,7 +167,8 @@ struct Found {
 }
 
 fn discover(root: &RunRoot, choice: BackendChoice, untrusted: &[&Path]) -> anyhow::Result<Found> {
-    if APPCONTAINER_ON && matches!(choice, BackendChoice::Auto) {
+    #[cfg(windows)]
+    if matches!(choice, BackendChoice::Auto) {
         // The launcher is this command again: `exec` hands its arguments over first thing.
         let launcher = (
             std::env::current_exe().context("finding this program")?,
@@ -180,6 +176,13 @@ fn discover(root: &RunRoot, choice: BackendChoice, untrusted: &[&Path]) -> anyho
         );
         return Ok(Found {
             backend: Box::new(imperium_sandbox::AppContainer::new(root.clone(), launcher)),
+            bubblewrap: None,
+            from_path: false,
+        });
+    }
+    if cfg!(target_os = "macos") && matches!(choice, BackendChoice::Auto) {
+        return Ok(Found {
+            backend: Box::new(Seatbelt::discover(root.clone())),
             bubblewrap: None,
             from_path: false,
         });
@@ -232,7 +235,7 @@ fn container(paths: &Paths, caps: Caps, untrusted: &[&Path]) -> Result<Found, St
 /// `imperium sandbox exec`. Returns the exit code to leave with.
 pub fn exec(args: ExecArgs) -> anyhow::Result<i32> {
     #[cfg(windows)]
-    if APPCONTAINER_ON && let Some(code) = imperium_sandbox::run_if_launcher(&args.command) {
+    if let Some(code) = imperium_sandbox::run_if_launcher(&args.command) {
         return Ok(code);
     }
     let paths = Paths::from_env()?;
