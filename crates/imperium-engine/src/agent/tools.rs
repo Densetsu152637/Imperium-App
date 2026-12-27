@@ -2766,7 +2766,9 @@ impl Agent {
             return denied;
         }
         self.report_call(&effective.function.name, proxied);
-        let (output, hits) = imperium_tools::hits::collect(self.run_effective(&effective)).await;
+        // Boxed: `collect` would hold the call's future twice (see `run_turn_with`).
+        let (output, hits) =
+            imperium_tools::hits::collect(Box::pin(self.run_effective(&effective))).await;
         self.note_hits(&effective.id, hits);
         // A command may have changed the repository's rules: its allows are read again.
         let ran = self.engine_name(&effective.function.name);
@@ -2783,7 +2785,7 @@ impl Agent {
     async fn run_effective(&mut self, call: &ToolCall) -> String {
         *lock(&self.pending_rewrite) = None;
         *lock(&self.ran_rewritten) = None;
-        let output = self.run_tool_once(call).await;
+        let output = Box::pin(self.run_tool_once(call)).await;
         let Some(arguments) = lock(&self.pending_rewrite).take() else {
             return output;
         };
@@ -2799,7 +2801,7 @@ impl Agent {
         rewritten.function.arguments = arguments;
         let mark = self.mark_rewritten(original);
         *lock(&self.ran_rewritten) = Some(rewritten.function.arguments.clone());
-        let output = self.run_tool_once(&rewritten).await;
+        let output = Box::pin(self.run_tool_once(&rewritten)).await;
         drop(mark);
         *lock(&self.pending_rewrite) = None;
         format!("{REWRITE_NOTE}{output}")

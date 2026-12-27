@@ -76,6 +76,11 @@ impl Agent {
     /// Runs one turn: model calls and tool calls until the model answers without tools.
     /// `context` (recalled memories) is given to the model before the message but not shown
     /// as part of it.
+    ///
+    /// The turn's futures nest: a tool call runs harnesses and subagents, which run turns and
+    /// tool calls of their own. In a debug build a frame holds temporaries the size of the future
+    /// it awaits, so one large future overflows a 2 MiB thread stack. The wide joints of this
+    /// chain are therefore boxed (`Box::pin`); keep a new branch of it boxed too.
     pub(crate) async fn run_turn(&mut self, text: String, context: Option<String>) -> TurnOutcome {
         self.run_turn_with(text, Vec::new(), context).await
     }
@@ -116,7 +121,7 @@ impl Agent {
             self.shared.begin_running_turn();
         }
         self.start_native_turn(text, attachments, context).await;
-        self.run_steps().await
+        Box::pin(self.run_steps()).await
     }
 
     /// Goes on with a turn a stop halted before the daemon restarted: its message and finished
@@ -145,7 +150,7 @@ impl Agent {
         self.refresh_loader_text();
         // It goes on as a turn of the native loop: its rounds are kept again.
         self.shared.begin_running_turn();
-        self.run_steps().await
+        Box::pin(self.run_steps()).await
     }
 
     /// The turn's model calls and their tool calls, to its end.
@@ -156,7 +161,7 @@ impl Agent {
         let max_steps = self.step_cap();
         let last_step = if max_steps == 0 { u32::MAX } else { max_steps };
         for step in 1..=last_step {
-            if let ControlFlow::Break(outcome) = self.run_step(&mut run, step).await {
+            if let ControlFlow::Break(outcome) = Box::pin(self.run_step(&mut run, step)).await {
                 return outcome;
             }
         }
@@ -234,13 +239,12 @@ impl Agent {
             && let Some(harness) = ratio_harness
         {
             return ControlFlow::Break(
-                self.run_ratio_turn(&harness, None, text, attachments, context)
-                    .await,
+                Box::pin(self.run_ratio_turn(&harness, None, text, attachments, context)).await,
             );
         }
         if let Some(sub) = self.ratio.clone() {
             return ControlFlow::Break(
-                self.run_ratio_turn(&sub.harness, Some(&sub), text, attachments, context)
+                Box::pin(self.run_ratio_turn(&sub.harness, Some(&sub), text, attachments, context))
                     .await,
             );
         }

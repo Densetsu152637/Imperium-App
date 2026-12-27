@@ -455,7 +455,8 @@ impl Agent {
     ) -> crate::ratio::HarnessRun {
         let turn =
             crate::ratio::run_harness_turn(harness, side, text, i64::try_from(index).unwrap_or(0));
-        let mut turn = std::pin::pin!(turn);
+        // Both boxed: this loop sits under every turn of a harness (see `run_turn_with`).
+        let mut turn = Box::pin(turn);
         loop {
             tokio::select! {
                 done = &mut turn => break done,
@@ -465,7 +466,7 @@ impl Agent {
                         drop(job);
                         continue;
                     }
-                    self.serve_dispatch(job, watch).await;
+                    Box::pin(self.serve_dispatch(job, watch)).await;
                     if self.turn_declined() {
                         watch.stop(super::run::DECLINED_NOTICE);
                     }
