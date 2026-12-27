@@ -15,6 +15,9 @@ pub struct SessionMarks {
     /// The schedule run the session is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<ScheduleRunRef>,
+    /// Set once that run is over; none in older records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_over: Option<bool>,
     /// The session kind, such as a workflow run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
@@ -41,6 +44,7 @@ impl SessionMarks {
         }
         SessionMarks {
             schedule: key(meta, "schedule"),
+            schedule_over: key(meta, "schedule_over"),
             kind: key(meta, "kind"),
             workflow: key(meta, "workflow"),
             imported_from: key(meta, "imported_from"),
@@ -70,6 +74,7 @@ impl SessionMarks {
     pub(super) fn write_into(&self, meta: &mut Map<String, Value>) {
         for name in [
             "schedule",
+            "schedule_over",
             "kind",
             "workflow",
             "imported_from",

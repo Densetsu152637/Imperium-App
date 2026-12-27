@@ -181,7 +181,8 @@ impl Scheduler {
             .tasks
             .get(id)
             .ok_or_else(|| format!("no schedule named {id:?}"))?;
-        if let Some(waiting) = lock(&self.deferred).get(id) {
+        // Held runs are keyed by run id, so that two of one schedule can wait at once.
+        if let Some(waiting) = lock(&self.deferred).values().find(|run| run.id == id) {
             waiting.run_now.release();
             return Ok(true);
         }
@@ -517,6 +518,8 @@ impl Scheduler {
             }
             session.stop();
         }
+        // What the user does in the session from here on is not the run's.
+        super::run_over(daemon, &session, task.workflow.is_none());
         let stopped = |reason: &str| Outcome {
             reason: Some(reason.into()),
             ..Outcome::new("stopped", reason.into())
@@ -570,6 +573,8 @@ impl Drop for SpendingEntry<'_> {
 struct AgentTurn {
     session: Arc<imperium_engine::Session>,
     message_id: String,
+    /// Off once the message is to stay: it ran, or it waits for a stopped agent.
+    armed: bool,
 }
 
 impl AgentTurn {
@@ -594,6 +599,9 @@ impl AgentTurn {
 
 impl Drop for AgentTurn {
     fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
         self.session.withdraw_message(&self.message_id);
         if self.running()
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
@@ -637,9 +645,10 @@ async fn deliver_to_agent(
     );
     let message_id = imperium_engine::daemon_turn_id(&session.reserve_message_id());
     let held = session.is_stopped() || session.status().0 == SessionStatus::Paused;
-    let turn = AgentTurn {
+    let mut turn = AgentTurn {
         session: Arc::clone(&session),
         message_id: message_id.clone(),
+        armed: true,
     };
     daemon
         .approvals()
@@ -649,12 +658,14 @@ async fn deliver_to_agent(
     }
     if held {
         // It runs when the agent is resumed, under the same hold.
+        turn.armed = false;
         return Outcome {
             delivery: Some(RunOutcome::Held),
             ..Outcome::new("completed", "held for the stopped agent".into())
         };
     }
     turn.ended().await;
+    turn.armed = false;
     Outcome {
         delivery: Some(RunOutcome::Delivered),
         session_id: Some(session.id().to_string()),

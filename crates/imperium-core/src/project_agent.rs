@@ -383,6 +383,19 @@ impl ProjectAgents {
             .collect()
     }
 
+    /// The sessions of every running agent, of a project or of an environment.
+    pub(crate) fn all_agent_sessions(&self) -> Vec<Arc<Session>> {
+        let mut sessions = self.environment_agent_sessions();
+        sessions.extend(
+            self.agents
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .values()
+                .cloned(),
+        );
+        sessions
+    }
+
     /// The running agents of one environment: agent id and session, by agent id.
     pub fn agents_of(&self, environment_id: &str) -> Vec<(String, Arc<Session>)> {
         let mut agents: Vec<_> = self

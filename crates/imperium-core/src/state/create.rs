@@ -1766,8 +1766,12 @@ impl DaemonState {
             .join("sessions")
             .join(format!("{id}.jsonl"));
         // A scheduled run's turn that the daemon stopped under does not go on: the budget and
-        // the stop that held it were in that daemon.
-        if resume && options.schedule.is_none() && placement.marks.schedule.is_some() {
+        // the stop that held it were in that daemon. Turns after the run are the user's.
+        if resume
+            && options.schedule.is_none()
+            && placement.marks.schedule.is_some()
+            && placement.marks.schedule_over != Some(true)
+        {
             imperium_engine::forget_running_turn_of(&journal_path);
         }
         // Recorded with the session, so a later change of the default does not reach it.
