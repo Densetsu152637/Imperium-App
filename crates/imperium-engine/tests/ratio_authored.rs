@@ -653,6 +653,36 @@ async fn a_question_the_session_outgrew_is_asked_again() {
     }
 }
 
+/// A folder opened beside the project (`/add-dir`) is part of what the user approves: opening
+/// one while the question is open asks again, naming it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_added_folder_is_shown_and_asks_again() {
+    let other = tempfile::Builder::new()
+        .prefix("added-folder-")
+        .tempdir()
+        .unwrap();
+    let folder = other.path().to_path_buf();
+    let adds: Answer = Box::new(move |session| {
+        session
+            .workspace()
+            .permissions()
+            .add_session_folder(folder.clone());
+        Some(PermissionDecision::AllowForSession)
+    });
+    let case = Case {
+        mode: PermissionMode::Default,
+        answers: vec![adds, answer(PermissionDecision::Allow)],
+        ..Case::default()
+    };
+    let rounds = vec![vec![write("reach", REACHING)], vec![as_caller("reads")]];
+    let seen = run(case, rounds).await;
+    let questions = seen.questions();
+    assert_eq!(questions.len(), 2, "{questions:?}");
+    let name = other.path().file_name().unwrap().to_string_lossy();
+    assert!(!questions[0].contains(&*name), "{}", questions[0]);
+    assert!(questions[1].contains(&*name), "{}", questions[1]);
+}
+
 /// A run stays within the mode it was approved in: once the user widens the session while it runs,
 /// a write the session itself would no longer ask about still asks.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

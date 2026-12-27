@@ -117,6 +117,17 @@ fn over_limit(mut used: Vec<(Key, Instant)>, max: usize) -> Vec<Key> {
     used.into_iter().take(extra).map(|entry| entry.0).collect()
 }
 
+/// Whether [`reap`] leaves a live server where it is.
+fn stays(
+    allowed: &Result<(u8, Sandbox), (LangServerState, String)>,
+    stricter: bool,
+    idle: bool,
+) -> bool {
+    // Refused only because a command runs: the server is frozen until it ends, not stopped.
+    let held = matches!(allowed, Err((LangServerState::Stopped, _)));
+    held || (allowed.is_ok() && !stricter && !idle)
+}
+
 /// The wait before a restart, or `None` when the server stays paused.
 fn backoff(crashes: usize) -> Option<Duration> {
     (crashes < CRASHES).then(|| Duration::from_secs(if crashes <= 1 { 1 } else { 5 }))
@@ -208,9 +219,7 @@ fn reap(state: &Arc<DaemonState>) {
         let allowed = gate(state, &key.0, &key.1);
         let stricter = matches!(&allowed, Ok((wanted, _)) if *wanted > tier);
         let idle = used.elapsed() > IDLE;
-        // Refused only because a command runs: the server is frozen until it ends, not stopped.
-        let held = matches!(&allowed, Err((LangServerState::Stopped, _)));
-        if ended.is_none() && (held || (allowed.is_ok() && !stricter && !idle)) {
+        if ended.is_none() && stays(&allowed, stricter, idle) {
             continue;
         }
         let mut inner = state.lang.lock();
@@ -963,6 +972,16 @@ mod tests {
         assert!(over_limit(used, 5).is_empty());
         assert!(backoff(1).is_some() && backoff(2).is_some());
         assert_eq!(backoff(3), None);
+    }
+
+    #[test]
+    fn a_server_held_for_a_command_is_left_running() {
+        let refused = |state| Err((state, String::new()));
+        assert!(stays(&refused(LangServerState::Stopped), false, true));
+        assert!(!stays(&refused(LangServerState::Paused), false, false));
+        assert!(stays(&Ok((0, Sandbox::Policy)), false, false));
+        assert!(!stays(&Ok((0, Sandbox::Policy)), false, true));
+        assert!(!stays(&Ok((1, Sandbox::Policy)), true, false));
     }
 }
 
