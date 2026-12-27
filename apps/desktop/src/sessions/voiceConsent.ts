@@ -15,6 +15,11 @@ export type ConsentAsk = { endpoint: string; origin: string; kind: ConsentKind }
 export const needsConsent = (error: unknown): boolean =>
   typeof error === "object" && error !== null && (error as { code?: unknown }).code === VOICE_CONSENT_REQUIRED;
 
+/** The voice status while a recording is transcribed: names the host when it is a hosted one. */
+export function transcribingText(target: VoiceTargetResult | null): string {
+  return target?.target === "hosted" && target.host ? `Transcribing on ${target.host}…` : "Transcribing…";
+}
+
 /** What the card says: where it goes and what is sent. */
 export function consentText(ask: ConsentAsk): string {
   const sent = ask.kind === "audio" ? "your recorded audio" : "the text of the reply";

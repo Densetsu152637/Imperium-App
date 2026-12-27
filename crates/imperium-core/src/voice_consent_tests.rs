@@ -112,3 +112,43 @@ async fn a_redirect_is_an_error_and_is_not_followed() {
     assert!(error.to_string().contains("redirect"), "{error}");
     served.await.unwrap();
 }
+
+#[tokio::test]
+async fn hosted_transcription_sends_nothing_without_consent_or_once_back_on_local() {
+    use base64::Engine;
+    use imperium_config::{Config, Layer, Paths, Source};
+    // Not a loopback address, so consent is needed; a request to it would reach this listener.
+    let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let configured = |transcription: &str| {
+        let text = format!(
+            "[voice]\ntranscription = \"{transcription}\"\n[endpoints.cloud]\n\
+             base_url = \"http://0.0.0.0:{port}/v1\"\n[media.transcription]\n\
+             endpoint = \"cloud\"\nmodel = \"m\"\n"
+        );
+        Config::from_layers([
+            Layer::defaults(),
+            Layer::new(Source::User("test".into()), text.parse().unwrap()),
+        ])
+        .settings()
+        .unwrap()
+    };
+    for (transcription, hosted) in [("hosted", true), ("local", false)] {
+        let home = tempfile::tempdir().unwrap();
+        let state = DaemonState::new(Paths::under(home.path()), configured(transcription), None);
+        let recording = imperium_protocol::methods::VoiceTranscribeParams {
+            audio: base64::engine::general_purpose::STANDARD.encode(b"abc"),
+            mime: "audio/wav".into(),
+            partial: None,
+        };
+        let error = crate::attachments::transcribe(state, recording)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code == codes::VOICE_CONSENT_REQUIRED, hosted);
+        assert!(
+            listener.accept().is_err(),
+            "{transcription}: a request was sent"
+        );
+    }
+}

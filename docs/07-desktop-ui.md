@@ -2691,7 +2691,8 @@ daemon refuses it (`VOICE_CONSENT_REQUIRED`) and sends nothing. After something 
 window the app shows a card: Allow once, Always for this endpoint, or Cancel. Loopback endpoints and
 local engines never ask. "Always" is kept in `voice-consent.json` in the data folder (only your own
 process can change it; a missing or unreadable file means no consent) and listed, removable, under
-Settings, Media and voice. Speech requests follow no redirect and use no proxy.
+Settings, Media and voice. Speech requests follow no redirect and use no proxy. While a hosted
+transcription is in flight the status line reads *Transcribing on <host>*.
 
 **Local whisper (implemented).** With `[voice] transcription = "local"` (default `hosted`) the
 daemon transcribes on this machine instead: it runs whisper.cpp's `whisper-server` as a

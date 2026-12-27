@@ -62,6 +62,9 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
     [],
   );
 
+  // Where the recording in flight is being transcribed, for the status line.
+  const [sentTo, setSentTo] = useState<VoiceTargetResult | null>(null);
+
   const readInput = useCallback(() => {
     void client
       ?.call<ConfigDescribeResult>("config.describe", {})
@@ -85,7 +88,13 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
       const result = await sendWithConsent({
         kind: "audio",
         visible: document.visibilityState === "visible",
-        send: () => client.call<VoiceTranscribeResult>("voice.transcribe", recording),
+        send: async () => {
+          // Read before each send, so a switch back to local never names a host.
+          setSentTo(
+            await client.call<VoiceTargetResult>("voice.target", { kind: "audio" }).catch(() => null),
+          );
+          return client.call<VoiceTranscribeResult>("voice.transcribe", recording);
+        },
         target: () => client.call<VoiceTargetResult>("voice.target", { kind: "audio" }),
         choose,
         grant: (params) => callGated(client, "voice.consent_grant", params),
@@ -171,7 +180,7 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
     };
   }, [sessionId]);
 
-  return { ptt, now, pttRef, dispatch, consent, notice, dismissNotice: () => setNotice(null), mode: () => input.current.mode };
+  return { ptt, now, pttRef, dispatch, sentTo, consent, notice, dismissNotice: () => setNotice(null), mode: () => input.current.mode };
 }
 
 type TalkKeys = Pick<VoiceInputs, "hidden" | "shortcut" | "root"> & {

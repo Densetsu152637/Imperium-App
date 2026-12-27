@@ -7,7 +7,7 @@ import { Tooltip } from "../components/Tooltip";
 import type { useSettings } from "../settings/settings";
 import { formatElapsed } from "../sessions/voice";
 import { microphoneLive } from "../sessions/capture";
-import { consentText } from "../sessions/voiceConsent";
+import { consentText, transcribingText } from "../sessions/voiceConsent";
 import { sendKeyLabel } from "./composerSend";
 import { useId, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import type { useComposerCompletions } from "./composerCompletions";
@@ -16,7 +16,7 @@ import type { useComposerVoice } from "./composerVoice";
 type Voice = ReturnType<typeof useComposerVoice>;
 type Settings = ReturnType<typeof useSettings>;
 
-export function ComposerVoiceStatus({ ptt, now, dispatch, consent, notice, dismissNotice, mode }: Voice) {
+export function ComposerVoiceStatus({ ptt, now, dispatch, sentTo, consent, notice, dismissNotice, mode }: Voice) {
   const live = useSyncExternalStore(microphoneLive.subscribe, microphoneLive.get, microphoneLive.get);
   return (
     <>
@@ -34,7 +34,7 @@ export function ComposerVoiceStatus({ ptt, now, dispatch, consent, notice, dismi
               )}
             </>
           )}
-          {ptt.phase === "transcribing" && "Transcribing…"}
+          {ptt.phase === "transcribing" && !consent && transcribingText(sentTo)}
           {ptt.phase === "error" && (
             <>
               <span>{ptt.message}</span>

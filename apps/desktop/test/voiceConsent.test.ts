@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { VOICE_CONSENT_REQUIRED, consentText, sendWithConsent, type ConsentChoice } from "../src/sessions/voiceConsent.ts";
+import { VOICE_CONSENT_REQUIRED, consentText, sendWithConsent, transcribingText, type ConsentChoice } from "../src/sessions/voiceConsent.ts";
 
 function daemon(choice: ConsentChoice, visible = true) {
   const calls: string[] = [];
@@ -45,4 +45,11 @@ test("cancel sends nothing more, and a hidden window never asks", async () => {
   const hidden = daemon("always", false);
   await assert.rejects(hidden.run, /needs consent/);
   assert.deepEqual(hidden.calls, ["send"]);
+});
+
+test("the status line names the host only while the request is a hosted one", () => {
+  const hosted = { target: "hosted", host: "https://speech.example.com:443", consented: true } as const;
+  assert.equal(transcribingText(hosted), "Transcribing on https://speech.example.com:443…");
+  assert.equal(transcribingText({ target: "local", consented: true }), "Transcribing…");
+  assert.equal(transcribingText(null), "Transcribing…");
 });
