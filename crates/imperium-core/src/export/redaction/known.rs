@@ -331,12 +331,11 @@ fn names(
         .stored_names()
         .map_err(|_| RedactionError::Unreadable("the list of stored secrets".into()))?;
     // Names of Imperium's own, which do not parse.
-    let internal = [
-        crate::openai::TOKEN_SECRET,
-        POOL_KEY_SECRET,
-        POOL_WORKER_SECRET,
-    ]
-    .map(SecretName::internal);
+    // Every fixed name of Imperium's own; the cloud ones are taken out again below.
+    let internal = FIXED_NAMES
+        .into_iter()
+        .filter(|name| imperium_config::reserved_secret(name))
+        .map(SecretName::internal);
     for name in crate::ratio_state::key_names(session)
         .chain(internal)
         .chain(listed.into_iter().flatten())
