@@ -7,7 +7,7 @@ Preconditions: a listed (approved) workflow.
 
 | # | Intent | Action | Expected visible result |
 | 1 | Start a run | Ask in chat, for example "Run the std:review workflow" | A "Permission request" for `run_workflow`; "Allow" starts it |
-| 2 | Watch it | Open the Agents panel (Ctrl+Shift+G) on the run's session | Phases in program order, one row per agent with state, model and tokens; the run log below |
+| 2 | Watch it | Look at the Agents panel on the run's session (open by default; Ctrl+Shift+G shows or hides it) | Phases in program order, one row per agent with state, model and tokens; the run log below |
 | 3 | Stop it | "Stop" | The header reads "<workflow> · stopped" |
 | 4 | Resume it | "Resume" (shown for a stopped run) | The run continues from its journal and reads "running"; the daemon asks the user where the run may use hosted models |
 

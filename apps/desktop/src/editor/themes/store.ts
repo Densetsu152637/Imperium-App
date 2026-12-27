@@ -2,10 +2,10 @@
 
 import { useMemo, useSyncExternalStore } from "react";
 
-import { getDoc, setDoc, subscribeDoc } from "../../shared/store.ts";
+import { getDoc, setDoc, watchDoc } from "../../shared/store.ts";
 import { MAX_THEMES, readThemes, type Theme } from "./importer.ts";
 
-const subscribe = (listener: () => void) => subscribeDoc("editor-themes", listener);
+const subscribe = (listener: () => void) => watchDoc("editor-themes", listener);
 const snapshot = () => getDoc<unknown>("editor-themes");
 
 export function useThemes(): Theme[] {

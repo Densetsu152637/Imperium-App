@@ -2,10 +2,10 @@
 
 import { useMemo, useSyncExternalStore } from "react";
 
-import { getDoc, setDoc, subscribeDoc } from "../shared/store.ts";
+import { getDoc, setDoc, watchDoc } from "../shared/store.ts";
 import { MAX_SESSIONS, readEditorDoc, type EditorDoc, type EditorPrefs, type Tab } from "./tabs.ts";
 
-const subscribe = (listener: () => void) => subscribeDoc("editor", listener);
+const subscribe = (listener: () => void) => watchDoc("editor", listener);
 const snapshot = () => getDoc<unknown>("editor");
 
 export const editorDoc = (): EditorDoc => readEditorDoc(snapshot());
