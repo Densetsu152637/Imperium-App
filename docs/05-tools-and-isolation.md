@@ -3825,3 +3825,27 @@ always headless.
 frame is acknowledged when it is read, so a slow reader drops frames instead of queueing them.
 No protocol method or event carries the frames yet, so nothing calls it and nothing streams.
 
+
+### Browser cookies, sign-ins and unattended turns (implemented)
+
+`browser.cookies` is `shared` (the default: one signed-in profile for your sessions),
+`per_session` (a profile per session, deleted with the session) or `off` (a context in memory).
+It is read only from your own `config.toml`: a project file or environment variable cannot change
+it, and agents cannot set it. A change applies from a session's next browser start.
+
+Background and pre-approved sessions always run `off`. In a turn nobody typed (a review, a
+report, a capped turn) every browser tool on a `shared` or `per_session` context is refused,
+for the session's subagents too; your next typed turn has it back.
+
+You can take one session off the saved cookies (`browser.cookies_opt_out`). The opt-out closes
+its tabs, is kept in the session record across restarts and resumes, cannot be undone, and always
+wins. `browser.clear_data` deletes the shared profile, or with a session id that session's own.
+Both are your calls alone (desktop app). The Browser panel lists the domains that have a cookie,
+never a value.
+
+File tools refuse the profile folders under `<data>/browser` in every mode. On the `os` tier a
+command cannot read them either; on the `policy` tier a command can still reach a profile past
+the floor's best-effort ask.
+
+The marker for shared sign-ins is carried on the answers to the user's own browser calls; the
+`browser_view` event does not carry it.

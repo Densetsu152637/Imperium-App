@@ -187,6 +187,16 @@ impl Browser {
         self.tabs.clear();
     }
 
+    /// The context's id, for a browser-wide call about a context of the session's own.
+    pub(super) fn isolated_context(&self) -> Option<&str> {
+        self.isolated.then_some(self.context.as_str())
+    }
+
+    /// A call to the browser itself rather than to a tab.
+    pub(super) async fn browser_call(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.conn.call(LOAD_TIMEOUT, None, method, params).await
+    }
+
     /// Whether the start-up warm-up ran: the browser opened its throwaway page.
     pub fn warmed(&self) -> bool {
         self.host.warmed

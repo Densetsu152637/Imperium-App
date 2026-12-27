@@ -149,6 +149,9 @@ pub struct BrowserSetup {
     pub sites: Option<Arc<SiteStore>>,
     /// `browser.blocked_sites`.
     pub blocked_sites: Vec<String>,
+    /// The daemon's say over the profile; without one `mode` stands.
+    pub(super) policy: Option<Arc<dyn super::cookies::BrowserPolicy>>,
+    pub(super) cookies: Arc<super::cookies::CookieState>,
     /// The site the user just allowed once, until the next call binds it to its tab.
     pub once_next: Arc<Mutex<Option<String>>>,
     /// Tabs allowed once, each while it stays on that site.
@@ -261,6 +264,8 @@ impl BrowserSetup {
             find_model: None,
             sites: None,
             blocked_sites: Vec::new(),
+            policy: None,
+            cookies: Arc::default(),
             once_next: Arc::default(),
             once: Arc::default(),
             approved: Arc::default(),
@@ -297,7 +302,9 @@ impl BrowserSetup {
             *guard = None;
         }
         if guard.is_none() {
-            *guard = Some(self.service.open(self.mode, &self.session_id).await?);
+            let mode = self.next_mode();
+            *guard = Some(self.service.open(mode, &self.session_id).await?);
+            self.cookies.started(mode);
         }
         let browser = guard.as_mut().ok_or("the browser is not running")?;
         browser.touch();
@@ -318,7 +325,9 @@ impl BrowserSetup {
             view
         }
         .await;
-        if result.is_err() && changed {
+        if result.is_ok() {
+            self.mark_signed_in();
+        } else if changed {
             self.takeover.set_user(false);
         }
         result
@@ -1346,6 +1355,9 @@ impl ToolProvider for BrowserTools {
         arguments: &'a str,
     ) -> ToolFuture<'a> {
         Box::pin(async move {
+            if let Some(refused) = self.setup.unattended_refusal().await {
+                return Err(refused.into());
+            }
             if name == "browser_download" {
                 self.run_download(arguments).await
             } else if name == "browser_handoff" {

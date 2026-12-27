@@ -11,6 +11,7 @@ mod autofix;
 mod automerge;
 mod bench;
 mod browser_control;
+mod browser_policy;
 mod budgets;
 pub use budgets::{CallGate, CallUsage};
 mod bundle;

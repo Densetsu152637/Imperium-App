@@ -264,6 +264,7 @@ impl DaemonState {
         &self,
         session_id: &str,
         downloads: Option<(PathBuf, Workspace)>,
+        unattended: bool,
     ) -> Option<WebTools> {
         let web = &self.settings().web;
         if !web.enabled {
@@ -311,11 +312,16 @@ impl DaemonState {
             })
             .flatten()
             .map(|program| {
-                // Shared cookies until the cookie modes have a setting (browser stage 8).
                 // `web.headless` is read and ignored: the browser is always headless, and
                 // the user watches it in the Browser panel.
+                let policy = Arc::new(crate::browser_policy::SessionCookiePolicy {
+                    state: self.me.clone(),
+                    session_id: session_id.to_string(),
+                    unattended,
+                });
                 self.browser_service(program, true)
-                    .session(session_id, ProfileMode::Shared)
+                    .session(session_id, ProfileMode::Off)
+                    .with_policy(policy)
                     .with_sites(
                         Arc::new(self.browser_sites()),
                         self.settings().browser.blocked_sites.clone(),
@@ -1151,8 +1157,25 @@ impl DaemonState {
                 workspace.clone(),
             )
         });
-        if let Some(web) = self.web_tools(&id, downloads).filter(|_| eval.is_none()) {
+        // What the record of a resumed session says about its browser.
+        let saved: serde_json::Value = if resume {
+            std::fs::read_to_string(self.meta_path(&id))
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default()
+        } else {
+            serde_json::Value::Null
+        };
+        let browser_off = saved[crate::browser_policy::RECORD_KEY].as_bool() == Some(true);
+        let no_cookies = unattended || saved["background"].as_bool() == Some(true);
+        if let Some(web) = self
+            .web_tools(&id, downloads, no_cookies)
+            .filter(|_| eval.is_none())
+        {
             if let Some(browser) = &web.browser {
+                if browser_off {
+                    browser.set_opted_out();
+                }
                 self.browsers
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1659,6 +1682,7 @@ impl DaemonState {
                 "background": options.background,
                 "unattended": !attended,
                 "capped": options.capped,
+                "browser_off": browser_off,
                 "run_now": options.run_now,
                 "environment_id": placement.environment_id,
                 "folders": placement.folders,

@@ -44,15 +44,30 @@ fn downloads_follow_the_settings() {
     let site = || Some((folder.path().join("downloads"), workspace.clone()));
     // The defaults: the session's own folder, 25 MB, judged by the workspace.
     let state = state_with(home.path(), "");
-    let downloads = state.web_tools("s", site()).unwrap().downloads.unwrap();
+    let downloads = state
+        .web_tools("s", site(), false)
+        .unwrap()
+        .downloads
+        .unwrap();
     assert_eq!(downloads.dir, folder.path().join("downloads"));
     assert_eq!(downloads.max_bytes, 25 * 1024 * 1024);
     assert!(downloads.workspace.is_some());
     // No folder for the session (remote, read-only): no tool.
-    assert!(state.web_tools("s", None).unwrap().downloads.is_none());
+    assert!(
+        state
+            .web_tools("s", None, false)
+            .unwrap()
+            .downloads
+            .is_none()
+    );
     // 0 MB turns downloads off.
     let off = state_with(home.path(), "[web]\ndownload_max_mb = 0\n");
-    assert!(off.web_tools("s", site()).unwrap().downloads.is_none());
+    assert!(
+        off.web_tools("s", site(), false)
+            .unwrap()
+            .downloads
+            .is_none()
+    );
     // A folder the user chose replaces the default and is not judged by the workspace.
     let chosen = folder.path().join("mine");
     let toml = format!(
@@ -60,7 +75,11 @@ fn downloads_follow_the_settings() {
         chosen.display().to_string()
     );
     let own = state_with(home.path(), &toml);
-    let downloads = own.web_tools("s", site()).unwrap().downloads.unwrap();
+    let downloads = own
+        .web_tools("s", site(), false)
+        .unwrap()
+        .downloads
+        .unwrap();
     assert_eq!(downloads.dir, chosen);
     assert_eq!(downloads.max_bytes, 3 * 1024 * 1024);
     assert!(downloads.workspace.is_none());

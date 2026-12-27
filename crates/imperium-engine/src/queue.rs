@@ -409,6 +409,20 @@ pub fn turn_capped_id(reserved: &str) -> String {
     format!("{TURN_CAPPED}{reserved}")
 }
 
+/// What the id of a message starts with that the daemon sent on its own (a review, a report).
+const TURN_DAEMON: &str = "daemon-";
+
+/// A message id, from `reserved`, for a message the daemon wrote rather than a person. It is
+/// journalled with the message, so a restart does not turn it into a typed one.
+pub fn daemon_turn_id(reserved: &str) -> String {
+    format!("{TURN_DAEMON}{reserved}")
+}
+
+/// Whether the message with this id was sent by the daemon (or runs capped), not typed.
+pub fn is_daemon_turn(id: &str) -> bool {
+    id.starts_with(TURN_DAEMON) || is_turn_capped(id)
+}
+
 /// Whether `id` was made by [`turn_capped_id`].
 pub(crate) fn is_turn_capped(id: &str) -> bool {
     id.starts_with(TURN_CAPPED)
@@ -416,7 +430,9 @@ pub(crate) fn is_turn_capped(id: &str) -> bool {
 
 /// The number in a message id such as `q12`; 0 for anything else.
 fn id_number(id: &str) -> u64 {
-    id.strip_prefix('q')
+    id.strip_prefix(TURN_DAEMON)
+        .unwrap_or(id)
+        .strip_prefix('q')
         .and_then(|number| number.parse().ok())
         .unwrap_or(0)
 }
