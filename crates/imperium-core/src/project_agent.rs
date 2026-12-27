@@ -584,35 +584,39 @@ async fn replace_after_turn(
     session: Arc<Session>,
 ) {
     let wait = daemon.project_agents().restart_wait();
-    let ended = async {
-        // Again while a waiting message starts another turn in the old session.
-        while session.turn_message().is_some() {
-            if session.cancel_turn(StopCause::Other).await.is_err() {
-                break;
+    // The future that borrows the session ends with this block.
+    let in_time = {
+        let ended = async {
+            // Again while a waiting message starts another turn in the old session.
+            while session.turn_message().is_some() {
+                if session.cancel_turn(StopCause::Other).await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        tokio::pin!(ended);
+        // No wait at all is over before it begins.
+        let in_time = !wait.is_zero() && tokio::time::timeout(wait, &mut ended).await.is_ok();
+        if !in_time {
+            let reason = format!(
+                "its running turn did not end within {} s, so it was not started again",
+                wait.as_secs()
+            );
+            tracing::warn!(environment = %environment_id, agent = %agent_id, "{reason}");
+            daemon
+                .project_agents()
+                .restarting()
+                .insert(agent_id.clone(), Some(reason.clone()));
+            daemon
+                .project_agents()
+                .lock_start_errors()
+                .insert(agent_id.clone(), (environment_id.clone(), reason));
+            daemon.announce_environments();
+            ended.await;
         }
+        in_time
     };
-    tokio::pin!(ended);
-    // No wait at all is over before it begins.
-    let in_time = !wait.is_zero() && tokio::time::timeout(wait, &mut ended).await.is_ok();
-    if !in_time {
-        let reason = format!(
-            "its running turn did not end within {} s, so it was not started again",
-            wait.as_secs()
-        );
-        tracing::warn!(environment = %environment_id, agent = %agent_id, "{reason}");
-        daemon
-            .project_agents()
-            .restarting()
-            .insert(agent_id.clone(), Some(reason.clone()));
-        daemon
-            .project_agents()
-            .lock_start_errors()
-            .insert(agent_id.clone(), (environment_id.clone(), reason));
-        daemon.announce_environments();
-        ended.await;
-    }
     let lock = daemon.project_agents().sync_lock(&environment_id);
     let _sync = lock.lock().unwrap_or_else(PoisonError::into_inner);
     let wanted = daemon

@@ -676,7 +676,8 @@ impl Connection {
                         params.plan,
                         params.comment,
                     ) {
-                        return Err(invalid_params(
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
                             "no plan review with this request id is waiting",
                         ));
                     }

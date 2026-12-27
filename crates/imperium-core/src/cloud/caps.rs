@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use imperium_config::CloudSecret;
 use imperium_engine::Reservation;
-use imperium_protocol::CloudLimits;
+use imperium_protocol::methods::CloudLimits;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

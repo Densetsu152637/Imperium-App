@@ -472,7 +472,7 @@ impl PinnedHooks {
 impl ProfileHook for PinnedHooks {
     fn compact(&self, tokens: u64, window: u64) -> Hooked<CompactChoice> {
         let arguments = serde_json::json!({ "tokens": tokens, "window": window });
-        match self.answer(HookKind::Compact, &arguments) {
+        match self.answer::<CompactChoice>(HookKind::Compact, &arguments) {
             None => EngineDefaults.compact(tokens, window),
             Some(Ok(value)) => {
                 let least = (window as f64 * crate::compact::MIN_TRIGGER) as u64;

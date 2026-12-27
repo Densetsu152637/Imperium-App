@@ -100,7 +100,9 @@ fn edit_entry(
                     replace(&mut row, new);
                     rows.push(row);
                 }
-                (Some(at), None) => rows.remove(at),
+                (Some(at), None) => {
+                    rows.remove(at);
+                }
                 (None, None) => {}
             }
         }

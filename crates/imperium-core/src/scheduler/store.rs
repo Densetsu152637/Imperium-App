@@ -297,7 +297,7 @@ fn proposals_fit(tasks: &[ScheduleTask]) -> Result<(), TaskError> {
 }
 
 pub(super) fn changed() -> TaskError {
-    invalid("the schedule is not the one that was shown: read it again and approve it".into())
+    invalid("the schedule is not the one that was shown: read it again and approve it")
 }
 
 // ---- the file ----

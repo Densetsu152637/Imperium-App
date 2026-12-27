@@ -1,7 +1,7 @@
 //! The session's loop: its commands, the turns they start, and the bridged tool calls.
 
 use super::*;
-use imperium_api::AgentEvent;
+use imperium_protocol::session::AgentEvent;
 
 /// Why a declassification is refused while the conversation is in use.
 const BUSY_DECLASSIFY: &str = "a turn is running: declassify when it ends";

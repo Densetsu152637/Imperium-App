@@ -1,4 +1,4 @@
-use ::ratio::names::Area;
+use ::ratio::names::Source;
 use ::ratio::{MemoryRegistry, PackageId, PackageName, RelPath};
 
 use super::*;
@@ -12,7 +12,7 @@ fn hook(body: &str) -> PinnedHooks {
          pub harness hook_review(summary: Untrusted<Str>, required: Bool) -> Said {{ {body} }}\n"
     );
     let mut registry = MemoryRegistry::new();
-    let id = PackageId::new(Area::User, PackageName::parse("p").expect("a name"));
+    let id = PackageId::new(Source::User, PackageName::parse("p").expect("a name"));
     let entry = RelPath::parse("main.ratio").expect("a path");
     registry.set_entry(&id, entry.clone());
     registry.add_file(&id, entry, source.into_bytes());

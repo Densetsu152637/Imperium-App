@@ -728,7 +728,7 @@ pub fn search(text: &str, query: &str, limit: usize) -> Vec<crate::Entry> {
     let entries = crate::graph::current(entries(text), &crate::today());
     let mut scored: Vec<(f64, crate::Entry)> = crate::score(&entries, query)
         .into_iter()
-        .zip(entries)
+        .zip(entries.iter().cloned())
         .filter(|(score, _)| *score > 0.0)
         .collect();
     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -784,7 +784,12 @@ fn replacement(
         (old.private, old.share)
     });
     let kind = format!("{kind}{}", if private { PRIVATE } else { "" });
-    let marks = marked(old.map_or("", |old| old.policy), share, confidence, "\n");
+    let marks = marked(
+        old.as_ref().map_or("", |old| old.policy),
+        share,
+        confidence,
+        "\n",
+    );
     let links = old
         .map(|old| old.section().meta)
         .unwrap_or_default()

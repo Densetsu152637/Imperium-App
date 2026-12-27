@@ -123,6 +123,12 @@ mod tests {
 /// Keeps an unattended turn's place among the daemon's unattended turns until dropped.
 pub type TurnTicket = Box<dyn std::any::Any + Send>;
 
+impl std::fmt::Debug for dyn UnattendedTurns {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UnattendedTurns")
+    }
+}
+
 /// What the daemon gives a session so that its unattended turns give way to the user and take
 /// turns on the local models.
 pub trait UnattendedTurns: Send + Sync {

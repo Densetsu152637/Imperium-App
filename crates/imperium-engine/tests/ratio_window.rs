@@ -996,7 +996,7 @@ fn compaction_package(body: &str) -> Result<PinnedHooks, String> {
     );
     let mut registry = MemoryRegistry::new();
     let id = PackageId::new(
-        ratio::names::Area::User,
+        Source::User,
         PackageName::parse("p").expect("a name"),
     );
     let entry = RelPath::parse("main.ratio").expect("a path");

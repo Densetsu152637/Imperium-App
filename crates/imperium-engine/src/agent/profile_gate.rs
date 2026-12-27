@@ -79,7 +79,7 @@ impl Agent {
     }
 
     /// Why the profile refuses this call, if it does. A gate that fails denies it.
-    pub(super) fn profile_refusal(&self, tool: &str, arguments: &str) -> Option<String> {
+    pub(super) fn gate_refusal(&self, tool: &str, arguments: &str) -> Option<String> {
         let gates = match self.profile_gates() {
             Ok(gates) => gates,
             Err(why) => return Some(format!("{tool} was refused: {why}. It did not run.")),

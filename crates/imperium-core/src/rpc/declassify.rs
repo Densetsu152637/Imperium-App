@@ -7,7 +7,7 @@ const CHALLENGE_MS: u64 = 120_000;
 /// Challenges one connection may hold open.
 const MAX_OPEN: usize = 8;
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct Challenges {
     /// Token, session and expiry.
     open: Vec<(String, String, u64)>,

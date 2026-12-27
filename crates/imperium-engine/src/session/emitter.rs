@@ -10,7 +10,7 @@ pub(crate) struct Emitter {
     pub(super) journal: Mutex<Journal>,
     pub(super) history: History,
     pub(super) events: broadcast::Sender<AgentEvent>,
-    pub(super) controls: Arc<Controls>,
+    pub(crate) controls: Arc<Controls>,
     pub(super) agents: Arc<AgentStore>,
     /// Masks Imperium keys before an event is journaled, kept or sent.
     pub(super) mask: Mutex<KeyMask>,

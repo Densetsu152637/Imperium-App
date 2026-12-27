@@ -1382,9 +1382,6 @@ impl Agent {
         if let Some(refusal) = self.refused_inside(provider, name, arguments, &summary) {
             return finish(false, refusal);
         }
-        if let Err(why) = self.move_tree_check(&invocation).await {
-            return finish(false, why);
-        }
         if matches!(decision, Decision::Ask { .. }) && self.fork.is_some() {
             return finish(false, fork::ask_refusal(&summary));
         }
@@ -1964,7 +1961,7 @@ impl Agent {
         if let Some(why) = self.host_tool_refusal(name, tool) {
             return refuse(DeniedBy::Profile, &why);
         }
-        if let Some(why) = self.profile_refusal(name, &call.function.arguments) {
+        if let Some(why) = self.gate_refusal(name, &call.function.arguments) {
             return refuse(DeniedBy::Profile, &why);
         }
         if let Some(questions) = tool.questions() {
@@ -2408,7 +2405,7 @@ impl Agent {
         }
         // The pinned profile's gate narrows ahead of every rule, hook and approval, whoever made
         // the call: the model, a program, a harness or a rewrite.
-        if let Some(refusal) = self.profile_refusal(name, arguments) {
+        if let Some(refusal) = self.gate_refusal(name, arguments) {
             let refusal = self.denied(DeniedBy::Profile, refusal);
             return self.tool_finished(call, name, false, refusal, None);
         }
@@ -2773,6 +2770,9 @@ impl Agent {
                     return finish(false, self.refusal(why, refused(why, &summary)));
                 }
             };
+        if let Err(why) = self.move_tree_check(&invocation).await {
+            return finish(false, why);
+        }
         if matches!(decision, Decision::Ask { .. }) && self.fork.is_some() {
             return finish(false, fork::ask_refusal(&summary));
         }

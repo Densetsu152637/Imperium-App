@@ -495,7 +495,7 @@ impl Store {
         let entries = self.current();
         let mut scored: Vec<(f64, Entry)> = score(&entries, query)
             .into_iter()
-            .zip(entries)
+            .zip(entries.iter().cloned())
             .filter(|(score, _)| *score > 0.0)
             .collect();
         scored.sort_by(|a, b| b.0.total_cmp(&a.0));

@@ -142,7 +142,7 @@ fn host_of(rt: &tokio::runtime::Runtime, client: Arc<Thinker>, local: bool) -> A
     entry.location = if local {
         Location::Local
     } else {
-        Location::Hosted
+        Location::Cloud
     };
     host_with(rt, session_scope(), vec![entry])
 }

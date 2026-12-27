@@ -151,7 +151,6 @@ fn start(url: &str, dir: &Path, critic: Critic, headless: bool) -> Session {
         SessionConfig {
             model: Some(model),
             catalog,
-            headless,
             max_steps: 4,
             ..common::session_config(
                 "s".into(),
@@ -160,6 +159,7 @@ fn start(url: &str, dir: &Path, critic: Critic, headless: bool) -> Session {
             )
         },
         SessionOptions {
+            headless,
             escalation: Some(EscalationConfig {
                 binding: Binding {
                     profile: "consul".into(),
