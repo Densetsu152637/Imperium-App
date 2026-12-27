@@ -8,7 +8,8 @@ use base64::Engine as _;
 use imperium_config::VoiceEngine;
 use imperium_protocol::jsonrpc::{ErrorObject, Notification, codes};
 use imperium_protocol::methods::{
-    VOICE_AUDIO, VoiceAudio, VoiceKind, VoiceSpeakParams, VoiceSpeakResult,
+    VOICE_AUDIO, VoiceAudio, VoiceKind, VoiceOffer, VoiceSpeakParams, VoiceSpeakResult,
+    VoiceVoicesResult,
 };
 use std::collections::HashMap;
 use std::future::Future;
@@ -124,6 +125,34 @@ pub(crate) fn kokoro_voices() -> Vec<String> {
         .into_iter()
         .filter(|entry| entry.kind == "voice")
         .filter_map(|entry| entry.id.strip_prefix("kokoro-").map(str::to_owned))
+        .collect()
+}
+
+/// What `voice.voices` answers: the manifest's Kokoro voices that pass the licence check, with
+/// their attribution.
+pub(crate) fn voices(state: &DaemonState) -> VoiceVoicesResult {
+    VoiceVoicesResult {
+        voices: kokoro_offers(),
+        kokoro_ready: imperium_local::media_sidecar::is_ready(state.data_dir()),
+    }
+}
+
+fn kokoro_offers() -> Vec<VoiceOffer> {
+    imperium_media::licenses::manifest()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry.kind == "voice")
+        .filter(|entry| {
+            imperium_media::licenses::ALLOWED_LICENSES.contains(&entry.license.as_str())
+        })
+        .filter_map(|entry| {
+            Some(VoiceOffer {
+                id: entry.id.strip_prefix("kokoro-")?.to_owned(),
+                engine: "kokoro".into(),
+                license: entry.license,
+                attribution: entry.attribution,
+            })
+        })
         .collect()
 }
 
@@ -403,6 +432,14 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    #[test]
+    fn every_offered_voice_names_its_licence_and_attribution() {
+        let offers = kokoro_offers();
+        assert_eq!(offers.len(), kokoro_voices().len());
+        assert!(offers.iter().all(|voice| !voice.attribution.is_empty()
+            && imperium_media::licenses::ALLOWED_LICENSES.contains(&voice.license.as_str())));
     }
 
     #[tokio::test]

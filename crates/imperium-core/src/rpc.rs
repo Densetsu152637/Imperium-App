@@ -84,7 +84,7 @@ use imperium_engine::ModelError;
 use imperium_protocol::methods::{
     BuiltinCommand, SessionAttach, SessionBuiltin, SessionFiles, SessionInit, VoiceConsentGrant,
     VoiceConsentList, VoiceConsentListResult, VoiceConsentRevoke, VoiceSpeak, VoiceStatus,
-    VoiceStop, VoiceTarget, VoiceTranscribe,
+    VoiceStop, VoiceTarget, VoiceTranscribe, VoiceVoices,
 };
 use imperium_protocol::methods::{
     ConfigChanges, ConfigChangesParams, ConfigChangesResult, ConfigDescribe, ConfigDescribeParams,
