@@ -405,6 +405,10 @@ impl Scheduler {
                     last_ok: last.map(|run| run.status == "completed"),
                     running: active.values().any(|run| run.id == task.id),
                     deferred: self.held(&deferred, &active, &task.id),
+                    last_outcome: last.and_then(|run| run.outcome).map(shown_outcome),
+                    last_outcome_reason: last
+                        .filter(|run| run.outcome == Some(RunOutcome::NotDelivered))
+                        .map(|run| run.summary.clone()),
                     ..store::row(task)
                 }
             }))

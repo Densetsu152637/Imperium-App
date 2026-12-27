@@ -262,6 +262,15 @@ pub(super) fn watch(
         let Some(state) = daemon.upgrade() else {
             return;
         };
+        // A workflow run is listed by its workflow and its first message is its arguments: a
+        // title model call would be one outside the run's caps.
+        let run = state.session(&session_id).is_some_and(|session| {
+            state.summary(&session).kind.as_deref()
+                == Some(imperium_protocol::methods::WORKFLOW_SESSION_KIND)
+        });
+        if run {
+            return;
+        }
         let message = message.unwrap_or_default();
         let title = match generate(&state, &session_id, &message, &reply).await {
             Some(title) => title,

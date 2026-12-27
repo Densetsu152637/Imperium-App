@@ -1975,7 +1975,9 @@ fn restricted_connections_do_not_hear_about_initiative() {
     let full = Connection::new(Arc::clone(&daemon));
     let phone = Connection::restricted(Arc::clone(&daemon), vec!["session.list"]);
     for method in ["initiative.changed", "initiative.notice"] {
-        let notification = Notification::new(method, json!({"reason": "private"}));
+        // A notice reaches a client that can read its kind; this one, every client can.
+        let params = json!({"reason": "private", "kind": "suggestions"});
+        let notification = Notification::new(method, params);
         assert!(full.receives(&notification), "{method}");
         assert!(!phone.receives(&notification), "{method}");
     }
