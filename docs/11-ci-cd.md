@@ -856,7 +856,7 @@ vLLM is never packaged (see [04](04-models-and-routing.md#runtimes)).
 
 `phone.yml` builds `apps/phone` (Tauri 2 mobile) for every change under the paths it lists, so
 other pull requests do not pay for it. Pull requests into `release/<version>` skip these jobs; the
-train's own pull request runs them. Four jobs, none signed:
+train's own pull request runs them. Pull requests sign nothing:
 
 - `android-build` builds the debug APK for arm64 and x86_64 and uploads it
   (`imperium-phone-debug-apk`).
@@ -869,9 +869,20 @@ train's own pull request runs them. Four jobs, none signed:
 
 The Android project is committed under `apps/phone/src-tauri/gen/android`; its manifest turns
 backup off and excludes all app data from cloud backup and device transfer
-(`apps/phone/test/android-manifest.test.ts`). Release signing and the store builds come later:
-`build.yml` gains Android (APK/AAB) and iOS (TestFlight) jobs, with signing material stored as
-repository secrets.
+(`apps/phone/test/android-manifest.test.ts`). The store builds (Play, TestFlight) come later.
+
+### Signed Android APK
+
+`release.yml` has a `phone` job that no other job needs. With the four signing secrets
+(`apps/phone/signing/README.md`) it builds the release APK (arm64 and x86_64, Android 7.0 / API 24 or
+later), checks its certificate against the repository variable `IMPERIUM_ANDROID_CERT_SHA256`,
+attaches the APK and its SHA-256 to the release and names the oldest Android in the release notes.
+The version name is the release's version and the version code `major * 1000000 + minor * 1000 +
+patch`. Without the secrets the job does nothing.
+
+Running `phone.yml` by hand with `dry_run` builds and checks the same APK, looks for the end-to-end
+entry point in it, and uploads it as a workflow artifact only; it checks that the list of releases
+did not change.
 
 ## Secrets
 
@@ -881,6 +892,7 @@ no update feed).
 | Secret                                                    | Used for                       |
 | --------------------------------------------------------- | ------------------------------ |
 | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Updater signatures     |
+| `IMPERIUM_ANDROID_KEYSTORE_B64`, `IMPERIUM_ANDROID_KEYSTORE_PASSWORD`, `IMPERIUM_ANDROID_KEY_ALIAS`, `IMPERIUM_ANDROID_KEY_PASSWORD` | Android APK signing |
 | `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` | macOS code signing |
 | `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`             | macOS notarisation             |
 | Windows signing (Azure Trusted Signing, to be decided)    | Windows code signing           |

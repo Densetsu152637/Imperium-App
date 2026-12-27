@@ -12,6 +12,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/phone.yml
+      - .github/workflows/release.yml
       - apps/phone/**
       - packages/client/**
       - packages/ui/**
@@ -26,6 +27,11 @@ on:
       - crates/imperium-protocol/src/methods/phone.rs
       - crates/imperium-cli/src/phone.rs
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and check a signed release APK; upload it as a workflow artifact only
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -212,6 +218,65 @@ jobs:
         run: |
           release=$(find apps/phone/src-tauri/gen/android/app/build/outputs/apk -path '*release*' -name '*.apk' | head -1)
           bash apps/phone/test/ci/e2e-absent.sh "$release" apk/imperium-phone-e2e.apk
+
+  # Manual only. It signs like a release does, but creates no tag, release or release asset.
+  android-signed-dry-run:
+    name: Android signed dry run
+    needs: android-build
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @imperium/protocol run generate
+      - name: Record the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release list --limit 100 > "$RUNNER_TEMP/releases-before"
+      - name: Build the signed APK and check its certificate
+        env:
+          IMPERIUM_ANDROID_KEYSTORE_B64: ${{ secrets.IMPERIUM_ANDROID_KEYSTORE_B64 }}
+          IMPERIUM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.IMPERIUM_ANDROID_KEYSTORE_PASSWORD }}
+          IMPERIUM_ANDROID_KEY_ALIAS: ${{ secrets.IMPERIUM_ANDROID_KEY_ALIAS }}
+          IMPERIUM_ANDROID_KEY_PASSWORD: ${{ secrets.IMPERIUM_ANDROID_KEY_PASSWORD }}
+          IMPERIUM_ANDROID_CERT_SHA256: ${{ vars.IMPERIUM_ANDROID_CERT_SHA256 }}
+        run: |
+          version=$(node -p "require('./apps/phone/src-tauri/tauri.conf.json').version")
+          bash apps/phone/signing/build-signed.sh "$version" signed
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: imperium-phone-e2e-apk
+          path: e2e
+      - name: Look for the test entry point
+        run: bash apps/phone/test/ci/e2e-absent.sh signed/*.apk e2e/imperium-phone-e2e.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: imperium-phone-signed-apk
+          path: signed/
+          if-no-files-found: error
+      - name: Check that no release changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --limit 100 > "$RUNNER_TEMP/releases-after"
+          diff "$RUNNER_TEMP/releases-before" "$RUNNER_TEMP/releases-after"
 
   ios-sim-build:
     name: iOS simulator build

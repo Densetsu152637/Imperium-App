@@ -160,3 +160,11 @@ test("an untouched picker sends no harness, so the daemon applies the default an
   assert.equal(harnessToSend(choices, "aedile", false), "emperor");
   assert.equal(harnessToSend({ kind: "off" }, "consul", false), null);
 });
+
+test("every offered profile has a description, with or without a profile naming its package", () => {
+  for (const choices of [shipped(), shipped({ profiles: [] })]) {
+    const options = ready(profileChoices(choices)).options;
+    assert.ok(options.length > 1);
+    for (const option of options) assert.ok(option.description.length > 0, option.value);
+  }
+});

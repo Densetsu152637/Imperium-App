@@ -34,7 +34,7 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
 const LINGER: Duration = Duration::from_secs(1);
 
 const USAGE: &str = "\
-usage: imperium-phone-harness [--bind ADDRESS] [--host HOST] [--uri-file PATH] [--timeout SECONDS]
+usage: imperium-phone-harness [--bind ADDRESS] [--host HOST] [--uri-file PATH] [--timeout SECONDS] [--second-approval SECONDS]
 
 Starts a daemon with a TLS phone listener in a temporary data folder, prints a pairing URI
 (imperium-pair:v1?host=...&port=...&code=...&spki=...) and queues one approval.
@@ -44,6 +44,9 @@ Starts a daemon with a TLS phone listener in a temporary data folder, prints a p
                      when ADDRESS is unspecified, such as 0.0.0.0)
   --uri-file PATH    also write the URI to PATH
   --timeout SECONDS  how long to wait for the answer (default 300)
+  --second-approval SECONDS
+                     queue a second approval this long after the first is answered, then
+                     stay up until the timeout; the exit status is still the first answer's
 
 Exit status: 0 approved, 1 denied, 2 timed out, 3 the harness failed.
 The pairing code expires two minutes after it is printed.
@@ -56,6 +59,8 @@ struct Options {
     host: Option<String>,
     uri_file: Option<PathBuf>,
     timeout: Duration,
+    /// Queue a second approval this long after the first is answered.
+    second_approval: Option<Duration>,
 }
 
 /// The options, or `None` for `--help`.
@@ -65,6 +70,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Options>,
         host: None,
         uri_file: None,
         timeout: DEFAULT_TIMEOUT,
+        second_approval: None,
     };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -97,6 +103,13 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Options>,
                         format!("--timeout takes a whole number of seconds, not {text:?}")
                     })?;
                 options.timeout = Duration::from_secs(seconds);
+            }
+            "--second-approval" => {
+                let text = value()?;
+                let seconds = text.parse::<u64>().map_err(|_| {
+                    format!("--second-approval takes a whole number of seconds, not {text:?}")
+                })?;
+                options.second_approval = Some(Duration::from_secs(seconds));
             }
             _ => return Err(format!("unknown argument {name:?}")),
         }
@@ -243,6 +256,17 @@ async fn run(options: Options) -> Result<Outcome, String> {
     );
     if outcome != Outcome::TimedOut {
         tokio::time::sleep(LINGER).await;
+        if let Some(delay) = options.second_approval {
+            tokio::time::sleep(delay).await;
+            let second = daemon.approvals().request(
+                &daemon,
+                "phone-harness",
+                "The phone harness asks a second time: leave it waiting".into(),
+            );
+            eprintln!("imperium-phone-harness: second approval queued");
+            // Kept waiting, so that the phone's background check finds it.
+            let _ = tokio::time::timeout(options.timeout, second).await;
+        }
     }
     drop(daemon);
     drop(home);
@@ -302,9 +326,13 @@ mod tests {
                 host: Some("192.168.1.5".into()),
                 uri_file: Some(PathBuf::from("uri.txt")),
                 timeout: Duration::from_secs(7),
+                second_approval: None,
             }
         );
         assert_eq!(args(&["--help"]).unwrap(), None);
+        let second = args(&["--second-approval", "20"]).unwrap().unwrap();
+        assert_eq!(second.second_approval, Some(Duration::from_secs(20)));
+        assert!(args(&["--second-approval", "soon"]).is_err());
     }
 
     #[test]
