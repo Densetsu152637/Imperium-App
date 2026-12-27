@@ -8,6 +8,7 @@
 //! machines: the user's models, memory, skills, hooks, MCP servers, personality and project
 //! instructions.
 
+pub mod evaluation;
 mod ratio;
 mod record;
 mod replay;

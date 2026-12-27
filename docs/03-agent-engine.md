@@ -2918,3 +2918,22 @@ and records the SHA-256 pins of the file, the split and Ratio's built-in canary 
 A file that differs from the pinned one is refused until the user removes the pin. The daemon
 never deletes the source file, which still holds the held-out text. `harnesses.suites` lists the
 suites that still match their pins.
+
+## Evaluating a candidate
+
+The evaluator runs the baseline and the candidate over every case of the pinned suite, each case
+in a fresh eval session whose state, caches, journals and tapes are removed when the case ends
+(and at the next daemon start after a crash). It then runs the candidate again with a new seed.
+Grading is `exact` or `contains`, plus the suite's judge when it names one. The record holds
+per-case outcomes, scores with 95 % intervals, tokens, wall time, steps, the canary, the
+behavioral diff and the prediction against the outcome, and no case text or output. A proposer
+sees visible cases and only totals over held-out ones.
+
+Promotion is blocked when the built-in canary fails, a protected region is touched, a tool or an
+effect is added, or the second seed falls outside the interval; uncovered changes are shown for
+the user to decide. Suites with write tasks are refused without a throwaway sandbox, held-out
+text goes to a hosted model only when the suite says `hosted = true`, and an evaluation stops on
+cancellation or at `eval.token_ceiling`. A session nobody attends may propose and evaluate only.
+
+**Not yet connected:** Imperium cannot load a candidate overlay into a harness turn, so no
+command, panel or `meta.evaluate` call starts an evaluation in this version.
