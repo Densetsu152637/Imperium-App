@@ -42,5 +42,5 @@ pub use lookup::{Lookup, Meta, Passage, Request, SearchResult};
 pub use manifest::{Manifest, PackKind, SCHEMA_VERSION};
 pub use pack::{Entry, Hit, OpenOptions, Pack, PackHits, ScanGuard, Tier};
 pub use query::KindFilter;
-pub use server::run_serve;
+pub use server::{run_serve, tool_description};
 pub use text::EntryId;
