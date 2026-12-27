@@ -278,6 +278,35 @@ fn check_submodules_in(top: &Path, prefix: &str, depth: usize) -> Result<(), Str
     Ok(())
 }
 
+/// Git in pool mode, for objects that came from a paired computer: a git folder and a work tree
+/// named outright, no system or user configuration (`empty` is an empty file that stands for the
+/// user's), no hooks or fsmonitor, and links written as plain files. The user's own drivers are
+/// therefore never run on these files. [`command`] is unchanged.
+#[cfg(any(feature = "pool", test))]
+pub(crate) fn pool_command(git_dir: &Path, work_tree: Option<&Path>, empty: &Path) -> Command {
+    let named = |flag: &str, path: &Path| {
+        let mut arg = std::ffi::OsString::from(flag);
+        arg.push(plain(path));
+        arg
+    };
+    let mut command = base(git_dir);
+    command.args(["-c", "core.symlinks=false", "-c", "core.autocrlf=false"]);
+    command
+        .arg("-c")
+        .arg(named("core.attributesFile=", empty))
+        .arg(named("--git-dir=", git_dir));
+    if let Some(work_tree) = work_tree {
+        command
+            .args(["-c", "core.bare=false"])
+            .arg(named("--work-tree=", work_tree));
+    }
+    command
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", plain(empty));
+    command
+}
+
 /// The command every daemon git call starts from, before the drivers are neutralised.
 fn base(dir: &Path) -> Command {
     let mut command = Command::new("git");
@@ -555,6 +584,31 @@ pub(crate) fn plain(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use crate::checkpoints::{self, HashCache};
+
+    #[test]
+    fn pool_mode_leaves_the_users_driver_to_the_users_own_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let global = dir.path().join("global");
+        std::fs::write(&global, "[filter \"up\"]\n\tclean = tr a-z A-Z\n").unwrap();
+        let empty = dir.path().join("empty");
+        std::fs::write(&empty, "").unwrap();
+        run(command(&repo).args(["init", "--quiet"])).unwrap();
+        std::fs::write(repo.join(".gitattributes"), "*.txt filter=up\n").unwrap();
+        std::fs::write(repo.join("a.txt"), "abc").unwrap();
+        let staged = || run(command(&repo).args(["cat-file", "blob", ":a.txt"])).unwrap();
+        run(command(&repo)
+            .env("GIT_CONFIG_GLOBAL", &global)
+            .args(["add", "a.txt"]))
+        .unwrap();
+        assert_eq!(staged(), b"ABC");
+
+        run(command(&repo).args(["rm", "--cached", "--quiet", "-f", "a.txt"])).unwrap();
+        let mut pool = pool_command(&repo.join(".git"), Some(&repo), &empty);
+        run(pool.args(["add", "a.txt"])).unwrap();
+        assert_eq!(staged(), b"abc");
+    }
 
     #[test]
     fn plain_drops_the_verbatim_prefix() {

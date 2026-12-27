@@ -51,6 +51,8 @@ import { AboutSection } from "./AboutSection";
 import { daemonKey, type Status } from "../shared/ConnectionBanner";
 import { ServerReadOnly } from "./ServerReadOnly";
 import { ServersSection } from "./ServersSection";
+import { PoolSection } from "../pool/PoolSection";
+import { OWN_POOL_KEYS } from "../pool/model";
 import { insideTauri } from "../daemon/connection";
 import { DRAFT_PANES, UnsavedEditsContext, UnsavedEditsQuestion, useSettingsGuard } from "./unsavedEdits";
 import { pendingNames, saveAll } from "./pendingEdits";
@@ -325,6 +327,18 @@ export function SettingsWindow(props: Props) {
       );
     }
     switch (id) {
+      case "pool": {
+        if (!client) return <EmptyState title="Connect to imperium-core to use the machine pool." />;
+        const entry = config?.entries.find((each) => each.key === "pool.worker.when");
+        const limits = config?.entries.filter((each) => paneOf(each) === "pool" && !OWN_POOL_KEYS.has(each.key)) ?? [];
+        return (
+          <PoolSection
+            client={client}
+            when={entry && { value: entry.value, set: (value) => void setConfigValue(entry.key, value) }}
+            rows={configRows(limits)}
+          />
+        );
+      }
       case "panels":
         return (
           <PanelsPane

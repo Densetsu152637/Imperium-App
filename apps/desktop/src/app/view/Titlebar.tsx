@@ -2,6 +2,7 @@
 // connection, the update control, the folded panels' menu, and the tool buttons.
 
 import { RecordingIndicator } from "../../components/RecordingIndicator";
+import { PoolBadge } from "../../pool/PoolBadge";
 import { Cpu, PackageSearch, PanelLeft, PanelRight, Plug, Puzzle, Settings } from "lucide-react";
 
 import { Badge, COPY } from "@imperium/ui";
@@ -142,6 +143,7 @@ export function Titlebar({ state, view, approvalsWaiting, environmentName, start
           </Badge>
         )}
       </span>
+      <PoolBadge client={status.kind === "connected" ? status.client : null} />
       <span className="spacer" />
       <UpdateControl updates={updates} onOpen={() => { setSettingsRequest({ section: "updates" }); setShowSettings(true); }} />
       {morePanels.length > 0 && (

@@ -21,17 +21,20 @@ pub enum SignatureType {
     Revoke,
     /// A daemon's push request.
     Push,
+    /// A computer's answer to a permission request of a machine pool task.
+    PoolDecision,
 }
 
 impl SignatureType {
     /// Every type, for cross-type tests.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Register,
         Self::Connect,
         Self::TicketPairing,
         Self::TicketBound,
         Self::Revoke,
         Self::Push,
+        Self::PoolDecision,
     ];
 
     /// The `<type>` label in the domain string.
@@ -44,6 +47,7 @@ impl SignatureType {
             Self::TicketBound => "ticket-bound",
             Self::Revoke => "revoke",
             Self::Push => "push",
+            Self::PoolDecision => "pool-decision",
         }
     }
 

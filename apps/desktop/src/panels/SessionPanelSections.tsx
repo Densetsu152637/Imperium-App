@@ -1,4 +1,5 @@
 import { Bot, GitBranch, Play, Square } from "lucide-react";
+import { DispatchPreviews } from "../pool/DispatchPreview";
 import { ProjectIcon } from "../environments/projectIcons";
 import { Notice, ToolGroup, Tooltip } from "@imperium/ui";
 import { ProgramCard } from "./ProgramCard";
@@ -162,6 +163,7 @@ export function SessionTranscript({ session, client = null, onSetModel, onRespon
         session.busy && <p className="working">Working…</p>
       )}
       {!archived && <BudgetSendPrompts prompts={budgetPrompts} client={offline ? null : client} />}
+      {!archived && <DispatchPreviews client={offline ? null : client} sessionId={session.summary.session_id} busy={session.busy} />}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 // The sections of the Settings window, their order and icons.
 
-import { Archive, Bell, BookOpen, Bot, Brain, Download, Feather, Gauge, GitBranch, Globe, HardDrive, Image, Info, Keyboard, KeyRound, LayoutGrid, MessageSquare, Palette, PawPrint, Plug, Server, Shield, ShieldCheck, SlidersHorizontal, Smartphone, Boxes, GitPullRequest, History, Workflow, type LucideIcon } from "lucide-react";
+import { Archive, Bell, BookOpen, Bot, Brain, Download, Feather, Gauge, GitBranch, Globe, HardDrive, Image, Info, Network, Keyboard, KeyRound, LayoutGrid, MessageSquare, Palette, PawPrint, Plug, Server, Shield, ShieldCheck, SlidersHorizontal, Smartphone, Boxes, GitPullRequest, History, Workflow, type LucideIcon } from "lucide-react";
 
 /**
  * The panes made of daemon settings (`config:<id>` in the sidebar), with their labels. Which
@@ -65,6 +65,7 @@ export const SECTION_PANES: Record<string, string> = {
   extensions: "connectors",
   permissions: "permissions",
   api: "api",
+  pool: "pool",
 };
 
 /** Keys that show in another pane than their registry section's. */
@@ -117,7 +118,7 @@ export function searchEntries<E extends { key: string; section: string; label: s
 /** A pane's label, for search. */
 export function paneLabel(pane: string): string {
   const config = pane.startsWith("config:") ? CONFIG_SECTIONS[pane.slice("config:".length)] : undefined;
-  return config ?? [...APP_SECTIONS, SERVERS_SECTION, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, ...TAIL_SECTIONS].find((s) => s.id === pane)?.label ?? pane;
+  return config ?? [...APP_SECTIONS, SERVERS_SECTION, POOL_SECTION, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, ...TAIL_SECTIONS].find((s) => s.id === pane)?.label ?? pane;
 }
 
 export type Section = { id: string; label: string; group: string };
@@ -137,6 +138,8 @@ export const APP_SECTIONS: Section[] = [
 
 export const SERVERS_SECTION: Section = { id: "servers", label: "Servers", group: "Agent and daemon" };
 
+export const POOL_SECTION: Section = { id: "pool", label: "Machine pool", group: "Agent and daemon" };
+
 export const PERMISSIONS_SECTION: Section = { id: "permissions", label: "Permissions", group: "Agent and daemon" };
 
 export const BUDGETS_SECTION: Section = { id: "budgets", label: "Budgets", group: "Agent and daemon" };
@@ -155,6 +158,7 @@ export const PANELS_ICON: LucideIcon = LayoutGrid;
 
 /** One icon per section, in the same line style as the rest of the app. */
 export const SECTION_ICONS: Record<string, LucideIcon> = {
+  pool: Network,
   general: SlidersHorizontal,
   appearance: Palette,
   chat: MessageSquare,
@@ -190,6 +194,7 @@ export const SECTION_ICONS: Record<string, LucideIcon> = {
 export const SETTINGS_SECTIONS: { id: string; label: string }[] = [
   ...APP_SECTIONS,
   SERVERS_SECTION,
+  POOL_SECTION,
   ...Object.entries(CONFIG_SECTIONS).map(([id, label]) => ({ id: `config:${id}`, label })),
   PERMISSIONS_SECTION,
   BUDGETS_SECTION,
@@ -215,6 +220,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
   { label: "Connectors", group: "Connections", parts: ["connectors"] },
   { label: "Web and GitHub", group: "Connections", parts: ["config:web", "config:github"] },
   { label: "Phone, servers and API", group: "Connections", parts: ["config:phone", "servers", "api"] },
+  { label: "Machine pool", group: "Connections", parts: ["pool"] },
   { label: "Daemon", group: "System", parts: ["daemon"] },
   { label: "Sessions and worktrees", group: "System", parts: ["config:sessions", "config:worktrees"] },
   { label: "Data and changes", group: "System", parts: ["data", "agent-changes"] },

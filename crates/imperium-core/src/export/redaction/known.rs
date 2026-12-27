@@ -70,6 +70,16 @@ pub(super) struct Known {
 }
 
 impl Known {
+    /// Test switch: the known values alone.
+    #[cfg(all(test, feature = "pool"))]
+    pub(super) fn of(values: &[&str]) -> Known {
+        let mut known = Known::default();
+        for value in values {
+            known.add("test", value);
+        }
+        known
+    }
+
     /// Every secret `state` can reach. `mentioned` are the MCP servers named in the session's own
     /// events: one removed from the configuration since keeps its sign-in in the keychain.
     pub(super) fn collect(

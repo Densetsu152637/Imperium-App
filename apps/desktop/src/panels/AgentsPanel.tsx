@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 
 import {
   RESUME_TEXT,
+  escapeHidden,
   formatElapsed,
   taskElapsed,
   canKeep,
@@ -21,6 +22,8 @@ import { Badge, EmptyState } from "@imperium/ui";
 import { Menu, type MenuItem } from "../components/Menu";
 import { Tooltip } from "../components/Tooltip";
 import { modelName, useModelNames } from "../models/modelNames";
+import type { Caller } from "../daemon/userCall";
+import { useMachines } from "../pool/usePool";
 import type { KnowledgeCard } from "@imperium/protocol";
 
 import { isStopped, shownTaskStatus } from "../sessions/stop";
@@ -56,13 +59,17 @@ export function AgentsPanel({
   onResume,
   onCancel,
   onRetire,
+  client = null,
 }: {
   session: SessionState | null;
+  /** Asks which computer each subagent runs on; without it no machine is shown. */
+  client?: Caller | null;
   /** The subagent whose log the main panel shows, if any. */
   openAgent?: string | null;
 } & Actions) {
   const tasks = session ? Object.values(session.tasks) : [];
   const now = useNow(tasks.some((task) => task.status === "running"));
+  const machines = useMachines(client, session?.summary.session_id ?? null, tasks.map((task) => `${task.taskId}:${task.status}`).join(" "));
   if (tasks.length === 0) {
     return <EmptyState className="compact" title="No subagents" body="Subagents appear here when the agent delegates work." />;
   }
@@ -79,6 +86,7 @@ export function AgentsPanel({
           stopped={stopped}
           open={task.taskId === openAgent}
           card={session?.knowledge?.cards[task.taskId]}
+          machine={machines[task.taskId]}
           onOpen={onOpen}
           onResume={archived ? undefined : onResume}
           onCancel={archived ? undefined : onCancel}
@@ -99,7 +107,8 @@ function AgentRow({
   onCancel,
   onRetire,
   card,
-}: { task: TaskState; now: number; stopped: boolean; open: boolean; card?: KnowledgeCard } & Actions) {
+  machine,
+}: { task: TaskState; now: number; stopped: boolean; open: boolean; card?: KnowledgeCard; machine?: string } & Actions) {
   const aliases = useModelNames();
   const status = shownTaskStatus(task.status, stopped);
   const elapsed = taskElapsed(task, now);
@@ -112,6 +121,7 @@ function AgentRow({
   const details = [
     `${task.title} (${task.taskId})`,
     `${status} · ${model} · ${cost}`,
+    machine ? `Runs on ${escapeHidden(machine)}` : "",
     halted ? "Halted while the session is stopped" : "",
     note ? `Knowledge agent: ${note.title}` : "",
   ].filter(Boolean);
@@ -136,6 +146,11 @@ function AgentRow({
         // What it knows about is in the row's tooltip, so the badge needs none of its own.
         <Badge tone="accent" className="knowledge" focusable={false}>
           {note.badge}
+        </Badge>
+      )}
+      {machine && (
+        <Badge tone="accent" focusable={false}>
+          {escapeHidden(machine)}
         </Badge>
       )}
       {elapsed !== null && <span className="agent-elapsed">{formatElapsed(elapsed)}</span>}

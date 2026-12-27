@@ -112,6 +112,7 @@ impl RootProfile {
             prompt: self.prompt.clone(),
             harness: None,
             harness_settings: BTreeMap::new(),
+            machine: None,
             origin: self.origin.clone(),
             path: std::path::PathBuf::new(),
         })

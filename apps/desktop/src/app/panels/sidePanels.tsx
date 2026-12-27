@@ -52,6 +52,7 @@ const agentsPanel = ({ state, actions }: PanelCtx): PanelSpec => {
     body: (
       <AgentsPanel
         session={session}
+        client={client}
         openAgent={viewedTask ? openAgent : null}
         onOpen={selected ? (agentId) => showAgent(agentId === openAgent ? null : agentId) : undefined}
         onResume={client && selected ? resumeAgent : undefined}

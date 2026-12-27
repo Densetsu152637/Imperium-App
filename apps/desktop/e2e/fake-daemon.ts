@@ -418,6 +418,8 @@ export class FakeDaemon {
     this.on("session.subscribe", (): SessionSubscribeResult => ({ history: [] }));
     this.on("mods.list", (): ModListResult => ({ mods: [], problems: [] }));
     this.on("approvals.list", (): ApprovalListResult => ({ approvals: [] }));
+    // The header asks; the other pool calls stay unanswered, as from a daemon without the pool.
+    this.on("pool.worker.status", () => ({ enabled: false, addresses: [], paused: false, on_battery: false }));
     this.on(
       "budgets.get",
       (): BudgetsResult => ({

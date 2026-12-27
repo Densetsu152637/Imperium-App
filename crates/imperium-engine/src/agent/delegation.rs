@@ -5,6 +5,7 @@ mod controls;
 mod harness;
 mod hooked;
 mod ratio_agents;
+mod remote;
 mod report;
 mod resume;
 mod retry;

@@ -3913,3 +3913,58 @@ The daemon records each pack's hash, size, modification time and last full hash 
 ### The built-in reference server
 
 `imperium_lookup` is not an `[mcp.servers]` entry. With `mcp.builtin.lookup.enabled` (off by default) the daemon adds it to a session's servers: its own program, under the lookup confinement and in a `lookup` cap unit. If no pack is installed, or confinement or a cap unit is unavailable, the session starts without it and one notice says why. Only installed core packs are served. The daemon hashes a pack itself when its size or time changed, after an update and after seven days, and leaves a changed one out. `mcp.list` shows it as built in with its state. The name is refused from user, environment and project configuration and from plugins.
+## Pool sessions on the computer that takes them
+
+A paired computer may start a read-only task here (`pool.session_start`). The snapshot is checked
+out into a run folder of its own and a model loop runs on this computer's local models with three
+tools: `read_file`, `list_files` and `run_command`. It is not a daemon session, so none of this
+computer's settings, permission rules, hooks, MCP servers or plugins, and none of the project's
+own configuration, is loaded. Writers, secrets and resumed conversations are refused.
+
+- Commands run in the throwaway sandbox on Linux and in a container on Windows and macOS (the
+  `isolation.container_image` must already be there; nothing is pulled), with no network. The OS
+  tier is never used. Without either, the task is refused with the reason; `pool.infer` still works.
+- Every command is asked of the computer that sent the task; its answer names the call by the
+  SHA-256 of `{tool, arguments}`.
+- File tools resolve links first and refuse anything outside the folder.
+- Without a heartbeat for `pool.worker.lease_s`, nothing starts, a running command is stopped and
+  a waiting request is withdrawn. Sending the start again with the same epoch re-attaches. After
+  `pool.worker.orphan_s` the task and its folders are deleted.
+- The sandbox still shows the system folders (`/usr`, `/etc`) read-only; it shows nothing of the
+  user's home, the daemon's data or the snapshot cache.
+
+### A lost pool worker
+
+A subagent sent to a worker keeps, with its record, the computer, the task's epoch and the lease
+the worker reported. Its checkpoint is the brief and the calls the worker reported. When the worker
+is lost the subagent is interrupted and can be resumed on this computer, on a local model, once the
+worker's lease plus 10 s have passed since the last frame (after a restart, since the pool was
+first used). The old worker is told to forget the task when next connected, and its late frames are
+dropped. Cancelling it sends the worker `pool.session_cancel` and `pool.forget` then. With
+`pool.dispatch.auto` on it resumes by itself after the wait. A writer works in a worktree at the
+work imported from that worker (`refs/pool/<task>/result`), and is not resumed without it. A record
+with none of these fields is a local subagent.
+
+A worker counts its lease by the monotonic and the wall clock, whichever has run further, so a
+computer that slept starts no tool call. It accepts the conversation of a task resumed from another
+worker (never a system message), and `pool.forget` ends the one task it names.
+
+Not built: resuming on another worker, and sending a writer to one. A model call cut while it
+streams is retried once on this computer's model; the fragments already shown are not withdrawn.
+Messages still owed to a worker are kept in memory only.
+
+## Sending a read-only subagent to a pool worker
+
+`spawn_agent` with `run_there` (and a worker named by `machine`, or automatic placement) runs the
+whole subagent there. Writers, single calls, harness, knowledge, critic and report-schema
+subagents are refused.
+
+- The first time a project goes to a worker, only the user is asked, with the paths sent and left
+  out; no rule, mode or agent answers. The yes is remembered for that project and worker.
+- Each request is judged on its own arguments: a path that is outside the project or was left
+  out is denied, then this computer's deny rules apply, plan mode refuses commands, an allow rule
+  runs the call, and otherwise the user is asked.
+- Answers are signed with `imperium.pool.sign` (Ed25519), made on first use. The public key goes
+  over the paired channel before each task, so computers paired earlier need no new pairing. The
+  worker refuses an answer not signed for this call, task, epoch and its own key.
+- The report is the subagent's result. A lost worker leaves it interrupted (see above).
