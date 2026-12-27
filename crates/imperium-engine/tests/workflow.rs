@@ -252,3 +252,101 @@ async fn hosted_and_local_agents_with_the_same_role_and_task_load_the_same_files
     assert!(local_calls.load(Ordering::SeqCst) >= 3);
     assert!(project.path().join("out.txt").is_file());
 }
+
+/// Without the run's option for hosted models, an agent whose file asks for a frontier tier is
+/// not started on a hosted one.
+#[tokio::test]
+async fn a_run_without_hosted_models_refuses_an_agent_file_that_asks_for_one() {
+    let project = tempfile::tempdir().unwrap();
+    let hosted_calls = Arc::new(AtomicUsize::new(0));
+    let hosted_url = subagent_model(Arc::clone(&hosted_calls)).await;
+    let step = Arc::new(AtomicUsize::new(0));
+    let root = Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let step = Arc::clone(&step);
+            async move {
+                let body = match step.fetch_add(1, Ordering::SeqCst) {
+                    0 => call(
+                        "spawn_agent",
+                        json!({"brief": "Plan the change", "agent": "architect"}),
+                    ),
+                    _ => sse(json!({"choices":[{"delta":{"content":"done"}}]})),
+                };
+                ([("content-type", "text/event-stream")], body)
+            }
+        }),
+    );
+    let mut extensions = imperium_extensions::Extensions::default();
+    extensions.agents.push(imperium_extensions::AgentDef {
+        machine: None,
+        name: "architect".into(),
+        description: "plans".into(),
+        tools: None,
+        no_tools: false,
+        model: None,
+        tier: Some("frontier".into()),
+        skills: Vec::new(),
+        namespace: None,
+        prompt: String::new(),
+        harness: None,
+        harness_settings: Default::default(),
+        origin: "user".into(),
+        path: "architect.md".into(),
+    });
+    let session = Session::spawn(SessionConfig {
+        model: Some(model("cloud:root", &serve(root).await)),
+        catalog: vec![CatalogModel {
+            id: "hosted".into(),
+            model: model("cloud:frontier", &hosted_url),
+            tier: Tier::Frontier,
+            location: Location::Cloud,
+            tags: Vec::new(),
+            named_only: false,
+            cpu_lane: false,
+        }],
+        extensions,
+        max_steps: 8,
+        ..common::session_config(
+            "wf-local".into(),
+            Workspace::new(project.path()).unwrap(),
+            project.path().join(".journal.jsonl"),
+        )
+    })
+    .unwrap();
+    let guard = imperium_engine::WorkflowGuard::new(
+        "w".into(),
+        false,
+        2,
+        4,
+        1_000_000,
+        Duration::from_secs(600),
+        Box::new(|_| {}),
+    );
+    guard.start();
+    session.set_workflow_guard(Arc::new(guard));
+    let mut events = session.subscribe();
+    session.send("Plan".into()).unwrap();
+    let mut refused = false;
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
+            .await
+            .expect("an event within 20 s")
+            .unwrap();
+        match event.event {
+            SessionEvent::ToolFinished {
+                ok: false, output, ..
+            } if output.contains("no option for hosted models") => refused = true,
+            SessionEvent::PermissionRequested { request_id, .. } => {
+                session
+                    .respond(request_id, PermissionDecision::Allow)
+                    .unwrap();
+            }
+            SessionEvent::TurnCompleted { .. } if event.agent_id == "root" => break,
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
+            _ => {}
+        }
+    }
+    assert!(refused, "the spawn is refused");
+    assert_eq!(hosted_calls.load(Ordering::SeqCst), 0);
+}

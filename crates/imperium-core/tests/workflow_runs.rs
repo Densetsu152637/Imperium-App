@@ -458,11 +458,18 @@ async fn a_resumed_run_joins_the_child_it_had_started() {
     let state = daemon_at(home.path(), &url);
     let mut connection = connect(&state);
     let (workflow, run) = run_package(&mut connection, project.path(), "parent").await;
-    until("the child's model call", || asked.load(Ordering::SeqCst) == 1).await;
+    until("the child's model call", || {
+        asked.load(Ordering::SeqCst) == 1
+    })
+    .await;
 
-    rpc(&mut connection, "workflows.stop", json!({"session_id": run}))
-        .await
-        .unwrap();
+    rpc(
+        &mut connection,
+        "workflows.stop",
+        json!({"session_id": run}),
+    )
+    .await
+    .unwrap();
     run_status(&mut connection, &run, "stopped").await;
     let resume = json!({"workflow": workflow, "resume": run});
     rpc(&mut connection, "workflows.run", resume).await.unwrap();

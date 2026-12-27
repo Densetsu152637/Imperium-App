@@ -1728,4 +1728,28 @@ overlap = \"allow\"",
         assert_eq!(row(&scheduler).deferred, None);
         assert_ne!(scheduler.history(Some("report"), 1)[0].status, "skipped");
     }
+
+    #[tokio::test]
+    async fn a_held_run_does_not_hide_another_run_of_its_schedule() {
+        let load = ManualLoad::new(Load::Quiet);
+        let (daemon, _home) = start_daemon("overlap = \"allow\"", &load);
+        let scheduler = Scheduler::start(&daemon);
+        for run in ["report-1", "report-2"] {
+            let active = Active {
+                id: "report".into(),
+                stop: Arc::default(),
+            };
+            lock(&scheduler.active).insert(run.into(), active);
+        }
+        let held = Deferred {
+            id: "report".into(),
+            reason: admit::DND.into(),
+            run_now: Arc::default(),
+        };
+        lock(&scheduler.deferred).insert("report-2".into(), held);
+        assert!(scheduler.run_going(), "run 1 works while run 2 waits");
+        lock(&scheduler.active).remove("report-1");
+        assert!(!scheduler.run_going(), "a held run is not going");
+        assert_eq!(row(&scheduler).deferred.as_deref(), Some(admit::DND));
+    }
 }

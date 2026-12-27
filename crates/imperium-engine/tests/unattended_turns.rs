@@ -212,3 +212,37 @@ async fn a_stopped_turn_releases_its_permit() {
     );
     released(&gate).await;
 }
+
+/// A workflow's root only runs the program: a permit it kept while joining its agents would be
+/// one they could never get on a model with one slot.
+#[tokio::test]
+async fn a_workflow_runs_root_takes_no_place_on_its_local_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(dir.path());
+    let gate = Arc::new(Counting::default());
+    session.set_unattended_turns(Arc::clone(&gate) as Arc<dyn UnattendedTurns>);
+    session.set_always_unattended();
+    session.set_workflow_guard(Arc::new(imperium_engine::WorkflowGuard::new(
+        "w".into(),
+        false,
+        2,
+        4,
+        1_000_000,
+        Duration::from_secs(600),
+        Box::new(|_| {}),
+    )));
+    let mut events = session.subscribe();
+    session.run_now().release();
+    session.send("the scheduled prompt".into()).unwrap();
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            match events.recv().await.unwrap().event {
+                SessionEvent::TurnCompleted { .. } | SessionEvent::TurnFailed { .. } => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the root's turn ends");
+    assert_eq!(gate.taken.load(Ordering::SeqCst), 0);
+}

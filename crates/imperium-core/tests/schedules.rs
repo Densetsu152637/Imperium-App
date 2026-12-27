@@ -1687,3 +1687,144 @@ async fn a_configured_run_whose_turn_failed_leaves_its_session_usable() {
     let session = daemon.session(run["session_id"].as_str().unwrap()).unwrap();
     assert!(!session.is_stopped());
 }
+
+#[tokio::test]
+async fn a_configured_run_out_of_time_stops_its_session() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let model = common::http::serve_completions(|| async {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        ""
+    })
+    .await;
+    let entry = format!(
+        "{NO_LEDGER}\n[[schedules]]\nid = \"cfg\"\ntrigger = {{ at = \"2099-01-01 00:00\" }}\n\
+         action = {{ prompt = \"go\", project = '{}', timeout_s = 1 }}",
+        project.path().display()
+    );
+    let daemon = watched_daemon(&home, &model, &entry);
+    let mut app = user(&daemon);
+    call(&mut app, "schedules.run", json!({"id": "cfg"})).unwrap();
+    let run = run_as(&mut app, "cfg", ENDED, 60).await;
+    assert_eq!(run["status"], "failed", "{run}");
+    let session = daemon.session(run["session_id"].as_str().unwrap()).unwrap();
+    assert!(
+        session.is_stopped(),
+        "nothing of a run that is over goes on"
+    );
+}
+
+/// Writes the user package `name` with `source` into the daemon's `home`.
+fn package(home: &tempfile::TempDir, name: &str, source: &str) {
+    let folder = imperium_config::Paths::under(home.path())
+        .config_dir()
+        .join("harnesses")
+        .join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("main.ratio"), source).unwrap();
+}
+
+const NIGHTLY: &str = r#"meta { name: "nightly", version: "0.1.0", description: "Reports at once" }
+
+@task
+pub harness task(task: TaskInput) -> Report
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_task(conv, task)
+  { text: "REPORT", ok: true }
+}
+"#;
+
+#[tokio::test]
+async fn a_changed_workflow_package_asks_for_approval_when_a_start_is_due() {
+    let home = tempfile::tempdir().unwrap();
+    package(&home, "nightly", NIGHTLY);
+    let extra = format!("{NO_LEDGER}\n[ratio]\nenabled = true");
+    let daemon = watched_daemon(&home, "http://127.0.0.1:9/v1", &extra);
+    let env = environment(&daemon, &home, "app", false);
+    let mut app = user(&daemon);
+    let task = with(
+        task_in(&env.id),
+        &json!({"prompt": "", "permission": "dont_ask",
+            "workflow": {"name": "user:nightly"},
+            "triggers": [{"kind": "on_daemon_start"}]}),
+    );
+    let created = call(&mut app, "schedules.create", json!({"task": task})).unwrap();
+    let id = created["task"]["id"].as_str().unwrap().to_string();
+    drop(app);
+    drop(daemon);
+
+    package(&home, "nightly", &NIGHTLY.replace("REPORT", "CHANGED"));
+    let daemon = watched_daemon(&home, "http://127.0.0.1:9/v1", &extra);
+    let mut app = user(&daemon);
+    let run = run_as(&mut app, &id, ENDED, 30).await;
+    assert_eq!(run["status"], "skipped", "{run}");
+    let row = rows(&mut app)
+        .into_iter()
+        .find(|row| row["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(row["approved"], false, "{row}");
+    let queue = call(&mut app, "approvals.list", json!({})).unwrap();
+    assert_eq!(queue["approvals"].as_array().unwrap().len(), 1, "{queue}");
+    assert_eq!(queue["approvals"][0]["kind"], "schedule");
+    let approval = json!({"id": id, "hash": row["hash"]});
+    call(&mut app, "schedules.approve", approval).unwrap();
+    call(&mut app, "schedules.run", json!({"id": id})).unwrap();
+}
+
+/// A turn that makes two model calls, one after the other.
+const TWICE: &str = r#"meta { name: "twice", version: "0.1.0", description: "Two model calls" }
+
+const M: ModelRef = "princeps"
+
+@turn
+pub harness turn(turn: Turn) -> Reply
+  with { context: main, model: M }
+{
+  let first = model.generate(prompt {
+    system "Answer in one word."
+    data turn.message as "question"
+  })
+  let second = model.generate(prompt {
+    system "Answer in one word."
+    data first as "first"
+  })
+  { text: second, status: ReplyStatus.done }
+}
+"#;
+
+/// A harness reports its own model calls; they count against the run's budget all the same.
+#[tokio::test]
+async fn a_harness_call_that_crosses_the_token_budget_is_the_last() {
+    let home = tempfile::tempdir().unwrap();
+    package(&home, "twice", TWICE);
+    let asked = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&asked);
+    let model = common::http::serve_completions(move || {
+        let seen = Arc::clone(&seen);
+        async move {
+            seen.fetch_add(1, Ordering::SeqCst);
+            let chunk = json!({"choices": [{"delta": {"content": "yes"}}]});
+            let usage = json!({"choices": [],
+                "usage": {"prompt_tokens": 600, "completion_tokens": 400}});
+            (
+                [("content-type", "text/event-stream")],
+                format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n"),
+            )
+        }
+    })
+    .await;
+    let extra = format!("{NO_LEDGER}\n[ratio]\nenabled = true");
+    let daemon = watched_daemon(&home, &model, &extra);
+    let mut app = user(&daemon);
+    let id = start_task(
+        &daemon,
+        &mut app,
+        &home,
+        &json!({"profile": "user:twice", "permission": "dont_ask", "budget": {"tokens": 500}}),
+    );
+    let run = run_as(&mut app, &id, ENDED, 60).await;
+    assert_eq!(run["status"], "budget_exceeded", "{run}");
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
