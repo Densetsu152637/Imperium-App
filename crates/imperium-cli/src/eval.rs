@@ -92,6 +92,10 @@ pub const FLAGS: &[(&str, &str)] = &[
         "0 to 8: most read-only calls of one step run at once, results in call order (default 0)",
     ),
     (
+        "lookup",
+        "true or false: offer the built-in reference server when `mcp.builtin.lookup.enabled` is on (default false)",
+    ),
+    (
         "ratio.steps",
         "interpreter steps of one Ratio harness turn, no more than ratio.limits.steps",
     ),

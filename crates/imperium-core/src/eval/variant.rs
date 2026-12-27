@@ -43,12 +43,16 @@ pub(crate) struct LoopFlags {
     /// (`harness.parallel_reads`). Unlike a session's, its default is 0 (one after another), so
     /// evaluations run as before unless a run asks for it.
     pub parallel_reads: u32,
+    /// Whether this run may have the built-in reference server. An evaluation has none of the
+    /// user's extensions, so it is off unless the run asks; `mcp.builtin.lookup.enabled` must
+    /// be on as well.
+    pub lookup: bool,
     /// `ratio.<limit>` and `ratio.trust`, for the run's Ratio harnesses.
     pub ratio: RatioFlags,
 }
 
 /// The flags and what they do, for error messages.
-const FLAG_NAMES: [&str; 11] = [
+const FLAG_NAMES: [&str; 12] = [
     "max_steps",
     "effort",
     "auto_compact",
@@ -60,6 +64,7 @@ const FLAG_NAMES: [&str; 11] = [
     "result_spill",
     "clear_stale_results",
     "parallel_reads",
+    "lookup",
 ];
 
 impl LoopFlags {
@@ -78,6 +83,7 @@ impl LoopFlags {
             result_spill: false,
             clear_stale_results: true,
             parallel_reads: 0,
+            lookup: false,
             ratio: RatioFlags::default(),
         };
         for (key, value) in flags {
@@ -145,6 +151,9 @@ impl LoopFlags {
                         .ok()
                         .filter(|reads| *reads <= 8)
                         .ok_or_else(|| bad("a whole number from 0 to 8"))?;
+                }
+                "lookup" => {
+                    parsed.lookup = value.parse().map_err(|_| bad("true or false"))?;
                 }
                 other => {
                     return Err(format!(
@@ -415,5 +424,20 @@ mod tests {
         assert_eq!(catalog_hash(&forward), catalog_hash(&forward));
         assert_ne!(catalog_hash(&forward), catalog_hash(&backward));
         assert!(catalog_hash(&[]).starts_with("sha256:"));
+    }
+}
+
+#[cfg(test)]
+mod lookup_flag_tests {
+    use super::LoopFlags;
+
+    #[test]
+    fn the_reference_server_is_off_unless_the_run_asks_for_it() {
+        let mut flags = std::collections::BTreeMap::new();
+        assert!(!LoopFlags::parse(&flags).unwrap().lookup);
+        flags.insert("lookup".to_owned(), "true".to_owned());
+        assert!(LoopFlags::parse(&flags).unwrap().lookup);
+        flags.insert("lookup".to_owned(), "yes".to_owned());
+        assert!(LoopFlags::parse(&flags).is_err());
     }
 }

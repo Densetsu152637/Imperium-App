@@ -2806,7 +2806,10 @@ saved to a file; unlike `harness.result_spill` it is off unless asked for, so ev
 comparable with earlier baselines) and
 `parallel_reads` (0 to 8, default 0 for evals: `harness.parallel_reads`, see
 [parallel reads](#parallel-reads-implemented); unlike a session's default of 4, off unless a run
-asks for it). An
+asks for it) and
+`lookup` (`true` or `false`, default `false`: the run gets the built-in
+[reference server](06-extensibility.md#the-reference-lookup-server) when
+`mcp.builtin.lookup.enabled` is also on). An
 unknown flag is an error. The variant id and a `config_hash` (over the edits, flags and overlay,
 not the name) are in the output next to the prompt hash.
 

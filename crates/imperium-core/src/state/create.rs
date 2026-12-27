@@ -912,7 +912,8 @@ impl DaemonState {
             })
         };
         notices.extend(mcp_notices);
-        if eval.is_none() {
+        // An evaluation gets the reference server only when its own `lookup` flag asks.
+        if eval.as_ref().is_none_or(|eval| eval.flags.lookup) {
             crate::lookup_server::add(self.paths.data_dir(), &mcp_settings, &mut mcp, &mut notices);
         }
         // Plugins' servers are not among `mcp`: they start when an agent activates the plugin.
