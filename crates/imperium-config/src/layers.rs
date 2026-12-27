@@ -202,7 +202,44 @@ impl Config {
             );
         }
         config.drop_url_server_caps();
+        config.alias_profile_keys();
         config
+    }
+
+    /// `profile.select` and `profile.offered` are the new names of the `harness` keys. The new
+    /// name wins (with a warning when both are set), and both names then read the same value.
+    fn alias_profile_keys(&mut self) {
+        for leaf in ["select", "offered"] {
+            let (old_key, new_key) = (format!("harness.{leaf}"), format!("profile.{leaf}"));
+            let get =
+                |merged: &Table, table: &str| merged.get(table)?.as_table()?.get(leaf).cloned();
+            let old = get(&self.merged, "harness");
+            let (value, from, table, to) = match (get(&self.merged, "profile"), old) {
+                (Some(new), old) => {
+                    let old_set = old.is_some()
+                        && !matches!(self.origins.get(&old_key), None | Some(Source::Default));
+                    if old_set {
+                        self.warnings.push(format!(
+                            "{old_key} and {new_key} are both set: {new_key} is used"
+                        ));
+                    }
+                    (new, new_key, "harness", old_key)
+                }
+                (None, Some(old)) => (old, old_key, "profile", new_key),
+                (None, None) => continue,
+            };
+            let Value::Table(into) = self
+                .merged
+                .entry(table)
+                .or_insert_with(|| Value::Table(Table::new()))
+            else {
+                continue;
+            };
+            into.insert(leaf.to_string(), value);
+            if let Some(source) = self.origins.get(&from).cloned() {
+                self.origins.insert(to, source);
+            }
+        }
     }
 
     /// Looks up a dotted key such as `daemon.port`, written as TOML writes one: a part may be
@@ -2185,5 +2222,31 @@ task_scope_max_mib = 99999",
 
         let error = load(&paths, None, []).unwrap_err().to_string();
         assert!(error.contains("config.toml"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod profile_alias_tests {
+    use super::*;
+
+    fn config(text: &str) -> Config {
+        let file = PathBuf::from("config.toml");
+        Config::from_layers([
+            Layer::defaults(),
+            Layer::new(Source::App(file), text.parse().unwrap()),
+        ])
+    }
+
+    #[test]
+    fn an_old_key_still_works_and_the_new_one_wins() {
+        let old = config("[harness]\nselect = \"consul\"");
+        assert!(old.warnings().is_empty(), "{:?}", old.warnings());
+        let settings = old.settings().unwrap();
+        assert_eq!(settings.harness.select.as_deref(), Some("consul"));
+        assert_eq!(settings.profile.select.as_deref(), Some("consul"));
+        let both = config("[harness]\nselect = \"consul\"\n[profile]\nselect = \"native\"");
+        let settings = both.settings().unwrap();
+        assert_eq!(settings.harness.select.as_deref(), Some("native"));
+        assert!(both.warnings()[0].contains("profile.select is used"));
     }
 }

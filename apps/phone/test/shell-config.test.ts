@@ -79,6 +79,19 @@ test("the end-to-end scripts look for what the app writes and reads", () => {
   assert.ok(script("e2e-absent.sh").includes(`mark=${value("LOG_MARK")}\n`));
 });
 
+test("the notification step runs the job the app schedules, declared with its permissions", () => {
+  const java = "gen/android/app/src/main/java/io/github/densetsu152637/imperium/phone/";
+  const id = /const val JOB_ID = (\d+)/.exec(read(`${java}BackgroundCheck.kt`))?.[1];
+  const script = readFileSync(new URL("ci/android-e2e.sh", import.meta.url), "utf8");
+  assert.ok(script.includes(`jobscheduler run -f "$app_id" ${id}`));
+  assert.match(read(`${java}BackgroundCheck.kt`), /setPersisted\(true\)/);
+  const manifest = read("gen/android/app/src/main/AndroidManifest.xml");
+  assert.match(manifest, /android:name="\.ApprovalJob"\s+android:exported="false"\s+android:permission="android\.permission\.BIND_JOB_SERVICE"/);
+  assert.match(manifest, /POST_NOTIFICATIONS/);
+  assert.match(read("gen/android/app/proguard-rules.pro"), /-keep class [\w.]+\.ApprovalCheck/);
+  assert.ok(capability.permissions.every((permission) => !permission.includes("notification:")));
+});
+
 test("the iOS smoke script waits for the ready line in the app's unified log", () => {
   // Tauri on iOS redirects stderr to os_log under the bundle id, so simctl's output files miss it.
   const smoke = readFileSync(new URL("ci/ios-smoke.sh", import.meta.url), "utf8");

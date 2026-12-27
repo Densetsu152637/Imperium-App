@@ -28,6 +28,8 @@ Edge and error branches
 | 1 | File larger than "Largest attachment (MiB)" (`sessions.attachment_max_mib`) | Chip fails with a reason; can be removed; send still works with the others |
 | 1 | Model cannot see images and `attachments.describe` off | Chip says it will not be seen (delivery label); with describe on a describing model summarises it |
 | 3 | Dropping a non-file (text) | Ignored |
+| 1,3 | Window connected to a server | Same actions: the app uploads the file (name only, never its path). The chip shows the percentage; Remove cancels. The finished chip's tooltip says it is kept with the session and deleted with it |
+| 1,3 | Window on a server older than chunked uploads | The button and drop keep the "cannot be attached on a server yet" message; paste and mention still work |
 | 6 | A chip is still uploading | Send disabled until all uploads finish (comments alone can send) |
 | 7 | Push-to-talk key "Off (mic button only)" | Key does nothing; the mic works |
 | 7 | No speech-to-text set up | Status strip "Speech-to-text is not set up. Turn it on in Settings -> Media and voice, then hold the microphone again." with Dismiss (no configuration keys); a window with no usable microphone says "This window cannot use a microphone..." instead of "Not supported" (S-04) |
@@ -46,6 +48,7 @@ Variants
 
 What changed
 
+- 2026-12-27 APP-UPLOAD-SERVER: attaching and dropping work in server windows, with progress and cancel; not yet walked.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-22 FU-a/ptt: the push-to-talk key is any free combination the user chooses; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: step 7 "no speech-to-text" branch: plain messages that name the next step (S-04). The mic button is still drawn when speech-to-text is off (open, see the shell-1 report).
