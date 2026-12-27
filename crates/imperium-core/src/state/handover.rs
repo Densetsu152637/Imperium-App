@@ -161,6 +161,7 @@ impl DaemonState {
 
     /// Whether there is a place for the second copy that a restore of the data folder does not
     /// bring back with it.
+    #[cfg(feature = "handover")]
     pub(crate) fn has_outside_marker_place(&self) -> bool {
         self.marker_file().is_some() || !self.secrets.kept_inside(self.paths.data_dir())
     }
