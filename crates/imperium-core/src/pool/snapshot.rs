@@ -40,6 +40,7 @@ pub(crate) struct Mapping {
 }
 
 /// What to snapshot, and for whom.
+#[derive(Clone, Copy)]
 pub(crate) struct Options<'a> {
     pub data: &'a Path,
     /// The worker's id among the paired computers.
