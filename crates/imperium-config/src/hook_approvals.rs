@@ -32,10 +32,15 @@ struct ApprovalFile {
 /// The words of a shell command line; `None` when it holds anything a shell would act on, or a
 /// quote is left open, so it can never allow.
 fn words(line: &str) -> Option<Vec<String>> {
+    // Home and wildcard expansion included: the file a shell would run must be the one covered.
     let special: &[char] = if cfg!(windows) {
-        &[';', '|', '&', '`', '$', '<', '>', '\n', '\r', '%', '^', '!']
+        &[
+            ';', '|', '&', '`', '$', '<', '>', '\n', '\r', '%', '^', '!', '~', '*', '?', '[', '{',
+        ]
     } else {
-        &[';', '|', '&', '`', '$', '<', '>', '\n', '\r']
+        &[
+            ';', '|', '&', '`', '$', '<', '>', '\n', '\r', '~', '*', '?', '[', '{', '\\',
+        ]
     };
     if line.contains(special) {
         return None;
@@ -256,5 +261,11 @@ mod tests {
         std::fs::write(&script, "two").unwrap();
         assert!(!allows(&[]));
         assert!(words("a; b").is_none() && words("a $(b)").is_none() && words("a \"b").is_none());
+    }
+
+    #[test]
+    fn a_line_the_shell_would_expand_cannot_be_approved() {
+        assert_eq!(words("python3 ~/x.py"), None);
+        assert_eq!(words("sh *.sh"), None);
     }
 }

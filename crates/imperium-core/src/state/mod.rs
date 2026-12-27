@@ -80,6 +80,7 @@ mod model_awareness;
 mod models;
 mod move_reach;
 mod move_session;
+pub(crate) use move_session::stricter;
 pub(crate) use agent_worktree::{CreateWorktreeParams, CreateWorktreeResult};
 mod owned;
 pub use owned::OwnedRecord;

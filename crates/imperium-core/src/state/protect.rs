@@ -59,13 +59,16 @@ impl DaemonState {
     }
 }
 
+/// The user's answers about language servers, in `<data>` (`lang::guard` reads and writes it).
+pub(crate) const LANG_APPROVALS_FILE: &str = "lsp-approvals.json";
+
 /// Project folder trust, permission-rule trust, hook and language-program approvals and
 /// browser site grants, in `<data>`: each is an approval the daemon reads back.
 pub(crate) const APPROVAL_FILES: [&str; 5] = [
     "project-trust.json",
     "permission-trust.json",
     "hook-approvals.json",
-    "lang-approvals.json",
+    LANG_APPROVALS_FILE,
     "browser-sites.json",
 ];
 
@@ -379,6 +382,10 @@ mod tests {
         ] {
             assert!(guarded_stores(&paths).contains(&team), "{}", team.display());
         }
+        let lang = paths.data_dir().join("lsp-approvals.json");
+        assert!(imperium_policy::permissions::refused_write(
+            &lang.to_string_lossy()
+        ));
         for store in guarded_stores(&paths) {
             let inside = store.join("x").to_string_lossy().into_owned();
             assert!(
