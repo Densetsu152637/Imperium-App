@@ -3,7 +3,7 @@
 import { Bot, Pencil, Plus, Trash } from "lucide-react";
 import type { EnvironmentAgent, PersistentAgentStatus } from "@imperium/protocol";
 
-import { Badge, EmptyState, Notice, InfoTip } from "@imperium/ui";
+import { Badge, EmptyState, Notice, InfoTip, Tooltip } from "@imperium/ui";
 import { IconButton } from "../../components/IconButton.tsx";
 import { Row } from "../../components/SettingsRow.tsx";
 import { describePermissions, suggestionsLabel } from "../../sessions/agents.ts";
@@ -32,9 +32,11 @@ interface AgentRowProps {
 export function AgentRow({ agent, models, suggestions, deleting, busy, disabled, onDeleting, onRemove, onEdit, status, onShow, onOpenSession }: AgentRowProps) {
   return (
     <li className="environment-list-row">
-      <button type="button" className="agent-name" title={`Open ${agent.name}'s page`} onClick={() => onShow(agent.id)}>
-        {agent.name}
-      </button>
+      <Tooltip text={`Open ${agent.name}'s page`}>
+        <button type="button" className="agent-name" onClick={() => onShow(agent.id)}>
+          {agent.name}
+        </button>
+      </Tooltip>
       <AgentStatusDisplay status={agent.start_error ? { state: "not_running", reason: agent.start_error } : status} />
       {onOpenSession && (
         <button type="button" disabled={!agent.session_id} onClick={() => agent.session_id && onOpenSession(agent.session_id)}>

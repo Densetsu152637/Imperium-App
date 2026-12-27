@@ -4,6 +4,7 @@
 import type { DaemonClient } from "@imperium/client";
 import type { ModelsCheckResult } from "@imperium/protocol";
 import { useState } from "react";
+import { Tooltip } from "@imperium/ui";
 
 import { Spinner } from "../../components/LoadingState";
 import { callGated } from "../../daemon/userCall";
@@ -65,9 +66,11 @@ export function ModelCheck({ client, id, name, supported, blocked }: Props) {
             Smoke test: {running ? <><Spinner /> loading and calling one test tool…</> : smokeText(smoke ?? savedSmoke(preview, header))}
           </span>
           {evicts === null ? (
-            <button className="small" disabled={running || blocked} onClick={() => run(false)} title="Load it and try one tool call">
-              Run smoke test
-            </button>
+            <Tooltip text="Load it and try one tool call">
+              <button className="small" disabled={running || blocked} onClick={() => run(false)}>
+                Run smoke test
+              </button>
+            </Tooltip>
           ) : (
             <span role="group" aria-label={`Confirm unloading ${evicts}`}>
               <span>The test needs to unload {evicts}.</span>

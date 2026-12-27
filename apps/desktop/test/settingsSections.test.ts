@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { API_SECTION, APP_SECTIONS, BUDGETS_SECTION, CONFIG_SECTIONS, HIDDEN_KEYS, PERMISSIONS_SECTION, SECTION_ICONS, SETTINGS_SECTIONS, TAIL_SECTIONS, paneEntries, paneOf, searchEntries } from "../src/settings/sections.ts";
+import { API_SECTION, APP_SECTIONS, BUDGETS_SECTION, CONFIG_SECTIONS, HIDDEN_KEYS, PERMISSIONS_SECTION, POOL_SECTION, SECTION_ICONS, SETTINGS_SECTIONS, TAIL_SECTIONS, paneEntries, paneOf, searchEntries } from "../src/settings/sections.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 
@@ -26,7 +26,7 @@ function registry(): Entry[] {
 
 const SIDEBAR = new Set([
   ...Object.keys(CONFIG_SECTIONS).map((id) => `config:${id}`),
-  ...[...APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, ...TAIL_SECTIONS].map((section) => section.id),
+  ...[...APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, POOL_SECTION, ...TAIL_SECTIONS].map((section) => section.id),
 ]);
 
 test("the registry fixture is the whole table", () => {

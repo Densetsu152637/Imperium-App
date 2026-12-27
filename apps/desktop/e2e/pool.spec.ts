@@ -52,7 +52,7 @@ async function openPool(page: Page): Promise<Locator> {
   await openApp(page);
   await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Machine pool" }).click();
+  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Phone, servers and API" }).click();
   return settings;
 }
 

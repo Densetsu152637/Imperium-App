@@ -10,7 +10,7 @@ Steps
 
 | # | Intent | Action | Expected visible result |
 | 0 | Sign in | "Sign in" on the page, read the disclosure, "Accept and continue" | The browser opens and the page shows its address; after signing in it asks "Signed in as <email> with <provider>. Store the key?"; only "Store key" signs in, "Decline", "Cancel" or closing the app revokes it. A session on an `imperium:` model shows a "Cloud" badge in its header |
-| 1 | Open the page | Settings, then "Imperium Cloud" | Account, balance, spend today, this week and this month, cloud caps, data policy. Every amount starts with `A$` or `US$` |
+| 1 | Open the page | Settings, then "Phone, servers and API", heading "Imperium Cloud" | Account, balance, spend today, this week and this month, cloud caps, data policy. Every amount starts with `A$` or `US$` |
 | 2 | Gateway down | Open the page with the gateway unreachable | "Balance unavailable" with the reason; the local caps still show |
 | 3 | Lower a cap | Enter a smaller amount, "Save caps" | Saved without a question |
 | 4 | Raise a cap | Enter a larger amount or empty a field, "Save caps" | A "Raise the spending cap?" question; saved only after "Raise" |

@@ -18,7 +18,7 @@ test("unknown values are a dash, never zero", () => {
 test("totals count subagents by status and span their work", () => {
   const task = (status: string, startedAt: number, endedAt: number | null) => ({ status, startedAt, endedAt });
   const sum = headerTotals(session({ tasks: { a: task("running", 1000, null), b: task("finished", 2000, 3000), c: task("failed", 2000, 3000) } }), 61_000);
-  assert.deepEqual([sum.running, sum.done, sum.failed, sum.elapsed], [1, 1, 1, "1:00"]);
+  assert.deepEqual([sum.running, sum.done, sum.failed, sum.elapsed], [1, 1, 1, "1m 00s"]);
 });
 
 test("a card shows plan steps, else the context fill, and the top three tools", () => {

@@ -13,7 +13,7 @@
 // asked for that was refused.
 
 import { Dialog } from "../components/Dialog";
-import { sectionsFor } from "./environmentSections";
+import { paneHidden, sectionsFor } from "./environmentSections";
 import { WindowFooter, WindowNav, WindowNotices } from "./window/WindowChrome";
 import { useAgentNotices } from "./window/useAgentNotices";
 import { WindowSections } from "./window/WindowSections";
@@ -30,7 +30,7 @@ export function EnvironmentWindow(props: WindowProps) {
   const title = environment ? `Edit ${environment.name}` : "New environment";
   const sections = sectionsFor({ creating: w.creating, builtin: w.builtin });
   const current = sections.find((entry) => entry.id === w.section) ?? sections[0];
-  const unread = useAgentNotices(props.client, environment?.id ?? null, current.id === "agents");
+  const unread = useAgentNotices(props.client, environment?.id ?? null, !paneHidden(current.id, "agents"));
 
   return (
     <Dialog

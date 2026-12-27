@@ -283,7 +283,13 @@ export function SettingsWindow(props: Props) {
           autoRows={config && groupedRows("permissions", (key) => key.startsWith("permissions.auto."))}
         />
       );
-    if (id === "budgets") return <BudgetsSection client={paneClient} saveOn={saveClient} />;
+    if (id === "budgets")
+      return (
+        <>
+          <BudgetsSection client={paneClient} saveOn={saveClient} />
+          {paneRows("budgets")}
+        </>
+      );
     if (client?.daemon?.server === true) {
       return <Notice tone="info">The server operator manages the API and its Docker secret on the server.</Notice>;
     }
@@ -398,10 +404,15 @@ export function SettingsWindow(props: Props) {
           </>
         );
       case "updates":
-        return props.updates ? (
-          <UpdateSettings updates={props.updates} settings={settings} onChange={onChange} />
-        ) : (
-          <EmptyState title="Updates are available in the desktop app." />
+        return (
+          <>
+            {props.updates ? (
+              <UpdateSettings updates={props.updates} settings={settings} onChange={onChange} />
+            ) : (
+              <EmptyState title="Updates are available in the desktop app." />
+            )}
+            {paneRows("updates")}
+          </>
         );
       case "connectors":
         return (
@@ -434,7 +445,12 @@ export function SettingsWindow(props: Props) {
           </>
         );
       case "editor":
-        return <EditorSection />;
+        return (
+          <>
+            <EditorSection />
+            {paneRows("editor")}
+          </>
+        );
       case "remote":
         return client ? <RemoteSection client={client} /> : <Notice tone="warn">Connect to the daemon first.</Notice>;
       case "about":

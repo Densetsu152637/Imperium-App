@@ -13,7 +13,7 @@ const { AgentRow } = await import("../src/panels/agents/AgentList.tsx");
 const { menuItems, AGENT_ARCHIVE_REASON, AGENT_RENAME_REASON } = await import("../src/panels/SessionRow.tsx");
 const calls = await import("../src/sessions/agentPage.ts");
 
-const agent = { id: "a1", name: "Planner", role: "", session_id: "s1", initiative: "off", permissions: {} } as never;
+const agent = { id: "a1", name: "Planner", role: "", session_id: "s1", initiative: "off", permissions: { mcp: "all", mcp_servers: [], plugins: "all", plugin_names: [], local_files_only: false } } as never;
 
 const view = (over: Record<string, unknown> = {}) =>
   renderToStaticMarkup(

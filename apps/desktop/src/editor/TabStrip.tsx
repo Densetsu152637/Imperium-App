@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Notice } from "@imperium/ui";
 
+import { Tooltip } from "../components/Tooltip.tsx";
 import { visibleName } from "../files/content.ts";
 import type { FilesModel } from "../files/useFiles.ts";
 import { bufferKey, dirtyFiles, dropBuffer, getBuffer, isDirty } from "./buffers.ts";
@@ -113,10 +114,12 @@ export function TabStrip({ model }: { model: FilesModel }) {
           const name = visibleName(tab.path.split("/").pop() ?? tab.path);
           return (
             <span key={`${tab.root}:${tab.path}`} className="files-tab">
-              <button type="button" role="tab" aria-selected={isActive(tab)} tabIndex={isActive(tab) ? 0 : -1} title={visibleName(tab.path)} onClick={() => open(tab.root, tab.path)}>
-                {name}
-                {dirty(tab) && <span aria-label="unsaved"> ●</span>}
-              </button>
+              <Tooltip text={visibleName(tab.path)}>
+                <button type="button" role="tab" aria-selected={isActive(tab)} tabIndex={isActive(tab) ? 0 : -1} onClick={() => open(tab.root, tab.path)}>
+                  {name}
+                  {dirty(tab) && <span aria-label="unsaved"> ●</span>}
+                </button>
+              </Tooltip>
               <button type="button" className="small" aria-label={`Close ${name}`} onClick={() => (dirty(tab) ? setQuestion({ kind: "close", tab }) : close(tab))}>
                 ×
               </button>

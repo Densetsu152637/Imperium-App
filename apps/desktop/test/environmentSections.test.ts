@@ -89,7 +89,7 @@ test("switching sections only hides the Agents pane, so its state is kept", () =
   assert.equal(paneHidden("agents", "agents"), false);
   for (const other of all.filter((id) => id !== "agents")) assert.equal(paneHidden(other, "agents"), true);
   const source = read("environments/EnvironmentWindow.tsx");
-  assert.ok(/<div className="environment-section" hidden=\{paneHidden\(current\.id, "agents"\)\}>\s*<EnvironmentAgents/.test(source));
+  assert.ok(/<div className="environment-section" hidden=\{paneHidden\(current\.id, "agents"\)\}>\s*<DraftContext\.Provider value=\{w\.reportDraft\}>\s*<EnvironmentAgents/.test(source));
   assert.ok(!source.includes('current.id === "agents"'));
 });
 
