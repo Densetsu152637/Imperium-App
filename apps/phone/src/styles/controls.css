@@ -164,3 +164,27 @@ button.select {
   font-size: var(--fs-sm);
   color: var(--text-muted);
 }
+
+/* A finger: everything that can be tapped is at least the touch floor both ways. */
+@media (pointer: coarse) {
+  button,
+  input,
+  select,
+  textarea,
+  summary,
+  .field,
+  [role="button"],
+  [role="switch"],
+  [role="tab"],
+  label:has(> input[type="checkbox"]) {
+    min-height: var(--touch-min);
+    min-width: var(--touch-min);
+  }
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-min);
+    min-width: var(--touch-min);
+  }
+}

@@ -135,16 +135,41 @@ pub(crate) fn resume_subagent_as(
              it cannot be resumed; start a new subagent instead"
         ));
     }
-    // A subagent on a hosted model is not continued once the session is local, unless the
-    // user chose that model for its task.
-    if shared.keeps_agent_off(agent_id, &model.spec) {
+    // A subagent on a hosted model is not continued on it once the session is local, unless
+    // the user chose that model for its task.
+    let kept_off = shared.keeps_agent_off(agent_id, &model.spec);
+    let model = if kept_off
+        && matches!(
+            before.status,
+            AgentStatus::Paused | AgentStatus::Interrupted
+        ) {
+        // A paused one goes on with the session's own local model instead.
+        match shared.agents.model(ROOT_AGENT) {
+            Some(local) if local.local => local,
+            _ => {
+                shared.agents.release(agent_id, before.status);
+                return Err(format!(
+                    "{agent_id} ran on the hosted model {}, and this session is local now, but \
+                     has no local model to continue it on: start a new subagent",
+                    model.spec
+                ));
+            }
+        }
+    } else if kept_off {
         shared.agents.release(agent_id, before.status);
         return Err(format!(
             "{agent_id} ran on the hosted model {}, and this session is local now, so it is not \
              continued: start a new subagent, or ask the user to switch the session's model",
             model.spec
         ));
+<<<<<<< HEAD
     }
+=======
+    } else {
+        model
+    };
+    let spec = model.spec.clone();
+>>>>>>> forest/11-6
     let note = tree.as_ref().map(|(_, start)| writer_prompt(start));
     let mut agent = Agent::new_in(
         agent_id.to_string(),
