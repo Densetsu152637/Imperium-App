@@ -164,6 +164,35 @@ pub(super) fn sweep(state: &DaemonState, root: &Path) {
     }
 }
 
+/// How often a request looks again; a start and the end of a command always look.
+const SWEEP_EVERY: Duration = Duration::from_secs(1);
+
+/// [`sweep`] ahead of a request: not again within a second, and not holding up the other tasks
+/// of the worker it walks the project on.
+pub(super) fn sweep_for_request(state: &DaemonState, root: &Path) {
+    {
+        let mut inner = state.lang.lock();
+        if inner
+            .swept
+            .get(root)
+            .is_some_and(|at| at.elapsed() < SWEEP_EVERY)
+        {
+            return;
+        }
+        inner
+            .swept
+            .insert(root.to_path_buf(), std::time::Instant::now());
+    }
+    let threaded = tokio::runtime::Handle::try_current().is_ok_and(|runtime| {
+        runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
+    });
+    if threaded {
+        tokio::task::block_in_place(|| sweep(state, root));
+    } else {
+        sweep(state, root);
+    }
+}
+
 const POLL: Duration = Duration::from_secs(1);
 
 /// The projects with a server, running or parked, that `cwd` overlaps.

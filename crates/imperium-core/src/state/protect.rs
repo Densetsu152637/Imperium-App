@@ -354,6 +354,8 @@ pub(super) fn hide_credentials_from_os_tier(paths: &Paths, settings: &Settings) 
     imperium_tools::leave_writable_in_guards([
         settings.workspaces.root(paths),
         paths.data_dir().join("worktrees"),
+        // A confined language server builds into its cache.
+        paths.data_dir().join("lsp-cache"),
     ]);
 }
 

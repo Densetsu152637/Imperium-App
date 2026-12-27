@@ -122,6 +122,10 @@ impl Shared {
     }
 
     fn received(&self, mut message: Value) {
+        // A batch or a bare value is not a message of this protocol: passed over.
+        if !message.is_object() {
+            return;
+        }
         let id = message.get("id").cloned();
         let params = message["params"].take();
         let method = message["method"].as_str().map(str::to_owned);
@@ -633,5 +637,24 @@ impl Client {
                 json!({"changes": [{"uri": to_uri(path), "type": kind}]}),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_frame_that_is_no_object_does_not_end_the_reader() {
+        let (near, mut far) = tokio::io::duplex(1024);
+        let (reader, writer) = tokio::io::split(near);
+        let (_client, mut events) = Client::over_stream(reader, writer, Path::new("."));
+        for body in ["[]", "1"] {
+            write_message(&mut far, &serde_json::from_str(body).unwrap())
+                .await
+                .unwrap();
+        }
+        drop(far);
+        assert!(matches!(events.recv().await, Some(Event::Closed(_))));
     }
 }
