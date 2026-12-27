@@ -3348,6 +3348,7 @@ dependencies = [
  "imperium-policy",
  "imperium-protocol",
  "imperium-pty",
+ "imperium-relay-fake",
  "imperium-remote-proto",
  "imperium-sandbox",
  "imperium-script",
@@ -3361,6 +3362,7 @@ dependencies = [
  "reqwest",
  "rustix",
  "rustls",
+ "rustls-platform-verifier",
  "security-framework 3.7.0",
  "serde",
  "serde_json",
@@ -3704,11 +3706,13 @@ version = "0.2.0"
 dependencies = [
  "imperium-config",
  "imperium-core",
+ "imperium-pets",
  "imperium-phone-link",
  "imperium-protocol",
  "serde_json",
  "tempfile",
  "tokio",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -3773,7 +3777,10 @@ dependencies = [
 name = "imperium-relay-fake"
 version = "0.2.0"
 dependencies = [
+ "futures-util",
  "imperium-remote-proto",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
 ]
 
 [[package]]

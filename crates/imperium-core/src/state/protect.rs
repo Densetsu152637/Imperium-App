@@ -153,6 +153,8 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
     // The paired computers and their rights: a write would be a pairing.
     #[cfg(feature = "pool")]
     refuse_writes_under(&paths.data_dir().join("pool"));
+    // Whether remote access is on, and which phones the relay must turn away.
+    refuse_writes_under(&paths.data_dir().join("remote"));
     // The signed-in browser profile (its cookies): no file tool reads or writes it, and a command
     // that names it asks every time.
     imperium_policy::permissions::refuse_access_under(&paths.browser_profile_dir());

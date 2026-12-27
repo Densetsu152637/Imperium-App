@@ -9,7 +9,7 @@ import { toError } from "./errors.ts";
 /** Where a computer's link stands (`LinkStatus` in `src-tauri/src/bridge/mod.rs`). */
 export type LinkStatus = "connecting" | "connected" | "offline" | "unpaired" | "certificate_changed" | "stopped";
 
-export type ComputerView = { id: string; name: string; address: string; status: LinkStatus; message?: string };
+export type ComputerView = { id: string; name: string; address: string; status: LinkStatus; message?: string; scopes?: string[] };
 
 export type BridgeEvent =
   | { type: "status"; computer: ComputerView }

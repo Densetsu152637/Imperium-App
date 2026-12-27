@@ -25,6 +25,16 @@ const LOG_MARK: &str = "IMPERIUM_PHONE_E2E";
 const ATTEMPTS: u32 = 120;
 const PAUSE: Duration = Duration::from_millis(500);
 
+/// The page shows the celebrating pet: its pat button, in the web view's pixels, which the job
+/// offsets by the web view's place on screen.
+#[tauri::command]
+pub fn e2e_pet_shown(bounds: [i32; 4]) {
+    let [x, y, width, height] = bounds;
+    announce(&format!(
+        "{LOG_MARK} pet: celebrating bounds={x},{y},{width},{height}"
+    ));
+}
+
 /// Runs the flow beside the page, and logs how it ended.
 pub fn start(app: AppHandle<Wry>) {
     tauri::async_runtime::spawn(async move {

@@ -11,6 +11,8 @@ Steps
 | 1 | Pair | Scan the QR code, or paste the pairing link (or type the address, key and code) | The computer is listed and connected |
 | 2 | Allow a request | Trigger a permission request on the computer (SES-04), then open Approvals | The request is shown; allowing it asks to unlock the phone (at most once in five minutes), then resolves it on the computer |
 | 3 | Read a session | Sessions -> a session | Its transcript, read-only; links open in the system browser |
+| 3a | Drive an agent (pairing with `interact`) | In a plain session send a message, answer a question, Stop or Resume; Sessions -> New session, pick an environment | Each asks to unlock the phone and then happens on the computer; a permission request reads "Waiting for permission on the computer"; without `interact`, or in a session that reaches further, there is no composer |
+| 3b | Pat the pet (`pets.enabled` on) | Tap Pat on the card above the views | The pet of the shown computer is patted; offline the card holds still and Pat is disabled; a pairing that may not pat has no button |
 | 4 | Switch computers | Pick another computer in the switcher | That computer's requests, sessions and activity |
 | 5 | Notifications | Allow notifications when asked after the first pairing; trigger a request (SES-04), close the app | A notification names the computer and says a request is waiting; on Android it also arrives with the app closed, within about 15 minutes |
 | 6 | Unpair | Settings -> unpair, confirm the dialog that names the computer | The computer leaves the list and its token is deleted |
@@ -39,3 +41,5 @@ What changed
 - 2026-12-23 LAND-547: journey created from PH/5. Not walked.
 - 2026-12-27 PH/7: notification step added. Not walked.
 - 2026-12-27 PH/8: app lock added. Not walked.
+- 2026-12-27 PH/6: interact step added. Not walked.
+- 2026-12-27 P9/P2: pet card added. Not walked. Screenshots (dark, light, reduced transparency) to be taken.

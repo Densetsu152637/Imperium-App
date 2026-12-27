@@ -42,6 +42,8 @@ mod result;
 mod session;
 mod snapshot;
 mod walk;
+#[cfg(feature = "pool-relay")]
+pub(crate) mod relay;
 mod worker;
 
 pub(crate) use infer::register as register_models;
@@ -209,6 +211,8 @@ pub struct Pool {
     worker: worker::Worker,
     /// The sessions it runs for the computers that send it work.
     sessions: Arc<session::Sessions>,
+    #[cfg(feature = "pool-relay")]
+    relay: relay::State,
 }
 
 /// The pool of each daemon in this process: one, outside tests.
@@ -235,6 +239,9 @@ impl Pool {
         Ok(Pool {
             owner,
             peers: Peers::load(dir.join("peers.json"))?,
+            #[cfg(feature = "pool-relay")]
+            relay: relay::State::new(&dir),
+            audit: Audit::new(dir),
             audit: Audit::new(dir.clone()),
             dir,
             infer_slots: OnceLock::new(),

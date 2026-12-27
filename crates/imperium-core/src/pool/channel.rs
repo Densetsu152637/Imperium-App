@@ -78,9 +78,19 @@ impl Frames for Client {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(super) enum Message {
     /// The connecting computer, first of all.
-    Hello { name: String },
+    Hello {
+        name: String,
+        /// Its relay key, hex, when it pools through the relay.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay_key: Option<String>,
+    },
     /// The answer: the pairing is recorded.
-    Paired { name: String },
+    Paired {
+        name: String,
+        /// A ticket to reach this computer through the relay, hex.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay_ticket: Option<String>,
+    },
     /// The sender is there. Its beats count up from 1 on each channel.
     Beat { seq: u64 },
     /// The answer to that beat, sent at once: both directions work.

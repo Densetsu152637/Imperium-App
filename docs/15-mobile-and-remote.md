@@ -83,6 +83,14 @@ longer visible on the wire, but anyone on the network can still try the code, so
 after a few wrong tries stays. The staged fix continues with a PAKE-authenticated Noise channel
 for the native app.
 
+`imperium phone pair --qr --scopes read,approve,interact` pairs a phone that may drive agents. The
+default stays `read,approve`, and a device paired before keeps it. `interact` is paired by the QR
+link only (no numeric code is made) and adds `session.send` (no attachments, budget confirmation or
+reference expansion), `session.answer`, `session.control` with `stop` or `resume`, and
+`session.create` with `environment_id` alone, never for an environment whose own permissions allow
+more. A session that reaches further than a plain one stays read-only, and `interact` approves no
+tool call. With the app lock on, each of these waits for the phone to be unlocked.
+
 `imperium phone pair --qr` shows a QR code for the phone app, with the address, the key to pin and the
 one-time code. `--url` gives another address; `phone.public_url` saves one. Behind `tailscale serve`,
 add `--trust system`: the phone then checks the publicly trusted certificate instead of pinning a key.
@@ -162,7 +170,7 @@ link): all traffic is end-to-end encrypted between the phone and the daemon, wha
 
 The relay's wire protocol and the end-to-end channel (`Noise_IKpsk1_25519_ChaChaPoly_BLAKE2s`
 to pair, `Noise_IK_25519_ChaChaPoly_BLAKE2s` after) exist as the `imperium-remote-proto` crate,
-with an in-process fake relay for tests; neither the daemon nor a phone uses them yet. The same
+with a fake relay for tests; the daemon uses them ([below](#remote-access-through-the-relay)), the phone app not yet. The same
 channel serves the LAN and overlay paths, where a QR with no relay fields pairs with no relay
 address at all. The
 format, limits and test vectors are in `crates/imperium-remote-proto/README.md`.
@@ -331,3 +339,53 @@ A returned bundle is imported only when it has the one ref `refs/pool/<task>/hea
 wire commit that was sent and passes the wire snapshot replay (docs/24). Changes to
 `.gitattributes`, `.lfsconfig` or `.gitmodules` are held for the user. No branch or work tree
 changes.
+
+## Remote access through the relay
+
+`imperium phone away on|off|status` turns remote access on or off, or says which it is. It is
+off by default. Only a command of your own on this computer may call `remote.enable`,
+`remote.disable` or `remote.status`: agents, mods, loopback token holders and paired phones are
+refused, and a server refuses them too. The state is `<data>/remote/state.json`, signed with a
+key in the keychain; a missing, unreadable or badly signed file means off, and no setting or
+environment variable turns it on. This build names no relay host yet, so enabling fails.
+
+While it is on and this computer is signed in to Imperium Cloud, the daemon keeps one outbound
+`wss` connection to the relay (TLS 1.3, checked as the system checks certificates). It sends the
+Cloud device key only as that request's bearer token, registers with its relay key, and runs one
+Noise session per phone the relay forwards, with the same scopes and method limits as on the
+local network. The relay sees ciphertext only and admits nobody by itself. Turning remote access
+off or signing out closes the connection and every session on it. It serves at most 16 phones.
+
+`imperium phone pair --qr` (with the phone listener on) then adds the daemon's relay address,
+the relay host and a short-lived pairing ticket to the link. A phone that names its relay key
+while pairing gets a ticket that lasts 30 days; when fewer than 7 days are left the daemon sends
+a new one in a `relay.ticket` notice over the channel. A phone that was paired without a relay
+key pairs again to use the relay. `imperium phone revoke` ends the phone's sessions and tells
+the relay to refuse its tickets, at once or at the next connection. Your own clients get a
+`phone.paired` notice when a phone pairs over the channel.
+
+## Pool connects through the relay (wire format)
+
+A paired computer connects on `/v1/computer`, never on the phone endpoint. Its pool ticket is
+signed by the target daemon and names the connecting computer, so it opens one direction only. A
+pool pairing ticket admits one pairing connection. When the month's pool cap is used up the relay
+answers a typed "pool capped" refusal. Phone messages and vectors are unchanged.
+
+### The pool through the relay (cargo feature `pool-relay`, off)
+
+Two computers paired while both had the relay switch on reach each other through the relay when the
+local network does not. The switch is off after every start, and no RPC, setting or `config.toml`
+line turns it on yet, so in this state nothing opens a relay connection for the pool; a release
+build does not contain the path at all. The computer that takes work also needs remote access on
+(`remote.enable`), whose one relay link it shares.
+
+The pairing code then also holds the daemon's relay address and a single-use pool pairing ticket.
+The relay carries Noise frames only, and addresses travel inside them: as soon as the two see each
+other on a local network the channel moves there and the relayed one is closed. A dropped relay
+link ends the channel like a dropped local one. The ticket for later connections is issued at
+pairing and lasts 30 days; after that pair again. A worker reached over the relay never counts as
+this machine for a conversation confined to local models, whatever `pool.counts_as_local` says.
+
+When the month's relay bytes for the pool are used up, the daemon logs it and records it in the
+pool's audit log, and pooling on the local network goes on. `pool.status` has no field for it yet.
+

@@ -71,6 +71,9 @@ pub struct ComputerView {
     /// Why it is not connected, in words for the user.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// What the computer granted this phone, from the last handshake.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<Vec<String>>,
 }
 
 /// What the page is told without asking.
@@ -96,6 +99,7 @@ struct Link {
     generation: u64,
     status: LinkStatus,
     message: Option<String>,
+    scopes: Option<Vec<String>>,
     commands: mpsc::Sender<Command>,
     task: JoinHandle<()>,
 }
@@ -122,6 +126,7 @@ impl Registry {
             address: computer.url.clone(),
             status: link.map_or(LinkStatus::Offline, |link| link.status),
             message: link.and_then(|link| link.message.clone()),
+            scopes: link.and_then(|link| link.scopes.clone()),
         }
     }
 
@@ -170,6 +175,13 @@ impl Shared {
         link.status = status;
         link.message = message;
         registry.emit_status(id);
+    }
+
+    /// Records the scopes of the handshake; the status that follows tells the page.
+    fn set_scopes(&self, id: &str, generation: u64, scopes: Option<Vec<String>>) {
+        if let Some(link) = self.registry().current(id, generation) {
+            link.scopes = scopes;
+        }
     }
 
     /// Passes a notification on, unless the link it came over was replaced.
@@ -248,6 +260,7 @@ impl Bridge {
             generation,
             status: LinkStatus::Connecting,
             message: None,
+            scopes: None,
             commands,
             task: tokio::spawn(task.run()),
         };

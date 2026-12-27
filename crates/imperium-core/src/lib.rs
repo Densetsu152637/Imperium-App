@@ -78,6 +78,7 @@ mod project_agent;
 mod project_trust;
 pub mod ratio_state;
 mod ratio_tapes;
+pub mod remote;
 pub mod remote_tls;
 mod report_inbox;
 pub mod residency;

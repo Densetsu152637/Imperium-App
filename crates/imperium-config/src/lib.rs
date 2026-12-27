@@ -155,3 +155,5 @@ mod sync_write;
 pub use sync_write::{read_user_document, sync_row_id, sync_rule_id, write_sync_entry};
 pub use settings::MemoryBranchWrites;
 pub use settings::MemoryCloud;
+mod relay_endpoint;
+pub use relay_endpoint::DEFAULT_RELAY_HOST;

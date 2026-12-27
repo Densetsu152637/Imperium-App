@@ -24,6 +24,10 @@
 
 #![warn(unreachable_pub)]
 
+mod server;
+
+pub use server::Server;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -40,6 +44,8 @@ pub enum Endpoint {
     Daemon,
     /// `/v1/connect`.
     Phone,
+    /// Another computer of the account, connecting for the machine pool.
+    Computer,
 }
 
 /// The direction of a forwarded `data` frame.
@@ -101,6 +107,7 @@ struct Peer {
 }
 
 struct State {
+    pool_capped: bool,
     host: RelayHost,
     now: u64,
     accounts: HashMap<String, u64>,
@@ -147,6 +154,7 @@ impl FakeRelay {
             revoked: HashSet::new(),
             tamper: Tamper::None,
             data_seen: [0; 2],
+            pool_capped: false,
             held: None,
             recorded: Vec::new(),
             pushes: Vec::new(),
@@ -205,6 +213,12 @@ impl FakeRelay {
 
     /// Opens a link to `endpoint` as the account `token` authenticates. The relay's challenge
     /// is waiting in the link's inbox.
+    /// Makes every later pool connect answer that the monthly cap is used up.
+    pub fn set_pool_capped(&self, capped: bool) {
+        self.lock().pool_capped = capped;
+    }
+
+    /// Opens a link as `endpoint` for the account of `token`.
     pub fn open(&self, endpoint: Endpoint, token: &str) -> Result<Link, UnknownAccount> {
         let mut state = self.lock();
         let account = *state.accounts.get(token).ok_or(UnknownAccount)?;
@@ -348,7 +362,7 @@ impl State {
             }
             (
                 Phase::Challenged(challenge),
-                Endpoint::Phone,
+                Endpoint::Phone | Endpoint::Computer,
                 Some(Control::Connect(connect)),
                 None,
             ) => {
@@ -423,6 +437,10 @@ impl State {
         challenge: &[u8; 32],
     ) {
         let account = self.links[&link].account;
+        // Pool tickets open only the computer endpoint, and no other ticket does.
+        if connect.is_pool() != (self.links[&link].endpoint == Endpoint::Computer) {
+            return self.refuse(link);
+        }
         let Some((daemon_link, daemon_account)) =
             self.daemons.get(&connect.addr).map(|d| (d.link, d.account))
         else {
@@ -438,14 +456,18 @@ impl State {
         let Ok(kind) = connect.verify(&key, challenge, &self.host, self.now) else {
             return self.refuse(link);
         };
+        if self.pool_capped && self.links[&link].endpoint == Endpoint::Computer {
+            self.deliver(link, Control::PoolCapped.encode());
+            return self.close_link(link);
+        }
         let phone_key = match &connect.ticket.body {
-            TicketBody::Pairing { .. } => {
+            TicketBody::Pairing { .. } | TicketBody::PoolPairing { .. } => {
                 if !self.used_pairing.insert(connect.ticket.ticket_id) {
                     return self.refuse(link);
                 }
                 None
             }
-            TicketBody::Bound { phone } => {
+            TicketBody::Bound { phone } | TicketBody::Pool { computer: phone } => {
                 if self.revoked.contains(&(connect.addr, phone.to_bytes())) {
                     return self.refuse(link);
                 }

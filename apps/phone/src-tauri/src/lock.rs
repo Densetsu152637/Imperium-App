@@ -273,6 +273,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn every_driving_call_waits_for_the_lock() {
+        for method in [
+            "session.send",
+            "session.answer",
+            "session.control",
+            "session.create",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let fake = fake(&[Err(AuthError::Refused), Ok(())]);
+            let (lock, _times) = clocked(dir.path(), &fake);
+            assert!(lock.check(method).await.is_err(), "{method}");
+            assert!(lock.check(method).await.is_ok(), "{method}");
+        }
+    }
+
+    #[tokio::test]
     async fn lock_grace_ends_after_five_minutes_a_backward_clock_or_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let fake = fake(&[Ok(()), Ok(()), Ok(()), Ok(()), Ok(())]);

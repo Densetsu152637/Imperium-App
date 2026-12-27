@@ -186,6 +186,7 @@ mod media;
 mod memory;
 mod models;
 mod pets;
+mod phone_gate;
 mod policy;
 #[cfg(feature = "pool")]
 mod pool;
@@ -276,6 +277,8 @@ pub struct Connection {
     handshake_done: bool,
     /// For a paired phone: the only methods it may call.
     allowed: Option<Vec<&'static str>>,
+    /// The paired phone's id, for the log.
+    pub(crate) device: Option<String>,
     /// What the client called itself in the handshake.
     client_name: Option<String>,
     /// The protocol the client named in the handshake: it decides which events it is sent.
@@ -336,6 +339,7 @@ impl Connection {
             state,
             handshake_done: false,
             allowed: None,
+            device: None,
             client_name: None,
             client_protocol: None,
             eval_sessions: Arc::default(),
@@ -427,6 +431,7 @@ impl Connection {
             state,
             handshake_done: false,
             allowed: Some(allowed),
+            device: None,
             client_name: None,
             client_protocol: None,
             eval_sessions: Arc::default(),
@@ -513,6 +518,8 @@ impl Connection {
             imperium_protocol::methods::CLOUD_NOTICE => self.allowed.is_none(),
             // A run's labels and logs are the user's own work, not a phone's.
             imperium_protocol::methods::WORKFLOW_EVENT => self.allowed.is_none(),
+            // Which phone was paired is the user's own business.
+            crate::phone::PAIRED_NOTICE => self.allowed.is_none(),
             // A cap's notice carries the command line that ran (cleaned, but the user's own
             // work), so it goes to the user's own clients, not a phone.
             imperium_protocol::limits::RESOURCE_LIMITED => self.allowed.is_none(),
@@ -555,7 +562,15 @@ impl Connection {
         let mut later: Option<Later> = None;
         let params = request.params;
         let outcome = match request.method.as_str() {
-            Handshake::NAME => call::<Handshake>(params, |params| self.handshake(params)),
+            Handshake::NAME => {
+                call::<Handshake>(params, |params| self.handshake(params)).map(|mut result| {
+                    // Only a paired phone is told its scopes, so its app shows what it may do.
+                    if let Some(allowed) = &self.allowed {
+                        result["scopes"] = serde_json::json!(phone_gate::scopes(allowed));
+                    }
+                    result
+                })
+            }
             _ if !self.handshake_done => Err(ErrorObject::new(
                 codes::HANDSHAKE_REQUIRED,
                 "call system.handshake first",
@@ -576,12 +591,17 @@ impl Connection {
             // position), so a gate that looked a field up by name in the raw params would see
             // nothing in an array and the decoded call would still go ahead.
             method if !named(params.as_ref()) => Err(positional(method)),
-            method => self.dispatch(Dispatch {
-                method,
-                params,
-                later: &mut later,
-                subscription: &mut subscription,
-            }),
+            method => match self.allowed.as_ref().map_or(Ok(()), |_| {
+                phone_gate::refuse(&self.state, method, params.as_ref())
+            }) {
+                Err(refused) => Err(refused),
+                Ok(()) => self.dispatch(Dispatch {
+                    method,
+                    params,
+                    later: &mut later,
+                    subscription: &mut subscription,
+                }),
+            },
         };
         let id = request.id;
         if let (Ok(_), Some(later)) = (&outcome, later) {

@@ -23,6 +23,12 @@ pub enum SignatureType {
     Push,
     /// A computer's answer to a permission request of a machine pool task.
     PoolDecision,
+    /// A pool ticket for one computer.
+    TicketPool,
+    /// A pool pairing ticket.
+    TicketPoolPairing,
+    /// A computer's connect.
+    ConnectComputer,
 }
 
 impl SignatureType {
@@ -37,6 +43,13 @@ impl SignatureType {
         Self::PoolDecision,
     ];
 
+    /// The machine pool's types, kept apart from the phone's published vectors.
+    pub const POOL: [Self; 3] = [
+        Self::TicketPool,
+        Self::TicketPoolPairing,
+        Self::ConnectComputer,
+    ];
+
     /// The `<type>` label in the domain string.
     #[must_use]
     pub fn label(self) -> &'static str {
@@ -48,6 +61,9 @@ impl SignatureType {
             Self::Revoke => "revoke",
             Self::Push => "push",
             Self::PoolDecision => "pool-decision",
+            Self::TicketPool => "ticket-pool",
+            Self::TicketPoolPairing => "ticket-pool-pairing",
+            Self::ConnectComputer => "connect-computer",
         }
     }
 

@@ -138,7 +138,7 @@ async fn upgrade(State(visit): State<Visit>, ws: WebSocketUpgrade) -> Response {
                     let desk = Desk::new(
                         Weak::clone(&door.daemon),
                         Arc::clone(&pool),
-                        slot,
+                        Some(slot),
                         peer.id.clone(),
                     );
                     pool.open_channel(peer, PoolRight::Serves, link, Some(desk));

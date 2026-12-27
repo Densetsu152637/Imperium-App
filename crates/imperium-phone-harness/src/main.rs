@@ -34,7 +34,7 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
 const LINGER: Duration = Duration::from_secs(1);
 
 const USAGE: &str = "\
-usage: imperium-phone-harness [--bind ADDRESS] [--host HOST] [--uri-file PATH] [--timeout SECONDS] [--second-approval SECONDS]
+usage: imperium-phone-harness [--bind ADDRESS] [--host HOST] [--uri-file PATH] [--timeout SECONDS] [--second-approval SECONDS] [--pet-folder PATH]
 
 Starts a daemon with a TLS phone listener in a temporary data folder, prints a pairing URI
 (imperium-pair:v1?host=...&port=...&code=...&spki=...) and queues one approval.
@@ -47,6 +47,8 @@ Starts a daemon with a TLS phone listener in a temporary data folder, prints a p
   --second-approval SECONDS
                      queue a second approval this long after the first is answered, then
                      stay up until the timeout; the exit status is still the first answer's
+
+  --pet-folder PATH  load the pets there, celebrate after the answer and wait for a pat
 
 Exit status: 0 approved, 1 denied, 2 timed out, 3 the harness failed.
 The pairing code expires two minutes after it is printed.
@@ -61,6 +63,8 @@ struct Options {
     timeout: Duration,
     /// Queue a second approval this long after the first is answered.
     second_approval: Option<Duration>,
+    /// A folder of pets: the harness then celebrates after the answer and waits for a pat.
+    pet_folder: Option<PathBuf>,
 }
 
 /// The options, or `None` for `--help`.
@@ -71,6 +75,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Options>,
         uri_file: None,
         timeout: DEFAULT_TIMEOUT,
         second_approval: None,
+        pet_folder: None,
     };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -111,6 +116,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Options>,
                 })?;
                 options.second_approval = Some(Duration::from_secs(seconds));
             }
+            "--pet-folder" => options.pet_folder = Some(PathBuf::from(value()?)),
             _ => return Err(format!("unknown argument {name:?}")),
         }
     }
@@ -128,14 +134,20 @@ where
 }
 
 /// Settings with the phone listener serving TLS on `bind`.
-fn settings(bind: &str) -> Result<imperium_config::Settings, String> {
+fn settings(bind: &str, pets: Option<&Path>) -> Result<imperium_config::Settings, String> {
     if bind
         .chars()
         .any(|c| c == '"' || c == '\\' || c.is_control())
     {
         return Err(format!("--bind {bind:?} is not an address"));
     }
-    let text = format!("[phone]\nbind = \"{bind}\"\nallow_lan = true");
+    let mut text = format!("[phone]\nbind = \"{bind}\"\nallow_lan = true");
+    if let Some(folder) = pets {
+        // A TOML literal string takes a Windows path as it is.
+        let folder = folder.to_str().filter(|path| !path.contains('\''));
+        let folder = folder.ok_or("--pet-folder is not a usable path")?;
+        text.push_str(&format!("\n[pets]\nenabled = true\nfolders = ['{folder}']"));
+    }
     imperium_config::Config::from_layers([
         imperium_config::Layer::defaults(),
         imperium_config::Layer::new(
@@ -197,10 +209,13 @@ async fn run(options: Options) -> Result<Outcome, String> {
     // must not reach the user's real Imperium Cloud key in the OS keychain.
     let daemon = imperium_core::DaemonState::with_secrets(
         imperium_config::Paths::under(home.path()),
-        settings(&options.bind)?,
+        settings(&options.bind, options.pet_folder.as_deref())?,
         None,
         Arc::new(imperium_config::MemorySecrets::default()),
     );
+    if options.pet_folder.is_some() {
+        daemon.start_pets();
+    }
     let bound = daemon
         .start_phone()
         .await
@@ -255,6 +270,9 @@ async fn run(options: Options) -> Result<Outcome, String> {
         }
     );
     if outcome != Outcome::TimedOut {
+        if options.pet_folder.is_some() {
+            celebrate_until_patted(&daemon, options.timeout).await;
+        }
         tokio::time::sleep(LINGER).await;
         if let Some(delay) = options.second_approval {
             tokio::time::sleep(delay).await;
@@ -273,8 +291,42 @@ async fn run(options: Options) -> Result<Outcome, String> {
     Ok(outcome)
 }
 
+/// The phone has answered, so it is connected: celebrates until it pats the pet, or `limit`.
+async fn celebrate_until_patted(daemon: &imperium_core::DaemonState, limit: Duration) {
+    let Some(pets) = daemon.pets() else {
+        eprintln!("imperium-phone-harness: no pet was loaded");
+        return;
+    };
+    let patted = tokio::time::timeout(limit, async {
+        loop {
+            let shown = pets.state().map(|state| state.animation);
+            match shown.as_deref() {
+                Some("petted") => return,
+                Some("celebrating") => {}
+                _ => pets.report(
+                    "harness".into(),
+                    imperium_pets::PetEvent::Once("celebrating".into()),
+                ),
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await;
+    let how = if patted.is_ok() {
+        "patted"
+    } else {
+        "not patted"
+    };
+    eprintln!("imperium-phone-harness: {how}");
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
+    // The job reads who patted the pet from the log.
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_max_level(tracing::Level::INFO)
+        .init();
     let options = match parse_args(std::env::args().skip(1)) {
         Ok(Some(options)) => options,
         Ok(None) => {
@@ -347,7 +399,7 @@ mod tests {
         ] {
             assert!(args(bad).is_err(), "{bad:?}");
         }
-        assert!(settings("127.0.0.1:0\"\nallow_lan = false").is_err());
+        assert!(settings("127.0.0.1:0\"\nallow_lan = false", None).is_err());
     }
 
     #[test]
