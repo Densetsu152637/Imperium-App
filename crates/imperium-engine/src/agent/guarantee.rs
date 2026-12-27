@@ -347,6 +347,9 @@ impl Agent {
             // by name: neither needs a copy.
             let saved = if cut.tool == compact::CONTEXT_LOAD || spill::is_notice(content) {
                 None
+            } else if let Some(copy) = self.copy_read_by(cut.index) {
+                // A range of a saved copy: saving it again would only hand out another file.
+                Some(copy)
             } else {
                 self.save_cut_result(&cut.tool, content)
             };
@@ -378,6 +381,24 @@ impl Agent {
         true
     }
 
+    /// The saved copy that the call answered by the result at `index` read from, if it was one.
+    fn copy_read_by(&self, index: usize) -> Option<PathBuf> {
+        let dir = self.shared.spill_dir.as_ref()?;
+        let Some(ChatMessage::Tool { tool_call_id, .. }) = self.messages.get(index) else {
+            return None;
+        };
+        let call = self.messages[..index]
+            .iter()
+            .rev()
+            .find_map(|message| match message {
+                ChatMessage::Assistant { tool_calls, .. } => {
+                    tool_calls.iter().find(|call| call.id == *tool_call_id)
+                }
+                _ => None,
+            })?;
+        saved_copy_read(&effective_call(call), dir)
+    }
+
     /// Saves the whole of a result that is about to be cut, in the session's results folder.
     /// `None` when the session has none or the result cannot be saved; the cut result then
     /// says that the rest is gone.
@@ -407,6 +428,19 @@ impl Agent {
     }
 }
 
+/// The file under `dir` that a `read_file` call names.
+fn saved_copy_read(call: &ToolCall, dir: &Path) -> Option<PathBuf> {
+    if call.function.name != "read_file" {
+        return None;
+    }
+    let arguments: serde_json::Value = serde_json::from_str(&call.function.arguments).ok()?;
+    let path = PathBuf::from(arguments["path"].as_str()?);
+    let climbs = path
+        .components()
+        .any(|part| part == std::path::Component::ParentDir);
+    (!climbs && path.starts_with(dir)).then_some(path)
+}
+
 /// `messages` with `tools` as the heuristic counts them, message by message, without asking a
 /// server: the steps that need no model must not wait for one.
 fn estimated_request(
@@ -421,4 +455,31 @@ fn estimated_request(
         tools,
     };
     TokenCounter::estimate(&request, Some(window))
+}
+
+#[cfg(test)]
+mod saved_copy_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_read_of_a_file_in_the_results_folder_names_a_saved_copy() {
+        let dir = Path::new("/session/results");
+        let call = |name: &str, path: &str| ToolCall {
+            id: "1".into(),
+            kind: "function".into(),
+            function: imperium_api::FunctionCall {
+                name: name.into(),
+                arguments: serde_json::json!({ "path": path }).to_string(),
+            },
+        };
+        let saved = "/session/results/a.txt";
+        assert_eq!(
+            saved_copy_read(&call("read_file", saved), dir),
+            Some(PathBuf::from(saved))
+        );
+        assert_eq!(saved_copy_read(&call("grep", saved), dir), None);
+        assert_eq!(saved_copy_read(&call("read_file", "src/a.rs"), dir), None);
+        let climbing = "/session/results/../a.rs";
+        assert_eq!(saved_copy_read(&call("read_file", climbing), dir), None);
+    }
 }

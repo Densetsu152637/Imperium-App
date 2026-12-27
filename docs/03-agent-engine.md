@@ -1687,6 +1687,9 @@ drop or block. A hosted provider's context-length refusal (OpenAI-compatible or 
 is recovered like a local one: the reported window, if at least 4096 tokens, is kept for the
 session, the conversation is shrunk and the call is sent once more.
 
+**Reading a saved cut result.** When a range read from a saved copy still does not fit, its head is
+kept and the notice names the same file: no second copy is written.
+
 ## Queueing and steering
 
 **Implemented:** messages sent while an agent is busy are never rejected or interleaved; they
