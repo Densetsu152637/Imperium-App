@@ -237,6 +237,15 @@ impl DaemonState {
         delivered
     }
 
+    /// The first local folder of environment `id`.
+    pub(crate) fn environment_folder(&self, id: &str) -> Option<std::path::PathBuf> {
+        self.environments
+            .get(id)
+            .filter(|env| !env.runtime.is_remote())
+            .and_then(|env| env.folders.first().cloned())
+            .map(std::path::PathBuf::from)
+    }
+
     /// What environment `environment_id`'s own configuration files change, for
     /// `environments.config`.
     pub fn environment_config(&self, environment_id: &str) -> EnvironmentConfigResult {

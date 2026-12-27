@@ -1,0 +1,343 @@
+//! Workflow runs: what the daemon knows of each, built from its own session events, and the
+//! `workflow.event` notifications. A run lives in memory only: after a restart a run that was
+//! running reads as stopped and nothing starts again.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use imperium_engine::{Session, WorkflowNote};
+use imperium_protocol::methods::{
+    WORKFLOW_EVENT, WORKFLOW_EVENT_VERSION, WorkflowAgent, WorkflowEvent, WorkflowEventParams,
+    WorkflowLimits, WorkflowPhase, WorkflowRun, WorkflowStatus, WorkflowSummary,
+};
+use imperium_protocol::session::{AgentEvent, SessionEvent};
+use tokio::sync::broadcast;
+
+use crate::DaemonState;
+
+#[cfg(test)]
+mod tests;
+
+/// The most phases, agents and notes one run keeps.
+const MAX_ENTRIES: usize = 1000;
+const UNPHASED: &str = "run";
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// One run's record. `apply` is the only way it changes, so `seq` orders every event.
+pub(crate) struct Record {
+    pub(crate) run: WorkflowRun,
+    notes: usize,
+}
+
+impl Record {
+    pub(crate) fn new(
+        session_id: &str,
+        workflow: &str,
+        limits: WorkflowLimits,
+        hosted_strong: bool,
+    ) -> Self {
+        Record {
+            run: WorkflowRun {
+                session_id: session_id.to_owned(),
+                workflow: workflow.to_owned(),
+                status: WorkflowStatus::Running,
+                phases: Vec::new(),
+                limits,
+                hosted_strong,
+                last_seq: 0,
+            },
+            notes: 0,
+        }
+    }
+
+    fn agent(&mut self, id: &str) -> Option<&mut WorkflowAgent> {
+        self.run
+            .phases
+            .iter_mut()
+            .flat_map(|p| p.agents.iter_mut())
+            .find(|a| a.agent_id == id)
+    }
+
+    fn phase(&mut self, name: &str) {
+        if self.run.phases.len() < MAX_ENTRIES {
+            self.run.phases.push(WorkflowPhase {
+                name: name.to_owned(),
+                agents: Vec::new(),
+            });
+        }
+    }
+
+    /// Takes `event` into the tree and numbers it; `None` when it is not reported (the run is
+    /// over, or it is full).
+    pub(crate) fn apply(&mut self, event: WorkflowEvent) -> Option<WorkflowEventParams> {
+        if self.run.status != WorkflowStatus::Running {
+            return None;
+        }
+        match &event {
+            WorkflowEvent::Phase { name } => {
+                if self.run.phases.len() >= MAX_ENTRIES {
+                    return None;
+                }
+                self.phase(name);
+            }
+            WorkflowEvent::Log { .. } => {
+                self.notes += 1;
+                if self.notes > MAX_ENTRIES {
+                    return None;
+                }
+            }
+            WorkflowEvent::AgentQueued {
+                agent_id,
+                label,
+                profile,
+            } => {
+                if self.run.phases.is_empty() {
+                    self.phase(UNPHASED);
+                }
+                let agent = WorkflowAgent {
+                    agent_id: agent_id.clone(),
+                    label: label.clone(),
+                    profile: profile.clone(),
+                    model: None,
+                    status: WorkflowStatus::Queued,
+                    tokens: 0,
+                    cost_usd: None,
+                };
+                if let Some(phase) = self.run.phases.last_mut()
+                    && phase.agents.len() < MAX_ENTRIES
+                {
+                    phase.agents.push(agent);
+                }
+            }
+            WorkflowEvent::AgentStarted { agent_id, model } => {
+                if let Some(agent) = self.agent(agent_id) {
+                    agent.status = WorkflowStatus::Running;
+                    agent.model.clone_from(model);
+                }
+            }
+            WorkflowEvent::AgentFinished {
+                agent_id,
+                status,
+                tokens,
+                cost_usd,
+            } => {
+                if let Some(agent) = self.agent(agent_id) {
+                    agent.status = *status;
+                    agent.tokens = *tokens;
+                    agent.cost_usd = *cost_usd;
+                }
+            }
+            WorkflowEvent::RunFinished { status } => self.run.status = *status,
+            WorkflowEvent::RunStarted { .. } | WorkflowEvent::Unknown => {}
+        }
+        self.run.last_seq += 1;
+        Some(WorkflowEventParams {
+            session_id: self.run.session_id.clone(),
+            seq: self.run.last_seq,
+            version: WORKFLOW_EVENT_VERSION,
+            event,
+        })
+    }
+}
+
+/// The daemon's runs.
+#[derive(Default)]
+pub(crate) struct Runs(Mutex<HashMap<String, Arc<Mutex<Record>>>>);
+
+impl Runs {
+    fn get(&self, id: &str) -> Option<Arc<Mutex<Record>>> {
+        lock(&self.0).get(id).cloned()
+    }
+
+    pub(crate) fn add(&self, record: Record) {
+        let id = record.run.session_id.clone();
+        lock(&self.0).insert(id, Arc::new(Mutex::new(record)));
+    }
+
+    /// What a session list shows: a run the daemon does not hold is not running.
+    pub(crate) fn shown(
+        &self,
+        id: &str,
+        recorded: Option<WorkflowSummary>,
+    ) -> Option<WorkflowSummary> {
+        let mut summary = recorded?;
+        if let Some(record) = self.get(id) {
+            summary.status = lock(&record).run.status;
+        } else if matches!(
+            summary.status,
+            WorkflowStatus::Running | WorkflowStatus::Queued
+        ) {
+            summary.status = WorkflowStatus::Stopped;
+        }
+        Some(summary)
+    }
+
+    /// The run of session `id`, from memory, else from its record (no tree survives a restart).
+    pub(crate) fn run(&self, id: &str, recorded: Option<WorkflowSummary>) -> Option<WorkflowRun> {
+        if let Some(record) = self.get(id) {
+            return Some(lock(&record).run.clone());
+        }
+        let summary = self.shown(id, recorded)?;
+        let mut record = Record::new(id, &summary.workflow, WorkflowLimits::default(), false);
+        record.run.status = summary.status;
+        Some(record.run)
+    }
+}
+
+impl DaemonState {
+    /// Records `event` of run `id` and tells the clients.
+    pub(crate) fn workflow_report(&self, id: &str, event: WorkflowEvent) {
+        let Some(record) = self.workflow_runs.get(id) else {
+            return;
+        };
+        // Sent under the record's lock, so notifications leave in `seq` order.
+        let mut record = lock(&record);
+        if let Some(params) = record.apply(event) {
+            self.announce(WORKFLOW_EVENT, params);
+        }
+    }
+
+    pub(crate) fn workflow_note(&self, id: &str, note: WorkflowNote) {
+        let event = match note {
+            WorkflowNote::Phase(name) => WorkflowEvent::Phase { name },
+            WorkflowNote::Log(text) => WorkflowEvent::Log { text },
+        };
+        self.workflow_report(id, event);
+    }
+
+    /// Ends the run with `status` and cancels its root and agents. False when it was over.
+    pub(crate) fn end_workflow(&self, session: &Session, status: WorkflowStatus) -> bool {
+        let id = session.id().to_string();
+        let Some(record) = self.workflow_runs.get(&id) else {
+            return false;
+        };
+        let (agents, workflow) = {
+            let record = lock(&record);
+            if record.run.status != WorkflowStatus::Running {
+                return false;
+            }
+            let agents: Vec<String> = record
+                .run
+                .phases
+                .iter()
+                .flat_map(|p| &p.agents)
+                .filter(|a| matches!(a.status, WorkflowStatus::Queued | WorkflowStatus::Running))
+                .map(|a| a.agent_id.clone())
+                .collect();
+            (agents, record.run.workflow.clone())
+        };
+        self.workflow_report(&id, WorkflowEvent::RunFinished { status });
+        // A completed run's agents are done with; any other end cancels what still works.
+        if status != WorkflowStatus::Completed {
+            session.stop();
+            for agent in agents {
+                // An agent that ended meanwhile refuses, which is as good.
+                let _ = session.cancel_agent(&agent);
+            }
+        }
+        self.update_session_marks(&id, |marks| {
+            marks.workflow = Some(WorkflowSummary { workflow, status });
+        });
+        true
+    }
+}
+
+/// Turns the session's events into the run's until it ends or its wall time is up.
+pub(crate) async fn watch(
+    state: Arc<DaemonState>,
+    session: Arc<Session>,
+    mut events: broadcast::Receiver<AgentEvent>,
+    guard: Arc<imperium_engine::WorkflowGuard>,
+) {
+    let id = session.id().to_string();
+    let wall = tokio::time::sleep_until(guard.deadline.into());
+    tokio::pin!(wall);
+    loop {
+        let event = tokio::select! {
+            () = &mut wall => {
+                state.end_workflow(&session, WorkflowStatus::BudgetExceeded);
+                return;
+            }
+            event = events.recv() => event,
+        };
+        let AgentEvent { agent_id, event } = match event {
+            Ok(event) => event,
+            // Lost events may have held spent tokens: stop rather than run uncounted.
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                state.end_workflow(&session, WorkflowStatus::Failed);
+                return;
+            }
+            Err(broadcast::error::RecvError::Closed) => {
+                state.end_workflow(&session, WorkflowStatus::Stopped);
+                return;
+            }
+        };
+        let root = agent_id == "root";
+        match event {
+            SessionEvent::TaskSpawned {
+                task_id,
+                model,
+                profile,
+                title,
+                ..
+            } => {
+                state.workflow_report(
+                    &id,
+                    WorkflowEvent::AgentQueued {
+                        agent_id: task_id.clone(),
+                        label: title,
+                        profile,
+                    },
+                );
+                state.workflow_report(
+                    &id,
+                    WorkflowEvent::AgentStarted {
+                        agent_id: task_id,
+                        model: Some(model),
+                    },
+                );
+            }
+            SessionEvent::TaskFinished {
+                task_id,
+                ok,
+                usage,
+                cost_usd,
+                ..
+            } => state.workflow_report(
+                &id,
+                WorkflowEvent::AgentFinished {
+                    agent_id: task_id,
+                    status: if ok {
+                        WorkflowStatus::Completed
+                    } else {
+                        WorkflowStatus::Failed
+                    },
+                    tokens: usage.prompt_tokens.saturating_add(usage.completion_tokens),
+                    cost_usd,
+                },
+            ),
+            SessionEvent::ModelCallCompleted { usage, .. } => {
+                if guard.charge(usage.prompt_tokens.saturating_add(usage.completion_tokens)) {
+                    state.end_workflow(&session, WorkflowStatus::BudgetExceeded);
+                    return;
+                }
+            }
+            SessionEvent::TurnCompleted { .. } if root => {
+                state.end_workflow(&session, WorkflowStatus::Completed);
+                return;
+            }
+            SessionEvent::TurnFailed { .. } if root => {
+                state.end_workflow(&session, WorkflowStatus::Failed);
+                return;
+            }
+            SessionEvent::WorkStopped {} => {
+                state.end_workflow(&session, WorkflowStatus::Stopped);
+                return;
+            }
+            _ => {}
+        }
+    }
+}
