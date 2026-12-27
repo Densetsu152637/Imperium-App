@@ -80,8 +80,6 @@ impl Tracker {
     }
 }
 
-/// Shared between a session's handle and its agents.
-#[derive(Debug)]
 /// See [`Controls::hand_off`].
 #[derive(Debug, Default)]
 struct Handoff {
@@ -89,6 +87,8 @@ struct Handoff {
     withdrawn: HashSet<String>,
 }
 
+/// Shared between a session's handle and its agents.
+#[derive(Debug)]
 pub(crate) struct Controls {
     /// What requests to hosted models are filtered with and recorded in.
     pub(crate) hosted: std::sync::Arc<crate::hosted::Hosted>,
