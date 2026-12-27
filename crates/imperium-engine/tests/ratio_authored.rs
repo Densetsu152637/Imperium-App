@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::routing::post;
-use imperium_api::PermissionMode;
+use imperium_api::{PermissionMode, PermissionRule, RuleAction};
 use imperium_config::{AutoClassifier, AutoPermissionSettings, ProviderTools};
 use imperium_engine::ratio::AuthoredConfig;
 use imperium_engine::{Session, SessionConfig, SessionOptions};
@@ -150,6 +150,8 @@ struct Case {
     answers: Vec<Answer>,
     /// The tools the root agent's file lists; `None`: all of them.
     tools: Option<&'static str>,
+    /// The session's permission rules.
+    rules: Vec<PermissionRule>,
 }
 
 impl Default for Case {
@@ -166,6 +168,7 @@ impl Default for Case {
             attended: true,
             answers: Vec::new(),
             tools: None,
+            rules: Vec::new(),
         }
     }
 }
@@ -196,8 +199,8 @@ async fn run(case: Case, rounds: Vec<Vec<(&str, Value)>>) -> Seen {
     let project = dir.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("kept.txt"), "kept words").unwrap();
-    let permissions =
-        Permissions::new(SharedRules::default(), SharedRules::default()).with_mode(case.mode);
+    let permissions = Permissions::new(SharedRules::new(case.rules), SharedRules::default())
+        .with_mode(case.mode);
     let workspace = Workspace::new(&project)
         .unwrap()
         .with_permissions(permissions);
@@ -326,10 +329,46 @@ async fn an_agent_without_them_proposes_a_candidate() {
             "hypothesis": "h", "predicted_effect": "e"}),
     );
     let seen = run(case, vec![vec![call]]).await;
-    assert!(seen.offered("propose_tool"));
+    assert!(seen.offered("propose_tool"), "{:?}", seen.requests[0]["tools"]);
     assert!(seen.results("propose_tool")[0].0);
     let stored = seen.dir.path().join("candidates").join("candidates");
     assert_eq!(std::fs::read_dir(stored).unwrap().count(), 1);
+}
+
+/// A deny rule refuses a candidate tool the agent is offered, and so does plan mode one that an
+/// ask rule covers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_rules_decide_a_candidate_call() {
+    for (mode, action) in [
+        (PermissionMode::Full, RuleAction::Deny),
+        (PermissionMode::Plan, RuleAction::Ask),
+    ] {
+        let case = Case {
+            mode,
+            rules: vec![PermissionRule {
+                tool: "propose_tool".into(),
+                pattern: "*".into(),
+                action,
+            }],
+            tools: Some("read_file, propose_tool"),
+            ..Case::default()
+        };
+        let call = (
+            "propose_tool",
+            json!({"name": "label", "source": "pub tool label() -> Int { 1 }",
+                "hypothesis": "h", "predicted_effect": "e"}),
+        );
+        let seen = run(case, vec![vec![call]]).await;
+        // A bare-tool deny also takes the tool out of the list.
+        assert_eq!(
+            seen.offered("propose_tool"),
+            action != RuleAction::Deny,
+            "{mode:?}"
+        );
+        assert!(!seen.results("propose_tool")[0].0, "{mode:?}");
+        let stored = seen.dir.path().join("candidates").join("candidates");
+        assert!(!stored.exists(), "{mode:?}");
+    }
 }
 
 /// The model's harness is stored, journalled with its source marked untrusted, and runs on the

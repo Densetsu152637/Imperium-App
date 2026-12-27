@@ -3,7 +3,7 @@ use super::super::*;
 #[test]
 fn task_scope_sizes_default_to_the_engine_constants() {
     let harness = HarnessSettings::default();
-    assert_eq!(harness.task_scope, HarnessMode::Off);
+    assert_eq!(harness.task_scope, HarnessMode::On);
     assert_eq!(harness.task_scope_summary_tokens, 300);
     assert_eq!(harness.task_scope_min_tokens, 1_500);
     assert_eq!(harness.task_scope_store_bytes(), 512 * MIB);
@@ -51,8 +51,12 @@ fn an_agent_may_only_narrow_what_task_scopes_let_leave() {
     assert!(harness.narrows("harness.task_scope", &json!("auto")));
     assert!(!harness.narrows("harness.task_scope", &json!("on")));
     assert!(!harness.narrows("harness.task_scope", &json!(true)));
+    // Unset is the default, `on`: more than `auto`, so only a user who has `on` allows it.
+    assert!(!harness.narrows("harness.task_scope", &json!(null)));
+    harness.task_scope = HarnessMode::On;
     assert!(harness.narrows("harness.task_scope", &json!(null)));
     harness.task_scope = HarnessMode::Off;
+    assert!(!harness.narrows("harness.task_scope", &json!(null)));
     assert!(!harness.narrows("harness.task_scope", &json!("auto")));
     assert!(harness.narrows("harness.task_scope_summary_tokens", &json!(100)));
     assert!(!harness.narrows("harness.task_scope_summary_tokens", &json!(301)));

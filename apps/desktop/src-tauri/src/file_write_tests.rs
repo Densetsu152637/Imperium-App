@@ -86,7 +86,7 @@ fn call(window: &WebviewWindow<MockRuntime>, origin: &str, token: &str) -> Resul
             "daemon": token,
             "params": {
                 "session_id": "s1", "root": 0, "path": "a.txt", "base": null, "create": true,
-                "text": "hi", "encoding": "Utf8", "bom": false
+                "text": "hi", "encoding": "utf8", "bom": false
             }
         })),
         headers,

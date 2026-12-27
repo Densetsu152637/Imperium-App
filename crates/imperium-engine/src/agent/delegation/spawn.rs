@@ -223,7 +223,7 @@ impl Agent {
                     .into_iter()
                     .map(|tool| tool.name)
                     .collect();
-                let (named, notes) = named_agent(def, &parent);
+                let (named, notes) = named_agent(def, &self.nameable(parent));
                 (Some(named), notes)
             }
             None => (None, Vec::new()),

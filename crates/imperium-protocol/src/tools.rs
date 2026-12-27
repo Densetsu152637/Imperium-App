@@ -310,7 +310,8 @@ pub fn web_fetch() -> ToolDefinition {
         parameters: json!({"type": "object", "properties": {
             "url": {"type": "string"},
             "offset": {"type": "integer", "description": "Character to start from"},
-            "limit": {"type": "integer", "description": "Characters to return"}
+            "limit": {"type": "integer", "description": "Characters to return"},
+            "fresh": {"type": "boolean", "description": "Ignore the cached copy of this page and fetch it again"}
         }, "required": ["url"]}),
         status: ToolStatus::Available,
         read_only: true,

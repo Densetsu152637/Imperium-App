@@ -43,6 +43,20 @@ impl Agent {
             })
     }
 
+    /// `tools`, the delegator's, with the candidate tools an agent file may list besides: a
+    /// delegator that runs commands has none of them itself, and [`Self::may_propose`] still
+    /// decides whether the named agent is offered them.
+    pub(super) fn nameable(&self, mut tools: Vec<String>) -> Vec<String> {
+        if self.shared.candidates.is_some() && self.fork.is_none() {
+            for tool in CANDIDATE_TOOLS {
+                if !tools.iter().any(|name| name == tool) {
+                    tools.push(tool.to_owned());
+                }
+            }
+        }
+        tools
+    }
+
     /// What answers `meta.evaluate` for this agent's harness.
     pub(super) fn candidate_evaluation(&self) -> Option<crate::ratio::CandidateEvaluation> {
         if self.fork.is_some() || self.shared.candidates.is_none() {

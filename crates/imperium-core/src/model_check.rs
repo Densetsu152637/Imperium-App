@@ -223,7 +223,7 @@ fn scripted_call(reply: &Value) -> Option<&Value> {
     let call = &reply["choices"][0]["message"]["tool_calls"][0];
     let arguments: Value = serde_json::from_str(call["function"]["arguments"].as_str()?).ok()?;
     let code = &arguments["code"];
-    let code_matches = code.as_str() == Some(CODE) || code == CODE;
+    let code_matches = code.as_str() == Some(CODE) || code.as_u64() == CODE.parse().ok();
     (call["function"]["name"] == TOOL && code_matches).then_some(call)
 }
 

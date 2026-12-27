@@ -57,15 +57,6 @@ fn tool_spec(definition: contract::ToolDefinition) -> ToolSpec {
     }
 }
 
-/// `web_fetch` with its per-call "fetch fresh" option.
-fn with_fresh(mut spec: ToolSpec) -> ToolSpec {
-    spec.parameters["properties"]["fresh"] = serde_json::json!({
-        "type": "boolean",
-        "description": "Ignore the cached copy of this page and fetch it again"
-    });
-    spec
-}
-
 /// The User-Agent of every request the web tools make: stable, and it names Imperium.
 pub const USER_AGENT: &str = concat!(
     "Imperium/",
@@ -325,7 +316,7 @@ impl Web {
     pub fn tool_specs(&self) -> Vec<ToolSpec> {
         // `web_search` is always offered: with no provider it says how to set one up.
         vec![
-            with_fresh(tool_spec(contract::web_fetch())),
+            tool_spec(contract::web_fetch()),
             tool_spec(contract::web_search()),
         ]
     }

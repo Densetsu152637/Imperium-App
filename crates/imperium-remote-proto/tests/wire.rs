@@ -155,7 +155,9 @@ fn frame_length_must_match_the_body() {
 fn malformed_bodies_are_refused() {
     let bad = [
         Frame::new(FrameKind::Data, 1, Vec::new()).unwrap(),
-        Frame::new(FrameKind::Open, 1, vec![3]).unwrap(),
+        // 1 to 3 are the peer kinds.
+        Frame::new(FrameKind::Open, 1, vec![0]).unwrap(),
+        Frame::new(FrameKind::Open, 1, vec![4]).unwrap(),
         Frame::new(FrameKind::Open, 1, vec![1, 1]).unwrap(),
         Frame::new(FrameKind::Close, 1, vec![0, 99]).unwrap(),
         Frame::new(FrameKind::Close, 1, vec![0, 2]).unwrap(),
