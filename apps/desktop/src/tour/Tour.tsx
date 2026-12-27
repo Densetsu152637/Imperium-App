@@ -5,10 +5,14 @@
 // skipped, and the highlight follows the element as the window scrolls or the layout changes.
 // While another dialog is open (the palette, an approval or confirmation, Settings) the tour
 // steps aside, hidden and not handling keys, and comes back when that closes: it never blocks one.
-// It makes no network requests.
+// It makes no network requests of its own: the reference packs step downloads only when its
+// Install button is pressed.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { DaemonClient } from "@imperium/client";
+
+import { LookupFirstRun } from "../connectors/LookupConnector";
 
 import { anyModalOpen, cardPosition, nextStep, previousStep, settleStep, TOUR_STEPS, type Box, type TourOutcome, type TourStep } from "./tourSteps";
 
@@ -37,7 +41,10 @@ export function Tour({
   steps = TOUR_STEPS,
   hold = false,
   onEnd,
+  client = null,
 }: {
+  /** The daemon the reference packs step asks. */
+  client?: DaemonClient | null;
   steps?: TourStep[];
   /** The app has something more urgent to show (an approval waiting): the tour steps aside until it is gone. */
   hold?: boolean;
@@ -119,8 +126,10 @@ export function Tour({
     measure();
     window.addEventListener("resize", refresh);
     window.addEventListener("scroll", refresh, true);
-    const resize = element && typeof ResizeObserver !== "undefined" ? new ResizeObserver(refresh) : null;
+    const resize = typeof ResizeObserver !== "undefined" ? new ResizeObserver(refresh) : null;
     if (element) resize?.observe(element);
+    // The card too: the reference packs step grows when its list arrives.
+    if (card.current) resize?.observe(card.current);
     const mutations = step.target
       ? new MutationObserver((records) => {
           if (!ownMutations(records)) refresh();
@@ -239,6 +248,7 @@ export function Tour({
         </div>
         <h2 id="tour-title">{step.title}</h2>
         <p id="tour-body">{step.body}</p>
+        {step.lookup && client && <LookupFirstRun client={client} />}
         <div className="tour-actions">
           <button className="ghost" onClick={() => end.current("skipped")}>
             Skip tour
