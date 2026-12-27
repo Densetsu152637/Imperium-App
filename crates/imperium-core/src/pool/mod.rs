@@ -25,6 +25,7 @@ mod cache;
 mod channel;
 mod client;
 mod desk;
+mod dispatch;
 mod infer;
 mod isolation;
 mod lease;

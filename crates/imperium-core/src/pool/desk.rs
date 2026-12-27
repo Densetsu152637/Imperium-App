@@ -102,9 +102,20 @@ fn sessions_of(
     slots: Arc<Semaphore>,
 ) -> infer::Sessions {
     Arc::new(move |message| match message {
+        // Only an answer signed by the key this computer's peer told counts.
         ToSession::Decide(decision) => {
-            if let Ok(decision) = serde_json::from_value::<approvals::Decision>(decision) {
+            if let Ok(decision) = serde_json::from_value::<approvals::Decision>(decision)
+                && let Some(daemon) = daemon.upgrade()
+                && let Some(key) = pool.peers.approval_key(&peer)
+                && let Ok(own) = pool.key(daemon.secrets().as_ref())
+                && approvals::signed(&decision, &key, &own.public().0)
+            {
                 pool.sessions.decide(&peer, &decision);
+            }
+        }
+        ToSession::Key(key) => {
+            if let Err(error) = pool.peers.set_approval_key(&peer, &key) {
+                tracing::warn!(%error, "a pool computer's approval key could not be kept");
             }
         }
         ToSession::Request {

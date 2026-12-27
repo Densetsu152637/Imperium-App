@@ -7,7 +7,7 @@ use std::sync::Weak;
 
 use imperium_config::PoolWriters;
 use imperium_engine::pool_counts_as_local;
-use imperium_models::{PlaceAsk, Placed, PoolPlacer};
+use imperium_models::{PlaceAsk, Placed, PoolPlacer, RemoteAsk, RemoteFuture, RemoteOffer};
 use imperium_protocol::methods::{PoolPath, PoolWorkerLoad, PoolWorkerReport};
 
 use super::Pool;
@@ -89,6 +89,11 @@ impl Placer {
 }
 
 impl PoolPlacer for Placer {
+    fn offer(&self, ask: RemoteAsk) -> RemoteFuture<'_, Result<Box<dyn RemoteOffer>, String>> {
+        let pool = self.pool.clone();
+        Box::pin(super::dispatch::offer(pool, ask))
+    }
+
     fn place(&self, ask: &PlaceAsk<'_>) -> Option<Result<Placed, String>> {
         let pool = self.pool.upgrade()?;
         let settings = pool.owner.upgrade()?.settings();

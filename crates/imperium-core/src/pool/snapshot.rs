@@ -5,7 +5,7 @@
 //! it is given and remembers what each worker was sent. A git project leaves as a bundle with one
 //! head under `refs/pool/`; any other folder is put into a throwaway repository, goes through the
 //! same filters and leaves as a tar. Nothing here sends anything.
-// The dispatch that calls this is a later piece of the pool.
+// Parts of the snapshot are only used by its tests.
 #![allow(dead_code)]
 
 use std::collections::BTreeSet;
@@ -34,6 +34,9 @@ pub(crate) struct Mapping {
     /// The wire commit sent last.
     #[serde(default)]
     pub commit: Option<String>,
+    /// The user allowed this project to be sent to this worker.
+    #[serde(default)]
+    pub approved: bool,
 }
 
 /// What to snapshot, and for whom.
@@ -135,9 +138,17 @@ pub(crate) fn mapping(data: &Path, peer: &str, project: &Path) -> Result<Mapping
     let mapping = Mapping {
         project_id: imperium_api::encoding::hex(&random),
         commit: None,
+        approved: false,
     };
     save(&file, &mapping)?;
     Ok(mapping)
+}
+
+/// Records the user's yes to sending `project` to the worker `peer`.
+pub(crate) fn record_approved(data: &Path, peer: &str, project: &Path) -> Result<(), String> {
+    let mut record = mapping(data, peer, project)?;
+    record.approved = true;
+    save(&mapping_file(data, peer, project)?, &record)
 }
 
 /// Records that the worker `peer` now holds `commit` of `project`.

@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use imperium_api::encoding::hex;
 use imperium_protocol::methods::PoolRight;
-use imperium_remote_proto::keys::{KEY_LEN, NoisePublicKey};
+use imperium_remote_proto::keys::{KEY_LEN, NoisePublicKey, RelayPublicKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -35,6 +35,10 @@ pub(super) struct Peer {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) addresses: Vec<SocketAddr>,
     pub(super) paired_at: String,
+    /// The public key it signs its answers to permission requests with, in hex, as it told it
+    /// over the channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) approval_key: Option<String>,
 }
 
 /// How a computer that takes work is reached.
@@ -132,6 +136,30 @@ impl Peers {
         })
     }
 
+    /// The approval key of the computer `id`, which must still be one that sends work here.
+    pub(super) fn approval_key(&self, id: &str) -> Option<RelayPublicKey> {
+        let held = self.with(id, PoolRight::Serves)?.approval_key?;
+        RelayPublicKey::from_bytes(&super::approvals::hex_bytes(&held)?).ok()
+    }
+
+    /// Keeps what the computer `id` says it signs with; a paired computer needs no new pairing.
+    pub(super) fn set_approval_key(&self, id: &str, key: &str) -> Result<(), PoolError> {
+        if super::approvals::hex_bytes::<KEY_LEN>(key).is_none() {
+            return Ok(());
+        }
+        {
+            let mut peers = lock(&self.peers);
+            let Some(peer) = peers.iter_mut().find(|peer| peer.id == id && peer.serves) else {
+                return Ok(());
+            };
+            if peer.approval_key.as_deref() == Some(key) {
+                return Ok(());
+            }
+            peer.approval_key = Some(key.to_string());
+        }
+        self.save_now()
+    }
+
     pub(super) fn list(&self) -> Vec<Peer> {
         self.lock().clone()
     }
@@ -214,6 +242,7 @@ impl Peers {
             uses: known.is_some_and(|peer| peer.uses),
             tls_pin,
             addresses,
+            approval_key: known.and_then(|peer| peer.approval_key.clone()),
             paired_at: chrono::Local::now().to_rfc3339(),
             id,
         };

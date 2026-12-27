@@ -132,6 +132,7 @@ impl Held {
             call_id: event["call_id"].as_str().unwrap().into(),
             digest: event["digest"].as_str().unwrap().into(),
             allow,
+            signature: String::new(),
         };
         self.sessions.decide("peer", &decision)
     }

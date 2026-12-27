@@ -35,6 +35,8 @@ const LOOK_EVERY: Duration = Duration::from_secs(2);
 
 /// The key of a [`super::approvals::Decision`] on the channel.
 pub(super) const DECIDE: &str = "pool_decide";
+/// The key of the sending computer's approval public key, told before a session starts.
+pub(super) const APPROVAL_KEY: &str = "pool_key";
 
 /// Most requests one channel may have arriving or running at once.
 const MAX_HELD: usize = 32;
@@ -122,6 +124,8 @@ pub(super) enum ToSession {
     },
     /// The answer to a permission request.
     Decide(Value),
+    /// The sending computer's approval public key, in hex.
+    Key(String),
 }
 
 /// What takes them; without it sessions are refused.
@@ -194,6 +198,12 @@ impl Calls {
             self.arriving.remove(&id);
             if let Some(task) = self.running.remove(&id) {
                 task.abort();
+            }
+            return true;
+        }
+        if let Some(key) = message.get(APPROVAL_KEY) {
+            if let (Some(sessions), Some(key)) = (&self.sessions, key.as_str()) {
+                sessions(ToSession::Key(key.to_string()));
             }
             return true;
         }

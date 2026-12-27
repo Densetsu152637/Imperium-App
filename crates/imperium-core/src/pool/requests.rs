@@ -87,6 +87,14 @@ impl Drop for Pending {
 }
 
 impl Requester {
+    /// Sends a message that is no request and gets no reply: an approval key or a decision.
+    pub(super) async fn tell(&self, message: Value) -> Result<(), String> {
+        self.out
+            .send(message)
+            .await
+            .map_err(|_| "the connection to the pool worker ended".to_string())
+    }
+
     /// Sends `request`. An error is why it cannot be sent, and the channel stays up.
     pub(super) async fn send(&self, request: &PoolRequest) -> Result<Pending, String> {
         let body = serde_json::to_string(request).map_err(|error| error.to_string())?;
