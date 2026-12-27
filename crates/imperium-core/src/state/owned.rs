@@ -154,6 +154,7 @@ impl DaemonState {
     fn floor(&self, folder: &str) -> bool {
         let folder = trees::normalised(Path::new(folder));
         imperium_policy::permissions::home_dir()
+            .map(PathBuf::from)
             .into_iter()
             .chain([self.data_dir().to_path_buf()])
             .any(|kept| trees::within(&trees::normalised(&kept), &folder))
