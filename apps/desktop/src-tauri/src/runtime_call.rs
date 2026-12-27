@@ -640,8 +640,9 @@ mod tests {
             (
                 "browser_takeover.rs",
                 include_str!("browser_takeover.rs"),
-                2,
+                5,
             ),
+            ("harness_approval.rs", include_str!("harness_approval.rs"), 1),
         ] {
             assert_eq!(
                 text.matches("attached_daemon_is_local(&window, &daemon)")
