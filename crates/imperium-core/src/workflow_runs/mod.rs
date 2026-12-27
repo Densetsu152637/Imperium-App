@@ -111,7 +111,7 @@ impl Record {
                     agent.status = WorkflowStatus::Queued;
                     agent.label = label;
                     self.run.last_seq += 1;
-                    return Some(self.params(event));
+                    return Some(self.params(event.clone()));
                 }
                 if self.run.phases.is_empty() {
                     self.phase(UNPHASED);
