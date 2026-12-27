@@ -12,7 +12,7 @@ use imperium_protocol::methods::{
 };
 use imperium_protocol::permissions::{PermissionRule, PermissionSet, RuleAction};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value as Json, json};
+use serde_json::json;
 
 use crate::extension_install::{ExtensionKind, InstallRequest, Source};
 use crate::state::DaemonState;

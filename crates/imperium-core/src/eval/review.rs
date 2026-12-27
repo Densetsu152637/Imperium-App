@@ -77,7 +77,7 @@ pub(crate) fn stored(
 
 /// The candidates of an environment, or of the sessions in none.
 #[must_use]
-pub fn candidates(paths: &Paths, environment_id: Option<&str>) -> Vec<HarnessCandidate> {
+pub(crate) fn candidates(paths: &Paths, environment_id: Option<&str>) -> Vec<HarnessCandidate> {
     let disk = disk(paths, environment_id);
     proposals(&disk)
         .into_iter()
@@ -94,7 +94,7 @@ pub fn candidates(paths: &Paths, environment_id: Option<&str>) -> Vec<HarnessCan
 /// # Errors
 ///
 /// No such candidate.
-pub fn evidence(
+pub(crate) fn evidence(
     paths: &Paths,
     secrets: &dyn SecretStore,
     environment_id: Option<&str>,

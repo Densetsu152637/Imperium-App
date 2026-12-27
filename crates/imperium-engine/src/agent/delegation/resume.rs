@@ -198,7 +198,6 @@ pub(crate) fn resume_subagent_as(
     } else {
         model
     };
-    let spec = model.spec.clone();
     // Only now that nothing else can refuse: the old worker's frames count no more.
     if let Some(mut task) = lost.clone() {
         task.peer.clear();

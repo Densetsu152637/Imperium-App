@@ -184,14 +184,14 @@ impl WorkflowGuard {
         }
         let limit = self.limit;
         self.running
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
                 (n < limit).then_some(n + 1)
             })
             .map_err(|_| format!("the workflow run already has {limit} agents running at once"))?;
         let slot = WorkflowSlot(Arc::clone(self));
         let max = self.max_agents;
         self.started
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
                 (n < max).then_some(n + 1)
             })
             .map_err(|_| format!("the workflow run has started its {max} agents"))?;

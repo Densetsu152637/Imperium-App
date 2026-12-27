@@ -63,7 +63,7 @@ pub(super) fn parse_list(out: &[u8]) -> Result<Vec<(String, Kind)>, String> {
     }
     let body = body.strip_suffix(b"\0").ok_or(BAD)?;
     let fields: Vec<&[u8]> = body.split(|&b| b == 0).collect();
-    if fields.len() % 3 != 0 {
+    if !fields.len().is_multiple_of(3) {
         return Err(BAD.into());
     }
     fields

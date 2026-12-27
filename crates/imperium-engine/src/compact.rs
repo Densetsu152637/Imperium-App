@@ -218,7 +218,7 @@ pub(crate) fn summary_request_part(
          - open tasks, unanswered questions, and the next steps.\n\
          Leave out pleasantries and anything later superseded. If the conversation starts with \
          an earlier summary, fold it in, but do not repeat its <current-task> and \
-         <working-files> blocks: they are kept word for word.\n\n<conversation>\n{}</conversation>",
+         <working-files> blocks: they are kept word for word.\n\n{so_far}<conversation>\n{}</conversation>",
         part
     );
     vec![

@@ -118,7 +118,7 @@ async fn images_that_are_not_project_images_are_refused() {
     std::fs::write(dir.path().join("text.png"), "not an image").unwrap();
     let large = std::fs::File::create(dir.path().join("large.png")).unwrap();
     large.set_len(21 * 1024 * 1024).unwrap();
-    let mut refused = vec![
+    let refused = vec![
         outside.path().join("secret.png").display().to_string(),
         "text.png".into(),
         "large.png".into(),

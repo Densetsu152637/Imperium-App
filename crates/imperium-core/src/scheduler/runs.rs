@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, Local};
-use imperium_automation::{History, RunOutcome};
+use imperium_automation::History;
 use imperium_protocol::methods::ScheduleRunRecord;
 use serde::{Deserialize, Serialize};
 

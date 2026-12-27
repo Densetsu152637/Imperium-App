@@ -231,12 +231,12 @@ impl Connection {
                     let agent = envs
                         .add_agent(&p.environment_id, &p.name, p.role.as_deref())
                         .map_err(failed)?;
-                    if let Some(task) = &first_task {
-                        if let Err(message) = keep_first_task(&self.state, &agent.id, task) {
-                            // A task that cannot be kept adds no agent, so the form can retry.
-                            let _ = envs.remove_agent(&p.environment_id, &agent.id);
-                            return Err(failed(EnvironmentError::Invalid(message)));
-                        }
+                    if let Some(task) = &first_task
+                        && let Err(message) = keep_first_task(&self.state, &agent.id, task)
+                    {
+                        // A task that cannot be kept adds no agent, so the form can retry.
+                        let _ = envs.remove_agent(&p.environment_id, &agent.id);
+                        return Err(failed(EnvironmentError::Invalid(message)));
                     }
                     if let Some(initiative) = p.initiative {
                         envs.set_agent_initiative(&p.environment_id, &agent.id, initiative)

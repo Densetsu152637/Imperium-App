@@ -10,7 +10,7 @@ use imperium_phone_link::{Duplex, LinkError, Token, Transport};
 const LAN: Duration = Duration::from_secs(5);
 
 /// Told of each renewed bound ticket, to store it.
-pub type OnTicket = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
+pub(crate) type OnTicket = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 
 /// Lower-case hexadecimal.
 pub fn encode_hex(bytes: &[u8]) -> String {

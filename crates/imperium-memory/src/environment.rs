@@ -1044,8 +1044,7 @@ pub fn for_context_beside(text: &str, global: &[crate::Entry]) -> String {
         .filter(|(_, outdated)| outdated.is_some())
         .map(|(entry, _)| entry.name.clone())
         .collect();
-    let left_out =
-        |section: &Section| section.private || hidden.iter().any(|name| *name == section.name);
+    let left_out = |section: &Section| section.private || hidden.contains(&section.name);
     let text = &without_marks(text);
     if !sections(text).iter().any(left_out) {
         return neutralise(&newest(text, MAX_CONTEXT_CHARS));

@@ -14,7 +14,9 @@ pub struct Token {
 #[must_use]
 pub fn decode(data: &[u32]) -> Vec<Token> {
     let (mut line, mut start) = (0u32, 0u32);
-    data.chunks_exact(5)
+    data.as_chunks::<5>()
+        .0
+        .iter()
         .map(|group| {
             if group[0] > 0 {
                 line = line.saturating_add(group[0]);

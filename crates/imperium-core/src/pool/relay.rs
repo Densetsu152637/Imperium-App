@@ -247,7 +247,7 @@ pub(super) fn keep_ticket(pool: &Pool, peer: &str, addr: Addr, ticket: &str) {
 }
 
 fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.is_ascii() || text.len() % 2 != 0 || text.len() > 1024 {
+    if !text.is_ascii() || !text.len().is_multiple_of(2) || text.len() > 1024 {
         return None;
     }
     (0..text.len())

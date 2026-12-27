@@ -353,7 +353,7 @@ impl Scheduler {
             ))
         });
         // What holds every run's session before its first turn.
-        let mut hold = |session: &Arc<Session>| -> Result<(), Outcome> {
+        let hold = |session: &Arc<Session>| -> Result<(), Outcome> {
             *lock(slot) = Some(Arc::clone(session));
             session.restrict_allows(&task.allow);
             if let Some(gate) = &gate {

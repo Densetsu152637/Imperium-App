@@ -32,7 +32,7 @@ const KEEP_DAYS: u64 = 400;
 const DATE: &str = "%Y-%m-%d";
 
 /// The id of the built-in limit on unattended agent work.
-pub const UNATTENDED_DEFAULT: &str = "unattended-default";
+pub(crate) const UNATTENDED_DEFAULT: &str = "unattended-default";
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)

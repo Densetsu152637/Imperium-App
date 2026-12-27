@@ -18,7 +18,7 @@ use crate::{Invocation, ToolError, Workspace, file_locks, remote_files};
 const CONTEXT: usize = 2;
 
 /// A digest of a file's bytes, to tell whether it changed. Held in memory only.
-pub fn text_digest(bytes: &[u8]) -> u64 {
+pub(crate) fn text_digest(bytes: &[u8]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut hasher);
     hasher.finish()

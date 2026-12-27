@@ -381,7 +381,7 @@ async fn open_root(
 /// so nothing can answer them any more. A request an agent moved on from counts as answered
 /// (records from before `permission_resolved`).
 fn close_unanswered(shared: &Shared) {
-    let (permissions, questions) = shared.emitter.with_history(|history| unanswered(history));
+    let (permissions, questions) = shared.emitter.with_history(unanswered);
     for (agent, request_id) in permissions {
         shared.emitter.emit(
             &agent,

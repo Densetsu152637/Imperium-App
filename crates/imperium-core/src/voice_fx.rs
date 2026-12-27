@@ -257,7 +257,9 @@ fn read_wav(bytes: &[u8]) -> Option<(u32, Vec<i16>)> {
             let end = body.saturating_add(length).min(bytes.len());
             let samples = bytes
                 .get(body..end)?
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
                 .collect();
             return Some((rate?, samples));

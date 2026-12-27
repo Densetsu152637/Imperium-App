@@ -3,7 +3,7 @@
 //! way to resume early.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use chrono::{DateTime, Local, NaiveTime, TimeZone};
