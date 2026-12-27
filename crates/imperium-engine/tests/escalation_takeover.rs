@@ -77,7 +77,11 @@ async fn serve(takes: Takes, critic: Critic) -> String {
                 let judging = messages(&body, "user").any(|text| text.contains("<takeover-reply>"));
                 let reply = if !subagent {
                     match step.fetch_add(1, Ordering::SeqCst) {
-                        0 => call("root0", "spawn_agent", &json!({"brief": "work"})),
+                        0 => call(
+                            "root0",
+                            "spawn_agent",
+                            &json!({"brief": "work", "model": "m"}),
+                        ),
                         1 => call("root1", "await_tasks", &json!({})),
                         2 if takes == Takes::Asks => call(
                             "root2",
@@ -124,18 +128,25 @@ async fn serve(takes: Takes, critic: Critic) -> String {
 fn start(url: &str, dir: &Path, critic: Critic, headless: bool) -> Session {
     let mut model = common::openai_model("m", url.into());
     model.local = critic == Critic::HostedForLocalWork;
-    let catalog = (critic != Critic::NoRoute)
-        .then(|| CatalogModel {
-            id: "judge".into(),
-            model: common::openai_model("judge", url.into()),
-            tier: Tier::Frontier,
-            location: Location::Cloud,
-            tags: Vec::new(),
-            named_only: false,
-            cpu_lane: false,
-        })
-        .into_iter()
-        .collect();
+    let row = |id: &str, model, tier, location| CatalogModel {
+        id: id.into(),
+        model,
+        tier,
+        location,
+        tags: Vec::new(),
+        named_only: false,
+        cpu_lane: false,
+    };
+    let place = if model.local {
+        Location::Local
+    } else {
+        Location::Cloud
+    };
+    let mut catalog = vec![row("m", model.clone(), Tier::Standard, place)];
+    if critic != Critic::NoRoute {
+        let judge = common::openai_model("judge", url.into());
+        catalog.push(row("judge", judge, Tier::Frontier, Location::Cloud));
+    }
     Session::spawn_with(
         SessionConfig {
             model: Some(model),
