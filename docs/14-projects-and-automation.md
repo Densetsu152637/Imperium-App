@@ -2130,3 +2130,12 @@ with unsaved changes asks first. `environments.agent_create` also takes `first_t
 start, so it is sent once, also after a failed start or a restart. `environments.agent_list` adds
 `missing_folders`, the environment's folders that do not exist, when the environment runs on this
 machine. `request_expiry_minutes` on an agent overrides `initiative.request_expiry_min`.
+
+#### What keeps a shared daemon up for agents (implemented)
+
+A persistent agent with initiative on, a queued inbox item that may run, or a waiting request with a
+time to expire keeps a shared daemon up; so does an enabled schedule with a next run. A paused agent
+(including one a budget stopped) does not. To run unattended the daemon must also start at login
+(`daemon.autostart_get`/`_set`, only the user sets it; `imperium daemon autostart`) and the machine
+must stay awake. No login entry is made for a server daemon, one run from an AppImage mount, or one
+that is not an `imperium-core` binary.

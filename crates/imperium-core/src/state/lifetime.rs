@@ -93,7 +93,7 @@ impl DaemonState {
     }
 
     /// What the daemon does on its own that keeps it up: turns running, schedules with a run to
-    /// come, persistent agents with initiative, and GitHub responders.
+    /// come, persistent agents with initiative or waiting work, and GitHub responders.
     ///
     /// A session waiting on a permission or a question is not counted: with no client to answer
     /// it, nothing runs, and its journal is picked up again when a daemon starts.
@@ -124,6 +124,15 @@ impl DaemonState {
             found.extend(work(WorkKind::Schedule, &schedules));
         }
 
+        // An agent with initiative, a queued item or a request still waiting to expire has work
+        // of its own. A paused one (a used-up budget pauses it) does none.
+        let waiting_agents: Vec<String> = self
+            .approvals()
+            .list()
+            .into_iter()
+            .filter(|approval| approval.expires_at.is_some())
+            .filter_map(|approval| approval.persistent_agent_id)
+            .collect();
         let agents: Vec<String> = self
             .environments()
             .list()
@@ -131,7 +140,15 @@ impl DaemonState {
             .flat_map(|env| {
                 env.agents
                     .iter()
-                    .filter(|agent| agent.initiative != Initiative::Off)
+                    .filter(|agent| {
+                        !crate::agent_store::is_paused(self.data_dir(), &agent.id)
+                            && (agent.initiative != Initiative::Off
+                                || waiting_agents.contains(&agent.id)
+                                || crate::agent_store::inbox::has_queued(
+                                    self.data_dir(),
+                                    &agent.id,
+                                ))
+                    })
                     .map(move |agent| format!("{}/{}", env.name, agent.name))
             })
             .collect();

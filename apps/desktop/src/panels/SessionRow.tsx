@@ -66,7 +66,7 @@ const hoverLines = (
     statusText(session),
     place,
     `${session.summary.model ? modelName(modelAliases(), session.summary.model) : "No model"} · ${formatCost(totals(session.calls).costUsd)}`,
-    persistent ? "Persistent: always available, keeps its conversation across restarts" : null,
+    persistent ? "Persistent: keeps its conversation across restarts" : null,
     session.summary.started_by ? startedByNote(session.summary.started_by) : null,
     branchNote(session.summary, titleOf),
     ...(session.summary.worktrees ?? []).map((tree) => `Worktree ${tree.path} (${tree.branch})`),

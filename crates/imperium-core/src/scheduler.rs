@@ -633,19 +633,18 @@ async fn run(
             return if told.taken() > 0 {
                 (
                     true,
-                    if told.held > 0 {
-                        format!(
-                            "held for a stopped agent; reached {} agent(s) of {}",
-                            told.taken(),
-                            env.name
-                        )
-                    } else {
-                        crate::project_agent::delivery_note(
+                    {
+                        let note = crate::project_agent::delivery_note(
                             daemon,
                             env,
                             action.to_agent.as_deref(),
                             told.taken(),
-                        )
+                        );
+                        if told.held > 0 {
+                            note.replacen("delivered to", "held for a stopped agent; reached", 1)
+                        } else {
+                            note
+                        }
                     },
                     None,
                 )
