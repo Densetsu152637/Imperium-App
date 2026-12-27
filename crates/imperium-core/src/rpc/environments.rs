@@ -356,6 +356,7 @@ impl Connection {
                         .map(|env| env.agents.iter().map(|agent| agent.id.clone()).collect())
                         .unwrap_or_default();
                     envs.delete(&p.id).map_err(failed)?;
+                    self.state.forget_candidates(&p.id);
                     self.state.sync_environment_agent(&p.id);
                     for agent in agents {
                         self.state.initiative().forget_agent(&agent);
