@@ -404,6 +404,14 @@ is read again when the connection returns.
   collapses or moves to the parent, Home and End, Enter opens a file and moves the keyboard to the
   viewer, Space opens it and stays in the tree; Escape in the viewer's text returns to the tree. A relist that removes the row the keyboard is on moves it to the nearest row before it. The
   open file's row is drawn selected.
+- **Editing and saving.** A file Imperium Core marks `writable` is edited in place (undo, find
+  and replace, Tab indents; F6, or Esc then Tab, leaves the editor). *Save file* (Ctrl+S,
+  rebindable) saves through the app's save relay with the hash that was loaded, keeping LF or CRLF
+  endings (a mixed file takes its majority); text over 4 MiB is not sent. A file that holds secrets
+  asks once while it stays open; a file that configures the agent asks on every save and shows the
+  change since the earlier version (`files.baseline`). A conflict says *Changed on disk* with
+  *Reload*; a refused save keeps the text and says why. A server's files, a capped view and a file
+  Core refuses are read-only, with the reason. Unsaved text lives in memory only.
 - **Reveal in folder.** In the ⋯ menu, for the open file, in the desktop app only. The webview
   names the session, the root index and the relative path; the app's own `reveal_file` command
   (`src-tauri/src/reveal.rs`, callable only from the app's own page in its own windows) refuses

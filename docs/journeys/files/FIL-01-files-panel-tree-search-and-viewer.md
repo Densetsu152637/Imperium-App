@@ -23,6 +23,7 @@ Steps
 | 13 | File changed on disk | Edit the open file outside the app, use "Refresh" | New content shown; if the file vanished, "Could not read the file again" with "Try again" |
 | 14 | Comment on a selection | Select text in the viewer or in a Markdown preview | "Comment on selection" popover (textarea "Comment", placeholder "Comment on this..."); saving adds a comment above the session composer (SES-02 step 9) |
 | 15 | Present | Open a `.md` file, press F5 (or the "Present" button); Right, Left, Space, Page Down, Home, End, a number then Enter; F; Tab; Esc | A slide at a time over the whole window, announced "Slide 1 of 3"; split at `---`, `***`, `___`, or before level 1 and 2 headings when there is none; Tab stays inside; "Full screen" (desktop app) fills the screen and leaving restores it; Esc returns focus to the source with the slide's first line marked; editing the file keeps the current slide |
+| 16 | Edit and save | Open a writable text file, type, press Ctrl+S | "● Unsaved changes" shows on typing and goes on save; Ctrl+Z after a save shows it again; find and replace works; a secret file asks once, an agent configuration file asks every time and shows the diff |
 
 Success criteria
 
@@ -41,6 +42,8 @@ Edge and error branches
 | 5 | Folder roots over many results | List truncated with the hint |
 | 6 | Line beyond end | Clamped to the last line |
 | 9 | Menu items disabled | "Find in file" and "Go to line" need an open text file ("Open a text file to search it."); copy items need an open file; "Reveal in folder": "Only in the desktop app."; "Refresh": "The daemon is away." |
+| 16 | File changed on disk since it was opened | "Changed on disk" with "Reload"; the typed text stays until then |
+| 16 | Not writable, over 4 MiB, a server's file, or the app refuses the save relay | Read-only with the reason; the typed text is kept |
 | any | Session remote (SSH, container) | Paths are runtime paths; Reveal unavailable |
 
 Accessibility per step
@@ -56,6 +59,7 @@ Variants
 
 What changed
 
+- 2026-12-27 66/E3a: editing and saving (step 16). Not walked.
 - 2026-12-20 UX-JOURNEYS/map-fix-r1: journey added (the critic found the Files panel had none).
 - 2026-12-23 LAND-547: links between the Review and Files panels. Not walked.
 - 2026-12-23 SHOWDIFF/836: *Show diff* scrolls to the first changed line, the panel a link leads to gets a usable height, and at a narrow window it opens as a sheet. Coded check `apps/desktop/e2e/links.spec.ts` at 1440x900 and 560x800. Not walked.

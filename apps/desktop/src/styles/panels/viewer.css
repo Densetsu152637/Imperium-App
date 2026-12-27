@@ -174,3 +174,20 @@
 .files-viewer .tok-emphasis {
   font-style: italic;
 }
+
+/* The editor's notices, view and status line, in the open file's column. */
+.files-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  min-height: 0;
+}
+
+.files-diff {
+  max-height: calc(160 * var(--px));
+  overflow: auto;
+  font-family: var(--font-code);
+  font-size: var(--fs-code);
+}

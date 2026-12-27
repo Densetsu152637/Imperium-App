@@ -1,0 +1,104 @@
+// The Files panel's editor against the fake daemon: saving, undo, replace, guarded and read-only
+// files. The relay's own refusals are tested on the native side.
+
+import type { Locator, Page } from "@playwright/test";
+
+import { FakeFiles } from "./fake-files.ts";
+import { expect, test } from "./fixtures.ts";
+import { openApp, panel } from "./journeys/journey.ts";
+
+function seed(daemon: ConstructorParameters<typeof FakeFiles>[0]): FakeFiles {
+  const files = new FakeFiles(daemon)
+    .set("notes.md", { kind: "text", text: "# Title\nalpha alpha\n" })
+    .set(".env", { kind: "text", text: "KEY=1\n" })
+    .set(".mcp.json", { kind: "text", text: '{"a":1}\n' })
+    .set("config", { kind: "text", text: "[core]\n" });
+  files.editable.set("notes.md", {});
+  files.editable.set(".env", { needs: "secret" });
+  files.editable.set(".mcp.json", { needs: "harness", baseline: '{"a":0}\n' });
+  files.editable.set("config", { refusal: "a file of Git's own is not edited here" });
+  return files;
+}
+
+async function open(page: Page, name: string): Promise<{ files: Locator; code: Locator }> {
+  const files = panel(page, "Files");
+  if ((await files.count()) === 0) await page.keyboard.press("ControlOrMeta+Shift+f");
+  await files.getByRole("combobox", { name: "Find a file" }).fill(name);
+  await page.getByRole("listbox", { name: "Matching files" }).getByRole("option", { name }).first().click();
+  return { files, code: files.getByRole("textbox", { name: `Contents of ${name}` }) };
+}
+
+async function typeAtEnd(page: Page, code: Locator, text: string) {
+  await code.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type(text);
+}
+
+test("type, save, dirty dot, undo, replace all, live preview, and leaving by keyboard", async ({ page, daemon }) => {
+  const fake = seed(daemon);
+  await openApp(page);
+  const { files, code } = await open(page, "notes.md");
+  await typeAtEnd(page, code, "beta");
+  await expect(files.getByText("Unsaved changes")).toBeVisible();
+  await expect(files.locator(".markdown, .md").last()).toContainText("beta");
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect.poll(() => fake.text("notes.md")).toBe("# Title\nalpha alpha\nbeta");
+  await expect(files.getByText("Unsaved changes")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(files.getByText("Unsaved changes")).toBeVisible();
+
+  await page.keyboard.press("ControlOrMeta+f");
+  await files.getByRole("textbox", { name: "Find" }).fill("alpha");
+  await files.getByRole("textbox", { name: "Replace" }).fill("omega");
+  await files.getByRole("button", { name: "replace all" }).click();
+  await expect(code).toContainText("omega omega");
+
+  await code.click();
+  await page.keyboard.press("F6");
+  await expect(code).not.toBeFocused();
+  await code.click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Tab");
+  await expect(code).not.toBeFocused();
+});
+
+test("a secret file asks once, a harness file every time with its diff, a refused one is read-only", async ({ page, daemon }) => {
+  const fake = seed(daemon);
+  await openApp(page);
+  const env = await open(page, ".env");
+  await typeAtEnd(page, env.code, "A");
+  await page.keyboard.press("ControlOrMeta+s");
+  await env.files.getByRole("button", { name: "Save anyway" }).click();
+  await expect.poll(() => fake.writes.length).toBe(1);
+  expect(fake.writes[0].confirmed).toEqual(["secret"]);
+  await typeAtEnd(page, env.code, "B");
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect.poll(() => fake.writes.length).toBe(2);
+
+  const mcp = await open(page, ".mcp.json");
+  for (const count of [3, 4]) {
+    await typeAtEnd(page, mcp.code, " ");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(mcp.files.getByText("The agent changed this file in this session.")).toBeVisible();
+    await expect(mcp.files.getByLabel("Changes to this file")).toContainText('- {"a":0}');
+    await mcp.files.getByRole("button", { name: "Save anyway" }).click();
+    await expect.poll(() => fake.writes.length).toBe(count);
+  }
+
+  const git = await open(page, "config");
+  await expect(git.files.getByText("a file of Git's own is not edited here")).toBeVisible();
+  await expect(git.code).toHaveAttribute("aria-readonly", "true");
+});
+
+test("a save of a file that changed on disk keeps the buffer until Reload", async ({ page, daemon }) => {
+  const fake = seed(daemon);
+  await openApp(page);
+  const { files, code } = await open(page, "notes.md");
+  await typeAtEnd(page, code, "mine");
+  fake.set("notes.md", { kind: "text", text: "theirs\n" });
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(files.getByText("Changed on disk")).toBeVisible();
+  await expect(code).toContainText("mine");
+  await files.getByRole("button", { name: "Reload" }).click();
+  await expect(code).toContainText("theirs");
+});
