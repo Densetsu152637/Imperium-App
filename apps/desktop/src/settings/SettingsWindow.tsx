@@ -139,8 +139,8 @@ export function SettingsWindow(props: Props) {
     if (!yes) return false;
     const failed = await saveAll(edits);
     if (failed.length === 0) return true;
-    setAnchor(failed[0]);
-    setSection(failed[0]);
+    setAnchor(sectionOf(failed[0]));
+    setSection(sectionOf(failed[0]));
     setQuery("");
     return false;
   };
@@ -504,7 +504,7 @@ export function SettingsWindow(props: Props) {
                   key={candidate.label}
                   icon={SECTION_ICONS[first] ?? SlidersHorizontal}
                   active={candidate.label === page.label && !searching}
-                  badges={candidate.parts.some((id) => edits[id]) ? <Badge tone="warn">Unsaved</Badge> : undefined}
+                  badges={Object.keys(edits).some((key) => candidate.parts.includes(sectionOf(key))) ? <Badge tone="warn">Unsaved</Badge> : undefined}
                   onClick={() => {
                     setAnchor(null);
                     setSection(first);

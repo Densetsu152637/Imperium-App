@@ -1,6 +1,7 @@
 // The environment window's sections: the open one is drawn, the Agents pane stays mounted (hidden)
 // so switching away keeps an open agent form.
 
+import { DraftContext } from "./drafts";
 import { EnvironmentAgents } from "../../panels/EnvironmentAgents";
 import { EnvironmentConfigSection } from "../../panels/EnvironmentConfigSection";
 import { paneHidden, type EnvironmentSectionId } from "../environmentSections";
@@ -23,6 +24,7 @@ export function WindowSections({ w, a, props, current }: { w: WindowState; a: Wi
 
       {/* Always mounted, hidden from other sections: switching away keeps an open agent form. */}
       <div className="environment-section" hidden={paneHidden(current.id, "agents")}>
+        <DraftContext.Provider value={w.reportDraft}>
         <EnvironmentAgents
           ref={agentsRef}
           initialAgent={props.agentId}
@@ -36,6 +38,7 @@ export function WindowSections({ w, a, props, current }: { w: WindowState; a: Wi
             props.onClose();
           }}
         />
+        </DraftContext.Provider>
       </div>
 
       {current.id === "memory" && environment && <MemorySection w={w} a={a} />}
