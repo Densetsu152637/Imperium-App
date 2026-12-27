@@ -56,6 +56,8 @@ struct WebArgs {
     #[serde(default)]
     limit: usize,
     #[serde(default)]
+    fresh: bool,
+    #[serde(default)]
     count: Option<usize>,
 }
 
@@ -83,7 +85,7 @@ impl WebTools {
             // A page that blocks plain HTTP is tried as an archived copy when the user allowed
             // that (the browser is not used: it has its own permission decision).
             self.web
-                .fetch_with(&args.url, args.offset, args.limit, &follow)
+                .fetch_opts(&args.url, args.offset, args.limit, args.fresh, &follow)
                 .await
         } else {
             self.web

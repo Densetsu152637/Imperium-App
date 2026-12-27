@@ -62,6 +62,21 @@ struct Entry {
     page: Page,
 }
 
+/// A `web_search` answer as it is kept: who answered and what was found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Hits {
+    pub provider: String,
+    pub hits: Vec<crate::Hit>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SearchEntry {
+    url: String,
+    expires_at: u64,
+    #[serde(flatten)]
+    found: Hits,
+}
+
 /// The cache folder with its lifetime and size cap.
 #[derive(Debug, Clone)]
 pub struct FetchCache {
@@ -112,6 +127,36 @@ impl FetchCache {
         self.dir.join(format!("{:016x}.json", hasher.finish()))
     }
 
+    /// The key of a search: its own prefix, which no page key (a URL with a scheme of
+    /// `http` or `https`) has.
+    pub(crate) fn search_key(backend: &str, count: usize, query: &str) -> String {
+        format!("search:{backend}:{count}:{query}")
+    }
+
+    /// The search answer stored for `key` if it is still fresh.
+    pub(crate) fn get_search(&self, key: &str) -> Option<Hits> {
+        let bytes = fs::read(self.file(key)).ok()?;
+        let entry: SearchEntry = serde_json::from_slice(&bytes).ok()?;
+        (entry.url == key && entry.expires_at > unix_ms()).then_some(entry.found)
+    }
+
+    /// Stores a search answer for the configured lifetime.
+    pub(crate) fn put_search(&self, key: &str, found: Hits) {
+        let entry = SearchEntry {
+            url: key.to_string(),
+            expires_at: unix_ms() + (self.ttl.as_millis() as u64).max(1),
+            found,
+        };
+        if let Ok(bytes) = serde_json::to_vec(&entry) {
+            self.write(key, &bytes);
+        }
+    }
+
+    /// Drops whatever is stored for `key`.
+    pub fn remove(&self, key: &str) {
+        let _ = fs::remove_file(self.file(key));
+    }
+
     /// The page stored for `key` if it is still fresh. Expired or unreadable files are deleted.
     pub fn get(&self, key: &str) -> Option<Page> {
         let file = self.file(key);
@@ -139,9 +184,12 @@ impl FetchCache {
             expires_at: unix_ms() + (lifetime.as_millis() as u64).max(1),
             page: page.clone(),
         };
-        let Ok(bytes) = serde_json::to_vec(&entry) else {
-            return;
-        };
+        if let Ok(bytes) = serde_json::to_vec(&entry) {
+            self.write(key, &bytes);
+        }
+    }
+
+    fn write(&self, key: &str, bytes: &[u8]) {
         if bytes.len() as u64 > self.max_bytes || create_private_dir(&self.dir).is_err() {
             return;
         }
@@ -152,7 +200,7 @@ impl FetchCache {
             std::process::id(),
             WRITES.fetch_add(1, Ordering::Relaxed)
         ));
-        if write_private(&temporary, &bytes).is_ok() && fs::rename(&temporary, &file).is_err() {
+        if write_private(&temporary, bytes).is_ok() && fs::rename(&temporary, &file).is_err() {
             let _ = fs::remove_file(&temporary);
         }
         self.trim();

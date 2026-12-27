@@ -161,6 +161,11 @@ None of this changes the permission model: `web_fetch` still asks unless the hos
 apply as before, and an agent profile that locks an agent to local files still removes the web
 tools.
 
+**Cached searches and fresh pages.** A `web_search` with the same backend chain, query and count
+is answered from the fetch cache for `web.cache`'s lifetime; errors and empty results are not
+kept, and a lifetime or size of zero turns it off. `web_fetch` takes `fresh: true` to skip the
+cached copy and replace it (it is dropped when the new answer may not be cached).
+
 **Browser tabs and downloads (implemented).** The browser has up to eight tabs (`MAX_TABS`).
 `browser_tab_new` with a `url` opens a page in a new tab, which becomes the active one (
 the same domain rule and approval apply), `browser_tabs` lists the tabs (id, title, URL; the
