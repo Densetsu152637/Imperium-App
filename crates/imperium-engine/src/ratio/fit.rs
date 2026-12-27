@@ -219,6 +219,7 @@ fn window_of(call: &ChatCall) -> Option<u64> {
     }?;
     let learned = call.host.fits.limit(&entry.spec);
     Some(learned.map_or(window, |learned| learned.min(window)))
+}
 
 /// The conversation size above which the call's request is compacted, in the units of
 /// [`measure`]: the pinned package's hook may name one under `room`'s budget, and never over

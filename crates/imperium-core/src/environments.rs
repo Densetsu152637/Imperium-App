@@ -664,6 +664,29 @@ impl Environments {
         })
     }
 
+    /// Puts a deleted agent back with its id and settings. Its name must still be free.
+    pub fn restore_agent(
+        &self,
+        id: &str,
+        mut restored: EnvironmentAgent,
+    ) -> Result<EnvironmentInfo, EnvironmentError> {
+        restored.status = None;
+        restored.start_error = None;
+        restored.deleted_at = None;
+        self.change_one(id, |env| {
+            if let Some(taken) = env.agents.iter().find(|agent| {
+                agent.id == restored.id || folded(&agent.name) == folded(&restored.name)
+            }) {
+                return Err(EnvironmentError::Invalid(format!(
+                    "{} already has an agent named {:?}; rename it before restoring",
+                    env.name, taken.name
+                )));
+            }
+            env.agents.push(restored);
+            Ok(())
+        })
+    }
+
     /// Removes an agent and returns it (its session id says what to archive).
     pub fn remove_agent(
         &self,
