@@ -360,8 +360,21 @@ async fn generate(
         } else {
             (model.endpoint.clone(), None)
         };
-        let client =
+        let mut client =
             ChatClients::default().build(&model.kind, &reqwest::Client::new(), endpoint)?;
+        // A title written by a hosted model is filtered and recorded as the session's turns are.
+        if !model.local {
+            let secrets = crate::export::redaction::SessionSecrets {
+                state: state.me.clone(),
+                session_id: session_id.to_string(),
+            };
+            client = imperium_engine::hosted_client(
+                client,
+                &model.spec,
+                Arc::new(secrets),
+                Some(state.journal_path(session_id)),
+            );
+        }
         let max_tokens = lease
             .as_ref()
             .and_then(|lease| lease.max_tokens)

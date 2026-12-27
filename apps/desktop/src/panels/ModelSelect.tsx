@@ -122,6 +122,7 @@ export function SessionModelSelect({
         disabled={disabled || switching}
         onChange={choose}
       />
+      {current && <span className="model-status muted">{whereRuns(current, models, local)}</span>}
       {switching && (
         <span className="model-status muted" role="status">
           Switching…
@@ -406,4 +407,10 @@ export function EffortSelect({
       )}
     </span>
   );
+}
+
+/** "Local", or "Hosted: <provider>" for a model that is not known to run on this computer. */
+export function whereRuns(spec: string, models: { spec: string; location?: string | null }[], local: LocalModelRow[]): string {
+  const here = local.some((row) => `${row.runtime}:${row.id}` === spec) || models.some((row) => row.spec === spec && row.location === "local");
+  return here ? "Local" : `Hosted: ${spec.split(":")[0]}`;
 }

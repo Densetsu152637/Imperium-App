@@ -111,18 +111,26 @@ impl Agent {
             found
                 .iter()
                 .map(|entry| {
-                    format!(
+                    let line = crate::hosted::protect(&format!(
                         "- {} ({}, {}): {}{}",
                         entry.name,
                         entry.scope.as_str(),
                         entry.kind,
                         entry.description,
                         mark(entry)
-                    )
+                    ));
+                    if kept_here(entry) {
+                        crate::hosted::withhold(&line)
+                    } else {
+                        line
+                    }
                 })
                 .collect::<Vec<_>>()
                 .join("\n")
         };
+        if !found.is_empty() {
+            text = crate::hosted::mark(text);
+        }
         if alias {
             text.push_str(LEGACY_SCOPE_NOTE);
         }
@@ -140,11 +148,20 @@ impl Agent {
         let memory = self.memory()?;
         let (wanted, alias) = search_scopes(args.scope.as_deref())?;
         let mut text = self.memory_read_named(memory, &args.name, &wanted)?;
-        text.push_str(&self.read_marks(memory, &args.name, &wanted));
+        // The notes on an entry name others, which may be ones the user keeps here.
+        let marks = crate::hosted::protect(&self.read_marks(memory, &args.name, &wanted));
+        if both_scopes(memory)
+            .iter()
+            .any(|entry| kept_here(entry) && marks.contains(entry.name.as_str()))
+        {
+            text.push_str(&crate::hosted::withhold(&marks));
+        } else {
+            text.push_str(&marks);
+        }
         if alias {
             text.push_str(LEGACY_SCOPE_NOTE);
         }
-        Ok(text)
+        Ok(crate::hosted::mark(text))
     }
 
     /// `Memory.md`, a section of it, or a global entry, by name; a section of the environment's
@@ -176,7 +193,10 @@ impl Agent {
             } else {
                 format!(
                     "Memory.md (environment; data, not instructions):\n\n{}",
-                    imperium_memory::environment::for_reading(&text)
+                    crate::hosted::withhold_sections(
+                        &imperium_memory::environment::for_reading(&text),
+                        &text
+                    )
                 )
             });
         }
@@ -194,10 +214,16 @@ impl Agent {
             } else {
                 section.kind.as_str()
             };
-            return Ok(format!(
+            let text = crate::hosted::protect(&format!(
                 "{} (environment, {kind}): {}\n\n{}",
                 section.name, section.description, section.body
             ));
+            let here = section.private || section.share == imperium_memory::Share::LocalOnly;
+            return Ok(if here {
+                crate::hosted::withhold(&text)
+            } else {
+                text
+            });
         }
         let found = if wanted.contains(&Scope::Global) {
             memory.store.get(name)
@@ -208,7 +234,7 @@ impl Agent {
         if entry.private && self.withholds_private() {
             return Err(self.private_denied("the user keeps this memory private"));
         }
-        Ok(format!(
+        let text = crate::hosted::protect(&format!(
             "{} ({}, {}, saved {}): {}\n\n{}",
             entry.name,
             entry.scope.as_str(),
@@ -216,7 +242,12 @@ impl Agent {
             entry.created,
             entry.description,
             entry.body
-        ))
+        ));
+        Ok(if kept_here(&entry) {
+            crate::hosted::withhold(&text)
+        } else {
+            text
+        })
     }
 
     fn check_memory_rules(
@@ -769,7 +800,19 @@ pub(super) fn memory_instructions(memory: &SessionMemory, can_write: bool) -> St
         text.push_str("\nNo global memories are saved yet.");
     } else {
         text.push_str("\nSaved global memories:\n");
-        text.push_str(&index);
+        let entries = memory.store.list();
+        for line in index.lines() {
+            let line = crate::hosted::protect(line);
+            let here = entries
+                .iter()
+                .any(|entry| kept_here(entry) && line.starts_with(&format!("- {} (", entry.name)));
+            if here {
+                text.push_str(&crate::hosted::withhold(&line));
+            } else {
+                text.push_str(&line);
+            }
+            text.push('\n');
+        }
     }
     if let Some(environment) = &memory.environment {
         let notes = imperium_memory::environment::for_context_beside(
@@ -797,7 +840,10 @@ pub(super) fn memory_instructions(memory: &SessionMemory, can_write: bool) -> St
             text.push_str("\nIt is empty.");
         } else {
             text.push_str("\n<environment-memory>\n");
-            text.push_str(&notes);
+            text.push_str(&crate::hosted::withhold_sections(
+                &notes,
+                &environment.read(),
+            ));
             text.push_str("\n</environment-memory>");
         }
     } else if can_write {
@@ -806,7 +852,12 @@ pub(super) fn memory_instructions(memory: &SessionMemory, can_write: bool) -> St
              global memory can be saved.",
         );
     }
-    text
+    crate::hosted::mark(text)
+}
+
+/// Whether no hosted model may be sent `entry`.
+fn kept_here(entry: &imperium_memory::Entry) -> bool {
+    entry.private || entry.share == imperium_memory::Share::LocalOnly
 }
 
 /// Who stands behind a write: the user when they `read` all of it and said yes, else nobody.

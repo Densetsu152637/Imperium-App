@@ -204,6 +204,11 @@ impl Session {
         &self.id
     }
 
+    /// How many events the session has recorded.
+    pub fn recorded_events(&self) -> usize {
+        self.emitter.event_count()
+    }
+
     /// The root agent's model spec, or `None` while the session waits for one.
     pub fn model(&self) -> Option<String> {
         lock(&self.model).clone()
@@ -461,6 +466,12 @@ impl Session {
     /// Sets the journal's active segment aside whenever it holds `bytes`.
     pub fn rotate_journal(&self, bytes: u64) {
         self.emitter.rotate_journal(bytes);
+    }
+
+    /// Gives the request filter the daemon's secrets, before the first turn. For the daemon
+    /// only.
+    pub fn set_hosted_secrets(&self, secrets: Arc<dyn crate::HostedSecrets>) {
+        let _ = self.controls.hosted.secrets.set(secrets);
     }
 
     /// Installs what lets the session's unattended turns give way. For the daemon only.

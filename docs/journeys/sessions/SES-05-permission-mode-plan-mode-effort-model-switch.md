@@ -16,6 +16,7 @@ Steps
 | 6 | Switch model while idle | Footer "Model" select -> another model | Session continues on the new model; footer updates; a notice may say what happened to context |
 | 7 | Switch while busy | While Working, pick another model | Choice "After this turn" / "Keep the current model" offered; the switch applies after the turn |
 | 8 | Switch to a local model that needs loading | Pick a local model not loaded | Message about memory/runtime; links "Open Local models" or "Use anyway" when the model may not fit |
+| 9 | Pick a hosted model in a session on a local one that has a message | Footer "Model" select -> a hosted model | Dialog "Hosted: <provider>" lists what would be sent (size, file reads, command outputs, images, memories left out, what is masked, what looks like a secret and is sent); "Stay local" keeps the model, "Use <model>" switches. The footer shows "Local" or "Hosted: <provider>" beside the select |
 | 9 | Compare models | Footer "Compare models" button | Drawer "Compare models" (see SES-08) |
 
 Success criteria
@@ -51,3 +52,4 @@ What changed
 - 2026-12-20 UX-REWORK/settings-1: no step changed: the footer's mode names and descriptions now come from the same list as Settings -> Permissions "Permission mode" (S-18), so the two match by construction.
 - 2026-12-27 APP-EFFORT/1: step 5 names the level a local model is really sent when its template does not know the chosen one; not yet walked.
 - 2026-12-27 APP-EFFORT/3: step 5: the level applies to code sessions on hosted models and configured servers too, and the options say that higher levels cost more there; not yet walked.
+- 2026-12-27 SMOVE/A2b: step 9 and the Local/Hosted label added; not yet walked.
