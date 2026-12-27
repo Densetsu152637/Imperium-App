@@ -144,7 +144,7 @@ pub(crate) async fn move_file(
     // Language servers hear of every file that leaves or arrives, before it does.
     crate::project_hooks::before_write(&from);
     crate::project_hooks::before_write(&to);
-    for entry in entries(workspace, source).await?.unwrap_or_default() {
+    for entry in move_entries(workspace, source).await?.unwrap_or_default() {
         crate::project_hooks::before_write(&from.join(&entry));
         crate::project_hooks::before_write(&to.join(&entry));
     }
