@@ -510,7 +510,11 @@ pub(crate) fn scoped_set(
             let saved =
                 imperium_config::save_permission_lists(state.paths(), &settings, std::env::vars())
                     .map_err(|error| invalid(error.to_string()))?;
-            state.permissions().set_lists(&saved);
+            // What was saved is the user's own file: the team's deny and ask lines go back over it.
+            let mut live = (*state.settings()).clone();
+            live.permissions = saved;
+            imperium_config::apply_team_file(state.paths().config_dir(), &mut live);
+            state.permissions().set_lists(&live.permissions);
         }
         wire::RuleScope::Environment => {
             let id = params
@@ -908,6 +912,35 @@ pub(crate) fn precedence_notice(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saving_the_users_lists_keeps_the_teams_deny_lines_in_force() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = imperium_config::Paths::under(home.path());
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(
+            paths.config_dir().join("team.toml"),
+            "name = \"crew\"\ncommit = \"abc\"\nsettings = \"[permissions]\\ndeny = [\\\"Bash(curl *)\\\"]\\n\"\n",
+        )
+        .unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = crate::DaemonState::new(paths, settings, None);
+        super::scoped_set(
+            &state,
+            super::wire::PermissionsScopedSetParams {
+                scope: super::wire::RuleScope::User,
+                environment_id: None,
+                allow: vec!["Bash(ls *)".into()],
+                ask: Vec::new(),
+                deny: Vec::new(),
+            },
+        )
+        .unwrap();
+        let lists = format!("{:?}", state.permissions().global_lists.get());
+        assert!(lists.contains("curl"), "{lists}");
+    }
+
     use imperium_api::PermissionMode;
     use imperium_policy::permissions::{CallKind, Decision, Refusal, decide_call};
 
