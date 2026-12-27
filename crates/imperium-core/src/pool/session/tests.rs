@@ -87,6 +87,9 @@ fn begin(calls: Vec<(&'static str, Value)>) -> Held {
         commands: Box::new(ran.clone()),
         git_dir: Some(git_dir),
         run: None,
+        grants: Arc::default(),
+        writer: None,
+        walk_timeout: Duration::from_secs(5),
     };
     let attach = Attach {
         id: 1,
@@ -239,4 +242,20 @@ fn a_writer_or_a_secret_is_refused() {
     };
     assert!(check(&writer).is_err());
     assert!(check(&PoolSessionStart::default()).is_ok());
+}
+
+#[test]
+fn a_writer_needs_a_git_snapshot_and_bad_secret_names_are_refused() {
+    let mut start = PoolSessionStart {
+        writer: true,
+        ..PoolSessionStart::default()
+    };
+    assert!(check(&start).is_err());
+    start.commit = Some("c".into());
+    assert!(check(&start).is_ok());
+    start.grants = vec![imperium_protocol::methods::PoolSecretGrant {
+        name: "imperium.remote.noise".into(),
+        value: "sentinel-123".into(),
+    }];
+    assert!(check(&start).is_err_and(|why| !why.contains("sentinel")));
 }

@@ -47,12 +47,12 @@ mod walk;
 #[cfg(windows)]
 mod windows;
 
-pub use backend::{Backend, Probe, ProbeReason, SandboxSpec};
+pub use backend::{Backend, Probe, ProbeReason, SandboxSpec, SecretEnv};
 pub use copy::{
     CopyOptions, CopyReport, ExcludeReason, Excluded, HardLink, LinkNote, Skipped, copy_workspace,
 };
 pub use disk::{BLOCK_BYTES, DISK_POLL_INTERVAL, DiskLimit, DiskWatcher, FolderSize, folder_size};
-pub use env::{EnvSpec, build_environment, refuse_env_name};
+pub use env::{EnvSpec, build_environment, refuse_env_name, refuse_granted_name};
 pub use error::SandboxError;
 pub use exec::{CAPTURE_LIMIT, ExecOptions, Executed, Outcome, execute, host_limits};
 pub use extract::{

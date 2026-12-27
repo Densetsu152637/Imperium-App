@@ -280,3 +280,29 @@ notifications while open or via periodic background fetch where the OS allows.
   simulator (see [decisions](13-decisions.md), D35).
 - Distribution: Android via GitHub Releases (APK) and Google Play; iOS via TestFlight, then the
   App Store. Both stores need developer accounts and signing keys held as CI secrets.
+
+## Machine pool: writer tasks and granted secrets (worker side)
+
+A writer task needs a git snapshot. Its commands may change the task's folder; each runs in its
+own sandbox or container, so no process lives on between calls (the `commit` events record
+`background_processes: false`). After each command a POSIX shell walk runs in a sibling with the
+folder read-only, and what it reports becomes a commit under `refs/pool/<task>/`, made with git in
+pool mode. Files the wire commit's `.gitignore` files ignore stay out, tracked files stay in, a
+link is recorded and never followed, and a FIFO, socket or device file, an unusual name or an
+unfinished walk (`pool.worker.walk_timeout_s`) moves no ref. A changed file of about 8 MiB or a
+bundle over 16 MiB is refused. The image needs `sh`, `find`, `sha1sum`, `head`, `wc` and
+`readlink`.
+
+Granted secrets are environment variables of the task's commands. On Linux they are set in the
+sandbox launcher's environment and in a container with `-e NAME`, never on a command line; the
+container runtime may keep them in its own metadata until the container is removed. Their values
+are replaced by `[redacted]` in events and commits, but a command can still write them into the
+task's folder, which is deleted with the task, or transform them in ways redaction cannot see.
+`imperium.*`, `IMPERIUM_*`, the sandbox's own variables and names that change how the sandbox or
+container client starts (`LD_*`, `DOCKER_*`, `*_PROXY` and similar) are refused. When the lease
+runs out the values are overwritten, and the task waits for a re-attach that sends them again.
+
+A returned bundle is imported only when it has the one ref `refs/pool/<task>/head`, builds on the
+wire commit that was sent and passes the wire snapshot replay (docs/24). Changes to
+`.gitattributes`, `.lfsconfig` or `.gitmodules` are held for the user. No branch or work tree
+changes.

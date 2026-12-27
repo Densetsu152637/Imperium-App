@@ -26,6 +26,8 @@ pub(super) enum Event {
     RevokedByPeer,
     ChannelOpened,
     ChannelClosed,
+    /// A task brought secrets; the line's note has their names only.
+    SecretsReceived,
     WorkerOn,
     WorkerOff,
 }
