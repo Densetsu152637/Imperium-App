@@ -188,6 +188,20 @@ fn build_shared(
     let escalation = emitter.with_history(|history| {
         crate::escalation::Escalation::new(started.escalation, Arc::clone(&started.agents), history)
     });
+    // A takeover the session stopped on is handed back as an error.
+    for (task_id, lineage) in escalation.take_orphans() {
+        emitter.emit(
+            &task_id.clone(),
+            imperium_protocol::session::SessionEvent::EscalationHandback(
+                imperium_protocol::escalation::EscalationHandback {
+                    task_id,
+                    lineage,
+                    status: imperium_protocol::escalation::HandbackStatus::Error,
+                    cost_usd: None,
+                },
+            ),
+        );
+    }
     let shared = Arc::new(Shared {
         session_id: config.id.clone(),
         controls: Arc::clone(&emitter.controls),

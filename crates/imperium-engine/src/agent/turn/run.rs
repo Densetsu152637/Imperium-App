@@ -145,7 +145,7 @@ impl Agent {
         let mut run = self.begin_run();
         // 0 is no cap: the turn runs until the model ends it, a budget stops it, or the loop
         // guard does.
-        let max_steps = self.shared.max_steps;
+        let max_steps = self.step_cap();
         let last_step = if max_steps == 0 { u32::MAX } else { max_steps };
         for step in 1..=last_step {
             if let ControlFlow::Break(outcome) = self.run_step(&mut run, step).await {
@@ -452,7 +452,7 @@ impl Agent {
             && !self.single_call
             && !run.asked_again
             && completion.finish_reason.as_deref() != Some("length")
-            && (self.shared.max_steps == 0 || step < self.shared.max_steps);
+            && (self.step_cap() == 0 || step < self.step_cap());
         let Recorded { calls, text } = self
             .record_completion(run, &called, completion, &offered, !ask_again)
             .await;

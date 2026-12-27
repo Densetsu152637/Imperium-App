@@ -2103,6 +2103,9 @@ impl Agent {
     /// program's approval time running out.
     fn denied_approval(&self, call: &ToolCall, tool: &str, approval: &Approval) -> String {
         let text = self.denied(DeniedBy::User, self.denial_text(approval));
+        self.shared
+            .escalation
+            .note_declined(&self.id, tool, &call.function.arguments);
         self.tool_finished_as(
             call,
             tool,
@@ -2226,6 +2229,17 @@ impl Agent {
         };
         self.call_started.store(false, Ordering::SeqCst);
         self.call_args_failed.store(false, Ordering::SeqCst);
+        // A takeover never asks again for what the user declined, nor answers it for them.
+        if self.takeover.is_some()
+            && self.shared.escalation.was_declined(
+                &self.id,
+                &effective.function.name,
+                &effective.function.arguments,
+            )
+        {
+            let text = self.denied(DeniedBy::User, rejections::ALREADY_DENIED.into());
+            return self.tool_finished(call, &effective.function.name, false, text, None);
+        }
         // The rules on `call_tool` itself; the inner call meets those on its own tool.
         if proxied
             && let Some(denied) = self

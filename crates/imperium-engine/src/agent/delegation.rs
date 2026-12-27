@@ -8,6 +8,7 @@ mod report;
 mod resume;
 mod retry;
 mod spawn;
+mod takeover;
 mod task;
 
 pub(super) use hooked::TurnSpawns;

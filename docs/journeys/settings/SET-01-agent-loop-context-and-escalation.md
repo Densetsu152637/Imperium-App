@@ -20,7 +20,7 @@ Effects to confirm
 - `agents.loop_detection` on with `agents.loop_repeat_limit` 2 and `agents.loop_window` 6: the same call repeated shows the "change approach" notice, a second detection ends the turn as "needs attention".
 - `agents.resume_days` 1: a session idle for longer is not resumed after a daemon restart.
 - `context.auto_compact_at`: a long session compacts at that fraction/point and the conversation shows a compaction notice.
-- `escalation.profile`/`kinds`/`threshold`: after repeated failures the task escalates to the named profile (check the Agents panel row).
+- `escalation.profile`/`kinds`/`threshold`: after repeated failures the task escalates to the named profile (check the Agents panel row). A finished takeover is judged by a read-only critic on another frontier model (listed as its own task) or handed back unverified; a takeover that asks a question shows it in the delegating agent's report, and in a headless session it ends as an error.
 
 Settings in this journey
 
