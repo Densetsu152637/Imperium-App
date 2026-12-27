@@ -88,6 +88,10 @@ reference expansion), `session.answer`, `session.control` with `stop` or `resume
 more. A session that reaches further than a plain one stays read-only, and `interact` approves no
 tool call. With the app lock on, each of these waits for the phone to be unlocked.
 
+`interact` also lets the phone ask a session's knowledge agents (`session.agent_ask`), under the same
+reaches-further refusal. The app waits up to two minutes on a short connection of its own, so approvals
+keep arriving, and the app lock holds the call until the user has authenticated.
+
 `imperium phone pair --qr` shows a QR code for the phone app, with the address, the key to pin and a
 one-time secret. `--url` gives another address; `phone.public_url` saves one. Behind `tailscale serve`,
 add `--trust system`: the phone then checks the publicly trusted certificate instead of pinning a key.

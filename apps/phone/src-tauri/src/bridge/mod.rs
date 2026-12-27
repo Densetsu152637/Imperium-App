@@ -395,6 +395,9 @@ impl Bridge {
             return Err(BridgeError::unknown_computer());
         }
         self.lock.check(&method).await?;
+        if method == "session.agent_ask" {
+            return link::ask(&self.shared, id, params).await;
+        }
         let (reply, answer) = oneshot::channel();
         {
             let registry = self.shared.registry();

@@ -81,6 +81,7 @@ const INTERACT_METHODS: &[&str] = &[
     "session.answer",
     "session.control",
     "session.create",
+    "session.agent_ask",
 ];
 
 /// The scopes `phone.pair` grants for what was asked: known ones, each once, `read` among them.
