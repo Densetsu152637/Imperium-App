@@ -3321,8 +3321,8 @@ a tray icon say so; both follow the local daemon and no setting or dismissal rem
   appears and nothing is reported as an error.
 - A dispatch preview waiting in a working session lists what would be sent and left out, with a
   checkbox per grantable secret (unticked). Send and Cancel call `pool.dispatch_decide` as the user's
-  own call; Cancel sends nothing. The daemon does not serve `pool.dispatch_preview` or
-  `pool.dispatch_decide` yet, so the card does not appear.
+  own call; Cancel sends nothing. Nothing queues a preview yet: `pool.dispatch_preview` answers
+  an empty list and `pool.dispatch_decide` refuses every id, so the card does not appear.
 - Settings -> Machine pool -> Audit lists this computer's pool audit entries (`pool.audit`: user
   only, read only, newest first, `before`/`limit`; names of secrets, never values) and exports them
   to a file.

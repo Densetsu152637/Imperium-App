@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::STANDARD;
 use futures_util::{SinkExt, StreamExt};
 use imperium_config::{MemorySecrets, Paths, SecretName, SecretStore};
 use imperium_core::DaemonState;
@@ -72,8 +72,11 @@ impl Computer {
     fn key(&self) -> NoiseKeypair {
         let name = SecretName::internal("imperium.remote.noise");
         let stored = self.secrets.load(&name).unwrap().expect("it has a key");
-        let private = URL_SAFE_NO_PAD.decode(stored).unwrap();
-        NoiseKeypair::from_private(&private.try_into().unwrap())
+        // Written as 64 hex characters (`noise_key.rs`).
+        assert_eq!(stored.len(), 64, "the stored key is not hex");
+        let private =
+            std::array::from_fn(|at| u8::from_str_radix(&stored[at * 2..at * 2 + 2], 16).unwrap());
+        NoiseKeypair::from_private(&private)
     }
 
     fn pool_file(&self, name: &str) -> std::path::PathBuf {

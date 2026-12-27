@@ -401,7 +401,7 @@ mod tests {
     /// look for it, both in the filter and in the final scan.
     #[test]
     fn an_offer_leaves_out_a_stored_value_that_has_no_token_shape() {
-        use imperium_config::{DirectorySecrets, SecretStore as _};
+        use imperium_config::DirectorySecrets;
 
         const STORED: &str = "internal value of the billing database";
         let root = tempfile::tempdir().unwrap();
@@ -425,9 +425,11 @@ mod tests {
                 .unwrap();
             assert!(done.success(), "git {args:?}");
         }
-        let secrets = Arc::new(DirectorySecrets::new(root.path().join("secrets")));
-        let name: SecretName = "billing-db".parse().unwrap();
-        secrets.store(&name, STORED).unwrap();
+        // The directory store is read-only: its secrets are files somebody else put there.
+        let folder = root.path().join("secrets");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("billing-db"), STORED).unwrap();
+        let secrets = Arc::new(DirectorySecrets::new(folder));
         let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
             .settings()
             .unwrap();

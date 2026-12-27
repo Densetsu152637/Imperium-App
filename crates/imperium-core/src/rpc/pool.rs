@@ -4,10 +4,12 @@
 use std::net::SocketAddr;
 
 use imperium_protocol::methods::{
-    PoolAudit, PoolAuditParams, PoolAuditResult, PoolPairAccept, PoolPairAcceptResult,
-    PoolPairBegin, PoolPairBeginResult, PoolPeers, PoolPeersParams, PoolPeersResult, PoolRevoke,
-    PoolRevokeResult, PoolStatus, PoolStatusParams, PoolStatusResult, PoolWorkerEnable,
-    PoolWorkerPause, PoolWorkerStatus, PoolWorkerStatusParams,
+    Accepted, PoolAudit, PoolAuditParams, PoolAuditResult, PoolDispatchDecide,
+    PoolDispatchDecideParams, PoolDispatchPreviewGet, PoolDispatchPreviewParams,
+    PoolDispatchPreviewResult, PoolPairAccept, PoolPairAcceptResult, PoolPairBegin,
+    PoolPairBeginResult, PoolPeers, PoolPeersParams, PoolPeersResult, PoolRevoke, PoolRevokeResult,
+    PoolStatus, PoolStatusParams, PoolStatusResult, PoolWorkerEnable, PoolWorkerPause,
+    PoolWorkerStatus, PoolWorkerStatusParams,
 };
 
 use super::*;
@@ -136,6 +138,20 @@ impl Connection {
                     })?;
                 Ok(PoolAuditResult { entries })
             }),
+            // Nothing queues a preview yet, so none waits and there is none to answer.
+            PoolDispatchPreviewGet::NAME => {
+                call::<PoolDispatchPreviewGet>(c.params.take(), |_: PoolDispatchPreviewParams| {
+                    self.user_only("see what would be sent to a pool worker")?;
+                    Ok(PoolDispatchPreviewResult::default())
+                })
+            }
+            PoolDispatchDecide::NAME => {
+                call::<PoolDispatchDecide>(c.params.take(), |_: PoolDispatchDecideParams| {
+                    self.user_only("answer what would be sent to a pool worker")?;
+                    let message = "no dispatch preview with that id is waiting";
+                    Err::<Accepted, _>(ErrorObject::new(codes::INVALID_PARAMS, message))
+                })
+            }
             _ => return None,
         })
     }

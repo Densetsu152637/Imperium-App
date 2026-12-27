@@ -2320,6 +2320,7 @@ mod tests {
             ),
             (PoolWorkerPause::NAME, json!({"paused": false})),
             (PoolWorkerStatus::NAME, json!({})),
+            ("pool.dispatch_preview", json!({"session_id": "s1"})),
         ];
         let named = access::USER_ONLY_METHODS;
         calls.extend(named.iter().map(|method| (*method, json!({}))));
