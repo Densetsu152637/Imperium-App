@@ -144,6 +144,8 @@ impl Paths {
             self.data_dir.join("secrets.key"),
             self.data_dir.join("secrets.enc"),
             self.data_dir.join("secrets.lock"),
+            // The sites the user granted the browser tools.
+            self.data_dir.join("browser-sites.json"),
             // The browser's cookies and saved sign-ins.
             self.browser_profile_dir(),
         ]
