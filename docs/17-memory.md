@@ -420,7 +420,7 @@ max_pointer_tokens = 800       # budget for documentation pointers per manifest
 
 ## Maintenance
 
-- A **consolidation** job (a built-in schedule, weekly by default, or on demand) merges
+- A **consolidation** job (off by default; `memory.consolidate`) merges
   duplicates, fixes contradictions, marks references that no longer resolve, and prunes the
   index. It runs as a normal session whose changes are proposed, not applied silently.
 - Entries are plain files, so users can edit, delete, review in Git (an environment's Memory.md can be kept in a repository), or sync
@@ -456,7 +456,7 @@ max_index_tokens = 1500
 max_recall_tokens = 1500
 embedding_model = ""          # a model table id or <endpoint>:<model>; empty means keyword search only
 cloud = "allow"               # allow | index-only | deny
-consolidate = "weekly"        # weekly | monthly | off
+consolidate = "off"           # off | on
 ```
 
 ## Links, validity and keywords
