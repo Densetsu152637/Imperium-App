@@ -2038,7 +2038,7 @@ harness), and is pinned when chosen:
   would start that package's code instead. Such a package is refused when selected (and
   `harnesses.list` shows why): Emperor, which imports Consul and whose entry is
   `main.ratio::turn` as Consul's is, is refused until a Ratio release finds an entry by package.
-- **Where.** `imperium run --harness` (or `--profile`); `session.create`'s `harness`;
+- **Where.** `imperium run --profile` (or `--harness`); `session.create`'s `profile` (formerly `harness`);
   `session.control` `set_harness`; `harness.select`, the harness code mode runs for sessions a person starts ([session modes](#session-modes-chat-and-code-implemented)). Selecting a
   harness other than `native` through `session.create` or `set_harness` is the user's own call
   (`-32005` to an agent's command, a mod's page or a paired phone), and so is `config.set` of
