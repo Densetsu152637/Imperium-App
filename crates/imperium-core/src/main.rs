@@ -375,6 +375,7 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
     daemon.start_load_monitor();
     daemon.start_project_agents();
     daemon.start_initiative();
+    daemon.start_team();
     // After the agents started, so their sessions are known.
     daemon.sweep_orphan_scratch();
     daemon.sweep_partial_uploads();

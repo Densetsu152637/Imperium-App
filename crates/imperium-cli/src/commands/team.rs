@@ -1,6 +1,11 @@
 //! `imperium team`: the settings a team shares through a Git repository.
 
 use clap::Subcommand;
+use imperium_protocol::methods::{
+    TeamJoin, TeamJoinParams, TeamLeave, TeamPull, TeamStatus, TeamStatusParams, TeamStatusResult,
+};
+
+use crate::rpc::{block_on, connect};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum TeamCommand {
@@ -35,6 +40,47 @@ pub(crate) enum TeamCommand {
 }
 
 /// Runs one `imperium team` subcommand.
-pub(crate) fn run(_command: TeamCommand) -> anyhow::Result<()> {
-    super::not_available("team")
+pub(crate) fn run(command: TeamCommand) -> anyhow::Result<()> {
+    if matches!(
+        command,
+        TeamCommand::Accept | TeamCommand::Bind { .. } | TeamCommand::Push { .. }
+    ) {
+        return super::not_available("team");
+    }
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let none = TeamStatusParams {};
+        match command {
+            TeamCommand::Join { url } => {
+                let status = client.call::<TeamJoin>(TeamJoinParams { url }).await?;
+                show(&status, false)
+            }
+            TeamCommand::Pull => show(&client.call::<TeamPull>(none).await?, false),
+            TeamCommand::Status { json } => show(&client.call::<TeamStatus>(none).await?, json),
+            _ => {
+                client.call::<TeamLeave>(none).await?;
+                println!("Left the team.");
+                Ok(())
+            }
+        }
+    })
+}
+
+fn show(status: &TeamStatusResult, json: bool) -> anyhow::Result<()> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(status)?);
+    } else if status.joined {
+        println!(
+            "Team {} at {}, commit {}",
+            status.name.as_deref().unwrap_or_default(),
+            status.url.as_deref().unwrap_or_default(),
+            status.commit.as_deref().unwrap_or_default(),
+        );
+        for notice in &status.notices {
+            println!("{notice}");
+        }
+    } else {
+        println!("Not in a team.");
+    }
+    Ok(())
 }

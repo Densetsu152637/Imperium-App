@@ -838,3 +838,15 @@ Import, accept, decline, reading the proposals and undoing one of these changes 
 own process on this computer. The `[desktop]` section (theme, layout, notifications and similar)
 travels through the desktop app; the command line neither writes nor applies it.
 
+
+## Team repository
+
+`imperium team join <url>` fetches a team's Git repository (`https`, `ssh` or `file` only, no
+password in the URL, no prompts). Its root holds `team.toml` (`format = 1`, `name`, optional
+`require_signed` and `allowed_signers`) and, optionally, `settings.toml`, `extensions.toml` and
+`environments.toml`. It is fetched into a bare repository and nothing is checked out, so no hook,
+filter or submodule runs; a link, a path outside the repository or a file over 1 MiB fails
+validation. A repository that asks for signed commits is refused for now. The last good copy is
+kept in `<config>/team.toml`, so an unreachable remote or a damaged repository changes nothing;
+`imperium team status` says so. The daemon pulls at start and every hour, and says when the copy is
+over 30 days old. `imperium team leave` removes the copy and the repository.
