@@ -26,6 +26,7 @@ mod channel;
 mod client;
 mod desk;
 mod grants;
+mod handoff;
 mod import;
 mod infer;
 mod isolation;

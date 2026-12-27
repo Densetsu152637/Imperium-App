@@ -24,10 +24,10 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use base64::Engine;
-use imperium_protocol::methods::{PoolInfer, PoolSessionStart, PoolSessionStarted};
+use imperium_protocol::methods::{PoolInfer, PoolSessionStart, PoolSessionStarted, PoolTaskRef};
 use imperium_sandbox::{Run, RunRoot};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
@@ -132,6 +132,8 @@ struct Task {
     lease: Lease,
     /// When the attached channel was last heard; replaced on re-attach.
     heard: Mutex<Arc<Mutex<Instant>>>,
+    /// The last `heard` looked at, with the wall clock's time for it.
+    seen: Mutex<(Instant, SystemTime)>,
     pending: Pending,
     events: Mutex<(Vec<Value>, Option<Sink>)>,
     cancel: watch::Sender<bool>,
@@ -147,7 +149,13 @@ impl Task {
     fn leased(&self) -> Standing {
         let heard = Arc::clone(&lock(&self.heard));
         let heard = *lock(&heard);
-        self.lease.standing(heard, Instant::now())
+        let (now, wall) = (Instant::now(), SystemTime::now());
+        let mut seen = lock(&self.seen);
+        if seen.0 != heard {
+            let ago = now.saturating_duration_since(heard);
+            *seen = (heard, wall.checked_sub(ago).unwrap_or(wall));
+        }
+        self.lease.standing_either(*seen, (now, wall))
     }
 
     /// Paused too while the secrets are dropped and were not sent again.
@@ -229,16 +237,43 @@ pub(super) struct Attach {
     pub(super) heard: Arc<Mutex<Instant>>,
 }
 
+const RESUMED: &str = "The computer that ran you until now was lost. The conversation above is \
+     what it had done; check what is in the folder, then carry on.";
+
 /// Refuses what a read-only session does not take.
 pub(super) fn check(start: &PoolSessionStart) -> Result<(), String> {
     if start.writer && start.commit.is_none() {
         return Err("this computer takes changes to a git project only".into());
     }
     Grants::default().set(&start.grants)?;
-    if start.transcript.is_some() {
-        return Err("this computer resumes no conversation yet".into());
+    if let Some(transcript) = &start.transcript {
+        earlier(transcript)?;
     }
     Ok(())
+}
+
+/// Most messages and bytes of a conversation a resumed task brings.
+const MAX_EARLIER: usize = 1_000;
+const MAX_EARLIER_BYTES: usize = 4 << 20;
+
+/// The conversation of a task resumed from another worker. It may hold no instructions of its
+/// own: the system message is always this computer's.
+fn earlier(transcript: &Value) -> Result<Vec<Value>, String> {
+    let refused = || "the conversation to resume cannot be taken".to_string();
+    let messages = transcript.as_array().ok_or_else(refused)?;
+    let plain = |message: &Value| {
+        matches!(
+            message.get("role").and_then(Value::as_str),
+            Some("user" | "assistant" | "tool")
+        )
+    };
+    if messages.len() > MAX_EARLIER
+        || transcript.to_string().len() > MAX_EARLIER_BYTES
+        || !messages.iter().all(plain)
+    {
+        return Err(refused());
+    }
+    Ok(messages.clone())
 }
 
 impl Sessions {
@@ -282,6 +317,7 @@ impl Sessions {
             epoch: start.epoch,
             lease,
             heard: Mutex::new(Arc::clone(&attach.heard)),
+            seen: Mutex::new((Instant::now(), SystemTime::now())),
             pending: Pending::default(),
             events: Mutex::new((Vec::new(), None)),
             cancel: watch::channel(false).0,
@@ -312,8 +348,7 @@ impl Sessions {
                     }
                 } => {}
                 () = async {
-                    let done = match work(&task, &start.prompt, &model, &place, runner.as_ref())
-                        .await
+                    let done = match work(&task, &start, &model, &place, runner.as_ref()).await
                     {
                         Ok(text) => hand_back(&task, &place).await.map(|()| text),
                         Err(error) => Err(error),
@@ -350,10 +385,13 @@ impl Sessions {
         }
     }
 
-    /// Ends every task of a paired computer.
-    pub(super) fn forget(&self, peer: &str) {
-        for ((owner, _), task) in lock(&self.tasks).iter() {
-            if owner == peer {
+    /// Ends the named task of a paired computer, unless it is held under a later epoch; with no
+    /// name, every task of that computer.
+    pub(super) fn forget(&self, peer: &str, gone: &PoolTaskRef) {
+        for ((owner, id), task) in lock(&self.tasks).iter() {
+            let named =
+                gone.task_id.is_empty() || (*id == gone.task_id && task.epoch <= gone.epoch);
+            if owner == peer && named {
                 task.cancel.send_replace(true);
             }
         }
@@ -404,7 +442,7 @@ async fn hand_back(task: &Task, place: &Place) -> Result<(), String> {
 /// The model loop: asks the model, runs what it calls, until it answers.
 async fn work(
     task: &Task,
-    prompt: &str,
+    start: &PoolSessionStart,
     model: &str,
     place: &Place,
     runner: &dyn Runner,
@@ -412,8 +450,12 @@ async fn work(
     let mut messages = vec![
         json!({"role": "system", "content":
             if place.writer.is_some() { WRITER_SYSTEM } else { SYSTEM }}),
-        json!({"role": "user", "content": prompt}),
+        json!({"role": "user", "content": start.prompt}),
     ];
+    if let Some(transcript) = &start.transcript {
+        messages.extend(earlier(transcript)?);
+        messages.push(json!({"role": "user", "content": RESUMED}));
+    }
     for step in 0..MAX_STEPS {
         task.until_live().await;
         let infer = PoolInfer {

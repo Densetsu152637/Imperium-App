@@ -65,6 +65,18 @@ pub(crate) fn resume_subagent_as(
     // A writer goes back to its worktrees (kept for the session, and recorded for a restart);
     // one whose worktrees are gone is not resumed in the delegator's folders instead.
     let mut tree = None;
+    // One whose pool worker was lost is taken back: it runs here from its kept conversation, a
+    // writer from the work imported from that worker, never in the delegator's folders.
+    let lost = shared
+        .agents
+        .pool_task(agent_id)
+        .filter(|task| !task.peer.is_empty());
+    if let Some(task) = lost.as_ref().filter(|task| task.writer)
+        && let Err(error) = adopt(shared, agent_id, &task.task_id)
+    {
+        shared.agents.release(agent_id, before.status);
+        return Err(error);
+    }
     if let Some(trees) = shared.workspace.writer_trees()
         && trees.is_writer(agent_id)
     {
@@ -127,6 +139,12 @@ pub(crate) fn resume_subagent_as(
         ));
     }
     let spec = model.spec.clone();
+    // Only now that nothing else can refuse: the old worker's frames count no more.
+    if let Some(mut task) = lost.clone() {
+        task.peer.clear();
+        task.epoch += 1;
+        shared.agents.set_pool_task(agent_id, task);
+    }
     let note = tree.as_ref().map(|(_, start)| writer_prompt(start));
     let mut agent = Agent::new_in(
         agent_id.to_string(),
@@ -185,6 +203,7 @@ pub(crate) fn resume_subagent_as(
         },
     );
     let text = match before.status {
+        AgentStatus::Interrupted if lost.is_some() => worker_lost(&text),
         AgentStatus::Interrupted => format!(
             "<note>The daemon stopped while you were working on the previous message, so that \
              turn did not finish. Check what was already done, finish it, and then handle this \
@@ -200,4 +219,47 @@ pub(crate) fn resume_subagent_as(
     let end = Abandonment::of(&agent);
     let work = end.or(run_subagent(agent, text, None, true));
     Ok((tokio::spawn(work), spec))
+}
+
+/// Makes the worktrees of a writer whose pool worker was lost.
+fn adopt(shared: &Arc<Shared>, agent_id: &str, task_id: &str) -> Result<(), String> {
+    let none =
+        || format!("nothing {agent_id} wrote on its worker was imported; start a new writer");
+    let trees = shared.workspace.writer_trees().ok_or_else(none)?;
+    if trees.is_writer(agent_id) {
+        return Ok(());
+    }
+    // The import's ref is named by the task, which is the agent's own id.
+    if task_id != agent_id {
+        return Err(none());
+    }
+    let folders: Vec<std::path::PathBuf> = shared
+        .workspace
+        .roots()
+        .into_iter()
+        .map(std::path::Path::to_path_buf)
+        .collect();
+    trees
+        .adopt_pool(agent_id, &folders)?
+        .map(drop)
+        .ok_or_else(none)
+}
+
+/// The message to a subagent whose pool worker was lost mid-turn.
+fn worker_lost(text: &str) -> String {
+    format!(
+        "<note>The worker computer running you was lost, so that turn did not finish. You now \
+         run on this computer. Check what was already done, finish it, and then handle this \
+         message.</note>\n\n{text}"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_lost_worker_is_not_called_a_stopped_daemon() {
+        let note = super::worker_lost("go on");
+        assert!(note.contains("was lost") && !note.contains("daemon"));
+        assert!(note.ends_with("go on"));
+    }
 }

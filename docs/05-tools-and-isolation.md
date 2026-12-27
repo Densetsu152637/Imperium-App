@@ -3587,3 +3587,19 @@ own configuration, is loaded. Writers, secrets and resumed conversations are ref
   `pool.worker.orphan_s` the task and its folders are deleted.
 - The sandbox still shows the system folders (`/usr`, `/etc`) read-only; it shows nothing of the
   user's home, the daemon's data or the snapshot cache.
+
+### A lost pool worker
+
+A subagent sent to a worker keeps, with its record, the computer, the task's epoch and the lease
+the worker reported. When the worker is lost the subagent is interrupted, and can be resumed on
+this computer from its kept conversation; a writer then works in a worktree at the work imported
+from that worker (`refs/pool/<task>/result`), and is not resumed without it. A record with none of
+these fields is a local subagent.
+
+A worker counts its lease by the monotonic and the wall clock, whichever has run further, so a
+computer that slept starts no tool call. It accepts the conversation of a task resumed from another
+worker (never a system message), and `pool.forget` ends the one task it names.
+
+Not built yet: sending a subagent to a worker, and therefore resuming it on another one, the
+waiting time of `lease_s` plus 10 s before that, and telling the old worker to forget it. The
+rules for those are in `pool/handoff.rs`.

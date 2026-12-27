@@ -136,9 +136,9 @@ fn sessions_of(
             let _ = out.send(json!({REPLY: {"id": id, "result": {}}}));
         }
         ToSession::Request {
-            request: PoolRequest::Forget(_),
+            request: PoolRequest::Forget(task),
             ..
-        } => pool.sessions.forget(&peer),
+        } => pool.sessions.forget(&peer, &task),
         ToSession::Request { .. } => {}
     })
 }
