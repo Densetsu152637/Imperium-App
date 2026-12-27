@@ -300,9 +300,12 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
 
     let (stop, _) = watch::channel(false);
     let local = imperium_core::LocalRuntime::start(&paths, &settings);
-    let secrets = open_secret_store(&paths, &settings)?;
+    let (secrets, secrets_fallback) = open_secret_store(&paths, &settings)?;
     let daemon = DaemonState::with_secrets(paths.clone(), settings, local, secrets);
     daemon.remember_config(&config);
+    if let Some(warning) = secrets_fallback {
+        daemon.set_secrets_fallback(warning);
+    }
     // An unset `isolation.tier` becomes `os` where the OS sandbox works here, else `policy` with
     // a notice in each session; before any session starts or resumes.
     daemon.resolve_isolation_default(imperium_tools::probe_os_tier);
@@ -505,7 +508,11 @@ impl Terminate {
 /// The store the daemon keeps secrets in: the read-only folder of Docker secrets with
 /// `secrets.store = "directory"` (recorded in the data folder for `imperium secret` to follow,
 /// and never written), else the OS keychain or, where there is none, the encrypted file.
-fn open_secret_store(paths: &Paths, settings: &Settings) -> anyhow::Result<Arc<dyn SecretStore>> {
+/// With it, the warning to show when that is the encrypted file.
+fn open_secret_store(
+    paths: &Paths,
+    settings: &Settings,
+) -> anyhow::Result<(Arc<dyn SecretStore>, Option<String>)> {
     if settings.secrets.store == SecretsStore::Directory {
         let directory = &settings.secrets.directory;
         if let Err(error) = imperium_config::record_directory_backend(paths) {
@@ -516,11 +523,12 @@ fn open_secret_store(paths: &Paths, settings: &Settings) -> anyhow::Result<Arc<d
         } else {
             tracing::warn!(directory = %directory.display(), "the secrets folder does not exist, so no secret is stored");
         }
-        return Ok(Arc::new(DirectorySecrets::new(directory.clone())));
+        return Ok((Arc::new(DirectorySecrets::new(directory.clone())), None));
     }
     imperium_config::forget_directory_backend(paths);
     let auto_secrets =
         AutoSecrets::open_daemon(paths).context("could not open the secret store")?;
+    let mut fallback = None;
     match auto_secrets.backend() {
         SecretBackend::Keychain => match auto_secrets.migrate() {
             Ok(report) if report.moved > 0 => tracing::info!(
@@ -532,9 +540,13 @@ fn open_secret_store(paths: &Paths, settings: &Settings) -> anyhow::Result<Arc<d
                 tracing::warn!(%error, "could not move the encrypted secret file into the keychain")
             }
         },
-        SecretBackend::EncryptedFile => tracing::warn!("{}", auto_secrets.fallback_warning()),
+        SecretBackend::EncryptedFile => {
+            let warning = auto_secrets.fallback_warning();
+            tracing::warn!("{warning}");
+            fallback = Some(warning);
+        }
     }
-    Ok(Arc::new(auto_secrets))
+    Ok((Arc::new(auto_secrets), fallback))
 }
 
 async fn wait_for_stop(mut signal: watch::Receiver<bool>) {

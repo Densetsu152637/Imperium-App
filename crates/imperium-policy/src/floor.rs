@@ -1111,6 +1111,8 @@ pub(crate) fn cloud_account_command(line: &str) -> bool {
             .is_some_and(|at| words[at + 1..].iter().any(|word| subs.contains(word)))
     };
     after("cloud", &["login", "logout", "limits"])
+        // Rekeying rewrites every stored secret, Imperium's own among them.
+        || after("secret", &["rekey"])
         || (after("secret", &["set", "delete"])
             && words.iter().any(|word| {
                 word.starts_with(crate::permissions::IMPERIUM_SECRET_PREFIX)
@@ -1329,7 +1331,7 @@ fn turns_local_models_on(args: &[String]) -> bool {
     })
 }
 
-/// `secret [--remote x] set|delete …`: keychain secrets hold the provider keys the web tools
+/// `secret [--remote x] set|delete|rekey …`: keychain secrets hold the provider keys the web tools
 /// use, so a person decides each change. `secret` must be the command itself (after any global
 /// options), so `plugin secret delete` is not caught here.
 fn changes_secret(args: &[String]) -> bool {
@@ -1341,7 +1343,7 @@ fn changes_secret(args: &[String]) -> bool {
             }
             word if word.starts_with('-') => {}
             "secret" => {
-                return words.any(|word| matches!(word.as_str(), "set" | "delete"));
+                return words.any(|word| matches!(word.as_str(), "set" | "delete" | "rekey"));
             }
             _ => return false,
         }
@@ -2143,6 +2145,8 @@ mod tests {
             "imperium.exe config --remote box unset web.api_key",
             "imperium config set Web.Exa_Key exa",
             "imperium secret set brave-main",
+            "imperium secret rekey",
+            "imperium secret rekey --new-passphrase-file new.key",
             "imperium secret delete brave-main",
             "imperium --remote box secret set brave-main",
             "imperium secret --remote box delete brave-main",
