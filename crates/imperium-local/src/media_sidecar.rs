@@ -374,6 +374,7 @@ pub struct MediaSidecar {
     /// Counts jobs, so an idle timer only stops a sidecar nothing used since.
     used: AtomicU64,
     yielding: AtomicBool,
+    held: Mutex<(u64, u64)>,
     me: Weak<MediaSidecar>,
 }
 
@@ -456,6 +457,7 @@ impl MediaSidecar {
             leases: AtomicUsize::new(0),
             used: AtomicU64::new(0),
             yielding: AtomicBool::new(false),
+            held: Mutex::default(),
             me: Weak::clone(me),
         })
     }
@@ -485,7 +487,13 @@ impl MediaSidecar {
             .map_or(true, |running| running.is_some())
     }
 
+    /// What the loaded pipeline holds: `(vram, ram)` bytes.
+    pub fn held(&self) -> (u64, u64) {
+        *lock(&self.held)
+    }
+
     fn reserve(&self, vram_bytes: u64, ram_bytes: u64) {
+        *lock(&self.held) = (vram_bytes, ram_bytes);
         if let Some(supervisor) = lock(&self.supervisor).upgrade() {
             supervisor.set_side_load_for("media", vram_bytes, ram_bytes);
         }
@@ -601,6 +609,10 @@ impl MediaSidecar {
                     )
                 })
                 .ok_or_else(|| SidecarError::Refused(format!("it has no pipeline {pipeline:?}")))?;
+            // Never a language model's memory: without room the job is refused.
+            if let Some(supervisor) = lock(&self.supervisor).upgrade() {
+                fits_ram(size.1, crate::speech::Room::room(&*supervisor).ram_bytes)?;
+            }
             self.reserve(size.0, size.1);
             call(running, "pipeline.load", json!({"pipeline": pipeline})).await?;
             running.pipeline = Some(pipeline.to_string());
@@ -621,6 +633,34 @@ impl MediaSidecar {
         done?;
         // The name is ours, never the sidecar's.
         Ok(self.output_dir.join(output))
+    }
+}
+
+/// Refuses a pipeline needing `need` bytes of RAM when `free` is all there is.
+fn fits_ram(need: u64, free: u64) -> Result<(), SidecarError> {
+    if need <= free {
+        return Ok(());
+    }
+    Err(SidecarError::Refused(format!(
+        "not enough memory for local speech: it needs about {} MiB and {} MiB is free beside \
+         the loaded models",
+        need >> 20,
+        free >> 20
+    )))
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+
+    #[test]
+    fn a_pipeline_without_room_is_refused_with_the_missing_amount() {
+        fits_ram(2 << 30, 2 << 30).unwrap();
+        let why = fits_ram(2 << 30, 1 << 30).unwrap_err().to_string();
+        assert!(
+            why.contains("2048 MiB") && why.contains("1024 MiB"),
+            "{why}"
+        );
     }
 }
 
