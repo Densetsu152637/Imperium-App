@@ -1335,6 +1335,17 @@ the models with everything else nobody waits for, below your own sessions, as
 `schedule:<id>`: runs on one local model share its slots, and runs on two local models go
 together only when both fit the video memory budget. Both settings are yours alone to change.
 
+**Implemented: machine-wide hardware leases.** `[scheduler] hardware_lock` says whether
+scheduled runs see the leases other programs share through Hardware-Lock's lock folder:
+`auto` (default), `off`, `read`, or `lease`. It is yours alone to change. A run on a local model
+is held back while a live lease or another program's holder record claims the GPU or its memory,
+and every run while a live exclusive lease exists; after `max_defer` it is skipped with
+`hardware busy: <holder>`. Under `auto` and `lease` a scheduled run on a local model also keeps
+one external holder record for GPU compute (`v2/external/imperium-sched-<pid>.json`), removed
+when the run ends; the daemon writes nothing under `v2/leases`. With `off` the folder is neither
+read nor written, and with no lock folder there is no lease. A record that cannot be read, or has
+an unknown version, counts as no lease and is logged once.
+
 ### Quiet periods
 
 Background work should not slow the sessions you are driving. The daemon keeps a **load view**

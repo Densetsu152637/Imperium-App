@@ -1,6 +1,7 @@
-//! What a due run waits for before it starts: do not disturb (`scheduler.dnd`) and the bound on
-//! scheduled runs at once (`scheduler.max_running`). Both are read each time, so a changed
-//! setting applies to runs already waiting. A person's run now passes both.
+//! What a due run waits for before it starts: do not disturb (`scheduler.dnd`), another
+//! program's hardware lease ([`super::lease`]) and the bound on scheduled runs at once
+//! (`scheduler.max_running`). All are read each time, so a changed
+//! setting applies to runs already waiting. A person's run now passes them all.
 //!
 //! A run held back shows as deferred, with the reason, and after its `max_defer` is recorded as
 //! skipped. The slot is taken before any session exists, so no turn gate permit is held while a
@@ -13,6 +14,7 @@ use std::time::Duration;
 use imperium_engine::RunNow;
 use tokio::time::Instant;
 
+use super::lease::Held;
 use super::{Deferred, Scheduler, announce, lock};
 use crate::DaemonState;
 
@@ -35,6 +37,8 @@ struct Block {
 pub(super) struct Admitted<'a> {
     slots: &'a Slots,
     run_id: String,
+    /// The GPU lease of a run on a local model.
+    lease: Option<Held<'a>>,
 }
 
 impl Drop for Admitted<'_> {
@@ -51,6 +55,8 @@ pub(super) struct Ask<'a> {
     pub(super) person: bool,
     /// How long it may be held back.
     pub(super) limit: Duration,
+    /// It uses a local model.
+    pub(super) local: bool,
 }
 
 impl Slots {
@@ -79,6 +85,14 @@ impl Scheduler {
                 skipped: DND.to_string(),
             });
         }
+        let mode = settings.scheduler.hardware_lock;
+        if let Some(holder) = self.lease.busy(mode, ask.local) {
+            let shown = format!("hardware busy: {holder}");
+            return Some(Block {
+                skipped: shown.clone(),
+                shown,
+            });
+        }
         let max = settings.scheduler.max_running as usize;
         match self.slots.claim(ask.run_id, ask.id, max) {
             Ok(()) => None,
@@ -95,9 +109,10 @@ impl Scheduler {
         daemon: &Arc<DaemonState>,
         ask: Ask<'_>,
     ) -> Result<Admitted<'_>, String> {
-        let admitted = Admitted {
+        let mut admitted = Admitted {
             slots: &self.slots,
             run_id: ask.run_id.to_string(),
+            lease: None,
         };
         let release = Arc::new(RunNow::default());
         let since = Instant::now();
@@ -130,6 +145,8 @@ impl Scheduler {
         if shown.is_some() {
             lock(&self.deferred).remove(ask.id);
         }
+        let mode = daemon.settings().scheduler.hardware_lock;
+        admitted.lease = self.lease.hold(mode, ask.local);
         Ok(admitted)
     }
 }
@@ -148,6 +165,7 @@ mod tests {
         drop(Admitted {
             slots: &slots,
             run_id: "a-1".into(),
+            lease: None,
         });
         assert!(slots.claim("c-1", "c", 2).is_ok());
     }

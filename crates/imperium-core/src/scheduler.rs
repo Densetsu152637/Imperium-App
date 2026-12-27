@@ -33,6 +33,7 @@ use crate::{DaemonState, SessionOptions};
 
 mod admit;
 pub(crate) mod gate;
+mod lease;
 mod runs;
 mod store;
 mod tasks;
@@ -145,6 +146,8 @@ pub struct Scheduler {
     wake: Notify,
     /// The scheduled runs that hold one of the `scheduler.max_running` slots.
     slots: admit::Slots,
+    /// The machine-wide hardware leases.
+    lease: lease::Lease,
     /// The turn gate, whose queue says why a run's turn waits.
     turns: Arc<crate::unattended::UnattendedGate>,
     /// The approvals of the `[[schedules]]` entries.
@@ -241,6 +244,7 @@ impl Scheduler {
             deferred: Mutex::new(HashMap::new()),
             wake: Notify::new(),
             slots: admit::Slots::default(),
+            lease: lease::Lease::from_env(),
             turns: Arc::clone(&daemon.load_monitor().unattended),
         });
         let ids: Vec<String> = scheduler
@@ -717,6 +721,7 @@ impl Scheduler {
                     run_id: &run_id,
                     person,
                     limit,
+                    local: self.uses_local_model(daemon, &launch.job),
                 };
                 let _admitted = match self.admit(daemon, ask).await {
                     Ok(admitted) => admitted,
@@ -787,6 +792,22 @@ impl Scheduler {
         };
         text.and_then(|text| parse_duration(text).ok())
             .unwrap_or(DEFAULT_MAX_DEFER)
+    }
+
+    /// Whether a run of `job` asks a local model for anything. A model that cannot be resolved
+    /// does not run, so it counts as none.
+    fn uses_local_model(&self, daemon: &DaemonState, job: &Job) -> bool {
+        let model = match job {
+            Job::Entry(entry) => {
+                let action = &self.entries[*entry].settings.action;
+                if action.prompt.is_none() {
+                    return false;
+                }
+                action.model.as_deref()
+            }
+            Job::Task(task) => task.model.as_deref(),
+        };
+        daemon.resolve_model(model).is_ok_and(|model| model.local)
     }
 
     /// The record and the slot of the run that follows `done` in a catch-up.
