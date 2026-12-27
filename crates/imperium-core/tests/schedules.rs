@@ -703,3 +703,32 @@ async fn an_auto_call_that_is_not_allowed_pauses_the_run_and_only_the_user_answe
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn the_kill_switch_survives_a_restart_and_holds_every_start() {
+    let home = tempfile::tempdir().unwrap();
+    let daemon = daemon_in(&home, "");
+    let env = environment(&daemon, &home, "app", false);
+    let mut app = user(&daemon);
+    let task = with(
+        task_in(&env.id),
+        &json!({"permission": "dont_ask", "triggers": [{"kind": "at", "time": "2099-01-01 00:00"}]}),
+    );
+    let created = call(&mut app, "schedules.create", json!({"task": task})).unwrap();
+    let id = created["task"]["id"].as_str().unwrap().to_string();
+    let paused = call(&mut app, "schedules.kill_switch", json!({"engaged": true})).unwrap();
+    assert_eq!(paused["engaged"], true);
+    drop(app);
+    drop(daemon);
+
+    let daemon = daemon_in(&home, "");
+    let mut app = user(&daemon);
+    let read = call(&mut app, "schedules.kill_switch", json!({})).unwrap();
+    assert_eq!(read["engaged"], true);
+    assert!(call(&mut app, "schedules.run", json!({"id": id})).is_err());
+    let history = call(&mut app, "schedules.history", json!({"id": id})).unwrap();
+    assert_eq!(history["runs"][0]["status"], "skipped");
+    assert_eq!(history["runs"][0]["reason"], "paused");
+    let resumed = call(&mut app, "schedules.kill_switch", json!({"engaged": false})).unwrap();
+    assert_eq!(resumed["engaged"], false);
+}
