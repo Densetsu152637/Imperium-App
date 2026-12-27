@@ -57,7 +57,7 @@ impl Connection {
                     let forbidden = self
                         .eval_forbidden()
                         .and_then(|()| self.eval_gate(&params))
-                        .and_then(|()| suite_refusal(&params))
+                        .and_then(|()| preview_suite_refusal(&params))
                         .err();
                     let guarded = !self.is_the_user();
                     async move {
@@ -1633,6 +1633,17 @@ mod history_after_tests {
     }
 }
 
+/// A prompt preview runs nothing, so it refuses the suite fields rather than drop them unread.
+fn preview_suite_refusal(params: &SessionEvalCreateParams) -> Result<(), ErrorObject> {
+    if suite_fields_unset(params) {
+        return Ok(());
+    }
+    Err(ErrorObject::new(
+        codes::INVALID_PARAMS,
+        "a prompt preview takes no suite, baseline, keep_tapes or no_wall",
+    ))
+}
+
 /// Whether a request asks for no suite evaluation.
 fn suite_fields_unset(params: &SessionEvalCreateParams) -> bool {
     params.suite.is_none()
@@ -1666,7 +1677,9 @@ mod suite_tests {
             ("no_wall", json!(true)),
         ] {
             let name = field.0;
-            assert!(!suite_fields_unset(&request(Some(field))), "{name}");
+            let asked = request(Some(field));
+            assert!(!suite_fields_unset(&asked), "{name}");
+            assert!(preview_suite_refusal(&asked).is_err(), "{name}");
         }
     }
 }
