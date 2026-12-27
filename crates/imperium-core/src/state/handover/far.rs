@@ -366,7 +366,7 @@ impl DaemonState {
         let params: imperium_protocol::methods::SessionBundleParams =
             serde_json::from_value(serde_json::json!({"session_id": id, "dry_run": dry_run}))
                 .map_err(say)?;
-        self.bundle_session(&params)
+        self.bundle_whole(&params)
             .map_err(|error| error.to_string())
     }
 

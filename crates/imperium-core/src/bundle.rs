@@ -18,9 +18,10 @@ use std::time::{Duration, SystemTime};
 
 use imperium_protocol::methods::{
     BUNDLE_CHUNK_BYTES, BUNDLE_FORMAT, BUNDLE_FORMAT_SIGNED, BundleEntry, BundleFile,
-    BundleManifest, RedactionOptions, SessionBundleParams, SessionBundleReadParams,
-    SessionBundleReadResult, SessionBundleResult,
+    BundleManifest, RedactionArtefact, RedactionOptions, SessionBundleParams,
+    SessionBundleReadParams, SessionBundleReadResult, SessionBundleResult,
 };
+use imperium_protocol::session::{ROOT_AGENT, SessionEvent};
 use sha2::{Digest as _, Sha256};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -218,7 +219,17 @@ impl DaemonState {
         &self,
         params: &SessionBundleParams,
     ) -> Result<SessionBundleResult, BundleError> {
-        bundle(self, params, LIMITS)
+        bundle(self, params, LIMITS, true)
+    }
+
+    /// [`Self::bundle_session`] with the text of a labelled conversation kept, for the hand-over
+    /// of a session to the user's own other computer. No protocol method reaches it.
+    #[cfg(feature = "handover")]
+    pub(crate) fn bundle_whole(
+        &self,
+        params: &SessionBundleParams,
+    ) -> Result<SessionBundleResult, BundleError> {
+        bundle(self, params, LIMITS, false)
     }
 
     #[cfg(feature = "handover")]
@@ -282,6 +293,7 @@ fn bundle(
     state: &DaemonState,
     params: &SessionBundleParams,
     limits: Limits,
+    withhold_labelled: bool,
 ) -> Result<SessionBundleResult, BundleError> {
     let options = RedactionOptions {
         keep_personal: params.include_personal,
@@ -299,6 +311,9 @@ fn bundle(
     };
     let previewed = (session.revision, pack::digest(params, &checkpoints));
     let mut session = session;
+    if withhold_labelled {
+        withhold(&mut session);
+    }
     if !params.dry_run {
         if !state.bundles.previews().contains(&previewed) {
             return Err(BundleError::NotPreviewed);
@@ -351,6 +366,50 @@ fn bundle(
         file: Some(file),
         manifest: Some(manifest),
     })
+}
+
+/// Why a labelled conversation is not in a bundle.
+const LABELLED: &str = "the conversation holds labelled (secret) text; declassify it to include it";
+
+/// Leaves out the conversation and the subagents' state of a session whose journal holds labels
+/// that were not lifted: both keep the labelled text the journal only has a digest of, which the
+/// redaction pass does not recognise. The report says what is missing.
+fn withhold(session: &mut RedactedSession) {
+    let mut held = BTreeSet::new();
+    for event in &session.events {
+        match &event.event {
+            SessionEvent::ConversationLabelled { labels, .. } if *labels != 0 => {
+                held.insert(event.agent_id.as_str());
+            }
+            // Only the root's labels can be lifted; a subagent keeps what it inherited.
+            SessionEvent::ConversationDeclassified {} => {
+                held.remove(ROOT_AGENT);
+            }
+            _ => {}
+        }
+    }
+    let root = held.contains(ROOT_AGENT);
+    if held.is_empty() {
+        return;
+    }
+    let mut left_out = Vec::new();
+    // What the root read of a subagent is labelled in its own right.
+    if root && session.conversation.take().is_some() {
+        left_out.push("conversation.json".to_string());
+    }
+    if !session.agents.is_empty() {
+        session.agents.clear();
+        left_out.push("agents".to_string());
+    }
+    session
+        .report
+        .artefacts
+        .extend(left_out.into_iter().map(|name| RedactionArtefact {
+            name,
+            binary: false,
+            included: false,
+            reason: Some(LABELLED.into()),
+        }));
 }
 
 /// The files of the bundle, the manifest first.
