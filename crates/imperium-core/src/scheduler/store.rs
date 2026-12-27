@@ -489,7 +489,11 @@ fn merged(task: ScheduleTask, fields: ScheduleTaskFields) -> ScheduleTask {
         folders: fields.folders.unwrap_or(task.folders),
         profile: text(fields.profile, task.profile),
         model: text(fields.model, task.model),
-        mode: fields.mode.or(task.mode),
+        mode: if fields.clear_mode {
+            None
+        } else {
+            fields.mode.or(task.mode)
+        },
         permission: fields.permission.unwrap_or(task.permission),
         allow: fields.allow.unwrap_or(task.allow),
         worktree: fields.worktree.unwrap_or(task.worktree),
@@ -968,6 +972,26 @@ mod tests {
 #[cfg(test)]
 mod agent_task_tests {
     use super::*;
+
+    #[test]
+    fn an_emptied_folder_list_and_a_cleared_mode_replace_the_stored_ones() {
+        let mut task = blank("t".into(), ScheduleOrigin::User);
+        task.folders = vec!["repo-a".into(), "repo-b".into()];
+        task.mode = Some(imperium_protocol::methods::SessionMode::Code);
+        let changed = merged(
+            task.clone(),
+            ScheduleTaskFields {
+                folders: Some(Vec::new()),
+                clear_mode: true,
+                ..ScheduleTaskFields::default()
+            },
+        );
+        // `checked` then resolves the empty list to the environment's first folder.
+        assert!(changed.folders.is_empty());
+        assert_eq!(changed.mode, None);
+        let kept = merged(task.clone(), ScheduleTaskFields::default());
+        assert_eq!((kept.folders, kept.mode), (task.folders, task.mode));
+    }
 
     #[test]
     fn a_change_of_agent_ends_the_approval_and_an_old_task_keeps_its_hash() {

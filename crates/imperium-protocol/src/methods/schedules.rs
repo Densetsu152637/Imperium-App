@@ -356,6 +356,10 @@ pub struct ScheduleTaskFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mode: Option<SessionMode>,
+    /// Takes the stored mode away: an absent `mode` leaves it as it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub clear_mode: bool,
     /// `auto` for a new task that names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

@@ -67,3 +67,13 @@ test("create, approve and pause-all are made through the app's own connection", 
   }
   assert.deepEqual(made, ["runtime_user_call schedules.create", "runtime_user_call schedules.approve", "runtime_user_call schedules.kill_switch"]);
 });
+
+test("an emptied folder box and a default mode are sent, so the stored ones do not stay", () => {
+  const fields = fieldsOf({ ...draftOf(undefined, "e"), folders: "", mode: "" });
+  assert.deepEqual(fields.folders, []);
+  assert.equal(fields.clear_mode, true);
+});
+
+test("a hosted strong model is named in the grant", () => {
+  assert.match(grantLines({ workflow: { name: "std:x", hosted_strong: true } }).join("\n"), /hosted model/);
+});
