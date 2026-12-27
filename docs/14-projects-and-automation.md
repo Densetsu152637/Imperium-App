@@ -1450,6 +1450,8 @@ folder without a worktree.
 - `budget.tokens` and `budget.cost_usd` count every model call of the run, subagents included (a
   model with no price costs nothing); the call that reaches a limit is the last and the run ends
   `budget_exceeded`.
+- A run's session opened again later, as after a daemon restart, stays yours to answer and steer.
+  Its run is over: no allow rule applies to it, and one in `auto` continues in `default`.
 - `schedules.kill_switch` (`imperium schedule pause-all` / `resume`, your own call) stops every
   task run and holds every trigger, also after a restart. What comes due meanwhile is recorded
   `skipped` and not caught up.

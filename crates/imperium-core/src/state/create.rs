@@ -465,8 +465,16 @@ impl DaemonState {
         answer_questions: bool,
         watch: impl FnMut(bool, &SessionEvent) + Send,
     ) -> Result<String, String> {
-        self.wait_watching(session, events, timeout, None, false, answer_questions, watch)
-            .await
+        self.wait_watching(
+            session,
+            events,
+            timeout,
+            None,
+            false,
+            answer_questions,
+            watch,
+        )
+        .await
     }
 
     /// [`Self::wait_for_turn`] for the turn answering `sent`, which is read back from the
@@ -1867,6 +1875,14 @@ impl DaemonState {
         }));
         if scheduled {
             session.set_always_unattended();
+        } else if placement.marks.schedule.is_some() {
+            // A run's session opened again, as after a restart: its run and the gate that held
+            // it are over. No saved allow rule starts to apply to it, and nothing judges for
+            // the person.
+            session.restrict_allows(&[]);
+            if session.permission_mode() == imperium_api::PermissionMode::Auto {
+                session.set_permission_mode(imperium_api::PermissionMode::Default);
+            }
         }
         let session = Arc::new(session);
         if let Some(eval) = &eval {

@@ -43,6 +43,9 @@ pub trait BudgetGate: std::fmt::Debug + Send + Sync {
     /// Settles a hold at what the gateway charged, in micro units of the account currency.
     /// `None` (no usage came back) keeps the worst case booked.
     fn release(&self, _hold: u64, _charged_micro: Option<i64>) {}
+    /// What a completed call used, told before the agent goes on, so that a limit it reached is
+    /// there for the very next [`BudgetGate::check`].
+    fn used(&self, _tokens: u64, _cost_usd: f64) {}
     /// The most a call to the model `spec` can still cost before a budget that blocks is used
     /// up, in US dollars: the smallest room left in the blocking cost limits that apply. A
     /// budget that asks is not counted (the person may approve going past it). `None` when no

@@ -1063,6 +1063,14 @@ impl imperium_engine::BudgetGate for CallGate {
         BudgetVerdict::Go
     }
 
+    fn used(&self, tokens: u64, cost_usd: f64) {
+        if let Some(state) = self.state.upgrade()
+            && let Some(scheduler) = state.scheduler()
+        {
+            scheduler.spend(&self.session_id, tokens, cost_usd);
+        }
+    }
+
     fn confirm(&self, key: &str) {
         if let Some(state) = self.state.upgrade() {
             state.confirm_budget(key);

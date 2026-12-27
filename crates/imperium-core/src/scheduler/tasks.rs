@@ -338,12 +338,6 @@ impl Scheduler {
                     | SessionEvent::QuestionsAsked { request_id, .. } => {
                         lock(&pending).insert(*request_id);
                     }
-                    SessionEvent::ModelCallCompleted {
-                        usage, cost_usd, ..
-                    } => budget.add(
-                        usage.prompt_tokens.saturating_add(usage.completion_tokens),
-                        cost_usd.unwrap_or(0.0),
-                    ),
                     SessionEvent::TurnCompleted {
                         usage, cost_usd, ..
                     } if root => {

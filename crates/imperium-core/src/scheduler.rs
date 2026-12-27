@@ -504,6 +504,13 @@ impl Scheduler {
             .is_some_and(|budget| budget.spent())
     }
 
+    /// Counts a model call against the run whose session is `session_id`, if it is one.
+    pub(crate) fn spend(&self, session_id: &str, tokens: u64, cost_usd: f64) {
+        if let Some(budget) = lock(&self.spending).get(session_id) {
+            budget.add(tokens, cost_usd);
+        }
+    }
+
     /// Past runs, newest first.
     pub(crate) fn history(&self, id: Option<&str>, limit: usize) -> Vec<ScheduleRunRecord> {
         lock(&self.log)
