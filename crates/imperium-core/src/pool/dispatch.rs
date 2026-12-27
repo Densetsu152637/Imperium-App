@@ -21,6 +21,7 @@ use super::infer::{APPROVAL_KEY, DECIDE};
 use super::requests::{Pending, Requester};
 use super::{Pool, cache, snapshot};
 use crate::DaemonState;
+use crate::export::redaction::FinalScan;
 
 /// The secret that holds the key this computer signs its answers to a worker with.
 const SIGN_SECRET: &str = "imperium.pool.sign";
@@ -83,7 +84,11 @@ pub(super) async fn offer(
         None => None,
     };
     let (id, project, guarded) = (peer.id.clone(), ask.project.clone(), ask.guarded);
+    let owner = Arc::clone(&daemon);
     let prepared = tokio::task::spawn_blocking(move || {
+        // Nothing is sent when the stored secrets cannot be read to be looked for.
+        let scan = FinalScan::without_session(&owner)
+            .map_err(|error| format!("the files cannot be checked for secrets: {error}"))?;
         let keep = BTreeSet::new();
         snapshot::prepare(&snapshot::Options {
             data: &data,
@@ -92,8 +97,8 @@ pub(super) async fn offer(
             writer: false,
             keep: &keep,
             guarded: &|path| guarded(path),
-            // Certain credential shapes are searched for without a list of known values.
-            known: &|_| false,
+            // Every value this computer knows, besides the certain credential shapes.
+            known: &|bytes| scan.bytes_hold_secret(bytes),
             held: held.as_deref(),
             cap: None,
             #[cfg(test)]
