@@ -35,27 +35,32 @@ function misfits(scope: Locator): Promise<string[]> {
     const visible = (element: Element) => {
       const box = element.getBoundingClientRect();
       const part = { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
-      const scrolls = { x: false, y: false };
+      // What must be in view on each axis: the element itself, and past a box that scrolls it,
+      // that box's own frame, since the element can be scrolled to anywhere inside it.
+      const need = { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
       for (let parent = element.parentElement; parent; parent = parent.parentElement) {
         const style = getComputedStyle(parent);
         const frame = parent.getBoundingClientRect();
         for (const [axis, from, to, overflow] of [["x", "left", "right", style.overflowX], ["y", "top", "bottom", style.overflowY]] as const) {
           if (overflow === "visible" || parent === document.body || parent === document.documentElement) continue;
-          const cut = box[from] < frame[from] - near || box[to] > frame[to] + near;
+          const cut = need[from] < frame[from] - near || need[to] > frame[to] + near;
           // Whole or absent: an empty panel's wrapping column moves what does not fit whole to a
           // second column, wholly outside the clip (shell/columns.css).
-          const leftOut = style.flexWrap === "wrap" && style.flexDirection === "column" && box.left >= frame.right - near;
+          const leftOut = style.flexWrap === "wrap" && style.flexDirection === "column" && need.left >= frame.right - near;
           if (leftOut) return { box, part: { left: 0, top: 0, right: 0, bottom: 0 } };
-          if ((overflow === "hidden" || overflow === "clip") && cut && !scrolls[axis] && style.textOverflow !== "ellipsis") {
+          if ((overflow === "hidden" || overflow === "clip") && cut && style.textOverflow !== "ellipsis") {
             found.push(`cut (${axis}) by ${name(parent).slice(0, 60)}: ${name(element)}`);
           }
-          if (overflow === "auto" || overflow === "scroll") scrolls[axis] = true;
+          if (overflow === "auto" || overflow === "scroll") {
+            need[from] = frame[from];
+            need[to] = frame[to];
+          }
           part[from] = Math.max(part[from], frame[from]);
           part[to] = Math.min(part[to], frame[to]);
         }
       }
-      if (!scrolls.x && (box.left < -near || box.right > innerWidth + near)) found.push(`past the window's side: ${name(element)}`);
-      if (!scrolls.y && (box.top < -near || box.bottom > innerHeight + near)) found.push(`past the window's end: ${name(element)}`);
+      if (need.left < -near || need.right > innerWidth + near) found.push(`past the window's side: ${name(element)}`);
+      if (need.top < -near || need.bottom > innerHeight + near) found.push(`past the window's end: ${name(element)}`);
       part.left = Math.max(part.left, 0);
       part.top = Math.max(part.top, 0);
       part.right = Math.min(part.right, innerWidth);
