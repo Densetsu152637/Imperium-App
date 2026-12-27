@@ -332,7 +332,10 @@ impl Pool {
         for answer in answers {
             told += usize::from(answer.await.unwrap_or(false));
         }
-        self.sessions.forget(id, &every_task());
+        // Only the right to have work run here ends the work that is running here.
+        if lost.contains(&PoolRight::Serves) {
+            self.sessions.forget(id, &every_task());
+        }
         for right in &lost {
             let about = about(&peer, *right);
             self.audit.record(Event::Revoked, Some(about), None);
@@ -348,7 +351,9 @@ impl Pool {
     fn revoked_by_peer(&self, peer: &Peer, right: PoolRight) -> bool {
         let (lost, saved) = self.peers.clear(&peer.id, Some(right));
         if lost.is_some() {
-            self.sessions.forget(&peer.id, &every_task());
+            if right == PoolRight::Serves {
+                self.sessions.forget(&peer.id, &every_task());
+            }
             self.audit
                 .record(Event::RevokedByPeer, Some(about(peer, right)), None);
         }
