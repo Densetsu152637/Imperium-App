@@ -46,6 +46,19 @@ pub const FALLBACK_WINDOW = 8192
 /// How many method frames run at once.
 const METHOD_WIDTH = 4
 
+/// How many method frames run at once on the frame's model: `METHOD_WIDTH`, and one at a time when
+/// Imperium does not know the model's window. A call to such a model has no reply limit, so it holds
+/// all the budget left until it answers, and a method frame opened meanwhile gets none of it and is
+/// refused. Those calls wait for one another anyway, so nothing is lost by it.
+fn method_width() -> Int {
+  if let Ok { value } = result(|| model.current()) {
+    if value.window != none {
+      return METHOD_WIDTH
+    }
+  }
+  1
+}
+
 /// The temperature of a method's second try. At 0.0 a small model can fall into a loop that
 /// repeats the same malformed reply, so a method that failed is asked again a little warmer.
 const RETRY_TEMPERATURE = 0.4
@@ -125,7 +138,8 @@ pub harness consul(
   // improvements (`advisory`): its loss changes no verdict, so it is logged and named in the summary,
   // and the critique stays complete.
   let first = [x for x in methods if not (x is delta)]
-  let settled = par_map_settled(first, |x: Method| if light { timeout(METHOD_TIME, || run(x, b)) } else { run(x, b) }, limit: METHOD_WIDTH)
+  let width = method_width()
+  let settled = par_map_settled(first, |x: Method| if light { timeout(METHOD_TIME, || run(x, b)) } else { run(x, b) }, limit: width)
   var found: [Finding] = []
   var dropped = 0
   var gone: [Method] = []
@@ -149,7 +163,7 @@ pub harness consul(
       },
     }
   }
-  let second = par_map_settled(again, |x: Method| if light { timeout(METHOD_TIME, || rerun(x, b)) } else { rerun(x, b) }, limit: METHOD_WIDTH)
+  let second = par_map_settled(again, |x: Method| if light { timeout(METHOD_TIME, || rerun(x, b)) } else { rerun(x, b) }, limit: width)
   for (x, r) in list.zip(again, second) {
     match r {
       Ok { value } => {

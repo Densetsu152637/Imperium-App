@@ -2604,7 +2604,9 @@ async fn emperor_reviewing_a_plan(config: &str) -> (Vec<String>, Vec<Value>) {
     })
     .await;
     let workspace = tempfile::tempdir().unwrap();
-    let alias = format!("critic={url}#critic-model");
+    // `url` ends in `#<the run's model id>`; the alias names another model on the same endpoint.
+    let base = url.split('#').next().unwrap();
+    let alias = format!("critic={base}#critic-model");
     let mut extra: Vec<&str> = refusing(&[
         "--json",
         "--context-tokens",
