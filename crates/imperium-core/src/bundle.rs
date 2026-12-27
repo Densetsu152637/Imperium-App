@@ -30,6 +30,7 @@ use exports::Exports;
 
 mod artefacts;
 mod exports;
+pub(crate) mod import;
 #[cfg(test)]
 mod tests;
 

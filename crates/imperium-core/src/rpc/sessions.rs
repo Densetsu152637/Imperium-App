@@ -1,4 +1,5 @@
 use imperium_protocol::jsonrpc::server_features;
+use imperium_protocol::methods::{SessionImport, SessionImportParams};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
 use imperium_protocol::session::{PermissionDecision, PermissionOption, SessionEvent};
 
@@ -152,6 +153,15 @@ impl Connection {
                         })
                         .await
                     }
+                },
+            ),
+            // Gated by name before dispatch: only the user's own process gets here.
+            SessionImport::NAME => call_later::<SessionImport, _>(
+                c.params.take(),
+                c.later,
+                |params: SessionImportParams| {
+                    let state = Arc::clone(&self.state);
+                    async move { blocking(move || state.import_session(&params)).await }
                 },
             ),
             SessionBundleRead::NAME => call_later::<SessionBundleRead, _>(

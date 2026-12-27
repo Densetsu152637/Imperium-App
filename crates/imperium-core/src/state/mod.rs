@@ -63,6 +63,7 @@ mod isolation;
 pub(crate) use extensions::plugin_switch;
 mod config_access;
 mod helpers;
+mod import;
 mod lifetime;
 mod memory_migration;
 mod merge;
