@@ -3015,6 +3015,30 @@ mod repository_allow_tests {
         assert_eq!(says("git status"), Some(RuleAction::Allow));
         assert_eq!(says("git push origin main"), Some(RuleAction::Deny));
     }
+
+    #[test]
+    fn what_a_restricted_session_starts_is_restricted_as_it_is() {
+        let saved = || {
+            Permissions::default()
+                .with_repository_allows(RepositoryAllows::new(
+                    || {
+                        let saved = ["Bash(cargo test *)".to_string()];
+                        (parse_lists(&saved, &[], &[]).0, Some("h".to_string()))
+                    },
+                    |_| true,
+                ))
+                .with_working_dir("/work/app", true)
+        };
+        let line = Target::Command("cargo test -p x".to_string());
+        let starter = saved();
+        let free = saved();
+        free.restrict_allows_as(&starter);
+        assert_eq!(free.evaluate(COMMAND_TOOL, &line), Some(RuleAction::Allow));
+        starter.restrict_allows(&[]);
+        let started = saved();
+        started.restrict_allows_as(&starter);
+        assert_eq!(started.evaluate(COMMAND_TOOL, &line), None);
+    }
 }
 
 #[cfg(test)]

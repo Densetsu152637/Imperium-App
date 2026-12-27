@@ -132,12 +132,19 @@ pub(crate) fn continue_item(
     let daemons = imperium_engine::is_daemon_turn(&item.message.id);
     let reserved = session.reserve_message_id();
     let users = item.limit == Some(Limit::Nothing) && item.origin == Origin::User;
-    let id = if users && !daemons {
+    // A sender carries the turn's limit (a schedule's asks before anything but a read).
+    let sender = item.message.sender.clone();
+    let id = if users && !daemons && sender.is_none() {
         reserved
     } else {
         imperium_engine::daemon_turn_id(&reserved)
     };
-    if users {
+    if let Some(sender) = sender {
+        daemon.approvals().mark_unattended(session.id(), &id);
+        session
+            .send_from(id, text, sender)
+            .map_err(|error| error.to_string())?;
+    } else if users {
         session
             .send_as(id, text)
             .map_err(|error| error.to_string())?;
