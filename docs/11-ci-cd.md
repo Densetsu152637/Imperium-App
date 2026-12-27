@@ -825,6 +825,16 @@ Losing the key means installed apps can no longer update, so keep a copy outside
   new tool set.
   `scripts/ci/check-nsis-hooks.sh` (tested by `test-check-nsis-hooks.sh` in CI) fails when a
   sidecar in `build-desktop.sh` is missing from the hooks.
+  Both Windows installers install for the whole computer, under `Program Files`, so an ordinary user
+  cannot change the app or `imperium-core`; installing and each update ask for elevation, and
+  declining leaves the installed version working. Settings, sessions, keys and models stay in the
+  user's own folders. An earlier per-user `-setup.exe` install is moved by the next `-setup.exe`
+  install (`src-tauri/windows/migrate.nsh`): once the new files are in place, the old copy's own
+  uninstaller removes its programs, shortcuts, PATH and uninstall entry, without elevated rights
+  (unless UAC is off), and login entries are pointed at the new folder. The old folder keeps `data`.
+  Only the account the installer runs as is moved: other users' per-user copies, and yours if another
+  account's administrator password is used, stay until removed in Settings. The `.msi` installs under
+  `Program Files` over such a copy too, but does not remove it.
   The Windows `-setup.exe` installer adds its install folder to your user PATH, so a terminal opened
   after the install finds `imperium`. The `.msi` installer does not. Uninstalling removes that entry.
   A PATH entry you added yourself is left alone. The `.deb` and `.rpm` packages install `imperium` in

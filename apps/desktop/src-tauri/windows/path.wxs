@@ -6,6 +6,16 @@
      it against a built .msi. Tauri renders the file as a Handlebars template. -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
+    <!-- An earlier per-user -setup.exe install records its folder in HKCU, which the .msi would
+         take as its own. A folder under %LOCALAPPDATA% is replaced by Program Files, so the programs
+         are never where an ordinary user may write. -->
+    <CustomAction Id="ImperiumProgramFiles" Property="INSTALLDIR" Value="[ProgramFiles64Folder]Imperium\" />
+    <InstallUISequence>
+      <Custom Action="ImperiumProgramFiles" After="AppSearch"><![CDATA[INSTALLDIR AND (INSTALLDIR ~<< LocalAppDataFolder)]]></Custom>
+    </InstallUISequence>
+    <InstallExecuteSequence>
+      <Custom Action="ImperiumProgramFiles" After="AppSearch"><![CDATA[INSTALLDIR AND (INSTALLDIR ~<< LocalAppDataFolder)]]></Custom>
+    </InstallExecuteSequence>
     <DirectoryRef Id="INSTALLDIR">
       <Component Id="ImperiumMachinePath" Guid="{5B9E0C1D-6C0B-4E4B-9C53-0F2C7E1A6D78}">
         <!-- Every account runs programs from the machine PATH, so only a folder under Program Files
