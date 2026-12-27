@@ -234,6 +234,10 @@ for Claude Code in this layout is read as it is; its files are never edited for 
   under `[hosts]`, so no `policy/imperium-adapter/` pack ships and that slot is unused.
   A skill's file that declares `Role: shared` is served to every role even when its skill is
   the root's.
+- **The Imperium lane.** A subagent on the bundled pack is required to load `AGENTS.md`,
+  `IMPERIUM.md` and the leaf workflow, and is never offered the Claude-only `CLAUDE.md`;
+  `the_bundled_doctrine_requires_its_imperium_entry_for_every_role` checks this through
+  `imperium workflow resolve`.
 - **Bundled adapter slot (unused).** When the bundled default pack has an `imperium-adapter` folder
   beside it (its own `AGENTS.md` and `imperium-workflow.toml`, roles root and leaf), the adapter
   loads as a second bundled pack. Both stand in together when nothing is listed or pinned, and
