@@ -375,6 +375,7 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
     daemon.start_initiative();
     // After the agents started, so their sessions are known.
     daemon.sweep_orphan_scratch();
+    daemon.sweep_partial_uploads();
     daemon.start_scheduler();
     daemon.start_cloud();
     // Pull-request data over the API with `gh`'s token; failed-check logs still through `gh`.

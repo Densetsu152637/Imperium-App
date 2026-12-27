@@ -17,7 +17,7 @@ only files inside the project. The same transcription service serves the app's p
 (`voice.transcribe`, or with `voice.transcription = "local"` a whisper.cpp server the daemon supervises, [07](07-desktop-ui.md#attachments-and-voice-input-implemented)). Generated files are written to the project's `media/` folder with a `.json`
 provenance file beside each (prompt or text, model, size, time), and the session reports a
 `media_created` event. Every media call asks first unless allowed for the session, since it can
-cost money or send data to a service. Not yet: the managed Python sidecar, video, editing,
+cost money or send data to a service. Not yet: the managed Python sidecar, editing,
 the gallery pane, and scheduling media jobs with the memory planner.
 
 ```toml
@@ -35,6 +35,26 @@ voice = "af_heart"
 endpoint = "localai"
 model = "whisper-large-v3"
 ```
+
+## Video
+
+`media_video` is offered when `[media.video]` names a ComfyUI server and at least one
+workflow, and asks first; the request names the host, frames, rate, size, length and image.
+
+```toml
+[media.video]
+comfyui_url = "http://127.0.0.1:8188"
+workflow = "D:/ComfyUI/workflows/video_api.json"        # text to video
+image_workflow = "D:/ComfyUI/workflows/i2v_api.json"    # image to video
+timeout_minutes = 30
+```
+
+These keys are the user's alone. A workflow is API-format JSON containing `{{prompt}}`, and
+optionally `{{image}}`, `{{seed}}`, `{{width}}`, `{{height}}`, `{{frames}}` and `{{fps}}`;
+one without `{{prompt}}` leaves the tool out with a warning in the daemon's log. The image is
+a PNG, JPEG or WebP of at most 20 MiB inside the project. The first `.mp4`, `.webm`, `.webp`
+or `.gif` output (at most 512 MiB) is saved in `media/` with its provenance. A timeout or a
+stopped session removes the job from ComfyUI's queue or interrupts it, best effort.
 
 ## Backends
 

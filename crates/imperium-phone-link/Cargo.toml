@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 futures-util = "0.3.34"
 imperium-protocol = { version = "0.2.0", path = "../imperium-protocol" }
+imperium-remote-proto = { path = "../imperium-remote-proto" }
 ring = "0.17.14"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
 rustls-platform-verifier = "0.7.1"

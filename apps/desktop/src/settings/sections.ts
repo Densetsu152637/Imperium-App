@@ -33,6 +33,7 @@ export const SECTION_PANES: Record<string, string> = {
   agents: "config:agents",
   harness: "config:agents",
   tools: "config:agents",
+  profile: "config:agents",
   ratio: "config:agents",
   escalation: "config:agents",
   context: "config:agents",

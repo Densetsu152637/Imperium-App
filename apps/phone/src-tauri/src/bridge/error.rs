@@ -20,6 +20,8 @@ pub enum ErrorKind {
     Invalid,
     /// The phone could not read or write its own storage.
     Storage,
+    /// The app lock stopped the call: nothing was sent.
+    Locked,
     /// Anything else; trying the same thing again does not help.
     Failed,
 }
