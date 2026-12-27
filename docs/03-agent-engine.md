@@ -687,8 +687,9 @@ able to carry on, and no worker outlives its program.
 for an agent whose own model runs on this machine (the root and subagents, following the model at
 turn boundaries) and off for a hosted one. Nothing is offered unless the daemon has a runner: the
 worker `imperium-script` must sit beside the daemon (or `IMPERIUM_SCRIPT_WORKER` names it), an
-evaluation session is never given one, and a workspace that starts no process on this machine
-(`without_host_processes`) is never offered the tool. `run_script` follows `run_command` in the
+a user's session in a workspace that starts no process on this machine
+(`without_host_processes`) is never offered the tool (an evaluation session takes code mode from
+its `code_mode` flag, see [running evals](#running-evals-through-the-harness-implemented)). `run_script` follows `run_command` in the
 full list and is a core tool while reactive tool loading is on. Its sentence ("For counting,
 filtering, arithmetic or combining many results, write a run_script program ...") is its own
 region of the swappable tail of the system message, after the loader sentence. Its results are not
@@ -2728,8 +2729,15 @@ lists the crate's spawn points and fails when one is added without saying how it
 the flag. A write delegation (`spawn_agent` with `access: "write"`) gets no worktree: an
 evaluation session has no writer trees, so it never runs `git worktree add` or `git add -A`
 in the host repository, and its writers share the session's folder. Preview servers are not
-offered (the session's tools are the engine's and the offline web tools). Code mode stays off
-in headless runs until it runs inside the throwaway sandbox. File
+offered (the session's tools are the engine's and the offline web tools). With the `code_mode`
+flag a headless run starts the confined script worker and nothing else: each call a program makes
+goes through the run's own dispatch, so a command is refused as a direct one is. Without the
+worker (`imperium-script`, or `IMPERIUM_SCRIPT_WORKER`), `code_mode=on` fails the run and `auto`
+goes without the tool and adds a warning. With the flag, the output has
+`code_mode: {mode, programs: [{call, inner: [{name, ok}], outcome, exec_ms, wall_ms,
+output_chars, error_kind}]}`, where `outcome` is `done`, `error`, `budget`, `stopped` or
+`crashed`, `name` is the engine's tool name (before a variant's renames), `exec_ms` is the time
+waiting for the interpreter and `output_chars` what was printed before the cap. File
 tools on local folders are unchanged. Without a sandbox the `sandbox` block of the output says
 why: `{"mode": "auto", "available": false, "backend": null, "reason": "bubblewrap missing"}`.
 
@@ -2806,7 +2814,10 @@ saved to a file; unlike `harness.result_spill` it is off unless asked for, so ev
 comparable with earlier baselines) and
 `parallel_reads` (0 to 8, default 0 for evals: `harness.parallel_reads`, see
 [parallel reads](#parallel-reads-implemented); unlike a session's default of 4, off unless a run
-asks for it). An
+asks for it),
+`code_mode` (`on`, `off`, `auto`, default `off`; `auto` is on with `--local`: the run is offered
+`run_script`) with `script_calls` (1 to 1000), `script_exec_secs` (1 to 600) and
+`script_output_chars` (100 to 1000000), which default as the settings of the same names do. An
 unknown flag is an error. The variant id and a `config_hash` (over the edits, flags and overlay,
 not the name) are in the output next to the prompt hash.
 

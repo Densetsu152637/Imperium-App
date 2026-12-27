@@ -3986,3 +3986,160 @@ async fn a_runs_subagents_start_with_the_harness_it_chose() {
     assert_eq!(out["subagents"][0]["report"], "recorded", "{out:#}");
     assert_eq!(probed(&seen), 1, "the recordings answered");
 }
+
+/// The `run_script` tests need the built worker, which CI names in `IMPERIUM_SCRIPT_WORKER`.
+fn worker_built() -> bool {
+    let built = std::env::var_os("IMPERIUM_SCRIPT_WORKER").is_some();
+    if !built {
+        eprintln!("skipped: IMPERIUM_SCRIPT_WORKER names no worker");
+    }
+    built
+}
+
+/// A workspace with a 60-line CSV, a third of whose rows say `keep`.
+fn csv_workspace() -> tempfile::TempDir {
+    let workspace = tempfile::tempdir().unwrap();
+    let rows: String = (0..60)
+        .map(|row| {
+            let kind = if row % 3 == 0 { "keep" } else { "drop" };
+            format!("{row},{kind}\n")
+        })
+        .collect();
+    std::fs::write(workspace.path().join("data.csv"), rows).unwrap();
+    workspace
+}
+
+/// A program that reads the CSV with `reader` and prints how many rows say `keep`.
+fn count_program(reader: &str) -> String {
+    format!(
+        "count = 0\nfor line in {reader}(path=\"data.csv\").splitlines():\n    \
+         if \"keep\" in line:\n        count += 1\nprint(\"matching\", count)\n"
+    )
+}
+
+/// Runs `program` as the model's only call, with code mode on and then `extra`. Returns the
+/// result, the requests the endpoint saw and the event journal.
+async fn run_program(program: &str, extra: &[&str]) -> (Value, Vec<Value>, String) {
+    let daemon = Daemon::start("").await;
+    let workspace = csv_workspace();
+    let files = tempfile::tempdir().unwrap();
+    let journal = files.path().join("journal.jsonl");
+    let journal_arg = journal.display().to_string();
+    let (url, seen) = endpoint(vec![
+        tool_call_body("run_script", &json!({ "code": program })),
+        text_body("Done."),
+    ])
+    .await;
+    let mut list = vec!["--flag", "code_mode=on", "--journal", &journal_arg];
+    list.extend_from_slice(extra);
+    let outcome = daemon
+        .run(&run_args("Count.", workspace.path(), &url, &list))
+        .await;
+    let out = outcome.json;
+    assert_eq!(out["exit_reason"], "completed", "{out:#}");
+    let events = std::fs::read_to_string(&journal).unwrap();
+    let requests = seen.lock().unwrap().clone();
+    (out, requests, events)
+}
+
+/// The text the second request ends with: the program's result.
+fn program_result(requests: &[Value]) -> String {
+    let messages = requests[1]["messages"].as_array().unwrap();
+    messages.last().unwrap()["content"].to_string()
+}
+
+#[tokio::test]
+async fn a_program_counts_rows_and_only_the_count_enters_the_context() {
+    if !worker_built() {
+        return;
+    }
+    // On a fresh data folder this is also the first program of its daemon.
+    let (out, requests, events) = run_program(&count_program("read_file"), &["--local"]).await;
+    let text = program_result(&requests);
+    assert!(text.contains("matching 20"), "{text}");
+    assert!(text.contains("tool call") && text.len() < 400, "{text}");
+    let programs = out["code_mode"]["programs"].as_array().unwrap();
+    assert_eq!(programs.len(), 1, "{out:#}");
+    assert_eq!(programs[0]["outcome"], "done");
+    assert_eq!(
+        programs[0]["inner"],
+        json!([{"name": "read_file", "ok": true}])
+    );
+    assert!(
+        events.contains("\"parent_call_id\":\"call-run_script\""),
+        "{events}"
+    );
+}
+
+#[tokio::test]
+async fn programs_compute_in_default_permission_mode() {
+    if !worker_built() {
+        return;
+    }
+    let extra = ["--permission-mode", "default"];
+    let (out, requests, _) = run_program(&count_program("read_file"), &extra).await;
+    assert!(program_result(&requests).contains("matching 20"));
+    assert_eq!(out["permission_requests"], json!([]), "{out:#}");
+}
+
+#[tokio::test]
+async fn an_inner_command_is_denied_headless() {
+    if !worker_built() {
+        return;
+    }
+    let program = "try:\n    run_command(command=\"echo hi > made.txt\")\n\
+                   except RuntimeError:\n    print(\"fallback\")\n";
+    for mode in ["default", "full"] {
+        let (out, requests, _) = run_program(program, &["--permission-mode", mode]).await;
+        assert!(program_result(&requests).contains("fallback"), "{out:#}");
+        assert_eq!(out["code_mode"]["programs"][0]["inner"][0]["ok"], false);
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_tool_is_not_callable_from_a_program() {
+    if !worker_built() {
+        return;
+    }
+    let files = tempfile::tempdir().unwrap();
+    let variant = write(&files, "drop.toml", "[tools]\ndrop = [\"read_file\"]\n");
+    let extra = ["--variant", &variant];
+    let (out, requests, _) = run_program(&count_program("read_file"), &extra).await;
+    assert!(!program_result(&requests).contains("matching 20"));
+    let program = &out["code_mode"]["programs"][0];
+    assert_eq!(program["outcome"], "error", "{out:#}");
+    assert_eq!(program["inner"], json!([]));
+}
+
+#[tokio::test]
+async fn a_renamed_tool_is_called_by_its_new_name_in_a_program() {
+    if !worker_built() {
+        return;
+    }
+    let files = tempfile::tempdir().unwrap();
+    let text = "[tools]\nrename = { read_file = \"open_file\" }\n";
+    let variant = write(&files, "rename.toml", text);
+    let extra = ["--variant", &variant];
+    let (out, requests, _) = run_program(&count_program("open_file"), &extra).await;
+    assert!(program_result(&requests).contains("matching 20"), "{out:#}");
+    let inner = &out["code_mode"]["programs"][0]["inner"];
+    assert_eq!(inner[0]["name"], "read_file");
+}
+
+#[tokio::test]
+async fn code_mode_off_changes_nothing_and_on_shows_the_tool() {
+    let daemon = Daemon::start("").await;
+    let plain = daemon.print_prompt(&[]).await.json;
+    let off = daemon.print_prompt(&["--flag", "code_mode=off"]).await.json;
+    assert_eq!(plain["prompt_hash"], off["prompt_hash"]);
+    assert_eq!(plain["tools"], off["tools"]);
+    assert!(!tool_names(&off).contains(&"run_script".to_string()));
+    assert!(off["code_mode"].is_null());
+    if !worker_built() {
+        return;
+    }
+    let on = daemon.print_prompt(&["--flag", "code_mode=on"]).await.json;
+    assert!(tool_names(&on).contains(&"run_script".to_string()));
+    let prompt = on["system_prompt"].as_str().unwrap();
+    assert!(prompt.contains("write a run_script program"), "{prompt}");
+}

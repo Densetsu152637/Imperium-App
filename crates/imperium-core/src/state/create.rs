@@ -14,7 +14,7 @@ pub(super) struct EarlyHarness {
 }
 
 /// Why a run with the `code_mode` flag has no `run_script`.
-const MISSING_WORKER: &str = "code mode is unavailable: the worker imperium-script-worker is not \
+const MISSING_WORKER: &str = "code mode is unavailable: the worker imperium-script is not \
                               installed beside the daemon (IMPERIUM_SCRIPT_WORKER names it)";
 
 impl EarlyHarness {

@@ -219,6 +219,12 @@ jobs:
       # seccomp profile must let its calls through (see scripts/ci/landlock-docker-probe.sh).
       - if: runner.os == 'Linux'
         run: bash scripts/ci/landlock-docker-probe.sh
+      # The headless code mode tests run real programs in the worker.
+      - name: Build the script worker
+        shell: bash
+        run: |
+          cargo build --locked -p imperium-script-worker
+          echo "IMPERIUM_SCRIPT_WORKER=$PWD/target/debug/imperium-script${{ runner.os == 'Windows' && '.exe' || '' }}" >> "$GITHUB_ENV"
       - shell: bash
         env:
           # The OS isolation tier's tests must run here (bubblewrap, Seatbelt), not skip.
