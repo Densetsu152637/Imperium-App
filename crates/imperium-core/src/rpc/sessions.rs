@@ -1,3 +1,6 @@
+use crate::attachments::uploads::{
+    UploadCancel, UploadChunk, UploadFinish, UploadLimit, UploadStart,
+};
 use imperium_protocol::jsonrpc::server_features;
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
 use imperium_protocol::session::{PermissionDecision, PermissionOption, SessionEvent};
@@ -242,6 +245,40 @@ impl Connection {
                     }
                 })
             }
+            UploadLimit::NAME => call::<UploadLimit>(c.params.take(), |_| {
+                Ok(crate::attachments::uploads::limit(&self.state))
+            }),
+            UploadStart::NAME => call::<UploadStart>(c.params.take(), |params| {
+                let session = self.session(&params.session_id)?;
+                self.uploads.start(&self.state, session.id(), &params)
+            }),
+            UploadChunk::NAME => call::<UploadChunk>(c.params.take(), |params| {
+                // A session deleted meanwhile takes no more bytes.
+                let id = self.uploads.session_of(&params.upload_id)?;
+                if let Err(error) = self.session(&id) {
+                    self.uploads.cancel(&params.upload_id);
+                    return Err(error);
+                }
+                let limit = crate::attachments::uploads::limit(&self.state).max_bytes;
+                self.uploads.chunk(&params, limit)
+            }),
+            UploadFinish::NAME => {
+                call_later::<UploadFinish, _>(c.params.take(), c.later, |params| {
+                    let state = Arc::clone(&self.state);
+                    let taken = self.uploads.take(&params.upload_id).and_then(|upload| {
+                        let session = self.session(&upload.session_id)?;
+                        Ok((session, upload))
+                    });
+                    async move {
+                        let (session, upload) = taken?;
+                        crate::attachments::uploads::finish(&state, &session, upload)
+                    }
+                })
+            }
+            UploadCancel::NAME => call::<UploadCancel>(c.params.take(), |params| {
+                self.uploads.cancel(&params.upload_id);
+                Ok(crate::attachments::uploads::Empty {})
+            }),
             SessionFiles::NAME => {
                 call_later::<SessionFiles, _>(c.params.take(), c.later, |params| {
                     let session = self.session(&params.session_id);

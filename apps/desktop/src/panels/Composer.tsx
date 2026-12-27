@@ -149,6 +149,7 @@ export function Composer({
         onRemove={(key) => {
           const gone = chips.find((chip) => chip.key === key);
           if (gone?.mention) setDraft((current) => withoutMention(current, gone.mention ?? ""));
+          gone?.cancel?.();
           setChips((all) => removeChip(all, key));
         }}
       />
