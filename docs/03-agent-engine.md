@@ -2919,3 +2919,27 @@ chose, `requested` the one the call or the agent file asked for, empty when none
 - `location: "local"` keeps an unnamed model local, and refuses when none can take the task. A hook never
   moves a task towards a hosted model. `tokens` only lowers a harness subagent's budget.
 - While a harness defines the hook, one turn starts at most 16 subagents; chunk and merge agents count.
+
+## Journal segments
+
+A session's journal is `<id>.jsonl`, the active segment. Older segments, when there are any,
+are `<id>.journal/NNNN.jsonl`, numbered from 0001 (never `<id>.N.jsonl`: a session id is the
+file name without `.jsonl`). Every consumer reads them as one journal, in order, whether or not
+rotation is on; positions in the journal (checkpoints) count across all of them. Erasing a
+session removes the folder too, and a copy made from the journal (a branch or a rewind) is one
+file. A segment that is missing or unreadable may have held a secret label, so the
+conversation then counts as labelled.
+
+### History in memory
+
+A running session holds at most 20,000 events. Past that, the older half is dropped from memory,
+except what running state is rebuilt from: labels, loaded tools, scope fingerprints and the first
+message. The journal keeps everything, and `session.subscribe` returns the whole history, read
+from the journal for the trimmed part, so indexes and clients are unchanged.
+
+### Rotation
+
+Off by default. With `IMPERIUM_JOURNAL_ROTATION=1` in the daemon's environment, a persistent
+agent's journal sets its active segment aside at 8 MiB. Each new segment starts with a line
+naming its number, so the loss of the segment before it is noticed. A restart reads every
+segment; there is no state snapshot. Turning rotation off again changes nothing about reading.

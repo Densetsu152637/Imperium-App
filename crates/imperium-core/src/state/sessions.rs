@@ -709,6 +709,7 @@ impl DaemonState {
             note(&path, std::fs::remove_file(&path));
         }
         for path in [
+            imperium_engine::segments_dir(&journal),
             imperium_engine::agents_dir(&journal),
             imperium_engine::results_dir(&journal),
             imperium_engine::scopes_dir(&journal),
@@ -1113,8 +1114,9 @@ impl DaemonState {
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .ok_or("the session is not recorded, so it cannot be forked")?;
-        let journal = std::fs::read(sessions.join(format!("{id}.jsonl")))
-            .map_err(|error| format!("could not read the session's journal: {error}"))?;
+        let (journal, complete) =
+            imperium_engine::journal_bytes(&sessions.join(format!("{id}.jsonl")))
+                .map_err(|error| format!("could not read the session's journal: {error}"))?;
         let limit = usize::try_from(journal_bytes)
             .unwrap_or(usize::MAX)
             .min(journal.len());
@@ -1125,7 +1127,12 @@ impl DaemonState {
             .map_or(0, |at| at + 1);
         let new_id = new_session_id().map_err(|error| error.to_string())?;
         let new_journal = sessions.join(format!("{new_id}.jsonl"));
-        std::fs::write(&new_journal, &journal[..cut]).map_err(|error| error.to_string())?;
+        // The fork is one file; a source with a part missing is copied as labelled.
+        let mut copied = journal[..cut].to_vec();
+        if !complete {
+            copied.extend(imperium_engine::missing_part_line());
+        }
+        std::fs::write(&new_journal, &copied).map_err(|error| error.to_string())?;
         // Everything the fork made is removed if any step fails: the journal and its
         // companions, the metadata and the copied tool results.
         let cleanup = |state: &Self| {
@@ -1246,7 +1253,8 @@ impl DaemonState {
         // archived one counts as gone), and a throwaway one left by a daemon that stopped, are
         // removed; placing a session waits for it.
         service.remove_orphans(&|id| {
-            self.journal_path(id).exists() && !self.archived_map().contains_key(id)
+            imperium_engine::journal_exists(&self.journal_path(id))
+                && !self.archived_map().contains_key(id)
         });
         service
     }

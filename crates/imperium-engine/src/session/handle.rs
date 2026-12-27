@@ -103,8 +103,7 @@ impl Session {
             0
         };
         let replayed = previous.len();
-        let history = History::default();
-        history.lock().extend(previous);
+        let history = History::new(config.journal_path.clone(), previous);
         let controls = Arc::new(Controls::new(config.resume_policy.clone()));
         // Bring the status in line with the replayed history before anything new happens.
         for event in history.lock().iter() {
@@ -376,6 +375,11 @@ impl Session {
         self.controls.set_turn_priority(priority);
     }
 
+    /// Sets the journal's active segment aside whenever it holds `bytes`.
+    pub fn rotate_journal(&self, bytes: u64) {
+        self.emitter.rotate_journal(bytes);
+    }
+
     /// Released when a person says to run the session now, whatever the load.
     pub fn run_now(&self) -> &RunNow {
         self.controls.run_now()
@@ -576,7 +580,7 @@ impl Session {
     /// Every event so far plus a receiver for the rest, with no gap or overlap between them.
     pub fn subscribe_with_history(&self) -> (Vec<AgentEvent>, broadcast::Receiver<AgentEvent>) {
         let history = self.history.lock();
-        (history.clone(), self.events.subscribe())
+        (history.whole(), self.events.subscribe())
     }
 
     /// Sends a message the daemon or an agent wrote (a brief, a suggestion, a wake-up) to the
@@ -896,13 +900,16 @@ impl Session {
     /// waits for one to it. A request this run raised is never one of these, whatever its id.
     pub fn asked_before_start(&self, request_id: u64) -> bool {
         request_id <= self.requests_before
-            && !self.history.lock()[self.replayed..].iter().any(|event| {
+            && !{
+                let history = self.history.lock();
+                history[history.position(self.replayed)..].iter().any(|event| {
                 matches!(
                     &event.event,
                     SessionEvent::PermissionRequested { request_id: id, .. }
                     | SessionEvent::QuestionsAsked { request_id: id, .. } if *id == request_id
                 )
             })
+            }
     }
 
     /// Starts a tool call for an outside caller (the MCP bridge) and returns its id at once;
