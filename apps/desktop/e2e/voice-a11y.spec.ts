@@ -22,6 +22,8 @@ async function standIns(page: Page): Promise<void> {
       destination = {};
       audioWorklet = { addModule: async () => {} };
       createMediaStreamSource = () => ({ connect() {}, disconnect() {} });
+      // Reading aloud resumes the audio output from the click.
+      resume = async () => {};
       close = async () => {};
     }
     class Worklet {
