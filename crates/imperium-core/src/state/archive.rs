@@ -333,6 +333,10 @@ impl DaemonState {
         if let Some(summary) = self.archived_map().get(id) {
             return Ok((summary.clone(), None));
         }
+        // A session that runs elsewhere stays in the list; the idle archive skips it too.
+        if self.handover_refusal(id).is_some() {
+            return Err(ArchiveError::Moving(id.to_string()));
+        }
         if self.is_moving(id) {
             return Err(ArchiveError::Moving(id.to_string()));
         }

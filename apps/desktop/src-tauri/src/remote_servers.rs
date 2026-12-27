@@ -98,6 +98,32 @@ impl RemoteServers {
         Ok((relay, slot.closed.subscribe()))
     }
 
+    /// Whether this window is attached to a server.
+    pub(crate) fn attached(&self, window: &str) -> bool {
+        self.0.lock().is_ok_and(
+            |windows| matches!(windows.get(window), Some(Some(slot)) if slot.peer.is_some()),
+        )
+    }
+
+    /// A call the app itself makes on a window's server connection.
+    pub(crate) async fn window_call(
+        &self,
+        window: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, ErrorObject> {
+        let handle = self
+            .0
+            .lock()
+            .map_err(|_| unavailable(CLOSED))?
+            .get(window)
+            .and_then(Option::as_ref)
+            .map(|slot| slot.handle.clone())
+            .ok_or_else(|| unavailable(CLOSED))?;
+        let (relay, closed) = self.connection(window, &handle)?;
+        relayed(relay, closed, method, params).await
+    }
+
     fn close(&self, window: &str, handle: &str) {
         if let Ok(mut windows) = self.0.lock()
             && let Some(slot) = windows.get_mut(window)
@@ -296,11 +322,20 @@ pub(crate) async fn remote_call<R: Runtime>(
     method: String,
     params: Value,
 ) -> Result<Value, ErrorObject> {
-    let (relay, mut closed) = state.connection(window.label(), &handle)?;
+    let (relay, closed) = state.connection(window.label(), &handle)?;
+    relayed(relay, closed, &method, params).await
+}
+
+async fn relayed(
+    relay: Relay,
+    mut closed: watch::Receiver<()>,
+    method: &str,
+    params: Value,
+) -> Result<Value, ErrorObject> {
     let replied = tokio::select! {
         biased;
         _ = closed.changed() => return Err(unavailable(CLOSED)),
-        replied = tokio::time::timeout(CALL_TIMEOUT, relay.caller.call_value(&method, params)) => replied,
+        replied = tokio::time::timeout(CALL_TIMEOUT, relay.caller.call_value(method, params)) => replied,
     };
     match replied {
         Ok(reply) => relay_reply(reply, &relay.credential),

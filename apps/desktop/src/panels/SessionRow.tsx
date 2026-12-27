@@ -11,6 +11,7 @@ import type { EnvironmentInfo } from "@imperium/protocol";
 
 import { formatCost, sessionTitle, totals, type SessionState } from "@imperium/client";
 import { Menu, type MenuItem } from "../components/Menu";
+import type { SharingKind } from "../sessions/sharing";
 import { Tooltip } from "../components/Tooltip";
 import { projectName } from "../environments/projectIcons";
 import { modelAliases, modelName } from "../models/modelNames";
@@ -30,6 +31,7 @@ export type SessionRowActions = {
   onDelete?: (sessionId: string) => void;
   onRename: (sessionId: string, title: string) => void;
   onExport?: (sessionId: string, format: "markdown" | "json") => void;
+  onSharing?: (sessionId: string, kind: SharingKind) => void;
 };
 
 /** What the row calls its session, and where that session works. */
@@ -92,6 +94,18 @@ const filingItems = (session: SessionState, persistent: boolean, actions: Sessio
   ];
 };
 
+/** Sharing: a bundle of a session of the user's own, or a fork of an imported one; importing from any row. */
+const sharingItems = (session: SessionState, { onSharing }: SessionRowActions): MenuItem[] => {
+  const id = session.summary.session_id;
+  if (!onSharing) return [];
+  return [
+    session.summary.imported_from
+      ? { label: "Fork into an environment…", icon: FolderInput, onSelect: () => onSharing(id, "fork") }
+      : { label: "Share as bundle…", icon: Download, onSelect: () => onSharing(id, "share") },
+    { label: "Import session…", icon: FolderInput, onSelect: () => onSharing(id, "import") },
+  ];
+};
+
 /** The row's ⋯ menu. */
 const menuItems = (
   session: SessionState,
@@ -110,6 +124,7 @@ const menuItems = (
           { label: "Export as JSON", icon: Download, onSelect: () => onExport(id, "json") },
         ]
       : []),
+    ...sharingItems(session, actions),
     ...(onDelete ? [{ ...deleteItem(session.summary), icon: Trash, separatorBefore: true, onSelect: () => onDelete(id) }] : []),
   ];
 };

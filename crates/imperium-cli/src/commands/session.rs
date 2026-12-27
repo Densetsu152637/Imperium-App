@@ -84,6 +84,14 @@ pub(crate) enum SessionCommand {
         #[arg(long)]
         searchable: bool,
     },
+    /// Start a new session from an imported one, with the environment's folders, permissions
+    /// and model. The imported session stays read-only.
+    Fork {
+        session_id: String,
+        /// Environment to fork into, by name or id.
+        #[arg(long)]
+        environment: String,
+    },
     /// Hand a session over to another computer connected with `imperium remote connect`.
     ContinueOn {
         /// Name of the remote.
@@ -177,6 +185,10 @@ pub(crate) fn run(command: SessionCommand) -> anyhow::Result<()> {
             yes,
         ),
         SessionCommand::Import { file, searchable } => session::import(&file, searchable),
+        SessionCommand::Fork {
+            session_id,
+            environment,
+        } => session::fork(session_id, &environment),
         SessionCommand::ContinueOn { .. } | SessionCommand::BringBack { .. } => {
             super::not_available("session")
         }

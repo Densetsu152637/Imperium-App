@@ -2,7 +2,7 @@
 //! It sets the phone's trust anchor, so each refusal is its own case.
 
 use imperium_phone_link::{
-    PairAddress, PairTransport, PairTrust, PairUri, PairUriError, PairingUri, SpkiPin,
+    PairAddress, PairTransport, PairTrust, PairUri, PairUriError, RelayOffer, SpkiPin,
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -102,9 +102,7 @@ fn other_versions_and_other_text_are_refused() {
         "imperium-pair:v1?host=pc&port=9443&code={CODE}&spki={}",
         pin()
     );
-    assert!(PairingUri::parse(&older).is_ok());
     assert_eq!(refusal(&older), PairUriError::UnknownVersion);
-    assert!(PairingUri::parse(&pinned("wss://pc.example/rpc", &pin())).is_err());
 }
 
 #[test]
@@ -334,4 +332,27 @@ fn debug_and_errors_never_hold_the_code() {
     }
     let expired = PairUri::parse(&text, NOW + 120).unwrap_err();
     assert!(!format!("{expired} {expired:?}").contains(CODE));
+}
+
+#[test]
+fn a_noise_link_carries_the_relay_whole_or_not_at_all() {
+    use imperium_remote_proto::keys::RelaySigningKey;
+    use imperium_remote_proto::ticket::Ticket;
+
+    let daemon = RelaySigningKey::generate();
+    let ticket = Ticket::bound(&daemon, RelaySigningKey::generate().public(), NOW + 60).encode();
+    let ticket: String = ticket.iter().map(|byte| format!("{byte:02x}")).collect();
+    let offer = RelayOffer::from_text(&"ab".repeat(16), "relay.example", &ticket).unwrap();
+    let key = "cd".repeat(32);
+    let plain = format!(
+        "imperium-pair:2?u=wss://pc.tail.ts.net/noise&t=system&n={key}&s={key}&e={}",
+        NOW + 60
+    );
+    let link = PairUri::parse(&plain, NOW)
+        .unwrap()
+        .with_relay(offer.clone());
+    let again = PairUri::parse(&link.to_uri(), NOW).unwrap();
+    assert_eq!(again.relay(), Some(&offer));
+    let part = format!("{plain}&h=relay.example");
+    assert!(PairUri::parse(&part, NOW).is_err());
 }

@@ -528,11 +528,20 @@ Worktrees panel, local search installs, the llama.cpp runtime, tuning, a model's
 Imperium Cloud models, and the phone, API, terminal, trusted project and runtime program settings.
 Change those on the server.
 
-What needs this computer is left out on a server too, with the reason: the Terminal panel,
-*Reveal in folder*, and attaching files with the paperclip or by dropping them. The app hands those
-files over as paths of this computer, which mean nothing on the server. Uploading them is a separate
-feature that is not built. A pasted image is uploaded and works, and so does `@` with a file of the
-project on the server.
+What needs this computer is left out on a server too, with the reason: the Terminal panel and
+*Reveal in folder*.
+
+Attaching works on a server. A pasted image, the paperclip and dropped files are uploaded in
+chunks of 512 KiB over the window's connection (`session.upload_start`, `upload_chunk`,
+`upload_finish`, `upload_cancel`), with a percentage on the chip; removing the chip cancels. For
+the paperclip and drops the app itself opens the dialog and records the paths from its own window
+event, reads only those regular files and sends each file's name, never its path. The server checks
+`sessions.attachment_max_mib` (asked first by the app, then at the start and on every chunk), finds
+the type from the content and treats the file as untrusted input. It keeps the copy under
+`attachments/<session>` in its data folder, readable by that session's agents, until the session is
+deleted. A cancelled or interrupted upload leaves nothing: partial files go when the connection
+ends and at daemon start. A server older than chunked uploads keeps the earlier refusal. The CLI
+and the phone app do not upload this way.
 
 Each draft belongs to the daemon it was written for. Switching to another drops an unsaved
 environment, model form, setting or mod lookup. An unsent first message is kept per daemon, and an
@@ -3225,3 +3234,8 @@ which its title opens. Plan reviews are read there and answered in the session. 
 expired or withdrawn request leaves every client (`permission_resolved`, `permission_withdrawn`,
 `questions_answered`), and what was asked before a daemon restart is closed on restore. The phone
 keeps its approvals list.
+## Sharing sessions
+
+A session's row menu offers *Share as bundle* (a preview of every replacement, then the file),
+*Import session* and, on an imported session, *Fork into an environment*. All three are calls
+made as the user (`runtime_user_call`). Text from a session or a bundle is drawn as plain text.

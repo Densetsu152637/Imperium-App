@@ -1744,6 +1744,12 @@ session, the conversation is shrunk and the call is sent once more.
 
 **Reading a saved cut result.** When a range read from a saved copy still does not fit, its head is
 kept and the notice names the same file: no second copy is written.
+Switching from a hosted model to a local one asks the hosted model nothing, unless the call sets
+`summarize_with_previous` (`/model <id> --summarize-with-previous`): then it is asked once, before
+`model_changed`. A local model whose window cannot hold the older messages summarises them in parts,
+split between messages and never between a tool call and its result, and folds the summaries. The
+switch is refused while a subagent the user picked no model for still runs on a hosted one; a paused
+one continues on the session's local model.
 
 ## Queueing and steering
 
@@ -2178,7 +2184,7 @@ harness), and is pinned when chosen:
   would start that package's code instead. Such a package is refused when selected (and
   `harnesses.list` shows why): Emperor, which imports Consul and whose entry is
   `main.ratio::turn` as Consul's is, is refused until a Ratio release finds an entry by package.
-- **Where.** `imperium run --harness` (or `--profile`); `session.create`'s `harness`;
+- **Where.** `imperium run --profile` (or `--harness`); `session.create`'s `profile` (formerly `harness`);
   `session.control` `set_harness`; `harness.select`, the harness code mode runs for sessions a person starts ([session modes](#session-modes-chat-and-code-implemented)). Selecting a
   harness other than `native` through `session.create` or `set_harness` is the user's own call
   (`-32005` to an agent's command, a mod's page or a paired phone), and so is `config.set` of

@@ -12,6 +12,7 @@ import { Activity } from "./views/Activity.tsx";
 import { Approvals } from "./views/Approvals.tsx";
 import { LinkNotice } from "./views/LinkNotice.tsx";
 import { Sessions } from "./views/Sessions.tsx";
+import { PetCard } from "./views/PetCard.tsx";
 import { Settings } from "./views/Settings.tsx";
 import { LINK_STATUS } from "./views/status.ts";
 
@@ -60,7 +61,7 @@ function ShownView({ view, computer, phone }: { view: View; computer: ComputerSt
         />
       );
     case "sessions":
-      return <Sessions sessions={computer.sessions} failed={computer.failure !== null} client={client} onRefresh={() => phone.refresh(id)} />;
+      return <Sessions sessions={computer.sessions} failed={computer.failure !== null} client={client} interact={computer.view.scopes?.includes("interact") ?? false} onRefresh={() => phone.refresh(id)} />;
     case "activity":
       return <Activity activity={computer.activity} sessions={computer.sessions} client={client} />;
     case "settings":
@@ -68,7 +69,7 @@ function ShownView({ view, computer, phone }: { view: View; computer: ComputerSt
   }
 }
 
-function Paired({ computer, phone }: { computer: ComputerState; phone: Phone }) {
+function Paired({ computer, phone, native }: { computer: ComputerState; phone: Phone; native: Native }) {
   const [view, setView] = useState<View>("approvals");
   const { id } = computer.view;
   const show = (next: string) => {
@@ -79,6 +80,7 @@ function Paired({ computer, phone }: { computer: ComputerState; phone: Phone }) 
   return (
     <>
       <ComputerSwitcher computers={phone.state.computers ?? []} computer={computer} onSelect={phone.select} />
+      <PetCard key={computer.view.id} computer={computer.view.id} connected={computer.view.status === "connected"} native={native} />
       <main key={`${id}-${view}`} {...tabPanelProps(TABS, view)}>
         <LinkNotice view={computer.view} onRetry={() => phone.reconnect(id)} onPairAgain={() => setView("settings")} />
         {computer.failure !== null && (
@@ -133,7 +135,7 @@ export function App({ native }: { native: Native }) {
     <OpenLink value={openLink}>
       <div className="app">
         {failure !== null && <Notice tone="danger">{failure}</Notice>}
-        {computer ? <Paired computer={computer} phone={phone} /> : phone.state.computers === null ? failure === null && <LoadingState /> : <Unpaired phone={phone} />}
+        {computer ? <Paired computer={computer} phone={phone} native={native} /> : phone.state.computers === null ? failure === null && <LoadingState /> : <Unpaired phone={phone} />}
       </div>
     </OpenLink>
   );

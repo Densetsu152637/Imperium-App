@@ -71,6 +71,11 @@ pub enum SwitchError {
     #[error("a turn is running; switch models or compact when it finishes")]
     Busy,
     #[error(
+        "a subagent is still working on a hosted model: {0}; wait for it or stop it before \
+         switching to a local model"
+    )]
+    HostedSubagent(String),
+    #[error(
         "the conversation cannot fit {model}'s context window: the system prompt, the tool \
          definitions and the current task need {needed} tokens, which leaves no room for a useful \
          summary in the {budget} available after leaving room for the reply; use a model with a \

@@ -220,6 +220,8 @@ enum Command {
     /// Switch the root agent's model before the next turn.
     SetModel {
         model: Box<ResolvedModel>,
+        /// Ask the model switched from to summarise before the switch, once.
+        summarize_with_previous: bool,
         reply: FitReply,
     },
     /// Wakes an idle session to take the model waiting in its controls; a busy one takes it

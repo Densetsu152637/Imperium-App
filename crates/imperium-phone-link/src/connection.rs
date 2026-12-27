@@ -16,6 +16,9 @@ pub struct Connection {
     duplex: Box<dyn Duplex>,
     next_id: i64,
     daemon: HandshakeResult,
+    /// The scopes the computer granted this phone. A daemon sends them to a limited
+    /// connection only, beside the fields of [`HandshakeResult`].
+    scopes: Option<Vec<String>>,
     /// Notifications that arrived while a call waited for its response.
     pending: VecDeque<Notification>,
 }
@@ -50,6 +53,7 @@ impl Connection {
                 server: false,
                 secrets_fallback: None,
             },
+            scopes: None,
             pending: VecDeque::new(),
         };
         let params = serde_json::to_value(HandshakeParams {
@@ -67,6 +71,9 @@ impl Connection {
             }
             Err(error) => return Err(error),
         };
+        connection.scopes = result
+            .get("scopes")
+            .and_then(|scopes| serde_json::from_value(scopes.clone()).ok());
         let daemon: HandshakeResult = serde_json::from_value(result).map_err(protocol_error)?;
         if !PROTOCOL_VERSION.is_compatible_with(daemon.protocol) {
             return Err(LinkError::IncompatibleProtocol {
@@ -81,6 +88,11 @@ impl Connection {
     /// What the computer reported in the handshake.
     pub fn daemon(&self) -> &HandshakeResult {
         &self.daemon
+    }
+
+    /// What this phone may do there, if the computer said.
+    pub fn scopes(&self) -> Option<&[String]> {
+        self.scopes.as_deref()
     }
 
     pub fn daemon_protocol(&self) -> ProtocolVersion {

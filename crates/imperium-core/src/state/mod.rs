@@ -59,12 +59,14 @@ mod envelopes;
 mod environments;
 mod eval;
 mod extensions;
+mod handover;
 pub(crate) mod harness;
 mod isolation;
 mod lang;
 pub(crate) use extensions::plugin_switch;
 mod agent_worktree;
 mod config_access;
+mod fork_import;
 mod helpers;
 mod import;
 mod lifetime;
@@ -338,6 +340,8 @@ pub struct DaemonState {
     initiative: crate::initiative::InitiativeBook,
     pets: OnceLock<Option<Arc<PetEngine>>>,
     devices: Devices,
+    /// Remote access through the relay.
+    remote: crate::remote::Remote,
     phone_address: OnceLock<std::net::SocketAddr>,
     /// The phone listener's certificate, when it serves TLS (`phone.allow_lan`).
     phone_tls: OnceLock<Arc<crate::tls_listener::TlsServer>>,
@@ -563,6 +567,7 @@ impl DaemonState {
             initiative,
             pets: OnceLock::new(),
             devices,
+            remote: crate::remote::Remote::default(),
             phone_address: OnceLock::new(),
             phone_tls: OnceLock::new(),
             openai: crate::openai::OpenAiApi::default(),

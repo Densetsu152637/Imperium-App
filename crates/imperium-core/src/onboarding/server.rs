@@ -36,7 +36,7 @@ pub(crate) fn apply_setting(state: &DaemonState, key: &str) {
         "ratio.enabled" => apply_saved(state, |next, fresh| {
             next.ratio.enabled = fresh.ratio.enabled;
         }),
-        "harness.select" => apply_saved(state, |next, fresh| {
+        "harness.select" | "profile.select" => apply_saved(state, |next, fresh| {
             next.harness.select.clone_from(&fresh.harness.select);
         }),
         // Read when a session is created, so new sessions use it at once; a running session
