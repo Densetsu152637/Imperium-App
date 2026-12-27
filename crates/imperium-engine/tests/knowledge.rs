@@ -1422,7 +1422,7 @@ async fn a_conversation_that_does_not_leave_room_for_answers_is_not_kept() {
         &url,
         dir.path(),
         Options {
-            window: Some(7_000),
+            window: Some(9_000),
             // The window holds the conversation, but not the reserve an answer needs on top of it.
             knowledge: KnowledgeConfig {
                 settings: imperium_config::KnowledgeSettings {
@@ -1453,8 +1453,8 @@ async fn a_conversation_that_does_not_leave_room_for_answers_is_not_kept() {
     let output = tool_output(&session, "root", "keep_as_knowledge").unwrap();
     assert!(
         output.contains("takes about")
-            && output.contains("answer_reserve, 6300 tokens")
-            && output.contains("window of 7000")
+            && output.contains("answer_reserve, 8100 tokens")
+            && output.contains("window of 9000")
             && output.contains("never compacted"),
         "{output}"
     );

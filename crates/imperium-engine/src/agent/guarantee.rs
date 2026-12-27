@@ -95,6 +95,13 @@ impl Agent {
             .filter(|message| matches!(message, imperium_api::ChatMessage::System { .. }))
             .cloned()
             .collect();
+        // An input the turn will keep as an artefact joins the conversation as its outline, so
+        // that is what has to fit.
+        let text = if self.fills_window(text, room.window) {
+            crate::artefacts::handle_message("art-0", text)
+        } else {
+            text.to_owned()
+        };
         messages.push(imperium_api::ChatMessage::user(text));
         let tokens = Request {
             messages: &messages,

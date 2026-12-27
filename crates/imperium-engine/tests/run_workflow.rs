@@ -71,7 +71,7 @@ async fn finish_turn(
             .expect("an event within 10 s")
             .unwrap();
         match event.event {
-            SessionEvent::TaskFinished { .. } => return,
+            SessionEvent::TurnCompleted { .. } => return,
             SessionEvent::TurnFailed { message, .. } => panic!("failed: {message}"),
             _ => {}
         }

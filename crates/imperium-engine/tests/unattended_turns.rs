@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use imperium_api::{Load, LoadView};
+use imperium_api::{
+    AcquireFuture, Availability, Load, LoadView, LocalLease, LocalModels, LocalPresence,
+};
 use imperium_engine::{ResolvedModel, Session, SessionConfig, TurnTicket, UnattendedTurns};
 use imperium_models::Endpoint;
 use imperium_protocol::session::{AgentEvent, PauseCause, SendMode, SessionEvent, TurnPriority};
@@ -39,6 +41,36 @@ impl UnattendedTurns for Host {
 }
 
 fn start(dir: &std::path::Path) -> Session {
+    start_with(dir, None)
+}
+
+/// A runtime that has the model. Only its turns have a local slot to be admitted to; its
+/// server is the same address where nothing answers.
+#[derive(Debug)]
+struct Unanswering;
+
+impl LocalModels for Unanswering {
+    fn availability(&self, _model: &str) -> Availability {
+        Availability::Loaded
+    }
+
+    fn acquire<'a>(&'a self, _model: &'a str, _holder: &'a str) -> AcquireFuture<'a> {
+        Box::pin(async {
+            Ok(LocalLease::new(
+                "http://127.0.0.1:1/v1".into(),
+                Some(0),
+                None,
+                (),
+            ))
+        })
+    }
+
+    fn attach(&self, _model: &str, _holder: &str) -> LocalPresence {
+        LocalPresence::new(())
+    }
+}
+
+fn start_with(dir: &std::path::Path, local: Option<Arc<dyn LocalModels>>) -> Session {
     // Nothing answers at the endpoint: the turn waits before its first call.
     Session::spawn(SessionConfig {
         model: Some(ResolvedModel {
@@ -54,6 +86,7 @@ fn start(dir: &std::path::Path) -> Session {
             kind: "llamacpp".into(),
             reasoning: None,
         }),
+        local,
         ..common::session_config(
             "unattended-1".into(),
             Workspace::new(dir).unwrap(),
@@ -182,7 +215,7 @@ async fn released(gate: &Counting) {
 #[tokio::test]
 async fn a_failed_turn_releases_its_permit() {
     let dir = tempfile::tempdir().unwrap();
-    let session = start(dir.path());
+    let session = start_with(dir.path(), Some(Arc::new(Unanswering)));
     let gate = Arc::new(Counting::default());
     session.set_unattended_turns(Arc::clone(&gate) as Arc<dyn UnattendedTurns>);
     session.set_always_unattended();
@@ -195,7 +228,7 @@ async fn a_failed_turn_releases_its_permit() {
 #[tokio::test]
 async fn a_stopped_turn_releases_its_permit() {
     let dir = tempfile::tempdir().unwrap();
-    let session = start(dir.path());
+    let session = start_with(dir.path(), Some(Arc::new(Unanswering)));
     let gate = Arc::new(Counting::default());
     session.set_unattended_turns(Arc::clone(&gate) as Arc<dyn UnattendedTurns>);
     session.set_always_unattended();

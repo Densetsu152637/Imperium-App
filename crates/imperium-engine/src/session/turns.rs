@@ -519,6 +519,29 @@ impl Loop<'_> {
                 // may still fit it; the check before the message is added says if they cannot.
                 Err(error) => {
                     let spec = root.model().spec.clone();
+                    // A stop ends the message's turn here: nothing of it may run.
+                    if shared.controls.is_stopped() {
+                        shared.emitter.emit(
+                            ROOT_AGENT,
+                            SessionEvent::TurnStarted {
+                                text: text.to_owned(),
+                                attachments: attachments.to_vec(),
+                            },
+                        );
+                        shared.emitter.emit(
+                            ROOT_AGENT,
+                            SessionEvent::TurnFailed {
+                                message: format!(
+                                    "{spec} could not take this message: {error}. Send it again, \
+                                     or pick another model."
+                                ),
+                                stopped: None,
+                                reason: None,
+                            },
+                        );
+                        shared.controls.set_turn_message(None);
+                        return Fit::Skip;
+                    }
                     shared.emitter.emit(
                         ROOT_AGENT,
                         SessionEvent::Notice {
