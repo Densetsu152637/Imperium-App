@@ -21,7 +21,10 @@
 //!
 //! After the handshake, each application message is split into chunks. A chunk's plaintext is a
 //! continuation flag (`0x01` more follows, `0x00` last) and up to [`MAX_CHUNK_PAYLOAD`] bytes;
-//! each chunk is one Noise transport message, carried in one `data` frame. A reassembled
+//! each chunk is one Noise transport message, carried in one `data` frame. A sender may instead
+//! pad ([`Channel::set_padding`]): flag `0x02` (more) or `0x03` (last), the payload length as a
+//! big-endian `u16`, the payload, then zeros up to a transport message of a multiple of 256
+//! bytes (or the Noise maximum). Every receiver accepts both forms. A reassembled
 //! message is capped at [`MAX_REASSEMBLED`] bytes. Noise's implicit nonces mean a flipped,
 //! dropped, reordered or replayed message fails to decrypt; the first failure poisons the
 //! [`Channel`], which refuses all later traffic, so the caller must close the peer.
@@ -32,7 +35,7 @@ use zeroize::Zeroizing;
 use crate::PROTOCOL_VERSION;
 use crate::frame::PeerKind;
 use crate::keys::{ADDR_LEN, Addr, KEY_LEN, NoiseKeypair, NoisePublicKey, Psk};
-use crate::limits::{MAX_CHUNK_PAYLOAD, MAX_NOISE_MESSAGE, MAX_REASSEMBLED};
+use crate::limits::{MAX_CHUNK_PAYLOAD, MAX_NOISE_MESSAGE, MAX_REASSEMBLED, NOISE_TAG_LEN};
 
 /// The pairing handshake pattern.
 pub const PAIRING_PATTERN: &str = "Noise_IKpsk1_25519_ChaChaPoly_BLAKE2s";
@@ -45,6 +48,12 @@ const DIRECT_PROLOGUE_LABEL: &[u8] = b"imperium-remote/v1/direct";
 
 const FLAG_LAST: u8 = 0x00;
 const FLAG_MORE: u8 = 0x01;
+const FLAG_PADDED_MORE: u8 = 0x02;
+const FLAG_PADDED_LAST: u8 = 0x03;
+/// Padded transport messages are a multiple of this, or the Noise maximum.
+const PADDING_BUCKET: usize = 256;
+/// A padded chunk also carries its length.
+const MAX_PADDED_PAYLOAD: usize = MAX_CHUNK_PAYLOAD - 2;
 
 /// Why a handshake or channel operation failed. Variants carry no key or message bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -263,6 +272,7 @@ pub struct Channel {
     pending: Zeroizing<Vec<u8>>,
     poisoned: bool,
     confirmed: bool,
+    padding: bool,
 }
 
 impl std::fmt::Debug for Channel {
@@ -292,6 +302,7 @@ impl Channel {
             pending: Zeroizing::new(Vec::new()),
             poisoned: false,
             confirmed,
+            padding: false,
         })
     }
 
@@ -317,6 +328,12 @@ impl Channel {
         self.confirmed
     }
 
+    /// Pads what this end sends from now on, to hide message sizes. Off by default; it changes
+    /// nothing about what this end accepts.
+    pub fn set_padding(&mut self, on: bool) {
+        self.padding = on;
+    }
+
     /// Whether an earlier failure closed the channel.
     #[must_use]
     pub fn is_poisoned(&self) -> bool {
@@ -338,14 +355,24 @@ impl Channel {
         if message.len() > MAX_REASSEMBLED {
             return Err(NoiseError::TooLarge);
         }
-        let mut chunks: Vec<&[u8]> = message.chunks(MAX_CHUNK_PAYLOAD).collect();
+        let (size, more, final_flag) = if self.padding {
+            (MAX_PADDED_PAYLOAD, FLAG_PADDED_MORE, FLAG_PADDED_LAST)
+        } else {
+            (MAX_CHUNK_PAYLOAD, FLAG_MORE, FLAG_LAST)
+        };
+        let mut chunks: Vec<&[u8]> = message.chunks(size).collect();
         if chunks.is_empty() {
             chunks.push(&[]);
         }
         let last = chunks.len() - 1;
         let mut out = Vec::with_capacity(chunks.len());
         for (i, chunk) in chunks.into_iter().enumerate() {
-            out.push(self.seal_chunk(if i == last { FLAG_LAST } else { FLAG_MORE }, chunk)?);
+            let flag = if i == last { final_flag } else { more };
+            out.push(if self.padding {
+                self.seal_chunk(flag, &pad(chunk))?
+            } else {
+                self.seal_chunk(flag, chunk)?
+            });
         }
         Ok(out)
     }
@@ -383,18 +410,48 @@ impl Channel {
         let Some((&flag, chunk)) = plaintext[..len].split_first() else {
             return self.fail(NoiseError::BadFlag);
         };
-        if flag != FLAG_LAST && flag != FLAG_MORE {
-            return self.fail(NoiseError::BadFlag);
-        }
+        let chunk = match flag {
+            FLAG_LAST | FLAG_MORE => chunk,
+            FLAG_PADDED_LAST | FLAG_PADDED_MORE => match unpad(chunk) {
+                Some(payload) => payload,
+                None => return self.fail(NoiseError::BadFlag),
+            },
+            _ => return self.fail(NoiseError::BadFlag),
+        };
         if self.pending.len() + chunk.len() > MAX_REASSEMBLED {
             return self.fail(NoiseError::TooLarge);
         }
         self.pending.extend_from_slice(chunk);
-        if flag == FLAG_MORE {
+        if flag == FLAG_MORE || flag == FLAG_PADDED_MORE {
             return Ok(None);
         }
         Ok(Some(std::mem::take(&mut *self.pending)))
     }
+}
+
+/// The body of a padded chunk, after its flag: length, payload and zeros, so that the flag, the
+/// body and the tag together fill a bucket. `payload` is at most [`MAX_PADDED_PAYLOAD`] bytes.
+fn pad(payload: &[u8]) -> Zeroizing<Vec<u8>> {
+    let overhead = 1 + NOISE_TAG_LEN;
+    let total = (overhead + 2 + payload.len())
+        .next_multiple_of(PADDING_BUCKET)
+        .min(MAX_NOISE_MESSAGE);
+    let mut body = Zeroizing::new(Vec::with_capacity(total - overhead));
+    // The caller's chunk size keeps the length within a `u16`.
+    body.extend_from_slice(
+        &u16::try_from(payload.len())
+            .unwrap_or(u16::MAX)
+            .to_be_bytes(),
+    );
+    body.extend_from_slice(payload);
+    body.resize(total - overhead, 0);
+    body
+}
+
+/// The payload of a padded chunk body, or `None` when it declares more than it holds.
+fn unpad(body: &[u8]) -> Option<&[u8]> {
+    let (length, rest) = body.split_first_chunk::<2>()?;
+    rest.get(..usize::from(u16::from_be_bytes(*length)))
 }
 
 #[cfg(test)]
@@ -418,7 +475,7 @@ mod tests {
     #[test]
     fn unknown_continuation_flag_poisons() {
         let (mut a, mut b) = pair();
-        let msg = a.seal_chunk(0x02, b"x").unwrap();
+        let msg = a.seal_chunk(0x04, b"x").unwrap();
         assert_eq!(b.open(&msg), Err(NoiseError::BadFlag));
         assert!(b.is_poisoned());
     }
@@ -460,5 +517,23 @@ mod tests {
         m1.truncate(len);
         let err = Responder::read(Mode::Pairing(&psk), &daemon, Some(&addr), &m1).unwrap_err();
         assert_eq!(err, NoiseError::UnexpectedPayload);
+    }
+
+    #[test]
+    fn a_padded_chunk_declaring_more_than_it_holds_poisons() {
+        for body in [&[][..], &[0], &[0, 2, b'x']] {
+            let (mut a, mut b) = pair();
+            let msg = a.seal_chunk(FLAG_PADDED_LAST, body).unwrap();
+            assert_eq!(b.open(&msg), Err(NoiseError::BadFlag));
+            assert!(b.is_poisoned());
+        }
+    }
+
+    #[test]
+    fn a_padded_body_is_length_payload_then_zeros() {
+        let body = pad(b"hi");
+        assert_eq!(&body[..4], &[0, 2, b'h', b'i']);
+        assert!(body[4..].iter().all(|byte| *byte == 0));
+        assert_eq!(body.len() + 1 + NOISE_TAG_LEN, PADDING_BUCKET);
     }
 }
