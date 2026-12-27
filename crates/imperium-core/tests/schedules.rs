@@ -1440,6 +1440,33 @@ async fn a_restart_during_a_run_records_it_failed_and_does_not_start_it_again() 
     assert!(!home.path().join("app/one/made.txt").exists());
 }
 
+/// The reopened session of a run the daemon stopped under ends its turn: nothing goes on
+/// without the run's budget and stop.
+#[tokio::test]
+async fn a_reopened_session_of_a_cut_off_run_makes_no_model_call() {
+    let home = tempfile::tempdir().unwrap();
+    let (model, asked) = watched_model(writes_a_file(), Some(ASK)).await;
+    let daemon = watched_daemon(&home, &model, NO_LEDGER);
+    daemon
+        .scheduler()
+        .unwrap()
+        .measure_classifier_for_test("fake:model");
+    let mut app = user(&daemon);
+    let id = start_task(&daemon, &mut app, &home, &json!({"permission": "auto"}));
+    let before = run_as(&mut app, &id, &["needs_you"], 20).await;
+    let session_id = before["session_id"].as_str().unwrap().to_string();
+    let calls = asked.agent.load(Ordering::SeqCst);
+    drop(app);
+    drop(daemon);
+
+    let daemon = watched_daemon(&home, &model, NO_LEDGER);
+    daemon.resume_sessions();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(daemon.session(&session_id).is_some(), "the session reopens");
+    assert_eq!(asked.agent.load(Ordering::SeqCst), calls);
+    assert!(!home.path().join("app/one/made.txt").exists());
+}
+
 #[tokio::test]
 async fn an_agents_proposal_runs_only_after_the_user_approves_it() {
     let home = tempfile::tempdir().unwrap();
