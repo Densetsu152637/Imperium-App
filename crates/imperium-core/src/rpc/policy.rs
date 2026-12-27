@@ -108,6 +108,25 @@ impl Connection {
                     }) {
                         self.user_only("answer the maths tool's setup")?;
                     }
+                    if params.approve
+                        && self
+                            .state
+                            .approvals()
+                            .list()
+                            .iter()
+                            .any(|approval| approval.id == params.id && approval.kind == "question")
+                    {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            "a question cannot be approved here; answer it in its session, or \
+                             decline it",
+                        ));
+                    }
+                    // What is said with a decline reaches the model: the user's own words.
+                    if let Some(comment) = params.comment.filter(|_| !params.approve) {
+                        self.user_only_widening(true, "comment on a declined request")?;
+                        self.state.approvals().set_comment(params.id, comment);
+                    }
                     // A paired phone may approve or decline a reply, not write its text.
                     if params.text.is_some() && self.allowed.is_some() {
                         return Err(ErrorObject::new(

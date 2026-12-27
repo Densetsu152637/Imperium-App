@@ -852,6 +852,13 @@ impl Connection {
             {
                 PermissionDecision::deny_with(DECLINED_BY_CREATOR)
             }
+            // A persistent or project agent goes on after a No instead of stopping its turn:
+            // nobody may be there to say what to do next.
+            PermissionDecision::Deny
+                if self.state.project_agents().identity(&session_id).is_some() =>
+            {
+                PermissionDecision::deny_with("declined")
+            }
             decision => decision,
         };
         let answered = if caller_key.is_some() {
@@ -1467,6 +1474,12 @@ impl Connection {
                 &params.session_id,
                 params.confirm_budget == Some(true),
             )?;
+        }
+        // A turn the user steers is one the user is waiting for.
+        if steering {
+            self.state
+                .approvals()
+                .user_steered(session.id(), session.turn_message());
         }
         // A person writing to background work wants an answer now: it stops giving
         // way to the load.

@@ -192,6 +192,15 @@ impl DaemonState {
         jobs.extend(self.lifetime.jobs());
         found.extend(work(WorkKind::Job, &jobs));
 
+        // An unattended agent turn waits for a request that expires: the daemon stays up until
+        // it is answered or expires.
+        let expiring: Vec<String> = self
+            .approvals()
+            .expiring()
+            .into_iter()
+            .map(|id| format!("approval {id}"))
+            .collect();
+
         // A request that only a paired phone can answer while no client is attached: the
         // phone listener is on and a device may approve.
         if self.phone_url().is_some()
@@ -215,6 +224,8 @@ impl DaemonState {
                     .map(|approval| format!("approval {}", approval.id)),
             );
             found.extend(work(WorkKind::Approval, &waiting));
+        } else {
+            found.extend(work(WorkKind::Approval, &expiring));
         }
         found
     }

@@ -463,7 +463,11 @@ async fn run(
                 )
             };
         }
-        return if daemon.tell_project_agent(&action.project, text) {
+        let delivered = daemon
+            .project_agents()
+            .get(&action.project)
+            .is_some_and(|agent| daemon.send_unattended(&agent, text));
+        return if delivered {
             (true, "delivered to the project agent".into(), None)
         } else {
             (

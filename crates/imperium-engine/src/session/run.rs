@@ -308,6 +308,87 @@ async fn open_root(
     Some(root)
 }
 
+/// Closes what was asked before the restart and never answered: the waits were held in memory,
+/// so nothing can answer them any more. A request an agent moved on from counts as answered
+/// (records from before `permission_resolved`).
+fn close_unanswered(shared: &Shared) {
+    let (permissions, questions) = shared.emitter.with_history(|history| unanswered(history));
+    for (agent, request_id) in permissions {
+        shared.emitter.emit(
+            &agent,
+            SessionEvent::PermissionWithdrawn {
+                request_id,
+                reason: "the daemon restarted before it was answered".into(),
+            },
+        );
+    }
+    for (agent, request_id) in questions {
+        shared
+            .emitter
+            .emit(&agent, SessionEvent::QuestionsAnswered { request_id });
+    }
+}
+
+/// An agent and the id of what it asked.
+type Ask = (String, u64);
+
+/// The permission requests and the question batches of `history` that nothing closed.
+fn unanswered(history: &[AgentEvent]) -> (Vec<Ask>, Vec<Ask>) {
+    let mut permissions: Vec<Ask> = Vec::new();
+    let mut questions: Vec<Ask> = Vec::new();
+    for event in history {
+        match &event.event {
+            SessionEvent::PermissionRequested { request_id, .. } => {
+                permissions.push((event.agent_id.clone(), *request_id));
+            }
+            SessionEvent::QuestionsAsked { request_id, .. } => {
+                questions.push((event.agent_id.clone(), *request_id));
+            }
+            SessionEvent::PermissionWithdrawn { request_id, .. }
+            | SessionEvent::PermissionResolved { request_id } => {
+                permissions.retain(|(_, id)| id != request_id);
+            }
+            SessionEvent::QuestionsAnswered { request_id } => {
+                questions.retain(|(_, id)| id != request_id);
+            }
+            SessionEvent::ToolStarted { .. }
+            | SessionEvent::ToolFinished { .. }
+            | SessionEvent::TurnCompleted { .. } => {
+                permissions.retain(|(agent, _)| *agent != event.agent_id);
+            }
+            _ => {}
+        }
+    }
+    (permissions, questions)
+}
+
+#[cfg(test)]
+mod unanswered_tests {
+    use super::*;
+
+    #[test]
+    fn only_what_nothing_closed_is_left_after_a_restart() {
+        let event = |event| AgentEvent {
+            agent_id: ROOT_AGENT.into(),
+            event,
+        };
+        let asked = |request_id| {
+            event(SessionEvent::QuestionsAsked {
+                request_id,
+                questions: Vec::new(),
+            })
+        };
+        let history = vec![
+            asked(1),
+            event(SessionEvent::QuestionsAnswered { request_id: 1 }),
+            asked(2),
+        ];
+        let (permissions, questions) = unanswered(&history);
+        assert!(permissions.is_empty());
+        assert_eq!(questions, [(ROOT_AGENT.to_string(), 2)]);
+    }
+}
+
 /// Brings a resumed session's root agent back to where the restart cut it off. Returns whether
 /// a turn goes on: one the user had stopped, once the session is resumed, or one the restart cut
 /// off as it ran, at once. `paths` are the journal and the saved conversation.
@@ -330,6 +411,7 @@ fn restore_root(
             .emit(ROOT_AGENT, SessionEvent::Notice { message });
     }
     let is_held = held.is_some();
+    close_unanswered(shared);
     // Whether the turn the restart cut off as it ran goes on, and whether the conversation a
     // kept turn was restored from has to be saved as the turn boundary it never reached.
     let (mut continued, mut again, mut unsaved) = (false, false, false);
@@ -505,7 +587,14 @@ fn close_kept_turn(
 /// back (a program waited too long for it) is ignored, and a notice says so: the call was
 /// already denied.
 pub(super) fn respond(shared: &Shared, request_id: u64, decision: PermissionDecision) {
-    if shared.broker.resolve(request_id, decision) == Resolved::Late {
+    let resolved = shared.broker.resolve(request_id, decision);
+    // Every client closes the request, whoever answered it.
+    if resolved == Resolved::Answered {
+        shared
+            .emitter
+            .emit(ROOT_AGENT, SessionEvent::PermissionResolved { request_id });
+    }
+    if resolved == Resolved::Late {
         shared.emitter.emit(
             ROOT_AGENT,
             SessionEvent::Notice {

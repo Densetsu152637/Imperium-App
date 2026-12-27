@@ -197,6 +197,14 @@ impl DaemonState {
             .is_some_and(|agent| agent.send(text).is_ok())
     }
 
+    /// Sends an agent a message of the daemon's own (a schedule's): the turn on it is
+    /// unattended.
+    pub(crate) fn send_unattended(&self, session: &Session, text: String) -> bool {
+        let message_id = session.reserve_message_id();
+        self.approvals().mark_unattended(session.id(), &message_id);
+        session.send_as(message_id, text).is_ok()
+    }
+
     /// Wakes the agents of environment `environment_id` with a message: the one persistent agent
     /// `to_agent` names (by name or id, ignoring case), else all of them and the project agent
     /// attached to the environment (`[[projects]]` `environment`). Returns how many got it.
@@ -222,7 +230,7 @@ impl DaemonState {
             .collect();
         let mut delivered = 0;
         for (agent_id, session) in self.project_agents.agents_of(environment_id) {
-            if wanted.contains(&agent_id) && session.send(text.to_string()).is_ok() {
+            if wanted.contains(&agent_id) && self.send_unattended(&session, text.to_string()) {
                 delivered += 1;
             }
         }
@@ -230,7 +238,7 @@ impl DaemonState {
             && self
                 .project_agents
                 .get(&crate::project_agent::environment_key(environment_id))
-                .is_some_and(|agent| agent.send(text.to_string()).is_ok())
+                .is_some_and(|agent| self.send_unattended(&agent, text.to_string()))
         {
             delivered += 1;
         }

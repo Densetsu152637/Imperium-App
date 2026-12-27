@@ -3,7 +3,7 @@
 //! when one is taken back unanswered. The requests end with the daemon, but their ids go on after
 //! a restart (`Ids`), so an answer never reaches another request than the one it was given for.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -135,6 +135,34 @@ struct Asker {
 pub struct Approvals {
     ids: Ids,
     pending: Mutex<BTreeMap<u64, Pending>>,
+    turns: Mutex<Turns>,
+    /// What the user said with a decline, until the waiting call takes it.
+    comments: Mutex<HashMap<u64, String>>,
+}
+
+/// Which turns of agent sessions nobody is waiting for, by session and message id.
+#[derive(Debug, Default)]
+struct Turns {
+    /// Turns answering a message the daemon sent.
+    unattended: HashSet<(String, String)>,
+    /// Turns the user steered, whatever started them.
+    steered: HashSet<(String, String)>,
+}
+
+/// More noted turns than this and the oldest notes are dropped all at once: a turn that lost
+/// its note is taken as attended, which only means its requests do not expire.
+const MAX_TURN_NOTES: usize = 4096;
+
+/// Who an agent's request is from and how long it waits.
+#[derive(Debug, Default)]
+pub(crate) struct AgentCard {
+    pub(crate) environment_id: Option<String>,
+    pub(crate) persistent_agent_id: Option<String>,
+    pub(crate) agent_name: String,
+    pub(crate) request_id: u64,
+    /// `None` never expires.
+    pub(crate) expires_in: Option<std::time::Duration>,
+    pub(crate) questions: Vec<imperium_protocol::session::Question>,
 }
 
 impl Approvals {
@@ -143,6 +171,8 @@ impl Approvals {
         Self {
             ids: Ids::load(data_dir.join("last-approval-id")),
             pending: Mutex::default(),
+            turns: Mutex::default(),
+            comments: Mutex::default(),
         }
     }
 
@@ -154,10 +184,24 @@ impl Approvals {
         (text, asker): (Option<String>, Option<Asker>),
         reply: Reply,
     ) -> u64 {
+        self.queue_card(daemon, kind, summary, (text, asker), None, reply)
+    }
+
+    fn queue_card(
+        &self,
+        daemon: &DaemonState,
+        kind: &str,
+        summary: String,
+        (text, asker): (Option<String>, Option<Asker>),
+        card: Option<AgentCard>,
+        reply: Reply,
+    ) -> u64 {
         let id = self.ids.next();
         let (session_id, agent_id) = asker
             .map(|asker| (asker.session_id, asker.agent_id))
             .unzip();
+        let card = card.unwrap_or_default();
+        let agent = !card.agent_name.is_empty();
         let info = ApprovalInfo {
             id,
             kind: kind.to_string(),
@@ -166,12 +210,16 @@ impl Approvals {
             text,
             session_id,
             agent_id,
-            request_id: Default::default(),
-            environment_id: Default::default(),
-            persistent_agent_id: Default::default(),
-            agent_name: Default::default(),
-            expires_at: Default::default(),
-            questions: Default::default(),
+            request_id: agent.then_some(card.request_id),
+            environment_id: card.environment_id,
+            persistent_agent_id: card.persistent_agent_id,
+            agent_name: agent.then_some(card.agent_name),
+            expires_at: card.expires_in.and_then(|wait| {
+                chrono::Duration::from_std(wait)
+                    .ok()
+                    .map(|wait| (Local::now() + wait).to_rfc3339())
+            }),
+            questions: card.questions,
         };
         // The pet is told the request's id, or the session it stands for, and nothing it says.
         let pet = daemon
@@ -242,6 +290,121 @@ impl Approvals {
             Reply::Plain(answer),
         );
         (id, receiver)
+    }
+
+    /// Like [`Self::request_for_session`], for a persistent or project agent's session: the
+    /// card names the agent and says when it expires.
+    pub(crate) fn request_for_agent(
+        &self,
+        daemon: &DaemonState,
+        kind: &str,
+        session_id: &str,
+        agent_id: &str,
+        summary: String,
+        card: AgentCard,
+    ) -> (u64, oneshot::Receiver<bool>) {
+        let (answer, receiver) = oneshot::channel();
+        let asker = Asker {
+            session_id: session_id.to_string(),
+            agent_id: agent_id.to_string(),
+        };
+        let id = self.queue_card(
+            daemon,
+            kind,
+            summary,
+            (None, Some(asker)),
+            Some(card),
+            Reply::Plain(answer),
+        );
+        (id, receiver)
+    }
+
+    /// Takes the card `id` back if it still has a time to expire at (the user steering its turn
+    /// takes that away). Nothing is approved.
+    pub(crate) fn expire(&self, daemon: &DaemonState, id: u64) -> bool {
+        if !self
+            .lock()
+            .get(&id)
+            .is_some_and(|pending| pending.info.expires_at.is_some())
+        {
+            return false;
+        }
+        self.withdraw(daemon, id, "not answered")
+    }
+
+    /// Whether a card waits that will expire: the daemon stays up for it.
+    pub(crate) fn expiring(&self) -> Vec<u64> {
+        self.lock()
+            .iter()
+            .filter(|(_, pending)| pending.info.expires_at.is_some())
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    fn turns(&self) -> std::sync::MutexGuard<'_, Turns> {
+        self.turns.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes that the daemon, not the user, sent this message: the turn on it is unattended.
+    /// Call before the message is sent.
+    pub(crate) fn mark_unattended(&self, session_id: &str, message_id: &str) {
+        let mut turns = self.turns();
+        if turns.unattended.len() >= MAX_TURN_NOTES {
+            turns.unattended.clear();
+        }
+        turns
+            .unattended
+            .insert((session_id.to_string(), message_id.to_string()));
+    }
+
+    /// The user steered the session's running turn: it is attended from now on, and what it
+    /// already asked no longer expires.
+    pub(crate) fn user_steered(&self, session_id: &str, turn: Option<String>) {
+        if let Some(turn) = turn {
+            let mut turns = self.turns();
+            if turns.steered.len() >= MAX_TURN_NOTES {
+                turns.steered.clear();
+            }
+            turns.steered.insert((session_id.to_string(), turn));
+        }
+        for pending in self.lock().values_mut() {
+            if pending.info.session_id.as_deref() == Some(session_id) {
+                pending.info.expires_at = None;
+            }
+        }
+    }
+
+    /// Whether nobody waits for this turn: the daemon's message started it (`review`: an
+    /// initiative turn), and the user has not steered it.
+    pub(crate) fn is_unattended(
+        &self,
+        session_id: &str,
+        turn: Option<String>,
+        review: bool,
+    ) -> bool {
+        let Some(turn) = turn else {
+            return review;
+        };
+        let key = (session_id.to_string(), turn);
+        let turns = self.turns();
+        !turns.steered.contains(&key) && (review || turns.unattended.contains(&key))
+    }
+
+    /// Keeps what the user said with a decline for the call that waits for the card `id`.
+    pub(crate) fn set_comment(&self, id: u64, comment: String) {
+        if self.lock().contains_key(&id) {
+            self.comments
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(id, comment);
+        }
+    }
+
+    pub(crate) fn take_comment(&self, id: u64) -> Option<String> {
+        self.comments
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id)
     }
 
     /// Takes the request `id` back unanswered and tells every client why. Returns `false`, and
@@ -540,5 +703,79 @@ mod tests {
         assert!(b.try_recv().is_err(), "b was answered");
         assert_eq!(approvals.list().len(), 1, "B's card is still present");
         assert_eq!(approvals.list()[0].id, id_b);
+    }
+}
+
+#[cfg(test)]
+mod agent_cards {
+    use std::time::Duration;
+
+    use imperium_protocol::session::ROOT_AGENT;
+
+    use super::*;
+
+    fn card(expires_in: Option<Duration>) -> AgentCard {
+        AgentCard {
+            agent_name: "keeper".into(),
+            request_id: 7,
+            expires_in,
+            ..AgentCard::default()
+        }
+    }
+
+    fn daemon() -> (tempfile::TempDir, std::sync::Arc<DaemonState>) {
+        let home = tempfile::tempdir().unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+        (home, state)
+    }
+
+    #[test]
+    fn an_unattended_card_names_its_agent_expires_and_cannot_be_approved_afterwards() {
+        let (home, state) = daemon();
+        let approvals = Approvals::load(home.path());
+        let (id, mut answer) = approvals.request_for_agent(
+            &state,
+            "tool",
+            "A",
+            ROOT_AGENT,
+            "run_command".into(),
+            card(Some(Duration::from_secs(60))),
+        );
+        let listed = &approvals.list()[0];
+        assert_eq!(listed.agent_name.as_deref(), Some("keeper"));
+        assert!(!listed.requested_at.is_empty());
+        assert!(listed.expires_at.is_some());
+        assert_eq!(approvals.expiring(), [id]);
+        assert!(approvals.expire(&state, id));
+        assert!(approvals.expiring().is_empty(), "no work is left");
+        assert_eq!(approvals.respond_with(id, true, None), Ok(false));
+        assert!(answer.try_recv() != Ok(true));
+    }
+
+    #[test]
+    fn steering_a_turn_stops_its_cards_expiring_and_an_attended_card_never_does() {
+        let (home, state) = daemon();
+        let approvals = Approvals::load(home.path());
+        let (steered, _a) = approvals.request_for_agent(
+            &state,
+            "tool",
+            "A",
+            ROOT_AGENT,
+            "x".into(),
+            card(Some(Duration::from_secs(60))),
+        );
+        let (attended, _b) =
+            approvals.request_for_agent(&state, "tool", "B", ROOT_AGENT, "x".into(), card(None));
+        approvals.mark_unattended("A", "q1");
+        assert!(approvals.is_unattended("A", Some("q1".into()), false));
+        assert!(!approvals.is_unattended("A", Some("q2".into()), false));
+        approvals.user_steered("A", Some("q1".into()));
+        assert!(!approvals.is_unattended("A", Some("q1".into()), false));
+        assert!(!approvals.expire(&state, steered));
+        assert!(!approvals.expire(&state, attended));
+        assert_eq!(approvals.list().len(), 2);
     }
 }

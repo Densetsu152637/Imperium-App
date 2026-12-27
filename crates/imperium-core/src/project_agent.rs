@@ -112,6 +112,14 @@ struct EnvironmentAgentRun {
 
 /// The running project agents, by canonical project folder, and environment agents, by agent
 /// id.
+/// Which agent a session is.
+#[derive(Debug)]
+pub(crate) struct AgentIdentity {
+    pub(crate) environment_id: Option<String>,
+    pub(crate) agent_id: Option<String>,
+    pub(crate) project: Option<PathBuf>,
+}
+
 #[derive(Debug, Default)]
 pub struct ProjectAgents {
     agents: Mutex<HashMap<PathBuf, Arc<Session>>>,
@@ -186,6 +194,30 @@ impl ProjectAgents {
 
     /// Stops tracking an environment agent (the caller forgets its session). Its launcher is
     /// kept: the agent starts again.
+    /// The persistent or project agent whose session this is: its environment and agent id
+    /// (none for a project's agent), and the project's folder for one of those.
+    pub(crate) fn identity(&self, session_id: &str) -> Option<AgentIdentity> {
+        let environment = self
+            .lock_environments()
+            .iter()
+            .find(|(_, run)| run.session.id() == session_id)
+            .map(|(agent_id, run)| AgentIdentity {
+                environment_id: Some(run.environment_id.clone()),
+                agent_id: Some(agent_id.clone()),
+                project: None,
+            });
+        environment.or_else(|| {
+            self.lock()
+                .iter()
+                .find(|(_, session)| session.id() == session_id)
+                .map(|(project, _)| AgentIdentity {
+                    environment_id: None,
+                    agent_id: None,
+                    project: Some(project.clone()),
+                })
+        })
+    }
+
     pub fn forget_agent(&self, agent_id: &str) -> Option<Arc<Session>> {
         self.lock_environments()
             .remove(agent_id)
@@ -448,10 +480,10 @@ async fn answer_permissions(
             questions,
         } = event.event
         {
-            let Some(session) = session.upgrade() else {
+            let (Some(daemon), Some(session)) = (daemon.upgrade(), session.upgrade()) else {
                 return;
             };
-            crate::state::answer_with_recommendations(&session, request_id, &questions);
+            daemon.bridge_questions(&session, &event.agent_id, request_id, questions);
         }
     }
 }
@@ -1062,10 +1094,13 @@ fn dispatch(
                 Some(agent_id) if daemon.initiative().is_initiative_session(&id) => {
                     let message_id = agent.reserve_message_id();
                     daemon.initiative().register_report(agent_id, &message_id);
+                    daemon.approvals().mark_unattended(agent.id(), &message_id);
                     let _ = agent.send_as(message_id, message);
                 }
                 _ => {
-                    let _ = agent.send(message);
+                    let message_id = agent.reserve_message_id();
+                    daemon.approvals().mark_unattended(agent.id(), &message_id);
+                    let _ = agent.send_as(message_id, message);
                 }
             }
         }

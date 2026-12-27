@@ -1987,3 +1987,15 @@ comment_replies_per_hour = 6        # per pull request; more are held
   looping.
 - Authentication uses the `gh` CLI's login (`gh auth token`, read by the daemon); a fine-grained
   token stored in the keychain, scoped to the watched repositories, is not built.
+
+#### Requests of agent turns (implemented)
+
+What a persistent or project agent asks (a permission, or a question) is also listed in
+`approvals.list`, naming the agent. A turn that answers a message the daemon sent (a review, a
+started session's report, a schedule's message) is unattended: its requests expire after
+`initiative.request_expiry_min` minutes (30; 0 never). An expired permission request is denied with
+"not answered" and an expired question is answered "no answer; take no irreversible step"; the turn
+goes on. A turn the user started or steers never expires. A question card can only be declined in
+the list; answers are given in the session. A request with a time to expire keeps a shared daemon
+up. A bare No to an agent's session is a denial with the comment "declined", so the turn goes on.
+Waiting cards do not survive a restart.
