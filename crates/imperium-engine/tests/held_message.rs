@@ -4,15 +4,16 @@
 mod common;
 
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use imperium_api::{Load, LoadView};
 use imperium_engine::{
-    QueueError, ResolvedModel, Session, SessionConfig, TurnTicket, UnattendedTurns,
+    QueueError, QueueStore, ResolvedModel, Session, SessionConfig, SessionOptions, TurnTicket,
+    UnattendedTurns,
 };
 use imperium_models::Endpoint;
-use imperium_protocol::session::{AgentEvent, SessionEvent};
+use imperium_protocol::session::{AgentEvent, QueuedMessage, SessionEvent};
 use imperium_tools::Workspace;
 use tokio::sync::broadcast::Receiver;
 
@@ -52,7 +53,11 @@ fn config(dir: &std::path::Path) -> SessionConfig {
 
 /// A session on a local model whose unattended turn waits for its lane.
 fn waiting(dir: &std::path::Path) -> Session {
-    let session = Session::spawn(SessionConfig {
+    waiting_with(dir, SessionOptions::default())
+}
+
+fn waiting_with(dir: &std::path::Path, options: SessionOptions) -> Session {
+    let config = SessionConfig {
         model: Some(ResolvedModel {
             spec: "llamacpp:q".into(),
             endpoint: Endpoint {
@@ -67,8 +72,8 @@ fn waiting(dir: &std::path::Path) -> Session {
             reasoning: None,
         }),
         ..config(dir)
-    })
-    .unwrap();
+    };
+    let session = Session::spawn_with(config, options).unwrap();
     session.set_unattended_turns(Arc::new(Never));
     session
 }
@@ -137,4 +142,55 @@ async fn a_message_waiting_for_its_turn_can_be_removed() {
             "a removed message started a turn"
         );
     }
+}
+
+/// What the durable queue last held.
+#[derive(Debug, Default)]
+struct Stored(Mutex<Vec<QueuedMessage>>);
+
+impl QueueStore for Stored {
+    fn restore(&self, journalled: Vec<QueuedMessage>) -> Vec<QueuedMessage> {
+        journalled
+    }
+
+    fn keep(&self, queued: &[QueuedMessage]) {
+        *self.0.lock().unwrap() = queued.to_vec();
+    }
+}
+
+#[tokio::test]
+async fn a_durable_queue_holds_a_message_popped_for_a_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let stored = Arc::new(Stored::default());
+    let session = waiting_with(
+        dir.path(),
+        SessionOptions {
+            queue_store: Some(Arc::clone(&stored) as Arc<dyn QueueStore>),
+            ..Default::default()
+        },
+    );
+    let texts = || -> Vec<String> {
+        let kept = stored.0.lock().unwrap();
+        kept.iter().map(|message| message.text.clone()).collect()
+    };
+    let until = |wanted: &'static [&'static str]| async move {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while texts() != wanted {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the store holds what waits");
+    };
+    session.send_unattended("first".into()).unwrap();
+    until(&["first"]).await;
+    session.send_unattended("second".into()).unwrap();
+    until(&["first", "second"]).await;
+    // The first is given up: the second is popped and waits for its lane, still stored.
+    session
+        .cancel_turn(imperium_protocol::session::StopCause::User)
+        .await;
+    until(&["second"]).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(texts(), ["second"]);
 }
