@@ -18,6 +18,9 @@
 //! keys a request carries are met with those Imperium recorded for the frame, the author is the
 //! host's own record of the agent and frame, and every entry is answered as untrusted.
 //!
+//! `context.scope_open`, `context.scope_close` and `context.recall` are answered by
+//! [`ProgramScopes`](super::ProgramScopes) (`program_scopes.rs`), with `harness.task_scope` on.
+//!
 //! **Private memories.** While `ratio.secrets` is on, what is read from an entry the user marked
 //! private is labelled ([`PRIVATE_MEMORY`]), and the session's record of the call does not hold
 //! it. The entry is in no index and no recalled block, and a tool call that would read it as
@@ -165,6 +168,9 @@ const MAX_METRICS: usize = 10_000;
 impl RatioHost {
     pub(super) fn answer(&self, frame: &FrameCtx, op: &Operation) -> Result<Value, HostError> {
         match &*op.builtin {
+            "context.scope_open" | "context.scope_close" | "context.recall" => {
+                self.scope_operation(frame, op)
+            }
             "context.main" => Ok(Value::int(MAIN_CONVERSATION)),
             "context.current" => Ok(Value::int(self.current_conversation(frame)?.0 as i64)),
             "context.new" => {

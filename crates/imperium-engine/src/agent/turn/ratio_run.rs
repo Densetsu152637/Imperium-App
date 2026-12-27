@@ -331,6 +331,9 @@ impl Agent {
                 .authored_unlabelled()
                 .ok()
                 .map(|_| Arc::clone(&self.shared)),
+            // A fork only reads its source's scopes, and opens none.
+            scopes: (self.scopes.enabled() && self.fork.is_none())
+                .then(|| self.program_scopes(&model.spec)),
             resume: None,
             resumable: false,
             early_compaction: self.shared.auto_compact_at.is_some_and(|at| at > 0.0),

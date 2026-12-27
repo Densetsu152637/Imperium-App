@@ -27,6 +27,25 @@ impl Agent {
         ]
     }
 
+    /// The task scopes of this agent's Ratio program (`context.scope_open` and the like), in
+    /// the agent's own store under keys of their own.
+    pub(super) fn program_scopes(&self, spec: &str) -> crate::ratio::ProgramScopes {
+        let shared = Arc::clone(&self.shared);
+        let id = self.id.clone();
+        crate::ratio::ProgramScopes::new(
+            self.scope_store(),
+            self.id.clone(),
+            self.workspace.root().display().to_string(),
+            spill::threshold_chars(
+                self.expected_window(),
+                self.shared.harness.result_spill_min_chars as usize,
+            ),
+            spec.to_owned(),
+            Arc::clone(&self.program_scope_state),
+            Arc::new(move |event| shared.emit_counted(&id, event)),
+        )
+    }
+
     /// `recall_scope`: what was stored of this agent's own finished work, by id, by path or by
     /// words. A fork reads its source's, and only reads.
     pub(super) fn recall_scope(&self, arguments: &str) -> Result<String, String> {

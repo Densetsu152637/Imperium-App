@@ -88,6 +88,7 @@ mod models;
 mod observe;
 mod ops;
 mod program;
+mod program_scopes;
 mod replay;
 mod requests;
 mod resend;
@@ -160,6 +161,8 @@ pub use models::{LastUsage, ModelEntry, UsageSink, chat_messages, estimate_token
 pub use observe::{CallDone, Observer, SafePoints, TextSink};
 pub use ops::{MAX_SETTING_BYTES, MainMessage, RunRecord};
 pub use program::{MainSystemText, Program, ProgramError, compile};
+pub(crate) use program_scopes::ProgramScopeState;
+pub use program_scopes::ProgramScopes;
 pub use replay::{ReplayedTurn, SetupModel, TapeReport, TurnSetup, replay_turn};
 pub(crate) use resume::{Claimed, claim as claim_resume};
 pub use store::{
@@ -284,6 +287,8 @@ pub struct HostConfig {
     pub recorded_subagents: bool,
     /// The user's global memory and the environment's `Memory.md` (`memory.*`).
     pub memory: Option<crate::SessionMemory>,
+    /// The task scopes of a program, with `harness.task_scope` on.
+    pub scopes: Option<ProgramScopes>,
     /// The session's commitments (`commitments.*`); `None` answers them `Unsupported`.
     pub commitments: Option<AgentCommitments>,
     /// The user's secret paths while `ratio.secrets.enabled`; `None` labels nothing.
@@ -364,6 +369,7 @@ impl HostConfig {
             watch: None,
             recorded_subagents: false,
             memory: None,
+            scopes: None,
             commitments: None,
             secrecy: None,
             checkpoints: None,
@@ -440,6 +446,7 @@ pub struct RatioHost {
     /// The keys of the effects this host was asked for, while a replay watches
     /// ([`replay`]): those its tape did not answer.
     asked: Mutex<Option<std::collections::BTreeSet<String>>>,
+    scopes: Option<ProgramScopes>,
     memory: Option<crate::SessionMemory>,
     commitments: Option<AgentCommitments>,
     secrecy: Option<Arc<imperium_policy::permissions::Secrecy>>,
@@ -623,6 +630,7 @@ impl RatioHost {
             watch: config.watch,
             recorded_subagents: config.recorded_subagents,
             asked: Mutex::new(None),
+            scopes: config.scopes,
             memory: config.memory,
             commitments: config.commitments,
             secrecy: config.secrecy,

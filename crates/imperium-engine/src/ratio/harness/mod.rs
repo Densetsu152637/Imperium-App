@@ -149,6 +149,8 @@ pub(crate) struct AgentSide {
     /// The session, when this agent writes and runs harnesses (`ratio.authored`), which
     /// `meta.harness` declares its packages from.
     pub(crate) authored: Option<Arc<crate::session::Shared>>,
+    /// The task scopes of the program, with `harness.task_scope` on.
+    pub(crate) scopes: Option<crate::ratio::ProgramScopes>,
     /// An interrupted turn this one resumes.
     pub(crate) resume: Option<crate::ratio::Claimed>,
     /// Whether the turn is only its message, so a restart can run it again from its tape.

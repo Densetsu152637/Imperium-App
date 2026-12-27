@@ -455,6 +455,10 @@ impl Host for Replayer {
         self.tape.offers_ratio_tools()
     }
 
+    fn offers_scoped_context(&self) -> bool {
+        self.tape.offers_scoped_context()
+    }
+
     fn offers_typed_agent_reports(&self) -> bool {
         self.tape.offers_typed_agent_reports()
     }

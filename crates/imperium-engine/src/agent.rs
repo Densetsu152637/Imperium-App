@@ -395,6 +395,8 @@ pub(crate) struct Agent {
     /// material (`harness.task_scope`; bookkeeping only, off by default).
     plan_ids: crate::plan::PlanIds,
     scopes: crate::scope::ScopeBook,
+    /// The scopes this agent's Ratio programs opened and stored (TSC/8), kept across turns.
+    program_scope_state: Arc<Mutex<crate::ratio::ProgramScopeState>>,
     /// What is known of each call, what was culled, and when the model was last called.
     culling: culling::CullState,
     /// Subagent tasks `await_tasks` collected in the round running, for their scopes.
@@ -795,6 +797,7 @@ impl Agent {
             plan: Arc::new(Mutex::new(None)),
             plan_ids: crate::plan::PlanIds::default(),
             scopes,
+            program_scope_state: Arc::default(),
             finished_tasks: Vec::new(),
             ratio_collected: None,
             harness_text: String::new(),

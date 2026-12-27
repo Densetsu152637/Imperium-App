@@ -458,6 +458,18 @@ small one. The state is not shown in the desktop. The tool schema export
 (`schemas/tools/index.json`) lists `update_state` and `request_clarification` as available
 because it is static; the engine offers them only as described above.
 
+**Ratio programs (TSC/8).** With `harness.task_scope` on, a harness program has
+`context.scope_open(title)`, `context.scope_close(id)` and `context.recall(id|path|query, part?,
+range?)`; without it each is `Unsupported`, and so are `context.cull_candidates` and
+`context.cull` for now. A scope is what the frame's current conversation gained between open and
+close, copied (not removed) into the session's scope store under a key of the agent and the
+frame's conversation owner, so no program names another agent's or frame's scope, and
+`recall_scope` does not reach them. Each copy's fingerprint is journalled. Recall returns
+`Untrusted<Str>` in the frame `recall_scope` uses; every part is untrusted, parts of a labelled
+conversation are withheld (labelled text is never written), and a frame whose tools lack
+`recall_scope` is refused. `range` is an offset, `offset:limit` or `{"offset":n,"limit":m}`. A
+restart closes scopes left open without storing them.
+
 ### Tool-call repair (implemented)
 
 A small local model sometimes writes a call the server did not turn into `tool_calls`, names a
