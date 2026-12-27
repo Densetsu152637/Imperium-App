@@ -58,6 +58,11 @@ export function parseSlash(text: string): ParsedSlash | null {
   return command ? { command: command.name, rest: (match[2] ?? "").trim() } : null;
 }
 
+/** The folder of a typed `/add-dir <folder>`, which grants one and sends no message; null otherwise. */
+export function parseAddFolder(text: string): string | null {
+  return /^\/add-dir\s+(\S.*)$/.exec(text.trim())?.[1] ?? null;
+}
+
 /** The `session.builtin` request for a parsed command line. */
 export function builtinParams(sessionId: string, builtin: BuiltinCommand, args: string): SessionBuiltinParams {
   return { session_id: sessionId, command: builtin, ...(args ? { args } : {}) };
