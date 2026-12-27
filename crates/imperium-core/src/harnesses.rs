@@ -8,6 +8,7 @@
 //! | a bare name | `std`, then `user` | as found |
 //! | `plugin:<plugin>/<name>` | `harnesses/<name>/` of an enabled, approved plugin ([`Sources`]) | `plugin` |
 //! | `project:<name>` | `.imperium/harnesses/<name>/` of a project in `ratio.trusted_projects` ([`Sources`]) | `project` |
+//! | `pack:<pack>/<name>` | a workflow pack's `ratio.packages`, once approved ([`pack`]) | `pack` |
 //! | a path ending `.ratio` | the file's own folder, the file its entry | `user` under `<config>/harnesses/`, else `project` |
 //!
 //! A path is judged on its canonical form, so `<config>/harnesses/../x.ratio` is outside the
@@ -42,6 +43,8 @@ use imperium_engine::ratio::lang::{
 };
 use imperium_engine::ratio::{Program, compile};
 
+pub mod pack;
+
 /// The packages this build ships: `(package, file, source)`, from `harnesses/` at build time.
 const SHIPPED: &[(&str, &str, &str)] = include!(concat!(env!("OUT_DIR"), "/shipped_harnesses.rs"));
 
@@ -65,6 +68,9 @@ pub struct Sources {
     plugins: BTreeMap<String, PathBuf>,
     /// The project folder whose `.imperium/harnesses/` loads.
     project: Option<PathBuf>,
+    /// The workflow packs' packages, and what the user approved of them.
+    packs: Vec<pack::PackSource>,
+    approvals: pack::Approvals,
 }
 
 impl Sources {
@@ -77,6 +83,18 @@ impl Sources {
     #[must_use]
     pub fn with_plugins(mut self, plugins: impl IntoIterator<Item = (String, PathBuf)>) -> Sources {
         self.plugins.extend(plugins);
+        self
+    }
+
+    /// Adds workflow packs' packages; one runs only at a hash in `approvals`.
+    #[must_use]
+    pub fn with_packs(
+        mut self,
+        packs: impl IntoIterator<Item = pack::PackSource>,
+        approvals: pack::Approvals,
+    ) -> Sources {
+        self.packs.extend(packs);
+        self.approvals = approvals;
         self
     }
 
@@ -647,6 +665,7 @@ pub fn resolve_in(spec: &str, config_dir: &Path, sources: &Sources) -> Result<Re
         Some(("user", name)) => user_package(name, config_dir, sources)?
             .ok_or_else(|| format!("no package `user:{name}` in your harnesses or Imperium's")),
         Some(("plugin", rest)) => plugin_package(spec, rest, config_dir, sources),
+        Some(("pack", rest)) => pack::resolve(spec, rest, sources),
         Some(("project", name)) => project_package(spec, name, config_dir, sources),
         Some((source, _)) => Err(format!(
             "`{spec}`: packages from `{source}` load in a later RatioHost stage; use a `std:`, \
@@ -1155,6 +1174,10 @@ pub fn list(config_dir: &Path, offered_by: &[String], sources: &Sources) -> Vec<
             active,
         ));
     }
+    for (name, result) in pack::every(sources) {
+        let path = result.as_ref().ok().and_then(|found| found.path.clone());
+        out.push(listed(name, "pack", path, result, offered_by, true));
+    }
     for (source, label) in sources.sources() {
         let Some(folder) = sources.folder(&source) else {
             continue;
@@ -1343,6 +1366,10 @@ pub(crate) fn trust_sites(
         Some(path) if !path.is_dir() => Some(file_package(path, name)?),
         _ => None,
     };
+    if resolved.source == "pack" {
+        // Its imports resolve in its pack alone, so a `user:` registry cannot read it again.
+        return pack::trust_sites(resolved, sources);
+    }
     let registry = UserRegistry::new(config_dir, primary, sources)?;
     let qualified = lang::QualifiedName::parse(name).map_err(|e| format!("{name}: {e:?}"))?;
     let checked = lang::harnesses_check(&registry, &lang::StdRegistry::embedded(), &qualified);

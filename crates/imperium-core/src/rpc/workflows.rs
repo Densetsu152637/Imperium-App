@@ -133,9 +133,19 @@ impl DaemonState {
                 "std" => WorkflowSource::Std,
                 "user" | "user (shipped)" => WorkflowSource::User,
                 "project" => WorkflowSource::Project,
+                // The protocol has no pack source; `meta.pack` says what it is.
+                "pack" => WorkflowSource::User,
                 _ => return None,
             };
-            let (meta, args_schema) = contract(package.path.as_deref());
+            let (mut meta, args_schema) = contract(package.path.as_deref());
+            if let Some(pack) = crate::harnesses::pack::describe(&package.name, &sources) {
+                let mut object = match meta.take() {
+                    Some(Value::Object(object)) => object,
+                    _ => serde_json::Map::new(),
+                };
+                object.insert("pack".to_owned(), pack);
+                meta = Some(Value::Object(object));
+            }
             Some(WorkflowInfo {
                 name: package.name,
                 source,

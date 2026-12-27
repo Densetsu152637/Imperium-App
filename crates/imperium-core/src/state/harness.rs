@@ -350,6 +350,19 @@ impl DaemonState {
         if let Some(project) = project {
             sources = sources.with_project(project, &user.ratio.trusted_projects);
         }
+        if settings.workflow.enabled {
+            let inputs = self.pack_inputs(&settings.workflow);
+            let dir = project.unwrap_or_else(|| self.paths.config_dir());
+            if let Some(index) = imperium_policy::packs::resolve(&inputs, dir).index {
+                sources = sources.with_packs(
+                    index
+                        .packs()
+                        .iter()
+                        .map(crate::harnesses::pack::PackSource::from),
+                    crate::harnesses::pack::approvals(self.paths.data_dir()),
+                );
+            }
+        }
         sources
     }
 
