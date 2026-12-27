@@ -88,6 +88,8 @@ pub enum Class {
     Search,
     /// The built-in reference MCP server (`lookup`): capped, at below-normal priority.
     Lookup,
+    /// A language server.
+    Lsp,
     Internal,
     Model,
 }
@@ -106,6 +108,7 @@ impl Class {
             Self::Browser => "browser",
             Self::Search => "search",
             Self::Lookup => "lookup",
+            Self::Lsp => "lsp",
             Self::Internal => "internal",
             Self::Model => "model",
         }

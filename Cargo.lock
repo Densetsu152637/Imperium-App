@@ -3126,6 +3126,7 @@ dependencies = [
  "imperium-ipc",
  "imperium-limits",
  "imperium-local",
+ "imperium-lsp",
  "imperium-mcp",
  "imperium-media",
  "imperium-memory",

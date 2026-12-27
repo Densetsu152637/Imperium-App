@@ -36,6 +36,7 @@ pub mod harnesses;
 mod hub_tags;
 mod initiative;
 mod knowledge;
+mod lang;
 mod lifetime;
 pub mod limits;
 mod llama_runtime;
