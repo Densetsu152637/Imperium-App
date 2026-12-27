@@ -19,6 +19,7 @@
 
 mod audit;
 mod availability;
+mod cache;
 mod channel;
 mod client;
 mod desk;

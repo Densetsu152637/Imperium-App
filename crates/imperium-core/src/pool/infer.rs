@@ -98,10 +98,15 @@ pub(super) trait Runner: Send + Sync + 'static {
     fn run(&self, infer: PoolInfer, deltas: Deltas) -> Running;
 }
 
+/// Answers one snapshot request of the other computer.
+pub(super) type Files = Arc<dyn Fn(PoolRequest) -> Result<Value, String> + Send + Sync>;
+
 /// The calls of one channel, on the computer that takes them. Dropped with the channel, which
 /// stops every one and frees its slot.
 pub(super) struct Calls {
     runner: Arc<dyn Runner>,
+    /// What answers the snapshot requests; without it they are refused.
+    files: Option<Files>,
     /// How long a call goes on without the other computer being heard.
     lease: Duration,
     heard: Arc<Mutex<Instant>>,
@@ -116,6 +121,7 @@ impl Calls {
         let (out, replies) = mpsc::unbounded_channel();
         Calls {
             runner,
+            files: None,
             lease,
             heard: Arc::new(Mutex::new(Instant::now())),
             arriving: HashMap::new(),
@@ -123,6 +129,12 @@ impl Calls {
             out,
             replies,
         }
+    }
+
+    /// Answers the snapshot requests with `files`, which may block.
+    pub(super) fn with_files(mut self, files: Files) -> Self {
+        self.files = Some(files);
+        self
     }
 
     /// The other computer was heard: the leases are renewed.
@@ -169,10 +181,35 @@ impl Calls {
 
     fn start(&mut self, id: u64, body: &str) {
         let out = self.out.clone();
-        let Ok(PoolRequest::Infer(infer)) = serde_json::from_str(body) else {
-            let why = "this version of Imperium takes no such request yet";
-            let _ = out.send(json!({REPLY: {"id": id, "error": why}}));
-            return;
+        let why = "this version of Imperium takes no such request yet";
+        let infer = match (serde_json::from_str(body), &self.files) {
+            (Ok(PoolRequest::Infer(infer)), _) => infer,
+            (
+                Ok(
+                    request @ (PoolRequest::SnapshotHave(_)
+                    | PoolRequest::SnapshotPut(_)
+                    | PoolRequest::Forget(_)),
+                ),
+                Some(files),
+            ) => {
+                let files = Arc::clone(files);
+                let task = tokio::task::spawn_blocking(move || {
+                    let reply = match files(request) {
+                        Ok(mut reply) => {
+                            reply["id"] = json!(id);
+                            reply
+                        }
+                        Err(error) => json!({"id": id, "error": error}),
+                    };
+                    let _ = out.send(json!({REPLY: reply}));
+                });
+                self.running.insert(id, task.abort_handle());
+                return;
+            }
+            _ => {
+                let _ = out.send(json!({REPLY: {"id": id, "error": why}}));
+                return;
+            }
         };
         let (deltas, mut fragments) = mpsc::unbounded_channel::<(bool, String)>();
         let mut running = self.runner.run(infer, deltas);

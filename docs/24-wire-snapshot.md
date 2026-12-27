@@ -45,3 +45,16 @@ wire commit the worker says it holds. A plain folder is committed to a throwaway
 goes through the same filters and scans and leaves as a tar of at most 200 MiB, without its
 links. A folder inside a git repository is refused. The record of what each worker was sent is
 in `<data>/pool/snapshots/`.
+
+### On the worker
+
+`pool/cache.rs` answers `pool.snapshot_have`, `pool.snapshot_put` and `pool.forget` from
+`<data>/pool/cache/<peer>/`; a computer reaches only its own. Uploads come in order, in pieces
+that fit one 256 KiB chunk, and are refused over `pool.worker.max_upload_mb` or while the computer
+takes no work. Over `pool.worker.cache_max_mb` the sender's oldest project is evicted. A bundle is
+unpacked with object checks in a repository of its own first: only files and links with names that
+are safe on every system are taken. A tar may hold only plain files and folders with such names.
+
+A checkout goes into an empty folder the caller names. A commit's task git folder is
+`<data>/pool/git/<task>`, borrows the cache's objects, and is driven in git's pool mode: no system
+or user configuration, no hooks, no fsmonitor, links written as plain files, bytes not converted.

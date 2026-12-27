@@ -71,7 +71,7 @@ pub(super) struct Known {
 
 impl Known {
     /// Test switch: the known values alone.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "pool"))]
     pub(super) fn of(values: &[&str]) -> Known {
         let mut known = Known::default();
         for value in values {
