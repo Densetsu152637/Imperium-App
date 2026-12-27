@@ -2,7 +2,7 @@
 //! the files on disk are that package.
 //!
 //! The package is data (`house_models.json`), and there is none yet: nothing is offered, nothing
-//! is downloaded, and a model called [`ALIAS`] does not load. A package without an `https`
+//! is downloaded, and nothing loads from the package folder. A package without an `https`
 //! address and a SHA-256 for every file is not offered at all. Files are kept only when they hash
 //! to the package, and hashed again before each load.
 
@@ -171,12 +171,12 @@ pub fn verify(package: &Package, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether a load is one of the approved package's: the alias, or a file in its folder.
-pub fn governed(model_id: &str, model_path: &Path) -> bool {
-    model_id.eq_ignore_ascii_case(ALIAS)
-        || model_path
-            .parent()
-            .is_some_and(|dir| dir.ends_with(Path::new(FOLDER).join(ALIAS)))
+/// Whether a file claims to be the approved package, by being in its folder. A model of the
+/// user's own that happens to be called [`ALIAS`] is not one and loads as theirs.
+pub fn governed(model_path: &Path) -> bool {
+    model_path
+        .parent()
+        .is_some_and(|dir| dir.ends_with(Path::new(FOLDER).join(ALIAS)))
 }
 
 /// The check before a [`governed`] model loads. `runtime` is the version of the `ncm-server`
@@ -334,15 +334,12 @@ mod tests {
     }
 
     #[test]
-    fn only_the_alias_and_the_package_folder_are_governed() {
-        assert!(governed(ALIAS, Path::new("/m/x.gguf")));
-        assert!(governed(
-            "w",
-            &package_dir(Path::new("/d")).join("w.safetensors")
-        ));
-        assert!(!governed(
-            "princeps-ncm-250m",
-            Path::new("/models/princeps/p.safetensors")
-        ));
+    fn only_the_package_folder_is_governed() {
+        let inside = package_dir(Path::new("/d")).join("w.safetensors");
+        assert!(governed(&inside));
+        assert!(check_launch(&Catalogue::default(), &inside, Some("v1"), 10).is_err());
+        // The user's own files, also one named like the package.
+        assert!(!governed(Path::new("/m/princeps.gguf")));
+        assert!(!governed(Path::new("/models/princeps/p.safetensors")));
     }
 }

@@ -1726,9 +1726,10 @@ baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
   and the memory it needs. It holds none yet. `models.house` offers a package only when every
   file has a source; `models.install_house` (the user's own call, like `models.download`)
   downloads it into `<download folder>/house/princeps/`, deleting a file that does not hash.
-  A model named `princeps`, or in that folder, loads only when every file still matches, on the
+  A file in that folder loads only when every file still matches, on the
   named release and within its context. Knowledge agents prefer a `princeps` row, then Emperor,
-  unless `routing.knowledge_model` or a rule says otherwise.
+  unless `routing.knowledge_model` or a rule says otherwise. A model of the user's own that is
+  called `princeps` loads as any of their models does.
 - **Trust anchor.** The design rests on the data folder, and its protection is in place
   (#304, #330): `<data>/runtimes/` (`ncm-server/user.json` and the copies included) is refused to
   agent file tools in every mode, and a command line naming it asks every time in modes that

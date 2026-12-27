@@ -235,9 +235,9 @@ impl ProcessLauncher {
         } else {
             None
         };
-        // The approved package's alias and folder load only as the package: every file as
+        // The approved package's folder loads only as the package: every file as
         // approved, on the `ncm-server` release it names, within its context.
-        if crate::house::governed(&spec.model_id, &spec.model_path) {
+        if crate::house::governed(&spec.model_path) {
             let runtime = ncm
                 .as_ref()
                 .and_then(|verified| verified.approval.version.clone());
