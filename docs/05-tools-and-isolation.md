@@ -404,7 +404,7 @@ Browser tools (the readers above, `browser_open`, `browser_navigate`, the input 
 `browser_batch`) drive Chrome,
 Chromium, or Edge over the DevTools Protocol, found in the usual install locations or set with
 `web.browser_path`. The browser runs with its own profile under `<data>/browser` (never the
-user's profile, so no saved logins), headless by default (`web.headless`), started on first use
+user's profile, so no saved logins), always headless, started on first use
 and shared by a session's agents. Starting it waits for the browser's own start-up to finish (a
 fresh profile can take it 10 to 45 s on a slow machine; the wait is up to 90 s) so that the first
 page opens at normal speed. Opening a page follows the `web_fetch` domain rule; every input that does something on the page
@@ -431,7 +431,7 @@ mode a profile folder and process of its own that end with the session: the proc
 included, is ended and waited for (a process group on Unix, a job object on Windows), and the
 folder is removed after that, when the session is archived or deleted. A start also removes the
 folders no one can be using (a throwaway one left by a daemon that stopped, a per-session one of a
-deleted session). Changing `web.headless` or `web.browser_path` ends the running browsers the
+deleted session). Changing `web.browser_path` ends the running browsers the
 same way, and they start again under the new settings on their next use. At most four sessions
 share a process and two processes run at once; a session that finds the limit is told so, and a
 session's context closes after ten idle minutes (the next browser tool starts a new one). The
@@ -3635,3 +3635,30 @@ listener ([02](02-architecture.md#remote-tls-listener)) is reached directly, wit
   still send remote subagents to hosted endpoints or to local-machine models when the user
   allows cross-host routing.
 - Model folders, runtimes, and isolation tiers on a host are configured on that host.
+
+#### What the agent's input may not do (implemented)
+
+Before an input is approved, and again before it runs, the element it lands on (by ref, by point
+or the focused one) is read from the page.
+
+- Nothing is typed, set or pasted into a password, one-time code, card, CVC, IBAN or SSN field;
+  the refusal points to `browser_handoff`.
+- Clicks, typing and keys in a reCAPTCHA, hCaptcha, Turnstile or Arkose frame or challenge page
+  are refused.
+- A consequential step (buy, pay, order, checkout, subscribe, send, post, publish, delete,
+  remove, confirm, transfer, accept, agree, sign up, create account; or submitting a form that
+  holds a credential or payment field) asks every time, also on an always-allowed site, under
+  allow rules and in full mode, and is refused in an unattended run. So does an input into a
+  frame that cannot be read. If the element changes after the approval, the call is refused.
+
+The words are English only. A batch in a session without site grants is approved as a whole. A
+page script that moves the focus while text is being typed is not caught.
+
+#### Handing the browser to the user (implemented)
+
+`browser_handoff` (`reason`, `timeout` 30 to 1800 seconds, default 600) asks, gives the browser to
+the user and waits for *Give back* without holding the browser. On timeout or cancel, control
+returns to the agent unless the user had started using the browser. It is refused inside
+`browser_batch` and in unattended runs. `web.headless` is still read but ignored: the browser is
+always headless.
+
