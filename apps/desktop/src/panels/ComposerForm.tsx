@@ -7,6 +7,7 @@ import { Tooltip } from "../components/Tooltip";
 import type { useSettings } from "../settings/settings";
 import { formatElapsed } from "../sessions/voice";
 import { microphoneLive } from "../sessions/capture";
+import { consentText } from "../sessions/voiceConsent";
 import { sendKeyLabel } from "./composerSend";
 import { useId, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import type { useComposerCompletions } from "./composerCompletions";
@@ -15,7 +16,7 @@ import type { useComposerVoice } from "./composerVoice";
 type Voice = ReturnType<typeof useComposerVoice>;
 type Settings = ReturnType<typeof useSettings>;
 
-export function ComposerVoiceStatus({ ptt, now, dispatch, notice, dismissNotice, mode }: Voice) {
+export function ComposerVoiceStatus({ ptt, now, dispatch, consent, notice, dismissNotice, mode }: Voice) {
   const live = useSyncExternalStore(microphoneLive.subscribe, microphoneLive.get, microphoneLive.get);
   return (
     <>
@@ -40,6 +41,20 @@ export function ComposerVoiceStatus({ ptt, now, dispatch, notice, dismissNotice,
               <IconButton icon={X} label="Dismiss" size="sm" onClick={() => dispatch({ type: "dismiss" })} />
             </>
           )}
+        </div>
+      )}
+      {consent && (
+        <div className="ptt-status consent" role="alertdialog" aria-label="Send speech to a hosted service">
+          <span>{consentText(consent.ask)}</span>
+          <button type="button" onClick={() => consent.answer("once")}>
+            Allow once
+          </button>
+          <button type="button" onClick={() => consent.answer("always")}>
+            Always for this endpoint
+          </button>
+          <button type="button" onClick={() => consent.answer(null)}>
+            Cancel
+          </button>
         </div>
       )}
       {notice && (

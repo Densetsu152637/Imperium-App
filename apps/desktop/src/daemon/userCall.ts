@@ -179,6 +179,8 @@ export const GATED_METHODS = [
   "files.locate",
   "files.stat",
   "harnesses.check",
+  "voice.consent_grant",
+  "voice.consent_revoke",
 ] as const;
 
 export type GatedMethod = (typeof GATED_METHODS)[number];

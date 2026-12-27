@@ -274,6 +274,24 @@ impl Connection {
                     params.confirm_budget,
                 )
             }),
+            VoiceTarget::NAME => call::<VoiceTarget>(c.params.take(), |params| {
+                Ok(crate::voice_consent::target(&self.state, params.kind))
+            }),
+            VoiceConsentList::NAME => call::<VoiceConsentList>(c.params.take(), |_| {
+                Ok(VoiceConsentListResult {
+                    consents: crate::voice_consent::list(self.state.data_dir()),
+                })
+            }),
+            VoiceConsentGrant::NAME => call::<VoiceConsentGrant>(c.params.take(), |params| {
+                self.user_only("allow speech to be sent to a hosted service")?;
+                crate::voice_consent::grant(self.state.data_dir(), &params)?;
+                Ok(Accepted::default())
+            }),
+            VoiceConsentRevoke::NAME => call::<VoiceConsentRevoke>(c.params.take(), |params| {
+                self.user_only("change where speech may be sent")?;
+                crate::voice_consent::revoke(self.state.data_dir(), &params)?;
+                Ok(Accepted::default())
+            }),
             VoiceTranscribe::NAME => {
                 call_later::<VoiceTranscribe, _>(c.params.take(), c.later, |params| {
                     crate::attachments::transcribe(Arc::clone(&self.state), params)

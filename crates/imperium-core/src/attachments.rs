@@ -13,6 +13,7 @@ use imperium_config::VoiceTranscription;
 use imperium_engine::Session;
 use imperium_media::attachments::{self, AttachmentError, Source, Staging};
 use imperium_protocol::jsonrpc::{ErrorObject, codes};
+use imperium_protocol::methods::VoiceKind;
 use imperium_protocol::methods::{
     SessionAttachParams, SessionAttachResult, SessionFile, SessionFilesParams, SessionFilesResult,
     VoiceTranscribeParams, VoiceTranscribeResult,
@@ -251,10 +252,32 @@ pub(crate) async fn transcribe(
     }
     let name = imperium_media::recording_name(&params.mime);
     let text = match media {
-        Some(media) => media
-            .transcribe_bytes(&reqwest::Client::new(), audio, name)
-            .await
-            .map_err(|error| ErrorObject::new(codes::INTERNAL_ERROR, error.to_string()))?,
+        Some(media) => {
+            // The gate sees the endpoint as it is configured now, and hands out the only client
+            // the audio may be sent with.
+            let endpoint = state
+                .settings()
+                .media
+                .transcription
+                .as_ref()
+                .map(|t| t.endpoint.clone());
+            let (Some(endpoint), Some(service)) = (endpoint, media.transcription.as_ref()) else {
+                return Err(ErrorObject::new(
+                    codes::INVALID_PARAMS,
+                    "speech-to-text is not set up",
+                ));
+            };
+            let http = crate::voice_consent::gate(
+                state.data_dir(),
+                &endpoint,
+                &service.base_url,
+                VoiceKind::Audio,
+            )?;
+            media
+                .transcribe_bytes(&http, audio, name)
+                .await
+                .map_err(|error| ErrorObject::new(codes::INTERNAL_ERROR, error.to_string()))?
+        }
         None => crate::voice::transcribe(&state, audio, name).await?,
     };
     Ok(VoiceTranscribeResult {

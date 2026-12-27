@@ -41,6 +41,7 @@ import { wideningCaller } from "../daemon/userCall";
 import { ModsSection } from "./ModsSection";
 import { AgentChangesSection } from "./AgentChangesSection";
 import { PermissionsSection } from "./PermissionsSection";
+import { VoiceConsents } from "./VoiceConsents";
 import { DataSection } from "./DataSection";
 import { AboutSection } from "./AboutSection";
 import { daemonKey, type Status } from "../shared/ConnectionBanner";
@@ -386,6 +387,7 @@ export function SettingsWindow(props: Props) {
           <>
             {fieldRows(FIELDS.filter((field) => field.section === section))}
             {section === "notifications" && <NotificationExtras />}
+            {section === "media" && <VoiceConsents client={paneClient} />}
           </>
         );
     }

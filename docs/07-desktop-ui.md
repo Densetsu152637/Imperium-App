@@ -2685,6 +2685,14 @@ The audio goes to the daemon (`voice.transcribe`), which sends it to the
 OpenAI-compatible `/audio/transcriptions` endpoint configured as `[media.transcription]` (see
 [media](09-media-generation.md)); without one the status line says speech-to-text is not set up.
 
+**Consent before speech leaves this computer.** A hosted speech request to a host that is not this
+machine needs a consent for that endpoint, origin and kind (recorded audio or reply text), else the
+daemon refuses it (`VOICE_CONSENT_REQUIRED`) and sends nothing. After something you did in a visible
+window the app shows a card: Allow once, Always for this endpoint, or Cancel. Loopback endpoints and
+local engines never ask. "Always" is kept in `voice-consent.json` in the data folder (only your own
+process can change it; a missing or unreadable file means no consent) and listed, removable, under
+Settings, Media and voice. Speech requests follow no redirect and use no proxy.
+
 **Local whisper (implemented).** With `[voice] transcription = "local"` (default `hosted`) the
 daemon transcribes on this machine instead: it runs whisper.cpp's `whisper-server` as a
 supervised child process and sends the recording to its OpenAI-compatible

@@ -4,6 +4,9 @@ import { readBase64 } from "../sessions/attachments";
 import type { DaemonClient } from "@imperium/client";
 import type { useSettings } from "../settings/settings";
 import { Recorder, onWindowClose } from "../sessions/capture";
+import { sendWithConsent, type ConsentAsk, type ConsentChoice } from "../sessions/voiceConsent";
+import { callGated } from "../daemon/userCall";
+import type { VoiceTargetResult } from "@imperium/protocol";
 import {
   DEFAULT_VOICE_INPUT,
   insertTranscript,
@@ -43,6 +46,22 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
   const input = useRef(DEFAULT_VOICE_INPUT);
   const [notice, setNotice] = useState<string | null>(null);
 
+  // The consent card, while the daemon's refusal waits for the user's answer.
+  const [consent, setConsent] = useState<{ ask: ConsentAsk; answer: (choice: ConsentChoice) => void } | null>(null);
+  const choose = useCallback(
+    (ask: ConsentAsk) =>
+      new Promise<ConsentChoice>((resolve) => {
+        setConsent({
+          ask,
+          answer: (choice) => {
+            setConsent(null);
+            resolve(choice);
+          },
+        });
+      }),
+    [],
+  );
+
   const readInput = useCallback(() => {
     void client
       ?.call<ConfigDescribeResult>("config.describe", {})
@@ -62,10 +81,19 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
       await starting.current;
       const audio = await recorder.current.stop();
       if (!client) throw new Error("Not connected to the daemon");
-      const result = await client.call<VoiceTranscribeResult>("voice.transcribe", {
-        audio: await readBase64(audio),
-        mime: audio.type || "audio/webm",
+      const recording = { audio: await readBase64(audio), mime: audio.type || "audio/wav" };
+      const result = await sendWithConsent({
+        kind: "audio",
+        visible: document.visibilityState === "visible",
+        send: () => client.call<VoiceTranscribeResult>("voice.transcribe", recording),
+        target: () => client.call<VoiceTargetResult>("voice.target", { kind: "audio" }),
+        choose,
+        grant: (params) => callGated(client, "voice.consent_grant", params),
       });
+      if (result === null) {
+        dispatch({ type: "done" });
+        return;
+      }
       const caret = field.current?.selectionStart ?? Number.MAX_SAFE_INTEGER;
       recordInto.current((current) => {
         const next = insertTranscript(current, caret, result.text);
@@ -80,7 +108,7 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
       dispatch({ type: "failed", message: transcribeError(error) });
     }
     // `dispatch` (declared below) reads only refs, so this need not change with it.
-  }, [client]);
+  }, [client, choose]);
 
   const dispatch = useCallback(
     (event: PttEvent) => {
@@ -143,7 +171,7 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
     };
   }, [sessionId]);
 
-  return { ptt, now, pttRef, dispatch, notice, dismissNotice: () => setNotice(null), mode: () => input.current.mode };
+  return { ptt, now, pttRef, dispatch, consent, notice, dismissNotice: () => setNotice(null), mode: () => input.current.mode };
 }
 
 type TalkKeys = Pick<VoiceInputs, "hidden" | "shortcut" | "root"> & {
