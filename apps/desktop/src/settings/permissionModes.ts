@@ -2,7 +2,7 @@
 // Settings → Permissions (the mode new sessions start in) and the session footer's mode picker.
 
 /** A permission mode, as `permissions.mode` and `session.control` `set_permission_mode` take it. */
-export type PermissionMode = "ask" | "default" | "auto" | "accept_edits" | "plan" | "full";
+export type PermissionMode = "ask" | "default" | "auto" | "accept_edits" | "plan" | "dont_ask" | "full";
 
 /** Each mode's name and what it does, in the order the pickers list them. */
 export const PERMISSION_MODES: readonly { value: PermissionMode; label: string; description: string }[] = [
@@ -14,7 +14,10 @@ export const PERMISSION_MODES: readonly { value: PermissionMode; label: string; 
   { value: "full", label: "Full access", description: "Everything runs except what deny rules or the safety floor stop" },
 ];
 
+/** Not offered by the pickers (the engine holds it as strictly as plan); shown for a session already in it. */
+export const DONT_ASK_MODE = { value: "dont_ask", label: "Don't ask", description: "As strict as Plan only: no writes or commands" } as const;
+
 /** A mode's name ("Ask by rules" for `default`); an unknown value is shown as it came. */
 export function permissionModeLabel(mode: string): string {
-  return PERMISSION_MODES.find((entry) => entry.value === mode)?.label ?? mode;
+  return [...PERMISSION_MODES, DONT_ASK_MODE].find((entry) => entry.value === mode)?.label ?? mode;
 }
