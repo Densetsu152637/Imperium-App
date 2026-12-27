@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 use super::*;
 use crate::bundle::{Since, import};
 use crate::handover::{Epoch, FarSide, Request, VERSION};
+use imperium_protocol::session::{AgentEvent, ROOT_AGENT, SessionEvent};
 
 /// A staged copy that was not activated in this long holds no new work and is dropped.
 const STAGED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
@@ -205,6 +206,7 @@ impl DaemonState {
         if bundle.manifest.session_id != id {
             return Err("the bundle is of another session".into());
         }
+        self.may_read_here(&bundle)?;
         let events = bundle
             .files
             .get("journal.jsonl")
@@ -219,6 +221,32 @@ impl DaemonState {
             events: events as u64,
         };
         self.put_handover(id, &staged, "staged")
+    }
+
+    /// The model that will read a handed-over conversation here is the one its journal switched
+    /// to, else this computer's default. A hosted one that was not already reading it is
+    /// refused: nothing here may send the conversation somewhere new without the user.
+    fn may_read_here(&self, bundle: &import::Checked) -> Result<(), String> {
+        let journal = bundle.files.get("journal.jsonl").map(|bytes| &bytes[..]);
+        let switched = String::from_utf8_lossy(journal.unwrap_or_default())
+            .lines()
+            .rev()
+            .filter_map(|line| serde_json::from_str::<AgentEvent>(line).ok())
+            .find_map(|event| match event.event {
+                SessionEvent::ModelChanged { to, .. } if event.agent_id == ROOT_AGENT => Some(to),
+                _ => None,
+            });
+        // With no model at all the session waits for one.
+        match self.resolve_model(switched.as_deref()) {
+            Ok(model) if !model.local && !bundle.manifest.models.contains(&model.spec) => {
+                Err(format!(
+                    "the other computer would read the conversation with {}, a hosted model that \
+                     has not read it: choose a local model or the session's own as its default",
+                    model.spec
+                ))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// `activate`, `release`, `cancel` and `freeze`: what [`FarSide`] makes of `request`. A

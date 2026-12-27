@@ -41,6 +41,16 @@ fn secret_file(folder: &Path, name: &str, value: &str) {
 }
 
 fn daemon(home: &Path, model: &str, server: bool, extra: &str) -> Arc<DaemonState> {
+    daemon_with(home, model, "fake:m", server, extra)
+}
+
+fn daemon_with(
+    home: &Path,
+    model: &str,
+    default: &str,
+    server: bool,
+    extra: &str,
+) -> Arc<DaemonState> {
     let marker = home
         .join("secrets")
         .join("restore-marker")
@@ -48,7 +58,7 @@ fn daemon(home: &Path, model: &str, server: bool, extra: &str) -> Arc<DaemonStat
         .to_string()
         .replace('\\', "/");
     let mut settings = common::config::settings(format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{model}\"\n\
+        "[models]\ndefault = \"{default}\"\n[endpoints.fake]\nbase_url = \"{model}\"\n\
          [workflow]\nenabled = false\n[memory]\nenabled = false\n\
          [handover]\naccept = {server}\nmarker_file = \"{marker}\"\n{extra}"
     ));
@@ -72,7 +82,11 @@ struct Far {
 
 impl Far {
     async fn start(dir: &Path, model: &str) -> Far {
-        let state = daemon(dir, model, true, "");
+        Far::start_with(dir, model, "fake:m").await
+    }
+
+    async fn start_with(dir: &Path, model: &str, default: &str) -> Far {
+        let state = daemon_with(dir, model, default, true, "");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let token = AccessToken::generate().unwrap();
@@ -310,6 +324,17 @@ async fn a_far_side_killed_between_any_two_steps_goes_on_from_there() {
         session_id: id.clone(),
         epoch: 1,
     };
+
+    // A far side whose default is a hosted model that never read this conversation takes nothing.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let other = Far::start_with(elsewhere.path(), &model, "fake:other").await;
+    let refused = other
+        .client()
+        .await
+        .call::<HandoverPut>(put.clone())
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("hosted model"), "{refused}");
 
     let far = Far::start(there.path(), &model).await;
     let mut client = far.client().await;
