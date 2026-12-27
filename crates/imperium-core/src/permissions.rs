@@ -875,6 +875,8 @@ impl TurnCap {
         }
         let original = session.permission_mode();
         let capped = capped_mode(original);
+        // Kept for the gates: a message queued now runs after the cap is gone.
+        permissions.set_mode_after_cap(Some(original));
         session.set_permission_mode(capped);
         Some(Self {
             session: std::sync::Arc::clone(session),
@@ -895,6 +897,8 @@ impl Drop for TurnCap {
         if !permissions.is_capped() && self.session.permission_mode() == self.capped {
             self.session.set_permission_mode(self.original);
         }
+        // After the restore, so no gate sees the capped mode with nothing kept.
+        permissions.set_mode_after_cap(None);
     }
 }
 

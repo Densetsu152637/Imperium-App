@@ -850,8 +850,16 @@ impl DaemonState {
 
     fn runs_without_asking(&self, id: &str) -> bool {
         use imperium_api::PermissionMode::{AcceptEdits, Auto, Full};
-        self.session(id)
-            .is_some_and(|session| matches!(session.permission_mode(), AcceptEdits | Auto | Full))
+        self.session(id).is_some_and(|session| {
+            // Under a turn's cap the mode it gives back counts: what is sent now waits for it.
+            [
+                Some(session.permission_mode()),
+                session.workspace().permissions().mode_after_cap(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|mode| matches!(mode, AcceptEdits | Auto | Full))
+        })
     }
 
     fn reaches_further_beyond_mode(&self, id: &str) -> bool {
