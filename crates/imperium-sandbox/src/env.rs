@@ -78,6 +78,46 @@ pub fn refuse_env_name(name: &str, api_key_env: Option<&str>) -> Result<(), Sand
     Ok(())
 }
 
+/// Names that change what the launcher or the container client does, outside the sandbox.
+const LAUNCHER: &[&str] = &[
+    "LD_",
+    "DYLD_",
+    "DOCKER_",
+    "PODMAN_",
+    "CONTAINER_",
+    "XDG_",
+    "SSL_",
+];
+
+/// Whether a secret the user granted by name may be passed in. The name heuristic does not apply
+/// (the user chose it), but Imperium's own secrets, the sandbox's variables and names that would
+/// change the program that starts the sandbox stay refused.
+///
+/// # Errors
+///
+/// [`SandboxError::EnvRefused`] with the reason.
+pub fn refuse_granted_name(name: &str) -> Result<(), SandboxError> {
+    let identifier = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let upper = name.to_uppercase();
+    if upper.starts_with("IMPERIUM.") || upper.starts_with("IMPERIUM_") {
+        return Err(refuse(name, "it is Imperium's own"));
+    }
+    if !identifier {
+        return Err(refuse(name, "it is not a variable name"));
+    }
+    if FIXED.contains(&upper.as_str()) {
+        return Err(refuse(name, "the sandbox sets it itself"));
+    }
+    if LAUNCHER.iter().any(|prefix| upper.starts_with(prefix))
+        || upper.ends_with("_PROXY")
+        || ["BASH_ENV", "ENV", "IFS"].contains(&upper.as_str())
+    {
+        return Err(refuse(name, "it would change how the sandbox is started"));
+    }
+    Ok(())
+}
+
 /// Builds the environment from nothing: the fixed variables, and only the named ones that the
 /// parent has (`parent` reads the parent's environment).
 ///
@@ -126,4 +166,28 @@ pub fn build_environment(
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod granted_tests {
+    use super::refuse_granted_name;
+
+    #[test]
+    fn a_granted_secret_name_passes_but_imperium_and_launcher_names_do_not() {
+        for name in ["FOO_API_KEY", "GH_TOKEN", "AWS_SECRET_ACCESS_KEY"] {
+            assert!(refuse_granted_name(name).is_ok(), "{name}");
+        }
+        for name in [
+            "imperium.remote.noise",
+            "IMPERIUM_TOKEN",
+            "PATH",
+            "LD_PRELOAD",
+            "DOCKER_HOST",
+            "https_proxy",
+            "A=B",
+            "",
+        ] {
+            assert!(refuse_granted_name(name).is_err(), "{name}");
+        }
+    }
 }
