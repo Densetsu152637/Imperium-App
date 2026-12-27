@@ -98,6 +98,7 @@ async fn a_redirect_is_an_error_and_is_not_followed() {
     let media = imperium_media::Media {
         image: None,
         speech: None,
+        video: None,
         transcription: Some(imperium_media::Service {
             base_url: base.clone(),
             api_key: None,
