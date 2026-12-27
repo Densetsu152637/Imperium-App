@@ -444,7 +444,9 @@ def main() -> None:
 
         def record() -> None:
             """What the job records and does not judge."""
-            registered = re.findall(r"watchers\W*(\d+)", (drive.LOGS / "daemon.log").read_text())
+            # Without the log's colour codes, which stand between a field and its value.
+            told_by_daemon = re.sub(r"\x1b\[[0-9;]*m", "", (drive.LOGS / "daemon.log").read_text())
+            registered = re.findall(r"watchers=(\d+)", told_by_daemon)
             told = {
                 "tsserver_can_use_watch_events": any(
                     "--canUseWatchEvents" in line for line in watch.tsserver
