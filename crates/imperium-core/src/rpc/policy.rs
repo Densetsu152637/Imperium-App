@@ -151,6 +151,7 @@ impl Connection {
                 for card in &mut approvals {
                     // What `approvals.respond` below refuses a phone whatever it answers.
                     card.computer_only = card.kind == crate::cas_setup::APPROVAL_KIND
+                        || card.kind == crate::media_sidecar::APPROVAL_KIND
                         || card
                             .session_id
                             .as_deref()

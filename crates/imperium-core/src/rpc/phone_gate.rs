@@ -189,7 +189,7 @@ mod tests {
         );
         let mut phone = Connection::restricted(
             Arc::clone(&state),
-            vec!["system.handshake", "approvals.respond"],
+            vec!["system.handshake", "approvals.respond", "approvals.list"],
         );
         call(
             &mut phone,
@@ -197,6 +197,10 @@ mod tests {
             json!({"client": {"name": "phone", "version": "0"},
                    "protocol": imperium_protocol::PROTOCOL_VERSION}),
         );
+        // The card says so, so the phone draws no buttons that could only fail.
+        let (code, listed) = call(&mut phone, "approvals.list", json!({}));
+        assert_eq!(code, None);
+        assert_eq!(listed["approvals"][0]["computer_only"], true, "{listed}");
         let (code, _) = call(
             &mut phone,
             "approvals.respond",
