@@ -399,38 +399,20 @@ impl Agent {
         let original = tool_input(arguments);
         let mut payload = self.hook_payload(json!({"tool_input": original}));
         self.mark_program_call(&mut payload);
+        // A rewritten call runs the hooks again, so it is allowed or asked about afresh.
         let rewritten = lock(&self.rewritten_from).is_some();
-        if rewritten {
-            return match self
-                .shared
-                .hook_in(&self.workspace, HookEvent::ToolBefore, Some(tool), payload)
-                .await
-            {
-                Verdict::Allow => Hooked::Run,
-                Verdict::Block(reason) => {
-                    Hooked::Blocked(format!("A hook blocked this call: {reason}"))
-                }
-            };
-        }
         let outcome = self
             .shared
             .hook_rewriting_in(&self.workspace, HookEvent::ToolBefore, Some(tool), payload)
             .await;
-        if outcome.verdict == Verdict::Allow && outcome.asks {
-            return Hooked::Ask;
-        }
-        if outcome.verdict == Verdict::Allow
-            && let Some(hook) = outcome.allowed_by
-        {
-            return Hooked::Allowed(hook);
-        }
         match outcome.verdict {
             Verdict::Block(reason) => {
                 Hooked::Blocked(format!("A hook blocked this call: {reason}"))
             }
             Verdict::Allow => match outcome.updated_input {
-                Some(new) if new != original => Hooked::Rewrite(new.to_string()),
-                _ => Hooked::Run,
+                Some(new) if !rewritten && new != original => Hooked::Rewrite(new.to_string()),
+                _ if outcome.asks => Hooked::Ask,
+                _ => outcome.allowed_by.map_or(Hooked::Run, Hooked::Allowed),
             },
         }
     }
