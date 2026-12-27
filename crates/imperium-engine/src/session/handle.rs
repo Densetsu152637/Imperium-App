@@ -621,6 +621,12 @@ impl Session {
         self.workspace.permissions().stored_mode()
     }
 
+    /// Holds every agent of this session to `run`'s gate. Set once, before the first message,
+    /// and never lifted while the session lives.
+    pub fn set_scheduled(&self, run: std::sync::Arc<crate::scheduled::ScheduledRun>) {
+        let _ = self.controls.scheduled.set(run);
+    }
+
     /// Changes the session's permission mode from every agent's next call on, also while a
     /// turn runs.
     pub fn set_permission_mode(&self, mode: PermissionMode) {

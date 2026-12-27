@@ -1070,6 +1070,14 @@ impl Agent {
         if self.turn_declined() {
             return Approval::Declined(None);
         }
+        // A scheduled `auto` run pauses on this request: the user alone answers it, for this one
+        // call, and no rule or session allowance comes of it. A run already over asks nothing.
+        let scheduled = self.scheduled_run();
+        if scheduled.is_some_and(|run| run.tripped() || run.unavailable()) {
+            return Approval::Declined(None);
+        }
+        let sticky = sticky && scheduled.is_none();
+        let user_only = user_only || scheduled.is_some();
         if (!floored && self.shared.pre_approved.contains(tool))
             || (sticky && self.shared.allowed_for_session(tool, target))
         {
@@ -1138,6 +1146,11 @@ impl Agent {
         } else {
             Approval::Allowed
         };
+        if let Some(run) = self.scheduled_run()
+            && matches!(decision, Reply::Decided(PermissionDecision::Allow))
+        {
+            run.note(&self.id, tool, "user", None, None);
+        }
         match decision {
             // The rules of `allow_always` and the mode of `allow_and_switch_mode` are the daemon's to
             // save, from the client's answer (`session.respond`); here both allow this call.
@@ -1375,6 +1388,12 @@ impl Agent {
             }
         };
         let summary = self.annotate(check.summary.clone());
+        if let Some(run) = self.scheduled_run()
+            && check.command.is_some()
+        {
+            run.denied();
+            return finish(false, format!("error: {SCHEDULED_NO_COMMANDS}"));
+        }
         if check.command.is_some() {
             self.shared.activity.note_command();
         } else if provider.server_of(name).is_some() || !provider.read_only(name) {
@@ -1596,6 +1615,9 @@ impl Agent {
         summary: String,
     ) -> Option<Instant> {
         if self.shared.controls.is_stopped() {
+            return None;
+        }
+        if !self.scheduled_admits(tool, &call.function.arguments) {
             return None;
         }
         if let Some(gate) = lock(&self.dispatch_gate).as_ref()
@@ -2021,6 +2043,9 @@ impl Agent {
         if let Some(why) = self.host_tool_refusal(name, tool) {
             return refuse(DeniedBy::Profile, &why);
         }
+        if self.scheduled_run().is_some() {
+            return refuse(DeniedBy::Profile, SCHEDULED_NO_COMMANDS);
+        }
         if let Some(why) = self.profile_refusal(name, &call.function.arguments) {
             return refuse(DeniedBy::Profile, &why);
         }
@@ -2127,6 +2152,9 @@ impl Agent {
 
     /// [`Self::denied`] for a refusal of the permission judge.
     pub(super) fn refusal(&self, why: Refusal, text: String) -> String {
+        if let Some(run) = self.scheduled_run() {
+            run.denied();
+        }
         let by = match why {
             Refusal::Rule => DeniedBy::Rule,
             Refusal::Plan | Refusal::DontAsk => DeniedBy::Mode,
@@ -2774,6 +2802,12 @@ impl Agent {
         if let Some(why) = self.program_refusal(name) {
             return Err(Unrun::Said(format!("error: {why}")));
         }
+        if let Some(run) = self.scheduled_run()
+            && invocation.access() == Access::Execute
+        {
+            run.denied();
+            return Err(Unrun::Said(format!("error: {SCHEDULED_NO_COMMANDS}")));
+        }
         if let Some(why) = self.early_refusal(name, false) {
             return Err(Unrun::Said(why));
         }
@@ -3090,6 +3124,9 @@ pub(super) enum Unrun {
 }
 
 /// What the permission judge is told a built-in call does.
+/// What the model is told of a command in a scheduled `auto` run.
+const SCHEDULED_NO_COMMANDS: &str = "a scheduled run in auto mode runs no commands";
+
 fn call_kind(invocation: &Invocation) -> CallKind {
     match invocation.access() {
         Access::Read => CallKind::Read,
