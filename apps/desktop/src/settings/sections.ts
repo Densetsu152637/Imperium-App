@@ -135,6 +135,7 @@ export const APP_SECTIONS: Section[] = [
   { id: "daemon", label: "Daemon", group: "Imperium" },
   { id: "updates", label: "Updates", group: "Imperium" },
   { id: "connectors", label: "Connectors", group: "Imperium" },
+  { id: "remote", label: "Away from home", group: "Imperium" },
 ];
 
 export const SERVERS_SECTION: Section = { id: "servers", label: "Servers", group: "Agent and daemon" };
@@ -158,6 +159,7 @@ export const PANELS_ICON: LucideIcon = LayoutGrid;
 /** One icon per section, in the same line style as the rest of the app. */
 export const SECTION_ICONS: Record<string, LucideIcon> = {
   general: SlidersHorizontal,
+  remote: Smartphone,
   appearance: Palette,
   chat: MessageSquare,
   notifications: Bell,

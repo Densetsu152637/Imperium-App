@@ -152,6 +152,9 @@ export const wideningCaller = (client: Pick<DaemonClient, "call" | "daemon">): C
  * in `METHODS`, which a test there checks against this list.
  */
 export const GATED_METHODS = [
+  "remote.enable",
+  "remote.disable",
+  "phone.revoke",
   "environments.add_folder",
   "environments.remove_folder",
   "environments.delete",
