@@ -724,7 +724,11 @@ install it at once. **Settings → Updates** (also opened by the version button 
 shows the installed version, when it last checked and when it checks next, and has two buttons:
 **Check for updates** (checks now; a newer build downloads and waits for a restart) and **Check
 and install** (checks now and, when a newer build exists, downloads it, installs it, and
-restarts). It also chooses the channel (main or experimental) and the schedule:
+restarts). It also chooses the channel (main or experimental) and the schedule.
+The channel is the `update.channel` setting that `imperium update` reads (main is `stable`), so
+changing it in either place changes both; a choice saved by an earlier version is carried over once.
+Before an update stops the bundled daemon it asks for the same handoff snapshot as
+`imperium update`:
 
 - **Check automatically:** every day (the default), every 7 days, or every 28 days. The interval
   runs from the last *successful* check, whose time is saved (`update.json` in the app's config
