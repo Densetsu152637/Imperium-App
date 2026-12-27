@@ -95,7 +95,7 @@ impl Loop<'_> {
         let next = if stopped || blocked {
             None
         } else {
-            queue.pop()
+            queue.pop_for_turn()
         };
         if let Some(message) = next {
             return Next::Message(message);
@@ -117,6 +117,7 @@ impl Loop<'_> {
             Some(Command::Message(message)) => {
                 // It may have been chosen while this waited.
                 self.apply_next_model(root);
+                queue.hold(&message);
                 Next::Message(message)
             }
             Some(Command::CancelTurn { cause, reply }) => Next::Cancel(cause, reply),
@@ -405,6 +406,8 @@ impl Loop<'_> {
             Fit::Skip => return Ok(()),
             Fit::Stop => return Err("stopped"),
         }
+        // From here the turn is journalled: the message is no longer one that waits.
+        shared.inboxes.open(ROOT_AGENT).taken();
         if let Err(blocked) = root.could_take(&text) {
             shared.emitter.emit(
                 ROOT_AGENT,
@@ -672,6 +675,7 @@ impl Loop<'_> {
     fn cancel_unstarted(&self, text: &str, attachments: &[Attachment]) {
         let shared = self.shared;
         let cause = shared.controls.cancel_asked().unwrap_or_default();
+        shared.inboxes.open(ROOT_AGENT).taken();
         shared.emitter.emit(
             ROOT_AGENT,
             SessionEvent::TurnStarted {

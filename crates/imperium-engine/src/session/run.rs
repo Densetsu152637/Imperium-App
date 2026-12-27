@@ -149,9 +149,12 @@ pub(super) async fn run(
             Next::Again => continue,
             Next::End(reason) => return session_ended(&shared, &settings.id, reason),
         };
+        // A turn that ended the session before it began leaves its message queued.
         if let Err(reason) = idle.take_turn(&mut root, message).await {
             return session_ended(&shared, &settings.id, reason);
         }
+        // Dropped without a turn (a hook refused it): it does not wait any more.
+        queue.taken();
         held |= idle.latch.as_ref().is_some_and(|latch| latch.held);
     }
 }
