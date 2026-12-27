@@ -206,6 +206,21 @@ TEXT] [profile flags]`, and `imperium env agent rm <env> <agent>` (an agent by n
 earlier `imperium env agent <env> on|off` no longer exists. In the desktop, the
 environment window's *Agents* section lists them with *Add agent*, edit and delete.
 
+#### A daemon restart and an agent's work
+
+- A turn a restart cut off is taken up again by the engine (at most twice, open calls read
+  "outcome unknown", approvals do not carry over). Its work item is not delivered a second time.
+- When the engine gives a turn up, the item waits for you: the agent shows as waiting for you with
+  the calls that finished, and the next item runs. `imperium env agent continue <env> <agent>
+  <item>` sends the work again, under the limit it had; `discard` drops it and records that in the
+  agent's activity. A turn ended by Pause, Stop or a time limit is not delivered again.
+- A session an agent started records the report it owes, by agent id, so the report arrives after a
+  restart, also for a session still waiting for a quiet machine. A record written by an earlier
+  version names nobody: its waiting brief is sent and reported to nobody.
+- The number of sessions started each day is kept in `agent-starts.json` in the data directory. A
+  start counts only once the session exists, and sessions restored after a restart count against
+  the number that may run at once.
+
 #### Agent permission profiles (implemented)
 
 Each agent can carry a **permission profile**: what it may use *beyond* the environment's own

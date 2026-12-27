@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use imperium_cli::client::Client;
 use imperium_protocol::agents::{
-    AgentPermissions, EnvironmentAgent, EnvironmentAgentCreate, EnvironmentAgentCreateParams,
-    EnvironmentAgentDelete, EnvironmentAgentList, EnvironmentAgentListParams, EnvironmentAgentRef,
-    EnvironmentAgentUpdate, EnvironmentAgentUpdateParams, ToolAccess,
+    AgentItemParams, AgentPermissions, EnvironmentAgent, EnvironmentAgentCreate,
+    EnvironmentAgentCreateParams, EnvironmentAgentDelete, EnvironmentAgentItemContinue,
+    EnvironmentAgentItemDiscard, EnvironmentAgentList, EnvironmentAgentListParams,
+    EnvironmentAgentRef, EnvironmentAgentUpdate, EnvironmentAgentUpdateParams, ToolAccess,
 };
 use imperium_protocol::methods::{
     EnvironmentAddFolder, EnvironmentConfigGet, EnvironmentConfigResult, EnvironmentCreate,
@@ -374,6 +375,30 @@ pub fn agent_remove(env: String, agent: String) -> anyhow::Result<()> {
     })
 }
 
+/// Continues or discards work of an agent that waits for the user.
+pub fn agent_item(env: String, agent: String, item: String, discard: bool) -> anyhow::Result<()> {
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let environment_id = resolve(&mut client, &env).await?.id;
+        let agent_id = resolve_agent(&mut client, &environment_id, &agent)
+            .await?
+            .id;
+        let params = AgentItemParams {
+            environment_id,
+            agent_id,
+            item_id: item,
+        };
+        if discard {
+            client.call::<EnvironmentAgentItemDiscard>(params).await?;
+            println!("Discarded.");
+        } else {
+            client.call::<EnvironmentAgentItemContinue>(params).await?;
+            println!("The agent goes on with it.");
+        }
+        Ok(())
+    })
+}
+
 /// `off`, `suggest` or `act`, if given.
 fn parse_initiative(
     text: Option<String>,
@@ -416,6 +441,13 @@ fn describe_agent(agent: &EnvironmentAgent) -> String {
         text.push_str(&format!(
             "    role: {}\n",
             crate::initiative::plain(&agent.role)
+        ));
+    }
+    if let Some(waiting) = &agent.status.waiting_item {
+        text.push_str(&format!(
+            "    waiting for you: {} {}\n",
+            crate::initiative::plain(&waiting.item_id),
+            crate::initiative::plain(&waiting.summary)
         ));
     }
     if let Some(limits) = describe_permissions(&agent.permissions) {
