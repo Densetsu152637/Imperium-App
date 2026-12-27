@@ -8,6 +8,7 @@ import { expectAccessible } from "./a11y.ts";
 import type { FakeDaemon } from "./fake-daemon.ts";
 import { expect, test } from "./fixtures.ts";
 import { messageBox, openApp, panel } from "./journeys/journey.ts";
+import { reduceTransparency, restoreTransparency } from "./transparency.ts";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -73,7 +74,12 @@ test("pair, pair back, pause and revoke one direction", async ({ page, daemon })
   const tower = settings.getByRole("listitem", { name: "Tower" });
   await expect(tower).toContainText("Unreachable");
 
-  await settings.getByRole("switch", { name: "Worker mode" }).check();
+  // The switch shows the daemon's answer, not the click, so `check()` (which wants it on at once) does not fit.
+  const workerMode = settings.getByRole("switch", { name: "Worker mode" });
+  await expect(workerMode).not.toBeChecked();
+  await workerMode.click();
+  await expect(workerMode).toBeChecked();
+  expect(daemon.called("pool.worker.enable")).toEqual([{ enabled: true, on_battery: false }]);
   await expect(page.getByText("Worker mode on")).toBeVisible();
   await expect(settings.getByText(/Also on battery” to offer it anyway/)).toBeVisible();
   await settings.getByRole("checkbox", { name: "Also on battery" }).check();
@@ -112,9 +118,10 @@ test("send a read-only subagent to a worker and approve its request", async ({ p
   const preview = session.getByRole("region", { name: "Send to a pool worker" });
   await expect(preview).toContainText("Send to Tower? 1 files, 2 KB.");
   await expect(preview.getByRole("checkbox", { name: "API_TOKEN" })).not.toBeChecked();
-  const cdp = await page.context().newCDPSession(page);
-  for (const [name, scheme, transparency] of [["dark", "dark", "no-preference"], ["light", "light", "no-preference"], ["reduced-transparency", "dark", "reduce"]] as const) {
-    await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-transparency", value: transparency }] });
+  for (const [name, scheme, reduced] of [["dark", "dark", false], ["light", "light", false], ["reduced-transparency", "dark", true]] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    if (reduced) await reduceTransparency(page);
+    else await restoreTransparency(page);
     await info.attach(`pool-preview-${name}`, { body: await page.screenshot(), contentType: "image/png" });
   }
   await preview.getByRole("button", { name: "Send", exact: true }).click();
@@ -122,7 +129,7 @@ test("send a read-only subagent to a worker and approve its request", async ({ p
   expect(daemon.called("pool.dispatch_decide")).toHaveLength(1);
 
   live.event({ type: "permission_requested", request_id: 7, tool: "run_command", summary: "Run cargo check", worker: "Tower" });
-  await expect(session.getByText("on Tower")).toBeVisible();
+  await expect(session.getByText("on Tower", { exact: true })).toBeVisible();
   await session.getByRole("button", { name: /^Allow/ }).first().click();
   await expect.poll(() => daemon.called("session.respond")).toHaveLength(1);
 });
