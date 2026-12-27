@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 
 use super::far::say;
 use super::*;
-use crate::bundle::import;
+use crate::bundle::{Since, import};
 use crate::handover::{Epoch, Far, Home, HomeSide, Status, VERSION};
 
 /// How long one call to the other computer may take.
@@ -128,15 +128,6 @@ fn lines_of(bytes: Option<&Vec<u8>>) -> Vec<Value> {
 
 fn array_of(bytes: Option<&Vec<u8>>) -> Option<Vec<Value>> {
     serde_json::from_slice(bytes?).ok()
-}
-
-/// Whether the returned journal still begins with what was sent. Text may differ (it was
-/// masked), the events may not.
-fn begins_with(far: &[Value], sent: &[Value]) -> bool {
-    far.len() >= sent.len()
-        && sent.iter().zip(far).all(|(sent, far)| {
-            sent["event"]["type"] == far["event"]["type"] && sent["agent_id"] == far["agent_id"]
-        })
 }
 
 /// The fetched events to append: allowed kinds only, each marked with where it came from, and
@@ -610,7 +601,10 @@ impl DaemonState {
         write_flushed(&self.stage_dir(&id).join("unreturned.json"), &list).map_err(say)?;
         side.finish_return();
         self.set_home(&id, &record, side, "returned")?;
-        self.unarchive(&id).map_err(say)?;
+        // The work is home either way: after a restart the session may not be loaded yet.
+        if let Err(error) = self.unarchive(&id) {
+            tracing::info!(%error, "the returned session stays closed until it is resumed");
+        }
         Ok(HandoverStatusResult {
             state: HandoverState::Returned,
             computer: Some(record.peer),
@@ -670,16 +664,23 @@ impl DaemonState {
         epoch: Epoch,
     ) -> Result<(), String> {
         let dir = self.stage_dir(id);
-        let far = import::read(returned)?;
+        let far = import::read_returned(returned)?;
         let sent = import::read(&dir.join("sent.zip"))?;
         if far.manifest.session_id != id {
             return Err("what came back is of another session".into());
         }
-        let far_events = lines_of(far.files.get("journal.jsonl"));
         let sent_events = lines_of(sent.files.get("journal.jsonl"));
-        if !begins_with(&far_events, &sent_events) {
-            return Err("the other computer's history no longer starts with what was sent".into());
+        let since: Since = far
+            .files
+            .get(crate::bundle::SINCE)
+            .and_then(|bytes| serde_json::from_slice(bytes).ok())
+            .ok_or("what came back does not say what it goes on from")?;
+        if since.base_sha256 != sent.sha256 || since.events != sent_events.len() as u64 {
+            return Err("what came back does not go on from what was sent".into());
         }
+        // The far side's history: what was sent, then what it did.
+        let mut far_events = sent_events.clone();
+        far_events.extend(lines_of(far.files.get("journal.jsonl")));
         let journal = self.journal_path(id);
         drop_torn_line(&journal).map_err(say)?;
         let have = lines_of(std::fs::read(&journal).ok().as_ref());
@@ -816,8 +817,6 @@ mod tests {
         let line = |kind: &str| json!({"agent_id": "root", "event": {"type": kind}});
         let sent = [line("turn_started")];
         let far = [sent[0].clone(), line("model_changed"), line("text_delta")];
-        assert!(begins_with(&far, &sent));
-        assert!(!begins_with(&far[1..], &sent));
         let added = to_append(&sent, &far, 1, Epoch(3));
         assert_eq!(added.len(), 1);
         assert_eq!(added[0]["handover"], json!({"epoch": 3, "index": 2}));

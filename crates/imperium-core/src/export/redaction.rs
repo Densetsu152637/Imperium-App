@@ -263,8 +263,20 @@ pub(crate) fn redact(
     options: &RedactionOptions,
     dry_run: bool,
 ) -> Result<(RedactedSession, FinalScan), RedactionError> {
+    redact_since(state, id, artefacts, options, dry_run, 0)
+}
+
+/// [`redact`], keeping only the events after the first `since`.
+pub(crate) fn redact_since(
+    state: &DaemonState,
+    id: &str,
+    artefacts: Artefacts,
+    options: &RedactionOptions,
+    dry_run: bool,
+    since: usize,
+) -> Result<(RedactedSession, FinalScan), RedactionError> {
     let started = Instant::now();
-    let (mut title, events) = state
+    let (mut title, mut events) = state
         .transcript_source(id)
         .ok_or_else(|| RedactionError::NoSession(id.to_string()))?;
     let files = SessionFiles::read(state, id)?;
@@ -290,7 +302,11 @@ pub(crate) fn redact(
     if let Some(name) = &mut environment {
         pass.text("the environment's name", name, Field::Text);
     }
-    let events = pass.events(events)?;
+    // Skipped before redacting, so the count is of the journal's own events.
+    if since > events.len() {
+        return Err(RedactionError::NoSession(id.to_string()));
+    }
+    let events = pass.events(events.split_off(since))?;
     let mut conversation = files.conversation;
     match &mut conversation {
         Some(Value::Array(messages)) => {

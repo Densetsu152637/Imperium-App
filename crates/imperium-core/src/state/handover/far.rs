@@ -16,7 +16,7 @@ use imperium_protocol::methods::{
 use sha2::{Digest, Sha256};
 
 use super::*;
-use crate::bundle::import;
+use crate::bundle::{Since, import};
 use crate::handover::{Epoch, FarSide, Request, VERSION};
 
 /// A staged copy that was not activated in this long holds no new work and is dropped.
@@ -321,6 +321,15 @@ impl DaemonState {
         std::fs::rename(&made.path, to).map_err(say)
     }
 
+    /// Writes what came after `base` to `to`: the way back.
+    fn handover_bundle_since(&self, id: &str, base: &Since, to: &Path) -> Result<(), String> {
+        let made = self
+            .bundle_since(id, base)
+            .map_err(|error| error.to_string())?;
+        let _ = std::fs::remove_file(to);
+        std::fs::rename(&made.path, to).map_err(say)
+    }
+
     fn ask_bundle(
         &self,
         id: &str,
@@ -341,15 +350,20 @@ impl DaemonState {
         offset: u64,
     ) -> Result<(Vec<u8>, u64), String> {
         let _lock = self.handover_lock();
-        match self.far_record(id)? {
-            Some(record) if record.state == State::Far(Far::Frozen) && record.epoch == epoch => {}
+        let base = match self.far_record(id)? {
+            Some(record) if record.state == State::Far(Far::Frozen) && record.epoch == epoch => {
+                Since {
+                    events: record.events,
+                    base_sha256: record.bundle_sha256,
+                }
+            }
             _ => return Err("only a frozen session of this epoch is read back".into()),
-        }
+        };
         let dir = self.stage_dir(id);
         let path = dir.join("return.zip");
         if !path.is_file() {
             std::fs::create_dir_all(&dir).map_err(say)?;
-            self.handover_bundle(id, &path)?;
+            self.handover_bundle_since(id, &base, &path)?;
         }
         let mut file = std::fs::File::open(&path).map_err(say)?;
         let size = file.metadata().map_err(say)?.len();
