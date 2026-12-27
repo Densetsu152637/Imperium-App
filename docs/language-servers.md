@@ -38,3 +38,31 @@ TOML, and a bundled schema for `package.json`. The schema is chosen by the file'
 in the document and any outside `$ref` are never fetched. A text over 4 MiB is refused.
 The bundled `package.json` schema is Imperium's own.
 
+
+## Missing servers and project programs
+
+A server that is not installed is reported with the command that installs it. Imperium does not run
+it: there is no install request yet. An agent that runs a user-wide install (`npm install -g`,
+`pipx install`, `uv tool install`, `go install`, `cargo install`, `rustup component add`) is asked
+about every time.
+
+A configured program inside the project starts only after `lang.approve_program` recorded the hash
+shown; a changed file asks again. The answers live in the data folder's `lsp-approvals.json`, which
+agents may not name.
+
+## Build code and pauses
+
+The project's build code is off: rust-analyzer gets no build scripts, no procedural macros and no
+check on save, until `lang.set_build_code`.
+
+Build files (`build.rs`, Cargo manifests and configuration, `rust-analyzer.toml`, `package.json`,
+`tsconfig.json`, ESLint configuration, `node_modules`) are recorded when a server first starts. A
+difference that is not your own save pauses the project's servers, across restarts, until
+`lang.resume`. It is checked before anything is sent to a server and after an agent's command; an
+agent's file tool writing one stops the servers before the write.
+
+While an agent's foreground command runs, servers that can execute project code (TypeScript, and
+any with build code on) are stopped, not suspended, and started again afterwards.
+
+Background processes, code in a remote runtime and `node_modules` changed by a command (beyond its
+lock file) are not seen as they happen.
