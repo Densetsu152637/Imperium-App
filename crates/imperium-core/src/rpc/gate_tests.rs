@@ -433,7 +433,13 @@ async fn destructive_environment_calls_are_the_users() {
     };
     let mode = loosen("permission_mode", "auto");
     let effort = loosen("effort", "low");
+    let role = loosen("role", "Other instructions.");
+    let name = loosen("name", "Other");
+    let runtime = json!({"id": id, "runtime": {"kind": "local"}});
     for (method, params) in [
+        ("environments.agent_update", &role),
+        ("environments.agent_update", &name),
+        ("environments.update", &runtime),
         ("environments.agent_update", &mode),
         ("environments.agent_update", &effort),
         ("environments.remove_folder", &remove_folder),
@@ -1115,4 +1121,21 @@ async fn the_cli_agent_changes_that_widen_are_the_users() {
         let refused = call(&mut other(&daemon), "session.send", send).await;
         assert_refused(&refused, "session.send");
     }
+}
+
+#[tokio::test]
+async fn an_ask_rule_that_replaces_a_saved_deny_is_the_users() {
+    let daemon = daemon();
+    let mut mine = user(&daemon);
+    let rule = |action: &str| {
+        json!({"rule": {"tool": "run_command", "pattern": "make *", "action": action}})
+    };
+    call(&mut mine, "permissions.add_rule", rule("deny"))
+        .await
+        .expect("the user denies it");
+    let refused = call(&mut other(&daemon), "permissions.add_rule", rule("ask")).await;
+    assert_refused(&refused, "permissions.add_rule");
+    call(&mut mine, "permissions.add_rule", rule("ask"))
+        .await
+        .expect("the user may soften it");
 }

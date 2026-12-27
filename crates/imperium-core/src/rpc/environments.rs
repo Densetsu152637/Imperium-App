@@ -143,6 +143,10 @@ impl Connection {
                     if p.worktree_dir.is_some() {
                         self.user_only_widening(false, "change an environment's worktree folder")?;
                     }
+                    // The runtime of a container environment is its sandbox.
+                    if p.runtime.is_some() {
+                        self.user_only_widening(false, "change an environment's runtime")?;
+                    }
                     if p.persistent_agent == Some(true) {
                         self.user_only_widening(false, "add a persistent agent")?;
                     }
@@ -297,7 +301,10 @@ impl Connection {
                 call::<EnvironmentAgentUpdate>(params, |p: EnvironmentAgentUpdateParams| {
                     // Its permission profile and its initiative say what it may do on its own,
                     // and its model where its conversation is sent and what it costs.
-                    if p.permissions.is_some()
+                    // Its name and role are its standing instructions.
+                    if p.name.is_some()
+                        || p.role.is_some()
+                        || p.permissions.is_some()
                         || p.initiative.is_some()
                         || p.model.is_some()
                         || p.permission_mode.is_some()
@@ -306,7 +313,7 @@ impl Connection {
                     {
                         self.user_only_widening(
                             false,
-                            "change a persistent agent's permissions, initiative or model",
+                            "change a persistent agent's name, role, permissions, initiative or model",
                         )?;
                     }
                     // Raising a session limit widens what the agent does alone; lowering it
