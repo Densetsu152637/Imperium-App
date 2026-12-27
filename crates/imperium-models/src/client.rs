@@ -16,8 +16,8 @@ use serde_json::Value;
 
 use crate::anthropic::AnthropicMessages;
 use crate::chat::{
-    ChatRequest, Completion, Endpoint, ModelError, RawRequest, SeamWire, StreamDelta,
-    stream_chat_deltas, stream_chat_seam, stream_chat_with, stream_completion,
+    ChatRequest, Completion, Endpoint, ModelError, RawRequest, ReasoningStyle, SeamWire,
+    StreamDelta, stream_chat_deltas, stream_chat_seam, stream_chat_with, stream_completion,
 };
 use crate::imperium::ImperiumClient;
 use crate::llamacpp;
@@ -367,6 +367,14 @@ impl Tokenizer for LlamaCpp {
     }
 }
 
+/// Whether an endpoint is called over Anthropic's Messages API: every endpoint of kind
+/// `anthropic`, and one of the default kind on `anthropic.com`.
+pub fn uses_messages_api(kind: &str, base_url: &str) -> bool {
+    kind == "anthropic"
+        || (kind == DEFAULT_KIND
+            && ReasoningStyle::for_base_url(base_url) == ReasoningStyle::AnthropicThinking)
+}
+
 /// Builds a client for an endpoint, sharing the session's HTTP client.
 pub type ChatClientBuilder =
     Box<dyn Fn(&reqwest::Client, Endpoint) -> Arc<dyn ChatClient> + Send + Sync>;
@@ -392,6 +400,11 @@ impl Default for ChatClients {
             builders: Vec::new(),
         };
         clients.register(DEFAULT_KIND, |http, endpoint| {
+            // Anthropic's own host is called over its Messages API, where the effort takes
+            // effect, so no config or saved data has to change. It follows no redirect.
+            if uses_messages_api(DEFAULT_KIND, &endpoint.base_url) {
+                return Arc::new(AnthropicMessages::new(endpoint));
+            }
             // A tokenizer is asked only of an endpoint that is this machine, over a client that
             // connects to exactly the addresses checked and follows no redirect.
             if let Some(local) = local_client(&endpoint.base_url) {
@@ -879,5 +892,44 @@ mod tests {
             format!("{clients:?}"),
             r#"["openai", "llamacpp", "imperium", "anthropic"]"#
         );
+    }
+}
+
+#[cfg(test)]
+mod routing_tests {
+    use super::*;
+
+    #[test]
+    fn only_anthropics_own_host_and_the_anthropic_kind_use_the_messages_api() {
+        assert!(uses_messages_api("openai", "https://api.anthropic.com/v1"));
+        assert!(uses_messages_api("openai", "https://API.Anthropic.com/v1/"));
+        assert!(uses_messages_api("anthropic", "http://127.0.0.1:8/v1"));
+        assert!(!uses_messages_api(
+            "openai",
+            "https://anthropic.com.example/v1"
+        ));
+        assert!(!uses_messages_api("openai", "https://openrouter.ai/api/v1"));
+        assert!(!uses_messages_api(
+            "llamacpp",
+            "https://api.anthropic.com/v1"
+        ));
+    }
+
+    #[test]
+    fn the_default_kind_builds_the_messages_client_for_an_anthropic_host() {
+        let clients = ChatClients::default();
+        let support = |base_url: &str| {
+            let endpoint = Endpoint {
+                base_url: base_url.into(),
+                api_key: None,
+            };
+            clients
+                .build(DEFAULT_KIND, &reqwest::Client::new(), endpoint)
+                .expect("registered")
+                .seam_support()
+        };
+        // The Messages client sends no temperature; the Chat Completions one does.
+        assert!(!support("https://api.anthropic.com/v1").temperature);
+        assert!(support("https://api.openai.com/v1").temperature);
     }
 }

@@ -2151,7 +2151,9 @@ On Claude 4.7 and later, the 5 family and Mythos Preview, which decide how much 
 
 An endpoint with `kind = "anthropic"` and a `base_url` ending in `/v1` is called over Anthropic's
 Messages API (`POST /v1/messages`, API version `2026-10-21`) instead of its OpenAI-compatible
-endpoint. It is opt-in: `api.anthropic.com` under the default kind is called as before.
+endpoint. An endpoint of the default kind on `anthropic.com` is called the same way, with no
+config change; other hosts are unchanged. An eval run that sets extra body fields stays on the
+OpenAI-compatible endpoint, whose fields those are.
 
 ```toml
 [endpoints.claude]
@@ -2201,13 +2203,14 @@ thinks as its provider has it by default:
 - a call to another model than the agent's own (an alias the program names);
 - a call whose reply the program caps (`max_tokens`), since the thinking would take the answer's
   room;
-- on OpenRouter, Imperium Cloud and Anthropic, a call with a schema, a tool choice or sampling
-  settings, which may be refused beside a thinking option; on Anthropic also any call with a reply
-  limit.
+- on OpenRouter and Imperium Cloud, a call with a schema, a tool choice or sampling settings,
+  which may be refused beside a thinking option. Over Anthropic's Messages API these calls get it:
+  no sampling setting is sent there and the schema goes beside the effort.
 
-A program that asks for what the endpoint does not take gets a notice once a session: Anthropic's
-form is a thinking budget, which refuses the temperature most programs set, so an effort a program
-asks for is not sent there.
+A program that asks for what the endpoint does not take gets a notice once a session. Over the
+Messages API the effort a program asks for is sent as `output_config.effort` (a thinking budget
+for 4.5 and older); `thinking: { off: true }` sends nothing to a model that thinks only when
+asked, and low effort to Claude 5 and later.
 
 A server that refuses a request because of its effort (HTTP 400, 404 or 422 with an error about
 reasoning or thinking: some models that reason take no effort, or not every level) is sent it once

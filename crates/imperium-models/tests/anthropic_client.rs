@@ -740,3 +740,43 @@ async fn a_text_reply_gets_its_thinking_back_only_after_the_same_history() {
     );
     assert_eq!(kept.bodies[2]["messages"][1]["content"][0]["type"], "text");
 }
+
+#[tokio::test]
+async fn every_family_gets_its_body_fields_and_headers_for_every_level() {
+    let (client, kept) = replying(include_str!("fixtures/anthropic/text.sse")).await;
+    let messages = [ChatMessage::user("hi")];
+    // Model, whether it takes `output_config.effort`, whether `max` stays `max`.
+    let families = [
+        ("claude-opus-4-5", true, false),
+        ("claude-sonnet-4-6", true, true),
+        ("claude-opus-4-7", true, true),
+        ("claude-opus-4-8", true, true),
+        ("claude-sonnet-5", true, true),
+        ("claude-opus-5-6", true, true),
+        ("claude-haiku-4-5", false, false),
+    ];
+    for (model, takes, max) in families {
+        for effort in Effort::ALL {
+            client
+                .stream(request(model, &messages, &[], Some(effort)), &mut |_| {})
+                .await
+                .unwrap();
+            let seen = kept.lock().unwrap();
+            let body = seen.bodies.last().unwrap();
+            let headers = seen.headers.last().unwrap();
+            assert_eq!(headers["anthropic-version"], "2026-10-21");
+            assert_eq!(headers["authorization"], format!("Bearer {KEY}").as_str());
+            let level = match effort {
+                Effort::Max if !max => Effort::High,
+                level => level,
+            };
+            let expected = takes.then(|| level.as_str());
+            assert_eq!(
+                body["output_config"]["effort"].as_str(),
+                expected,
+                "{model} {effort:?}"
+            );
+            assert!(body.get("temperature").is_none());
+        }
+    }
+}
