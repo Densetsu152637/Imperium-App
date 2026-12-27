@@ -289,7 +289,9 @@ pub(crate) fn pool_command(git_dir: &Path, work_tree: Option<&Path>, empty: &Pat
         arg.push(plain(path));
         arg
     };
-    let mut command = base(git_dir);
+    // In the work tree when there is one: a path given to git is then relative to it. Run from
+    // inside the work tree's own `.git`, `a.txt` would mean `.git/a.txt`.
+    let mut command = base(work_tree.unwrap_or(git_dir));
     command.args(["-c", "core.symlinks=false", "-c", "core.autocrlf=false"]);
     command
         .arg("-c")

@@ -120,6 +120,11 @@ impl History {
 
 impl Repo {
     fn git(&self, args: &[&str]) -> Result<String, String> {
+        safe_git::run(&mut self.command(args))
+            .map(|out| String::from_utf8_lossy(&out).into_owned())
+    }
+
+    fn command(&self, args: &[&str]) -> std::process::Command {
         let mut command = safe_git::command(&self.0);
         command
             .arg(format!("--git-dir={}", self.0.display()))
@@ -129,7 +134,7 @@ impl Repo {
             .env("GIT_AUTHOR_EMAIL", "imperium@localhost")
             .env("GIT_COMMITTER_NAME", "Imperium")
             .env("GIT_COMMITTER_EMAIL", "imperium@localhost");
-        safe_git::run(&mut command).map(|out| String::from_utf8_lossy(&out).into_owned())
+        command
     }
 
     fn head(&self) -> Option<String> {
@@ -142,6 +147,17 @@ impl Repo {
     pub(crate) fn at(&self, rev: &str, file: &str) -> Option<String> {
         self.git(&["cat-file", "blob", &format!("{rev}:{file}")])
             .ok()
+    }
+
+    /// Takes `file` out of the index. `update-index --force-remove` needs a work tree, which
+    /// this bare repository has not: an index entry of mode 0 removes it.
+    fn remove(&self, file: &str) -> Result<(), String> {
+        let line = format!("0 {}\t{file}\n", "0".repeat(40));
+        safe_git::run_with_input(
+            &mut self.command(&["update-index", "--index-info"]),
+            line.into_bytes(),
+        )?;
+        Ok(())
     }
 
     /// Commits `text` as `file` (`None`: it is gone), unless the history has it already.
@@ -168,9 +184,7 @@ impl Repo {
                 let entry = format!("100644,{},{file}", oid?.trim());
                 self.git(&["update-index", "--add", "--cacheinfo", &entry])?;
             }
-            None => {
-                self.git(&["update-index", "--force-remove", "--", file])?;
-            }
+            None => self.remove(file)?,
         }
         let tree = self.git(&["write-tree"])?;
         let mut message = format!("{tool}: {file}\n\n{entries}");
@@ -244,7 +258,7 @@ impl Repo {
         let mut parent: Option<(String, String)> = None;
         for old in commits.lines() {
             self.git(&["read-tree", old])?;
-            self.git(&["update-index", "--force-remove", "--", file])?;
+            self.remove(file)?;
             let tree = self.git(&["write-tree"])?.trim().to_string();
             // A commit that changed only the purged file has nothing left to say.
             let before = match &parent {
