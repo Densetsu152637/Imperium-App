@@ -14,6 +14,8 @@ use serde_json::Value;
 use crate::agent::effective_call;
 use crate::breakdown::estimate_tokens;
 
+pub(crate) mod point;
+
 /// The newest calls whose results and arguments are never culled.
 pub(crate) const KEEP_CALLS: usize = 4;
 /// Calls that must follow before a search is consumed or a result has aged.

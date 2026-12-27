@@ -1,0 +1,1 @@
+- Context cull: cull points (scope close, cold cache, pressure, payback), one-line stubs and argument elision for consumed writes, not yet applied to conversations.
