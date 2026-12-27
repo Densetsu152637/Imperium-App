@@ -14,6 +14,9 @@
     "allow-rpc-call",
     "allow-rpc-subscribe",
     "allow-set-lock",
+    "allow-sign-in",
+    "allow-sign-out",
+    "allow-signed-in",
     "allow-set-notify-settings",
     "allow-unpair"
   ]

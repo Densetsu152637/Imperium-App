@@ -42,6 +42,7 @@ import { ModsSection } from "./ModsSection";
 import { AgentChangesSection } from "./AgentChangesSection";
 import { PermissionsSection } from "./PermissionsSection";
 import { DataSection } from "./DataSection";
+import { RemoteSection } from "./RemoteSection";
 import { AboutSection } from "./AboutSection";
 import { daemonKey, type Status } from "../shared/ConnectionBanner";
 import { ServerReadOnly } from "./ServerReadOnly";
@@ -382,6 +383,8 @@ export function SettingsWindow(props: Props) {
             {paneRows("data")}
           </>
         );
+      case "remote":
+        return client ? <RemoteSection client={client} /> : <Notice tone="warning">Connect to the daemon first.</Notice>;
       case "about":
         return <AboutSection updates={props.updates} client={client} onStartTour={guard.closeThen(props.onStartTour)} />;
       default:

@@ -24,6 +24,8 @@ tauri-build = { version = "2", features = [] }
 futures-util = "0.3.34"
 imperium-phone-link = { path = "../../../crates/imperium-phone-link" }
 imperium-protocol = { path = "../../../crates/imperium-protocol" }
+imperium-remote-client = { path = "../../../crates/imperium-remote-client" }
+imperium-remote-proto = { path = "../../../crates/imperium-remote-proto" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.154"
 tauri = { version = "2", features = [] }

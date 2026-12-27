@@ -6,7 +6,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use imperium_phone_link::{
     LinkError, NoiseOffer, NoiseTransport, PairAddress, PairTrust, PairUri, Paired, PinnedTls,
-    SpkiPin, Transport, hex_key,
+    RelayOffer, SpkiPin, Transport, hex_key,
 };
 use serde::Deserialize;
 
@@ -34,6 +34,8 @@ pub struct PairRequest {
     pub code: String,
     /// From a version 2 link: pair by Noise keys, with no code.
     pub noise: Option<NoiseOffer>,
+    /// From a link of a computer that can also be reached through the relay.
+    pub relay: Option<RelayOffer>,
 }
 
 impl PairingEntry {
@@ -60,6 +62,7 @@ impl PairingEntry {
                 pin,
                 code: uri.code().to_string(),
                 noise: uri.noise().cloned(),
+                relay: uri.relay().cloned(),
             }),
             PairTrust::System => Err(invalid(
                 "this app cannot pair with a link made with --trust system yet: make one without it"
