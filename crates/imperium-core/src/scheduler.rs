@@ -9,33 +9,39 @@
 //!
 //! Nothing starts unapproved: see [`gate`].
 //!
-//! The tasks clients store ([`store`]) are listed beside the `[[schedules]]` and none is started
-//! yet: the loop below only ever sees the configuration's entries.
+//! The tasks clients store ([`store`]) are listed beside the `[[schedules]]` and started the
+//! same way, from their own triggers ([`tasks`]). Every run, and every start that was refused,
+//! is one record in the run log ([`runs`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
 use imperium_api::Load;
-use imperium_automation::{
-    History, Missed, RunOutcome, RunRecord, Trigger, next_run, parse_duration,
-};
+use imperium_automation::{Missed, RunOutcome, Trigger, jittered, next_run, parse_duration};
 use imperium_config::ScheduleSettings;
-use imperium_engine::{RunNow, Waited, wait_for_quiet};
+use imperium_engine::{RunNow, Session, Waited, wait_for_quiet};
 use imperium_protocol::methods::{
-    SCHEDULE_EVENT, ScheduleEventParams, ScheduleListResult, ScheduleOrigin, ScheduleOutcome,
-    ScheduleRow, ScheduleTask, ScheduleTaskFields,
+    SCHEDULE_EVENT, ScheduleEventParams, ScheduleListResult, ScheduleNotify, ScheduleOrigin,
+    ScheduleOutcome, ScheduleRow, ScheduleRunRecord, ScheduleRunRef, ScheduleTask,
+    ScheduleTaskFields,
 };
 use tokio::sync::Notify;
 
 use crate::{DaemonState, SessionOptions};
 
+mod admit;
+pub(crate) mod auto;
 pub(crate) mod gate;
+mod lease;
+mod runs;
 mod store;
+mod tasks;
 
 use gate::ConfigApprovals;
+use runs::{Marks, Run, RunLog};
 pub(crate) use store::TaskError;
 use store::TaskStore;
 
@@ -61,6 +67,53 @@ struct Entry {
     quiet: Option<Option<Duration>>,
 }
 
+/// Where a run keeps its session, so that stopping the run stops it.
+type SessionSlot = Mutex<Option<Arc<Session>>>;
+
+enum Job {
+    Entry(usize),
+    Task(Box<ScheduleTask>),
+}
+
+/// Runs to start.
+struct Launch {
+    job: Job,
+    id: String,
+    trigger: &'static str,
+    /// One run per due time, one after another.
+    dues: Vec<DateTime<Local>>,
+    manual: bool,
+    overlap: bool,
+    quiet: Option<Option<Duration>>,
+    jitter: Duration,
+}
+
+/// How a run ended.
+struct Outcome {
+    status: &'static str,
+    summary: String,
+    reason: Option<String>,
+    session_id: Option<String>,
+    tokens: Option<u64>,
+    cost: Option<f64>,
+    /// Where a message to an agent went.
+    delivery: Option<RunOutcome>,
+}
+
+impl Outcome {
+    fn new(status: &'static str, summary: String) -> Self {
+        Outcome {
+            status,
+            summary,
+            reason: None,
+            session_id: None,
+            tokens: None,
+            cost: None,
+            delivery: None,
+        }
+    }
+}
+
 /// A run waiting for a quiet machine.
 struct Deferred {
     reason: String,
@@ -75,21 +128,46 @@ struct Wait {
     reason: String,
 }
 
+/// A run going or waiting to go.
+struct Active {
+    id: String,
+    /// Ends it.
+    stop: Arc<Notify>,
+}
+
 pub struct Scheduler {
     /// The `[[schedules]]` of the user's configuration.
     entries: Vec<Entry>,
-    /// The tasks clients stored; not started.
+    /// The tasks clients stored.
     tasks: TaskStore,
-    history: Mutex<History>,
+    log: Mutex<RunLog>,
+    marks: Mutex<Marks>,
+    /// The next due time of each entry.
     next: Mutex<HashMap<String, Option<DateTime<Local>>>>,
-    running: Mutex<HashSet<String>>,
+    /// The runs going or waiting, by run id.
+    active: Mutex<HashMap<String, Active>>,
     /// Runs waiting for a quiet machine, by schedule id.
     deferred: Mutex<HashMap<String, Deferred>>,
     wake: Notify,
+    /// The scheduled runs that hold one of the `scheduler.max_running` slots.
+    slots: admit::Slots,
+    /// The machine-wide hardware leases.
+    lease: lease::Lease,
+    /// The turn gate, whose queue says why a run's turn waits.
+    turns: Arc<crate::unattended::UnattendedGate>,
     /// The approvals of the `[[schedules]]` entries.
     approvals: ConfigApprovals,
     /// The approval-queue card of each unapproved schedule.
     cards: Mutex<HashMap<String, u64>>,
+    /// The record of the calls of `auto` runs.
+    calls: std::sync::Arc<auto::CallFile>,
+    /// The classifier models an `auto` run may rely on.
+    measured: Mutex<Vec<String>>,
+    streaks: Mutex<auto::Streaks>,
+    /// Present while every schedule is paused, so that a restart keeps the pause.
+    pause_flag: std::path::PathBuf,
+    /// What each running task's session may still spend, by session id.
+    spending: Mutex<HashMap<String, std::sync::Arc<auto::RunBudget>>>,
 }
 
 impl std::fmt::Debug for Scheduler {
@@ -105,12 +183,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Scheduler {
-    /// Builds the scheduler for `daemon`'s schedules and starts its loop. Run history is kept
-    /// in `<data>/schedules/history.json`, stored tasks in `<data>/schedules/tasks.json`.
+    /// Builds the scheduler for `daemon`'s schedules and starts its loop, and the tasks that
+    /// run at a daemon start. Runs are recorded in `<data>/schedules/runs.jsonl`, stored tasks
+    /// are kept in `<data>/schedules/tasks.json`.
     pub fn start(daemon: &Arc<DaemonState>) -> Arc<Self> {
         let now = Local::now();
         let folder = daemon.data_dir().join("schedules");
-        let history = History::load(&folder.join("history.json"));
+        let log = RunLog::load(folder.join("runs.jsonl"), &folder.join("history.json"), now);
+        let marks = Marks::load(folder.join("state.json"));
         let tasks = TaskStore::load(folder.join("tasks.json"));
         let entries: Vec<Entry> = daemon
             .settings()
@@ -155,7 +235,7 @@ impl Scheduler {
             .filter(|entry| entry.settings.enabled)
             .filter_map(|entry| {
                 let trigger = entry.trigger.as_ref().ok()?;
-                let last = history.last(&entry.settings.id).map(|record| record.at);
+                let last = log.last(&entry.settings.id).map(|run| run.due);
                 Some((
                     entry.settings.id.clone(),
                     next_run(trigger, entry.missed, last, now),
@@ -169,13 +249,27 @@ impl Scheduler {
         let scheduler = Arc::new(Scheduler {
             approvals,
             cards: Mutex::default(),
+            pause_flag: folder.join("paused"),
+            spending: Mutex::default(),
+            calls: std::sync::Arc::new(auto::CallFile::new(folder.join("auto-calls.jsonl"))),
+            measured: Mutex::new(
+                imperium_engine::scheduled::MEASURED_CLASSIFIERS
+                    .iter()
+                    .map(|model| model.to_string())
+                    .collect(),
+            ),
+            streaks: Mutex::new(auto::Streaks::load(folder.join("streaks.json"))),
             entries,
             tasks,
-            history: Mutex::new(history),
+            log: Mutex::new(log),
+            marks: Mutex::new(marks),
             next: Mutex::new(next),
-            running: Mutex::new(HashSet::new()),
+            active: Mutex::default(),
             deferred: Mutex::new(HashMap::new()),
             wake: Notify::new(),
+            slots: admit::Slots::default(),
+            lease: lease::Lease::from_env(),
+            turns: Arc::clone(&daemon.load_monitor().unattended),
         });
         let ids: Vec<String> = scheduler
             .list()
@@ -186,6 +280,7 @@ impl Scheduler {
         for id in ids {
             scheduler.ask_approval(daemon, &id);
         }
+        scheduler.start_tasks(daemon);
         tokio::spawn(run_loop(Arc::clone(&scheduler), Arc::downgrade(daemon)));
         scheduler
     }
@@ -193,10 +288,11 @@ impl Scheduler {
     /// The configuration's schedules, then the stored tasks.
     pub fn list(&self) -> ScheduleListResult {
         let stored = self.tasks.list();
+        let paused = self.paused();
         let next = lock(&self.next);
-        let running = lock(&self.running);
+        let active = lock(&self.active);
         let deferred = lock(&self.deferred);
-        let history = lock(&self.history);
+        let log = lock(&self.log);
         let schedules = self
             .entries
             .iter()
@@ -209,7 +305,7 @@ impl Scheduler {
                     (.., Some(at)) => ("at", at.clone()),
                     _ => ("none", String::new()),
                 };
-                let last = history.last(id);
+                let last = log.last(id);
                 ScheduleRow {
                     id: id.clone(),
                     enabled: entry.settings.enabled,
@@ -222,10 +318,10 @@ impl Scheduler {
                     project: entry.settings.action.project.display().to_string(),
                     environment: entry.settings.action.environment.clone(),
                     next_run: next.get(id).copied().flatten().map(|at| at.to_rfc3339()),
-                    last_run: last.map(|record| record.at.to_rfc3339()),
-                    last_ok: last.map(|record| record.ok),
-                    running: running.contains(id),
-                    deferred: deferred.get(id).map(|run| run.reason.clone()),
+                    last_run: last.map(|run| run.due.to_rfc3339()),
+                    last_ok: last.map(|run| run.status == "completed"),
+                    running: active.values().any(|run| run.id == *id),
+                    deferred: self.held(&deferred, &active, id),
                     problem: match self.approvals.may_start(&entry.settings) {
                         Ok(()) => entry.trigger.as_ref().err().cloned(),
                         Err(reason) => Some(match gate::entry_hash(&entry.settings) {
@@ -241,15 +337,47 @@ impl Scheduler {
                         .may_start(&entry.settings)
                         .err()
                         .map(|_| gate::entry_task(&entry.settings)),
-                    last_outcome: last.and_then(|record| record.outcome).map(shown_outcome),
+                    last_outcome: last.and_then(|run| run.delivery).map(shown_outcome),
                     last_outcome_reason: last
-                        .filter(|record| record.outcome == Some(RunOutcome::NotDelivered))
-                        .map(|record| record.summary.clone()),
+                        .filter(|run| run.delivery == Some(RunOutcome::NotDelivered))
+                        .map(|run| run.summary.clone()),
+                    hash: gate::entry_hash(&entry.settings),
+                    approved: Some(self.approvals.may_start(&entry.settings).is_ok()),
                 }
             })
-            .chain(stored.into_iter().map(store::row))
+            .chain(stored.into_iter().map(|task| {
+                let next_run = self.task_next(&task);
+                let last = log.last(&task.id);
+                ScheduleRow {
+                    next_run: next_run.map(|at| at.to_rfc3339()),
+                    last_run: last.map(|run| run.due.to_rfc3339()),
+                    last_ok: last.map(|run| run.status == "completed"),
+                    running: active.values().any(|run| run.id == task.id),
+                    deferred: self.held(&deferred, &active, &task.id),
+                    ..store::row(task)
+                }
+            }))
             .collect();
-        ScheduleListResult { schedules }
+        ScheduleListResult {
+            schedules,
+            paused: Some(paused),
+        }
+    }
+
+    /// Why a run of `id` waits: for its start, or for its turn on a local model.
+    fn held(
+        &self,
+        deferred: &HashMap<String, Deferred>,
+        active: &HashMap<String, Active>,
+        id: &str,
+    ) -> Option<String> {
+        if let Some(run) = deferred.get(id) {
+            return Some(run.reason.clone());
+        }
+        let running = active.values().any(|run| run.id == id);
+        running
+            .then(|| self.turns.waiting(&format!("schedule:{id}")))
+            .flatten()
     }
 
     /// Stores a task; only one the user made themselves (`origin` is theirs) is approved.
@@ -258,9 +386,14 @@ impl Scheduler {
         daemon: &Arc<DaemonState>,
         fields: ScheduleTaskFields,
         origin: ScheduleOrigin,
+        cost_cap: Option<f64>,
     ) -> Result<ScheduleTask, TaskError> {
-        let task = self.tasks.create(daemon.environments(), fields, origin)?;
+        let task = self
+            .tasks
+            .create(daemon.environments(), fields, origin, cost_cap)?;
+        self.reset_mark(&task);
         self.ask_approval(daemon, &task.id);
+        self.wake.notify_one();
         Ok(task)
     }
 
@@ -271,12 +404,18 @@ impl Scheduler {
         fields: ScheduleTaskFields,
         by: ScheduleOrigin,
         proposal: bool,
+        cost_cap: Option<f64>,
     ) -> Result<ScheduleTask, TaskError> {
         self.refuse_config(daemon, id)?;
+        let retimed = fields.triggers.is_some();
         let task = self
             .tasks
-            .update(daemon.environments(), id, fields, by, proposal)?;
+            .update(daemon.environments(), id, fields, by, proposal, cost_cap)?;
+        if retimed {
+            self.reset_mark(&task);
+        }
         self.ask_approval(daemon, id);
+        self.wake.notify_one();
         Ok(task)
     }
 
@@ -287,7 +426,13 @@ impl Scheduler {
         enabled: bool,
     ) -> Result<ScheduleTask, TaskError> {
         self.refuse_config(daemon, id)?;
-        self.tasks.enable(daemon.environments(), id, enabled)
+        let task = self.tasks.enable(daemon.environments(), id, enabled)?;
+        if enabled {
+            // What came due while it was off is not made up.
+            lock(&self.marks).set_handled(id, Local::now());
+            self.wake.notify_one();
+        }
+        Ok(task)
     }
 
     pub(crate) fn delete_task(
@@ -297,6 +442,11 @@ impl Scheduler {
         proposal: bool,
     ) -> Result<(), TaskError> {
         self.refuse_config(daemon, id)?;
+        // A change of an agent's ends the approval, so a task that has run could otherwise be
+        // unapproved and then removed by a proposal, its run history with no task.
+        if proposal && !lock(&self.log).newest(Some(id), 1).is_empty() {
+            return Err(TaskError::Proposal("delete a task that has run"));
+        }
         self.tasks.delete(id, proposal)?;
         self.withdraw_card(daemon, id, "the schedule was deleted");
         Ok(())
@@ -314,26 +464,18 @@ impl Scheduler {
     }
 
     /// Starts a schedule now, whatever the load; a run waiting for a quiet machine is released
-    /// instead. False when it is already running and does not allow overlap. A stored task is
-    /// refused with the reason it is held.
+    /// instead. False when it is already running and does not allow overlap. One that may not
+    /// start is refused with the reason, and recorded as skipped.
     pub fn run_now(self: &Arc<Self>, daemon: &Arc<DaemonState>, id: &str) -> Result<bool, String> {
         let Some(entry) = self
             .entries
             .iter()
             .position(|entry| entry.settings.id == id)
         else {
-            let task = self
-                .tasks
-                .get(id)
-                .ok_or_else(|| format!("no schedule named {id:?}"))?;
-            if let Err(reason) = gate::may_start(&task) {
-                self.skip(daemon, id, reason);
-                return Err(format!("{id} is {reason}"));
-            }
-            return Err(format!("{id} is {}", store::held(&task)));
+            return self.run_task_now(daemon, id);
         };
         if let Err(reason) = self.approvals.may_start(&self.entries[entry].settings) {
-            self.skip(daemon, id, reason);
+            self.skip(daemon, id, "run_now", Local::now(), &reason.to_string());
             return Err(format!("{id} is {reason}"));
         }
         if let Some(waiting) = lock(&self.deferred).get(id) {
@@ -343,26 +485,94 @@ impl Scheduler {
         Ok(self.spawn_run(daemon, entry, true))
     }
 
-    /// Records and announces a start that was refused.
-    fn skip(&self, daemon: &DaemonState, id: &str, reason: gate::SkipReason) {
-        let record = RunRecord {
-            at: Local::now(),
-            ok: false,
-            summary: format!("skipped: {reason}"),
-            session_id: None,
-            outcome: None,
-        };
-        if let Err(error) = lock(&self.history).record(id, record) {
-            tracing::warn!(schedule = %id, %error, "could not record the skipped run");
+    /// Records and announces a start that was refused, or a missed one that is not made up.
+    fn skip(
+        &self,
+        daemon: &DaemonState,
+        id: &str,
+        trigger: &str,
+        due: DateTime<Local>,
+        reason: &str,
+    ) {
+        let number = lock(&self.marks).next_run(id);
+        let mut run = Run::new(format!("{id}-{number}"), id, trigger, due, "skipped");
+        run.reason = Some(reason.to_string());
+        run.end = Some(Local::now());
+        let run_id = run.run_id.clone();
+        lock(&self.log).add(run);
+        announce(daemon, id, &run_id, "skipped", None, reason.to_string());
+    }
+
+    /// Ends a run that is going or waiting. False when there is no such run.
+    pub(crate) fn stop_run(&self, run_id: &str) -> bool {
+        let active = lock(&self.active);
+        let found = active.get(run_id);
+        if let Some(run) = found {
+            run.stop.notify_one();
         }
-        announce(daemon, id, "skipped", None, reason.to_string());
+        found.is_some()
+    }
+
+    /// Lets a test stand in for the measurement run: the shipped list is empty.
+    #[cfg(feature = "testing")]
+    pub fn measure_classifier_for_test(&self, model: &str) {
+        lock(&self.measured).push(model.to_string());
+    }
+
+    /// Whether every schedule is paused.
+    pub(crate) fn paused(&self) -> bool {
+        // A flag that cannot be looked at counts as set: nothing starts in doubt.
+        self.pause_flag.try_exists().unwrap_or(true)
+    }
+
+    /// Engages or lifts the kill switch. Engaging ends every run going or waiting; how many.
+    pub(crate) fn pause(&self, engaged: bool) -> std::io::Result<u32> {
+        if !engaged {
+            return match std::fs::remove_file(&self.pause_flag) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                _ => Ok(0),
+            };
+        }
+        // The flag first: a run that starts from here on finds it.
+        if let Some(folder) = self.pause_flag.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let written = std::fs::write(&self.pause_flag, b"");
+        let active = lock(&self.active);
+        for run in active.values() {
+            run.stop.notify_one();
+        }
+        written.map(|()| active.len() as u32)
+    }
+
+    /// Whether the run whose session is `session_id` has spent its `budget`.
+    pub(crate) fn over_budget(&self, session_id: &str) -> bool {
+        lock(&self.spending)
+            .get(session_id)
+            .is_some_and(|budget| budget.spent())
+    }
+
+    /// Counts a model call against the run whose session is `session_id`, if it is one.
+    pub(crate) fn spend(&self, session_id: &str, tokens: u64, cost_usd: f64) {
+        if let Some(budget) = lock(&self.spending).get(session_id) {
+            budget.add(tokens, cost_usd);
+        }
+    }
+
+    /// Past runs, newest first.
+    pub(crate) fn history(&self, id: Option<&str>, limit: usize) -> Vec<ScheduleRunRecord> {
+        lock(&self.log)
+            .newest(id, limit)
+            .iter()
+            .map(Run::shown)
+            .collect()
     }
 
     /// Whether a run is going now (one still waiting for a quiet machine is not).
     pub(crate) fn run_going(&self) -> bool {
-        let running = lock(&self.running);
+        let active = lock(&self.active);
         let deferred = lock(&self.deferred);
-        running.iter().any(|id| !deferred.contains_key(id))
+        active.values().any(|run| !deferred.contains_key(&run.id))
     }
 
     /// The user's approval of `id`, for the fields that `hash` stands for: refused when they are
@@ -441,17 +651,17 @@ impl Scheduler {
         });
     }
 
-    /// Marks a run of the schedule at `index` as waiting for a quiet machine, if the schedule
-    /// asks for one and the machine is not quiet. Called with `deferred` locked, so a tick that
+    /// Marks a run of `id` as waiting for a quiet machine, if the schedule asks for one
+    /// (`quiet`) and the machine is not quiet. Called with `deferred` locked, so a tick that
     /// comes due meanwhile sees the waiting run.
     fn defer(
         &self,
         daemon: &DaemonState,
-        index: usize,
+        id: &str,
+        quiet: Option<Option<Duration>>,
         deferred: &mut HashMap<String, Deferred>,
     ) -> Option<Wait> {
-        let entry = &self.entries[index];
-        let limit = entry.quiet?;
+        let limit = quiet?;
         let view = daemon.load_view();
         if view.level() == Load::Quiet {
             return None;
@@ -469,7 +679,7 @@ impl Scheduler {
             ),
         };
         deferred.insert(
-            entry.settings.id.clone(),
+            id.to_string(),
             Deferred {
                 reason: reason.clone(),
                 run_now: Arc::clone(&run_now),
@@ -490,65 +700,259 @@ impl Scheduler {
     fn spawn_run(self: &Arc<Self>, daemon: &Arc<DaemonState>, index: usize, manual: bool) -> bool {
         let entry = &self.entries[index];
         let id = entry.settings.id.clone();
+        let trigger = if manual { "run_now" } else { "schedule" };
+        let due = Local::now();
         if let Err(reason) = self.approvals.may_start(&entry.settings) {
-            self.skip(daemon, &id, reason);
+            self.skip(daemon, &id, trigger, due, &reason.to_string());
             return false;
         }
-        let wait = {
-            let mut running = lock(&self.running);
+        self.launch(
+            daemon,
+            Launch {
+                job: Job::Entry(index),
+                id,
+                trigger,
+                dues: vec![due],
+                manual,
+                overlap: entry.allow_overlap,
+                quiet: entry.quiet,
+                jitter: Duration::ZERO,
+            },
+        )
+    }
+
+    /// Starts the runs of `launch`, one after another. False when none is started, for the
+    /// reasons [`Scheduler::spawn_run`] gives.
+    fn launch(self: &Arc<Self>, daemon: &Arc<DaemonState>, launch: Launch) -> bool {
+        if self.paused() {
+            // Recorded, and not caught up after the resume.
+            for due in &launch.dues {
+                self.skip(daemon, &launch.id, launch.trigger, *due, "paused");
+            }
+            return false;
+        }
+        let stop = Arc::new(Notify::new());
+        let (run_id, wait) = {
+            let mut active = lock(&self.active);
             let mut deferred = lock(&self.deferred);
-            if !manual && deferred.contains_key(&id) {
+            if !launch.manual && deferred.contains_key(&launch.id) {
                 return false;
             }
-            if !running.insert(id.clone()) && !entry.allow_overlap {
+            if !launch.overlap && active.values().any(|run| run.id == launch.id) {
                 return false;
             }
-            if manual {
+            let number = lock(&self.marks).next_run(&launch.id);
+            let run_id = format!("{}-{number}", launch.id);
+            active.insert(
+                run_id.clone(),
+                Active {
+                    id: launch.id.clone(),
+                    stop: Arc::clone(&stop),
+                },
+            );
+            let wait = if launch.manual {
                 None
             } else {
-                self.defer(daemon, index, &mut deferred)
-            }
+                self.defer(daemon, &launch.id, launch.quiet, &mut deferred)
+            };
+            (run_id, wait)
         };
         let scheduler = Arc::clone(self);
         let daemon = Arc::clone(daemon);
-        tokio::spawn(async move {
-            let settings = scheduler.entries[index].settings.clone();
-            // After `max_defer`, or when a person runs it now, the run goes ahead whatever the
-            // load, and the session it starts does not give way again.
-            let run_now = match wait {
-                Some(wait) => {
-                    announce(&daemon, &settings.id, "deferred", None, wait.reason);
-                    let waited = wait_for_quiet(&*wait.view, &wait.run_now, wait.limit).await;
-                    lock(&scheduler.deferred).remove(&settings.id);
-                    tracing::info!(schedule = %settings.id, ?waited, "run no longer deferred");
-                    waited != Waited::Quiet
-                }
-                None => manual,
-            };
-            announce(&daemon, &settings.id, "started", None, String::new());
-            let started = Local::now();
-            let mut outcome = None;
-            let (ok, summary, session_id) = run(&daemon, &settings, run_now, &mut outcome).await;
-            let record = RunRecord {
-                at: started,
-                ok,
-                summary: summary.clone(),
-                session_id: session_id.clone(),
-                outcome,
-            };
-            if let Err(error) = lock(&scheduler.history).record(&settings.id, record) {
-                tracing::warn!(schedule = %settings.id, %error, "could not record the run");
-            }
-            lock(&scheduler.running).remove(&settings.id);
-            let status = if ok { "completed" } else { "failed" };
-            announce(&daemon, &settings.id, status, session_id, summary.clone());
-            if settings.notify.iter().any(|target| target == "os") {
-                notify_os(&settings.id, status, &summary);
-            }
-            scheduler.wake.notify_one();
-        });
+        let status = if wait.is_some() {
+            "deferred"
+        } else {
+            "started"
+        };
+        let due = launch.dues.first().copied().unwrap_or_else(Local::now);
+        let first = Run::new(run_id, &launch.id, launch.trigger, due, status);
+        lock(&self.log).add(first.clone());
+        tokio::spawn(async move { scheduler.drive(&daemon, launch, first, stop, wait).await });
         true
     }
+
+    async fn drive(
+        self: Arc<Self>,
+        daemon: &Arc<DaemonState>,
+        launch: Launch,
+        first: Run,
+        stop: Arc<Notify>,
+        wait: Option<Wait>,
+    ) {
+        let id = launch.id.clone();
+        let mut run_id = first.run_id.clone();
+        let mut wait = wait;
+        for (index, due) in launch.dues.iter().copied().enumerate() {
+            if index > 0 {
+                run_id = self.next_in_line(&launch, &run_id, &stop, due);
+            }
+            let slot = SessionSlot::default();
+            let waiting = wait.take();
+            let limit = self.max_defer(&launch);
+            let work = async {
+                // After `max_defer`, or when a person runs it now, the run goes ahead whatever
+                // the load, and the session it starts does not give way again.
+                let (run_now, person) = match waiting {
+                    Some(wait) => {
+                        announce(daemon, &id, &run_id, "deferred", None, wait.reason);
+                        let waited = wait_for_quiet(&*wait.view, &wait.run_now, wait.limit).await;
+                        lock(&self.deferred).remove(&id);
+                        tracing::info!(schedule = %id, ?waited, "run no longer deferred");
+                        let person = waited == Waited::RunNow;
+                        (waited != Waited::Quiet, person)
+                    }
+                    None => (launch.manual, launch.manual),
+                };
+                if index == 0 && !launch.manual && !launch.jitter.is_zero() {
+                    let mut random = [0u8; 8];
+                    // Without randomness there is no delay.
+                    let _ = getrandom::fill(&mut random);
+                    let random = u64::from_le_bytes(random);
+                    tokio::time::sleep(jittered(launch.jitter, random)).await;
+                }
+                let ask = admit::Ask {
+                    id: &id,
+                    run_id: &run_id,
+                    person,
+                    limit,
+                    local: self.uses_local_model(daemon, &launch.job),
+                };
+                let _admitted = match self.admit(daemon, ask).await {
+                    Ok(admitted) => admitted,
+                    Err(reason) => {
+                        return Outcome {
+                            reason: Some(reason.clone()),
+                            ..Outcome::new("skipped", reason)
+                        };
+                    }
+                };
+                lock(&self.log).change(&run_id, |run| {
+                    run.status = "started".into();
+                    run.start = Some(Local::now());
+                });
+                announce(daemon, &id, &run_id, "started", None, String::new());
+                match &launch.job {
+                    Job::Entry(entry) => {
+                        let settings = &self.entries[*entry].settings;
+                        run(daemon, settings, &run_id, run_now, &slot).await
+                    }
+                    Job::Task(task) => self.run_task(daemon, task, &run_id, run_now, &slot).await,
+                }
+            };
+            let outcome = tokio::select! {
+                biased;
+                () = stop.notified() => None,
+                outcome = work => Some(outcome),
+            };
+            let stopped = outcome.is_none();
+            let outcome = outcome.unwrap_or_else(|| {
+                lock(&self.deferred).remove(&id);
+                if let Some(session) = lock(&slot).as_ref() {
+                    session.stop();
+                }
+                Outcome::new("stopped", String::new())
+            });
+            let session_id = outcome
+                .session_id
+                .or_else(|| lock(&slot).as_ref().map(|session| session.id().to_string()));
+            let (status, summary) = (outcome.status, outcome.summary);
+            lock(&self.log).change(&run_id, |run| {
+                run.status = status.into();
+                run.end = Some(Local::now());
+                run.session_id = session_id.clone();
+                run.summary = summary.clone();
+                run.reason = outcome.reason;
+                run.tokens = outcome.tokens;
+                run.delivery = outcome.delivery;
+                run.cost = outcome.cost;
+            });
+            // The slot is freed before the event, so whoever hears it can start the next run.
+            if stopped || index + 1 == launch.dues.len() {
+                lock(&self.active).remove(&run_id);
+            }
+            announce(daemon, &id, &run_id, status, session_id, summary.clone());
+            self.notify(&launch, status, &summary);
+            if stopped {
+                break;
+            }
+        }
+        self.wake.notify_one();
+    }
+
+    /// How long a run of `launch` may be held back before it is skipped.
+    fn max_defer(&self, launch: &Launch) -> Duration {
+        let text = match &launch.job {
+            Job::Entry(entry) => self.entries[*entry].settings.max_defer.as_deref(),
+            Job::Task(task) => task.max_defer.as_deref(),
+        };
+        text.and_then(|text| parse_duration(text).ok())
+            .unwrap_or(DEFAULT_MAX_DEFER)
+    }
+
+    /// Whether a run of `job` asks a local model for anything. A model that cannot be resolved
+    /// does not run, so it counts as none.
+    fn uses_local_model(&self, daemon: &DaemonState, job: &Job) -> bool {
+        let model = match job {
+            Job::Entry(entry) => {
+                let action = &self.entries[*entry].settings.action;
+                if action.prompt.is_none() {
+                    return false;
+                }
+                action.model.as_deref()
+            }
+            Job::Task(task) => task.model.as_deref(),
+        };
+        daemon.resolve_model(model).is_ok_and(|model| model.local)
+    }
+
+    /// The record and the slot of the run that follows `done` in a catch-up.
+    fn next_in_line(
+        &self,
+        launch: &Launch,
+        done: &str,
+        stop: &Arc<Notify>,
+        due: DateTime<Local>,
+    ) -> String {
+        let number = lock(&self.marks).next_run(&launch.id);
+        let run_id = format!("{}-{number}", launch.id);
+        let mut active = lock(&self.active);
+        active.remove(done);
+        active.insert(
+            run_id.clone(),
+            Active {
+                id: launch.id.clone(),
+                stop: Arc::clone(stop),
+            },
+        );
+        drop(active);
+        let run = Run::new(run_id.clone(), &launch.id, launch.trigger, due, "started");
+        lock(&self.log).add(run);
+        run_id
+    }
+
+    /// A system notification, when the schedule asks for one.
+    fn notify(&self, launch: &Launch, status: &str, summary: &str) {
+        let (os, failure_only) = match &launch.job {
+            Job::Entry(entry) => {
+                let targets = &self.entries[*entry].settings.notify;
+                (
+                    targets.iter().any(|target| target == "os"),
+                    targets.iter().any(|target| target == "failure_only"),
+                )
+            }
+            Job::Task(task) => (
+                task.notify.contains(&ScheduleNotify::Os),
+                task.notify.contains(&ScheduleNotify::FailureOnly),
+            ),
+        };
+        if wants_notification(os, failure_only, status) {
+            notify_os(&launch.id, status, summary);
+        }
+    }
+}
+
+fn wants_notification(os: bool, failure_only: bool, status: &str) -> bool {
+    os && !(failure_only && status == "completed")
 }
 
 fn shown_outcome(outcome: RunOutcome) -> ScheduleOutcome {
@@ -590,6 +994,9 @@ async fn run_loop(scheduler: Arc<Scheduler>, daemon: std::sync::Weak<DaemonState
                 tracing::info!(schedule = %scheduler.entries[index].settings.id, "previous run still going or waiting for a quiet machine; skipped");
             }
         }
+        if let Some(next) = scheduler.tick_tasks(&daemon) {
+            soonest = soonest.min(next);
+        }
         drop(daemon);
         let wait = (soonest - Local::now()).to_std().unwrap_or(Duration::ZERO);
         tokio::select! {
@@ -599,12 +1006,33 @@ async fn run_loop(scheduler: Arc<Scheduler>, daemon: std::sync::Weak<DaemonState
     }
 }
 
-/// Runs a schedule's action: `(ok, summary, session id)`.
+/// Runs a `[[schedules]]` entry's action.
 async fn run(
     daemon: &Arc<DaemonState>,
     settings: &ScheduleSettings,
+    run_id: &str,
     run_now: bool,
-    outcome: &mut Option<RunOutcome>,
+    slot: &SessionSlot,
+) -> Outcome {
+    let mut delivery = None;
+    let (ok, summary, session_id) =
+        act(daemon, settings, run_id, run_now, slot, &mut delivery).await;
+    let status = if ok { "completed" } else { "failed" };
+    Outcome {
+        session_id,
+        delivery,
+        ..Outcome::new(status, summary)
+    }
+}
+
+/// `(ok, summary, session id)`; `delivery` is where a message to an agent went.
+async fn act(
+    daemon: &Arc<DaemonState>,
+    settings: &ScheduleSettings,
+    run_id: &str,
+    run_now: bool,
+    slot: &SessionSlot,
+    delivery: &mut Option<RunOutcome>,
 ) -> (bool, String, Option<String>) {
     let action = &settings.action;
     let timeout = action
@@ -630,7 +1058,7 @@ async fn run(
                 &text,
                 &sender,
             );
-            *outcome = Some(told.outcome());
+            *delivery = Some(told.outcome());
             return if told.taken() > 0 {
                 (
                     true,
@@ -678,7 +1106,7 @@ async fn run(
         let sent = agent
             .as_deref()
             .and_then(|agent| daemon.send_unattended(agent, text, &sender));
-        *outcome = Some(sent.unwrap_or(RunOutcome::NotDelivered));
+        *delivery = Some(sent.unwrap_or(RunOutcome::NotDelivered));
         return match sent {
             Some(RunOutcome::Held) => (true, "held for the stopped project agent".into(), None),
             Some(_) => (true, "delivered to the project agent".into(), None),
@@ -727,27 +1155,34 @@ async fn run(
     let options = SessionOptions {
         background: true,
         run_now,
+        // Makes the session deferrable work of this schedule at the turn gate.
+        schedule: Some(ScheduleRunRef {
+            task_id: settings.id.clone(),
+            run_id: run_id.to_string(),
+        }),
         ..SessionOptions::default()
     };
-    let (ok, summary, session_id) = match &environment {
-        Some(env) => {
-            daemon
-                .run_prompt_in_environment(
-                    &env.id,
-                    action.model.as_deref(),
-                    prompt,
-                    options,
-                    timeout,
-                )
-                .await
-        }
-        None => {
-            daemon
-                .run_prompt(&project, action.model.as_deref(), prompt, options, timeout)
-                .await
-        }
+    let created = match &environment {
+        Some(env) => daemon.create_in_environment(&env.id, action.model.as_deref(), options),
+        None => daemon.create_session_with(&project, action.model.as_deref(), options),
     };
-    (ok, truncate(&summary), session_id)
+    let (session, events) = match created {
+        Ok(created) => created,
+        Err(error) => return (false, truncate(&error.to_string()), None),
+    };
+    *lock(slot) = Some(Arc::clone(&session));
+    let session_id = Some(session.id().to_string());
+    if let Err(stop) = crate::budgets::check(daemon, session.id(), false) {
+        return (false, truncate(&stop.message), session_id);
+    }
+    if session.send(prompt).is_err() {
+        let summary = "the session closed before it started".into();
+        return (false, summary, session_id);
+    }
+    match daemon.wait_for_turn(&session, events, timeout).await {
+        Ok(reply) => (true, truncate(&reply), session_id),
+        Err(message) => (false, truncate(&message), session_id),
+    }
 }
 
 async fn run_command(
@@ -810,6 +1245,7 @@ fn truncate(text: &str) -> String {
 fn announce(
     daemon: &DaemonState,
     id: &str,
+    run_id: &str,
     status: &str,
     session_id: Option<String>,
     summary: String,
@@ -821,7 +1257,7 @@ fn announce(
             status: status.to_string(),
             session_id,
             summary,
-            run_id: None,
+            run_id: Some(run_id.to_string()),
         },
     );
 }
@@ -891,6 +1327,59 @@ mod tests {
 
     async fn minutes(count: u64) {
         tokio::time::sleep(Duration::from_secs(count * 60)).await;
+    }
+
+    #[tokio::test]
+    async fn a_stopped_run_is_recorded_stopped_at_once() {
+        let load = ManualLoad::new(Load::Busy);
+        let (daemon, _home) = start_daemon("conditions = { when_quiet = true }", &load);
+        let scheduler = Scheduler::start(&daemon);
+        assert!(scheduler.spawn_run(&daemon, 0, false));
+        let run_id = scheduler.history(Some("report"), 1)[0].run_id.clone();
+        assert!(!scheduler.stop_run("no-such-run"));
+        assert!(scheduler.stop_run(&run_id));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while scheduler.history(Some("report"), 1)[0].status != "stopped" {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("stopped within 5 s");
+        assert!(!row(&scheduler).running);
+    }
+
+    #[test]
+    fn a_completed_run_is_not_announced_to_the_system_under_failure_only() {
+        assert!(wants_notification(true, false, "completed"));
+        assert!(!wants_notification(true, true, "completed"));
+        for status in ["failed", "budget_exceeded"] {
+            assert!(wants_notification(true, true, status));
+        }
+        assert!(!wants_notification(false, false, "failed"));
+    }
+
+    #[test]
+    fn an_old_client_reads_the_events_of_a_run() {
+        #[derive(serde::Deserialize)]
+        struct Old {
+            schedule_id: String,
+            status: String,
+        }
+        for status in imperium_protocol::methods::SCHEDULE_RUN_STATUSES {
+            let event = serde_json::to_value(ScheduleEventParams {
+                schedule_id: "report".into(),
+                status: status.into(),
+                run_id: Some("report-1".into()),
+                session_id: None,
+                summary: String::new(),
+            })
+            .unwrap();
+            let old: Old = serde_json::from_value(event).unwrap();
+            assert_eq!(
+                (old.schedule_id.as_str(), old.status.as_str()),
+                ("report", status)
+            );
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -1000,5 +1489,34 @@ overlap = \"allow\"",
         assert!(scheduler.spawn_run(&daemon, 0, false));
         minutes(1).await;
         assert!(row(&scheduler).last_run.is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn do_not_disturb_defers_a_due_run_then_skips_it() {
+        let load = ManualLoad::new(Load::Quiet);
+        let (daemon, _home) = start_daemon("max_defer = \"1m\"\n[scheduler]\ndnd = true", &load);
+        let scheduler = Scheduler::start(&daemon);
+        assert!(scheduler.spawn_run(&daemon, 0, false));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(row(&scheduler).deferred.as_deref(), Some(admit::DND));
+        minutes(2).await;
+        assert_eq!(row(&scheduler).deferred, None);
+        let run = &scheduler.history(Some("report"), 1)[0];
+        assert_eq!(run.status, "skipped");
+        assert_eq!(run.reason.as_deref(), Some(admit::DND));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_persons_run_now_overrides_do_not_disturb() {
+        let load = ManualLoad::new(Load::Quiet);
+        let (daemon, _home) = start_daemon("[scheduler]\ndnd = true", &load);
+        let scheduler = Scheduler::start(&daemon);
+        assert!(scheduler.spawn_run(&daemon, 0, false));
+        minutes(1).await;
+        assert!(row(&scheduler).deferred.is_some());
+        assert_eq!(scheduler.run_now(&daemon, "report"), Ok(true));
+        minutes(1).await;
+        assert_eq!(row(&scheduler).deferred, None);
+        assert_ne!(scheduler.history(Some("report"), 1)[0].status, "skipped");
     }
 }

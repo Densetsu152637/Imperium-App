@@ -433,6 +433,8 @@ pub struct Permissions {
     repository: Arc<RuleSet>,
     /// The repository's `allow` rules, which decide only while the user trusts them.
     repository_allows: RepositoryAllows,
+    /// Set for a scheduled run: the task's allow rules, the only ones that then decide.
+    only_allows: std::sync::Arc<std::sync::OnceLock<Arc<RuleSet>>>,
     opt_ins: OptIns,
     /// `permissions.accept_edits_commands`, the user's: see [`file_commands`].
     accept_edits_commands: bool,
@@ -460,6 +462,7 @@ impl PartialEq for Permissions {
             && self.fixed == other.fixed
             && self.repository == other.repository
             && Arc::ptr_eq(&self.repository_allows.0, &other.repository_allows.0)
+            && Arc::ptr_eq(&self.only_allows, &other.only_allows)
             && self.opt_ins == other.opt_ins
             && self.accept_edits_commands == other.accept_edits_commands
             && self.auto_allows == other.auto_allows
@@ -637,6 +640,17 @@ impl Permissions {
             repository_allows,
             ..self
         }
+    }
+
+    /// Drops every allow rule of every scope, saved ones included, in favour of `allow`, for
+    /// this session and everything sharing these permissions. Deny and ask rules stay. Set
+    /// once; an entry that is no rule allows nothing.
+    pub fn restrict_allows(&self, allow: &[String]) {
+        let rules = allow
+            .iter()
+            .filter_map(|text| Rule::parse(text, RuleKind::Allow).ok())
+            .collect();
+        let _ = self.only_allows.set(Arc::new(RuleSet::new(rules)));
     }
 
     /// Reads the repository's `allow` rules again (a turn start, after a command).
@@ -840,6 +854,25 @@ impl Permissions {
             },
         ]
         .into_iter()
+        .map(|scope| match self.only_allows.get() {
+            Some(_) => ScopeRules {
+                rules: Arc::new(RuleSet::new(
+                    scope
+                        .rules
+                        .rules()
+                        .iter()
+                        .filter(|rule| rule.kind() != RuleKind::Allow)
+                        .cloned()
+                        .collect(),
+                )),
+                anchor: scope.anchor,
+            },
+            None => scope,
+        })
+        .chain(self.only_allows.get().map(|rules| ScopeRules {
+            rules: Arc::clone(rules),
+            anchor: cwd.to_string(),
+        }))
         .map(|scope| suspended::narrowed(scope, kept))
         .collect()
     }
@@ -2929,6 +2962,29 @@ mod repository_allow_tests {
         assert_eq!(says("rm -r build"), None);
         trust.store(false, Ordering::SeqCst);
         assert_eq!(says("cargo test -p x"), None);
+    }
+
+    #[test]
+    fn a_restricted_session_keeps_deny_rules_and_only_the_allows_it_was_given() {
+        let (deny, _) = parse_lists(&[], &[], &["Bash(git push *)".to_string()]);
+        let permissions = Permissions::default()
+            .with_repository_rules(deny)
+            .with_repository_allows(RepositoryAllows::new(
+                || {
+                    let saved = ["Bash(cargo test *)".to_string()];
+                    (parse_lists(&saved, &[], &[]).0, Some("h".to_string()))
+                },
+                |_| true,
+            ))
+            .with_working_dir("/work/app", true);
+        // A clone, as a subagent holds it.
+        let shared = permissions.clone();
+        let says = |line: &str| shared.evaluate(COMMAND_TOOL, &Target::Command(line.to_string()));
+        assert_eq!(says("cargo test -p x"), Some(RuleAction::Allow));
+        permissions.restrict_allows(&["Bash(git status)".into(), "Bash(git push *)".into()]);
+        assert_eq!(says("cargo test -p x"), None);
+        assert_eq!(says("git status"), Some(RuleAction::Allow));
+        assert_eq!(says("git push origin main"), Some(RuleAction::Deny));
     }
 }
 

@@ -25,6 +25,7 @@ export type ShortcutId =
   | "panel.telemetry.toggle"
   | "panel.resources.toggle"
   | "panel.worktrees.toggle"
+  | "panel.schedules.toggle"
   | "panel.preview.toggle"
   | "panel.browser.toggle";
 
@@ -43,6 +44,7 @@ export const PANEL_SHORTCUTS: Readonly<Record<string, ShortcutId>> = {
   resources: "panel.resources.toggle",
   usage: "panel.usage.toggle",
   worktrees: "panel.worktrees.toggle",
+  schedules: "panel.schedules.toggle",
   preview: "panel.preview.toggle",
   browser: "panel.browser.toggle",
   files: "panel.files.toggle",
@@ -75,6 +77,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
   { id: "panel.telemetry.toggle", label: "Telemetry panel", description: "Show or hide the Telemetry panel (L for teLemetry).", default: "Mod+Shift+L" },
   { id: "panel.resources.toggle", label: "Resources panel", description: "Show or hide the Resources panel (H for hardware).", default: "Mod+Shift+H" },
   { id: "panel.worktrees.toggle", label: "Worktrees panel", description: "Show or hide the Worktrees panel.", default: "Mod+Shift+K" },
+  { id: "panel.schedules.toggle", label: "Schedules panel", description: "Show or hide the Schedules panel.", default: "Mod+Shift+S" },
   { id: "panel.preview.toggle", label: "Preview panel", description: "Show or hide the Preview panel.", default: "Mod+Shift+Y" },
   { id: "panel.browser.toggle", label: "Browser panel", description: "Show or hide the Browser panel.", default: "Mod+Shift+B" },
   { id: "voice.stopSpeaking", label: "Stop reading aloud", description: "Stop the reply being read aloud. Esc does the same while one plays.", default: "Mod+Shift+." },

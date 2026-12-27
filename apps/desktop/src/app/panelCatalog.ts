@@ -14,6 +14,7 @@ export const PANELS: PanelEntry[] = [
   { id: "resources", title: "Resources" },
   { id: "usage", title: "Usage" },
   { id: "worktrees", title: "Worktrees" },
+  { id: "schedules", title: "Schedules" },
   { id: "preview", title: "Preview" },
   { id: "browser", title: "Browser" },
   { id: "files", title: "Files" },

@@ -18,6 +18,10 @@ pub struct ScheduleListParams {}
 #[ts(export)]
 pub struct ScheduleListResult {
     pub schedules: Vec<ScheduleRow>,
+    /// Whether the kill switch holds every trigger; absent from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub paused: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -64,6 +68,14 @@ pub struct ScheduleRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_outcome_reason: Option<String>,
+    /// The hash of the fields an approval would cover, sent back with `schedules.approve`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hash: Option<String>,
+    /// Whether those fields are approved, so that the task may start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub approved: Option<bool>,
 }
 
 /// Where a schedule's message to an agent went (protocol 0.131).
@@ -860,4 +872,28 @@ pub struct SchedulesKillSwitchResult {
     #[serde(default)]
     /// Runs this call stopped.
     pub stopped: u32,
+}
+
+/// `schedules.stop`: end one run. The user's own call, refused to agents, mods and a paired
+/// phone.
+#[derive(Debug)]
+pub struct SchedulesStop;
+
+impl Method for SchedulesStop {
+    const NAME: &'static str = "schedules.stop";
+    type Params = SchedulesStopParams;
+    type Result = SchedulesStopResult;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SchedulesStopParams {
+    pub run_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SchedulesStopResult {
+    /// False when there is no such run going or waiting.
+    pub stopped: bool,
 }

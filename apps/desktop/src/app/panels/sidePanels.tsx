@@ -14,6 +14,7 @@ import { ModelsPanel } from "../../panels/ModelsPanel";
 import { PreviewPanel } from "../../panels/PreviewPanel";
 import { ResourcesPanel } from "../../panels/ResourcesPanel";
 import { ReviewPanel } from "../../panels/ReviewPanel";
+import { SchedulesPanel } from "../../panels/SchedulesPanel";
 import { TelemetryPanel } from "../../panels/TelemetryPanel";
 import { UsagePanel } from "../../panels/UsagePanel";
 import { WorktreesPanel } from "../../panels/WorktreesPanel";
@@ -86,6 +87,7 @@ export const sidePanels = (ctx: PanelCtx): PanelSpec[] => {
     agentsPanel(ctx),
     { id: "review", title: "Review", body: <ReviewPanel session={session} client={client} onOpenSession={ctx.actions.selectSession} /> },
     ...daemonPanels(ctx),
+    { id: "schedules", title: "Schedules", body: <SchedulesPanel client={client} environments={ctx.state.envs.environments} approvals={ctx.state.data.approvals} onOpenSession={ctx.actions.selectSession} /> },
     { id: "preview", title: "Preview", body: <PreviewPanel session={session} /> },
     { id: "browser", title: "Browser", body: <BrowserPanel session={session} client={client} /> },
     { id: "files", title: "Files", body: <FilesPanel model={files} client={client} onNewSession={ctx.actions.newSessionView} />, menu: filesMenu(files) },

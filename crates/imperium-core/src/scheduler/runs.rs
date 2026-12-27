@@ -1,0 +1,327 @@
+//! The run log, `<data>/schedules/runs.jsonl` (one line per run, newest last), and what the
+//! scheduler remembers per schedule in `<data>/schedules/state.json`: up to when its due times
+//! are dealt with, and how many runs it has had.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Duration, Local};
+use imperium_automation::{History, RunOutcome};
+use imperium_protocol::methods::ScheduleRunRecord;
+use serde::{Deserialize, Serialize};
+
+/// Runs older than this are dropped.
+const KEEP_DAYS: i64 = 90;
+/// Most runs kept per schedule.
+const KEEP_PER_SCHEDULE: usize = 500;
+/// Why a run that was going when the daemon stopped is `failed`.
+const DAEMON_STOPPED: &str = "daemon stopped";
+
+/// The statuses of a run that has not ended.
+const OPEN: [&str; 3] = ["deferred", "started", "needs_you"];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct Run {
+    pub run_id: String,
+    pub task_id: String,
+    pub trigger: String,
+    pub due: DateTime<Local>,
+    #[serde(default)]
+    pub start: Option<DateTime<Local>>,
+    #[serde(default)]
+    pub end: Option<DateTime<Local>>,
+    pub status: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub tokens: Option<u64>,
+    #[serde(default)]
+    pub cost: Option<f64>,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// Where a message to an agent went; `None` for other runs.
+    #[serde(default)]
+    pub delivery: Option<RunOutcome>,
+}
+
+impl Run {
+    pub(super) fn new(
+        run_id: String,
+        task_id: &str,
+        trigger: &str,
+        due: DateTime<Local>,
+        status: &str,
+    ) -> Self {
+        Run {
+            run_id,
+            task_id: task_id.to_string(),
+            trigger: trigger.to_string(),
+            due,
+            start: None,
+            end: None,
+            status: status.to_string(),
+            session_id: None,
+            tokens: None,
+            cost: None,
+            summary: String::new(),
+            reason: None,
+            delivery: None,
+        }
+    }
+
+    pub(super) fn ended(&self) -> bool {
+        // A run recorded `needs_you` without having started is over.
+        !OPEN.contains(&self.status.as_str()) || self.end.is_some()
+    }
+
+    pub(super) fn shown(&self) -> ScheduleRunRecord {
+        ScheduleRunRecord {
+            run_id: self.run_id.clone(),
+            schedule_id: self.task_id.clone(),
+            status: self.status.clone(),
+            reason: self.reason.clone(),
+            session_id: self.session_id.clone(),
+            started_at: self.start.map(|at| at.to_rfc3339()),
+            ended_at: self.end.map(|at| at.to_rfc3339()),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct RunLog {
+    path: PathBuf,
+    /// Oldest first.
+    runs: Vec<Run>,
+}
+
+impl RunLog {
+    /// Reads `path`. Without it, `history` (the earlier format) is read into it once and left as
+    /// it is. A run that was still going is recorded as failed and is not started again.
+    pub(super) fn load(path: PathBuf, history: &Path, now: DateTime<Local>) -> Self {
+        let runs = match std::fs::read_to_string(&path) {
+            // A line this daemon cannot read is left out.
+            Ok(text) => text
+                .lines()
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => imported(history),
+            Err(error) => {
+                tracing::warn!(%error, "the schedule run log cannot be read");
+                Vec::new()
+            }
+        };
+        let mut log = RunLog { path, runs };
+        for run in &mut log.runs {
+            if !run.ended() {
+                run.status = "failed".into();
+                run.reason = Some(DAEMON_STOPPED.into());
+                run.end = Some(now);
+            }
+        }
+        log.retain(now);
+        log.save();
+        log
+    }
+
+    fn retain(&mut self, now: DateTime<Local>) {
+        let oldest = now - Duration::days(KEEP_DAYS);
+        let mut kept: HashMap<String, usize> = HashMap::new();
+        let mut runs: Vec<Run> = std::mem::take(&mut self.runs);
+        runs.sort_by_key(|run| run.due);
+        runs.reverse();
+        runs.retain(|run| {
+            let count = kept.entry(run.task_id.clone()).or_default();
+            *count += 1;
+            run.due >= oldest && *count <= KEEP_PER_SCHEDULE
+        });
+        runs.reverse();
+        self.runs = runs;
+    }
+
+    fn save(&self) {
+        if let Err(error) = self.write() {
+            tracing::warn!(%error, "could not write the schedule run log");
+        }
+    }
+
+    fn write(&self) -> std::io::Result<()> {
+        let mut text = String::new();
+        for run in &self.runs {
+            text.push_str(&serde_json::to_string(run).map_err(std::io::Error::other)?);
+            text.push('\n');
+        }
+        if let Some(folder) = self.path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let next = self.path.with_extension("jsonl.tmp");
+        std::fs::write(&next, text)?;
+        std::fs::rename(next, &self.path)
+    }
+
+    pub(super) fn add(&mut self, run: Run) {
+        self.runs.push(run);
+        self.retain(Local::now());
+        self.save();
+    }
+
+    pub(super) fn change(&mut self, run_id: &str, change: impl FnOnce(&mut Run)) {
+        if let Some(run) = self.runs.iter_mut().rev().find(|run| run.run_id == run_id) {
+            change(run);
+            self.save();
+        }
+    }
+
+    /// The newest run of `task_id` that has ended.
+    pub(super) fn last(&self, task_id: &str) -> Option<&Run> {
+        self.runs
+            .iter()
+            .rev()
+            .find(|run| run.task_id == task_id && run.ended())
+    }
+
+    /// Newest first, of one schedule or of all.
+    pub(super) fn newest(&self, task_id: Option<&str>, limit: usize) -> Vec<Run> {
+        self.runs
+            .iter()
+            .rev()
+            .filter(|run| task_id.is_none_or(|id| run.task_id == id))
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+}
+
+fn imported(history: &Path) -> Vec<Run> {
+    History::load(history)
+        .records()
+        .map(|(id, record)| {
+            let status = if record.ok { "completed" } else { "failed" };
+            let run_id = format!("{id}-0");
+            let mut run = Run::new(run_id, id, "history", record.at, status);
+            run.start = Some(record.at);
+            run.summary = record.summary.clone();
+            run.delivery = record.outcome;
+            run.session_id = record.session_id.clone();
+            run
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Mark {
+    handled: Option<DateTime<Local>>,
+    #[serde(default)]
+    runs: u64,
+}
+
+#[derive(Debug)]
+pub(super) struct Marks {
+    path: PathBuf,
+    marks: BTreeMap<String, Mark>,
+}
+
+impl Marks {
+    pub(super) fn load(path: PathBuf) -> Self {
+        let marks = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        Marks { path, marks }
+    }
+
+    pub(super) fn handled(&self, id: &str) -> Option<DateTime<Local>> {
+        self.marks.get(id).and_then(|mark| mark.handled)
+    }
+
+    pub(super) fn set_handled(&mut self, id: &str, at: DateTime<Local>) {
+        self.marks.entry(id.to_string()).or_default().handled = Some(at);
+        self.save();
+    }
+
+    /// The number of a new run of `id`, from 1.
+    pub(super) fn next_run(&mut self, id: &str) -> u64 {
+        let mark = self.marks.entry(id.to_string()).or_default();
+        mark.runs += 1;
+        let number = mark.runs;
+        self.save();
+        number
+    }
+
+    fn save(&self) {
+        let written = serde_json::to_string(&self.marks)
+            .map_err(std::io::Error::other)
+            .and_then(|text| {
+                if let Some(folder) = self.path.parent() {
+                    std::fs::create_dir_all(folder)?;
+                }
+                std::fs::write(&self.path, text)
+            });
+        if let Err(error) = written {
+            tracing::warn!(%error, "could not write the schedule state");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use imperium_automation::RunRecord;
+
+    fn run(number: usize, due: DateTime<Local>, status: &str) -> Run {
+        Run::new(format!("t-{number}"), "t", "every", due, status)
+    }
+
+    #[test]
+    fn retention_keeps_500_runs_per_task_and_90_days() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("runs.jsonl");
+        let now = Local::now();
+        let mut log = RunLog::load(path.clone(), &folder.path().join("history.json"), now);
+        log.runs = (0..501)
+            .map(|n| run(n, now - Duration::seconds(1000 - n as i64), "completed"))
+            .chain([Run::new(
+                "old".into(),
+                "other",
+                "every",
+                now - Duration::days(91),
+                "completed",
+            )])
+            .collect();
+        log.retain(now);
+        assert_eq!(log.runs.len(), 500);
+        assert_eq!(log.runs[0].run_id, "t-1");
+        assert_eq!(log.newest(Some("t"), 2)[0].run_id, "t-500");
+    }
+
+    #[test]
+    fn history_is_imported_once_and_left_alone_and_an_open_run_fails_at_restart() {
+        let folder = tempfile::tempdir().unwrap();
+        let history = folder.path().join("history.json");
+        let path = folder.path().join("runs.jsonl");
+        let now = Local::now();
+        let mut old = History::load(&history);
+        let record = RunRecord {
+            at: now - Duration::hours(1),
+            ok: true,
+            summary: "done".into(),
+            session_id: Some("s1".into()),
+        };
+        old.record("report", record).unwrap();
+        let before = std::fs::read(&history).unwrap();
+        let mut log = RunLog::load(path.clone(), &history, now);
+        assert_eq!(
+            log.last("report").unwrap().session_id.as_deref(),
+            Some("s1")
+        );
+        log.add(run(1, now, "started"));
+        assert!(log.last("t").is_none());
+        let log = RunLog::load(path, &history, now);
+        assert_eq!(log.newest(None, 10).len(), 2, "imported once");
+        let interrupted = log.last("t").unwrap();
+        assert_eq!(interrupted.status, "failed");
+        assert_eq!(interrupted.reason.as_deref(), Some(DAEMON_STOPPED));
+        assert_eq!(std::fs::read(&history).unwrap(), before);
+    }
+}

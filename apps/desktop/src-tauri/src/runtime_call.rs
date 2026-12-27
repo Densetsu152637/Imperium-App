@@ -38,7 +38,9 @@
 //!   `session.send`, `session.builtin`, `session.agent_resume`, `session.agent_ask`,
 //!   `session.compare`, `session.merge`, `session.queue`), confirming a commit or a pull request the rules do not
 //!   already allow (`session.review_commit`, `session.review_pull_request` with `confirmed`), and the
-//!   triggers that run agents' work (`initiative.start`, `schedules.run`, `projects.message`);
+//!   triggers that run agents' work (`initiative.start`, `schedules.run`, `projects.message`, and the Schedules panel's
+//!   `schedules.list`, `history`, `create`, `update`, `enable`, `delete`, `approve`, `stop` and
+//!   `kill_switch`, so that what it makes and approves is the user's own);
 //! - moving a session to another project (`session.move`), whose folders and rules it then has;
 //! - the file pane's reads (`files.roots`, `files.read`, `files.list`, and `files.locate` and
 //!   `files.stat`, which also place the links of a transcript), which the daemon answers only to
@@ -74,7 +76,7 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 132] = [
+const METHODS: [&str; 141] = [
     "voice.consent_grant",
     "runtime.whisper_install",
     "runtime.whisper_update",
@@ -143,6 +145,15 @@ const METHODS: [&str; 132] = [
     "session.review_pull_request",
     "initiative.start",
     "schedules.run",
+    "schedules.list",
+    "schedules.history",
+    "schedules.create",
+    "schedules.update",
+    "schedules.enable",
+    "schedules.delete",
+    "schedules.approve",
+    "schedules.stop",
+    "schedules.kill_switch",
     "projects.message",
     "cloud.add_model",
     "files.roots",
@@ -598,6 +609,15 @@ mod tests {
             "models.set_config",
             "session.respond",
             "approvals.respond",
+            "schedules.list",
+            "schedules.history",
+            "schedules.create",
+            "schedules.update",
+            "schedules.enable",
+            "schedules.delete",
+            "schedules.approve",
+            "schedules.stop",
+            "schedules.kill_switch",
             "permissions.add_rule",
             "environments.agent_update",
             "environments.agent_pause",

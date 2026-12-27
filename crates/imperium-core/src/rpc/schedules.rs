@@ -7,15 +7,19 @@
 //! On a server no caller can be told from the user ([`Connection::user_only_widening`]), so these
 //! stay open to its token holders, what they store is marked as an agent's, and they approve it.
 
-use imperium_protocol::methods::{
-    ScheduleCreate, ScheduleCreateParams, ScheduleDelete, ScheduleDeleteParams, ScheduleEnable,
-    ScheduleEnableParams, ScheduleOrigin, ScheduleRow, ScheduleTaskResult, ScheduleUpdate,
-    ScheduleUpdateParams, SchedulesApprove, SchedulesApproveParams,
-};
-
 use super::*;
 use crate::Scheduler;
 use crate::scheduler::TaskError;
+use imperium_protocol::methods::{
+    ScheduleCreate, ScheduleCreateParams, ScheduleDelete, ScheduleDeleteParams, ScheduleEnable,
+    ScheduleEnableParams, ScheduleOrigin, ScheduleRow, ScheduleTaskResult, ScheduleUpdate,
+    ScheduleUpdateParams, SchedulesApprove, SchedulesApproveParams, SchedulesHistory,
+    SchedulesHistoryParams, SchedulesHistoryResult, SchedulesKillSwitch, SchedulesKillSwitchParams,
+    SchedulesKillSwitchResult, SchedulesStop, SchedulesStopParams, SchedulesStopResult,
+};
+
+/// Most runs `schedules.history` answers with when no limit is given.
+const HISTORY_LIMIT: u32 = 100;
 
 impl Connection {
     /// The methods on stored tasks, and `schedules.list` for a paired phone: `None` for any
@@ -47,9 +51,53 @@ impl Connection {
                         schedules: rows
                             .into_iter()
                             .flat_map(|listing| listing.schedules)
-                            .map(|row| ScheduleRow { task: None, ..row })
+                            .map(|row| ScheduleRow {
+                                task: None,
+                                hash: None,
+                                ..row
+                            })
                             .collect(),
+                        paused: self.state.scheduler().map(|scheduler| scheduler.paused()),
                     })
+                })
+            }
+            SchedulesKillSwitch::NAME => {
+                call::<SchedulesKillSwitch>(params.take(), |params: SchedulesKillSwitchParams| {
+                    if params.engaged.is_some() {
+                        self.user_only_widening(false, "pause or resume the schedules")?;
+                    }
+                    let scheduler = self.running_scheduler()?;
+                    let stopped = match params.engaged {
+                        Some(engaged) => scheduler.pause(engaged).map_err(|error| {
+                            ErrorObject::new(codes::INTERNAL_ERROR, error.to_string())
+                        })?,
+                        None => 0,
+                    };
+                    Ok(SchedulesKillSwitchResult {
+                        engaged: scheduler.paused(),
+                        stopped,
+                    })
+                })
+            }
+            SchedulesHistory::NAME => {
+                call::<SchedulesHistory>(params.take(), |params: SchedulesHistoryParams| {
+                    // As with the list: not to be read by a run that is going.
+                    if self.allowed.is_none() && !self.is_the_user() && self.a_run_is_going() {
+                        return Err(while_running());
+                    }
+                    let limit = params.limit.unwrap_or(HISTORY_LIMIT) as usize;
+                    let runs = self
+                        .running_scheduler()?
+                        .history(params.id.as_deref(), limit);
+                    Ok(SchedulesHistoryResult { runs })
+                })
+            }
+            SchedulesStop::NAME => {
+                call::<SchedulesStop>(params.take(), |params: SchedulesStopParams| {
+                    // As with running one: the user's own call.
+                    self.user_only_widening(false, "stop a scheduled run")?;
+                    let stopped = self.running_scheduler()?.stop_run(&params.run_id);
+                    Ok(SchedulesStopResult { stopped })
                 })
             }
             ScheduleCreate::NAME => {
@@ -57,7 +105,12 @@ impl Connection {
                     let proposal = self.proposal(as_agent, "create a scheduled task")?;
                     let task = self
                         .running_scheduler()?
-                        .create_task(&self.state, params.task, self.task_origin(proposal))
+                        .create_task(
+                            &self.state,
+                            params.task,
+                            self.task_origin(proposal),
+                            self.cost_cap(proposal),
+                        )
                         .map_err(task_error)?;
                     tracing::info!(schedule = %task.id, "a client created a scheduled task");
                     Ok(ScheduleTaskResult { task })
@@ -74,6 +127,7 @@ impl Connection {
                             params.task,
                             self.task_origin(proposal),
                             proposal,
+                            self.cost_cap(proposal),
                         )
                         .map_err(task_error)?;
                     tracing::info!(schedule = %task.id, "a client changed a scheduled task");
@@ -141,6 +195,11 @@ impl Connection {
             return Err(while_running());
         }
         Ok(as_agent || person.is_err())
+    }
+
+    /// The most a run of a proposed task may cost; no limit of this kind on the user's own.
+    fn cost_cap(&self, proposal: bool) -> Option<f64> {
+        proposal.then(|| self.state.settings().scheduler.agent_max_budget_usd)
     }
 
     fn a_run_is_going(&self) -> bool {

@@ -632,6 +632,12 @@ impl Session {
         self.workspace.permissions().stored_mode()
     }
 
+    /// Holds every agent of this session to `run`'s gate. Set once, before the first message,
+    /// and never lifted while the session lives.
+    pub fn set_scheduled(&self, run: std::sync::Arc<crate::scheduled::ScheduledRun>) {
+        let _ = self.controls.scheduled.set(run);
+    }
+
     /// Changes the session's permission mode from every agent's next call on, also while a
     /// turn runs.
     pub fn set_permission_mode(&self, mode: PermissionMode) {
@@ -654,6 +660,12 @@ impl Session {
     /// Whether the session is in `auto` by default.
     pub fn is_default_auto(&self) -> bool {
         self.controls.default_auto().is_some()
+    }
+
+    /// Lets only `allow` decide without asking, in place of every saved allow rule: a scheduled
+    /// run has its task's rules alone, under the same deny and ask rules.
+    pub fn restrict_allows(&self, allow: &[String]) {
+        self.workspace.permissions().restrict_allows(allow);
     }
 
     /// Denies the permission requests waiting for an answer now (the calls fail as denied).

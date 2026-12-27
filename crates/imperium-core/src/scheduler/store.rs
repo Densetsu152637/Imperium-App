@@ -2,9 +2,9 @@
 //! `<data>/schedules/tasks.json` beside the user's `[[schedules]]`, which stay in the
 //! configuration file and are never copied here.
 //!
-//! A task is checked whole each time it is made, changed or switched on. **None is started yet**
-//! ([`held`]): the daemon keeps them until it can hold a run to its folders, tools and budget,
-//! and a task in `auto` until unattended `auto` is supported.
+//! A task is checked whole each time it is made, changed or switched on. An approved one is
+//! started by its triggers and by run now, unless the daemon cannot hold the run to what the
+//! task says ([`refusal`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -115,9 +115,11 @@ impl TaskStore {
         environments: &Environments,
         fields: ScheduleTaskFields,
         origin: ScheduleOrigin,
+        cost_cap: Option<f64>,
     ) -> Result<ScheduleTask, TaskError> {
         let id = new_id().map_err(|error| invalid(error.to_string()))?;
         let mut task = checked(merged(blank(id, origin), fields), environments)?;
+        capped(&mut task.budget, cost_cap)?;
         task.approved_hash = (origin == ScheduleOrigin::User).then(|| gate::task_hash(&task));
         self.change(|tasks| {
             if tasks.len() >= MAX_TASKS {
@@ -142,6 +144,7 @@ impl TaskStore {
         fields: ScheduleTaskFields,
         by: ScheduleOrigin,
         proposal: bool,
+        cost_cap: Option<f64>,
     ) -> Result<ScheduleTask, TaskError> {
         self.change(|tasks| {
             let stored = find(tasks, id)?;
@@ -150,6 +153,7 @@ impl TaskStore {
             }
             let approved = gate::may_start(stored).is_ok();
             let mut task = checked(merged(stored.clone(), fields), environments)?;
+            capped(&mut task.budget, cost_cap)?;
             task.approved_hash =
                 (by == ScheduleOrigin::User && approved).then(|| gate::task_hash(&task));
             if by != ScheduleOrigin::User {
@@ -225,20 +229,22 @@ impl TaskStore {
     }
 }
 
-/// Why a stored task is not started, for its row and for a client that asks to run it.
-pub(super) fn held(task: &ScheduleTask) -> String {
-    match task.permission {
-        SchedulePermission::Auto => {
-            "kept, not started: this daemon does not run a task unattended in auto yet"
-        }
-        _ => "kept, not started: this daemon does not run stored tasks yet",
+/// Why the daemon does not start `task`, when it cannot hold a run to what it says.
+pub(super) fn refusal(task: &ScheduleTask) -> Option<&'static str> {
+    if task.workflow.is_some() {
+        Some("scheduled workflows are not built")
+    } else {
+        None
     }
-    .to_string()
 }
 
-/// A stored task's row in `schedules.list`. It has no next run, since nothing starts it.
+/// A stored task's row in `schedules.list`, without what its runs add.
 pub(super) fn row(task: ScheduleTask) -> ScheduleRow {
     let triggers: Vec<String> = task.triggers.iter().map(shown).collect();
+    let problem = match gate::may_start(&task) {
+        Ok(()) => refusal(&task).map(str::to_string),
+        Err(reason) => Some(format!("{reason} (hash {})", gate::task_hash(&task))),
+    };
     ScheduleRow {
         id: task.id.clone(),
         enabled: task.enabled,
@@ -251,14 +257,9 @@ pub(super) fn row(task: ScheduleTask) -> ScheduleRow {
         last_ok: None,
         running: false,
         deferred: None,
-        problem: Some(match gate::may_start(&task) {
-            Ok(()) => held(&task),
-            Err(reason) => format!(
-                "{reason} (hash {}); {}",
-                gate::task_hash(&task),
-                held(&task)
-            ),
-        }),
+        problem,
+        hash: Some(gate::task_hash(&task)),
+        approved: Some(gate::may_start(&task).is_ok()),
         name: Some(task.name.clone()),
         origin: Some(task.origin),
         task: Some(task),
@@ -533,6 +534,7 @@ fn checked_triggers(triggers: &[ScheduleTrigger]) -> Result<(), TaskError> {
                 ScheduleTrigger::Cron { expression, tz } => {
                     if let Some(tz) = tz {
                         checked_zone(tz)?;
+                        imperium_automation::zone(tz)?;
                     }
                     Trigger::parse(Some(expression), None, None)
                 }
@@ -545,8 +547,7 @@ fn checked_triggers(triggers: &[ScheduleTrigger]) -> Result<(), TaskError> {
         .map_err(|error| invalid(format!("triggers: {error}")))
 }
 
-/// Whether `tz` is written as a time zone name (`Europe/Paris`, `Etc/GMT+5`). Whether there is
-/// such a zone is for the code that computes due times to say.
+/// Whether `tz` is written as a time zone name (`Europe/Paris`, `Etc/GMT+5`).
 fn checked_zone(tz: &str) -> Result<(), String> {
     let written = tz.starts_with(|c: char| c.is_ascii_alphabetic())
         && tz.len() <= 64
@@ -601,6 +602,19 @@ fn checked_budget(budget: &ScheduleBudget) -> Result<(), TaskError> {
         .is_some_and(|cost| !cost.is_finite() || cost < 0.0)
     {
         return Err(invalid("budget: cost_usd must be 0 or more"));
+    }
+    Ok(())
+}
+
+/// A proposal's cost budget: filled in with `cap` when it names none, refused above it.
+fn capped(budget: &mut ScheduleBudget, cap: Option<f64>) -> Result<(), TaskError> {
+    let Some(cap) = cap else { return Ok(()) };
+    let cost = *budget.cost_usd.get_or_insert(cap);
+    if cost > cap {
+        return Err(invalid(format!(
+            "budget: a task that an agent makes or changes may cost at most {cap} US$ a run \
+             (scheduler.agent_max_budget_usd)"
+        )));
     }
     Ok(())
 }

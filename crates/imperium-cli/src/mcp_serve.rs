@@ -51,6 +51,7 @@ mod access;
 mod envelope;
 mod models;
 mod profile;
+mod schedules;
 mod workspace;
 mod worktree;
 
@@ -961,6 +962,9 @@ async fn run_tool(
                 return result;
             }
             if let Some(result) = worktree::run(hub, other, args).await {
+                return result;
+            }
+            if let Some(result) = schedules::run(hub, other, args).await {
                 return result;
             }
             match workspace::run(hub, other, args).await {
@@ -2316,6 +2320,7 @@ fn tools() -> Vec<Value> {
     .chain(access::tools())
     .chain(worktree::tools())
     .chain(workspace::tools())
+    .chain(schedules::tools())
     .collect()
 }
 
@@ -2348,6 +2353,59 @@ mod tests {
         assert!(!refused.contains("  "), "{refused}");
         assert_eq!(keyless_refusal("s1", true, false), Ok(()));
         assert_eq!(keyless_refusal("s1", false, true), Ok(()));
+    }
+
+    /// The whole list, so that a tool that approves, runs, enables, stops, pauses or resumes a
+    /// scheduled task cannot appear unnoticed.
+    #[test]
+    fn the_tool_list_is_pinned() {
+        let names: Vec<String> = tools()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_string())
+            .collect();
+        let pinned = [
+            "list_environments",
+            "list_sessions",
+            "start_session",
+            "send_message",
+            "wait_for_turn",
+            "get_session",
+            "get_tool_log",
+            "get_transcript",
+            "respond_permission",
+            "answer_questions",
+            "stop_session",
+            "end_session",
+            "hardware_info",
+            "list_models",
+            "list_local_models",
+            "search_models",
+            "recommend_models",
+            "model_files",
+            "model_card",
+            "download_model",
+            "wait_for_download",
+            "cancel_download",
+            "remove_model",
+            "set_default_model",
+            "runtime_status",
+            "add_environment_folder",
+            "add_environment_memory",
+            "create_worktree",
+            "create_environment",
+            "list_session_files",
+            "read_session_file",
+            "schedule_list",
+            "schedule_runs",
+            "schedule_create",
+            "schedule_update",
+            "schedule_delete",
+        ];
+        let mut sorted = names.clone();
+        sorted.sort();
+        let mut expected = pinned.map(str::to_string).to_vec();
+        expected.sort();
+        assert_eq!(sorted, expected);
     }
 
     fn event(agent: &str, body: Value) -> Value {
