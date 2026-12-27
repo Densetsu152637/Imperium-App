@@ -152,7 +152,7 @@ What the engine still decides for a profile, and the plan node that hands the de
 
 | Decision | Where | Node | Profiles |
 |---|---|---|---|
-| When to compact | `agent/compaction.rs` `compact_near_limit`, `compact.rs` | ENGINE-DELEGATE-2 | Aedile |
-| Whether a subagent is spawned, and on which model | `agent/delegation/spawn.rs` `spawn_agent`, `agent/delegation/retry.rs` `named_agent` | ENGINE-DELEGATE-3 | Aedile |
-| Retrying a report on a stronger route | `agent/delegation.rs` `needs_escalation`, `agent/delegation/retry.rs` `run_escalating` | ENGINE-DELEGATE-4 | Aedile |
-| Which tools an agent is offered | `agent/tools.rs` `offered_tools`, `narrow_tools` | ENGINE-DELEGATE-5 | Aedile |
+| When to compact | `agent/compaction.rs` `compact_near_limit`, `compact.rs` | ENGINE-DELEGATE-2 | Aedile, Apparitor, Quaestor |
+| Whether a subagent is spawned, and on which model | `agent/delegation/spawn.rs` `spawn_agent`, `agent/delegation/retry.rs` `named_agent` | ENGINE-DELEGATE-3 | Aedile, Apparitor, Quaestor |
+| Retrying a report on a stronger route | `agent/delegation.rs` `needs_escalation`, `agent/delegation/retry.rs` `run_escalating` | ENGINE-DELEGATE-4 | Aedile, Apparitor, Quaestor |
+| Which tools an agent is offered | `agent/tools.rs` `offered_tools`, `narrow_tools` | ENGINE-DELEGATE-5 | Aedile, Apparitor, Quaestor |

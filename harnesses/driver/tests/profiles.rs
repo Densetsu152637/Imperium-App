@@ -47,3 +47,9 @@ fn check(package: &str, turn_entry: bool) {
 fn aedile_is_a_subagent_with_no_declarations_of_its_own() {
     check("aedile", false);
 }
+
+#[test]
+fn apparitor_and_quaestor_declare_nothing_of_their_own() {
+    check("apparitor", false);
+    check("quaestor", false);
+}
