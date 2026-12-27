@@ -16,7 +16,12 @@ Steps
 | 6 | Send | Enter | Message goes with ready chips only; chips clear; attachments appear in the transcript |
 | 7 | Push-to-talk by key | Hold the push-to-talk key (default Ctrl+Space) with focus in the session panel | Status strip "Recording 0:03 - release to transcribe, Esc to cancel" with a dot; release shows "Transcribing..." then the words land in the message box (not sent) |
 | 8 | Talk by mic button | Press the mic button (label "Talk"; while recording "Recording: press to transcribe") by pointer, Enter or Space, then press it again | It toggles start/stop in both key modes; while the microphone is live "Recording" with an icon shows above the message box and in the window title bar (and a detached panel's header), and nowhere once it stops |
+| 8a | Choose the dictation language | Pick a language in the "Dictation language" menu beside the mic button | The choice persists (`voice.language`); with an English-only model and a non-English language, pressing the mic records nothing and names a multilingual model |
+| 8b | Live text (`voice.partials` on, local transcription) | Record and speak | "Provisional: ..." in italic with a dashed border above the message box, updated about every 1.5 s (an ellipsis after 20 s); the draft is unchanged until release, then the final text is inserted; Esc discards it |
 | 9 | Cancel | Press Esc while recording | Recording discarded; status strip disappears |
+| 10 | Read a reply aloud | Press the speaker button "Read this reply aloud" on an assistant message | It is spoken; the button becomes "Stop reading this reply" and stays in sight; a failure shows its reason under the message |
+| 11 | Stop it | Press the button, Esc, Ctrl+Shift+., send a message or start recording | Speech stops at once; Esc closes nothing else |
+| 12 | Auto-read | Turn on "Read replies aloud" (`voice.speak.auto_read`, off by default) and send a message | The finished reply of the focused session is read once; replies of other sessions and loaded history are not |
 
 Success criteria
 
@@ -52,8 +57,10 @@ Variants
 
 What changed
 
+- 2026-12-27 VOICE/E2E: desktop journeys J23 (dictate by holding and by toggling, cancel, hosted consent, refused microphone) and J24 (read aloud, stop, auto-read interrupted by a recording) cover these steps on the fake daemon; not yet walked on a real machine.
 - 2026-12-27 APP-UPLOAD-SERVER: attaching and dropping work in server windows, with progress and cancel; not yet walked.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
+- 2026-12-27 VOICE/T-PLAY: speaker button, stop keys and auto-read (steps 10-12); not yet walked.
 - 2026-12-27 VOICE/CAP: WAV capture, toggle mode and the recording indicator; not yet walked.
 - 2026-12-22 FU-a/ptt: the push-to-talk key is any free combination the user chooses; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: step 7 "no speech-to-text" branch: plain messages that name the next step (S-04). The mic button is still drawn when speech-to-text is off (open, see the shell-1 report).

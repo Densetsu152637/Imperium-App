@@ -57,6 +57,8 @@ imperium-tools = { version = "0.2.0", path = "../imperium-tools" }
 imperium-sandbox = { path = "../imperium-sandbox" }
 imperium-web = { version = "0.2.0", path = "../imperium-web" }
 imperium-workflow = { version = "0.2.0", path = "../imperium-workflow" }
+# The voice effects' `sin` and `exp`, the same bytes on every system (`voice_fx.rs`).
+libm = "0.2.16"
 notify-rust = "4.19.0"
 # The self-signed certificate of the TLS listener (`tls_listener.rs`); aws-lc-rs is the provider
 # rustls and reqwest already use.

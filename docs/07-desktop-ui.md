@@ -2535,6 +2535,10 @@ is built and ranked is in [17](17-memory.md#session-search-implemented).
 
 ### Attachments and voice input (implemented)
 
+The composer has a dictation language menu beside the mic button (`voice.language`). `voice.status` answers the language, the model, whether it is English-only and whether live text is on; with an English-only model and another language the composer refuses before it opens the microphone, and the daemon refuses the recording too.
+
+With `voice.partials = "on"` and local transcription, the composer sends the last 20 s of audio every 1.5 s, one request at a time (`voice.transcribe` with `partial`). The text appears labelled "Provisional" outside the draft and outside any live region; release or cancel drops late replies, and the final text of the whole recording is announced once. A provisional pass never downloads a model, asks for consent or restarts the server. The voice spike measured too much lag for `auto` to turn it on.
+
 **Attaching files.** The session composer takes files three ways: the paperclip button (a native
 file picker in the app, the browser's in a browser), pasting (a screenshot or copied files), and
 dropping them on the composer, which shows a dashed ring while files are over it. In the app the
@@ -2759,12 +2763,26 @@ process can change it; a missing or unreadable file means no consent) and listed
 Settings, Media and voice. Speech requests follow no redirect and use no proxy. While a hosted
 transcription is in flight the status line reads *Transcribing on <host>*.
 
-**Reading replies aloud (daemon API).** `voice.speak` strips markdown, leaves out code blocks unless
+**Reading replies aloud.** `voice.speak` strips markdown, leaves out code blocks unless
 `voice.speak.read_code` is on, and streams one `voice.audio` chunk per sentence to the requesting
 connection only; nothing is written to disk or the session log. `voice.stop`, a new `voice.speak` or
 closing the connection ends it. `voice.speak.engine = "auto"` uses a local engine, else the system
-voices, never the hosted one; `"hosted"` uses `[media.speech]` behind the consent gate. No button
-reads a reply yet. Settings, Media and voice says when the system has no voices.
+voices, never the hosted one; `"hosted"` uses `[media.speech]` behind the consent gate. Settings,
+Media and voice says when the system has no voices.
+
+**Voice section (implemented).** Settings, Media and voice has a "Voice" sub-heading with the
+engine, voice, speed, auto-read, read code blocks, recording mode and key, language and live
+transcripts. The voice row (`VoiceRow`) lists the engine's voices (`voice.voices` for Kokoro, the
+webview's for the system) with licence and attribution, and "Preview" reads a fixed sentence.
+Changes apply to the next utterance.
+
+In the app every assistant message has a speaker button (stop while it plays). One reply plays per
+window: another speak, a new message, a recording, Esc (consumed only while something plays) or the
+rebindable stop key (Ctrl+Shift+.) ends it. Audio clips are scheduled back to back with Web Audio.
+`voice.speak.auto_read` (off by default) reads each reply of the focused session that the window saw
+start, never loaded history, a background session or a detached window. The app cannot detect a
+screen reader, so turning auto-read on is the explicit choice; with one running a reply is spoken
+twice. `voice.speak.rate` (0.5 to 2.0) sets the speed.
 
 **Local whisper (implemented).** With `[voice] transcription = "local"` (default `hosted`) the
 daemon transcribes on this machine instead: it runs whisper.cpp's `whisper-server` as a

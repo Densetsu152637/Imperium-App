@@ -18,6 +18,7 @@ import { MODEL_TABLE } from "../fake-data.ts";
 import { fakeSession } from "../fake-daemon.ts";
 import { expect } from "../fixtures.ts";
 import { KNOWN_GAPS, choose, knownGap, messageBox, openApp, panel, type Journey } from "./journey.ts";
+import { standInAudio } from "../voice-standin.ts";
 
 /** J3. New session: pick a model, type, send. End: the first reply streams. */
 export const J3: Journey = {
@@ -271,34 +272,6 @@ export const J7: Journey = {
 /** A 1 × 1 PNG, as a pasted screenshot would arrive. */
 const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
-/**
- * Stands in for the microphone, which a test browser does not have: `getUserMedia` answers an
- * empty stream and the audio graph records nothing. Runs before the app does.
- */
-async function standInMicrophone(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    class Context {
-      sampleRate = 48_000;
-      destination = {};
-      audioWorklet = { addModule: async () => {} };
-      createMediaStreamSource = () => ({ connect() {}, disconnect() {} });
-      close = async () => {};
-    }
-    class Node {
-      port = { onmessage: null };
-      connect(): void {}
-      disconnect(): void {}
-    }
-    Object.defineProperty(window, "AudioContext", { value: Context, configurable: true });
-    Object.defineProperty(window, "AudioWorkletNode", { value: Node, configurable: true });
-    Object.defineProperty(navigator, "mediaDevices", {
-      // A stream with no tracks (a test WebKit has no `MediaStream` to construct).
-      value: { getUserMedia: async () => ({ getTracks: () => [] }) },
-      configurable: true,
-    });
-  });
-}
-
 /** Pastes a PNG into the message box, as Ctrl+V with an image on the clipboard does. */
 async function pasteImage(page: Page): Promise<void> {
   await messageBox(page).evaluate((box, base64) => {
@@ -344,7 +317,7 @@ export const J8: Journey = {
     );
     daemon.on("session.builtin", () => null);
     native.on("plugin:dialog|open", () => ["/work/demo/notes.txt"]);
-    await standInMicrophone(page);
+    await standInAudio(page);
     await openApp(page);
     const session = panel(page, "Session");
     const box = messageBox(page);

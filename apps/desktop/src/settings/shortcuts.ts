@@ -10,6 +10,7 @@ export type ShortcutId =
   | "palette.toggle"
   | "settings.toggle"
   | "session.stop"
+  | "voice.stopSpeaking"
   | "session.next"
   | "session.previous"
   | "panel.projects.toggle"
@@ -76,6 +77,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
   { id: "panel.worktrees.toggle", label: "Worktrees panel", description: "Show or hide the Worktrees panel.", default: "Mod+Shift+K" },
   { id: "panel.preview.toggle", label: "Preview panel", description: "Show or hide the Preview panel.", default: "Mod+Shift+Y" },
   { id: "panel.browser.toggle", label: "Browser panel", description: "Show or hide the Browser panel.", default: "Mod+Shift+B" },
+  { id: "voice.stopSpeaking", label: "Stop reading aloud", description: "Stop the reply being read aloud. Esc does the same while one plays.", default: "Mod+Shift+." },
 ];
 
 /** What the user changed, by action; an action without an entry uses its default. */
@@ -186,7 +188,9 @@ export function matchesChord(event: KeyLike, text: string): boolean {
     chord.mod === (event.ctrlKey || event.metaKey) &&
     chord.alt === event.altKey &&
     chord.shift === event.shiftKey &&
-    chord.key === normalKey(event.key)
+    (chord.key === normalKey(event.key) ||
+      // Shift turns "." into ">" on many layouts.
+      (chord.shift && chord.key === "." && event.key === ">"))
   );
 }
 

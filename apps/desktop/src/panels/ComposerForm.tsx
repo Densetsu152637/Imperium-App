@@ -6,6 +6,7 @@ import { IconButton } from "../components/IconButton";
 import { Tooltip } from "../components/Tooltip";
 import type { useSettings } from "../settings/settings";
 import { formatElapsed } from "../sessions/voice";
+import { languageOptions } from "../sessions/dictation";
 import { microphoneLive } from "../sessions/capture";
 import { consentText, transcribingText } from "../sessions/voiceConsent";
 import { sendKeyLabel } from "./composerSend";
@@ -17,10 +18,18 @@ import { SpeechInstallCard } from "../sessions/SpeechInstallCard";
 type Voice = ReturnType<typeof useComposerVoice>;
 type Settings = ReturnType<typeof useSettings>;
 
-export function ComposerVoiceStatus({ ptt, now, dispatch, sentTo, consent, notice, needs, dismissNeeds, client, dismissNotice, mode }: Voice) {
+export function ComposerVoiceStatus({ ptt, now, dispatch, sentTo, consent, notice, needs, dismissNeeds, client, dismissNotice, mode, provisional, announced }: Voice) {
   const live = useSyncExternalStore(microphoneLive.subscribe, microphoneLive.get, microphoneLive.get);
   return (
     <>
+      <span className="visually-hidden" role="status">
+        {announced}
+      </span>
+      {provisional && (
+        <div className="ptt-provisional">
+          <span className="ptt-provisional-label">Provisional:</span> <em>{provisional}</em>
+        </div>
+      )}
       {(ptt.phase !== "idle" || live) && (
         <div className={`ptt-status ${ptt.phase}`} role="status">
           {(ptt.phase === "recording" || live) && (
@@ -284,6 +293,21 @@ export function ComposerForm({ picker, choose, voice, settings, busy, ready, off
         }}
       />
       <ComposerMessageField {...fieldProps} sendKey={settings.sendKey} />
+      {voice.status && (
+        <select
+          className="composer-tool dictation-language"
+          aria-label="Dictation language"
+          title="Dictation language"
+          value={voice.status.language}
+          onChange={(event) => voice.setLanguage(event.target.value)}
+        >
+          {languageOptions(voice.status.language).map(([tag, name]) => (
+            <option key={tag} value={tag}>
+              {name}
+            </option>
+          ))}
+        </select>
+      )}
       <ComposerMic {...voice} shortcut={settings.pushToTalkKey} />
       <IconButton
         type="submit"

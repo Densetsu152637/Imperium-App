@@ -1,0 +1,7 @@
+archetype = "mentor"
+rate = 0.85
+pitch = 1.2
+timbre = "warm"
+
+[base.kokoro]
+voice = "am_santa"
