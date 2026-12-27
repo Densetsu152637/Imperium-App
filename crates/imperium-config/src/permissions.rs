@@ -81,6 +81,26 @@ pub struct PermissionSettings {
     pub auto: AutoPermissionSettings,
 }
 
+impl PermissionSettings {
+    /// The setting that turns `mode` off here, if one does.
+    pub fn disabled_by(&self, mode: imperium_api::PermissionMode) -> Option<&'static str> {
+        use imperium_api::PermissionMode::{Auto, Full};
+        match mode {
+            Full if self.disable_bypass_mode => Some("permissions.disable_bypass_mode"),
+            Auto if self.disable_auto_mode => Some("permissions.disable_auto_mode"),
+            _ => None,
+        }
+    }
+
+    /// `mode`, or `default` when the user turned it off.
+    pub fn allowed_mode(&self, mode: imperium_api::PermissionMode) -> imperium_api::PermissionMode {
+        match self.disabled_by(mode) {
+            Some(_) => imperium_api::PermissionMode::Default,
+            None => mode,
+        }
+    }
+}
+
 /// `[permissions.auto]`: the classifier that decides, in `auto` mode, whether a call that would
 /// ask the user may run (see docs/05-tools-and-isolation.md#auto-mode-implemented).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -404,5 +424,17 @@ mod tests {
             toml::from_str("additional_directories = [\"~/a\"]\nallow = [\"Read\"]").unwrap();
         assert_eq!(settings.additional_directories, ["~/a"]);
         assert_eq!(settings.allow, ["Read"]);
+    }
+
+    #[test]
+    fn a_disabled_mode_falls_back_to_default() {
+        use imperium_api::PermissionMode::{Auto, Default, Full};
+        let settings = PermissionSettings {
+            disable_bypass_mode: true,
+            ..PermissionSettings::default()
+        };
+        assert_eq!(settings.allowed_mode(Full), Default);
+        assert_eq!(settings.allowed_mode(Auto), Auto);
+        assert!(settings.disabled_by(Full).is_some());
     }
 }

@@ -161,3 +161,12 @@ Order matters. #516 and #518 both edit `core/src/state/sessions.rs`, and #518 al
 - D4: orphan TTL: cancel and archive queued work of a vanished MCP process after 1 h (recommended), or keep until the user does it.
 - D5: whether schedules and project agents join the same gate in S6 (recommended: yes, same fairness model).
 - D6: sessions-per-origin cap of 128 and queue cap of 64 as defaults.
+
+## 9. Wired so far
+
+The daemon runs one gate, in `core/src/unattended.rs`, for unattended turns: schedule sessions
+(origin `schedule:<id>`, local and remote lanes, held back by load for up to the gate's default)
+and other unattended turns on local models (origin `session:<id>`, no load hold). It replaces
+the earlier one-model-at-a-time queue. Interactive turns never enter it; their local calls count
+against each loaded lane. MCP-submitted sessions, `admission.status` and the per-origin session
+cap are not wired.

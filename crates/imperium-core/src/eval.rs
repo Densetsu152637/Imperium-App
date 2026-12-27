@@ -322,7 +322,7 @@ impl Prepared {
             return Err("the model's base_url must be an http or https URL".into());
         }
         let record: Shared = Shared::default();
-        if permission_mode != asked_mode {
+        if permission_mode != asked_mode && asked_mode != PermissionMode::Default {
             record::lock(&record).warnings.push(format!(
                 "the permission mode {asked_mode} was lowered to {permission_mode}: an evaluation \
                  run never allows more, and a call that would ask is denied"
@@ -584,17 +584,15 @@ impl Prepared {
     }
 }
 
-/// The mode a run is held to: one that allows more than `default` becomes `default`, a stricter
-/// one stays. So a call that would ask is denied, whatever the request named.
+/// The mode a run is held to: nobody is there to answer, so `default` and every wider mode
+/// become `dont_ask`, and a stricter one stays. A call that would ask is denied.
 pub(crate) fn at_most_default(mode: PermissionMode) -> PermissionMode {
     match mode {
-        PermissionMode::Plan
-        | PermissionMode::DontAsk
-        | PermissionMode::Ask
-        | PermissionMode::Default => mode,
-        PermissionMode::Auto | PermissionMode::AcceptEdits | PermissionMode::Full => {
-            PermissionMode::Default
-        }
+        PermissionMode::Plan | PermissionMode::DontAsk | PermissionMode::Ask => mode,
+        PermissionMode::Default
+        | PermissionMode::Auto
+        | PermissionMode::AcceptEdits
+        | PermissionMode::Full => PermissionMode::DontAsk,
     }
 }
 
@@ -1338,12 +1336,12 @@ mod tests {
     #[test]
     fn an_evaluation_is_held_to_the_default_permission_mode() {
         for (asked, held, lowered) in [
-            (None, PermissionMode::Default, false),
+            (None, PermissionMode::DontAsk, false),
             (Some("plan"), PermissionMode::Plan, false),
             (Some("ask"), PermissionMode::Ask, false),
-            (Some("default"), PermissionMode::Default, false),
-            (Some("accept_edits"), PermissionMode::Default, true),
-            (Some("full"), PermissionMode::Default, true),
+            (Some("default"), PermissionMode::DontAsk, false),
+            (Some("accept_edits"), PermissionMode::DontAsk, true),
+            (Some("full"), PermissionMode::DontAsk, true),
         ] {
             let options: EvalOptions = serde_json::from_value(serde_json::json!({
                 "model": {"base_url": "http://127.0.0.1:1/v1", "model_id": "m"},

@@ -14,7 +14,7 @@ Steps
 | 3b | Auto mode, version 2 | Set "Auto-mode version" to v2 | New session on Auto: a notice says "Auto mode version 2 is on". Edits in the folders run; a call the classifier blocks shows "Auto mode blocked ..." with the rule and the reason, no card appears, and the agent goes on. After three blocks in a row "Auto mode is paused" and the next call shows a card; Allow there brings "Auto mode carries on" |
 | 4 | Read-only commands | Toggle "Read-only commands without asking" | With it off even `ls`/`git status` ask |
 | 5 | Redirect targets | Toggle "Allow rules may cover redirects" | With it on, an allowed command that redirects into a file is checked against file rules |
-| 6 | Accept-edits commands | Look for a row about Accept edits running file commands | No such row: `permissions.accept_edits_commands` has no effect yet, so Settings does not offer it (`imperium config set` still takes it) |
+| 6 | Accept-edits commands | Toggle "Accept edits runs file commands" (off by default), then in a new Accept edits session let the agent run `mkdir out` | With it off the command asks. With it on, a plain file command inside the working folders runs without asking; one outside them still asks (on Windows all of them ask) |
 | 7 | Subagent pushes | Select "Subagent pushes" (Deny, Ask) | A subagent's git push is denied or asked |
 | 8 | Restart notice | After a change to a row marked "Needs restart" | Warn notice "Restart to apply" with "Restart now" in the desktop app (where it runs imperium-core); elsewhere the notice says to restart it from the desktop app or where it runs. The rows above apply at once (no badge) |
 
@@ -42,7 +42,7 @@ Settings in this journey
 | `permissions.subagent_push` | Subagent pushes | select | deny, ask | user only |
 | `permissions.read_only_commands` | Read-only commands without asking | toggle | Off by default. On, commands that only read or print (ls, cat, head, tail, grep, find, wc, diff, stat, du, cd, pwd, echo, which, read-only git, and dir, type, findstr and where on Windows) run without a rule in every mode but ask. Every path they name is still checked: a secret file (.env, keys) or a credential folder (~/.ssh, ~/.aws, ...) asks, and a Read deny rule refuses. Interpreters (python -c, node -e) are never covered. Only you can turn it on. Applies to sessions started afterwards. | user only |
 | `permissions.check_redirect_targets` | Allow rules may cover redirects | toggle | Off by default: any redirect to or from a file keeps an allow rule from matching the command. On, the command may match an allow rule once every redirect target is plainly named, lies in the working directory, is not a protected or secret file and no ask rule names it. Only you can turn it on. Applies to sessions started afterwards. | user only |
-| `permissions.accept_edits_commands` | Accept edits runs file commands (not shown in Settings) | toggle (CLI only) | Reserved, and not used yet: the permission checks do not read it, so Settings does not show it. Meant to let the Accept edits mode also run mkdir, touch, mv, cp, rm, rmdir and sed -i inside the working folders. Off by default; only you can turn it on. | user only |
+| `permissions.accept_edits_commands` | Accept edits runs file commands | toggle | Lets the Accept edits mode also run mkdir, touch, mv, cp, rm, rmdir and sed -i substitutions without asking: one plain command (no quoting, glob, redirect, chain or recursion) on paths inside the working folders. Local folders only; on Windows these still ask. Off by default; only you can turn it on. | user only |
 | `permissions.auto.classifier` | Auto-mode version | select | v1 (default): a call runs or asks you. v2: a call runs or is refused without asking, and the agent is told why | user only |
 | `permissions.auto.classify_all_shell` | Auto-mode judges every command | toggle | Off by default; v2 only. On, no allow rule lets a command run without the classifier on Auto | user only |
 | `permissions.auto.model` | Auto-mode classifier | text | The model that classifies calls in the auto permission mode: a model table id or <endpoint>:<model> spec of a row in the model table. Empty: routing picks the cheapest basic-tier model, on this machine when the session's model runs here. A hosted row is refused for a local session (the call would leave the machine) and the call asks you instead. | user only |
@@ -66,3 +66,8 @@ What changed
 - 2026-12-20 UX-REWORK/settings-1 (copy): the quoted setting descriptions follow the plain-language rewrite in the registry (no raw keys, environment variables or method names; F-02).
 - 2026-12-22 AUTO-NOABLIT: step 3: a classifier whose refusals were removed is passed over; the new setting and the session's warning are the only way to use one. Not yet walked.
 - 2026-12-27 classifier version 2: step 3b and its edge cases, and the rows "Auto-mode version" and "Auto-mode judges every command". Not yet walked.
+
+## Modes that never ask or are turned off
+
+- A session in `dont_ask` raises no permission question: what would ask is refused and the agent is told why.
+- With `permissions.disable_bypass_mode` or `disable_auto_mode` on, choosing that mode is refused with the setting named.

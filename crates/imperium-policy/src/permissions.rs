@@ -44,6 +44,7 @@ use crate::rules::{
 pub use suspended::AutoAllowRules;
 
 pub(crate) mod aliases;
+mod file_commands;
 mod suspended;
 
 /// The tool whose rule patterns are command prefixes.
@@ -164,11 +165,15 @@ pub fn parse_lists(allow: &[String], ask: &[String], deny: &[String]) -> (RuleSe
 /// The user's own `allow`, `ask` and `deny` lists, parsed, shared like [`SharedRules`] so a saved
 /// change applies to running sessions from their next call.
 #[derive(Debug, Clone, Default)]
-pub struct SharedLists(Arc<RwLock<Arc<RuleSet>>>);
+pub struct SharedLists(
+    Arc<RwLock<Arc<RuleSet>>>,
+    /// The user's `permissions.additionalDirectories`.
+    Arc<RwLock<Vec<String>>>,
+);
 
 impl SharedLists {
     pub fn new(rules: RuleSet) -> Self {
-        SharedLists(Arc::new(RwLock::new(Arc::new(rules))))
+        SharedLists(Arc::new(RwLock::new(Arc::new(rules))), Arc::default())
     }
 
     pub fn get(&self) -> Arc<RuleSet> {
@@ -177,6 +182,18 @@ impl SharedLists {
 
     pub fn set(&self, rules: RuleSet) {
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(rules);
+    }
+
+    /// The folders the file tools reach besides the session's own, as the user wrote them.
+    pub fn directories(&self) -> Vec<String> {
+        self.1
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn set_directories(&self, directories: Vec<String>) {
+        *self.1.write().unwrap_or_else(PoisonError::into_inner) = directories;
     }
 }
 
@@ -416,6 +433,8 @@ pub struct Permissions {
     /// The repository's `allow` rules, which decide only while the user trusts them.
     repository_allows: RepositoryAllows,
     opt_ins: OptIns,
+    /// `permissions.accept_edits_commands`, the user's: see [`file_commands`].
+    accept_edits_commands: bool,
     /// Which allow rules decide while the session is in `auto` mode.
     auto_allows: AutoAllowRules,
     folders: Folders,
@@ -437,6 +456,7 @@ impl PartialEq for Permissions {
             && self.repository == other.repository
             && Arc::ptr_eq(&self.repository_allows.0, &other.repository_allows.0)
             && self.opt_ins == other.opt_ins
+            && self.accept_edits_commands == other.accept_edits_commands
             && self.auto_allows == other.auto_allows
             && self.folders == other.folders
             && self.mirror == other.mirror
@@ -592,6 +612,11 @@ impl Permissions {
     }
 
     /// The same rules with the user's opt-in settings.
+    pub fn with_accept_edits_commands(mut self, on: bool) -> Self {
+        self.accept_edits_commands = on;
+        self
+    }
+
     pub fn with_opt_ins(self, opt_ins: OptIns) -> Self {
         Permissions { opt_ins, ..self }
     }
@@ -1197,6 +1222,17 @@ impl Permissions {
         }
         let mode = self.mode();
         let mut decision = decide_call(mode, kind, rule, floored);
+        // Accept edits may also run a few file commands inside the working folders: only one
+        // that would ask for want of a rule, never one the floor or an ask rule covers.
+        if self.accept_edits_commands
+            && mode == PermissionMode::AcceptEdits
+            && !floored
+            && decision == (Decision::Ask { sticky: true })
+            && let (CallKind::Execute, Target::Command(line)) = (kind, target)
+            && self.in_scope_file_command(line)
+        {
+            decision = Decision::Run;
+        }
         // The read-only command set, with the allow rules: only a call nothing above decided
         // (no rule matched, the floor does not cover it) and outside `ask` mode, which asks for
         // every command. In `plan` it runs like a read.
@@ -1221,6 +1257,10 @@ impl Permissions {
             // Like the safety floor: a tool the session was started with pre-approved, and the
             // auto-mode classifier, do not settle it.
             floored = true;
+        }
+        // Later upgrades to a question (above) are refusals in `dont_ask`.
+        if self.mode() == PermissionMode::DontAsk && matches!(decision, Decision::Ask { .. }) {
+            decision = Decision::Refuse(Refusal::DontAsk);
         }
         Judgement {
             decision,
@@ -1348,6 +1388,8 @@ pub enum Refusal {
     Rule,
     /// The session is in plan mode, which only reads.
     Plan,
+    /// The session is in `dont_ask` mode and the call would have asked.
+    DontAsk,
     /// A command would change what only the user may (`mcp.trusted_projects`): refused in every
     /// mode, whatever a rule or an answer says.
     Protected,
@@ -1428,8 +1470,14 @@ pub fn decide_call(
     };
     // An ask rule asks every time: an "always this session" approval does not lift it.
     let ask_rule = rule == Some(RuleAction::Ask);
-    // `dont_ask` is held as strictly as `plan` until it has its own rules.
-    if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk) {
+    // `dont_ask` decides as `default` does and refuses whatever that would ask.
+    if mode == PermissionMode::DontAsk {
+        return match decide_call(PermissionMode::Default, kind, rule, floor) {
+            Decision::Ask { .. } => Decision::Refuse(Refusal::DontAsk),
+            decided => decided,
+        };
+    }
+    if mode == PermissionMode::Plan {
         return if kind == CallKind::Read || !(asks_by_default || ask_rule) {
             if ask_rule {
                 Decision::Ask { sticky: false }
@@ -4515,5 +4563,29 @@ mod tests {
                 .decision,
             Decision::Refuse(Refusal::Rule)
         );
+    }
+
+    #[test]
+    fn dont_ask_refuses_what_default_would_ask_and_never_asks() {
+        use RuleAction::{Allow, Ask, Deny};
+        let kinds = [
+            CallKind::Read,
+            CallKind::Edit,
+            CallKind::Execute,
+            CallKind::Other { asks: false },
+            CallKind::Other { asks: true },
+        ];
+        for kind in kinds {
+            for rule in [None, Some(Allow), Some(Ask), Some(Deny)] {
+                for floor in [false, true] {
+                    let got = decide_call(PermissionMode::DontAsk, kind, rule, floor);
+                    let want = match decide_call(PermissionMode::Default, kind, rule, floor) {
+                        Decision::Ask { .. } => Decision::Refuse(Refusal::DontAsk),
+                        other => other,
+                    };
+                    assert_eq!(got, want, "{kind:?} {rule:?} {floor}");
+                }
+            }
+        }
     }
 }

@@ -77,6 +77,7 @@ impl DaemonState {
                 read_only_commands: settings.permissions.read_only_commands,
                 check_redirect_targets: settings.permissions.check_redirect_targets,
             })
+            .with_accept_edits_commands(settings.permissions.accept_edits_commands)
             .with_auto_allows(auto_allows(&settings.permissions.auto))
             .with_config_dir(&self.paths.config_dir().to_string_lossy())
             .with_subagent_push(settings.permissions.subagent_push);
@@ -923,6 +924,8 @@ impl DaemonState {
         } else {
             settings.permissions.mode
         });
+        // A mode the user turned off since (a resumed session, a saved default) is `default`.
+        let permission_mode = self.settings().permissions.allowed_mode(permission_mode);
         workspace.permissions().set_mode(permission_mode);
         // `plan.approval = "review"`: writes are refused until the user approves a plan. A
         // session nobody watches has nobody to ask, and is left as it was.
@@ -1826,6 +1829,9 @@ impl DaemonState {
         session.set_unattended_turns(Arc::new(crate::unattended::SessionTurns {
             load: self.load_view(),
             gate: Arc::clone(&self.load_monitor().unattended),
+            session_id: id.clone(),
+            schedule: options.schedule.as_ref().map(|run| run.task_id.clone()),
+            run_now: options.run_now,
         }));
         if scheduled {
             session.set_always_unattended();

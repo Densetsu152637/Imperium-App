@@ -997,10 +997,26 @@ impl Workspace {
         {
             return Some(false);
         }
+        // `permissions.additionalDirectories`, read on every call. An entry that is not an
+        // existing absolute folder (after `~`) opens nothing.
+        let added: Vec<PathBuf> = self
+            .permissions
+            .global_lists
+            .directories()
+            .iter()
+            .map(|folder| PathBuf::from(imperium_policy::permissions::expand_home(folder)))
+            .filter(|folder| folder.is_absolute() && folder.parent().is_some())
+            .filter_map(|folder| folder.canonicalize().ok())
+            .collect();
         self.roots()
             .into_iter()
             .chain(worktrees.iter().map(PathBuf::as_path))
             .map(|root| (root, !self.read_only, false))
+            .chain(
+                added
+                    .iter()
+                    .map(|folder| (folder.as_path(), !self.read_only, false)),
+            )
             .chain(
                 self.grants
                     .iter()
@@ -2032,5 +2048,20 @@ mod tests {
         // Outside the writer's own folders is refused; inside is open.
         assert!(moved.resolve(&at(&layout.first, "x")).is_err());
         assert!(moved.resolve(&at(&tree, "x")).is_ok());
+    }
+
+    #[test]
+    fn additional_directories_apply_from_the_next_call() {
+        let project = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("a.txt"), "a").unwrap();
+        let file = other.path().join("a.txt").display().to_string();
+        let workspace = Workspace::new(project.path()).unwrap();
+        assert!(workspace.resolve(&file).is_err());
+        workspace
+            .permissions()
+            .global_lists
+            .set_directories(vec![other.path().display().to_string()]);
+        assert!(workspace.resolve_writable(&file).is_ok());
     }
 }
