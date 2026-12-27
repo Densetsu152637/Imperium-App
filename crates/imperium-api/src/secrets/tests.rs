@@ -172,6 +172,16 @@ fn every_shape_the_old_matchers_knew_is_found_and_redacted() {
 }
 
 #[test]
+fn a_dotted_tail_after_a_token_is_masked_with_it() {
+    let token = join(&["sk-", "abcdefghijklmnop1234", ".S3cretTail98765"]);
+    let text = format!("key {token}. done");
+    for masked in [redact(&text), mask_hosted(&text, &|_| Vec::new()).0] {
+        assert!(!masked.contains("S3cretTail"), "{masked}");
+        assert!(masked.ends_with(". done"), "{masked}");
+    }
+}
+
+#[test]
 fn a_cut_end_line_does_not_hide_the_next_private_key() {
     let begin = join(&["-----BEGIN RSA ", "PRIVATE KEY-----"]);
     let end = join(&["-----END RSA ", "PRIVATE KEY-----"]);

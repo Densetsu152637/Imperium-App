@@ -259,8 +259,8 @@ const LOOSE_PREFIXES: &[(&str, &str)] = &[
 fn in_word(start: usize, word: &str) -> Option<Finding> {
     let whole = start..start + word.len();
     for &(prefix, what, shortest, shape, exact) in PREFIXES {
-        // No format holds a `.`, so one ends the token: the end of a sentence or a file's
-        // extension must not hide it.
+        // The first `.`-separated part decides, so the end of a sentence or a file's extension
+        // cannot hide a token. What follows a `.` may still be secret, so it is covered too.
         if let Some(body) = word.strip_prefix(prefix)
             && let Some(body) = body.split('.').next()
             && body.len() >= shortest
@@ -271,7 +271,7 @@ fn in_word(start: usize, word: &str) -> Option<Finding> {
                 Body::Upper => b.is_ascii_uppercase() || b.is_ascii_digit(),
             })
         {
-            return Some(certain_at(start..start + prefix.len() + body.len(), what));
+            return Some(certain_at(start..start + dotted_token_end(word), what));
         }
     }
     // A JWT: three base64url parts, the first a JSON header ("eyJ").
@@ -296,6 +296,21 @@ fn in_word(start: usize, word: &str) -> Option<Finding> {
         return Some(heuristic("a private key"));
     }
     token_like(word).then(|| heuristic("a long token-like string"))
+}
+
+/// Where a prefixed token ends in its word: the whole word, but for the dots that end a sentence
+/// and a short plain file extension.
+fn dotted_token_end(word: &str) -> usize {
+    let token = word.trim_end_matches('.');
+    match token.rsplit_once('.') {
+        Some((stem, extension))
+            if (1..=5).contains(&extension.len())
+                && extension.bytes().all(|b| b.is_ascii_alphabetic()) =>
+        {
+            stem.len()
+        }
+        _ => token.len(),
+    }
 }
 
 /// A long unbroken run of key-like characters with both letters and digits. Never a 40 or 64
