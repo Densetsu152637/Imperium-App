@@ -297,6 +297,7 @@ fn build_shared(
         enforce: config.enforce,
         launcher: config.launcher,
         budget_gate: config.budget_gate,
+        continued: Default::default(),
         budget_ask: tokio::sync::Mutex::new(()),
         instructions: config.instructions,
         personality: config.personality,

@@ -571,7 +571,7 @@ A Ratio program's `agents.spawn`, `spawn_as`, `join`, `join_as` and `delegate` (
 permission rules, the mode and hooks, so a writer is refused in plan mode and in a read-only
 session.
 
-- Tiers map `basic` to `economy`, `standard` to `specialist`, `strong` and `frontier` to
+- Tiers `basic` and `standard` are the engine's own; `strong` and `frontier` both ask for
   `frontier`.
 - `join_as` returns the report the engine accepted against the type's schema, never its text.
   A report that fails the schema goes back to the subagent at most `repairs` times (8 at most),

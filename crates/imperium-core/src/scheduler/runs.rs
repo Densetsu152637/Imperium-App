@@ -101,33 +101,49 @@ pub(super) struct RunLog {
     path: PathBuf,
     /// Oldest first.
     runs: Vec<Run>,
-    /// The file could not be read nor set aside, so it is not written over.
-    readonly: bool,
+    /// The file on disk could not be kept aside, so it is not written over.
+    unsaved: bool,
+}
+
+/// Where a run log that cannot be read in full is kept.
+fn set_aside(path: &Path, now: DateTime<Local>) -> PathBuf {
+    path.with_extension(format!("jsonl.damaged-{}", now.timestamp()))
 }
 
 impl RunLog {
     /// Reads `path`. Without it, `history` (the earlier format) is read into it once and left as
     /// it is. A run that was still going is recorded as failed and is not started again.
     pub(super) fn load(path: PathBuf, history: &Path, now: DateTime<Local>) -> Self {
-        let mut readonly = false;
+        // A line this daemon cannot read is left out.
+        let lines = |bytes: &[u8]| -> Vec<Run> {
+            String::from_utf8_lossy(bytes)
+                .lines()
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect()
+        };
+        let mut unsaved = false;
         let runs = match std::fs::read(&path) {
-            // A line this daemon cannot read is left out, and only that line.
-            Ok(bytes) => bytes
-                .split(|byte| *byte == b'\n')
-                .filter_map(|line| serde_json::from_str(&String::from_utf8_lossy(line)).ok())
-                .collect(),
+            Ok(bytes) => {
+                // The file is written over below: keep one that is damaged beside it.
+                if std::str::from_utf8(&bytes).is_err()
+                    && let Err(error) = std::fs::write(set_aside(&path, now), &bytes)
+                {
+                    tracing::warn!(%error, "the damaged schedule run log is left as it is");
+                    unsaved = true;
+                }
+                lines(&bytes)
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => imported(history),
             Err(error) => {
                 tracing::warn!(%error, "the schedule run log cannot be read");
-                // Never written over: set aside, or else left alone by this daemon.
-                readonly = std::fs::rename(&path, set_aside(&path)).is_err();
+                unsaved = std::fs::rename(&path, set_aside(&path, now)).is_err();
                 Vec::new()
             }
         };
         let mut log = RunLog {
             path,
             runs,
-            readonly,
+            unsaved,
         };
         for run in &mut log.runs {
             if !run.ended() {
@@ -182,13 +198,16 @@ impl RunLog {
     }
 
     fn save(&self) {
+        if self.unsaved {
+            return;
+        }
         if let Err(error) = self.write() {
             tracing::warn!(%error, "could not write the schedule run log");
         }
     }
 
     fn write(&self) -> std::io::Result<()> {
-        if self.readonly {
+        if self.unsaved {
             return Ok(());
         }
         let mut text = String::new();
@@ -238,7 +257,7 @@ impl RunLog {
 }
 
 /// Where an unreadable state file is kept for the user.
-fn set_aside(path: &Path) -> PathBuf {
+fn keep_unreadable(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(format!(".unreadable-{}", imperium_api::time::unix_ms()));
     PathBuf::from(name)
@@ -282,13 +301,13 @@ impl Marks {
         let marks = match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
                 tracing::warn!(%error, "the schedule state is damaged and set aside");
-                let _ = std::fs::rename(&path, set_aside(&path));
+                let _ = std::fs::rename(&path, keep_unreadable(&path));
                 BTreeMap::new()
             }),
             Err(error) => {
                 if error.kind() != std::io::ErrorKind::NotFound {
                     tracing::warn!(%error, "the schedule state cannot be read");
-                    let _ = std::fs::rename(&path, set_aside(&path));
+                    let _ = std::fs::rename(&path, keep_unreadable(&path));
                 }
                 BTreeMap::new()
             }
@@ -369,6 +388,17 @@ mod tests {
 
     fn run(number: usize, due: DateTime<Local>, status: &str) -> Run {
         Run::new(format!("t-{number}"), "t", "every", due, status)
+    }
+
+    #[test]
+    fn a_damaged_run_log_is_kept_beside_the_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runs.jsonl");
+        let damaged = [&b"not a run\n"[..], &[0xffu8, b'\n'][..]].concat();
+        std::fs::write(&path, &damaged).unwrap();
+        let now = Local::now();
+        RunLog::load(path.clone(), &dir.path().join("history.jsonl"), now);
+        assert_eq!(std::fs::read(set_aside(&path, now)).unwrap(), damaged);
     }
 
     #[test]

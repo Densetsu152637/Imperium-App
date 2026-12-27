@@ -1886,6 +1886,16 @@ impl Connection {
         // whose own permissions allow more is the user's own to start or steer.
         self.steering_gate(&params.session_id, "send a message to this session")?;
         let session = self.session(&params.session_id)?;
+        // A workflow run that is over takes no message: nothing would hold what it started to
+        // the run's caps.
+        if self.state.summary(&session).kind.as_deref()
+            == Some(imperium_protocol::methods::WORKFLOW_SESSION_KIND)
+            && !self.state.workflow_is_live(&params.session_id)
+        {
+            return Err(ErrorObject::invalid_params(
+                "this workflow run is over and takes no further message; resume it or start a new run",
+            ));
+        }
         // What the user writes into a session an agent started makes its work the user's.
         if self.is_the_user() {
             self.state.budgets().user_took(&params.session_id);

@@ -15,7 +15,9 @@ mod task;
 
 pub(super) use hooked::TurnSpawns;
 
-pub(crate) use resume::{cancel_subagent, resume_subagent, resume_subagent_as};
+pub(crate) use resume::{
+    cancel_subagent, resume_subagent, resume_subagent_as, resume_subagent_held,
+};
 pub(super) use retry::named_agent;
 
 use retry::{Retry, run_escalating};

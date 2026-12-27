@@ -262,7 +262,7 @@ impl Scheduler {
     /// The session of one run. The task is read again and asked for again: it may have been
     /// changed while the run waited.
     pub(super) async fn run_task(
-        &self,
+        self: &Arc<Self>,
         daemon: &Arc<DaemonState>,
         launched: &ScheduleTask,
         run_id: &str,
@@ -289,11 +289,12 @@ impl Scheduler {
             return deliver_to_agent(daemon, &task, agent_id).await;
         }
         // It may have changed while the run waited.
-        if let Some(workflow) = &task.workflow {
-            let current = super::package_hash(daemon, &workflow.name, &task.environment);
-            if current.is_none() || current != workflow.package_hash {
-                return Outcome::new("failed", PACKAGE_CHANGED.into());
-            }
+        if let Some(why) = self.stale_package(daemon, &task) {
+            return refused(why);
+        }
+        // The approval says worktree; without one the run would edit the user's checkout.
+        if task.worktree.enabled && daemon.worktrees_off() {
+            return refused(super::WORKTREES_OFF.into());
         }
         let permission = match task.permission {
             SchedulePermission::Default => PermissionMode::Default,
@@ -382,6 +383,8 @@ impl Scheduler {
         )]
         let hold = |session: &Arc<Session>| -> Result<(), Outcome> {
             *lock(slot) = Some(Arc::clone(session));
+            // Its budget and its stop live in this daemon: a restart cuts the turn off.
+            session.keep_turns(false);
             session.restrict_allows(&task.allow);
             if let Some(gate) = &gate {
                 session.set_scheduled(Arc::clone(gate));
@@ -470,12 +473,20 @@ impl Scheduler {
                     _ => {}
                 }
             });
+        let queued = || {
+            task.workflow.is_some()
+                && daemon
+                    .workflow_runs
+                    .run(&session_id, None)
+                    .is_some_and(|run| run.status == WorkflowStatus::Queued)
+        };
         let halt = watch_run(
             &session,
             &pending,
             gate.as_deref(),
             limit,
             pause_limit,
+            queued,
             |waiting| {
                 let status = match waiting {
                     Waiting::NeedsYou => "needs_you",
@@ -559,6 +570,7 @@ impl Drop for SpendingEntry<'_> {
 struct AgentTurn {
     session: Arc<imperium_engine::Session>,
     message_id: String,
+    armed: bool,
 }
 
 impl AgentTurn {
@@ -638,7 +650,7 @@ async fn deliver_to_agent(
     }
     if held {
         // It runs when the agent is resumed, under the same hold.
-        std::mem::forget(turn);
+        turn.armed = false;
         return Outcome {
             delivery: Some(RunOutcome::Held),
             ..Outcome::new("completed", "held for the stopped agent".into())

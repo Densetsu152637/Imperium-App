@@ -294,6 +294,13 @@ impl Controls {
         *self.stop.borrow()
     }
 
+    /// The agent is claimed for a resume: it no longer counts as left behind.
+    pub(crate) fn reclaim(&self, agent: &str) {
+        self.abandoned.send_modify(|set| {
+            set.remove(agent);
+        });
+    }
+
     /// Records who makes a stop, before it is set.
     pub(crate) fn note_stop(&self, cause: StopCause) {
         let mut stops = lock(&self.stops);

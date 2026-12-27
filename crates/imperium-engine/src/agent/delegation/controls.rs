@@ -535,9 +535,20 @@ impl Agent {
         let _waiting = self
             .local_models()
             .map(|local| local.waiting(&self.model.model, &self.holder()));
+        let args_all = args.task_ids.is_none();
         let mut ids = args
             .task_ids
             .unwrap_or_else(|| self.tasks.keys().cloned().collect());
+        // Children a resumed workflow run took up again are its root's to collect.
+        if self.id == imperium_protocol::session::ROOT_AGENT {
+            let mut continued = crate::session::lock(&self.shared.continued);
+            for (id, handle) in continued.drain() {
+                if !ids.contains(&id) && args_all {
+                    ids.push(id.clone());
+                }
+                self.tasks.insert(id, handle);
+            }
+        }
         ids.sort();
         if ids.is_empty() {
             return Ok("no tasks are running".into());

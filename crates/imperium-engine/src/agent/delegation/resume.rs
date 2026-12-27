@@ -85,6 +85,19 @@ pub(crate) fn resume_subagent(
     resume_subagent_as(shared, agent_id, text, frame, caller, None)
 }
 
+/// [`resume_subagent`] for a workflow run's agent, which keeps `slot` of the run's `limit`
+/// while it works.
+pub(crate) fn resume_subagent_held(
+    shared: &Arc<Shared>,
+    agent_id: &str,
+    text: String,
+    frame: Option<crate::ratio::RunFrame>,
+    caller: Option<&::ratio::frame::Scope>,
+    slot: Option<crate::workflow_run::WorkflowSlot>,
+) -> Result<(JoinHandle<TaskReport>, String), String> {
+    resume_held(shared, agent_id, text, frame, caller, None, slot)
+}
+
 /// [`resume_subagent`], with `held` kept until the resumed run ends.
 pub(super) fn resume_subagent_holding(
     shared: &Arc<Shared>,
@@ -125,6 +138,8 @@ fn resume_held(
     // One that worked under a review wake's permission limit is not continued without it.
     let capped = shared.workspace.permissions().is_capped();
     let before = shared.agents.claim(agent_id, capped)?;
+    // A stop that left it behind no longer holds for the work it takes up now.
+    shared.controls.reclaim(agent_id);
     // A writer goes back to its worktrees (kept for the session, and recorded for a restart);
     // one whose worktrees are gone is not resumed in the delegator's folders instead.
     let mut tree = None;

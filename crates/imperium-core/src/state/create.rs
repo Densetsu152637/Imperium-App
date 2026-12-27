@@ -1765,6 +1765,11 @@ impl DaemonState {
             .data_dir()
             .join("sessions")
             .join(format!("{id}.jsonl"));
+        // A scheduled run's turn that the daemon stopped under does not go on: the budget and
+        // the stop that held it were in that daemon.
+        if resume && options.schedule.is_none() && placement.marks.schedule.is_some() {
+            imperium_engine::forget_running_turn_of(&journal_path);
+        }
         // Recorded with the session, so a later change of the default does not reach it.
         // An evaluation runs unchanged (off) unless its `task_scope` flag says otherwise.
         let marked = std::fs::read_dir(imperium_engine::scopes_dir(&journal_path))
@@ -2439,6 +2444,11 @@ impl DaemonState {
         Ok((session, events))
     }
 
+    /// Whether `worktrees.mode` is off.
+    pub(crate) fn worktrees_off(&self) -> bool {
+        self.worktree_settings().worktrees.mode == imperium_config::WorktreeMode::Off
+    }
+
     /// Starts a session in an environment: its first folder is the working directory and every
     /// folder is open to the session's tools.
     pub fn create_in_environment(
@@ -2565,9 +2575,7 @@ impl DaemonState {
         if !options.worktrees.is_empty() {
             // A resumed session goes back to its worktrees.
             folders = crate::worktrees::apply(&folders, &options.worktrees);
-        } else if options.worktree
-            && self.worktree_settings().worktrees.mode == imperium_config::WorktreeMode::Off
-        {
+        } else if options.worktree && self.worktrees_off() {
             // `worktrees.mode = "off"`: the session shares the environment's folders, as it
             // does outside git.
             tracing::info!(

@@ -110,7 +110,7 @@ impl Agent {
         let workflow = self.shared.controls.workflow.get();
         let slot = workflow.as_ref().map(|run| run.admit()).transpose()?;
         let local_strong = workflow.as_ref().is_some_and(|run| !run.hosted_strong);
-        if local_strong && args.tier.as_deref() == Some("frontier") {
+        if local_strong && matches!(args.tier.as_deref(), Some("strong" | "frontier")) {
             args.location = Some("local".into());
         }
         // The structured report the task must end with, checked before anything starts.
@@ -578,7 +578,10 @@ impl Agent {
         self.refuse_hosted_if_labelled(&model)?;
         if local_strong
             && !model.local
-            && (args.model.is_some() || args.tier.as_deref() == Some("frontier"))
+            && (args.model.is_some()
+                || file_model.is_some()
+                || tier >= Tier::Strong
+                || alias_tier.is_some_and(|alias| alias >= Tier::Strong))
         {
             return Err(format!(
                 "this workflow run has no option for hosted models, so it does not start {}",

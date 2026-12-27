@@ -38,6 +38,8 @@ struct Block {
 pub(super) struct Admitted<'a> {
     slots: &'a Slots,
     run_id: String,
+    /// A person released it while it was held back.
+    pub(super) released: bool,
     /// The GPU lease of a run on a local model.
     lease: Option<Held<'a>>,
 }
@@ -118,6 +120,7 @@ impl Scheduler {
         let mut admitted = Admitted {
             slots: &self.slots,
             run_id: ask.run_id.to_string(),
+            released: false,
             lease: None,
         };
         let release = Arc::new(RunNow::default());
@@ -128,13 +131,14 @@ impl Scheduler {
                 break;
             };
             if since.elapsed() >= ask.limit {
-                lock(&self.deferred).remove(ask.id);
+                lock(&self.deferred).remove(ask.run_id);
                 return Err(block.skipped);
             }
             if shown.as_ref() != Some(&block.shown) {
                 lock(&self.deferred).insert(
-                    ask.id.to_string(),
+                    ask.run_id.to_string(),
                     Deferred {
+                        id: ask.id.to_string(),
                         reason: block.shown.clone(),
                         run_now: Arc::clone(&release),
                     },
@@ -149,8 +153,9 @@ impl Scheduler {
             tokio::time::sleep(POLL.min(ask.limit.saturating_sub(since.elapsed()))).await;
         }
         if shown.is_some() {
-            lock(&self.deferred).remove(ask.id);
+            lock(&self.deferred).remove(ask.run_id);
         }
+        admitted.released = release.released();
         let mode = daemon.settings().scheduler.hardware_lock;
         admitted.lease = self.lease.hold(mode, ask.local);
         Ok(admitted)
@@ -171,6 +176,7 @@ mod tests {
         drop(Admitted {
             slots: &slots,
             run_id: "a-1".into(),
+            released: false,
             lease: None,
         });
         assert!(slots.claim("c-1", "c", 2).is_ok());

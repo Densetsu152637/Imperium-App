@@ -375,6 +375,14 @@ impl ProjectAgents {
             .map(|run| Arc::clone(&run.session))
     }
 
+    /// The sessions of every running environment agent.
+    pub(crate) fn environment_agent_sessions(&self) -> Vec<Arc<Session>> {
+        self.lock_environments()
+            .values()
+            .map(|run| Arc::clone(&run.session))
+            .collect()
+    }
+
     /// The running agents of one environment: agent id and session, by agent id.
     pub fn agents_of(&self, environment_id: &str) -> Vec<(String, Arc<Session>)> {
         let mut agents: Vec<_> = self

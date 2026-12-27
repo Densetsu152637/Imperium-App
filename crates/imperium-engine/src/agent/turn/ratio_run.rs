@@ -313,8 +313,13 @@ impl Agent {
                     brief: text.to_owned(),
                     title,
                     profile,
-                    follow_up: index > 0,
-                    labels: ::ratio::Labels::from_bits(self.labelled),
+                    // A workflow's root has one task however often the run is resumed: the
+                    // taped entries bring back what the earlier attempt read.
+                    follow_up: workflow.is_none() && index > 0,
+                    labels: ::ratio::Labels::from_bits(match workflow {
+                        Some(_) => 0,
+                        None => self.labelled,
+                    }),
                 })
             })
             .flatten();
@@ -409,7 +414,9 @@ impl Agent {
             &harness.aliases,
             harness.headless,
             run,
-            self.shared.local_session(),
+            // Neither a local session nor a workflow run without the user's option for hosted
+            // models has a harness choose one.
+            self.shared.local_session() || self.shared.no_hosted_choice(),
         )
     }
 

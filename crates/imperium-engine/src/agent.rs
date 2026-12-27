@@ -93,7 +93,9 @@ pub(crate) use catalog::{CALL_TOOL, TOOL_SEARCH, effective_call, first_sentence}
 pub(crate) use catalog::{test_call, test_proxied};
 pub(crate) use compaction::MAX_LOCAL_SUMMARY_REPLY;
 use delegation::*;
-pub(crate) use delegation::{cancel_subagent, resume_subagent, resume_subagent_as};
+pub(crate) use delegation::{
+    cancel_subagent, resume_subagent, resume_subagent_as, resume_subagent_held,
+};
 pub(crate) use delegation::{report_schema_supported, unmatched_report};
 pub(crate) use fork::run_fork;
 use memory::*;

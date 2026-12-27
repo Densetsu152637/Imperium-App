@@ -84,6 +84,10 @@ pub(crate) struct Shared {
     pub enforce: Enforce,
     pub launcher: Option<Arc<dyn SessionLauncher>>,
     pub budget_gate: Option<Arc<dyn crate::BudgetGate>>,
+    /// The handles of a resumed workflow run's children, until its root takes them.
+    pub continued: std::sync::Mutex<
+        std::collections::HashMap<String, tokio::task::JoinHandle<crate::agent::TaskReport>>,
+    >,
     /// Held while a budget approval is asked, so agents running in parallel raise one prompt.
     pub budget_ask: tokio::sync::Mutex<()>,
     pub instructions: Option<String>,
@@ -167,6 +171,14 @@ impl Drop for OpenGate {
 }
 
 impl Shared {
+    /// Whether a workflow run holds the session without the user's option for hosted models.
+    pub(crate) fn no_hosted_choice(&self) -> bool {
+        self.controls
+            .workflow
+            .get()
+            .is_some_and(|run| !run.hosted_strong)
+    }
+
     /// Counts a model call against the budget gate. Every path that emits `ModelCallCompleted`
     /// for a call of this session passes here, once.
     pub(crate) fn count_call(&self, event: &SessionEvent) {

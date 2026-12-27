@@ -537,6 +537,14 @@ impl Session {
         self.controls.workflow.set(guard);
     }
 
+    /// Closes a finished workflow run to further messages: its guard is halted and nothing is
+    /// cancelled.
+    pub fn close_workflow(&self) {
+        if let Some(run) = self.controls.workflow.get() {
+            run.halt();
+        }
+    }
+
     /// Stops a workflow run for good: no agent starts after this, and every agent of the
     /// session is cancelled, whatever it does or waits for. Unlike [`Self::stop`], nothing of
     /// them goes on later.
@@ -616,6 +624,11 @@ impl Session {
         if !self.controls.is_stopped() {
             self.controls.note_stop(cause);
             self.emitter.emit(ROOT_AGENT, SessionEvent::WorkStopped {});
+        }
+        // Before the runs are cancelled: what a stop cancels must not be taped as the run's
+        // outcome, or a resume replays it.
+        if let Some(run) = self.controls.workflow.get() {
+            run.halt();
         }
         self.stop_processes();
         // After the stop is set: a harness turn that registers from here on sees it and cancels
@@ -1167,6 +1180,24 @@ impl Session {
         // The user's follow-up is charged to no harness frame (only to the subagent's budget).
         let (_handle, model) = crate::agent::resume_subagent(shared, agent_id, text, None, None)?;
         Ok(model)
+    }
+
+    /// Takes up a child the daemon stopped under, for a resumed workflow run: it counts
+    /// against the run's `limit`, and its report is the root's to collect.
+    pub fn continue_agent(&self, agent_id: &str, text: String) -> Result<(), String> {
+        let shared = self
+            .shared
+            .0
+            .get()
+            .ok_or("the session is still starting; try again in a moment")?;
+        let slot = match shared.controls.workflow.get() {
+            Some(run) => Some(run.admit()?),
+            None => None,
+        };
+        let (handle, _) =
+            crate::agent::resume_subagent_held(shared, agent_id, text, None, None, slot)?;
+        lock(&shared.continued).insert(agent_id.to_owned(), handle);
+        Ok(())
     }
 
     /// Keeps a finished, read-only subagent as a knowledge agent under `topic`, or (`retire`)
