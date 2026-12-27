@@ -21,7 +21,8 @@ pub use chat::{
 };
 pub use client::{
     ChatClient, ChatClientBuilder, ChatClients, ChatFuture, DEFAULT_KIND, LlamaCpp,
-    OpenAiCompatible, PlaceAsk, Placed, PoolPlacer, SeamFuture, TokenFuture, Tokenizer,
+    OpenAiCompatible, PlaceAsk, Placed, PoolPlacer, RemoteAsk, RemoteEvent, RemoteFuture,
+    RemoteOffer, RemoteTask, SeamFuture, TokenFuture, Tokenizer,
 };
 pub use imperium::{ImperiumClient, ImperiumOptions, new_request_id};
 pub use seam::{

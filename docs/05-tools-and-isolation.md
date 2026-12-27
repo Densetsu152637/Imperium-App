@@ -3603,3 +3603,19 @@ worker (never a system message), and `pool.forget` ends the one task it names.
 Not built yet: sending a subagent to a worker, and therefore resuming it on another one, the
 waiting time of `lease_s` plus 10 s before that, and telling the old worker to forget it. The
 rules for those are in `pool/handoff.rs`.
+
+## Sending a read-only subagent to a pool worker
+
+`spawn_agent` with `run_there` (and a worker named by `machine`, or automatic placement) runs the
+whole subagent there. Writers, single calls, harness, knowledge, critic and report-schema
+subagents are refused.
+
+- The first time a project goes to a worker, only the user is asked, with the paths sent and left
+  out; no rule, mode or agent answers. The yes is remembered for that project and worker.
+- Each request is judged on its own arguments: a path that is outside the project or was left
+  out is denied, then this computer's deny rules apply, plan mode refuses commands, an allow rule
+  runs the call, and otherwise the user is asked.
+- Answers are signed with `imperium.pool.sign` (Ed25519), made on first use. The public key goes
+  over the paired channel before each task, so computers paired earlier need no new pairing. The
+  worker refuses an answer not signed for this call, task, epoch and its own key.
+- The report is the subagent's result. A lost worker ends it as interrupted; it is not retried.

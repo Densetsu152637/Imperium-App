@@ -25,6 +25,7 @@ mod cache;
 mod channel;
 mod client;
 mod desk;
+mod dispatch;
 mod grants;
 mod handoff;
 mod import;

@@ -417,6 +417,67 @@ pub trait PoolPlacer: Send + Sync {
     /// `None`: no computer was named and nothing is placed automatically. `Err` says why the
     /// calls stay here.
     fn place(&self, ask: &PlaceAsk<'_>) -> Option<Result<Placed, String>>;
+
+    /// What a subagent that runs as a whole on a worker would take with it. Nothing is sent
+    /// before [`RemoteOffer::start`].
+    fn offer(&self, ask: RemoteAsk) -> RemoteFuture<'_, Result<Box<dyn RemoteOffer>, String>> {
+        let _ = ask;
+        Box::pin(async { Err("this pool runs no subagents on its workers".to_string()) })
+    }
+}
+
+pub type RemoteFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// A read-only subagent to run on a worker.
+pub struct RemoteAsk {
+    /// The worker's id, as [`Placed::id`].
+    pub worker: String,
+    /// The worker's local model.
+    pub model: String,
+    pub project: std::path::PathBuf,
+    /// Whether the user's rules call a project path secret; such a file is not sent.
+    pub guarded: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+}
+
+/// A snapshot made and not yet sent.
+pub trait RemoteOffer: Send {
+    fn sent(&self) -> &[String];
+    /// Each path left out, and why.
+    fn left_out(&self) -> Vec<(String, String)>;
+    /// Whether the user already allowed this project to be sent to this worker.
+    fn approved(&self) -> bool;
+    /// Records the user's yes, sends the snapshot and starts the task.
+    fn start(
+        self: Box<Self>,
+        prompt: String,
+    ) -> RemoteFuture<'static, Result<Box<dyn RemoteTask>, String>>;
+}
+
+/// What a running task says.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RemoteEvent {
+    /// A call the worker made or asks to make, for the record.
+    Ran {
+        tool: String,
+        arguments: serde_json::Value,
+    },
+    /// A call that waits for [`RemoteTask::decide`]. With `refused` it may only be denied.
+    Permission {
+        call_id: String,
+        tool: String,
+        arguments: serde_json::Value,
+        refused: Option<String>,
+    },
+    Done(String),
+    Failed(String),
+    /// The worker is gone: the task is interrupted and is not retried.
+    Lost,
+}
+
+/// A task running on a worker; dropping it cancels the task there.
+pub trait RemoteTask: Send {
+    fn next(&mut self) -> RemoteFuture<'_, RemoteEvent>;
+    fn decide<'a>(&'a mut self, call_id: &'a str, allow: bool) -> RemoteFuture<'a, ()>;
 }
 
 /// The kind endpoints have unless configured otherwise.
