@@ -425,6 +425,22 @@ fn shipped_registry() -> Result<MemoryRegistry, String> {
     Ok(registry)
 }
 
+/// The registry an evaluation builds a candidate from: only `user:` packages take candidates.
+pub(crate) struct UserCandidates(pub(crate) PathBuf);
+
+impl imperium_engine::ratio::CandidateTargets for UserCandidates {
+    fn registry(
+        &self,
+        name: &str,
+    ) -> Result<Box<dyn imperium_engine::ratio::lang::Registry>, String> {
+        if !name.starts_with("user:") {
+            return Err(format!("`{name}` takes no candidates"));
+        }
+        let registry = UserRegistry::new(&self.0, None, &Sources::none())?;
+        Ok(Box::new(registry))
+    }
+}
+
 /// The registry a package is compiled from: the package itself when it is a file of its own
 /// root, and every `user:` package, from `<config>/harnesses/<name>/` when the user has that
 /// folder, else the one this build ships. A user's folder replaces the shipped package of its
@@ -1515,6 +1531,18 @@ pub struct SubagentRegistry {
     pub(crate) run: Option<crate::eval::RunSubagents>,
     /// In an evaluation run: `ratio.trust`, which nobody is there to be asked about.
     pub(crate) trust: Option<crate::eval::RunTrust>,
+    /// The daemon and the session's environment, for `meta.evaluate`. An evaluation's own
+    /// sessions have none, so a candidate never evaluates another.
+    pub(crate) evaluator: Option<(std::sync::Weak<crate::state::DaemonState>, Option<String>)>,
+}
+
+/// Stops an evaluation whose caller went away.
+struct StopOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl SubagentRegistry {
@@ -1551,6 +1579,28 @@ impl SubagentRegistry {
 }
 
 impl imperium_engine::ratio::SubagentHarnesses for SubagentRegistry {
+    fn evaluate_candidate(&self, id: &str) -> imperium_engine::ratio::CandidateAnswer {
+        let evaluator = self.evaluator.clone();
+        let id = id.to_owned();
+        Box::pin(async move {
+            let (daemon, environment) = evaluator.ok_or("this session evaluates no candidate")?;
+            let state = daemon.upgrade().ok_or("the daemon is stopping")?;
+            let (running, cancel) = state.spawn_evaluation(environment.as_deref(), &id)?;
+            // A cancelled turn drops this future, which stops the evaluation.
+            let _stop = StopOnDrop(cancel);
+            let record = running.await.map_err(|e| e.to_string())??;
+            let view = record.proposer_view();
+            serde_json::to_string(&serde_json::json!({
+                "held_out_baseline": view.held_out_baseline,
+                "held_out_candidate": view.held_out_candidate,
+                "improved": record.improved,
+                "tokens": record.tokens,
+                "wall_ms": record.wall_ms,
+            }))
+            .map_err(|e| e.to_string())
+        })
+    }
+
     fn of_run(&self, named: bool) -> Result<imperium_engine::ratio::RunChoice, String> {
         use imperium_engine::ratio::RunChoice;
         let Some(run) = self.run.as_ref().filter(|run| run.force || !named) else {
@@ -1626,6 +1676,24 @@ impl imperium_engine::ratio::SubagentHarnesses for SubagentRegistry {
         self.started(resolved.program, resolved.source, settings, notices)
     }
 
+    fn candidate_registry(
+        &self,
+        name: &str,
+        selected: Option<&str>,
+    ) -> Result<Box<dyn imperium_engine::ratio::lang::Registry>, String> {
+        let allowed = self.enabled
+            && name.starts_with("user:")
+            && (selected == Some(name) || offered(name, &self.offered));
+        if !allowed {
+            return Err(format!(
+                "`{name}` takes no candidates: only this session's package and offered `user:` \
+                 packages do"
+            ));
+        }
+        let registry = UserRegistry::new(&self.config_dir, None, &Sources::none())?;
+        Ok(Box::new(registry))
+    }
+
     fn offered(&self, name: &str) -> Result<Program, String> {
         if !self.enabled {
             return Err("`ratio.enabled` is off, so no harness runs".to_owned());
@@ -1641,6 +1709,31 @@ impl imperium_engine::ratio::SubagentHarnesses for SubagentRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Candidates are data under the daemon's data folder: a proposed tool package resolves to
+    /// nothing a live session can select, and only `user:` packages the session may change are
+    /// bases to propose against.
+    #[test]
+    fn an_unpromoted_candidate_is_not_selectable_and_std_takes_none() {
+        use imperium_engine::ratio::SubagentHarnesses as _;
+        let home = tempfile::tempdir().unwrap();
+        let registry = subagents(home.path(), true, &["std:*", "user:*", "authored:*"]);
+        assert!(
+            resolve_offered(
+                "user:tool0",
+                &registry.offered,
+                home.path(),
+                &Sources::none()
+            )
+            .is_err()
+        );
+        assert!(
+            registry
+                .candidate_registry("std:consul", Some("std:consul"))
+                .is_err()
+        );
+        assert!(registry.candidate_registry("user:mine", None).is_ok());
+    }
 
     /// A folder link where `at` is, to `target`: a symbolic link on Unix, a junction (which
     /// needs no privilege) on Windows.
@@ -2105,6 +2198,7 @@ Take care.
                 .settings()
                 .unwrap();
         SubagentRegistry {
+            evaluator: None,
             config_dir: home.to_path_buf(),
             enabled,
             offered: offered.iter().map(|p| (*p).to_owned()).collect(),
@@ -2113,6 +2207,14 @@ Take care.
             run: None,
             trust: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_registry_without_a_daemon_evaluates_nothing() {
+        use imperium_engine::ratio::SubagentHarnesses as _;
+        let home = tempfile::tempdir().unwrap();
+        let registry = subagents(home.path(), true, &[]);
+        assert!(registry.evaluate_candidate("anything").await.is_err());
     }
 
     fn file_named<'a>(

@@ -51,6 +51,7 @@ pub(super) struct Started {
     pub(super) escalation: Option<crate::escalation::EscalationConfig>,
     pub(super) subagent_harnesses: Option<Arc<dyn crate::ratio::SubagentHarnesses>>,
     pub(super) authored: Option<crate::ratio::AuthoredConfig>,
+    pub(super) candidate_dir: Option<PathBuf>,
     pub(super) script: Option<Arc<dyn imperium_script::ScriptRunner>>,
     #[cfg(feature = "testing")]
     pub(super) read_gate: Option<Arc<dyn crate::ReadGate>>,
@@ -259,6 +260,13 @@ fn build_shared(
         authored: started
             .authored
             .map(|authored| crate::ratio::AuthoredStore::new(authored, &config.journal_path)),
+        candidates: started.candidate_dir.and_then(|dir| {
+            let session = config.journal_path.file_stem()?.to_string_lossy();
+            let key = config.journal_path.with_extension("candidates.key");
+            crate::ratio::Candidates::open(dir, &key, &session)
+                .inspect_err(|error| tracing::warn!(%error, "no candidate tools"))
+                .ok()
+        }),
         script: started.script,
         #[cfg(feature = "testing")]
         read_gate: started.read_gate,

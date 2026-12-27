@@ -81,6 +81,7 @@ pub use permissions::{
     AutoPermissionSettings, PermissionSettings, save_permission_lists, save_permissions,
 };
 pub use ratio_keys::ratio_key_names;
+pub use registry::set_eval_suite_pins;
 pub use registry::{
     LegacyWorktreeDir, NEVER_SYNC_ROOTS, RuleSpelling, SETTINGS, SYNC_UNITS, SetError, SettingDef,
     SettingKind, SettingState, SyncChange, SyncClass, SyncRule, SyncScope, SyncUnit, describe,

@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use imperium_config::{Paths, Settings};
 use imperium_engine::KEYS_DIR;
 
+use super::DaemonState;
+
 /// The team layer's local file (accepted allows, ignored rules), in `<config>`.
 pub(crate) const TEAM_FILE: &str = "team.toml";
 
@@ -33,6 +35,29 @@ pub(crate) const WORKFLOW_RUNS_DIR: &str = "workflow-runs";
 
 /// Harness candidates, evidence and promotions, in `<data>`.
 pub(crate) const HARNESS_CANDIDATES_DIR: &str = "harness-candidates";
+
+/// The harness candidates of an environment (or of the sessions in none).
+pub(crate) fn candidates_dir(paths: &Paths, environment_id: Option<&str>) -> PathBuf {
+    let name = match environment_id {
+        Some(id)
+            if id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) =>
+        {
+            id
+        }
+        _ => "no-environment",
+    };
+    paths.data_dir().join(HARNESS_CANDIDATES_DIR).join(name)
+}
+
+impl DaemonState {
+    /// A deleted environment takes its harness candidates with it; promoted versions live in
+    /// the user's own configuration.
+    pub(crate) fn forget_candidates(&self, environment_id: &str) {
+        let _ = std::fs::remove_dir_all(candidates_dir(&self.paths, Some(environment_id)));
+    }
+}
 
 /// Project folder trust, permission-rule trust, hook and language-program approvals and
 /// browser site grants, in `<data>`: each is an approval the daemon reads back.
@@ -86,6 +111,7 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
         "mods",
         "plugins",
         "harnesses",
+        crate::eval::promote::VERSIONS_DIR,
     ] {
         refuse_writes_under(&paths.config_dir().join(folder));
     }
@@ -154,6 +180,10 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
     // A command that names the harness folder asks too (`cp x <config>/harnesses/...`), as for
     // the runtimes below: the packages there run with the user's trust.
     imperium_policy::permissions::guard_commands_naming(&paths.config_dir().join("harnesses"));
+    // Promoted harness versions: applied only when they match the daemon's record.
+    let versions = paths.config_dir().join(crate::eval::promote::VERSIONS_DIR);
+    protect_dir(&versions);
+    imperium_policy::permissions::guard_commands_naming(&versions);
     // Pinned policy packs: agents read their files as instructions, so a write is always asked.
     protect_dir(&paths.data_dir().join("packs"));
     // Imperium Cloud's account record, local caps and catalogue: a write, or a command naming

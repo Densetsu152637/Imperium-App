@@ -1548,6 +1548,9 @@ impl DaemonState {
                     base: subagent_base,
                     run: run_subagents,
                     trust: eval.as_ref().map(|eval| eval.trust(settings)),
+                    evaluator: eval
+                        .is_none()
+                        .then(|| (self.me.clone(), options.environment_id.clone())),
                 })
                     as Arc<dyn imperium_engine::ratio::SubagentHarnesses>),
                 // Harnesses the model writes (`ratio.authored`, off by default): the user's own
@@ -1562,6 +1565,17 @@ impl DaemonState {
                             &self.settings().models.catalog,
                             &self.settings().endpoints,
                         ),
+                    }),
+                // Harness candidates, per environment, in the daemon's data folder; only where
+                // the model may write harnesses.
+                candidate_dir: (eval.is_none()
+                    && settings.ratio.enabled
+                    && self.settings().ratio.authored.enabled)
+                    .then(|| {
+                        crate::state::protect::candidates_dir(
+                            &self.paths,
+                            options.environment_id.as_deref(),
+                        )
                     }),
                 // An evaluation session is given no runner (code mode there waits for the
                 // throwaway sandbox); for the rest, a runner exists only when code mode is on or

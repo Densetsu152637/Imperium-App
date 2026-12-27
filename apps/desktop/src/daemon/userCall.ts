@@ -83,6 +83,9 @@ const explainRefusal = (error: unknown): never => {
  * the daemon this window is attached to (`daemon`, by default the one `attachDaemon` recorded),
  * else directly.
  */
+/** The token of the daemon this window is attached to, for the app's own commands. */
+export const attachedToken = (): string => attached.get()?.token ?? "";
+
 export async function callAsUser<Result>(
   client: Caller,
   method: string,
@@ -179,6 +182,12 @@ export const GATED_METHODS = [
   "files.locate",
   "files.stat",
   "harnesses.check",
+  "harnesses.candidates",
+  "harnesses.evidence",
+  "harnesses.evaluate",
+  "harnesses.promotions",
+  "harnesses.revert",
+  "harnesses.range_revoke",
 ] as const;
 
 export type GatedMethod = (typeof GATED_METHODS)[number];

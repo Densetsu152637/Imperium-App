@@ -63,6 +63,7 @@ mod accounting;
 mod approvals;
 mod authored;
 mod call;
+mod candidates;
 mod chat;
 mod conv;
 mod fit;
@@ -112,6 +113,11 @@ pub(crate) use authored::{
     AuthoredStore, Authority, Callee, RUN_HARNESS, Started, WRITE_HARNESS, Written, callee,
 };
 pub(crate) use authored::{CLOSURE_IN_QUESTION, CLOSURE_IN_REPLY, CLOSURE_IN_RESULT};
+pub(crate) use candidates::{BARRED_TOOLS, CANDIDATE_TOOLS};
+pub use candidates::{
+    CandidateDisk, CandidateTargets, Candidates, Evidence, Record, Trial, builtin_canary_pin,
+    range_allows, trial,
+};
 pub use conv::{ConvCall, ConvMessage, ConvView, Conversations, MAIN_CONVERSATION, chain};
 pub(crate) use gate::{AgentDispatch, DispatchJob, PSEUDO_TOOLS, Questions, holds_less};
 pub use gate::{
@@ -124,9 +130,9 @@ pub(crate) use harness::{
 };
 pub(crate) use harness::{CancelEntry, HarnessRun, RunEntries, TurnCarve};
 pub use harness::{
-    Carve, FrameLedger, Harness, HarnessNamer, HarnessTape, HarnessTurn, HarnessWatch, ROOT_MODEL,
-    RunChoice, RunFrame, SubagentHarness, SubagentHarnesses, scope_meet, subagent_scope,
-    within_caller,
+    CandidateAnswer, Carve, FrameLedger, Harness, HarnessNamer, HarnessTape, HarnessTurn,
+    HarnessWatch, ROOT_MODEL, RunChoice, RunFrame, SubagentHarness, SubagentHarnesses, scope_meet,
+    subagent_scope, within_caller,
 };
 pub use models::{LastUsage, ModelEntry, UsageSink, chat_messages, estimate_tokens};
 pub use observe::{CallDone, Observer, SafePoints, TextSink};
@@ -158,6 +164,16 @@ const MAX_EVENT_BYTES: usize = 16 * 1024;
 
 /// Reads the session's permission mode, which the user may change during a turn.
 pub(crate) type ModeNow = Arc<dyn Fn() -> imperium_api::PermissionMode + Send + Sync>;
+
+/// Evaluates one of the session's candidates for `meta.evaluate`, given its handle.
+#[derive(Clone)]
+pub(crate) struct CandidateEvaluation(pub(crate) Arc<dyn Fn(u64) -> CandidateAnswer + Send + Sync>);
+
+impl std::fmt::Debug for CandidateEvaluation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CandidateEvaluation")
+    }
+}
 
 /// How a session's `RatioHost` is built.
 pub struct HostConfig {
@@ -258,6 +274,8 @@ pub struct HostConfig {
     pub throwaway_commands: bool,
     /// Whether the session has hooks, which may rewrite a call after the host classed it.
     pub hooked: bool,
+    /// What answers `meta.evaluate`; without it the call is refused.
+    pub(crate) evaluation: Option<CandidateEvaluation>,
 }
 
 /// What `session.info` answers about the session the harness runs in.
@@ -320,6 +338,7 @@ impl HostConfig {
             session: None,
             throwaway_commands: false,
             hooked: false,
+            evaluation: None,
         }
     }
 }
@@ -396,6 +415,7 @@ pub struct RatioHost {
     session: Option<Arc<dyn SessionReads>>,
     throwaway_commands: bool,
     hooked: bool,
+    evaluation: Option<CandidateEvaluation>,
     /// The artefacts this turn stored: how many, and their characters.
     stored: Mutex<(usize, usize)>,
 }
@@ -572,6 +592,7 @@ impl RatioHost {
             session: config.session,
             throwaway_commands: config.throwaway_commands,
             hooked: config.hooked,
+            evaluation: config.evaluation,
             stored: Mutex::new((0, 0)),
         })
     }

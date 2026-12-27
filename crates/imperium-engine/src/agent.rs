@@ -39,6 +39,7 @@ use imperium_protocol::methods::{Compaction, ContextFit};
 
 mod attachments;
 mod authored;
+mod candidates;
 pub(crate) use attachments::describing_model_for;
 mod authority;
 mod auto;
@@ -74,6 +75,7 @@ use authored::*;
 pub use auto::FLAGGED_CLASSIFIER_REQUEST;
 use auto::{AutoGate, builtin_input, provider_input};
 pub(crate) use auto::{AutoGuard, FlaggedModels};
+use candidates::*;
 use catalog::*;
 pub(crate) use catalog::{CALL_TOOL, TOOL_SEARCH, effective_call, first_sentence};
 #[cfg(test)]

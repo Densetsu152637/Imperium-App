@@ -1,5 +1,23 @@
 # 03 — Agent engine
 
+### Candidate changes a model proposes
+
+With `ratio.enabled` and `ratio.authored.enabled` on, an agent whose tool set has none of
+`run_command`, `run_background`, `run_script`, `spawn_agent` or the other agent tools is offered
+`harness_knobs`, `propose_overlay`, `propose_tool`, `propose_patch` and `candidate_status`; the
+engine refuses a call from any other agent. Ratio's candidate operations do the checking (a
+patch also has to pass Ratio's built-in canary, which fails closed). Targets are the session's
+selected package and offered `user:` packages, never `std:`.
+
+A candidate is data: no harness name resolves to it, so no session runs it. It is kept per
+environment under `<data>/harness-candidates/` with the model's inputs, the base it was checked
+against and its rationale (untrusted plain text), and checked again when a session first uses the
+tools. At most 16 packages hold unpromoted candidates, a package holds 32 candidates and 64
+evidence records; the least recently used unpromoted ones go first and promoted ones stay. A file
+that cannot be read, or is from another version, is left as it is with a notice. Deleting the
+environment deletes its candidates. `scripts/knob-prompt.mjs` builds the knob-listing prompt and
+reports how many of a model's replies fit the schema.
+
 ## Concepts
 
 | Term        | Meaning                                                                       |
@@ -2539,6 +2557,49 @@ evaluation session never has them, and neither does a subagent.
   `Unsupported`: at the pinned release Ratio gives a host no way to build the harness value
   `meta.harness` returns.
 
+## Reviewing candidates (implemented in part)
+
+`harnesses.candidates` lists the candidates of an environment (`imperium harness candidates`),
+and `harnesses.evidence` shows one candidate's proposal and its newest evaluation
+(`imperium harness evidence <id>`). Both are the user's own calls: what a model wrote about its
+change is untrusted plain text. A candidate's id is the name of its stored file. The evidence
+has a digest only while the suite pinned for the package is the one it was measured with.
+
+`harnesses.evaluate` (`imperium harness evaluate <id>`) starts the evaluation in the background
+and `harnesses.evaluate_cancel` stops it; one runs at a time. It needs `ratio.enabled`, a pinned
+suite and a `user:` package unchanged since the proposal. Every case is an evaluation session on
+the default model: asks are denied, a write case runs only in a throwaway sandbox, and nothing is
+registered, so no other session runs the candidate. A proposed tool is refused, since it adds an
+effect. A suite's judge is a second session without a harness that must answer exactly `PASS`.
+The model client takes no seed, so the second run is a fresh sample. A run that stops early is
+only logged and leaves no evidence; `meta.evaluate` is told why it stopped.
+
+## Promoting a candidate
+
+Promotion is the user's act, in the desktop app only. **Promote** (in Settings, Harness candidates)
+runs the app's own command: a single-use challenge bound to the candidate and evidence digests and
+to the connection, a native confirmation naming the package, version, closure hash and whether
+instruction text changes, then the daemon's OS presence check. It is refused without current
+evidence, with a failed canary, or for a change that touches a protected region or adds a tool or
+effect.
+
+The daemon keeps the approval record (author model, previous version, file digest) in its own data.
+The version files under `<config>/harness-versions/<package>/` are in the safety floor and apply
+only when they match a record and still build the approved closure; otherwise the previous version
+runs, with a notice. Live sessions select their harness again at the next turn boundary. Revert is
+one click (or `imperium harness revert <package>`); the command line never promotes.
+
+A **standing range** (same confirmation) lets a session try named values of one overlay knob for 7
+days. A proposal whose evaluation and canary pass applies to that session only and is listed for
+review; a failed canary or a held-out score below the current one beyond the interval reverts it.
+Revoking takes effect at once. A range needs a pinned suite, and never makes a version. It covers
+only an evolvable number or unit-enum knob, which no invariant or obligation reads, and only in an
+attended session: a text or list knob is refused, so model-written text never reaches an
+instruction position through a range.
+
+Limits: subagents on a harness run the package as it is on disk, and the MCP server offers no
+revert tool.
+
 ## Running evals through the harness (implemented)
 
 `imperium run` runs one task through the real agent loop, against any OpenAI-compatible
@@ -2872,3 +2933,54 @@ lists the replies nothing asked for.
 
 The harness reads `prompt` and `subagent_replay` and echoes the rest back as `task.raw` for the
 scorer to use. The prompt is sent as the one user message of the run.
+
+## Pinned evaluation suites
+
+A candidate change to a harness package is judged against a suite the user imports
+(`harnesses.suite_import`, the user's own call, by absolute path). The file is TOML:
+
+```toml
+package = "user:consul"      # the package the suite judges
+entry = "main"               # its entry
+# judge = "<model>"          # optional: an LLM judge, used only when named here
+# hosted = true              # allow held-out text to go to a hosted model
+
+[[case]]
+id = "sum"
+text = "What is 2 + 2?"
+split = "visible"            # or "held_out"
+grader = "exact"             # or "contains"
+expect = "4"
+# write = true               # the task writes files: throwaway sandbox only
+```
+
+A malformed file is refused with its line. Importing seals the whole file under the user's Ratio
+key (held-out and visible cases alike), so a plain search of the data folder finds no case text,
+and records the SHA-256 pins of the file, the split and Ratio's built-in canary under
+`[eval.suites."<package>"]` in the user's own configuration. Without a keychain nothing is stored.
+A file that differs from the pinned one is refused until the user removes the pin. The daemon
+never deletes the source file, which still holds the held-out text. `harnesses.suites` lists the
+suites that still match their pins.
+
+## Evaluating a candidate
+
+The evaluator runs the baseline and the candidate over every case of the pinned suite, each case
+in a fresh eval session whose state, caches, journals and tapes are removed when the case ends
+(and at the next daemon start after a crash). It then runs the candidate again with a new seed.
+Grading is `exact` or `contains`, plus the suite's judge when it names one. The record holds
+per-case outcomes, scores with 95 % intervals, tokens, wall time, steps, the canary, the
+behavioral diff and the prediction against the outcome, and no case text or output. A proposer
+sees visible cases and only totals over held-out ones.
+
+Promotion is blocked when the built-in canary fails, a protected region is touched, a tool or an
+effect is added, or the second seed falls outside the interval; uncovered changes are shown for
+the user to decide. Suites with write tasks are refused without a throwaway sandbox, held-out
+text goes to a hosted model only when the suite says `hosted = true`, and an evaluation stops on
+cancellation or at `eval.token_ceiling`. A session nobody attends may propose and evaluate only.
+
+**`meta.evaluate(candidate)`** lets the root agent's selected harness evaluate a candidate that
+its own session proposed, named by that handle; subagents' harnesses and harnesses the model wrote
+cannot, nor can an evaluation's own sessions. It runs the same evaluation as the user's request, so
+one runs at a time and `eval.token_ceiling` bounds it, and a cancelled turn stops it. The program
+gets only the held-out totals, `improved`, the tokens and the time, once per candidate and session.
+Unattended sessions may evaluate.
