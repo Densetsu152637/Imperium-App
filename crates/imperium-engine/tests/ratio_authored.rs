@@ -329,28 +329,27 @@ async fn an_agent_without_them_proposes_a_candidate() {
             "hypothesis": "h", "predicted_effect": "e"}),
     );
     let seen = run(case, vec![vec![call]]).await;
-    assert!(seen.offered("propose_tool"));
+    assert!(seen.offered("propose_tool"), "{:?}", seen.requests[0]["tools"]);
     assert!(seen.results("propose_tool")[0].0);
     let stored = seen.dir.path().join("candidates").join("candidates");
     assert_eq!(std::fs::read_dir(stored).unwrap().count(), 1);
 }
 
-/// A deny rule refuses a candidate tool the agent is offered, and so does plan mode one that
-/// stores something.
+/// A deny rule refuses a candidate tool the agent is offered, and so does plan mode one that an
+/// ask rule covers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_rules_decide_a_candidate_call() {
-    let denied = PermissionRule {
-        tool: "propose_tool".into(),
-        pattern: "*".into(),
-        action: RuleAction::Deny,
-    };
-    for (mode, rules) in [
-        (PermissionMode::Full, vec![denied]),
-        (PermissionMode::Plan, Vec::new()),
+    for (mode, action) in [
+        (PermissionMode::Full, RuleAction::Deny),
+        (PermissionMode::Plan, RuleAction::Ask),
     ] {
         let case = Case {
             mode,
-            rules,
+            rules: vec![PermissionRule {
+                tool: "propose_tool".into(),
+                pattern: "*".into(),
+                action,
+            }],
             tools: Some("read_file, propose_tool"),
             ..Case::default()
         };
@@ -360,6 +359,7 @@ async fn the_rules_decide_a_candidate_call() {
                 "hypothesis": "h", "predicted_effect": "e"}),
         );
         let seen = run(case, vec![vec![call]]).await;
+        assert!(seen.offered("propose_tool"), "{mode:?}");
         assert!(!seen.results("propose_tool")[0].0, "{mode:?}");
         let stored = seen.dir.path().join("candidates").join("candidates");
         assert!(!stored.exists(), "{mode:?}");

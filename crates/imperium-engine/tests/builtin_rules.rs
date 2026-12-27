@@ -91,6 +91,10 @@ const CANDIDATES: [&str; 5] = [
     "candidate_status",
 ];
 
+/// Offered only in a turn a user client offered it to, which no turn here is. `run_workflow`
+/// (tests/run_workflow.rs) covers its offering; no test yet puts a permission rule on its calls.
+const OF_AN_OFFERED_TURN: [&str; 1] = ["run_workflow"];
+
 /// The loader tools, offered with `harness.tool_loading` on.
 const LOADERS: [&str; 2] = ["tool_search", "call_tool"];
 
@@ -627,6 +631,7 @@ async fn every_tool_of_the_agents_own_is_listed_here() {
         .chain(LOADERS)
         .chain(OF_A_RUN)
         .chain(CANDIDATES)
+        .chain(OF_AN_OFFERED_TURN)
         .collect();
     let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src/agent")];
     let mut defined = 0;
@@ -657,7 +662,11 @@ async fn every_tool_of_the_agents_own_is_listed_here() {
             }
         }
     }
-    assert!(defined >= listed.len(), "only {defined} specs were found");
+    // The candidate tools are built from the protocol definitions, with no function of their own.
+    assert!(
+        defined >= listed.len() - CANDIDATES.len(),
+        "only {defined} specs were found"
+    );
 }
 
 /// A deny rule added during a turn refuses the next call of each of the agent's own tools, for the

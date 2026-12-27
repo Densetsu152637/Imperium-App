@@ -936,6 +936,7 @@ mod tests {
             ("move_file", r#"{"source":"a","destination":"b"}"#),
             ("list_dir", r#"{"path":"."}"#),
             ("glob", r#"{"pattern":"*.rs"}"#),
+            ("diagnostics", r#"{"path":"a","disk_only":true,"limit":1}"#),
             ("grep", r#"{"pattern":"fn main","context":2}"#),
             ("run_command", r#"{"command":"ls"}"#),
             ("command_output", r#"{"id":"p1"}"#),

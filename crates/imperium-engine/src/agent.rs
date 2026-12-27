@@ -886,7 +886,7 @@ impl Agent {
             .into_iter()
             .map(|tool| tool.name)
             .collect();
-        let (mut named, notes) = delegation::named_agent(def, &offered);
+        let (mut named, notes) = delegation::named_agent(def, &self.nameable(offered));
         if def.no_tools {
             named.tools = Some(Vec::new());
             return (self.with_named(named), Vec::new());
