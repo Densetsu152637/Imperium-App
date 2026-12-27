@@ -24,7 +24,7 @@ fn stream(delta: Value) -> String {
 }
 
 /// The requests of a session in which the model reads the same file again and again.
-async fn requests(mode: HarnessMode) -> Vec<Value> {
+async fn requests(mode: HarnessMode, broken_store: bool) -> Vec<Value> {
     let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
     let log = Arc::clone(&seen);
     let app = Router::new().route(
@@ -52,6 +52,11 @@ async fn requests(mode: HarnessMode) -> Vec<Value> {
         .map(|n| format!("alpha-line {n:03} of the file\n"))
         .collect();
     std::fs::write(dir.path().join("a.txt"), body).unwrap();
+    if broken_store {
+        // A file where the session's scope folder belongs: every store write is refused.
+        std::fs::create_dir_all(dir.path().join(".sessions")).unwrap();
+        std::fs::write(dir.path().join(".sessions/s.scopes"), "in the way").unwrap();
+    }
     let session = Session::spawn(SessionConfig {
         model: Some(ResolvedModel {
             spec: "a:model".into(),
@@ -91,7 +96,7 @@ fn stubbed(request: &Value) -> bool {
 
 #[tokio::test]
 async fn superseded_reads_leave_as_stubs_and_the_session_goes_on() {
-    let requests = requests(HarnessMode::On).await;
+    let requests = requests(HarnessMode::On, false).await;
     assert_eq!(requests.len(), READS + 1);
     let at = requests.iter().position(stubbed).expect("a cull happened");
     let size = |request: &Value| request["messages"].to_string().len();
@@ -106,6 +111,13 @@ async fn superseded_reads_leave_as_stubs_and_the_session_goes_on() {
 
 #[tokio::test]
 async fn with_task_scopes_off_nothing_is_culled() {
-    let requests = requests(HarnessMode::Off).await;
+    let requests = requests(HarnessMode::Off, false).await;
+    assert!(!requests.iter().any(stubbed));
+}
+
+#[tokio::test]
+async fn a_store_that_refuses_leaves_every_result_in_place() {
+    let requests = requests(HarnessMode::On, true).await;
+    assert_eq!(requests.len(), READS + 1);
     assert!(!requests.iter().any(stubbed));
 }
