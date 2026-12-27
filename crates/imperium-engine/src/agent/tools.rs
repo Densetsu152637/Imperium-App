@@ -4070,6 +4070,12 @@ impl Agent {
         let request_id = shared.broker.next_request_id();
         let mut answer = shared.plan_reviews.register(request_id);
         let mut stop = shared.controls.stop_signal();
+        // A call dropped while it waits (a script's wall clock) still withdraws the card.
+        let withdraw = WithdrawReview {
+            shared: Arc::clone(&shared),
+            agent_id: self.id.clone(),
+            request_id,
+        };
         self.emit(SessionEvent::PlanReviewRequested {
             request_id,
             plan: truncate(&plan, crate::plan_review::PLAN_CHARS),
@@ -4080,8 +4086,7 @@ impl Agent {
             Ok(_) = stop.wait_for(|stopped| *stopped) => None,
             answer = &mut answer => answer.ok(),
         };
-        shared.plan_reviews.cancel(request_id);
-        self.emit(SessionEvent::PlanReviewResolved { request_id });
+        drop(withdraw);
         let Some(answer) = answered else {
             return Err("the review ended without an answer: nothing was approved".into());
         };
@@ -4089,6 +4094,22 @@ impl Agent {
             self.workspace.permissions().plan_gate().approve_plan();
         }
         Ok(answer.reply())
+    }
+}
+
+/// Takes a plan review back and says so, however the wait for it ends.
+struct WithdrawReview {
+    shared: Arc<crate::session::Shared>,
+    agent_id: String,
+    request_id: u64,
+}
+
+impl Drop for WithdrawReview {
+    fn drop(&mut self) {
+        let request_id = self.request_id;
+        self.shared.plan_reviews.cancel(request_id);
+        let resolved = SessionEvent::PlanReviewResolved { request_id };
+        self.shared.emitter.emit(&self.agent_id, resolved);
     }
 }
 

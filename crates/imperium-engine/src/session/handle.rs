@@ -523,7 +523,9 @@ impl Session {
             return;
         };
         for agent in self.agents.list() {
-            if agent.agent_id == imperium_protocol::session::ROOT_AGENT || agent.status != AgentStatus::Running {
+            if agent.agent_id == imperium_protocol::session::ROOT_AGENT
+                || agent.status != AgentStatus::Running
+            {
                 continue;
             }
             self.emitter.emit(

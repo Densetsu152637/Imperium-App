@@ -417,9 +417,15 @@ impl DaemonState {
                 flag("unattended"),
                 flag("capped") || session.workspace().permissions().is_capped(),
                 schedule,
+                serde_json::from_value(meta["agent_permissions"].clone()).ok(),
             )
         });
-        let (background, unattended, capped, schedule) = starter.unwrap_or_default();
+        let (background, unattended, capped, schedule, agent_recorded) =
+            starter.unwrap_or_default();
+        // A run started from an agent's session is that agent's: its profile and its limits.
+        let agent_id = parent
+            .as_ref()
+            .and_then(|(session, _)| self.bound_agent(&session.id().to_string()));
         let (scheduled, model, hold) = match scheduled {
             Some((options, model, hold)) => (Some(options), model, Some(hold)),
             None => (None, None, None),
@@ -442,6 +448,10 @@ impl DaemonState {
                 kind: options.kind,
                 ..scheduled
             };
+        }
+        if agent_id.is_some() {
+            options.agent_id = agent_id;
+            options.agent_recorded = agent_recorded;
         }
         if let Some((root, envelope)) = envelope {
             options.permission_envelope_root = Some(root);

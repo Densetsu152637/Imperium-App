@@ -51,7 +51,7 @@ const WAIT_RECHECK: Duration = Duration::from_millis(250);
 /// Tools a program may not call: ones that act on the agent's own conversation or tool list,
 /// that wait on people or other agents, that write memory, that install or remove extensions,
 /// and the tool itself and the two loader tools (a program calls tools directly).
-const REFUSED: [&str; 32] = [
+const REFUSED: [&str; 33] = [
     RUN_SCRIPT,
     TOOL_SEARCH,
     CALL_TOOL,
@@ -71,6 +71,7 @@ const REFUSED: [&str; 32] = [
     "ask_agent",
     "list_knowledge_agents",
     "ask_user",
+    crate::plan_review::SUBMIT_PLAN,
     "request_clarification",
     "start_session",
     "run_workflow",
@@ -117,6 +118,7 @@ mod tests {
             CALL_TOOL,
             "memory_remember",
             "ask_user",
+            "submit_plan",
         ] {
             assert!(script_refused(name), "{name}");
         }
