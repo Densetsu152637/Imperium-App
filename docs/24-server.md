@@ -175,3 +175,6 @@ the command again if it stopped half way: it finishes or starts over, and never 
 here (only events of the conversation) and lets you use it here again. It then asks whether to
 erase the other copy, after listing the files that stay there. If anything fails on the way, the
 session goes on there.
+
+A hand-over is refused when the server would read the conversation with a hosted model that has
+not read it yet. Set `models.default` there to a local model, or to the model the session uses.
