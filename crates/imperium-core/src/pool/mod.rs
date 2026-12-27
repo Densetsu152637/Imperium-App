@@ -26,6 +26,8 @@ mod listener;
 mod pairing;
 mod peers;
 mod presence;
+#[cfg(feature = "pool-relay")]
+pub(crate) mod relay;
 mod worker;
 
 use std::collections::{HashMap, HashSet};
@@ -178,6 +180,8 @@ pub struct Pool {
     /// When the addresses that computers reported were last written, and whether they are due.
     address_saves: Mutex<AddressSaves>,
     worker: worker::Worker,
+    #[cfg(feature = "pool-relay")]
+    relay: relay::State,
 }
 
 /// The pool of each daemon in this process: one, outside tests.
@@ -202,6 +206,8 @@ impl Pool {
         Ok(Pool {
             owner,
             peers: Peers::load(dir.join("peers.json"))?,
+            #[cfg(feature = "pool-relay")]
+            relay: relay::State::new(&dir),
             audit: Audit::new(dir),
             key: Mutex::new(None),
             offer: Mutex::new(None),

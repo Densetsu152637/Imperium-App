@@ -55,7 +55,7 @@ impl Remote {
     }
 
     /// The relay's host and the URL the daemon registers at.
-    fn relay(&self) -> (String, String) {
+    pub(crate) fn relay(&self) -> (String, String) {
         #[cfg(feature = "test-hooks")]
         if let Some(relay) = self
             .test_relay
@@ -81,7 +81,7 @@ fn folder(data_dir: &Path) -> PathBuf {
     data_dir.join(FOLDER)
 }
 
-fn unhex32(text: &str) -> Option<[u8; 32]> {
+pub(crate) fn unhex32(text: &str) -> Option<[u8; 32]> {
     if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
@@ -141,7 +141,10 @@ fn secret(
     }
 }
 
-fn relay_key(secrets: &dyn SecretStore, create: bool) -> Result<Option<RelaySigningKey>, String> {
+pub(crate) fn relay_key(
+    secrets: &dyn SecretStore,
+    create: bool,
+) -> Result<Option<RelaySigningKey>, String> {
     Ok(secret(secrets, RELAY_SECRET, create)?.map(|seed| RelaySigningKey::from_seed(&seed)))
 }
 
@@ -162,7 +165,7 @@ fn read_on(data_dir: &Path, secrets: &dyn SecretStore, host: &str) -> bool {
         && file.relay == host
 }
 
-fn write_state(
+pub(crate) fn write_state(
     data_dir: &Path,
     secrets: &dyn SecretStore,
     on: bool,
@@ -260,7 +263,7 @@ struct Revoked {
     at: u64,
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())

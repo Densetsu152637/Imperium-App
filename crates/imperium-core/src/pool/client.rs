@@ -65,6 +65,13 @@ pub(super) fn keep(pool: &Arc<Pool>, id: String) {
                     return;
                 }
                 Err(why) => {
+                    // The local network first; the relay only when that does not reach it.
+                    #[cfg(feature = "pool-relay")]
+                    if let Ok(link) = super::relay::reach(&pool, &peer).await {
+                        lock(&pool.reaching).remove(&id);
+                        super::relay::keep_relayed(&pool, peer, link);
+                        return;
+                    }
                     tracing::debug!(peer = %id, %why, "could not reach a paired computer");
                     pool.count_failure(&id);
                 }
@@ -94,7 +101,7 @@ impl Pool {
 }
 
 /// A channel to `peer`, once each side has proven that it holds the key the pairing recorded.
-async fn reach(pool: &Arc<Pool>, peer: &Peer) -> Result<Link<Client>, String> {
+pub(super) async fn reach(pool: &Arc<Pool>, peer: &Peer) -> Result<Link<Client>, String> {
     let key = {
         let daemon = pool.owner.upgrade().ok_or("this daemon is stopping")?;
         pool.own_key(&daemon)

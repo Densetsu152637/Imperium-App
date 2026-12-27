@@ -60,11 +60,11 @@ pub(super) struct Desk {
     /// The status it was told last, once it subscribed.
     told: Option<Status>,
     /// The connection's place in the listener, held until the channel ends.
-    _slot: Arc<Slot>,
+    _slot: Option<Arc<Slot>>,
 }
 
 impl Desk {
-    pub(super) fn new(daemon: Weak<DaemonState>, pool: Arc<Pool>, slot: Arc<Slot>) -> Self {
+    pub(super) fn new(daemon: Weak<DaemonState>, pool: Arc<Pool>, slot: Option<Arc<Slot>>) -> Self {
         let mut changes = interval(STATUS_EVERY);
         changes.set_missed_tick_behavior(MissedTickBehavior::Delay);
         Desk {

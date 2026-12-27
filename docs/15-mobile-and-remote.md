@@ -291,3 +291,22 @@ A paired computer connects on `/v1/computer`, never on the phone endpoint. Its p
 signed by the target daemon and names the connecting computer, so it opens one direction only. A
 pool pairing ticket admits one pairing connection. When the month's pool cap is used up the relay
 answers a typed "pool capped" refusal. Phone messages and vectors are unchanged.
+
+### The pool through the relay (cargo feature `pool-relay`, off)
+
+Two computers paired while both had the relay switch on reach each other through the relay when the
+local network does not. The switch is off after every start, and no RPC, setting or `config.toml`
+line turns it on yet, so in this state nothing opens a relay connection for the pool; a release
+build does not contain the path at all. The computer that takes work also needs remote access on
+(`remote.enable`), whose one relay link it shares.
+
+The pairing code then also holds the daemon's relay address and a single-use pool pairing ticket.
+The relay carries Noise frames only, and addresses travel inside them: as soon as the two see each
+other on a local network the channel moves there and the relayed one is closed. A dropped relay
+link ends the channel like a dropped local one. The ticket for later connections is issued at
+pairing and lasts 30 days; after that pair again. A worker reached over the relay never counts as
+this machine for a conversation confined to local models, whatever `pool.counts_as_local` says.
+
+When the month's relay bytes for the pool are used up, the daemon logs it and records it in the
+pool's audit log, and pooling on the local network goes on. `pool.status` has no field for it yet.
+

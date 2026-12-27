@@ -41,9 +41,9 @@ const MAX_PEERS: usize = 16;
 const INBOUND: usize = 128;
 const OUTBOUND: usize = 32;
 
-trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
-type Socket = WebSocketStream<Box<dyn Io>>;
+pub(crate) type Socket = WebSocketStream<Box<dyn Io>>;
 
 /// Starts the link's task. It holds the state weakly, so it ends with the daemon.
 pub(crate) fn start(state: &Arc<DaemonState>) {
@@ -185,39 +185,46 @@ async fn binary(socket: &mut Socket) -> Result<Vec<u8>, String> {
     }
 }
 
-async fn control(socket: &mut Socket) -> Result<Control, String> {
+pub(crate) async fn control(socket: &mut Socket) -> Result<Control, String> {
     match LinkMessage::decode(&binary(socket).await?).map_err(|error| error.to_string())? {
         LinkMessage::Control(control) => Ok(*control),
         LinkMessage::Frame(_) => Err("the relay sent a frame before registration".to_string()),
     }
 }
 
-/// Connects and registers. The device key goes only in the `Authorization` header and is in no
-/// error.
-async fn connect(wanted: &Wanted) -> Result<Socket, String> {
-    let (tls, host, port) = target(&wanted.url).ok_or("the relay's address is not usable")?;
-    let mut request = wanted
-        .url
-        .as_str()
+/// A WebSocket to the relay at `url`, whose signed name is `host`, with the device key in the
+/// `Authorization` header only; it is in no error.
+pub(crate) async fn open(
+    url: &str,
+    host: &str,
+    bearer: &str,
+) -> Result<(Socket, RelayHost), String> {
+    let (tls, name, port) = target(url).ok_or("the relay's address is not usable")?;
+    let mut request = url
         .into_client_request()
         .map_err(|error| error.to_string())?;
-    let mut bearer = HeaderValue::from_str(&format!("Bearer {}", wanted.bearer))
+    let mut bearer = HeaderValue::from_str(&format!("Bearer {bearer}"))
         .map_err(|_| "the device key is not a header value")?;
     bearer.set_sensitive(true);
     request.headers_mut().insert(header::AUTHORIZATION, bearer);
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_LINK_MESSAGE))
         .max_frame_size(Some(MAX_LINK_MESSAGE));
+    let stream = transport(tls, name, port).await?;
+    let (socket, _) = tokio_tungstenite::client_async_with_config(request, stream, Some(config))
+        .await
+        .map_err(|error| error.to_string())?;
+    let host = RelayHost::new(host).map_err(|error| error.to_string())?;
+    Ok((socket, host))
+}
+
+/// Connects and registers.
+async fn connect(wanted: &Wanted) -> Result<Socket, String> {
     let registration = async {
-        let stream = transport(tls, host, port).await?;
-        let (mut socket, _) =
-            tokio_tungstenite::client_async_with_config(request, stream, Some(config))
-                .await
-                .map_err(|error| error.to_string())?;
+        let (mut socket, relay) = open(&wanted.url, &wanted.host, &wanted.bearer).await?;
         let Control::Challenge(challenge) = control(&mut socket).await? else {
             return Err("the relay sent no challenge".to_string());
         };
-        let relay = RelayHost::new(wanted.host.as_str()).map_err(|error| error.to_string())?;
         let register = Control::Register(Register::sign(&wanted.key, &challenge, &relay));
         socket
             .send(Message::Binary(register.encode().into()))
@@ -340,8 +347,8 @@ fn on_frame(
     };
     match message {
         RelayMessage::Open { peer_id, kind } => {
-            // Another computer is never served as a phone. The machine pool does not take relayed
-            // computers here, so they are closed.
+            // Another computer is never served as a phone: without the pool's relay it is closed.
+            #[cfg(not(feature = "pool-relay"))]
             if kind == PeerKind::Computer {
                 return close(peer_id);
             }
@@ -353,6 +360,20 @@ fn on_frame(
             };
             let (inbound, frames) = mpsc::channel(INBOUND);
             peers.insert(peer_id, inbound);
+            #[cfg(feature = "pool-relay")]
+            if kind == PeerKind::Computer {
+                let socket = crate::pool::relay::Relayed {
+                    id: peer_id,
+                    frames,
+                    outbound: outbound.clone(),
+                };
+                let daemon = Arc::clone(daemon);
+                sessions.spawn(async move {
+                    let _unfinished = unfinished;
+                    crate::pool::relay::accept(&daemon, addr, socket).await;
+                });
+                return None;
+            }
             let session = Peer {
                 id: peer_id,
                 frames,
