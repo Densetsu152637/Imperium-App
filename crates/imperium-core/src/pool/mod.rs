@@ -184,6 +184,10 @@ struct OpenChannel {
 
 /// One daemon's side of the pool.
 pub struct Pool {
+    /// The tasks sent to workers, and what lost workers are still owed.
+    handoffs: Mutex<handoff::Handoffs>,
+    /// Since when a task read back from disk counts as not heard of.
+    started: tokio::time::Instant,
     owner: Weak<DaemonState>,
     /// The pool's folder in the data directory.
     dir: PathBuf,
@@ -240,6 +244,8 @@ impl Pool {
             last_number: Mutex::new(0),
             worker: worker::Worker::default(),
             sessions: Arc::default(),
+            handoffs: Mutex::default(),
+            started: tokio::time::Instant::now(),
             seen: Mutex::new(HashMap::new()),
             reaching: Mutex::new(HashSet::new()),
             address_saves: Mutex::new(AddressSaves::default()),

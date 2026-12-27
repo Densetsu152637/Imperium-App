@@ -424,6 +424,41 @@ pub trait PoolPlacer: Send + Sync {
         let _ = ask;
         Box::pin(async { Err("this pool runs no subagents on its workers".to_string()) })
     }
+
+    /// How long until a lost worker has surely stopped `task`; zero when it has.
+    fn free_in(&self, task: &LostTask) -> std::time::Duration {
+        let _ = task;
+        std::time::Duration::ZERO
+    }
+
+    /// Takes a lost worker's task back to this computer. Refused while the worker may still be
+    /// running it; the worker is told to forget it when next connected.
+    fn take_back(&self, task: &LostTask) -> Result<(), String> {
+        let _ = task;
+        Ok(())
+    }
+
+    /// Ends a lost worker's task; the worker is told to stop when next connected.
+    fn drop_task(&self, task: &LostTask) {
+        let _ = task;
+    }
+
+    /// Whether `task` is to resume by itself once [`PoolPlacer::free_in`] has passed.
+    fn resumes_by_itself(&self, task: &LostTask) -> bool {
+        let _ = task;
+        false
+    }
+}
+
+/// A task on a worker that is gone, as it was saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LostTask {
+    pub peer: String,
+    pub task_id: String,
+    pub epoch: u64,
+    /// The lease the worker reported for this task.
+    pub lease_s: u32,
+    pub writer: bool,
 }
 
 pub type RemoteFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
@@ -476,6 +511,10 @@ pub enum RemoteEvent {
 
 /// A task running on a worker; dropping it cancels the task there.
 pub trait RemoteTask: Send {
+    /// The id the worker knows the task by and the lease it reported.
+    fn sent_as(&self) -> (String, u32) {
+        (String::new(), 0)
+    }
     fn next(&mut self) -> RemoteFuture<'_, RemoteEvent>;
     fn decide<'a>(&'a mut self, call_id: &'a str, allow: bool) -> RemoteFuture<'a, ()>;
 }

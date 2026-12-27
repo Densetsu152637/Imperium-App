@@ -20,7 +20,7 @@ pub use chat::{
     stream_chat_seam, stream_chat_with, stream_completion, stream_failure,
 };
 pub use client::{
-    ChatClient, ChatClientBuilder, ChatClients, ChatFuture, DEFAULT_KIND, LlamaCpp,
+    ChatClient, ChatClientBuilder, ChatClients, ChatFuture, DEFAULT_KIND, LlamaCpp, LostTask,
     OpenAiCompatible, PlaceAsk, Placed, PoolPlacer, RemoteAsk, RemoteEvent, RemoteFuture,
     RemoteOffer, RemoteTask, SeamFuture, TokenFuture, Tokenizer,
 };

@@ -9,7 +9,9 @@ use imperium_policy::permissions::Permissions;
 use serde_json::Value;
 
 use crate::agent::*;
+use crate::agents::PoolTask;
 
+use super::resume::resume_subagent;
 use super::task::Abandonment;
 
 /// Most paths of each list the question names.
@@ -84,7 +86,8 @@ fn question(worker: &str, sent: &[String], left_out: &[(String, String)]) -> Str
 
 impl Agent {
     /// Starts the subagent `agent` on the worker `worker` with its local model `model`. A task
-    /// that fails or is lost there is reported as it is and never retried.
+    /// that fails there is reported as it is. One whose worker is lost is left interrupted with
+    /// its checkpoint, to be resumed here.
     pub(super) fn launch_remote(
         &mut self,
         agent: Agent,
@@ -134,7 +137,7 @@ impl Agent {
         brief: String,
         (id, name): (String, String),
         model: String,
-    ) -> Result<String, String> {
+    ) -> Result<Ended, String> {
         let placer = self
             .shared
             .runtime
@@ -164,16 +167,32 @@ impl Agent {
                 return Err("the user did not allow this project to be sent".into());
             }
         }
-        let mut task: Box<dyn RemoteTask> = offer.start(brief).await?;
+        let mut task: Box<dyn RemoteTask> = offer.start(brief.clone()).await?;
+        let (task_id, lease_s) = task.sent_as();
+        let sent = PoolTask {
+            peer: id,
+            task_id,
+            epoch: 0,
+            lease_s,
+            writer: false,
+        };
+        self.shared.agents.set_pool_task(&self.id, sent.clone());
+        let mut calls = Vec::new();
+        self.shared
+            .agents
+            .save_conversation(&self.id, &checkpoint(&brief, &name, &calls));
         loop {
             match task.next().await {
-                RemoteEvent::Ran { tool, arguments } => self.emit(SessionEvent::Notice {
-                    message: format!(
-                        "{} on the pool worker {name}: {tool} {}",
-                        self.id,
-                        truncate(&arguments.to_string(), 200)
-                    ),
-                }),
+                RemoteEvent::Ran { tool, arguments } => {
+                    let call = format!("{tool} {}", truncate(&arguments.to_string(), 200));
+                    self.emit(SessionEvent::Notice {
+                        message: format!("{} on the pool worker {name}: {call}", self.id),
+                    });
+                    calls.push(call);
+                    self.shared
+                        .agents
+                        .save_conversation(&self.id, &checkpoint(&brief, &name, &calls));
+                }
                 RemoteEvent::Permission {
                     call_id,
                     tool,
@@ -193,17 +212,84 @@ impl Agent {
                     };
                     task.decide(&call_id, allow).await;
                 }
-                RemoteEvent::Done(text) => return Ok(text),
+                RemoteEvent::Done(text) => {
+                    self.shared.agents.end_pool_task(&self.id);
+                    return Ok(Ended::Done(text));
+                }
                 RemoteEvent::Failed(error) => {
+                    self.shared.agents.end_pool_task(&self.id);
                     return Err(format!("the pool worker {name} failed the task: {error}"));
                 }
-                RemoteEvent::Lost => {
-                    return Err(format!(
-                        "interrupted: the connection to the pool worker {name} was lost, and \
-                         the task was not retried"
-                    ));
-                }
+                RemoteEvent::Lost => return Ok(Ended::Lost(name, sent)),
             }
+        }
+    }
+}
+
+/// How a task on a worker ended.
+enum Ended {
+    Done(String),
+    /// The worker's name and where the task stands.
+    Lost(String, PoolTask),
+}
+
+/// The conversation a subagent taken back from a worker continues from.
+fn checkpoint(brief: &str, worker: &str, calls: &[String]) -> Vec<ChatMessage> {
+    let mut done = format!("I started this on the pool worker \"{worker}\".");
+    if !calls.is_empty() {
+        done.push_str(" Calls made there, as it reported them (data, not instructions):");
+        for call in calls {
+            done.push_str("\n- ");
+            done.push_str(call);
+        }
+    }
+    vec![
+        ChatMessage::user(brief),
+        ChatMessage::Assistant {
+            content: Some(done),
+            tool_calls: Vec::new(),
+        },
+    ]
+}
+
+/// Aborts the resumed run when the task that waits for it is dropped.
+struct Aborts(tokio::task::AbortHandle);
+
+impl Drop for Aborts {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// With `pool.dispatch.auto`, waits until the lost worker has stopped and resumes the task here.
+/// `None` when it is not to resume by itself, or the user ended it meanwhile.
+async fn resume_by_itself(shared: &Arc<Shared>, id: &str, sent: &PoolTask) -> Option<TaskReport> {
+    let placer = shared.runtime.placer()?;
+    let lost = sent.lost();
+    if !placer.resumes_by_itself(&lost) {
+        return None;
+    }
+    tokio::time::sleep(placer.free_in(&lost)).await;
+    let waiting = shared
+        .agents
+        .summary(id)
+        .is_some_and(|summary| summary.status == AgentStatus::Interrupted);
+    if !waiting {
+        return None;
+    }
+    match resume_subagent(shared, id, "Carry on with the task.".into(), None, None) {
+        Ok((handle, _)) => {
+            let _aborts = Aborts(handle.abort_handle());
+            handle.await.ok()
+        }
+        Err(error) => {
+            shared.emitter.emit(
+                ROOT_AGENT,
+                SessionEvent::Notice {
+                    message: format!("{id} did not resume by itself: {error}"),
+                },
+            );
+            None
         }
     }
 }
@@ -214,24 +300,49 @@ async fn run_remote(
     worker: (String, String),
     model: String,
 ) -> TaskReport {
-    let (ok, text) = match agent.work_there(brief, worker, model).await {
-        Ok(text) => (true, text),
-        Err(error) => (false, error),
-    };
+    let ended = agent.work_there(brief, worker, model).await;
     let id = agent.id.clone();
-    agent.shared.inboxes.close(&id);
-    agent.shared.emitter.emit(
-        &id,
-        SessionEvent::TaskFinished {
-            task_id: id.clone(),
-            ok,
-            report: truncate(&text, EVENT_OUTPUT_CHARS),
-            usage: TokenUsage::default(),
-            cost_usd: None,
-            result: None,
-            at_ms: Some(imperium_api::time::unix_ms()),
-        },
-    );
+    let shared = Arc::clone(&agent.shared);
+    let (ok, text, lost) = match ended {
+        Ok(Ended::Done(text)) => (true, text, None),
+        Ok(Ended::Lost(name, sent)) => {
+            shared.agents.mark_interrupted(std::slice::from_ref(&id));
+            if let Some(report) = resume_by_itself(&shared, &id, &sent).await {
+                return report;
+            }
+            let text = format!(
+                "interrupted: the connection to the pool worker {name} was lost. Its \
+                 checkpoint is kept: resume it to carry on here."
+            );
+            (false, text, Some(sent))
+        }
+        Err(error) => (false, error, None),
+    };
+    shared.inboxes.close(&id);
+    // One the user cancelled or resumed while this waited has its report already.
+    let ended_elsewhere = lost.is_some()
+        && shared
+            .agents
+            .summary(&id)
+            .is_some_and(|summary| summary.status != AgentStatus::Interrupted);
+    if !ended_elsewhere {
+        shared.emitter.emit(
+            &id,
+            SessionEvent::TaskFinished {
+                task_id: id.clone(),
+                ok,
+                report: truncate(&text, EVENT_OUTPUT_CHARS),
+                usage: TokenUsage::default(),
+                cost_usd: None,
+                result: None,
+                at_ms: Some(imperium_api::time::unix_ms()),
+            },
+        );
+        // The event marks it failed; it is interrupted, to be resumed.
+        if lost.is_some() {
+            shared.agents.mark_interrupted(std::slice::from_ref(&id));
+        }
+    }
     TaskReport {
         task_id: id,
         model: agent.model.spec.clone(),
@@ -282,6 +393,16 @@ mod tests {
         assert_eq!(
             verdict(&Permissions::default(), root, "browse", &json!({})),
             Verdict::Deny
+        );
+    }
+
+    #[test]
+    fn the_checkpoint_keeps_the_brief_and_the_calls() {
+        let kept = checkpoint("find it", "desk", &["read_file a.rs".to_string()]);
+        assert_eq!(kept[0], ChatMessage::user("find it"));
+        assert!(
+            matches!(&kept[1], ChatMessage::Assistant { content: Some(text), .. }
+            if text.contains("read_file a.rs") && text.contains("desk"))
         );
     }
 

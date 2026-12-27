@@ -56,4 +56,6 @@ What changed
 With a paired worker, an agent may start a read-only subagent with `run_there`. The user sees the
 usual approval prompt, which only they can answer: the first time, it lists the paths that would be
 sent and left out; after that, each command the worker asks to run, unless a rule decides it. A
-denied first prompt sends nothing. A lost connection ends the subagent as interrupted.
+denied first prompt sends nothing. A lost connection leaves the subagent interrupted: Resume carries it on here once the worker's lease
+has passed (before that it says how long to wait), and Cancel ends it. With `pool.dispatch.auto`
+it resumes by itself. Not yet walked.

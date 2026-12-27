@@ -1,4 +1,6 @@
+use crate::ResolvedModel;
 use crate::agent::*;
+use crate::agents::PoolTask;
 
 use super::task::{Abandonment, run_subagent};
 
@@ -15,6 +17,18 @@ pub(crate) fn cancel_subagent(shared: &Arc<Shared>, agent_id: &str) -> Result<()
         return Ok(());
     }
     shared.agents.cancel(agent_id)?;
+    // One on a lost pool worker ends here, and the worker is told when it comes back.
+    if let Some(mut task) = shared
+        .agents
+        .pool_task(agent_id)
+        .filter(|task| !task.peer.is_empty())
+    {
+        if let Some(placer) = shared.runtime.placer() {
+            placer.drop_task(&task.lost());
+        }
+        task.peer.clear();
+        shared.agents.set_pool_task(agent_id, task);
+    }
     shared.emitter.emit(
         agent_id,
         SessionEvent::TaskFinished {
@@ -71,8 +85,8 @@ pub(crate) fn resume_subagent_as(
         .agents
         .pool_task(agent_id)
         .filter(|task| !task.peer.is_empty());
-    if let Some(task) = lost.as_ref().filter(|task| task.writer)
-        && let Err(error) = adopt(shared, agent_id, &task.task_id)
+    if let Some(task) = &lost
+        && let Err(error) = take_back(shared, agent_id, task)
     {
         shared.agents.release(agent_id, before.status);
         return Err(error);
@@ -112,9 +126,16 @@ pub(crate) fn resume_subagent_as(
                 .map(|entry| entry.model.clone())
         })
         .or_else(|| shared.agents.model(ROOT_AGENT));
+    // A task taken back runs a model of this computer, never the lost worker's.
+    let model = match model {
+        Some(model) if lost.is_some() && model.kind.starts_with("pool") => {
+            here(shared, &model.model)
+        }
+        model => model,
+    };
     let Some(model) = model else {
         shared.agents.release(agent_id, before.status);
-        return Err("the session has no model to run the subagent on".into());
+        return Err("this computer has no model to run the subagent on".into());
     };
     // A harness subagent resumes on its harness, kept for the session; after a restart it is
     // gone, and the subagent is not resumed on the native loop instead.
@@ -164,6 +185,10 @@ pub(crate) fn resume_subagent_as(
     }
     if tree.is_some() {
         agent = agent.writing();
+    }
+    if let Some(mut task) = lost.clone() {
+        task.peer.clear();
+        shared.agents.set_pool_task(agent_id, task);
     }
     if let Some(profile) = takeover {
         agent.apply_takeover(profile);
@@ -219,6 +244,37 @@ pub(crate) fn resume_subagent_as(
     let end = Abandonment::of(&agent);
     let work = end.or(run_subagent(agent, text, None, true));
     Ok((tokio::spawn(work), spec))
+}
+
+/// Ends the lost worker's hold on the task: refused while it may still be running it. A
+/// writer also gets its worktrees here.
+fn take_back(shared: &Arc<Shared>, agent_id: &str, task: &PoolTask) -> Result<(), String> {
+    let placer = shared
+        .runtime
+        .placer()
+        .ok_or_else(|| format!("{agent_id} ran on a pool worker and this daemon has no pool"))?;
+    let wait = placer.free_in(&task.lost());
+    if !wait.is_zero() {
+        return Err(format!(
+            "the pool worker may still be running {agent_id}; resume it in {} s",
+            wait.as_secs() + 1
+        ));
+    }
+    if task.writer {
+        adopt(shared, agent_id, &task.task_id)?;
+    }
+    placer.take_back(&task.lost())
+}
+
+/// The local model that takes over from a lost worker's: the same one if this computer has it,
+/// else the session's when that is local.
+fn here(shared: &Arc<Shared>, name: &str) -> Option<ResolvedModel> {
+    shared
+        .catalog
+        .iter()
+        .find(|entry| entry.model.local && entry.model.model == name)
+        .map(|entry| entry.model.clone())
+        .or_else(|| shared.agents.model(ROOT_AGENT).filter(|model| model.local))
 }
 
 /// Makes the worktrees of a writer whose pool worker was lost.

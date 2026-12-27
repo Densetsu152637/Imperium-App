@@ -14,6 +14,7 @@ use imperium_models::{RemoteAsk, RemoteEvent, RemoteFuture, RemoteOffer, RemoteT
 use imperium_protocol::methods::{PoolRequest, PoolRight, PoolSessionStart, PoolTaskRef};
 use imperium_remote_proto::keys::{KEY_LEN, RelaySigningKey};
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 use super::approvals::{self, Decision};
 use super::infer::{APPROVAL_KEY, DECIDE};
@@ -46,6 +47,7 @@ fn approval_key(daemon: &DaemonState) -> Result<RelaySigningKey, String> {
 }
 
 struct Offer {
+    pool: Weak<Pool>,
     daemon: Arc<DaemonState>,
     requester: Requester,
     peer: String,
@@ -101,6 +103,7 @@ pub(super) async fn offer(
     .await
     .map_err(|_| "the snapshot could not be made".to_string())??;
     Ok(Box::new(Offer {
+        pool: Arc::downgrade(&pool),
         daemon,
         requester,
         peer: peer.id,
@@ -171,7 +174,24 @@ impl RemoteOffer for Offer {
                     .unwrap_or("it did not start the task");
                 return Err(super::plain(why, 200));
             }
+            let lease_s = first["started"]["lease_s"]
+                .as_u64()
+                .and_then(|lease| u32::try_from(lease).ok())
+                .unwrap_or_default();
+            if let Some(pool) = self.pool.upgrade() {
+                super::lock(&pool.handoffs).track(
+                    &self.peer,
+                    &task_id,
+                    0,
+                    lease_s,
+                    false,
+                    Instant::now(),
+                );
+            }
             let task: Box<dyn RemoteTask> = Box::new(Running {
+                pool: self.pool.clone(),
+                peer: self.peer.clone(),
+                lease_s,
                 requester: self.requester.clone(),
                 replies: Some(replies),
                 task_id,
@@ -191,6 +211,9 @@ impl RemoteOffer for Offer {
 }
 
 struct Running {
+    pool: Weak<Pool>,
+    peer: String,
+    lease_s: u32,
     requester: Requester,
     /// `None` once the task ended and needs no cancel.
     replies: Option<Pending>,
@@ -242,7 +265,30 @@ fn event(
     }
 }
 
+impl Running {
+    /// Notes that the worker was heard of, or lost, just now; whether the task is still its.
+    fn heard(&self) -> bool {
+        let task = PoolTaskRef {
+            task_id: self.task_id.clone(),
+            epoch: 0,
+        };
+        self.pool.upgrade().is_some_and(|pool| {
+            super::lock(&pool.handoffs).frame(&self.peer, &task, Instant::now())
+        })
+    }
+
+    fn ended(&self) {
+        if let Some(pool) = self.pool.upgrade() {
+            super::lock(&pool.handoffs).done(&self.task_id);
+        }
+    }
+}
+
 impl RemoteTask for Running {
+    fn sent_as(&self) -> (String, u32) {
+        (self.task_id.clone(), self.lease_s)
+    }
+
     fn next(&mut self) -> RemoteFuture<'_, RemoteEvent> {
         Box::pin(async move {
             loop {
@@ -250,9 +296,18 @@ impl RemoteTask for Running {
                     return RemoteEvent::Lost;
                 };
                 let Some(reply) = replies.next().await else {
+                    // The worker's lease runs from no later than now.
+                    self.heard();
                     return RemoteEvent::Lost;
                 };
+                // A frame of a task that is no longer this worker's is dropped.
+                if !self.heard() {
+                    continue;
+                }
                 if let Some(event) = event(&reply, &self.left_out, &mut self.calls) {
+                    if matches!(event, RemoteEvent::Done(_) | RemoteEvent::Failed(_)) {
+                        self.ended();
+                    }
                     return event;
                 }
             }

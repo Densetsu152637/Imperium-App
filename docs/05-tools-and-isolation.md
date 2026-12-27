@@ -3591,18 +3591,22 @@ own configuration, is loaded. Writers, secrets and resumed conversations are ref
 ### A lost pool worker
 
 A subagent sent to a worker keeps, with its record, the computer, the task's epoch and the lease
-the worker reported. When the worker is lost the subagent is interrupted, and can be resumed on
-this computer from its kept conversation; a writer then works in a worktree at the work imported
-from that worker (`refs/pool/<task>/result`), and is not resumed without it. A record with none of
-these fields is a local subagent.
+the worker reported. Its checkpoint is the brief and the calls the worker reported. When the worker
+is lost the subagent is interrupted and can be resumed on this computer, on a local model, once the
+worker's lease plus 10 s have passed since the last frame (after a restart, since the pool was
+first used). The old worker is told to forget the task when next connected, and its late frames are
+dropped. Cancelling it sends the worker `pool.session_cancel` and `pool.forget` then. With
+`pool.dispatch.auto` on it resumes by itself after the wait. A writer works in a worktree at the
+work imported from that worker (`refs/pool/<task>/result`), and is not resumed without it. A record
+with none of these fields is a local subagent.
 
 A worker counts its lease by the monotonic and the wall clock, whichever has run further, so a
 computer that slept starts no tool call. It accepts the conversation of a task resumed from another
 worker (never a system message), and `pool.forget` ends the one task it names.
 
-Not built yet: sending a subagent to a worker, and therefore resuming it on another one, the
-waiting time of `lease_s` plus 10 s before that, and telling the old worker to forget it. The
-rules for those are in `pool/handoff.rs`.
+Not built: resuming on another worker, and sending a writer to one. A model call cut while it
+streams is retried once on this computer's model; the fragments already shown are not withdrawn.
+Messages still owed to a worker are kept in memory only.
 
 ## Sending a read-only subagent to a pool worker
 
@@ -3618,4 +3622,4 @@ subagents are refused.
 - Answers are signed with `imperium.pool.sign` (Ed25519), made on first use. The public key goes
   over the paired channel before each task, so computers paired earlier need no new pairing. The
   worker refuses an answer not signed for this call, task, epoch and its own key.
-- The report is the subagent's result. A lost worker ends it as interrupted; it is not retried.
+- The report is the subagent's result. A lost worker leaves it interrupted (see above).

@@ -84,6 +84,18 @@ pub(crate) struct PoolTask {
     pub writer: bool,
 }
 
+impl PoolTask {
+    pub(crate) fn lost(&self) -> imperium_models::LostTask {
+        imperium_models::LostTask {
+            peer: self.peer.clone(),
+            task_id: self.task_id.clone(),
+            epoch: self.epoch,
+            lease_s: self.lease_s,
+            writer: self.writer,
+        }
+    }
+}
+
 /// Most calls of programs kept per agent; the oldest go first.
 const MAX_PROGRAM_CALLS: usize = 500;
 
@@ -590,6 +602,17 @@ impl AgentStore {
                 record.summary.machine = None;
             }
             record.pool = Some(task);
+            self.write(record);
+        }
+    }
+
+    /// Notes that the worker's part of `id` is over; where it ran stays shown.
+    pub(crate) fn end_pool_task(&self, id: &str) {
+        let mut state = lock(&self.state);
+        if let Some(record) = state.records.get_mut(id)
+            && let Some(task) = &mut record.pool
+        {
+            task.peer.clear();
             self.write(record);
         }
     }

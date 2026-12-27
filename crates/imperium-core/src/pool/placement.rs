@@ -3,14 +3,20 @@
 //! allowed this computer to use it, and either named it or turned `pool.dispatch.auto` on.
 
 use std::cmp::Reverse;
-use std::sync::Weak;
+use std::sync::{MutexGuard, Weak};
+use std::time::Duration;
+
+use tokio::time::Instant;
 
 use imperium_config::PoolWriters;
 use imperium_engine::pool_counts_as_local;
-use imperium_models::{PlaceAsk, Placed, PoolPlacer, RemoteAsk, RemoteFuture, RemoteOffer};
+use imperium_models::{
+    LostTask, PlaceAsk, Placed, PoolPlacer, RemoteAsk, RemoteFuture, RemoteOffer,
+};
 use imperium_protocol::methods::{PoolPath, PoolWorkerLoad, PoolWorkerReport};
 
-use super::Pool;
+use super::handoff::Handoffs;
+use super::{Pool, lock};
 
 /// A paired computer as placement sees it.
 #[derive(Debug)]
@@ -77,6 +83,22 @@ fn wanted(auto: bool, ask: &PlaceAsk<'_>) -> bool {
     ask.machine.is_some() || (auto && !ask.writes)
 }
 
+/// The handoffs with `task` in them: one read back after a restart counts from the pool's start.
+fn tracked<'a>(pool: &'a Pool, task: &LostTask) -> MutexGuard<'a, Handoffs> {
+    let mut handoffs = lock(&pool.handoffs);
+    if !handoffs.knows(&task.task_id) {
+        handoffs.track(
+            &task.peer,
+            &task.task_id,
+            task.epoch,
+            task.lease_s,
+            task.writer,
+            pool.started,
+        );
+    }
+    handoffs
+}
+
 /// The pool's answer to the engine.
 pub(super) struct Placer {
     pool: Weak<Pool>,
@@ -89,6 +111,42 @@ impl Placer {
 }
 
 impl PoolPlacer for Placer {
+    fn free_in(&self, task: &LostTask) -> Duration {
+        self.pool.upgrade().map_or(Duration::ZERO, |pool| {
+            tracked(&pool, task).free_in(&task.task_id, Instant::now())
+        })
+    }
+
+    fn take_back(&self, task: &LostTask) -> Result<(), String> {
+        let Some(pool) = self.pool.upgrade() else {
+            return Err("this computer is stopping".into());
+        };
+        let mut handoffs = tracked(&pool, task);
+        handoffs.move_to(&task.task_id, "", 0, Instant::now())?;
+        handoffs.done(&task.task_id);
+        Ok(())
+    }
+
+    fn drop_task(&self, task: &LostTask) {
+        if let Some(pool) = self.pool.upgrade() {
+            tracked(&pool, task).cancel(&task.task_id);
+        }
+    }
+
+    fn resumes_by_itself(&self, task: &LostTask) -> bool {
+        let Some(pool) = self.pool.upgrade() else {
+            return false;
+        };
+        let auto = pool
+            .owner
+            .upgrade()
+            .is_some_and(|daemon| daemon.settings().pool.dispatch.auto);
+        let handoffs = tracked(&pool, task);
+        let now = Instant::now();
+        let free = now + handoffs.free_in(&task.task_id, now);
+        handoffs.resumes_by_itself(&task.task_id, auto, free)
+    }
+
     fn offer(&self, ask: RemoteAsk) -> RemoteFuture<'_, Result<Box<dyn RemoteOffer>, String>> {
         let pool = self.pool.clone();
         Box::pin(super::dispatch::offer(pool, ask))

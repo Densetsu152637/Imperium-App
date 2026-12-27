@@ -5,9 +5,6 @@
 //! lease, as the worker reported it, and a grace have passed without a frame. Time here is the
 //! monotonic clock only: it can make this computer wait longer, never less.
 
-// Its caller is the dispatch of tasks to workers, which this computer does not have yet.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -60,6 +57,22 @@ impl Handoffs {
             heard,
         };
         self.tasks.insert(task_id.to_string(), sent);
+    }
+
+    pub(super) fn knows(&self, task_id: &str) -> bool {
+        self.tasks.contains_key(task_id)
+    }
+
+    /// How long until the worker has surely stopped the task; zero for one not tracked.
+    pub(super) fn free_in(&self, task_id: &str, now: Instant) -> Duration {
+        self.tasks.get(task_id).map_or(Duration::ZERO, |sent| {
+            sent.free_at().saturating_duration_since(now)
+        })
+    }
+
+    /// Forgets a task that ended or came back; what its worker is still owed stays.
+    pub(super) fn done(&mut self, task_id: &str) {
+        self.tasks.remove(task_id);
     }
 
     /// Whether a frame counts: it comes from the computer that has the task now, under the
@@ -169,6 +182,19 @@ mod tests {
         assert!(pool.frame("b", &task(1), after(start, 140)));
         assert_eq!(pool.connected("a"), [PoolRequest::Forget(task(0))]);
         assert!(pool.connected("a").is_empty());
+    }
+
+    #[test]
+    fn a_task_taken_back_still_owes_its_old_worker_a_forget() {
+        let start = Instant::now();
+        let mut pool = Handoffs::default();
+        pool.track("a", "task-1", 0, 30, false, start);
+        assert_eq!(pool.free_in("task-1", start), Duration::from_secs(40));
+        assert_eq!(pool.move_to("task-1", "", 0, after(start, 40)), Ok(1));
+        pool.done("task-1");
+        assert!(!pool.knows("task-1"));
+        assert!(!pool.frame("a", &task(0), after(start, 41)));
+        assert_eq!(pool.connected("a"), [PoolRequest::Forget(task(0))]);
     }
 
     #[test]
