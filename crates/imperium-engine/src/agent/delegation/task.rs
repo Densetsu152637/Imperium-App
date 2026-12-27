@@ -126,7 +126,7 @@ pub(super) async fn run_subagent(
         && shared
             .agents
             .summary(&id)
-            .is_some_and(|summary| summary.parent_id.as_deref() == Some(ROOT_AGENT));
+            .is_some_and(|summary| summary.parent.as_deref() == Some(ROOT_AGENT));
     let _seat = match (
         admit,
         agent.local_slots(),

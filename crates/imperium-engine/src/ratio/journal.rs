@@ -12,7 +12,7 @@ use ::ratio::host::{ChatRequest, ConvId, EffectKey, Host, ModelRequest, ModelRes
 use ::ratio::tape::{
     RecordMode, RecordOptions, Resolution, Resolver, ResumeOptions, TapeError, TapeHost, TapeSink,
 };
-use ::ratio::value::Value;
+use ::ratio::Value;
 
 use crate::workflow_run::{RunJournal, WorkflowGuard};
 

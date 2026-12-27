@@ -505,7 +505,7 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
     let (store, opened) = open_store(harness, &side);
     let journal = side.workflow.as_ref().and_then(|run| {
         let journal = run.journal()?;
-        (side.agent == crate::agent::ROOT_AGENT).then(|| TapeMode::Journal {
+        (side.agent == imperium_protocol::session::ROOT_AGENT).then(|| TapeMode::Journal {
             key: harness.keys.tape(),
             journal,
             guard: Arc::clone(run),

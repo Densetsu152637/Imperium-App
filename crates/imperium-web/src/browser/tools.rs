@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use imperium_api::{
     BrowserTabView, ContainedCall, LiveCheck, SiteAnswer, SiteCheck, SiteVerdict, ToolCheck,
@@ -236,7 +237,7 @@ struct HandoffArgs {
 /// The reason, as the agent's text on one line, and how long to wait.
 fn handoff_args(arguments: &str) -> Result<(String, u64), String> {
     let args: HandoffArgs = parse_arguments(arguments)?;
-    let reason: String = one_line(&page_model::flatten(&args.reason))
+    let reason: String = one_line(&page_model::flatten(&args.reason), HANDOFF_REASON)
         .chars()
         .take(HANDOFF_REASON)
         .collect();

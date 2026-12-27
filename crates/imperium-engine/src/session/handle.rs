@@ -523,13 +523,13 @@ impl Session {
             return;
         };
         for agent in self.agents.list() {
-            if agent.id == crate::agent::ROOT_AGENT || agent.status != AgentStatus::Running {
+            if agent.agent_id == imperium_protocol::session::ROOT_AGENT || agent.status != AgentStatus::Running {
                 continue;
             }
             self.emitter.emit(
-                &agent.id,
+                &agent.agent_id,
                 SessionEvent::TaskFinished {
-                    task_id: agent.id.clone(),
+                    task_id: agent.agent_id.clone(),
                     ok: false,
                     report: "Cancelled: the workflow run was stopped.".into(),
                     usage: TokenUsage::default(),
@@ -538,7 +538,7 @@ impl Session {
                     at_ms: Some(imperium_api::time::unix_ms()),
                 },
             );
-            shared.controls.abandon(&agent.id);
+            shared.controls.abandon(&agent.agent_id);
         }
     }
 

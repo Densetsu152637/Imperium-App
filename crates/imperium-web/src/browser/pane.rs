@@ -165,7 +165,7 @@ mod tests {
             home.path().to_path_buf(),
             true,
         ));
-        let setup = service.session("s1", ProfileMode::Isolated);
+        let setup = service.session("s1", ProfileMode::Off);
         assert_eq!(setup.pane(false, None).await, Ok(None));
         assert_eq!(setup.pane(true, None).await, Ok(None));
         assert!(setup.instance.lock().await.is_none());

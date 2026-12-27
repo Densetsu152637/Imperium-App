@@ -460,11 +460,6 @@ impl Browser {
         ))
     }
 
-    /// The label of the tab the browser tools work on.
-    pub(super) fn active_tab(&self) -> String {
-        self.active.to_string()
-    }
-
     /// A live picture of the active tab; it streams until dropped. Only for the user's own
     /// pane: the frames are not blacked out.
     pub async fn screencast(&mut self) -> Result<Screencast, String> {

@@ -120,7 +120,7 @@ impl LinkTask {
             self.status(LinkStatus::Connecting, None);
             let lost = match self.connect(&*transport, &token).await? {
                 Ok(connection) => {
-                    self.bridge.set_scopes(
+                    self.shared.set_scopes(
                         &self.computer.id,
                         self.generation,
                         connection.scopes().map(<[String]>::to_vec),

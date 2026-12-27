@@ -1148,7 +1148,7 @@ impl Agent {
         // call, and no rule or session allowance comes of it. A run already over asks nothing.
         let scheduled = self.scheduled_run();
         if scheduled.is_some_and(|run| run.tripped() || run.unavailable()) {
-            return Approval::Declined(None);
+            return (Approval::Declined(None), None);
         }
         let sticky = sticky && scheduled.is_none();
         let user_only = user_only || scheduled.is_some();
@@ -1520,9 +1520,6 @@ impl Agent {
         }
         if let Some(refusal) = self.refused_inside(provider, name, arguments, &summary) {
             return finish(false, refusal);
-        }
-        if let Err(why) = self.move_tree_check(&invocation).await {
-            return finish(false, why);
         }
         let full = self.workspace.permissions().mode() == PermissionMode::Full;
         let mut ask_site = None;
