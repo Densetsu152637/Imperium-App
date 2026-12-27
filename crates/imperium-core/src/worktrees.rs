@@ -588,30 +588,38 @@ fn make(repo: &Path, branch: &str, layout: &Layout) -> Result<(String, Option<St
     // Everything that can refuse comes before anything is written.
     check_filters(repo)?;
     let start = start_point(repo, &layout.base)?;
+    add(repo, branch, &path, start.as_deref(), true, layout)
+}
+
+/// Runs `git worktree add` for `path` and checks it out: on a new `branch` from `start`, or on
+/// the existing `branch` when `new_branch` is false.
+fn add(
+    repo: &Path,
+    branch: &str,
+    path: &Path,
+    start: Option<&str>,
+    new_branch: bool,
+    layout: &Layout,
+) -> Result<(String, Option<String>), String> {
     if layout.place == Place::InRepo {
         exclude_worktrees(repo)?;
     }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    let shown = plain(&path);
+    let shown = plain(path);
     // Nothing is checked out by `worktree add` itself: the git it starts for the checkout reads
     // the config under the new worktree's own folder and branch (`includeIf "gitdir:"` and
     // `"onbranch:"`), which the check and the driver listing here, in `repo`, do not see.
-    let mut add = vec![
-        "worktree",
-        "add",
-        "--no-checkout",
-        "-b",
-        branch,
-        "--",
-        &shown,
-    ];
-    if let Some(start) = &start {
-        add.push(start);
+    let mut command = vec!["worktree", "add", "--no-checkout"];
+    if new_branch {
+        command.extend(["-b", branch, "--", &shown]);
+        command.extend(start);
+    } else {
+        command.extend(["--", &shown, branch]);
     }
-    git(repo, &add)?;
-    forget_figure(&path);
+    git(repo, &command)?;
+    forget_figure(path);
     if let Err(error) = check_out(Path::new(&shown)) {
         // The branch is kept, as removing a session's worktrees keeps it.
         let _ = git(repo, &["worktree", "remove", "--force", "--", &shown]);
@@ -619,6 +627,111 @@ fn make(repo: &Path, branch: &str, layout: &Layout) -> Result<(String, Option<St
     }
     let base = git(Path::new(&shown), &["rev-parse", "HEAD"]).ok();
     Ok((shown, base))
+}
+
+/// A worktree made for one named branch.
+pub(crate) struct Added {
+    pub(crate) path: String,
+    /// The commit it was made from.
+    pub(crate) base: Option<String>,
+    /// Whether the branch was created with it.
+    pub(crate) new_branch: bool,
+}
+
+/// Makes a worktree of `repo` on `branch`, in the folder the layout derives for it: an existing
+/// branch is checked out, a new one starts at `base` (else where the layout says). `allowed`
+/// judges the resolved folder before anything is written.
+pub(crate) fn add_for_branch(
+    repo: &Path,
+    branch: &str,
+    base: Option<&str>,
+    layout: &Layout,
+    allowed: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<Added, String> {
+    let reference = format!("refs/heads/{branch}");
+    if branch.starts_with('-') || git(repo, &["check-ref-format", &reference]).is_err() {
+        return Err(format!("{branch:?} is not a branch name"));
+    }
+    let new_branch = git(repo, &["rev-parse", "--verify", "--quiet", &reference]).is_err();
+    let listed = git(repo, &["worktree", "list", "--porcelain"])?;
+    let held = format!("branch {reference}");
+    if let Some(at) = listed.split("\n\n").find_map(|entry| {
+        let mut lines = entry.lines().map(str::trim_end);
+        let folder = lines.next()?.strip_prefix("worktree ")?;
+        lines.any(|line| line == held).then_some(folder)
+    }) {
+        return Err(format!(
+            "the branch {branch} is already checked out at {at}"
+        ));
+    }
+    let start = match base {
+        Some(_) if !new_branch => {
+            return Err(format!(
+                "the branch {branch} exists, so it is checked out as it is; leave base out"
+            ));
+        }
+        Some(base) => Some(
+            git(
+                repo,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    "--end-of-options",
+                    &format!("{base}^{{commit}}"),
+                ],
+            )
+            .map_err(|_| format!("base {base:?} is not a commit of this repository"))?,
+        ),
+        None if new_branch => start_point(repo, &layout.base)?,
+        None => None,
+    };
+    check_limits(repo, layout)?;
+    let path = contained(repo, layout, &layout.target(repo, branch)?)?;
+    if matches!(layout.place, Place::Custom(_)) && within(&normalised(&path), &normalised(repo)) {
+        return Err("worktrees.custom_path puts the worktree inside the repository".into());
+    }
+    allowed(&resolved(&path))?;
+    check_filters(repo)?;
+    let (path, base) = add(repo, branch, &path, start.as_deref(), new_branch, layout)?;
+    Ok(Added {
+        path,
+        base,
+        new_branch,
+    })
+}
+
+/// `target`, refused unless it lies below the folder the layout makes worktrees in by plain
+/// names only, with no link or junction on the way there.
+fn contained(repo: &Path, layout: &Layout, target: &Path) -> Result<PathBuf, String> {
+    let root = match &layout.place {
+        Place::InRepo => Some(repo.to_path_buf()),
+        Place::Under(dir) | Place::Data(dir) => Some(dir.clone()),
+        Place::Sibling => repo.parent().map(Path::to_path_buf),
+        Place::Custom(template) => custom_root(template),
+    };
+    let outside = || {
+        format!(
+            "{} is not inside the worktree folder; nothing was made",
+            target.display()
+        )
+    };
+    let root = root.filter(|root| root.is_absolute()).ok_or_else(outside)?;
+    let below = target.strip_prefix(&root).map_err(|_| outside())?;
+    let mut here = root;
+    for part in below.components() {
+        let Component::Normal(name) = part else {
+            return Err(outside());
+        };
+        here.push(name);
+        if std::fs::symlink_metadata(&here).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(format!(
+                "{} is a link or junction; a worktree is not made through one",
+                here.display()
+            ));
+        }
+    }
+    Ok(here)
 }
 
 /// Checks out the new worktree `tree`'s branch, after checking its config as git sees it there

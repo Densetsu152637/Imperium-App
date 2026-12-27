@@ -88,6 +88,34 @@ fn folder_decision(global: &[PermissionRule], env: &[PermissionRule], folder: &s
     }
 }
 
+/// Why the permission rules or the safety floor refuse `path` as an environment's worktree
+/// folder: a deny rule for [`FOLDER_TOOL`], or a protected folder. The daemon's own
+/// `<data>/worktrees` folder is the one protected place a worktree may be.
+pub(crate) fn worktree_refusal(
+    state: &DaemonState,
+    env: &EnvironmentInfo,
+    path: &str,
+) -> Option<String> {
+    let permissions = state
+        .permissions()
+        .for_session(Some((&env.id, &env.permissions.rules)));
+    if let Decision::Deny(why) = folder_decision(
+        &permissions.global.get(),
+        &permissions.environment.get(),
+        &path.replace('\\', "/"),
+    ) {
+        return Some(why.to_string());
+    }
+    let own = crate::worktrees::normalised(&state.paths().data_dir().join("worktrees"));
+    if crate::worktrees::within(
+        &crate::worktrees::normalised(std::path::Path::new(path)),
+        &own,
+    ) {
+        return None;
+    }
+    protected_folder_refusal(state, path)
+}
+
 /// `environments.request_folder`.
 pub(crate) async fn request_folder(
     state: &Arc<DaemonState>,

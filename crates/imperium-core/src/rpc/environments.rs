@@ -1,4 +1,14 @@
 use super::*;
+use crate::state::{CreateWorktreeParams, CreateWorktreeResult};
+
+/// `environments.create_worktree`, which only the daemon's own MCP server calls.
+struct CreateWorktree;
+
+impl imperium_protocol::methods::Method for CreateWorktree {
+    const NAME: &'static str = "environments.create_worktree";
+    type Params = CreateWorktreeParams;
+    type Result = CreateWorktreeResult;
+}
 use crate::environments::FolderGuard;
 
 impl Connection {
@@ -23,6 +33,20 @@ impl Connection {
                     }
                 })
             }
+            // Asks nothing, so it is for a process of the user's own only (their MCP client),
+            // never a token holder, a phone or an agent's process.
+            CreateWorktree::NAME => call_later::<CreateWorktree, _>(
+                c.params.take(),
+                c.later,
+                |params: CreateWorktreeParams| {
+                    let admitted = self.user_only("create a worktree in an environment");
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        admitted?;
+                        blocking(move || state.create_agent_worktree(&params)).await
+                    }
+                },
+            ),
             // A request to widen an environment is decided by the user's rules and, failing
             // those, their answer; the caller (the MCP server) cannot answer it itself.
             EnvironmentRequestFolder::NAME => {

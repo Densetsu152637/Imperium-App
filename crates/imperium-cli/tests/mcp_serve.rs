@@ -2263,6 +2263,7 @@ async fn model_tools_are_listed_and_the_spending_ones_are_off_by_default() {
         "create_environment",
         "list_session_files",
         "read_session_file",
+        "create_worktree",
     ] {
         assert!(
             names.iter().any(|n| n == expected),
@@ -3333,6 +3334,19 @@ async fn a_memory_entry_is_requested_and_written_when_the_user_approves() {
     bad["name"] = json!("Not Kebab");
     let (failed, error) = harness.tool("add_environment_memory", bad).await;
     assert!(failed, "{error}");
+}
+
+#[tokio::test]
+async fn create_worktree_takes_no_path_and_only_its_own_sessions() {
+    let (harness, _data) = harness().await;
+    let mut harness = initialized(harness).await;
+    for arguments in [
+        json!({"repository": "/r", "branch": "b", "path": "/p"}),
+        json!({"repository": "/r", "branch": "b", "session_id": "not-mine"}),
+    ] {
+        let (failed, error) = harness.tool("create_worktree", arguments).await;
+        assert!(failed, "{error}");
+    }
 }
 
 /// The first file called `name` under `dir`.
