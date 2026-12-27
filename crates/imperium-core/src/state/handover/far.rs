@@ -624,6 +624,7 @@ impl DaemonState {
     /// Drops what no call will come for: a staged copy that is too old, and the pieces of an
     /// upload that stopped before it left a record.
     pub(crate) fn sweep_handovers(&self) {
+        self.check_handover_restore();
         let _lock = self.handover_lock();
         for (id, record) in self.handover_records() {
             if record.state == State::Far(Far::Staged)
@@ -833,5 +834,32 @@ mod tests {
             !state.files_dir("s1").exists(),
             "an ended hand-over keeps nothing"
         );
+    }
+
+    #[test]
+    fn a_cut_off_marker_write_is_finished_and_an_older_copy_is_still_a_restore() {
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon(home.path());
+        state
+            .put_handover("s1", &record(Far::Active), "activated")
+            .unwrap();
+        let name = state.marker_secret().unwrap();
+        // Only the outside copy of the next write made it to disk.
+        let next = Marker::after(state.inside_marker().as_ref(), &state.marker_records());
+        state
+            .secrets
+            .store(&name, &serde_json::to_string(&next).unwrap())
+            .unwrap();
+        state.check_handover_restore();
+        assert!(state.restored_ids().is_empty());
+        assert_eq!(state.inside_marker(), Some(next.clone()));
+        // A copy further ahead means that the data folder went back.
+        let later = Marker::after(Some(&next), &[]);
+        state
+            .secrets
+            .store(&name, &serde_json::to_string(&later).unwrap())
+            .unwrap();
+        state.check_handover_restore();
+        assert_eq!(state.restored_ids(), vec!["s1".to_string()]);
     }
 }

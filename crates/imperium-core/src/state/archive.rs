@@ -262,10 +262,11 @@ impl DaemonState {
     }
 
     /// Takes a frozen session out of memory before a hand-over writes its files. Unlike
-    /// [`Self::archive`] it keeps the worktrees, the environment and the record. True when it
-    /// was loaded.
+    /// [`Self::archive`] it keeps the worktrees, the environment and the record. Returns the
+    /// session when it was loaded: while the caller holds it, its subscriptions stay open, and
+    /// they follow the one [`Self::load_returned`] puts in its place.
     #[cfg(feature = "handover")]
-    pub(super) fn unload_for_return(&self, id: &str) -> Result<bool, String> {
+    pub(super) fn unload_for_return(&self, id: &str) -> Result<Option<Arc<Session>>, String> {
         let _workspaces = self
             .workspaces_lock
             .lock()
@@ -276,7 +277,7 @@ impl DaemonState {
             ));
         }
         let Some(session) = self.session(id) else {
-            return Ok(false);
+            return Ok(None);
         };
         let working = session
             .agents()
@@ -288,8 +289,9 @@ impl DaemonState {
             record_stop_over(id, &self.journal_path(id));
         }
         run_blocking(|| session.stop_processes_now());
+        session.close_journal();
         self.forget_session(id);
-        Ok(true)
+        Ok(Some(session))
     }
 
     /// Loads a session that is this computer's again. A failure leaves it for the next resume.

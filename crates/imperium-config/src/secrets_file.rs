@@ -462,6 +462,10 @@ fn read_passphrase(file: &Path) -> Result<Zeroizing<String>, SecretError> {
 impl crate::secrets::Sealed for FileSecrets {}
 
 impl SecretStore for FileSecrets {
+    fn kept_inside(&self, folder: &Path) -> bool {
+        self.path.starts_with(folder)
+    }
+
     fn stored_names(&self) -> Result<Option<Vec<SecretName>>, SecretError> {
         self.names().map(Some)
     }

@@ -3512,7 +3512,8 @@ async fn the_run_folder_goes_when_the_client_stops_mid_run() {
     }
     let daemon = Daemon::start("").await;
     let workspace = tempfile::tempdir().unwrap();
-    let (url, seen) = commands_endpoint(&[shell_script("pwd", "cd"), shell_script("sleep 60", SPIN)]).await;
+    let (url, seen) =
+        commands_endpoint(&[shell_script("pwd", "cd"), shell_script("sleep 60", SPIN)]).await;
     let outcome = daemon
         .run(&run_args(
             "Wait.",
@@ -3546,7 +3547,8 @@ async fn the_run_folder_goes_when_the_client_is_killed_mid_command() {
     }
     let daemon = Daemon::start("").await;
     let workspace = tempfile::tempdir().unwrap();
-    let (url, seen) = commands_endpoint(&[shell_script("pwd", "cd"), shell_script("sleep 60", SPIN)]).await;
+    let (url, seen) =
+        commands_endpoint(&[shell_script("pwd", "cd"), shell_script("sleep 60", SPIN)]).await;
     let list = run_args("Wait.", workspace.path(), &url, &["--json"]);
     let mut client = daemon.client().await;
     let runner = tokio::spawn(async move {

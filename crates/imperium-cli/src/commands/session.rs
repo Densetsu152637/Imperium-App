@@ -129,6 +129,8 @@ pub(crate) enum SessionCommand {
         #[arg(long)]
         accept_held: bool,
     },
+    /// Give up the copy left on a computer that is gone for good. Nothing is erased there.
+    ForgetCopy { session_id: String },
     /// Delete a bundle that is still on the daemon's machine, by its file name.
     BundleRemove { name: String },
     /// Stop and forget a session so it does not continue after a restart.
@@ -213,6 +215,7 @@ pub(crate) fn run(command: SessionCommand) -> anyhow::Result<()> {
             apply,
             accept_held,
         } => session::handover::returned_files(session_id, apply, accept_held),
+        SessionCommand::ForgetCopy { session_id } => session::handover::forget_copy(session_id),
         SessionCommand::BundleRemove { name } => session::bundle::remove(name),
         SessionCommand::Delete {
             session_id,

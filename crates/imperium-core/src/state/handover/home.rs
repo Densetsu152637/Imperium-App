@@ -509,6 +509,13 @@ impl DaemonState {
     ) -> Result<HandoverStatusResult, String> {
         let id = params.session_id.clone();
         let _busy = Busy::take(&id)?;
+        if !self.has_outside_marker_place() {
+            return Err(
+                "set `handover.marker_file` to a file outside the data folder first: \
+                        without it a restored backup would not be noticed"
+                    .into(),
+            );
+        }
         if let Some((record, mut side)) = self.home_record(&id)? {
             match side.state {
                 // A copy that was brought back and not closed yet would be orphaned.
@@ -613,7 +620,12 @@ impl DaemonState {
         if !list.is_file() {
             return Ok(());
         }
-        let refused = || format!("close the copy on {peer} first");
+        let refused = || {
+            format!(
+                "close the copy on {peer} first; if that computer is gone for good, forget the \
+                 copy instead (`imperium session forget-copy {id}`)"
+            )
+        };
         let (mut client, _) = self.connect_remote(peer).await.map_err(|_| refused())?;
         let answer = ask::<HandoverStateCall>(&mut client, about(id, Epoch::default()))
             .await
@@ -622,6 +634,22 @@ impl DaemonState {
             return Err(refused());
         }
         std::fs::remove_file(list).map_err(say)
+    }
+
+    /// The user's way out when the computer that holds the last copy is gone: drops what `close`
+    /// needs, so the session can be handed over again. Nothing is erased over there.
+    pub(crate) fn forget_far_copy(&self, id: &str) -> Result<(), String> {
+        let _busy = Busy::take(id)?;
+        let (record, side) = self
+            .home_record(id)?
+            .ok_or("this session was not handed over")?;
+        let list = self.stage_dir(id).join("unreturned.json");
+        if side.state != Home::Here || !list.is_file() {
+            return Err("there is no copy elsewhere to forget".into());
+        }
+        std::fs::remove_file(list).map_err(say)?;
+        self.handover_audit("forgot-copy", id, &record.peer);
+        Ok(())
     }
 
     /// The other computer dropped the copy before it ever ran: the session is here again.
@@ -863,9 +891,11 @@ impl DaemonState {
             });
             let told = report.as_ref().map(|report| report.summary.as_str());
             let merged = state.merge_returned(&session, &path, &computer, epoch, told);
-            if unloaded {
+            if unloaded.is_some() {
                 state.load_returned(&session);
             }
+            // Only now may the old one end: its subscribers then find the new one.
+            drop(unloaded);
             merged?;
             Ok(report)
         })

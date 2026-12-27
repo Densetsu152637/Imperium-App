@@ -10,7 +10,9 @@ use imperium_config::SecretName;
 use super::DaemonState;
 use super::branch::BranchRequest;
 use super::protect::HANDOVER_DIR;
-use crate::handover::{Ended, Far, Home, Loaded, Marker, Record, State, load, restored, save};
+use crate::handover::{
+    Ended, Epoch, Far, Home, Loaded, Marker, Record, State, load, restored, save,
+};
 
 /// The calls another computer makes about a session it hands to this one.
 #[cfg(feature = "handover")]
@@ -26,12 +28,20 @@ const MARKER: &str = "marker.json";
 /// The sessions frozen by a detected restore, until the user decided about each.
 const RESTORED: &str = "restored.json";
 const AUDIT: &str = "audit.jsonl";
+/// The branch already made of each session a restore froze, so that asking again makes no more.
+const BRANCHED: &str = "branched.json";
 
 fn plain(id: &str) -> bool {
     !id.is_empty()
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Held while the records and the two copies of the marker change or are compared.
+fn marker_lock() -> std::sync::MutexGuard<'static, ()> {
+    static MARKERS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    MARKERS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn marker_from(text: &str) -> Option<Marker> {
@@ -126,14 +136,33 @@ impl DaemonState {
         self.settings().handover.marker_file.clone()
     }
 
-    /// The copy of the marker outside the data folder.
-    fn outside_marker(&self) -> Option<Marker> {
-        let secret = self
-            .marker_secret()
-            .and_then(|name| self.secrets.load(&name).ok().flatten());
-        secret
-            .or_else(|| std::fs::read_to_string(self.marker_file()?).ok())
-            .and_then(|text| marker_from(&text))
+    /// The copies of the marker outside the data folder: the secret store unless it is itself
+    /// inside that folder, and `handover.marker_file`. `None` when one of them cannot be read,
+    /// which says nothing about a restore.
+    fn outside_markers(&self) -> Option<Vec<Option<Marker>>> {
+        let mut copies = Vec::new();
+        let secret = self.marker_secret();
+        let file = self.marker_file();
+        // With no other place at all the store is still read, wherever it is.
+        let counted = !self.secrets.kept_inside(self.paths.data_dir()) || file.is_none();
+        if counted && let Some(name) = secret {
+            let text = self.secrets.load(&name).ok()?;
+            copies.push(text.as_deref().and_then(marker_from));
+        }
+        if let Some(file) = file {
+            match std::fs::read_to_string(file) {
+                Ok(text) => copies.push(marker_from(&text)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => copies.push(None),
+                Err(_) => return None,
+            }
+        }
+        Some(copies)
+    }
+
+    /// Whether there is a place for the second copy that a restore of the data folder does not
+    /// bring back with it.
+    pub(crate) fn has_outside_marker_place(&self) -> bool {
+        self.marker_file().is_some() || !self.secrets.kept_inside(self.paths.data_dir())
     }
 
     fn inside_marker(&self) -> Option<Marker> {
@@ -142,26 +171,33 @@ impl DaemonState {
             .and_then(|text| marker_from(&text))
     }
 
+    fn marker_records(&self) -> Vec<(String, Epoch, String)> {
+        self.handover_records()
+            .into_iter()
+            .map(|(id, record)| (id, record.epoch, record.peer))
+            .collect()
+    }
+
     /// Writes the outside copy first (a refusal there stops the hand-over before anything
     /// changed), then the one in the data folder.
     fn write_markers(&self) -> Result<(), String> {
-        let records: Vec<_> = self
-            .handover_records()
-            .into_iter()
-            .map(|(id, record)| (id, record.epoch, record.peer))
-            .collect();
-        let marker = Marker::after(self.inside_marker().as_ref(), &records);
+        let marker = Marker::after(self.inside_marker().as_ref(), &self.marker_records());
         let text = serde_json::to_string(&marker).map_err(|error| error.to_string())?;
         let stored = self
             .marker_secret()
             .is_some_and(|name| self.secrets.store(&name, &text).is_ok());
-        if !stored {
-            let file = self.marker_file().ok_or_else(|| {
-                "there is nowhere to keep the second copy of the hand-over marker: the secret \
-                 store is unavailable and `handover.marker_file` is not set"
-                    .to_string()
-            })?;
-            write_flushed(&file, text.as_bytes()).map_err(|error| error.to_string())?;
+        match self.marker_file() {
+            Some(file) => {
+                write_flushed(&file, text.as_bytes()).map_err(|error| error.to_string())?;
+            }
+            None if stored => {}
+            None => {
+                return Err(
+                    "there is nowhere to keep the second copy of the hand-over marker: the \
+                     secret store is unavailable and `handover.marker_file` is not set"
+                        .to_string(),
+                );
+            }
         }
         write_flushed(&self.handover_dir().join(MARKER), text.as_bytes())
             .map_err(|error| error.to_string())
@@ -190,19 +226,53 @@ impl DaemonState {
 
     /// Stores `record` for session `id`, then both copies of the marker.
     fn put_handover(&self, id: &str, record: &Record, event: &str) -> Result<(), String> {
+        let _markers = marker_lock();
+        // A check that could not be made at start is made before the markers are replaced.
+        self.check_markers();
         save(&self.record_path(id), record).map_err(|error| error.to_string())?;
         self.write_markers()?;
         self.handover_audit(event, id, &record.peer);
         Ok(())
     }
 
-    /// At start: the two copies of the marker differing (or one missing) means the data folder
-    /// was restored, and every session named by a record waits for the user.
+    /// At start: the copies of the marker differing (or one missing) means the data folder was
+    /// restored, and every session named by a record waits for the user.
     pub fn check_handover_restore(&self) {
-        if !restored(
-            self.inside_marker().as_ref(),
-            self.outside_marker().as_ref(),
-        ) {
+        let _markers = marker_lock();
+        self.check_markers();
+    }
+
+    fn check_markers(&self) {
+        let Some(copies) = self.outside_markers() else {
+            tracing::warn!(
+                "the second copy of the hand-over marker cannot be read now; the restore check \
+                 is made later"
+            );
+            return;
+        };
+        let inside = self.inside_marker();
+        let present: Vec<&Marker> = copies.iter().flatten().collect();
+        let differs = if present.is_empty() {
+            restored(inside.as_ref(), None)
+        } else {
+            present
+                .iter()
+                .any(|copy| restored(inside.as_ref(), Some(copy)))
+        };
+        if !differs {
+            return;
+        }
+        // Cut off between the two writes: the outside copy is the next marker of exactly the
+        // records that are here, so only the inside write is missing.
+        let next = Marker::after(inside.as_ref(), &self.marker_records());
+        if !present.is_empty()
+            && present
+                .iter()
+                .all(|copy| inside.as_ref() == Some(*copy) || **copy == next)
+        {
+            if let Err(error) = self.write_markers() {
+                tracing::warn!(%error, "could not finish writing the hand-over marker");
+            }
             return;
         }
         let mut held = self.restored_ids();
@@ -253,6 +323,14 @@ impl DaemonState {
             self.put_handover(id, &record, "kept")?;
         } else {
             self.handover_audit("branched", id, &record.peer);
+            let mut branched = self.branched();
+            branched.insert(id.to_string(), branch.session_id.clone());
+            let written = serde_json::to_vec(&branched)
+                .map_err(std::io::Error::other)
+                .and_then(|bytes| write_flushed(&self.handover_dir().join(BRANCHED), &bytes));
+            if let Err(error) = written {
+                tracing::warn!(%error, "could not note the branch of a restored session");
+            }
         }
         Ok(branch.session_id)
     }
@@ -260,13 +338,38 @@ impl DaemonState {
     /// The one decision for every session a restore froze: each goes on as a branch.
     pub(crate) fn keep_all_handed_over(&self) -> Result<Vec<String>, String> {
         let _workspaces = self.handover_lock();
+        let done = self.branched();
         let mut branches = Vec::new();
+        let mut failed = Vec::new();
         for id in self.restored_ids() {
-            if self.handover_refusal(&id).is_some() {
-                branches.push(self.keep_handed_over(&id)?);
+            // A session deleted since leaves its record behind: there is nothing to continue.
+            if done.contains_key(&id)
+                || !self.meta_path(&id).exists()
+                || self.handover_refusal(&id).is_none()
+            {
+                continue;
+            }
+            match self.keep_handed_over(&id) {
+                Ok(branch) => branches.push(branch),
+                Err(why) => failed.push(format!("{id}: {why}")),
             }
         }
-        Ok(branches)
+        if failed.is_empty() {
+            Ok(branches)
+        } else {
+            Err(format!(
+                "{} continued, but not these: {}",
+                branches.len(),
+                failed.join("; ")
+            ))
+        }
+    }
+
+    fn branched(&self) -> std::collections::BTreeMap<String, String> {
+        std::fs::read(self.handover_dir().join(BRANCHED))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
     }
 
     fn handover_lock(&self) -> std::sync::MutexGuard<'_, ()> {

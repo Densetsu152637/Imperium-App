@@ -100,6 +100,16 @@ impl Connection {
                         self.state.far_erase(&session_id).map_err(refused)?;
                         return Ok(self.handover_status(&session_id));
                     }
+                    "forget" => {
+                        let agents = self
+                            .peer
+                            .is_some_and(|(pid, _)| crate::peer::is_agents(pid));
+                        if self.allowed.is_some() || agents {
+                            return Err(refused("only the user forgets a copy".into()));
+                        }
+                        self.state.forget_far_copy(&session_id).map_err(refused)?;
+                        return Ok(self.handover_status(&session_id));
+                    }
                     "files" | "apply" | "apply_held" => {
                         // Only the user's own computer: never a process an agent ran or a
                         // narrowed caller.

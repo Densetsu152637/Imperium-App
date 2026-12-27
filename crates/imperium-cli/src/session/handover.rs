@@ -74,6 +74,21 @@ pub(crate) fn bring_back(session_id: String) -> anyhow::Result<()> {
     })
 }
 
+/// Gives up the copy on a computer that cannot be reached any more.
+pub(crate) fn forget_copy(session_id: String) -> anyhow::Result<()> {
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        client
+            .call::<HandoverDecide>(HandoverDecideParams {
+                session_id,
+                choice: "forget".into(),
+            })
+            .await?;
+        println!("forgotten; whatever is on the other computer stays there");
+        Ok(())
+    })
+}
+
 /// Previews the returned files against the folder; writes only when asked to.
 pub(crate) fn returned_files(
     session_id: String,
