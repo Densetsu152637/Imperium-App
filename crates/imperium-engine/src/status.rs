@@ -115,6 +115,8 @@ pub(crate) struct Controls {
     default_auto: Mutex<Option<crate::DefaultAuto>>,
     /// The id of the queued message whose turn the root agent is running, while it runs.
     turn_message: Mutex<Option<String>>,
+    /// Messages sent but not yet in the root's queue, each with whether it was withdrawn.
+    in_transit: Mutex<HashMap<String, bool>>,
     /// Reports from the daemon for the root agent's next turn (see `Session::report`), already
     /// framed, in the order they came.
     reports: Mutex<Vec<String>>,
@@ -169,6 +171,7 @@ impl Controls {
             unattended_turns: Default::default(),
             default_auto: Mutex::new(None),
             turn_message: Mutex::new(None),
+            in_transit: Mutex::default(),
             reports: Mutex::new(Vec::new()),
             next_model: Mutex::new(None),
             model_waits: Default::default(),
@@ -273,6 +276,10 @@ impl Controls {
     /// turn answers, such as the daemon holding a turn to extra restrictions.
     pub(crate) fn turn_message(&self) -> Option<String> {
         lock(&self.turn_message).clone()
+    }
+
+    pub(crate) fn in_transit(&self) -> std::sync::MutexGuard<'_, HashMap<String, bool>> {
+        lock(&self.in_transit)
     }
 
     pub(crate) fn set_turn_message(&self, id: Option<String>) {

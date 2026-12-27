@@ -907,11 +907,14 @@ impl Session {
     }
 
     /// Like [`send_as`](Self::send_as), from a named sender: while it waits, a later message of
-    /// the same sender replaces its text and counts, so one sender never fills the queue.
+    /// the same sender replaces its text and counts, so one sender never fills the queue. Such a
+    /// sender is never a user who waits: the turn is unattended, which is what holds it to the
+    /// daily limits.
     pub fn send_from(&self, id: String, text: String, sender: String) -> Result<(), QueueError> {
         if text.trim().is_empty() {
             return Err(QueueError::Empty);
         }
+        self.controls.in_transit().insert(id.clone(), false);
         self.commands
             .send(Command::Message(QueuedMessage {
                 id,
@@ -919,11 +922,30 @@ impl Session {
                 steer: false,
                 attachments: Vec::new(),
                 user_typed: false,
-                priority: Default::default(),
+                priority: TurnPriority::Unattended,
                 sender: Some(sender),
                 count: Default::default(),
             }))
             .map_err(|_| QueueError::Closed)
+    }
+
+    /// Whether the message `id`, sent with [`send_from`](Self::send_from), is still on its way
+    /// to the queue, waits in it, or is the turn being run. A message folded into a waiting one
+    /// of the same sender is no longer pending under its own id.
+    pub fn message_pending(&self, id: &str) -> bool {
+        (self.controls.in_transit().contains_key(id) && !self.commands.is_closed())
+            || self
+                .queue(None)
+                .is_ok_and(|queued| queued.iter().any(|message| message.id == id))
+            || self.turn_message().as_deref() == Some(id)
+    }
+
+    /// Takes back a message that has not started a turn, wherever it is on its way.
+    pub fn withdraw_message(&self, id: &str) {
+        if let Some(withdrawn) = self.controls.in_transit().get_mut(id) {
+            *withdrawn = true;
+        }
+        let _ = self.remove_queued(None, id);
     }
 
     /// The skills the user may invoke here as `/<skill>` (or `/<plugin>:<skill>`), for

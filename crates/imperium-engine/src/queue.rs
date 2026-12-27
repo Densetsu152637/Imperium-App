@@ -420,6 +420,11 @@ impl Inboxes {
         if message.priority.is_user() {
             self.emitter.controls.set_turn_priority(TurnPriority::User);
         }
+        // Held across the push, so a sender never sees the message in neither place.
+        let mut in_transit = self.emitter.controls.in_transit();
+        if in_transit.remove(&message.id) == Some(true) {
+            return;
+        }
         // The root's inbox never closes.
         let _ = self.open(ROOT_AGENT).push(message);
     }

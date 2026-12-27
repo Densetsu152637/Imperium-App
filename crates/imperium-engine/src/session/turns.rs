@@ -421,8 +421,8 @@ impl Loop<'_> {
                     reason: Some(imperium_protocol::session::TurnFailReason::ContextBlocked),
                 },
             );
-            shared.controls.set_turn_message(None);
             shared.inboxes.open(ROOT_AGENT).push_front(waiting);
+            shared.controls.set_turn_message(None);
             self.set_latch(Some(Latch::of(shared, root, false)));
             return Ok(());
         }

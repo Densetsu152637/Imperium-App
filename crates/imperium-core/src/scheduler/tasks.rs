@@ -14,7 +14,7 @@ use imperium_protocol::methods::{
     ScheduleMissed, ScheduleOverlap, SchedulePermission, ScheduleRunRef, ScheduleTask,
     ScheduleTrigger, WorkflowLimits, WorkflowStatus, WorkflowsRunParams,
 };
-use imperium_protocol::session::{SessionEvent, SessionStatus};
+use imperium_protocol::session::{SessionEvent, SessionStatus, StopCause};
 
 use super::auto::{
     AUTO_UNAVAILABLE, Halt, NOBODY_ANSWERED, Pending, RunBudget, TOO_MANY_DENIALS, Waiting,
@@ -523,25 +523,36 @@ struct AgentTurn {
 }
 
 impl AgentTurn {
-    fn waiting(&self) -> bool {
-        let queued = self.session.queue(None).unwrap_or_default();
-        queued.iter().any(|message| message.id == self.message_id)
-    }
-
     fn running(&self) -> bool {
         self.session.turn_message().as_deref() == Some(self.message_id.as_str())
+    }
+
+    /// Returns once the message is neither waiting nor running. It must look so twice: between
+    /// leaving the queue and being named as the turn's message it is in neither.
+    async fn ended(&self) {
+        let mut absent = 0;
+        while absent < 2 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            absent = if self.session.message_pending(&self.message_id) {
+                0
+            } else {
+                absent + 1
+            };
+        }
     }
 }
 
 impl Drop for AgentTurn {
     fn drop(&mut self) {
-        if self.waiting() {
-            let _ = self.session.remove_queued(None, &self.message_id);
-        }
-        if self.running() {
-            let _ = self
-                .session
-                .cancel_agent(imperium_protocol::session::ROOT_AGENT);
+        self.session.withdraw_message(&self.message_id);
+        if self.running()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            // `cancel_agent` cannot reach the root: its turn is cancelled as a turn.
+            let session = Arc::clone(&self.session);
+            runtime.spawn(async move {
+                let _ = session.cancel_turn(StopCause::Other).await;
+            });
         }
     }
 }
@@ -594,9 +605,7 @@ async fn deliver_to_agent(
             ..Outcome::new("completed", "held for the stopped agent".into())
         };
     }
-    while turn.waiting() || turn.running() {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    turn.ended().await;
     Outcome {
         delivery: Some(RunOutcome::Delivered),
         session_id: Some(session.id().to_string()),
