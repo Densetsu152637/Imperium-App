@@ -84,7 +84,7 @@ const openSessionBody = ({ state, actions }: PanelCtx, session: SessionState): R
   const { openLocalModels } = state.overlays;
   const { send, runBuiltin, changeQueued, respond, alwaysAllow, answer, setResumePolicy, resumeNow, stopSession, setModel, setEffort, setSessionMode, setPermissionMode } = actions;
   const { reviewPlan } = actions;
-  const { setSessionArchived, searchFocus, budgetPrompts, showAgent, branchFrom, compareModels, selectSession, openMerge } = actions;
+  const { setSessionArchived, searchFocus, budgetPrompts, showAgent, branchFrom, compareModels, selectSession, openMerge, reloadHistory } = actions;
   return (
     <PlanReviewContext.Provider value={reviewPlan}>
       <SessionPanel
@@ -117,6 +117,7 @@ const openSessionBody = ({ state, actions }: PanelCtx, session: SessionState): R
         budgetPrompts={budgetPrompts.filter((prompt) => prompt.sessionId === session.summary.session_id)}
         onOpenAgent={showAgent}
         onBranch={client ? branchFrom : undefined}
+        onHandoverReturned={client ? () => void reloadHistory(session.summary.session_id) : undefined}
         onCompare={client ? compareModels : undefined}
         onOpenSession={selectSession}
         onViewComparison={() => setCompareView(session.summary.comparison_id ?? null)}

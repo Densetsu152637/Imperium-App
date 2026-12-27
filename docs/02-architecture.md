@@ -760,7 +760,8 @@ of both sides, the epoch that refuses older messages, tombstones, and the marker
 data folder. A record that cannot be read freezes the session. A record is written and flushed before
 the message that depends on it. While a session is not `here`, the daemon refuses every call that
 adds to it, changes it or removes it (`handover.*` excepted), pull request wake-ups and the idle
-archive. The marker's second copy is in the secret store, else in `handover.marker_file`. When the
-two copies differ at start, each session with a record waits until `handover.decide` `keep` (or
+archive. The marker's second copy is in the secret store and, when set, in `handover.marker_file`. A secret
+store that keeps its files in the data folder does not count: a hand-over then needs
+`handover.marker_file`. While a copy cannot be read, the check waits. When the copies differ at start, each session with a record waits until `handover.decide` `keep` (or
 `all`) continues it as a branch. Starting a hand-over needs the cargo feature `handover`; the
 transport between the computers is not built.

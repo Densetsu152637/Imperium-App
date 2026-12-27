@@ -112,6 +112,8 @@ export type SessionPanelProps = {
   onOpenAgent?: (agentId: string) => void;
   /** Branches the conversation at a history event (`session.branch`): a copy up to there, as a new session. */
   onBranch?: (eventIndex: number) => void;
+  /** A handed-over session is back: its history holds turns this window never saw. */
+  onHandoverReturned?: () => void;
   /** Starts a comparison of the same message on several models (`session.compare`); rejects with the daemon's reason. */
   onCompare?: (models: string[], message: string) => Promise<void>;
   /** Opens another session (the one this was branched from). */
@@ -224,7 +226,7 @@ export function SessionPanel(props: SessionPanelProps) {
       )}
 
       {client && client.daemon?.server !== true && !archived && !session.summary.imported_from && (
-        <HandoverControls key={`handover-${sessionId}`} sessionId={sessionId} away={session.summary.away ?? null} />
+        <HandoverControls key={`handover-${sessionId}`} sessionId={sessionId} away={session.summary.away ?? null} onReturned={props.onHandoverReturned} />
       )}
 
       {session.plan && <PlanView plan={session.plan} />}

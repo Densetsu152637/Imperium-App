@@ -50,6 +50,21 @@ const adoptBranch = async (ctx: SessionCtx, daemon: DaemonClient, { sessionId, f
   }));
 };
 
+/** Reads a session's history again: the turns a hand-over brought back were never sent as events. */
+export const reloadHistory = (ctx: SessionCtx) => async (sessionId: string) => {
+  const { client } = ctx;
+  if (!client) return;
+  const { history } = await client.call<SessionSubscribeResult>("session.subscribe", { session_id: sessionId });
+  ctx.setSessions((all) => {
+    const open = all[sessionId];
+    if (!open) return all;
+    return {
+      ...all,
+      [sessionId]: history.reduce((state, event) => applyEvent(state, event, Date.now(), sessionOptions), newSession(open.summary, Date.now())),
+    };
+  });
+};
+
 /** Branches the selected session at a history event and continues in the branch. */
 export const branchFrom = (ctx: SessionCtx) => (at: number) => {
   const { client } = ctx;

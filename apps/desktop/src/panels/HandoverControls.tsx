@@ -28,10 +28,12 @@ export function HandoverControls({
   sessionId,
   away,
   caller = userCaller,
+  onReturned,
 }: {
   sessionId: string;
   away: SessionAway | null;
   caller?: Caller;
+  onReturned?: () => void;
 }) {
   const [status, setStatus] = useState<HandoverStatusResult | null>(null);
   const [unsupported, setUnsupported] = useState(false);
@@ -58,12 +60,13 @@ export function HandoverControls({
       setConfirm(null);
       try {
         setStatus(await caller.call<HandoverStatusResult>(method, params));
+        if (method === "handover.bring_back") onReturned?.();
       } catch (failure) {
         setError(message(failure));
       }
       setBusy(false);
     },
-    [caller],
+    [caller, onReturned],
   );
 
   const view = handoverView(away, status);
@@ -109,6 +112,11 @@ export function HandoverControls({
         </ul>
       )}
       {error && <Notice tone="danger">{error}</Notice>}
+      {error?.includes("close the copy on") && (
+        <button onClick={() => void act("handover.decide", { session_id: sessionId, choice: "forget" })} disabled={busy}>
+          That computer is gone: forget the copy there
+        </button>
+      )}
       {confirm ? (
         <>
           <Notice tone="warn">
