@@ -565,6 +565,38 @@ mod tests {
     }
 
     #[test]
+    fn the_history_says_whether_a_running_item_ended_or_was_given_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AgentStore::open(dir.path(), "a").unwrap();
+        let agent = AgentInbox {
+            inbox: Mutex::new(Inbox::open(&store).unwrap()),
+            daemon: Weak::new(),
+            agent_id: "a".into(),
+        };
+        let event = |value: serde_json::Value| AgentEvent {
+            agent_id: ROOT_AGENT.to_string(),
+            event: serde_json::from_value(value).unwrap(),
+        };
+        let started = event(json!({"type": "turn_started", "text": "t"}));
+        let failed = |message: &str| event(json!({"type": "turn_failed", "message": message}));
+        for (end, waits) in [
+            ("stopped by the user", 0),
+            ("the daemon stopped during this turn", 1),
+        ] {
+            let id = format!("q{waits}");
+            agent.with(|inbox| {
+                inbox.keep(&[message(&id)], user).unwrap();
+                inbox.keep(&[], user).unwrap();
+            });
+            agent.settle(&[started.clone(), failed(end)]);
+            agent.with(|inbox| {
+                assert!(inbox.running().is_none());
+                assert_eq!(inbox.waiting().len(), waits);
+            });
+        }
+    }
+
+    #[test]
     fn unknown_origins_are_capped_and_lost_limits_held() {
         let item = |origin, limit| Item {
             message: message("q1"),

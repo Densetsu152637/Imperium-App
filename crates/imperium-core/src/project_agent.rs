@@ -1748,6 +1748,33 @@ mod restart_tests {
     }
 
     #[test]
+    fn a_failed_start_counts_for_nothing_and_restored_sessions_count_as_running() {
+        let launcher = Launcher {
+            daemon: Weak::new(),
+            target: Target::Folder("p".into()),
+            agent: Arc::new(AgentSlot::default()),
+            active: Arc::new(AtomicUsize::new(0)),
+            today: Mutex::new((NaiveDate::MIN, 0, 0)),
+            max_sessions: 2,
+            max_per_day: 5,
+            agent_id: None,
+            prefer_quiet: false,
+            max_defer: Duration::ZERO,
+        };
+        // Given up before it was started, as when the creation fails.
+        drop(launcher.reserve().map(drop));
+        launcher.active.store(0, Ordering::SeqCst);
+        let counted = || {
+            let today = launcher.today.lock().unwrap();
+            (today.1, today.2)
+        };
+        assert_eq!(counted(), (0, 0));
+        let _first = launcher.claim();
+        let _second = launcher.claim();
+        assert!(launcher.reserve().is_err(), "two restored sessions run");
+    }
+
+    #[test]
     fn a_record_without_the_report_fields_owes_nobody() {
         let meta = json!({"deferred_brief": {"text": "t", "until_unix_ms": 1}});
         assert!(serde_json::from_value::<Owed>(meta["report_owed"].clone()).is_err());
