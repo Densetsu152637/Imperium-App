@@ -1631,18 +1631,32 @@ fn memory_hits(
     kind: Option<&str>,
     limit: usize,
 ) -> Vec<(f64, Entry)> {
-    let mut entries = entries_of(memory, scope);
+    // What is superseded or expired is left out; a global entry may supersede a section.
+    let today = imperium_memory::today();
+    let mut entries = imperium_memory::graph::current(entries_of(memory, None), &today);
+    entries.retain(|entry| scope.is_none_or(|scope| entry.scope == scope));
     if let Some(kind) = kind {
         entries.retain(|entry| entry.kind == kind);
     }
     let mut hits: Vec<(f64, Entry)> = imperium_memory::score(&entries, query)
         .into_iter()
-        .zip(entries)
+        .zip(entries.iter().cloned())
         .filter(|(score, _)| *score > 0.0)
         .collect();
     hits.sort_by(|a, b| b.0.total_cmp(&a.0));
     hits.truncate(limit);
-    hits
+    let chosen = hits.iter().map(|(_, entry)| entry.clone()).collect();
+    let paired = imperium_memory::graph::with_contradictions(chosen, &entries);
+    paired
+        .into_iter()
+        .map(|entry| {
+            let score = hits
+                .iter()
+                .find(|(_, had)| had.name == entry.name && had.scope == entry.scope)
+                .map_or(0.0, |(score, _)| *score);
+            (score, entry)
+        })
+        .collect()
 }
 
 /// The memory `name`: the environment's section of that name before the global entry, or the
@@ -1676,6 +1690,7 @@ fn named_memory(memory: &SessionMemory, name: &str, scope: Option<MemoryScope>) 
             } else {
                 Confidence::Confirmed
             },
+            meta: Default::default(),
             path: std::path::PathBuf::new(),
         });
     }

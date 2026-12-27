@@ -458,3 +458,22 @@ embedding_model = ""          # a model table id or <endpoint>:<model>; empty me
 cloud = "allow"               # allow | index-only | deny
 consolidate = "weekly"        # weekly | monthly | off
 ```
+
+## Links, validity and keywords
+
+All optional; an entry without them behaves as before. A global entry's front matter may hold
+`links:` (a list of `- <kind>: <target>`), `valid-from`, `valid-until`, `superseded-by` (the
+user's to write) and `keywords:`. An environment section says the same on one `Links:` line
+directly under its description, parts separated by `;`, for example
+`Links: supersedes old-name; valid-until: 2027-01-31; keywords: ci, cache`.
+
+The kinds are `supersedes`, `contradicts`, `depends-on`, `applies-to` (a path or glob),
+`derived-from` (`session <id>#<event>`, a reference only) and `related` (a `[[name]]` in a body
+counts as one). Unknown kinds, missing targets and bad dates are ignored.
+
+Superseded and expired entries are left out of the injected index and notes, automatic recall,
+Ratio `memory_recall` and `memory_search`; `memory_read`, `imperium memory show` and
+`memory_search` with `as_of` still show them, marked. An entry supersedes within its own scope,
+a global one in either; a loop of `supersedes` supersedes nothing and is logged. The two sides
+of `contradicts` are returned together. `memory_remember` takes `links`, `valid_until` and
+`keywords`, shown in the permission prompt; a field left out keeps what the entry had.

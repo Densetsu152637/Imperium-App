@@ -1,5 +1,6 @@
 use ::ratio::host::DeniedBy;
 use imperium_memory::Confidence;
+use imperium_memory::graph::{self, Meta};
 use imperium_protocol::session::PermissionOption;
 use imperium_protocol::subagent_result::ResultLesson;
 
@@ -48,26 +49,42 @@ impl Agent {
             query: String,
             #[serde(default)]
             scope: Option<String>,
+            #[serde(default)]
+            as_of: Option<String>,
         }
         let args: Args = parse(arguments)?;
         let memory = self.memory()?;
         let (wanted, alias) = search_scopes(args.scope.as_deref())?;
+        let today = imperium_memory::today();
+        let day = match args.as_of.as_deref() {
+            None | Some("") => today.clone(),
+            Some(text) => graph::date(text)
+                .ok_or_else(|| format!("as_of must be a date as YYYY-MM-DD: {text:?}"))?,
+        };
         let withhold = self.withholds_private();
         // Private hits are dropped before the count, so they take no public one's place.
         let limit = if withhold { usize::MAX } else { MAX_FOUND };
+        // Both scopes together, since a global entry may supersede an environment's.
+        let all = both_scopes(memory);
+        let pool = graph::current(all.clone(), &day);
         let mut found = Vec::new();
-        if wanted.contains(&Scope::Environment)
-            && let Some(environment) = &memory.environment
-        {
-            found.extend(imperium_memory::environment::search(
-                &environment.read(),
-                &args.query,
-                limit,
-            ));
+        for scope in [Scope::Environment, Scope::Global] {
+            if !wanted.contains(&scope) {
+                continue;
+            }
+            let pool: Vec<_> = pool.iter().filter(|e| e.scope == scope).cloned().collect();
+            found.extend(graph::search(&pool, &args.query, limit));
         }
-        if wanted.contains(&Scope::Global) {
-            found.extend(memory.store.search(&args.query, limit));
-        }
+        let outdated = graph::outdated(&all, &today);
+        // What holds on `as_of` but not today is marked.
+        let mark = |entry: &imperium_memory::Entry| {
+            all.iter()
+                .zip(&outdated)
+                .find(|(had, _)| had.name == entry.name && had.scope == entry.scope)
+                .and_then(|(_, outdated)| outdated.as_ref())
+                .map(|outdated| format!(" [{outdated}]"))
+                .unwrap_or_default()
+        };
         found.retain(|entry| !(withhold && entry.private));
         found.truncate(MAX_FOUND);
         let mut text = if found.is_empty() {
@@ -77,11 +94,12 @@ impl Agent {
                 .iter()
                 .map(|entry| {
                     format!(
-                        "- {} ({}, {}): {}",
+                        "- {} ({}, {}): {}{}",
                         entry.name,
                         entry.scope.as_str(),
                         entry.kind,
-                        entry.description
+                        entry.description,
+                        mark(entry)
                     )
                 })
                 .collect::<Vec<_>>()
@@ -104,6 +122,7 @@ impl Agent {
         let memory = self.memory()?;
         let (wanted, alias) = search_scopes(args.scope.as_deref())?;
         let mut text = self.memory_read_named(memory, &args.name, &wanted)?;
+        text.push_str(&self.read_marks(memory, &args.name, &wanted));
         if alias {
             text.push_str(LEGACY_SCOPE_NOTE);
         }
@@ -182,6 +201,39 @@ impl Agent {
         ))
     }
 
+    /// What `memory_read` adds: why the entry no longer holds, and the entries it contradicts.
+    fn read_marks(&self, memory: &SessionMemory, name: &str, wanted: &[Scope]) -> String {
+        let all = both_scopes(memory);
+        let today = imperium_memory::today();
+        let outdated = graph::outdated(&all, &today);
+        let Some(at) = [Scope::Environment, Scope::Global]
+            .into_iter()
+            .filter(|scope| wanted.contains(scope))
+            .find_map(|scope| all.iter().position(|e| e.name == name && e.scope == scope))
+        else {
+            return String::new();
+        };
+        let mut text = String::new();
+        if let Some(outdated) = &outdated[at] {
+            text.push_str(&format!("\n\n(This memory is outdated: {outdated}.)"));
+        }
+        let pool = graph::current(all.clone(), &today);
+        let paired = graph::with_contradictions(vec![all[at].clone()], &pool);
+        for other in paired.iter().skip(1) {
+            if other.private && self.withholds_private() {
+                continue;
+            }
+            text.push_str(&format!(
+                "\n\nContradicted by or contradicting {} ({}): {}\n{}",
+                other.name,
+                other.scope.as_str(),
+                other.description,
+                other.body
+            ));
+        }
+        text
+    }
+
     /// Saves a memory under the scope's write policy: `auto` saves, `ask` asks the user
     /// first, `off` refuses.
     pub(super) async fn memory_remember(&self, arguments: &str) -> Result<String, String> {
@@ -199,6 +251,7 @@ impl Agent {
             }
             return Ok(done);
         }
+        let meta = args.meta()?;
         let confidence = match memory.policy(scope) {
             WritePolicy::Off => {
                 let text = format!("saving {} memories is turned off", scope.as_str());
@@ -206,10 +259,11 @@ impl Agent {
             }
             WritePolicy::Ask => {
                 let summary = format!(
-                    "save {} memory {}: {}\n{}",
+                    "save {} memory {}: {}\n{}{}",
                     scope.as_str(),
                     args.name,
                     args.description,
+                    shown_meta(&meta),
                     preview(&args.body)
                 );
                 let read = self
@@ -229,7 +283,7 @@ impl Agent {
         };
         let entry = memory
             .store
-            .save_as(new, confidence)
+            .save_with(new, confidence, &meta)
             .map_err(|error| error.to_string())?;
         self.emit(SessionEvent::MemorySaved {
             name: entry.name.clone(),
@@ -452,6 +506,7 @@ impl Agent {
         environment
             .check_fits(&args.name, &args.description, &args.kind, &args.body)
             .map_err(|error| error.to_string())?;
+        let meta = args.meta()?;
         let confidence = match memory.environment_policy() {
             WritePolicy::Off => {
                 let text = "saving environment memories is turned off".into();
@@ -460,8 +515,11 @@ impl Agent {
             WritePolicy::Ask => {
                 // The whole entry, so what is approved is what is written.
                 let summary = format!(
-                    "save environment memory {}: {}\n{}",
-                    args.name, args.description, args.body
+                    "save environment memory {}: {}\n{}{}",
+                    args.name,
+                    args.description,
+                    shown_meta(&meta),
+                    args.body
                 );
                 let read = self
                     .approve("memory_remember", &summary, DECLINED_SAVE)
@@ -471,12 +529,13 @@ impl Agent {
             WritePolicy::Auto => Confidence::Inferred,
         };
         let replaced = environment
-            .remember_as(
+            .remember_with(
                 &args.name,
                 &args.description,
                 &args.kind,
                 &args.body,
                 confidence,
+                &meta,
             )
             .map_err(|error| error.to_string())?;
         self.emit(SessionEvent::MemorySaved {
@@ -500,6 +559,62 @@ pub(super) struct RememberArgs {
     pub(super) kind: String,
     pub(super) scope: String,
     pub(super) body: String,
+    #[serde(default)]
+    pub(super) links: Vec<String>,
+    #[serde(default)]
+    pub(super) valid_until: Option<String>,
+    #[serde(default)]
+    pub(super) keywords: Vec<String>,
+}
+
+impl RememberArgs {
+    /// The optional fields, checked before anyone is asked about them.
+    fn meta(&self) -> Result<Meta, String> {
+        let plain = |text: &str| !text.contains([';', ',', '\n', '\r']);
+        let links = self
+            .links
+            .iter()
+            .map(|text| {
+                graph::Link::parse(text)
+                    .filter(|_| plain(text))
+                    .ok_or_else(|| format!("a link is \"<kind> <target>\": {text:?}"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let valid_until = match self.valid_until.as_deref() {
+            None | Some("") => None,
+            Some(text) => Some(
+                graph::date(text)
+                    .ok_or_else(|| format!("valid_until must be YYYY-MM-DD: {text:?}"))?,
+            ),
+        };
+        if let Some(word) = self.keywords.iter().find(|word| !plain(word)) {
+            return Err(format!(
+                "a keyword has no commas, semicolons or lines: {word:?}"
+            ));
+        }
+        Ok(Meta {
+            links,
+            valid_until,
+            keywords: self.keywords.clone(),
+            ..Meta::default()
+        })
+    }
+}
+
+/// The line of the permission prompt that shows them, whole.
+fn shown_meta(meta: &Meta) -> String {
+    let line = meta.to_line();
+    if line.is_empty() { line } else { line + "\n" }
+}
+
+/// Every entry of both scopes, the environment's first.
+fn both_scopes(memory: &SessionMemory) -> Vec<imperium_memory::Entry> {
+    let mut entries = Vec::new();
+    if let Some(environment) = &memory.environment {
+        entries.extend(imperium_memory::environment::entries(&environment.read()));
+    }
+    entries.extend(memory.store.list());
+    entries
 }
 
 /// Added to the result of a memory tool called with the name of a scope that no longer exists.
@@ -568,7 +683,10 @@ pub(super) fn memory_instructions(memory: &SessionMemory, can_write: bool) -> St
         text.push_str(&index);
     }
     if let Some(environment) = &memory.environment {
-        let notes = imperium_memory::environment::for_context(&environment.read());
+        let notes = imperium_memory::environment::for_context_beside(
+            &environment.read(),
+            &memory.store.list(),
+        );
         text.push_str(
             "\n\nEnvironment memory (Memory.md): notes kept for this environment only, read \
              once when the session starts and never compacted. It is where this environment's \
