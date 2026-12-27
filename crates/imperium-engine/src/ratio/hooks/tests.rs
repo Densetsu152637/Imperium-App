@@ -199,3 +199,34 @@ fn a_spawn_hook_refuses_and_has_no_way_to_allow() {
     assert_eq!(allow.value, SpawnChoice::default());
     assert!(allow.notice.is_some());
 }
+
+#[test]
+fn a_compaction_hook_answers_only_when_within_range_and_holds_no_tool() {
+    let at = |body: &str| {
+        hooks(&format!(
+            "type At = {{ at_tokens: Int }}\n\
+             pub harness hook_compact(tokens: Int, window: Int) -> At {{ {body} }}\n"
+        ))
+        .compact(10, 100)
+    };
+    assert_eq!(at("{ at_tokens: 60 }").value.at_tokens, Some(60));
+    for out in ["{ at_tokens: 0 }", "{ at_tokens: 101 }"] {
+        let answered = at(out);
+        assert_eq!(answered.value, CompactChoice::default());
+        assert!(answered.notice.is_some());
+    }
+    // A hook that uses a tool is not loaded, so nothing it asks for is ever decided.
+    let acting = format!(
+        "{VERSION}pub harness hook_compact(tokens: Int, window: Int) -> Int {{\n  \
+         let n = session.info().max_steps\n  tokens\n}}\n"
+    );
+    assert!(package(&acting).is_err());
+}
+
+#[test]
+fn a_tool_hook_that_asks_to_allow_denies_and_the_floor_stands() {
+    let allowing = hooks(&tool_hook("\"allow\""));
+    let answered = allowing.tool("shell", "{}");
+    assert_eq!(answered.value, ToolVerdict::Deny);
+    assert!(!answered.value.narrow(false) && answered.notice.is_some());
+}

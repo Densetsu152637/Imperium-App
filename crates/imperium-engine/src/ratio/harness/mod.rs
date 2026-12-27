@@ -203,6 +203,8 @@ pub(crate) struct AgentSide {
     pub(crate) preamble: crate::turn_message::TurnPreamble,
     /// What waits for the next safe point before a model call on the main conversation.
     pub(crate) safe_points: Option<Arc<dyn super::SafePoints>>,
+    /// Whether compaction ahead of the fit budget is on (`context.auto_compact_at` above 0).
+    pub(crate) early_compaction: bool,
     /// Whether the session's subagents are answered from recordings (`--subagent-replay`).
     pub(crate) recorded_subagents: bool,
     /// The session's memory, for `memory.*`.

@@ -2,6 +2,7 @@ use crate::agent::*;
 
 use super::report;
 use super::task::run_subagent;
+use crate::ratio::{PinnedHooks, ProfileHook, ReviewDecision};
 
 /// How many times an unfinished subagent is continued before its parent is told.
 const MAX_CONTINUATIONS: u32 = 3;
@@ -345,6 +346,63 @@ fn fresh_attempt(
     (next, takeover_brief(brief, failed_spec, report))
 }
 
+/// The most retries of one task that a profile's review hook may ask for, whatever
+/// `routing.escalation_attempts` and `agents.loop_detection` say.
+const MAX_HOOKED_RETRIES: u32 = 3;
+/// The most characters of the hook's own words a report carries.
+const REVIEW_CHARS: usize = 500;
+
+/// What happens to a report.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Reviewed {
+    retry: bool,
+    /// The task is not accepted and not tried again.
+    stop: bool,
+    /// The profile asks for a critic pass, with these words.
+    critic: Option<String>,
+    notice: Option<String>,
+}
+
+/// What to do with `report` after `attempt` retries: the engine's own rule (`needs`, at most
+/// `max` retries), which the pinned profile's review hook may change within those limits.
+fn review_report(
+    hooks: Option<&PinnedHooks>,
+    report: &str,
+    needs: bool,
+    attempt: u32,
+    max: u32,
+) -> Reviewed {
+    let mut reviewed = Reviewed {
+        retry: needs && attempt < max,
+        ..Reviewed::default()
+    };
+    let Some(hooks) = hooks else {
+        return reviewed;
+    };
+    let hooked = hooks.review(report, needs);
+    reviewed.notice = hooked.notice;
+    if reviewed.notice.is_some() {
+        return reviewed;
+    }
+    match hooked.value.decision {
+        Some(ReviewDecision::Accept) => reviewed.retry = false,
+        Some(ReviewDecision::Stop) => {
+            reviewed.retry = false;
+            reviewed.stop = true;
+        }
+        Some(ReviewDecision::Retry) => {
+            reviewed.retry = attempt < max.min(MAX_HOOKED_RETRIES);
+        }
+        None => {}
+    }
+    // `require` comes back set whenever the engine passed it set.
+    if hooked.value.require && !needs && !reviewed.stop {
+        let words = hooked.value.instructions.unwrap_or_default();
+        reviewed.critic = Some(truncate(&words, REVIEW_CHARS).to_string());
+    }
+    reviewed
+}
+
 /// Runs a subagent and, when it fails, runs the task again on a stronger route: up to
 /// `routing.escalation_attempts` times, each on the model [`escalate`] picks (a rule's
 /// `escalate` list, else the tier above the failed model's), never the model that just failed.
@@ -374,17 +432,34 @@ pub(super) async fn run_escalating(
     if native {
         report = continue_unfinished(&shared, &id, report).await;
     }
-    let Some(retry) = retry else {
-        return report;
-    };
     // An unfinished subagent is the parent's to continue, never replaced by a fresh one.
     if report.unfinished {
         return report;
     }
     let max = shared.routing.escalation_attempts;
     let mut attempt = 0;
+    // The session's pinned profile. A harness runs only where `ratio.enabled` let it.
+    let mut hooks = lock(&shared.ratio_harness)
+        .clone()
+        .map(|harness| PinnedHooks::new(&harness.program, true));
+    let mut critic = None;
     // A report that never matched its schema is final: repairs, not routes, are its retries.
-    while needs_escalation(&report) && !report::mismatched(&shared, &id) && attempt < max {
+    while !report::mismatched(&shared, &id) {
+        // A paused or unpaid task is never judged; nor is anything once the user stopped.
+        let asked = hooks
+            .as_ref()
+            .filter(|_| !report.paused && !report.budget_stopped && !shared.controls.is_stopped());
+        let needs = needs_escalation(&report);
+        let reviewed = review_report(asked, &report.report, needs, attempt, max);
+        if let Some(message) = reviewed.notice {
+            shared.emitter.emit(&id, SessionEvent::Notice { message });
+            hooks = None;
+        }
+        report.ok &= !reviewed.stop;
+        critic = reviewed.critic;
+        let Some(retry) = retry.as_ref().filter(|_| reviewed.retry) else {
+            break;
+        };
         attempt += 1;
         let notice = |message: String| {
             shared.emitter.emit(&id, SessionEvent::Notice { message });
@@ -397,7 +472,7 @@ pub(super) async fn run_escalating(
         let (routed, labelled) = match route_retry(
             &shared,
             &id,
-            &retry,
+            retry,
             &session_model,
             &failed_spec,
             failed_local,
@@ -422,7 +497,7 @@ pub(super) async fn run_escalating(
         let (next, text) = fresh_attempt(
             &shared,
             &id,
-            &retry,
+            retry,
             routed.model,
             labelled,
             &brief,
@@ -432,6 +507,12 @@ pub(super) async fn run_escalating(
         failed_spec = spec;
         failed_local = next.model.local;
         report = run_subagent(next.pausable(), text, None, false).await;
+    }
+    if let Some(words) = critic {
+        report.report.push_str(&format!(
+            "\n\nThe profile asks for a critic pass before this report is relied on: spawn_agent \
+             with role \"critic\" and critiques \"{id}\". {words}"
+        ));
     }
     report
 }
@@ -468,3 +549,6 @@ mod alias_tests {
         assert_eq!(claude_alias_tier("qwen:7b"), None);
     }
 }
+
+#[cfg(test)]
+mod review_tests;

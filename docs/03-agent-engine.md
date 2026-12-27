@@ -2905,6 +2905,10 @@ calls each hook from its own call site as that site is wired, and until then beh
 | `hook_compact` | `tokens: Int, window: Int` | `{ instructions?, keep_recent? }` | engine default |
 | `hook_spawn` | `task, model, location: Untrusted<Str>, tokens: Int, role, requested: Untrusted<Str>` | `{ refuse?, model?, location?, tokens? }` | engine default |
 | `hook_review` | `summary: Untrusted<Str>, required: Bool` | `{ require?, instructions? }` | engine default |
+
+| `hook_compact` | `tokens: Int, window: Int` | `{ at_tokens? }` | engine default |
+| `hook_spawn` | `task, model, location: Untrusted<Str>, tokens: Int` | `{ model?, location?, tokens? }` | engine default |
+| `hook_review` | `summary: Untrusted<Str>, required: Bool` | `{ require?, instructions?, decision? }` | engine default |
 | `hook_tool` | `tool, arguments: Untrusted<Str>` | `"keep"`, `"hide"` or `"deny"` | the call is denied |
 
 - Hooks are pure. A package whose hook can make any effect or use package state does not load, and
@@ -2954,3 +2958,32 @@ Off by default. With `IMPERIUM_JOURNAL_ROTATION=1` in the daemon's environment, 
 agent's journal sets its active segment aside at 8 MiB. Each new segment starts with a line
 naming its number, so the loss of the segment before it is noticed. A restart reads every
 segment; there is no state snapshot. Turning rotation off again changes nothing about reading.
+
+### Compaction trigger
+
+A Ratio session fits each `model.chat` request into its model's window. `hook_compact` may move the
+point at which older messages are summarised: `at_tokens`, in the model's tokens, between half the
+window and the window. It is asked before the request is fitted, and only when `context.auto_compact_at`
+is above 0. The engine never waits past its own fit budget, so a later value than the default is cut to
+it, and the hook can only move compaction earlier in effect. An early compaction that cannot be done
+leaves the request as it is, and is not tried again before two more messages. A hook that fails, times
+out or answers out of range leaves the default, with one notice a turn. Native sessions and packages
+without the hook compact as before.
+
+### Review and retry of a subagent's report
+
+When a subagent of a session with a pinned profile reports, `hook_review(summary, required)` may answer
+`decision`: `accept` (no retry), `retry` or `stop` (not accepted, not retried). `required` says whether the
+engine itself would retry. A retry goes through the same route checks and budgets as escalation, and
+never more than `routing.escalation_attempts` or 3 times, whichever is lower. `require: true` on a report
+the engine would not retry adds a request for a critic pass, with `instructions`, to the report. A hook
+that fails leaves `routing.escalation_attempts` as it works without one, with a notice.
+
+### Tool gate
+
+`hook_tool` narrows the tools of the profile's agents. It is asked ahead of the rules, the safety floor,
+`tool.before` hooks and approval, which decide as before; it has no "allow". `hide` leaves a tool out of
+the offered list (asked once a turn) and refuses it, `deny` refuses a call. The refusal reason is
+`profile`, for calls from the model, `run_script`, `run_harness`, MCP tools and Ratio tool calls alike.
+A subagent passes its own gate, every delegator's and the session's. A gate that fails, or one of a
+delegator that cannot be restored, denies the call. A resumed session applies its pinned gate again.

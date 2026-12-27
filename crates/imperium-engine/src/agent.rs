@@ -57,6 +57,7 @@ mod marks;
 pub(crate) use left_out::GateRecord;
 mod memory;
 mod parallel;
+mod profile_gate;
 mod prompts;
 mod recall;
 mod rejections;
@@ -434,6 +435,8 @@ pub(crate) struct Agent {
     /// The scope of the harness frame whose call this agent is running now (its Ratio
     /// harness's `spawn_agent`), so a subagent it starts is never wider than that frame.
     dispatch_scope: Option<Arc<::ratio::frame::Scope>>,
+    /// Which tools the profile's gate hid this turn (`agent/profile_gate.rs`).
+    profile_hidden: std::sync::Mutex<std::collections::HashMap<String, bool>>,
     /// That frame's budget ledger, which a harness subagent it starts is carved from.
     dispatch_ledger: Option<crate::ratio::FrameLedger>,
     /// The turn's spawn hook, and the subagents the turn has started.
@@ -756,6 +759,7 @@ impl Agent {
             ratio: None,
             turn_spawns: TurnSpawns::default(),
             dispatch_scope: None,
+            profile_hidden: std::sync::Mutex::default(),
             dispatch_ledger: None,
             cancelled: false,
             ratio_cancel: None,

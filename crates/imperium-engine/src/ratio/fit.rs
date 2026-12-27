@@ -34,6 +34,7 @@ use imperium_api::framing::ratio::{DATA_LINE, frame_data};
 use imperium_api::{ChatMessage, ToolSpec};
 use imperium_protocol::session::TokenCountMethod;
 
+use super::ProfileHook;
 use super::chat::{ChatCall, chat_message, collect};
 use super::conv::Snapshot;
 use super::lock;
@@ -73,7 +74,14 @@ struct Memory {
     stalled: HashMap<i64, usize>,
     /// By model spec: the window its server reported when it refused a request.
     limits: HashMap<String, u64>,
+    /// By conversation: how many messages it held at its last compaction ahead of the budget.
+    early: HashMap<i64, usize>,
+    /// The compaction hook failed this turn: it is not asked, and nobody is told, again.
+    hook_failed: bool,
 }
+
+/// How many more messages a conversation holds before it is compacted ahead of its budget again.
+const EARLY_AGAIN_AFTER: usize = 2;
 
 /// What a host remembers of the fits of its turn.
 #[derive(Default)]
@@ -126,6 +134,20 @@ impl Fits {
             .factors
             .get(&entry.spec)
             .map_or(base, |seen| base.max(*seen))
+    }
+
+    /// Whether `conv` may be compacted ahead of its budget now, noting that it is: never twice
+    /// without progress. A rollback starts afresh.
+    fn try_early(&self, conv: i64, messages: usize) -> bool {
+        let mut memory = lock(&self.0);
+        let waiting = memory
+            .early
+            .get(&conv)
+            .is_some_and(|then| (*then..then + EARLY_AGAIN_AFTER).contains(&messages));
+        if !waiting {
+            memory.early.insert(conv, messages);
+        }
+        !waiting
     }
 
     fn stall(&self, conv: i64, messages: usize) {
@@ -197,6 +219,28 @@ fn window_of(call: &ChatCall) -> Option<u64> {
     }?;
     let learned = call.host.fits.limit(&entry.spec);
     Some(learned.map_or(window, |learned| learned.min(window)))
+
+/// The conversation size above which the call's request is compacted, in the units of
+/// [`measure`]: the pinned package's hook may name one under `room`'s budget, and never over
+/// it. A hook that fails leaves the budget, with one notice.
+fn trigger(call: &ChatCall, room: &Room, size: u64) -> u64 {
+    let Some(hooks) = &call.host.compact_hook else {
+        return room.budget;
+    };
+    let fits = &call.host.fits;
+    if lock(&fits.0).hook_failed {
+        return room.budget;
+    }
+    let factor = fits.factor(&call.entry);
+    let window = call.entry.card.window.unwrap_or_default();
+    let hooked = hooks.compact((size as f64 * factor) as u64, window);
+    if let Some(notice) = hooked.notice {
+        lock(&fits.0).hook_failed = true;
+        call.notice(notice);
+    }
+    hooked.value.at_tokens.map_or(room.budget, |at| {
+        ((at as f64 / factor) as u64).min(room.budget)
+    })
 }
 
 /// The tokens left free for a reply the program sets no limit for: a local model's reserve, as
@@ -522,23 +566,47 @@ async fn fit(call: &ChatCall, below: Option<u64>) -> Result<Draft, HostError> {
         return Ok(whole);
     };
     let size = |draft: &Draft| measure(&draft.messages, &call.tools).total();
-    if size(&whole) <= room.budget {
-        return Ok(whole);
-    }
     let fits = &call.host.fits;
     let heads = &call.snapshot.heads;
     let resumed = fits
         .prefix(heads)
         .map(|prefix| whole.starting_with(&prefix));
+    let current = size(resumed.as_ref().unwrap_or(&whole));
+    let trigger = trigger(call, &room, current);
+    if size(&whole) <= trigger {
+        return Ok(whole);
+    }
     let resumed = match resumed {
-        Some(draft) if size(&draft) <= room.budget => {
+        Some(draft) if current <= trigger => {
             draft.tell(call);
             return Ok(draft);
         }
         resumed => resumed,
     };
-    let current = resumed.unwrap_or(whole);
     let stored = call.snapshot.view.messages.len();
+    if current <= room.budget {
+        // Over the hook's trigger and within the budget: compacted if that can be done, and
+        // sent as it is otherwise, which never counts against the compaction at the budget.
+        let early = Room {
+            window: room.window,
+            budget: trigger,
+            limit: room.limit,
+            target: room.target.min(trigger),
+        };
+        if fits.try_early(call.conv, stored)
+            && let Some(shrunk) = shrink(call, resumed.as_ref().unwrap_or(&whole), &early).await?
+        {
+            return finish(call, heads, shrunk);
+        }
+        return Ok(match resumed {
+            Some(draft) => {
+                draft.tell(call);
+                draft
+            }
+            None => whole,
+        });
+    }
+    let current = resumed.unwrap_or(whole);
     let mut shrunk = None;
     if !fits.stalled(call.conv, stored) {
         shrunk = shrink(call, &current, &room).await?;
@@ -547,16 +615,7 @@ async fn fit(call: &ChatCall, below: Option<u64>) -> Result<Draft, HostError> {
         }
     }
     if let Some(shrunk) = shrunk {
-        fits.remember(heads, &shrunk);
-        shrunk.tell(call);
-        call.notice(format!(
-            "the conversation reached its context limit inside the turn: its {} oldest messages \
-             were summarised for the model, and the turn goes on",
-            shrunk.covers
-        ));
-        // The summary may have used up a budget.
-        call.admit()?;
-        return Ok(shrunk);
+        return finish(call, heads, shrunk);
     }
     // Over the budget is not over the limit: what still leaves room for a reply is sent.
     if size(&current) <= room.limit {
@@ -722,6 +781,20 @@ fn drop_rounds(
     let next = draft.rebuilt(cut, &block(cut)?, &references(cut).text);
     let smaller = measure(&next.messages, &call.tools).total() < measured.total();
     Ok(smaller.then_some(next))
+}
+
+/// Takes up a compaction that was written: remembered, and said.
+fn finish(call: &ChatCall, heads: &[Digest], shrunk: Draft) -> Result<Draft, HostError> {
+    call.host.fits.remember(heads, &shrunk);
+    shrunk.tell(call);
+    call.notice(format!(
+        "the conversation reached its context limit inside the turn: its {} oldest messages \
+         were summarised for the model, and the turn goes on",
+        shrunk.covers
+    ));
+    // The summary may have used up a budget.
+    call.admit()?;
+    Ok(shrunk)
 }
 
 /// `draft` with more of its older messages summarised, so it fits `room`; `None` when that cannot

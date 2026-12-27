@@ -136,7 +136,7 @@ pub use harness::{
 };
 pub use hooks::{
     CompactChoice, EngineDefaults, HOOKS_VERSION, HookKind, HookLimits, Hooked, Hooks, PinnedHooks,
-    ProfileHook, ReviewChoice, SpawnBounds, SpawnChoice, SpawnRequest, ToolVerdict,
+    ProfileHook, ReviewChoice, ReviewDecision, SpawnBounds, SpawnChoice, SpawnRequest, ToolVerdict,
 };
 pub use models::{LastUsage, ModelEntry, UsageSink, chat_messages, estimate_tokens};
 pub use observe::{CallDone, Observer, SafePoints, TextSink};
@@ -214,6 +214,9 @@ pub struct HostConfig {
     pub observer: Option<Arc<dyn Observer>>,
     /// What waits for the next safe point (steering, background notices).
     pub safe_points: Option<Arc<dyn SafePoints>>,
+    /// The pinned package's hooks, asked when to compact ahead of the fit budget. `None` when
+    /// early compaction is off (`context.auto_compact_at = 0`) or nothing is pinned.
+    pub compact_hook: Option<PinnedHooks>,
     /// The effort the calls of a local model, and of the agent's own model wherever it runs,
     /// have when the program sets none.
     pub(crate) effort: Option<thinking::EffortNow>,
@@ -309,6 +312,7 @@ impl HostConfig {
             text: None,
             observer: None,
             safe_points: None,
+            compact_hook: None,
             effort: None,
             dispatcher: None,
             tools_narrowed: false,
@@ -355,6 +359,7 @@ pub struct RatioHost {
     record: Mutex<RunRecord>,
     convs: Conversations,
     fits: fit::Fits,
+    compact_hook: Option<PinnedHooks>,
     system_default: (String, crate::breakdown::Spans),
     entry_package: String,
     entry_may_replace: bool,
@@ -542,6 +547,7 @@ impl RatioHost {
             record: Mutex::new(RunRecord::default()),
             convs,
             fits: fit::Fits::default(),
+            compact_hook: config.compact_hook,
             system_default: (config.system_default, config.system_default_spans),
             entry_package: config.entry_package,
             entry_may_replace: config.entry_may_replace,
