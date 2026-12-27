@@ -330,6 +330,8 @@ impl Shared {
         if self.extensions.hooks.is_empty() {
             return imperium_extensions::Rewriting {
                 verdict: Verdict::Allow,
+                allowed_by: None,
+                asks: false,
                 updated_input: None,
                 updated_prompt: None,
                 updated_output: None,
