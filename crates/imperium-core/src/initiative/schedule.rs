@@ -158,7 +158,7 @@ pub(crate) fn state(
         max_per_day: settings.initiative.max_sessions_per_day,
         running: book.running(&agent.id),
         max_concurrent: settings.initiative.max_concurrent,
-        note_proposals: Default::default(),
+        note_proposals: book.note_proposals(&agent.id),
     }
 }
 

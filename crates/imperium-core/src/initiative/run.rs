@@ -155,6 +155,8 @@ fn send_review(
     session.keep_turns(false);
     set_review_mode(daemon, session, imperium_api::PermissionMode::Plan);
     daemon.initiative().set_review_sent(agent_id, &message);
+    // A review reads outside text (documents, forge items): later turns only propose notes.
+    crate::agent_store::notes::taint(daemon.data_dir(), agent_id, session.id());
     if session.send_unattended_as(message_id, message).is_err() {
         conclude(daemon, agent_id, Err("the agent's session closed".into()));
         return Err("the agent's session closed".into());

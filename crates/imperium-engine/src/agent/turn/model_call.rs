@@ -232,6 +232,10 @@ impl Agent {
             let base = shown_messages.as_deref().unwrap_or(&self.messages);
             shown_messages = Some(resume_messages(base, "", resume.notes.as_deref()));
         }
+        if let Some(block) = self.framed_context() {
+            let base = shown_messages.as_deref().unwrap_or(&self.messages);
+            shown_messages = Some(super::super::notes::with_context(base, &block));
+        }
         let request = ChatRequest {
             model: &self.model.model,
             messages: shown_messages.as_deref().unwrap_or(&self.messages),
