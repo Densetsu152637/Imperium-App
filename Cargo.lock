@@ -3353,6 +3353,7 @@ dependencies = [
  "imperium-tools",
  "imperium-web",
  "imperium-workflow",
+ "libm",
  "nix 0.32.0",
  "notify-rust",
  "rcgen",

@@ -97,6 +97,7 @@ pub mod tls_listener;
 mod token;
 mod voice;
 mod voice_consent;
+mod voice_fx;
 mod voice_speak;
 mod watchdog;
 mod whisper;
