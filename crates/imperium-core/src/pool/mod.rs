@@ -17,21 +17,33 @@
 //! channel again ([`client`]) to each one the user paired it with as such, and to nothing else,
 //! and keeps what those report ([`presence`]). Nothing goes past the local network ([`is_lan`]).
 
+mod activity;
+mod approvals;
 mod audit;
 mod availability;
+mod cache;
 mod channel;
 mod client;
 mod desk;
+mod infer;
+mod isolation;
+mod lease;
 mod listener;
 mod pairing;
 mod peers;
+mod placement;
 mod presence;
+mod requests;
+mod session;
+mod snapshot;
 mod worker;
+
+pub(crate) use infer::register as register_models;
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -51,6 +63,7 @@ use desk::Desk;
 pub use pairing::{CODE_LIFETIME, PairingCode, accept, begin};
 use peers::{Peer, Peers};
 use presence::{AddressSaves, Live, Seen};
+use tokio::sync::Semaphore;
 pub use worker::{enable, pause, resume, status};
 
 /// The secret that holds this computer's Noise private key.
@@ -159,11 +172,17 @@ struct OpenChannel {
     through_listener: bool,
     close: oneshot::Sender<oneshot::Sender<bool>>,
     live: Live,
+    /// Asks the other computer, on a channel to one that takes work.
+    requester: Option<requests::Requester>,
 }
 
 /// One daemon's side of the pool.
 pub struct Pool {
     owner: Weak<DaemonState>,
+    /// The pool's folder in the data directory.
+    dir: PathBuf,
+    /// Pool calls this computer runs at once, sized on first use.
+    infer_slots: OnceLock<Arc<Semaphore>>,
     peers: Peers,
     audit: Audit,
     key: Mutex<Option<Arc<NoiseKeypair>>>,
@@ -178,6 +197,8 @@ pub struct Pool {
     /// When the addresses that computers reported were last written, and whether they are due.
     address_saves: Mutex<AddressSaves>,
     worker: worker::Worker,
+    /// The sessions it runs for the computers that send it work.
+    sessions: Arc<session::Sessions>,
 }
 
 /// The pool of each daemon in this process: one, outside tests.
@@ -199,19 +220,58 @@ pub fn of(daemon: &Arc<DaemonState>) -> Result<Arc<Pool>, PoolError> {
 
 impl Pool {
     fn load(dir: PathBuf, owner: Weak<DaemonState>) -> Result<Self, PoolError> {
+        // Snapshot git folders of tasks a stopped daemon left behind.
+        let _ = std::fs::remove_dir_all(dir.join("git"));
         Ok(Pool {
             owner,
             peers: Peers::load(dir.join("peers.json"))?,
-            audit: Audit::new(dir),
+            audit: Audit::new(dir.clone()),
+            dir,
+            infer_slots: OnceLock::new(),
             key: Mutex::new(None),
             offer: Mutex::new(None),
             channels: Mutex::new(Vec::new()),
             last_number: Mutex::new(0),
             worker: worker::Worker::default(),
+            sessions: Arc::default(),
             seen: Mutex::new(HashMap::new()),
             reaching: Mutex::new(HashSet::new()),
             address_saves: Mutex::new(AddressSaves::default()),
         })
+    }
+
+    /// Asks the computer `peer` over its open channel, if there is one for `right`.
+    fn requester(&self, peer: &str, right: PoolRight) -> Option<requests::Requester> {
+        lock(&self.channels)
+            .iter()
+            .find(|channel| channel.peer == peer && channel.right == right)?
+            .requester
+            .clone()
+    }
+
+    /// The notice to show before the first call is sent to `peer`; `None` once it was shown.
+    fn first_use(&self, peer: &Peer) -> Option<String> {
+        let file = self.dir.join("notices.json");
+        // Held so that two sessions cannot both find it unshown.
+        let _seen = lock(&self.seen);
+        let mut shown: Vec<String> = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        if shown.contains(&peer.id) {
+            return None;
+        }
+        shown.push(peer.id.clone());
+        let saved = std::fs::create_dir_all(&self.dir)
+            .and_then(|()| std::fs::write(&file, serde_json::to_vec(&shown)?));
+        if let Err(error) = saved {
+            tracing::warn!(%error, "the pool's first-use notice could not be remembered");
+        }
+        Some(format!(
+            "This conversation is now sent to the pool worker \"{}\", which runs the model; \
+             tools still run on this computer.",
+            peer.name
+        ))
     }
 
     pub fn peers(&self) -> Vec<PoolPeer> {
@@ -259,6 +319,7 @@ impl Pool {
         for answer in answers {
             told += usize::from(answer.await.unwrap_or(false));
         }
+        self.sessions.forget(id);
         for right in &lost {
             let about = about(&peer, *right);
             self.audit.record(Event::Revoked, Some(about), None);
@@ -274,6 +335,7 @@ impl Pool {
     fn revoked_by_peer(&self, peer: &Peer, right: PoolRight) -> bool {
         let (lost, saved) = self.peers.clear(&peer.id, Some(right));
         if lost.is_some() {
+            self.sessions.forget(&peer.id);
             self.audit
                 .record(Event::RevokedByPeer, Some(about(peer, right)), None);
         }
@@ -352,6 +414,10 @@ impl Pool {
         let (close, closing) = oneshot::channel();
         // Dropping the earlier one's `close` ends it without a word to the peer.
         drop(self.take_channel(&peer.id, right));
+        let (requester, outbox) = match right {
+            PoolRight::Uses => Some(requests::pair()).unzip(),
+            PoolRight::Serves => (None, None),
+        };
         lock(&self.channels).push(OpenChannel {
             number,
             peer: peer.id.clone(),
@@ -359,6 +425,7 @@ impl Pool {
             through_listener: desk.is_some(),
             close,
             live: Live::default(),
+            requester,
         });
         let pool = Arc::clone(self);
         tokio::spawn(async move {
@@ -378,7 +445,7 @@ impl Pool {
                     PoolRight::Serves => pool.worker.reachable(),
                     PoolRight::Uses => Vec::new(),
                 };
-                channel::hold(link, closing, drop_half, desk, listening, news).await
+                channel::hold(link, closing, drop_half, desk, outbox, listening, news).await
             };
             audit(Event::ChannelClosed, Some(end.as_str()));
             let lost = right == PoolRight::Uses

@@ -257,6 +257,7 @@ fn reader(harness: &str) -> imperium_extensions::AgentDef {
         prompt: String::new(),
         harness: Some(format!("ratio:{harness}")),
         harness_settings: Default::default(),
+        machine: None,
         origin: "user".into(),
         path: PathBuf::from("reader.md"),
     }

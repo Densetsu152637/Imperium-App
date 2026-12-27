@@ -4,6 +4,60 @@ use super::harness::{SpawnBudget, SubHarness};
 use super::retry::{Retry, claude_alias_tier, named_agent, parse_file_tier, task_request};
 
 impl Agent {
+    /// Moves a local model's calls to a pool worker when one was named or placement is
+    /// automatic: the worker's name, and why the calls stayed here when they did.
+    fn place_in_pool(
+        &self,
+        model: &mut ResolvedModel,
+        pin: Option<&str>,
+        writes: bool,
+        confined: Option<Location>,
+    ) -> (Option<String>, Option<String>) {
+        let stays = |why: &str| {
+            let note = pin.map(|_| format!("runs on this computer: {why}"));
+            (None, note)
+        };
+        if pin == Some("here") {
+            return (None, None);
+        }
+        let Some(placer) = self.shared.runtime.placer() else {
+            return stays("this build or daemon has no pool");
+        };
+        if !model.local {
+            return stays("its model is hosted, and a worker runs only its own local models");
+        }
+        // Labelled text stays here.
+        if self.labelled {
+            return stays("the conversation is labelled");
+        }
+        let asked = placer.place(&imperium_models::PlaceAsk {
+            model: &model.model,
+            machine: pin,
+            writes,
+            confined_local: confined == Some(Location::Local) || self.shared.local_session(),
+        });
+        match asked {
+            None => (None, None),
+            Some(Err(why)) => (None, Some(format!("runs on this computer: {why}"))),
+            Some(Ok(worker)) => {
+                model.spec = format!("pool/{}/{}", worker.id, model.model);
+                // The pool's client reads the worker here; nothing is sent to it as an address.
+                model.endpoint.base_url = worker.id;
+                model.endpoint.api_key = None;
+                model.local = false;
+                model.pricing = None;
+                let kind = if worker.counts_as_local {
+                    "pool-local"
+                } else {
+                    "pool"
+                };
+                model.kind = kind.to_string();
+                let note = format!("its model calls run on the pool worker {}", worker.name);
+                (Some(worker.name), Some(note))
+            }
+        }
+    }
+
     pub(in crate::agent) async fn spawn_agent(
         &mut self,
         arguments: &str,
@@ -44,6 +98,8 @@ impl Agent {
             report_schema: Option<serde_json::Value>,
             #[serde(default)]
             repairs: Option<u32>,
+            #[serde(default)]
+            machine: Option<String>,
         }
         let mut args: Args = parse(arguments)?;
         // The structured report the task must end with, checked before anything starts.
@@ -465,7 +521,7 @@ impl Agent {
                 .to_string());
         }
         let mut route_notes = routed.notes;
-        let model = routed.model;
+        let mut model = routed.model;
         route_notes.extend(file_notes);
         route_notes.extend(named_notes);
         self.refuse_hosted_if_labelled(&model)?;
@@ -488,6 +544,26 @@ impl Agent {
             &model.spec,
         )
         .then(|| model.spec.clone());
+        // Which computer's model answers. The tools run here either way.
+        let pin = match args.machine.as_deref().map(str::trim) {
+            Some("") => return Err("machine must not be empty".into()),
+            Some(named) => Some(named),
+            // A repository's or a plugin's agent file does not choose where a conversation goes.
+            None => named_def.as_ref().and_then(|def| {
+                let asked = def.machine.as_deref()?;
+                if def.origin == "user" {
+                    return Some(asked);
+                }
+                route_notes.push(format!(
+                    "the machine of the agent {agent_name} was ignored: only your own agent \
+                     files choose one"
+                ));
+                None
+            }),
+        };
+        let (placed, note) = self.place_in_pool(&mut model, pin, writes, confined);
+        route_notes.extend(note);
+        let chosen = chosen.map(|_| model.spec.clone());
         let task_id = self.shared.next_task_id();
         // A writer gets worktrees of its own, so writers running together never edit the same
         // files; a read-only subagent (and a writer outside a repository) shares this agent's
@@ -597,6 +673,9 @@ impl Agent {
         }
         if let Some(spec) = &chosen {
             self.shared.agents.set_chosen(&task_id, spec);
+        }
+        if let Some(machine) = &placed {
+            self.shared.agents.set_machine(&task_id, machine);
         }
         if let Some(report) = report {
             // Kept with the subagent's record, as its named agent is.

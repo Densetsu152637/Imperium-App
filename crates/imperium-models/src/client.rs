@@ -54,6 +54,12 @@ pub trait ChatClient: Send + Sync + fmt::Debug {
         })
     }
 
+    /// A notice to show the user before the first call through this client, such as where it
+    /// sends the conversation; `None` when there is nothing to say (any more).
+    fn first_use_notice(&self) -> Option<String> {
+        None
+    }
+
     /// The model's own tokenizer, when its server offers one; context breakdowns then count
     /// exactly instead of estimating.
     fn tokenizer(&self) -> Option<&dyn Tokenizer> {
@@ -381,6 +387,36 @@ pub type ChatClientBuilder =
 ///   endpoint names it: `api.anthropic.com` under `openai` still gets [`OpenAiCompatible`].
 pub struct ChatClients {
     builders: Vec<(String, ChatClientBuilder)>,
+    placer: Option<Arc<dyn PoolPlacer>>,
+}
+
+/// A subagent's local model calls, asking the pool where they may run.
+#[derive(Debug, Clone, Copy)]
+pub struct PlaceAsk<'a> {
+    /// The local model's id.
+    pub model: &'a str,
+    /// The computer the call or the agent file named.
+    pub machine: Option<&'a str>,
+    /// The subagent writes files.
+    pub writes: bool,
+    /// The task may use only local models.
+    pub confined_local: bool,
+}
+
+/// The worker chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    pub id: String,
+    pub name: String,
+    /// Whether it counts as local (`pool.counts_as_local`).
+    pub counts_as_local: bool,
+}
+
+/// Chooses the pool worker for a subagent's model calls.
+pub trait PoolPlacer: Send + Sync {
+    /// `None`: no computer was named and nothing is placed automatically. `Err` says why the
+    /// calls stay here.
+    fn place(&self, ask: &PlaceAsk<'_>) -> Option<Result<Placed, String>>;
 }
 
 /// The kind endpoints have unless configured otherwise.
@@ -390,6 +426,7 @@ impl Default for ChatClients {
     fn default() -> Self {
         let mut clients = ChatClients {
             builders: Vec::new(),
+            placer: None,
         };
         clients.register(DEFAULT_KIND, |http, endpoint| {
             // A tokenizer is asked only of an endpoint that is this machine, over a client that
@@ -420,6 +457,15 @@ impl Default for ChatClients {
 
 impl ChatClients {
     /// Adds a client under `kind`, replacing any client already registered for it.
+    pub fn set_placer(&mut self, placer: Arc<dyn PoolPlacer>) {
+        self.placer = Some(placer);
+    }
+
+    /// Set where this build and daemon have a pool.
+    pub fn placer(&self) -> Option<&Arc<dyn PoolPlacer>> {
+        self.placer.as_ref()
+    }
+
     pub fn register(
         &mut self,
         kind: &str,
