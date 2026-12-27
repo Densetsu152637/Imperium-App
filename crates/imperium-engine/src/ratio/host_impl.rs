@@ -366,6 +366,12 @@ impl Host for RatioHost {
         if let Err(e) = ops::refuse_secret(&op) {
             return ready(Err(e));
         }
+        // A suite run's task and fixtures are the ones its task file gives.
+        if let Some(task) = &self.suite_task
+            && matches!(&*op.builtin, "eval.task" | "eval.fixture")
+        {
+            return Host::operate(Arc::clone(task), frame, cx, op);
+        }
         match &*op.builtin {
             "context.load" => return self.load_reference(&frame, &cx, &op),
             "eval.run_tests" => return self.run_tests(&frame, &cx, &op),

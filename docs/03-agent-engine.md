@@ -2873,6 +2873,10 @@ lists the replies nothing asked for.
 The harness reads `prompt` and `subagent_replay` and echoes the rest back as `task.raw` for the
 scorer to use. The prompt is sent as the one user message of the run.
 
+### Scored suites (`run --suite`)
+
+`imperium run --headless --suite <file> --harness <package> --root-model <url> [--baseline <report>] [--keep-tapes <dir>] [--no-wall]` has the daemon run a Ratio suite on the run's endpoint and prints Ratio's report as Ratio wrote it, followed by the comparison when `--baseline` is given. Ratio does the running, scoring (scripted by `ratio_fixtures.scorer_model`, or `"self"`) and comparing; runs are one at a time, in task id then run order. Only the user may ask: the daemon reads and writes the files the request names. The runs' host has no tools, so no command runs and nothing is written but the tapes of `--keep-tapes`. `--cost-ceiling` and `--token-ceiling` cover every run together; once one is used up, or the run is cancelled or past `--timeout-s`, no further run starts, the suite fails and the error names the runs not started (no report is printed then). Exit code 0 when the suite completed, 1 on a package or scorer error, a baseline that does not compare (the field is named) or a stopped suite, 2 for usage or an unreadable file.
+
 ## Token counts for Ratio programs (implemented)
 
 A program's count is `Exact` when the named model's own tokenizer answers: bare text through

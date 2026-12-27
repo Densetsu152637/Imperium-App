@@ -60,7 +60,17 @@ pub(crate) fn run_eval(args: Box<imperium_cli::eval::RunArgs>) -> anyhow::Result
         let (mut client, _) = connect().await?;
         imperium_cli::eval::run(&mut client, *args).await
     })?;
-    println!("{}", serde_json::to_string_pretty(&outcome.json)?);
+    // A suite run prints Ratio's report (and comparison) as Ratio wrote them.
+    if let Some(suite) = outcome.json.get("suite") {
+        for text in ["report", "comparison"]
+            .iter()
+            .filter_map(|k| suite[k].as_str())
+        {
+            println!("{}", text.trim_end());
+        }
+    } else if !outcome.json.is_null() {
+        println!("{}", serde_json::to_string_pretty(&outcome.json)?);
+    }
     std::io::Write::flush(&mut std::io::stdout())?;
     if outcome.code != 0 {
         std::process::exit(outcome.code);

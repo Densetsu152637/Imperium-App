@@ -425,10 +425,11 @@ pub struct Outcome {
 /// Runs the command in the daemon `client` is connected to: one task, or the prompt printout.
 pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> {
     let printing = args.print_prompt;
-    if args.escalation.is_some() || args.fetch_lookup_packs || args.suite.is_some() {
-        anyhow::bail!(
-            "--escalation, --fetch-lookup-packs and --suite are not available in this build"
-        );
+    if args.escalation.is_some() || args.fetch_lookup_packs {
+        anyhow::bail!("--escalation and --fetch-lookup-packs are not available in this build");
+    }
+    if args.suite.is_some() {
+        return run_suite(client, args).await;
     }
     if matches!(
         args.permission_mode,
@@ -848,6 +849,108 @@ fn sandbox_options(args: &RunArgs) -> anyhow::Result<EvalSandboxOptions> {
     })
 }
 
+/// The first protocol whose daemon carries out a suite's fields.
+const SUITE_PROTOCOL: (u32, u32) = (0, 131);
+
+/// `--suite`: has the daemon run the suite and answers `{"suite": {"report", "comparison",
+/// "error"}}`, the first two as Ratio wrote them. Exit code 0 when the suite completed, 1 on a
+/// package or scorer error, a baseline that does not compare or a cancelled run, 2 for usage or
+/// a file that cannot be read.
+async fn run_suite(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> {
+    match suite_report(client, &args).await {
+        Ok(suite) => {
+            let code = match suite["error"].as_str() {
+                Some(error) => {
+                    eprintln!("error: {error}");
+                    1
+                }
+                None => 0,
+            };
+            // `commands::direct` prints the report's own text, so no number is reformatted.
+            Ok(Outcome {
+                json: json!({ "suite": suite }),
+                code,
+            })
+        }
+        Err((code, error)) => {
+            eprintln!("error: {error:#}");
+            Ok(Outcome {
+                json: Value::Null,
+                code,
+            })
+        }
+    }
+}
+
+/// The finished suite's `{"report", "comparison", "error"}`, or the exit code and why not.
+async fn suite_report(client: &mut Client, args: &RunArgs) -> Result<Value, (i32, anyhow::Error)> {
+    let usage = |error: anyhow::Error| (2, error);
+    let failed = |error: imperium_client::ClientError| (1, anyhow::Error::from(error));
+    if args.harness.is_none() {
+        return Err(usage(anyhow::anyhow!("--suite needs --harness")));
+    }
+    let protocol = client.daemon().protocol;
+    if (protocol.major, protocol.minor) < SUITE_PROTOCOL {
+        return Err(usage(anyhow::anyhow!(
+            "the daemon is too old to run a suite: restart or upgrade the daemon"
+        )));
+    }
+    let absolute = |path: &Option<PathBuf>| {
+        path.as_ref()
+            .map(|path| std::path::absolute(path).map(|path| path.display().to_string()))
+            .transpose()
+            .map_err(|error| usage(error.into()))
+    };
+    let setup = Setup::new(args).map_err(usage)?;
+    let params = SessionEvalCreateParams {
+        environment_id: None,
+        project_dir: absolute(&args.workspace)?,
+        suite: absolute(&args.suite)?,
+        baseline: absolute(&args.baseline)?,
+        keep_tapes: absolute(&args.keep_tapes)?,
+        no_wall: args.no_wall,
+        options: setup.options.clone(),
+    };
+    let created = client
+        .call::<SessionEvalCreate>(params)
+        .await
+        .map_err(|error| usage(error.into()))?;
+    let session_id = created.session_id;
+    let deadline = std::time::Instant::now() + Duration::from_secs(args.timeout_s);
+    let stopped = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    tokio::pin!(stopped);
+    let ended = loop {
+        let asked = client
+            .call::<SessionEvalResult>(SessionEvalResultParams {
+                session_id: session_id.clone(),
+            })
+            .await;
+        match asked {
+            Ok(result) => {
+                if let Some(suite) = result
+                    .last_reply
+                    .and_then(|mut r| r.get_mut("suite").map(Value::take))
+                {
+                    break Ok(suite);
+                }
+            }
+            Err(error) => break Err(failed(error)),
+        }
+        if std::time::Instant::now() >= deadline {
+            break Err((1, anyhow::anyhow!("the suite ran past --timeout-s")));
+        }
+        tokio::select! {
+            () = tokio::time::sleep(POLL) => {}
+            () = &mut stopped => break Err((1, anyhow::anyhow!("the suite was cancelled"))),
+        }
+    };
+    // Deleting the session stops a suite that is still going: no further run starts.
+    let _ = delete(client, &session_id).await;
+    ended
+}
+
 /// The daemon refused a `--sandbox require` run because there is no throwaway sandbox.
 fn sandbox_unavailable(error: &ErrorObject) -> bool {
     error
@@ -1182,7 +1285,8 @@ struct Setup {
 impl Setup {
     fn new(args: &RunArgs) -> anyhow::Result<Self> {
         let printing = args.print_prompt;
-        let task = if printing {
+        // A suite's tasks are in its own task file.
+        let task = if printing || args.suite.is_some() {
             Task {
                 id: None,
                 prompt: String::new(),
