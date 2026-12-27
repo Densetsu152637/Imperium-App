@@ -26,6 +26,14 @@ export interface Native {
   openLink(url: string): Promise<void>;
 }
 
+/** The notification switches (`NotifySettings` in `src-tauri/src/notify.rs`). */
+export type NotifySettings = { notifications: boolean; background: boolean; background_supported: boolean };
+
+export const notifySettings = (): Promise<NotifySettings> => command("notify_settings");
+
+export const setNotifySettings = ({ notifications, background }: NotifySettings): Promise<void> =>
+  command("set_notify_settings", { notifications, background });
+
 const command = async <Result>(name: string, args?: Record<string, unknown>): Promise<Result> => {
   try {
     return await invoke<Result>(name, args);

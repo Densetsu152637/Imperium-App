@@ -8,11 +8,13 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "app_ready",
             "computers",
+            "notify_settings",
             "open_link",
             "pair",
             "reconnect",
             "rpc_call",
             "rpc_subscribe",
+            "set_notify_settings",
             "unpair",
         ]),
     ))

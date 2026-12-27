@@ -101,6 +101,13 @@ Not yet: everything under [Pairing](#pairing) and [Connectivity](#connectivity) 
 exchange, end-to-end encryption, mDNS, the relay), push notifications,
 replying to sessions from the phone, and per-device scope editing.
 
+**Phone notifications.** The app posts a local notification, holding the computer's name and the
+kind of event only, for a waiting approval, a failed scheduled task, a budget alert and a session
+that stopped working. While it is open it hears these over its links and looks every 30 seconds.
+On Android a periodic job, every 15 minutes and kept across restarts, also checks for waiting
+approvals with the app closed; it lists them and never answers. Two switches in Settings turn
+notifications and that check off. iOS notifies only while the app is open.
+
 ## Scope
 
 - List paired computers, their projects, and sessions; see live status and telemetry.
