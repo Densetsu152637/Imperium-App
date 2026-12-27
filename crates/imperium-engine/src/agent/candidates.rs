@@ -1,0 +1,73 @@
+//! The five candidate tools (`ratio::candidates`): offered only with `ratio.enabled` and
+//! `ratio.authored`, and only to an agent that can run no command and start no agent.
+
+use super::*;
+use crate::ratio::{BARRED_TOOLS, CANDIDATE_TOOLS, CandidateTargets};
+use imperium_protocol::tools as contract;
+
+pub(super) fn candidate_specs() -> [ToolSpec; 5] {
+    [
+        tool_spec(contract::harness_knobs()),
+        tool_spec(contract::propose_overlay()),
+        tool_spec(contract::propose_tool()),
+        tool_spec(contract::propose_patch()),
+        tool_spec(contract::candidate_status()),
+    ]
+}
+
+pub(super) fn candidate_tool(name: &str) -> Option<&'static str> {
+    CANDIDATE_TOOLS.into_iter().find(|tool| *tool == name)
+}
+
+struct Targets<'a> {
+    harnesses: Option<&'a dyn crate::ratio::SubagentHarnesses>,
+    selected: Option<String>,
+}
+
+impl CandidateTargets for Targets<'_> {
+    fn registry(&self, name: &str) -> Result<Box<dyn ::ratio::Registry>, String> {
+        self.harnesses
+            .ok_or_else(|| format!("this session takes no candidates of `{name}`"))?
+            .candidate_registry(name, self.selected.as_deref())
+    }
+}
+
+impl Agent {
+    /// Whether this agent, whose other tools are `tools`, may be offered the candidate tools.
+    pub(super) fn may_propose(&self, tools: &[ToolSpec]) -> bool {
+        self.shared.candidates.is_some()
+            && self.fork.is_none()
+            && !tools.iter().any(|tool| {
+                BARRED_TOOLS.contains(&tool.name.as_str())
+                    && self.named_refusal(&tool.name).is_none()
+            })
+    }
+
+    pub(super) fn candidate(&self, tool: &str, arguments: &str) -> Result<String, String> {
+        if self.labelled | self.shared.labels_of(&self.id) != 0 {
+            return Err(
+                "this conversation holds labelled (secret) data, so it proposes nothing".into(),
+            );
+        }
+        let off = || "candidates are turned off (ratio.authored)".to_owned();
+        let candidates = self.shared.candidates.as_ref().ok_or_else(off)?;
+        let harnesses = self.shared.subagent_harnesses.as_deref();
+        let selected = self
+            .shared
+            .ratio_harness
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|harness| harness.program.name.clone());
+        let targets = Targets {
+            harnesses,
+            selected,
+        };
+        let mut notices = Vec::new();
+        let answer = candidates.call(tool, arguments, &targets, &mut notices);
+        for message in notices {
+            self.emit(SessionEvent::Notice { message });
+        }
+        answer
+    }
+}

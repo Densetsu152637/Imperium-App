@@ -63,6 +63,7 @@ mod accounting;
 mod approvals;
 mod authored;
 mod call;
+mod candidates;
 mod chat;
 mod conv;
 mod fit;
@@ -112,6 +113,8 @@ pub(crate) use authored::{
     AuthoredStore, Authority, Callee, RUN_HARNESS, Started, WRITE_HARNESS, Written, callee,
 };
 pub(crate) use authored::{CLOSURE_IN_QUESTION, CLOSURE_IN_REPLY, CLOSURE_IN_RESULT};
+pub(crate) use candidates::{BARRED_TOOLS, CANDIDATE_TOOLS};
+pub use candidates::{CandidateDisk, CandidateTargets, Candidates, Evidence, Record};
 pub use conv::{ConvCall, ConvMessage, ConvView, Conversations, MAIN_CONVERSATION, chain};
 pub(crate) use gate::{AgentDispatch, DispatchJob, PSEUDO_TOOLS, Questions, holds_less};
 pub use gate::{

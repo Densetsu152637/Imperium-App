@@ -184,6 +184,9 @@ pub struct SessionOptions {
     /// Lets the root agent write harnesses and run them contained (`write_harness`,
     /// `run_harness`). Without it, the default, neither tool exists.
     pub authored: Option<crate::ratio::AuthoredConfig>,
+    /// The folder of the environment's harness candidates. Without it, the default, no
+    /// candidate tool exists.
+    pub candidate_dir: Option<PathBuf>,
     /// Starts the programs of `run_script` (code mode). Without one the tool is never offered,
     /// whatever `harness.code_mode` says: an evaluation session, for one, is given none.
     pub script: Option<Arc<dyn imperium_script::ScriptRunner>>,
