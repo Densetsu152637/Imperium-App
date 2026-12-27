@@ -1,0 +1,291 @@
+//! The durable inbox of a persistent agent: the work items waiting for it, in `inbox.json` with
+//! the previous copy beside it.
+//!
+//! An agent's session still delivers from the engine's queue: nothing calls this yet.
+
+use super::AgentStore;
+use imperium_protocol::session::QueuedMessage;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+const VERSION: u32 = 1;
+const INBOX: &str = "inbox.json";
+const PREVIOUS: &str = "inbox.json.bak";
+/// How `imperium_engine::turn_capped_id` begins: the limit such a message ran under ended with
+/// the daemon that held it.
+const CAPPED: &str = "capped-";
+
+/// Where a work item came from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Origin {
+    User,
+    /// The report of a session the agent started on its own initiative.
+    Report,
+    Review,
+    Schedule,
+    /// Also an origin a later version names.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// The restriction an item's turn runs under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Limit {
+    Nothing,
+    /// The review's tools and limits.
+    Initiative,
+    /// A limit that cannot be restored: the item waits for the user.
+    #[serde(other)]
+    Lost,
+}
+
+/// What may be done with an item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Admission {
+    Run(Limit),
+    Held,
+}
+
+/// One waiting work item; the message's id is also the id of the turn it starts.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Item {
+    pub(crate) message: QueuedMessage,
+    #[serde(default)]
+    pub(crate) origin: Origin,
+    /// Absent is a limit that cannot be restored.
+    #[serde(default)]
+    pub(crate) limit: Option<Limit>,
+    /// The labels of the conversation the text came from, to apply before it is delivered.
+    #[serde(default)]
+    pub(crate) label_mask: u64,
+    #[serde(default)]
+    pub(crate) attempts: u32,
+    #[serde(default)]
+    pub(crate) merge_key: Option<String>,
+}
+
+impl Item {
+    /// An unknown origin is held to the strictest limit; a lost limit holds the item.
+    pub(crate) fn admission(&self) -> Admission {
+        match self.limit {
+            None | Some(Limit::Lost) => Admission::Held,
+            Some(_) if self.origin == Origin::Unknown => Admission::Run(Limit::Initiative),
+            Some(limit) => Admission::Run(limit),
+        }
+    }
+}
+
+/// The inbox's file.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+struct Kept {
+    version: u32,
+    #[serde(default)]
+    items: Vec<Item>,
+    /// Ids taken from a session's queue: never taken twice.
+    #[serde(default)]
+    imported: BTreeSet<String>,
+}
+
+/// An agent's inbox. Every change is on disk before it returns.
+#[derive(Debug)]
+pub(crate) struct Inbox {
+    dir: PathBuf,
+    kept: Kept,
+}
+
+impl Inbox {
+    /// Reads the inbox: the previous copy when the current one is torn, and an error for one
+    /// written by a newer version or unreadable in both copies.
+    pub(crate) fn open(store: &AgentStore) -> Result<Self, String> {
+        let dir = store.dir.clone();
+        let mut torn = false;
+        for name in [INBOX, PREVIOUS] {
+            let bytes = match std::fs::read(dir.join(name)) {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(format!("the agent's inbox cannot be read: {error}")),
+            };
+            match serde_json::from_slice::<Kept>(&bytes) {
+                Ok(kept) if kept.version <= VERSION => return Ok(Self { dir, kept }),
+                Ok(_) => {
+                    return Err("the agent's inbox was written by a newer version".to_string());
+                }
+                Err(_) => torn = true,
+            }
+        }
+        if torn {
+            return Err("the agent's inbox is damaged".to_string());
+        }
+        Ok(Self {
+            dir,
+            kept: Kept::default(),
+        })
+    }
+
+    /// Writes `kept`, keeping the current file as the previous copy, and adopts it.
+    fn write(&mut self, mut kept: Kept) -> Result<(), String> {
+        kept.version = VERSION;
+        let written = (|| {
+            let next = self.dir.join("inbox.json.tmp");
+            let mut file = std::fs::File::create(&next)?;
+            std::io::Write::write_all(&mut file, &serde_json::to_vec(&kept)?)?;
+            file.sync_all()?;
+            let current = self.dir.join(INBOX);
+            // A torn current file must not replace the good previous copy.
+            let sound = std::fs::read(&current)
+                .is_ok_and(|bytes| serde_json::from_slice::<Kept>(&bytes).is_ok());
+            if sound {
+                std::fs::copy(&current, self.dir.join(PREVIOUS))?;
+            }
+            std::fs::rename(next, current)
+        })();
+        written.map_err(|error| format!("the agent's inbox cannot be written: {error}"))?;
+        self.kept = kept;
+        Ok(())
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Kept)) -> Result<(), String> {
+        let mut kept = Kept {
+            version: VERSION,
+            items: self.kept.items.clone(),
+            imported: self.kept.imported.clone(),
+        };
+        change(&mut kept);
+        self.write(kept)
+    }
+
+    pub(crate) fn items(&self) -> &[Item] {
+        &self.kept.items
+    }
+
+    /// Copies the session's waiting messages in, once each, and returns the ids to remove from
+    /// its queue, only after the copy is on disk. A capped message is only removed.
+    pub(crate) fn import(
+        &mut self,
+        queued: &[QueuedMessage],
+        describe: impl Fn(&QueuedMessage) -> (Origin, Option<Limit>),
+    ) -> Result<Vec<String>, String> {
+        let fresh: Vec<Item> = queued
+            .iter()
+            .filter(|message| {
+                !message.id.starts_with(CAPPED) && !self.kept.imported.contains(&message.id)
+            })
+            .map(|message| {
+                let (origin, limit) = describe(message);
+                Item {
+                    message: message.clone(),
+                    origin,
+                    limit,
+                    label_mask: 0,
+                    attempts: 0,
+                    merge_key: None,
+                }
+            })
+            .collect();
+        if !fresh.is_empty() {
+            self.change(|kept| {
+                kept.imported
+                    .extend(fresh.iter().map(|item| item.message.id.clone()));
+                kept.items.extend(fresh);
+            })?;
+        }
+        Ok(queued.iter().map(|message| message.id.clone()).collect())
+    }
+
+    pub(crate) fn push(&mut self, item: Item) -> Result<(), String> {
+        self.change(|kept| kept.items.push(item))
+    }
+
+    /// Replaces a waiting message's text; `false` when it does not wait.
+    pub(crate) fn edit(&mut self, id: &str, text: String) -> Result<bool, String> {
+        let found = self.items().iter().any(|item| item.message.id == id);
+        self.change(|kept| {
+            if let Some(item) = kept.items.iter_mut().find(|item| item.message.id == id) {
+                item.message.text = text;
+            }
+        })?;
+        Ok(found)
+    }
+
+    /// Takes an item out: the user removed it, or it goes to the session (to run or to steer).
+    pub(crate) fn take(&mut self, id: &str) -> Result<Option<Item>, String> {
+        let item = self.items().iter().find(|item| item.message.id == id);
+        let item = item.cloned();
+        if item.is_some() {
+            self.change(|kept| kept.items.retain(|item| item.message.id != id))?;
+        }
+        Ok(item)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn message(id: &str) -> QueuedMessage {
+        serde_json::from_value(json!({"id": id, "text": "t", "steer": false})).unwrap()
+    }
+
+    fn user(_: &QueuedMessage) -> (Origin, Option<Limit>) {
+        (Origin::User, Some(Limit::Nothing))
+    }
+
+    #[test]
+    fn an_import_cut_off_before_the_clear_takes_each_message_once_and_no_capped_one() {
+        let data = tempfile::tempdir().unwrap();
+        let store = AgentStore::open(data.path(), "a1").unwrap();
+        let queued = [message("q1"), message("capped-q2")];
+        let remove = Inbox::open(&store).unwrap().import(&queued, user).unwrap();
+        assert_eq!(remove, ["q1", "capped-q2"]);
+        let mut again = Inbox::open(&store).unwrap();
+        again.import(&queued, user).unwrap();
+        assert_eq!(again.items().len(), 1);
+        // Run and gone, it is still not taken again.
+        again.take("q1").unwrap();
+        again.import(&queued, user).unwrap();
+        assert!(again.items().is_empty());
+    }
+
+    #[test]
+    fn unknown_origins_are_capped_and_lost_limits_held() {
+        let item = |origin, limit| Item {
+            message: message("q1"),
+            origin,
+            limit,
+            label_mask: 0,
+            attempts: 0,
+            merge_key: None,
+        };
+        assert_eq!(
+            item(Origin::Unknown, Some(Limit::Nothing)).admission(),
+            Admission::Run(Limit::Initiative)
+        );
+        assert_eq!(item(Origin::User, None).admission(), Admission::Held);
+        assert_eq!(
+            serde_json::from_str::<Origin>("\"new\"").unwrap(),
+            Origin::Unknown
+        );
+        assert_eq!(
+            serde_json::from_str::<Limit>("\"new\"").unwrap(),
+            Limit::Lost
+        );
+    }
+
+    #[test]
+    fn a_torn_inbox_loads_the_previous_copy_and_edits_are_kept() {
+        let data = tempfile::tempdir().unwrap();
+        let store = AgentStore::open(data.path(), "a1").unwrap();
+        let mut inbox = Inbox::open(&store).unwrap();
+        inbox.import(&[message("q1")], user).unwrap();
+        assert!(inbox.edit("q1", "changed".into()).unwrap());
+        std::fs::write(store.dir.join(INBOX), "{\"vers").unwrap();
+        let previous = Inbox::open(&store).unwrap();
+        assert_eq!(previous.items()[0].message.text, "t");
+        std::fs::write(store.dir.join(INBOX), "{\"version\": 2}").unwrap();
+        assert!(Inbox::open(&store).is_err());
+    }
+}
