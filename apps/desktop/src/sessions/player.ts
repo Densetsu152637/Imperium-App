@@ -10,7 +10,8 @@ import { Speaker, browserSpeech, hasOsVoices, type SpeechEnv } from "./speech.ts
 export type SpeechClient = Pick<DaemonClient, "call" | "onNotification">;
 
 /** What to read: `texts` are the messages, `key` the one whose button started it (null: auto-read). */
-export type SpeechRequest = { key: string | null; texts: readonly string[] };
+/** `personality` previews that personality's voice profile. */
+export type SpeechRequest = { key: string | null; texts: readonly string[]; personality?: string };
 
 export type PlayerState = {
   playing: SpeechRequest | null;
@@ -142,6 +143,7 @@ export class Player {
         message_id: request.key ?? "auto",
         text: request.texts.join("\n\n"),
         os_voices: hasOsVoices(this.env),
+        ...(request.personality ? { personality: request.personality } : {}),
       });
       if (generation !== this.generation) return this.cancel(job.speak_id);
       const early = this.early ?? [];

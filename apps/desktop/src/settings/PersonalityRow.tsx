@@ -1,10 +1,15 @@
-// The row that picks the root agent's personality.
+// The row that picks the root agent's personality, and the row for the voice it reads aloud with.
 
-import { useEffect, useState } from "react";
-import type { ConfigEntry, PersonalitiesListResult } from "@imperium/protocol";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import type { ConfigEntry, PersonalitiesListResult, VoiceVoicesResult } from "@imperium/protocol";
 import { Select } from "../components/Select";
 import { Row } from "../components/SettingsRow";
 import type { DaemonClient } from "@imperium/client";
+import { player } from "../sessions/player";
+import { PREVIEW_SENTENCE, voicePicker } from "../sessions/voiceOptions";
+
+/** The player's key for this row's preview. */
+const PERSONALITY_PREVIEW = "personality-preview";
 
 /** The value of `policy.personality` that turns personalities off. */
 const NO_PERSONALITY = "none";
@@ -16,10 +21,16 @@ const NO_PERSONALITY = "none";
  */
 export function PersonalityRow({
   entry,
+  voice,
+  engine,
   client,
   onSet,
 }: {
   entry: ConfigEntry;
+  /** The `voice.speak.personality_voice` entry, when the daemon has it. */
+  voice?: ConfigEntry;
+  /** The value of `voice.speak.engine`. */
+  engine: string;
   client: DaemonClient;
   onSet: (key: string, value: unknown) => void;
 }) {
@@ -60,16 +71,104 @@ export function PersonalityRow({
       <span className="settings-default">Default: {fallback}</span>
     ) : null;
   const description = `${entry.description} (${entry.key})${error ? ` Could not list personalities: ${error}` : ""}`;
+  const selected = list?.personalities.find((personality) => personality.id === value);
   return (
-    <Row label={entry.label} description={description} badge={badge}>
-      <Select
-        value={value}
-        options={options}
-        onChange={(next) => onSet(entry.key, next)}
-        disabled={!list}
-        placeholder={list ? "—" : "Loading…"}
-        aria-label={entry.label}
-      />
+    <>
+      <Row label={entry.label} description={description} badge={badge}>
+        <Select
+          value={value}
+          options={options}
+          onChange={(next) => onSet(entry.key, next)}
+          disabled={!list}
+          placeholder={list ? "—" : "Loading…"}
+          aria-label={entry.label}
+        />
+      </Row>
+      {voice && <PersonalityVoiceRow entry={voice} engine={engine} personality={selected?.id ?? null} hasVoice={selected?.has_voice === true} client={client} onSet={onSet} />}
+    </>
+  );
+}
+
+const systemVoices = (): string[] => (typeof speechSynthesis === "undefined" ? [] : speechSynthesis.getVoices().map((voice) => voice.name));
+
+/** The selected personality's voice: a preview, a voice that replaces it, and an Off switch. */
+function PersonalityVoiceRow({
+  entry,
+  engine,
+  personality,
+  hasVoice,
+  client,
+  onSet,
+}: {
+  entry: ConfigEntry;
+  engine: string;
+  personality: string | null;
+  hasVoice: boolean;
+  client: DaemonClient;
+  onSet: (key: string, value: unknown) => void;
+}) {
+  const [daemon, setDaemon] = useState<VoiceVoicesResult | null>(null);
+  useEffect(() => {
+    client
+      .call<VoiceVoicesResult>("voice.voices", {})
+      .then(setDaemon)
+      // The voice row beside this one reports a list that cannot be read.
+      .catch(() => undefined);
+  }, [client]);
+  const state = useSyncExternalStore(player.subscribe, player.state);
+  const playing = state.playing?.key === PERSONALITY_PREVIEW;
+  const failed = state.failed?.key === PERSONALITY_PREVIEW ? state.failed.message : null;
+  // Esc ends the preview and nothing else; so does leaving Settings.
+  useEffect(() => {
+    if (!playing) return;
+    const stop = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      player.stop();
+    };
+    window.addEventListener("keydown", stop, true);
+    return () => window.removeEventListener("keydown", stop, true);
+  }, [playing]);
+  useEffect(
+    () => () => {
+      if (player.state().playing?.key === PERSONALITY_PREVIEW) player.stop();
+    },
+    [],
+  );
+
+  const raw = typeof entry.value === "string" ? entry.value.trim() : "";
+  const off = raw === "off";
+  const chosen = off || raw === "" ? "auto" : raw;
+  const offered = voicePicker(engine, chosen === "auto" ? "" : chosen, daemon, systemVoices()).options ?? [];
+  const options = [
+    { value: "auto", label: "Automatic", description: "The personality's own profile" },
+    ...offered.filter((option) => option.value !== "" && option.value !== "auto"),
+  ];
+  if (!options.some((option) => option.value === chosen)) options.push({ value: chosen, label: chosen, description: "Chosen voice" });
+  const shown = off ? "Off" : chosen !== "auto" ? `Voice: ${chosen}` : hasVoice ? "Its own voice profile" : "No voice profile";
+  return (
+    <Row
+      label={entry.label}
+      description={
+        <>
+          {shown} ({entry.key}) {failed && <span role="alert">{failed}</span>}
+        </>
+      }
+      sub
+    >
+      <Select value={chosen} options={options} onChange={(next) => onSet(entry.key, next === "auto" ? null : next)} disabled={off} aria-label="Personality voice override" />
+      <button
+        type="button"
+        disabled={!personality}
+        aria-label="Preview the personality voice"
+        onClick={() => (playing ? player.stop() : void player.play({ key: PERSONALITY_PREVIEW, texts: [PREVIEW_SENTENCE], personality: personality ?? undefined }))}
+      >
+        {playing ? "Stop preview" : "Preview"}
+      </button>
+      <label>
+        <input type="checkbox" checked={off} onChange={(event) => onSet(entry.key, event.target.checked ? "off" : null)} /> Personality voice off
+      </label>
     </Row>
   );
 }
