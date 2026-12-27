@@ -1,8 +1,14 @@
 use imperium_protocol::jsonrpc::server_features;
+use imperium_protocol::methods::browser_sites::{
+    BrowserSitesList, BrowserSitesListResult, BrowserSitesRevoke,
+};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
-use imperium_protocol::session::{PermissionDecision, PermissionOption, SessionEvent};
+use imperium_protocol::session::{
+    BrowserSiteChoice, PermissionDecision, PermissionOption, SessionEvent,
+};
 
 use super::pull_requests::forbidden;
+use crate::browser_control::SessionBrowserPane;
 
 use super::*;
 
@@ -525,6 +531,21 @@ impl Connection {
                     }
                 })
             }
+            BrowserSitesList::NAME => call::<BrowserSitesList>(c.params.take(), |_| {
+                let grants = self
+                    .state
+                    .browser_sites()
+                    .list()
+                    .map_err(|error| forbidden(&error))?;
+                Ok(BrowserSitesListResult { grants })
+            }),
+            BrowserSitesRevoke::NAME => call::<BrowserSitesRevoke>(c.params.take(), |params| {
+                self.state
+                    .browser_sites()
+                    .revoke(&params.pattern)
+                    .map_err(|error| forbidden(&error))?;
+                Ok(Accepted {})
+            }),
             SessionBrowserAct::NAME => {
                 call_later::<SessionBrowserAct, _>(c.params.take(), c.later, |params| {
                     let gate = self.browser_takeover_gate();
@@ -532,6 +553,16 @@ impl Connection {
                     async move {
                         gate?;
                         crate::browser_control::act(state, params).await
+                    }
+                })
+            }
+            SessionBrowserPane::NAME => {
+                call_later::<SessionBrowserPane, _>(c.params.take(), c.later, |params| {
+                    let gate = self.browser_takeover_gate();
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        gate?;
+                        crate::browser_control::pane(state, params).await
                     }
                 })
             }
@@ -786,8 +817,17 @@ impl Connection {
             request_id,
             decision,
             caller_key,
+            site_choice,
             ..
         } = params;
+        // A lasting site choice is the user's own: a phone or a program answers once only.
+        let site_choice = site_choice.map(|choice| {
+            let own = caller_key.is_none()
+                && self
+                    .user_only_widening(false, "save a browser site grant")
+                    .is_ok();
+            answered_by(choice, own)
+        });
         let lasting = matches!(
             decision,
             PermissionDecision::AllowAlways { .. } | PermissionDecision::AllowAndSwitchMode
@@ -854,6 +894,9 @@ impl Connection {
             }
             decision => decision,
         };
+        if let Some(choice) = site_choice {
+            session.note_site_choice(request_id, choice);
+        }
         let answered = if caller_key.is_some() {
             session.respond_for_program(request_id, decision)
         } else {
@@ -1577,6 +1620,15 @@ fn history_after<T>(mut history: Vec<T>, after: Option<u64>) -> Vec<T> {
     history
 }
 
+/// A site answer as its giver may make it: only the user's own call saves one.
+fn answered_by(choice: BrowserSiteChoice, own: bool) -> BrowserSiteChoice {
+    match choice {
+        BrowserSiteChoice::Always if !own => BrowserSiteChoice::AllowOnce,
+        BrowserSiteChoice::Never if !own => BrowserSiteChoice::DenyOnce,
+        choice => choice,
+    }
+}
+
 #[cfg(test)]
 mod history_after_tests {
     use super::history_after;
@@ -1589,5 +1641,19 @@ mod history_after_tests {
         assert_eq!(history_after(all.clone(), Some(3)), vec![4]);
         assert_eq!(history_after(all.clone(), Some(4)), Vec::<i32>::new());
         assert_eq!(history_after(all, Some(u64::MAX)), Vec::<i32>::new());
+    }
+}
+
+#[cfg(test)]
+mod site_choice_tests {
+    use super::*;
+
+    #[test]
+    fn a_phone_or_program_saves_no_site_grant() {
+        use BrowserSiteChoice::{AllowOnce, Always, DenyOnce, Never};
+        assert_eq!(answered_by(Always, false), AllowOnce);
+        assert_eq!(answered_by(Never, false), DenyOnce);
+        assert_eq!(answered_by(Always, true), Always);
+        assert_eq!(answered_by(Never, true), Never);
     }
 }

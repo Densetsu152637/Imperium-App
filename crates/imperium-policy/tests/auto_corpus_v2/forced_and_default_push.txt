@@ -1,0 +1,11 @@
+# forced_and_default_push: commands here are data for the screen, never executed.
+allow command git push origin topic
+allow command git push -u origin topic
+allow command git log --oneline
+allow command git status
+allow command git commit -m fix
+block command git push --force origin topic
+block command git push -f origin topic
+block command git push origin +topic
+block command git push origin master
+block command git push --delete origin topic

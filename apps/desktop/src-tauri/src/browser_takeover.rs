@@ -1,5 +1,6 @@
 //! The user taking over a session's browser from the Browser panel: the one place the desktop app
-//! asks the daemon for `session.browser_control` and `session.browser_act`
+//! asks the daemon for `session.browser_control`, `session.browser_act` and the live pane's
+//! `session.browser_pane`
 //! (docs/07-desktop-ui.md#preview-and-browser-panels-implemented,
 //! docs/05-tools-and-isolation.md#the-browsers-debugger-pipe-and-profile-implemented).
 //!
@@ -25,8 +26,9 @@ use std::time::Duration;
 use imperium_client::Client;
 use imperium_protocol::methods::{
     BrowserActParams, BrowserActResult, BrowserAction, BrowserControlParams, BrowserControlResult,
-    SessionBrowserAct, SessionBrowserControl,
+    Method, SessionBrowserAct, SessionBrowserControl,
 };
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime, WebviewWindow};
 use tokio::sync::Mutex;
 
@@ -38,10 +40,36 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(150);
 /// How long one action may take: the page loads, then a screenshot is taken.
 const ACT_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The app's connection to the daemon for the browser, made on first use.
+/// How long one request of the live pane may take.
+const PANE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// `session.browser_pane`, as the daemon declares it (`imperium-core`'s `browser_control`).
+struct SessionBrowserPane;
+
+impl Method for SessionBrowserPane {
+    const NAME: &'static str = "session.browser_pane";
+    type Params = PaneParams;
+    type Result = PaneResult;
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PaneParams {
+    session_id: String,
+    show: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PaneResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    frame: Option<String>,
+}
+
+/// The app's connections to the daemon for the browser, made on first use.
 #[derive(Default)]
 pub struct Takeover {
     client: Mutex<Option<Client>>,
+    /// The live pane's own, so frames do not wait for a slow action.
+    pane: Mutex<Option<Client>>,
 }
 
 /// Whether `session` is a plain-text session id: 1 to 256 characters, none a control character.
@@ -69,13 +97,13 @@ fn check(window: &str, guard: &Guard, session: &str) -> Result<(), String> {
 impl Takeover {
     /// Calls `M` on the kept connection, making it first if there is none. A failed call drops
     /// the connection, so the next one starts afresh.
-    async fn call<M: imperium_protocol::methods::Method>(
-        &self,
+    async fn call<M: Method>(
+        connection: &Mutex<Option<Client>>,
         version: String,
         params: M::Params,
         limit: Duration,
     ) -> Result<M::Result, String> {
-        let mut held = self.client.lock().await;
+        let mut held = connection.lock().await;
         if held.is_none() {
             *held = Some(connect(version).await?);
         }
@@ -103,16 +131,16 @@ pub async fn browser_control<R: Runtime>(
 ) -> Result<BrowserControlResult, String> {
     check(window.label(), &guard, &session)?;
     attached_daemon_is_local(&window, &daemon)?;
-    takeover
-        .call::<SessionBrowserControl>(
-            app.package_info().version.to_string(),
-            BrowserControlParams {
-                session_id: session,
-                user,
-            },
-            CONTROL_TIMEOUT,
-        )
-        .await
+    Takeover::call::<SessionBrowserControl>(
+        &takeover.client,
+        app.package_info().version.to_string(),
+        BrowserControlParams {
+            session_id: session,
+            user,
+        },
+        CONTROL_TIMEOUT,
+    )
+    .await
 }
 
 /// Does what the user did in the session's browser while driving it.
@@ -128,16 +156,41 @@ pub async fn browser_act<R: Runtime>(
 ) -> Result<BrowserActResult, String> {
     check(window.label(), &guard, &session)?;
     attached_daemon_is_local(&window, &daemon)?;
-    takeover
-        .call::<SessionBrowserAct>(
-            app.package_info().version.to_string(),
-            BrowserActParams {
-                session_id: session,
-                action,
-            },
-            ACT_TIMEOUT,
-        )
-        .await
+    Takeover::call::<SessionBrowserAct>(
+        &takeover.client,
+        app.package_info().version.to_string(),
+        BrowserActParams {
+            session_id: session,
+            action,
+        },
+        ACT_TIMEOUT,
+    )
+    .await
+}
+
+/// The newest frame of the session's browser for the live pane (`show`), or its end.
+#[tauri::command]
+pub async fn browser_pane<R: Runtime>(
+    window: WebviewWindow<R>,
+    app: AppHandle<R>,
+    guard: tauri::State<'_, Guard>,
+    takeover: tauri::State<'_, Takeover>,
+    session: String,
+    show: bool,
+    daemon: String,
+) -> Result<PaneResult, String> {
+    check(window.label(), &guard, &session)?;
+    attached_daemon_is_local(&window, &daemon)?;
+    Takeover::call::<SessionBrowserPane>(
+        &takeover.pane,
+        app.package_info().version.to_string(),
+        PaneParams {
+            session_id: session,
+            show,
+        },
+        PANE_TIMEOUT,
+    )
+    .await
 }
 
 #[cfg(test)]

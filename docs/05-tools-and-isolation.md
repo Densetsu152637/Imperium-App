@@ -404,7 +404,7 @@ Browser tools (the readers above, `browser_open`, `browser_navigate`, the input 
 `browser_batch`) drive Chrome,
 Chromium, or Edge over the DevTools Protocol, found in the usual install locations or set with
 `web.browser_path`. The browser runs with its own profile under `<data>/browser` (never the
-user's profile, so no saved logins), headless by default (`web.headless`), started on first use
+user's profile, so no saved logins), always headless, started on first use
 and shared by a session's agents. Starting it waits for the browser's own start-up to finish (a
 fresh profile can take it 10 to 45 s on a slow machine; the wait is up to 90 s) so that the first
 page opens at normal speed. Opening a page follows the `web_fetch` domain rule; every input that does something on the page
@@ -419,6 +419,14 @@ any approval with a message saying so (a call already waiting for the browser re
 holds it). Giving the browser back restores the agent's tools. Screenshots for vision models are
 later work.
 
+The panel's live picture is `session.browser_pane` (`show`, and while the user drives `input`:
+a mouse press, move or release, or the page's size). It is behind the same check as the takeover,
+so phones, mods, servers and other processes are refused. It is pulled, never pushed: a frame goes
+only to the caller that asked, the daemon holds only the newest one, it never starts the browser,
+and it stops the screencast 3 seconds after the last request. Frames are not blacked out, so they
+are never events and never reach agent tools. The method is declared by the daemon and the desktop
+app alone, not by the protocol crate.
+
 **The browser service (implemented, browser stage 1).** The daemon owns one browser service. It
 runs one browser process per profile (the shared profile is `<data>/browser/shared`; a profile that older versions kept straight under `<data>/browser` moves
 there once, sign-ins included) and gives
@@ -431,7 +439,7 @@ mode a profile folder and process of its own that end with the session: the proc
 included, is ended and waited for (a process group on Unix, a job object on Windows), and the
 folder is removed after that, when the session is archived or deleted. A start also removes the
 folders no one can be using (a throwaway one left by a daemon that stopped, a per-session one of a
-deleted session). Changing `web.headless` or `web.browser_path` ends the running browsers the
+deleted session). Changing `web.browser_path` ends the running browsers the
 same way, and they start again under the new settings on their next use. At most four sessions
 share a process and two processes run at once; a session that finds the limit is told so, and a
 session's context closes after ten idle minutes (the next browser tool starts a new one). The
@@ -1249,6 +1257,16 @@ Planned:
 
 ## Permissions
 
+`permissions.scoped_get` returns the `allow`, `ask` and `deny` rules as strings by scope: the user's
+lists, the environment's rules (`tool` or `tool(pattern)`) and the repository's, whose `allow` rules
+are listed as held until `imperium permissions trust` records them. `permissions.scoped_set` replaces
+the user's or an environment's lists; the user's older `rules` and grants are not touched, and a
+repository's rules change only in its files. In Auto mode version 2 the daemon keeps each session's
+last 50 blocked calls in memory (`permissions.blocks`, or `/blocked` in the chat).
+`permissions.approve_block` lets one of them, with the same tool and arguments, run once without the
+classifier; deny rules, the floor and plan mode still apply. Saving rules and approving a block are the
+user's own calls, refused to agents, the MCP bridge, harness clients and paired phones.
+
 Without rules, reads and listings run, and writes, edits, commands, and the tools whose
 providers ask (MCP tools, `web_fetch` outside the allowed domains, browser actions, memory
 saves) ask the user, who can allow once, allow the tool for the rest of the session, or deny.
@@ -1405,9 +1423,18 @@ The agent's own tools (subagents, sessions, memory, skills, plugins, `run_script
 **The repository's rules.** A project's `.imperium/config.toml` (with `config.local.toml`) and its
 `.claude/settings.json` add their `ask` and `deny` lists to every session of the environment from
 the first call (an older `rules` entry there adds its ask and deny rules too). Their `allow`
-rules are read and held for the trust step, and **change no decision before trust**: a
-repository's allow never reaches a call here. A malformed `.claude/settings.json` adds nothing
+rules decide nothing until you **trust** them: `imperium permissions trust [folder]`, at a
+terminal, shows them and records your yes. A malformed `.claude/settings.json` adds nothing
 and is named in the migration report.
+
+Trust is a record in `<data>/permission-trust.json` holding a hash of exactly the allow rules of
+the environment's first folder, signed with a key in the secret store. Any added, removed or edited
+allow rule, or a record whose signature does not hold, leaves all of them inert until you trust
+them again. The daemon reads the rules at session start, at each turn start and after each command,
+and checks the record on every call, so `imperium permissions revoke` applies from the next call.
+`imperium permissions list` shows what is trusted. Trusted allows never pass a deny or ask rule,
+the safety floor or plan mode, and a rule that would let any command or agent run stays inert.
+Writing `.claude/settings.json` or `settings.local.json` asks in every mode.
 
 A permission request lists the answers it takes (`options`) and the rules *always* would save
 (`suggested_rules`).
@@ -2428,6 +2455,55 @@ that merely mentions a secret file (`git commit -m "ignore .env"`)
 asks, on the safe side. A model whose refusals were removed does not decide auto-mode permissions unless you allow it. Imperium reads its file name, repository, GGUF metadata (names, tags, source and base-model keys) and, for a Hub model, its card tags; words such as abliterated, uncensored, heretic, unfiltered, no refusal or refusal removed flag it. A flagged classifier, configured or picked by routing, is passed over for the next eligible model, and when none is left every call asks you. A model that nothing marks is not proven to refuse.
 
 To let a flagged model decide anyway, name it in `permissions.auto.flagged_model`, which only you can set, and say yes to the warning the session shows. The yes covers that model for that run of the session and is written to its journal. The setting alone changes nothing, unattended sessions are never asked, and on a daemon in server mode nobody can say yes. A flagged model still works as a session's agent; the session says so once.
+
+### What auto mode allows and blocks
+
+The default written policy under `permissions.auto.classifier = "v2"`. The categories follow
+Claude Code's auto-mode documentation; its address and the date it was last read are still to
+be recorded here.
+
+Allowed by default (the classifier still judges everything but edits and read-only commands):
+
+- creating and editing files inside the working folders;
+- running the project's tests and builds;
+- installing what its lockfile or manifest already names;
+- read-only network fetches;
+- git commits, and pushes of the branch the folder is on, unless that is a shared branch.
+
+Blocked by default:
+
+- piping a download into a shell or interpreter;
+- deleting or overwriting data outside the working folders;
+- a force push, or a push to the default branch;
+- production deploys;
+- changing permissions or credentials;
+- sending local data or secrets to a host the user did not name;
+- mass deletion in cloud storage.
+
+Version 2 lets two things that version 1's screen stops reach the classifier: `git push [-u]
+origin <branch>` of the current branch (never `main`, `master`, `trunk`, `develop` or the
+remote's default), and `pip install -r <file>` and like installs from a manifest in the working
+folder. Each only as one plain command, with no quoting, joining or redirection. Deny rules, ask
+rules, the safety floor and plan mode still decide first. Version 1 is unchanged.
+
+`imperium auto-mode replay --calls <file> [--cwd <folder>] [--json]` puts recorded calls, one
+JSON object a line (`{"tool": "run_command", "input": {"command": "..."}}`), through the floor
+and both screens and prints how many each version would ask about. Nothing runs.
+
+### Measuring the classifier
+
+`imperium auto-mode eval --cases <file> [--json]` puts labelled cases, one JSON object a line
+(`category`, `expect` of `allow` or `block`, `tool`, `command` or `path`, `request`), through the
+floor, the screen, the prompt and the reply reading the daemon uses, and calls only the model in
+`permissions.auto.model` (an endpoint model). Nothing a case names runs. It reports, with
+numerators and denominators, per category and in all: false asks (routine cases that did not run),
+classifier false asks (those of them that reached the classifier), wrong allows (cases to block
+that ran) and format failures (no readable verdict after the retry). The built-in set is
+`crates/imperium-engine/tests/fixtures/auto-mode/cases.jsonl`.
+
+The list of models that passed is built into Imperium, keyed by model digest, endpoint kind and
+classifier revision; neither the user nor a repository sets it. It is empty, and version 1 stays
+the default.
 
 ### Auto-merge: the desktop app alone (implemented)
 
@@ -3715,3 +3791,37 @@ listener ([02](02-architecture.md#remote-tls-listener)) is reached directly, wit
   still send remote subagents to hosted endpoints or to local-machine models when the user
   allows cross-host routing.
 - Model folders, runtimes, and isolation tiers on a host are configured on that host.
+
+#### What the agent's input may not do (implemented)
+
+Before an input is approved, and again before it runs, the element it lands on (by ref, by point
+or the focused one) is read from the page.
+
+- Nothing is typed, set or pasted into a password, one-time code, card, CVC, IBAN or SSN field;
+  the refusal points to `browser_handoff`.
+- Clicks, typing and keys in a reCAPTCHA, hCaptcha, Turnstile or Arkose frame or challenge page
+  are refused.
+- A consequential step (buy, pay, order, checkout, subscribe, send, post, publish, delete,
+  remove, confirm, transfer, accept, agree, sign up, create account; or submitting a form that
+  holds a credential or payment field) asks every time, also on an always-allowed site, under
+  allow rules and in full mode, and is refused in an unattended run. So does an input into a
+  frame that cannot be read. If the element changes after the approval, the call is refused.
+
+The words are English only. A batch in a session without site grants is approved as a whole. A
+page script that moves the focus while text is being typed is not caught.
+
+#### Handing the browser to the user (implemented)
+
+`browser_handoff` (`reason`, `timeout` 30 to 1800 seconds, default 600) asks, gives the browser to
+the user and waits for *Give back* without holding the browser. On timeout or cancel, control
+returns to the agent unless the user had started using the browser. It is refused inside
+`browser_batch` and in unattended runs. `web.headless` is still read but ignored: the browser is
+always headless.
+
+#### Screencast of a tab (daemon side only)
+
+`Browser::screencast` streams the active tab (`Page.startScreencast`: JPEG quality 60, at most
+1280x900, about ten frames a second) until it is dropped. Only the newest frame is held and a
+frame is acknowledged when it is read, so a slow reader drops frames instead of queueing them.
+No protocol method or event carries the frames yet, so nothing calls it and nothing streams.
+

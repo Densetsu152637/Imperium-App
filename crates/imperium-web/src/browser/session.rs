@@ -23,6 +23,7 @@ use super::page_model::{
     self, DEFAULT_DEPTH, Filter, MAX_DEPTH, MAX_OUTPUT, Page, RefMap, STYLES, TreeRequest, Viewport,
 };
 use super::proxy::{Proxy, ProxyConfig};
+use super::screencast::Screencast;
 use super::{
     DOWNLOAD_POLL, LOAD_TIMEOUT, MAX_PENDING_DOWNLOADS, MAX_TABS, PendingDownload, REQUEST_TIMEOUT,
     TabInfo, View,
@@ -372,6 +373,22 @@ impl Browser {
             info["url"].as_str().unwrap_or_default().to_string(),
             info["title"].as_str().unwrap_or_default().to_string(),
         ))
+    }
+
+    /// The label of the tab the browser tools work on.
+    pub(super) fn active_tab(&self) -> String {
+        self.active.to_string()
+    }
+
+    /// A live picture of the active tab; it streams until dropped. Only for the user's own
+    /// pane: the frames are not blacked out.
+    pub async fn screencast(&mut self) -> Result<Screencast, String> {
+        Screencast::open(
+            Arc::clone(&self.conn),
+            self.session.clone(),
+            super::REQUEST_TIMEOUT,
+        )
+        .await
     }
 
     /// The current URL, title, and a screenshot.
@@ -871,6 +888,12 @@ impl Browser {
     /// new browser.
     pub fn refusal_lost(&self) -> bool {
         self.conn.closed()
+    }
+
+    /// The active tab's label and the URL it shows now.
+    pub async fn active_page(&mut self) -> Result<(String, String), String> {
+        let (url, _) = self.target_info().await?;
+        Ok((self.active.to_string(), url))
     }
 
     /// The last URL the browser listed for tab `id`, if that tab is known.

@@ -1622,6 +1622,8 @@ pub(crate) fn names_credential(text: &str) -> bool {
         ("debit", "card"),
         ("security", "code"),
         ("social", "security"),
+        ("one", "time"),
+        ("verification", "code"),
         ("cc", "number"),
         ("cc", "num"),
         ("card", "verification"),

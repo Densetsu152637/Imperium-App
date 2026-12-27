@@ -37,6 +37,7 @@ use cache::{FetchCache, Page};
 use retry::{RetryPolicy, send_retrying};
 use robots::Robots;
 
+pub use browser::{SITES_FILE_NAME, SiteStore};
 pub use download::{Downloaded, safe_name};
 pub use preview::{PreviewTools, loopback_url};
 pub use search::{

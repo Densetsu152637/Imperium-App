@@ -1,6 +1,7 @@
 //! Doing an input action in the browser: the pointer, the wheel and the keyboard as the
 //! browser's own input events.
 
+use crate::browser::pane::{MousePhase, PaneInput};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -205,7 +206,7 @@ impl Browser {
     }
 
     /// The DOM node a ref stands for, if the tab still shows the page it was made on.
-    pub(super) async fn node_of(&mut self, reference: &str) -> Result<i64, String> {
+    pub(in crate::browser) async fn node_of(&mut self, reference: &str) -> Result<i64, String> {
         let loader = self.loader().await?;
         self.refs_mut().resolve(reference, &loader)
     }
@@ -319,6 +320,40 @@ impl Browser {
     }
 
     /// A left click at a fraction of the visible page (the Browser panel's click).
+    /// The pane's mouse and size: what `click_fraction` cannot say (a drag, the page's size).
+    pub(crate) async fn pane_input(&mut self, input: PaneInput) -> Result<(), String> {
+        match input {
+            PaneInput::Mouse { phase, x, y } => {
+                let (width, height) = self.viewport_size().await?;
+                let (kind, buttons) = match phase {
+                    MousePhase::Down => ("mousePressed", 1),
+                    MousePhase::Move => ("mouseMoved", 1),
+                    MousePhase::Up => ("mouseReleased", 0),
+                };
+                let params = json!({
+                    "type": kind,
+                    "x": x.clamp(0.0, 1.0) * width,
+                    "y": y.clamp(0.0, 1.0) * height,
+                    "button": "left",
+                    "buttons": buttons,
+                    "clickCount": 1,
+                });
+                self.call("Input.dispatchMouseEvent", params).await?;
+            }
+            PaneInput::Resize { width, height } => {
+                let params = json!({
+                    "width": width.clamp(320, 1920),
+                    "height": height.clamp(240, 1200),
+                    "deviceScaleFactor": 1,
+                    "mobile": false,
+                });
+                self.call("Emulation.setDeviceMetricsOverride", params)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn click_fraction(&mut self, x: f64, y: f64) -> Result<(), String> {
         let (width, height) = self.viewport_size().await?;
         let point = (x.clamp(0.0, 1.0) * width, y.clamp(0.0, 1.0) * height);

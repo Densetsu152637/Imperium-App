@@ -253,6 +253,7 @@ fn main() {
             session_erase::session_erase,
             browser_takeover::browser_control,
             browser_takeover::browser_act,
+            browser_takeover::browser_pane,
             terminal::terminal_open,
             terminal::terminal_attach,
             terminal::terminal_detach,

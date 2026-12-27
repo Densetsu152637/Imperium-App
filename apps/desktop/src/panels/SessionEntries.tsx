@@ -3,7 +3,7 @@
 
 import { GitBranch } from "lucide-react";
 import { useState } from "react";
-import type { PermissionDecision, PermissionRule, Plan, Question } from "@imperium/protocol";
+import type { BrowserSiteChoice, PermissionDecision, PermissionRule, Plan, Question } from "@imperium/protocol";
 import { describeRule } from "../components/PermissionsEditor";
 import { ApprovalCard, Badge, Notice, ThinkingBlock, ToolCall, type AlwaysChoice, type ApprovalDecision } from "@imperium/ui";
 import { IconButton } from "../components/IconButton";
@@ -142,12 +142,21 @@ function PermissionView({
 }: {
   entry: PermissionEntry;
   capped: boolean;
-  onRespond: (requestId: number, decision: PermissionDecision) => void;
+  onRespond: (requestId: number, decision: PermissionDecision, siteChoice?: BrowserSiteChoice) => void;
   onAlwaysAllow?: (requestId: number, rule: PermissionRule) => void;
   agentName: (agentId: string) => string;
   toolEffects?: ToolEffects;
 }) {
-  const { requestId, agentId } = entry;
+  const { requestId, agentId, site } = entry;
+  // A website question has its own answers; rules and session allowances never apply to it.
+  const offers = (choice: BrowserSiteChoice) => site?.choices.includes(choice) ?? false;
+  const siteAlways: AlwaysChoice[] = [];
+  if (site && offers("always")) {
+    siteAlways.push({ label: `Always allow ${site.pattern}`, description: "Saved for this site until you remove it in Settings.", onSelect: () => onRespond(requestId, "allow", "always") });
+  }
+  if (site && offers("never")) {
+    siteAlways.push({ label: `Never allow ${site.pattern}`, description: "Refuses this call and every later one on this site until you remove it in Settings.", onSelect: () => onRespond(requestId, "deny", "never") });
+  }
   return (
     <ApprovalCard
       label="Permission request"
@@ -164,11 +173,11 @@ function PermissionView({
         </>
       }
       scope={entry.answered ? undefined : toolEffectsScope(agentEffects(agentId, toolEffects))}
-      always={alwaysChoices(entry, capped, onRespond, onAlwaysAllow)}
+      always={site ? siteAlways : alwaysChoices(entry, capped, onRespond, onAlwaysAllow)}
       answered={entry.answered ? cardOutcome(entry) : null}
       decisionText={entry.answered ? describeOutcome(entry) : undefined}
-      onAllow={() => onRespond(requestId, "allow")}
-      onDeny={() => onRespond(requestId, "deny")}
+      onAllow={() => onRespond(requestId, "allow", offers("allow_once") ? "allow_once" : undefined)}
+      onDeny={() => onRespond(requestId, "deny", offers("deny_once") ? "deny_once" : undefined)}
       onDenyWithComment={
         entry.options?.includes("deny_with_comment") ? (comment) => onRespond(requestId, { deny: { comment } }) : undefined
       }
