@@ -2759,12 +2759,20 @@ process can change it; a missing or unreadable file means no consent) and listed
 Settings, Media and voice. Speech requests follow no redirect and use no proxy. While a hosted
 transcription is in flight the status line reads *Transcribing on <host>*.
 
-**Reading replies aloud (daemon API).** `voice.speak` strips markdown, leaves out code blocks unless
+**Reading replies aloud.** `voice.speak` strips markdown, leaves out code blocks unless
 `voice.speak.read_code` is on, and streams one `voice.audio` chunk per sentence to the requesting
 connection only; nothing is written to disk or the session log. `voice.stop`, a new `voice.speak` or
 closing the connection ends it. `voice.speak.engine = "auto"` uses a local engine, else the system
-voices, never the hosted one; `"hosted"` uses `[media.speech]` behind the consent gate. No button
-reads a reply yet. Settings, Media and voice says when the system has no voices.
+voices, never the hosted one; `"hosted"` uses `[media.speech]` behind the consent gate. Settings,
+Media and voice says when the system has no voices.
+
+In the app every assistant message has a speaker button (stop while it plays). One reply plays per
+window: another speak, a new message, a recording, Esc (consumed only while something plays) or the
+rebindable stop key (Ctrl+Shift+.) ends it. Audio clips are scheduled back to back with Web Audio.
+`voice.speak.auto_read` (off by default) reads each reply of the focused session that the window saw
+start, never loaded history, a background session or a detached window. The app cannot detect a
+screen reader, so turning auto-read on is the explicit choice; with one running a reply is spoken
+twice. `voice.speak.rate` (0.5 to 2.0) sets the speed.
 
 **Local whisper (implemented).** With `[voice] transcription = "local"` (default `hosted`) the
 daemon transcribes on this machine instead: it runs whisper.cpp's `whisper-server` as a
