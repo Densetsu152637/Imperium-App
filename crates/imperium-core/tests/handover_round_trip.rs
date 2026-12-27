@@ -7,6 +7,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use base64::Engine as _;
 use imperium_client::Client;
@@ -21,6 +22,8 @@ use imperium_protocol::methods::{
     HandoverStateCall, Peer,
 };
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::sync::Notify;
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -174,6 +177,96 @@ async fn session_at_home(
     (state, id)
 }
 
+/// A forward to `to` that, once `hold` is set, keeps back the next answer to `handover.hello`
+/// until `release` is told, and tells `held` that it has it.
+async fn slow_hello(
+    to: String,
+    hold: Arc<AtomicBool>,
+    held: Arc<Notify>,
+    release: Arc<Notify>,
+) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        loop {
+            let (near, _) = listener.accept().await.unwrap();
+            let far = tokio::net::TcpStream::connect(&to).await.unwrap();
+            let (hold, held, release) = (hold.clone(), held.clone(), release.clone());
+            tokio::spawn(async move {
+                let (mut near_in, mut near_out) = near.into_split();
+                let (mut far_in, mut far_out) = far.into_split();
+                tokio::spawn(async move { tokio::io::copy(&mut near_in, &mut far_out).await });
+                let mut buffer = vec![0; 65536];
+                while let Ok(read @ 1..) = far_in.read(&mut buffer).await {
+                    let bytes = &buffer[..read];
+                    if String::from_utf8_lossy(bytes).contains("\"accepts\"")
+                        && hold.swap(false, Ordering::SeqCst)
+                    {
+                        held.notify_one();
+                        release.notified().await;
+                    }
+                    if near_out.write_all(bytes).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    address
+}
+
+/// The checks of a hand-over are made again after the other computer has answered: a turn that
+/// came while it was slow to answer keeps the session here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_sent_while_the_other_computer_answers_stops_the_hand_over() {
+    let model = common::http::record_system_prompt(Arc::default()).await;
+    let (home, project, there) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let far = Far::start(there.path(), &model).await;
+    let mut record = serde_json::to_value(&far.endpoint).unwrap();
+    let url = record["url"].as_str().unwrap().to_string();
+    let to = url
+        .trim_start_matches("ws://")
+        .trim_end_matches("/rpc")
+        .to_string();
+    let hold = Arc::new(AtomicBool::new(false));
+    let (held, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let through = slow_hello(to, hold.clone(), held.clone(), release.clone()).await;
+    record["url"] = json!(format!("ws://{through}/rpc"));
+    save_remote(home.path(), &record);
+    let (state, id) = session_at_home(home.path(), project.path(), &model, "hello").await;
+    let mut connection = common::rpc::user_connection(&state, PROTOCOL_VERSION.minor);
+    let preview = call(
+        &mut connection,
+        "handover.preview",
+        json!({"session_id": id, "remote": "srv", "files": false}),
+    )
+    .await
+    .unwrap();
+
+    hold.store(true, Ordering::SeqCst);
+    let session = state.session(&id).unwrap();
+    let start = call(
+        &mut connection,
+        "handover.start",
+        json!({"session_id": id, "remote": "srv", "files": false, "token": preview["token"]}),
+    );
+    let meanwhile = async {
+        held.notified().await;
+        common::events::finish_turn(&session, "one more thing").await;
+        release.notify_one();
+    };
+    let (started, ()) = tokio::join!(start, meanwhile);
+
+    let refused = started.expect_err("the session changed while the other computer answered");
+    assert!(refused.contains("look at the preview again"), "{refused}");
+    assert!(far.state.session(&id).is_none(), "nothing went over");
+    common::events::finish_turn(&session, "it still runs here").await;
+}
+
 async fn hand_over_and_back(tls: bool) {
     let model = common::http::record_system_prompt(Arc::default()).await;
     let (home, project, there) = (
@@ -294,6 +387,11 @@ async fn hand_over_and_back(tls: bool) {
     .unwrap();
     assert_eq!(closed["state"], "closed", "{closed}");
     assert!(far_state.session(&id).is_none(), "the far copy is erased");
+    assert_eq!(
+        holding(there.path(), "far-only words"),
+        Vec::<PathBuf>::new(),
+        "the erased copy left its text behind"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -436,4 +534,89 @@ async fn a_remote_caller_settles_nothing_on_a_server() {
         .await
         .unwrap_err();
     assert!(refused.to_string().contains("operator"), "{refused}");
+}
+
+/// A session handed over to `far` by the returned home daemon.
+async fn handed_over(
+    home: &Path,
+    project: &Path,
+    model: &str,
+    far: &Far,
+) -> (Arc<DaemonState>, Connection, String) {
+    save_remote(home, &serde_json::to_value(&far.endpoint).unwrap());
+    let (state, id) = session_at_home(home, project, model, "over there").await;
+    let mut connection = common::rpc::user_connection(&state, PROTOCOL_VERSION.minor);
+    let params = json!({"session_id": id, "remote": "srv", "files": false});
+    let preview = call(&mut connection, "handover.preview", params.clone())
+        .await
+        .unwrap();
+    let mut params = params;
+    params["token"] = preview["token"].clone();
+    let started = call(&mut connection, "handover.start", params)
+        .await
+        .unwrap();
+    assert_eq!(started["state"], "active", "{started}");
+    (state, connection, id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_idle_handed_over_session_is_resumed_after_a_restart() {
+    let model = common::http::record_system_prompt(Arc::default()).await;
+    let (home, project, there) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let far = Far::start(there.path(), &model).await;
+    let (_state, _connection, id) = handed_over(home.path(), project.path(), &model, &far).await;
+    let journal = Paths::under(there.path())
+        .data_dir()
+        .join("sessions")
+        .join(format!("{id}.jsonl"));
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 86_400);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&journal)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let far = far.restart(there.path(), &model).await;
+    far.state.resume_sessions();
+    assert!(far.state.session(&id).is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_staged_copy_that_expired_is_not_reported_as_running() {
+    let model = common::http::record_system_prompt(Arc::default()).await;
+    let (home, project, there) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let far = Far::start(there.path(), &model).await;
+    let (state, mut connection, id) = handed_over(home.path(), project.path(), &model, &far).await;
+    // As if the activation had been lost and the staged copy had expired.
+    let path = Paths::under(there.path())
+        .data_dir()
+        .join("handover")
+        .join(format!("{id}.json"));
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    record["state"] = json!({"far": {"tombstone": "never_activated"}});
+    std::fs::write(&path, record.to_string()).unwrap();
+    let again = call(
+        &mut connection,
+        "handover.start",
+        json!({"session_id": id, "remote": "srv", "files": false}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again["state"], "cancelled", "{again}");
+    call(
+        &mut connection,
+        "session.send",
+        json!({"session_id": id, "text": "go on here"}),
+    )
+    .await
+    .expect("the session runs at home again");
+    drop(state);
 }

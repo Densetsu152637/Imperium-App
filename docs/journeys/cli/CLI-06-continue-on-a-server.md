@@ -22,6 +22,8 @@ applying would change in the folder, and `--apply` writes it. `--accept-held` fi
 - `--model`, `--env` are refused as not supported yet.
 - A session that changed since the preview is refused with a request to look again.
 - A server that cannot be reached leaves the session where it was.
+- A new hand-over while the last copy was not erased is refused. `imperium session forget-copy <id>` gives up a
+  copy on a computer that is gone for good.
 - Rewinding the conversation there to a point before the hand-over, or here to a turn that ran there, is refused with the reason.
 
 ## Accessibility and variants
@@ -33,3 +35,4 @@ copy.
 
 - 2026-12-27 Hand-over to a server added the commands. The journey is unwalked.
 - 2026-12-27 Added the project files and `returned-files`. Unwalked.
+- 2026-12-27 Added `forget-copy`. Unwalked.

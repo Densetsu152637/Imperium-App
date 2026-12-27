@@ -156,14 +156,8 @@ async fn signed_in(account: State<'_, Account>) -> Result<bool, BridgeError> {
 
 /// Signs in to Imperium Cloud in the system browser, for reaching computers away from home.
 #[tauri::command]
-async fn sign_in(
-    app: AppHandle,
-    bridge: State<'_, Bridge>,
-    account: State<'_, Account>,
-) -> Result<(), BridgeError> {
+async fn sign_in(app: AppHandle, account: State<'_, Account>) -> Result<(), BridgeError> {
     account.sign_in(|url| links::open(&app, url)).await?;
-    // Running links were made without the relay path.
-    bridge.restart_all();
     Ok(())
 }
 

@@ -7,7 +7,7 @@
 //! remote access on (`remote.enable`), whose link it shares; the side that sends it connects to
 //! `/v1/computer` with its own Cloud device key.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -18,14 +18,14 @@ use imperium_api::encoding::hex;
 use imperium_config::PoolCountsAsLocal;
 use imperium_protocol::methods::PoolRight;
 use imperium_remote_proto::control::{Connect, Control, LinkMessage};
-use imperium_remote_proto::frame::{CloseReason, RelayMessage};
+use imperium_remote_proto::frame::{CREDIT_WINDOW, CloseReason, RelayMessage};
 use imperium_remote_proto::keys::{
     ADDR_LEN, Addr, NoisePublicKey, PairingProof, PairingSecret, Psk, RelayPublicKey,
 };
 use imperium_remote_proto::noise::{Initiator, Mode, Responder};
 use imperium_remote_proto::ticket::Ticket;
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message as Ws;
 
@@ -245,12 +245,52 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 /// The WebSocket of the side that sends work, with the pool's frames as relay data.
 pub(super) struct Socket {
     socket: link::Socket,
-    pending: Option<Vec<u8>>,
+    /// Messages read and not yet granted back and handed out.
+    pending: VecDeque<Vec<u8>>,
+    /// What the computer that takes work lets this side send before it grants more.
+    credit: u64,
+}
+
+impl Socket {
+    /// Reads until a message or a grant arrived; false when the link ended.
+    async fn read_one(&mut self) -> bool {
+        loop {
+            match self.socket.next().await {
+                Some(Ok(Ws::Binary(bytes))) => match RelayMessage::decode(&bytes) {
+                    Ok(RelayMessage::Data { message, .. }) => {
+                        self.pending.push_back(message);
+                        return true;
+                    }
+                    Ok(RelayMessage::Credit { bytes, .. }) => {
+                        self.credit += u64::from(bytes);
+                        return true;
+                    }
+                    Ok(RelayMessage::Close { .. }) | Err(_) => return false,
+                    Ok(_) => {}
+                },
+                Some(Ok(Ws::Ping(_) | Ws::Pong(_))) => {}
+                _ => return false,
+            }
+        }
+    }
+
+    async fn grant(&mut self, bytes: u32) -> bool {
+        match (RelayMessage::Credit { peer_id: 0, bytes }).encode() {
+            Ok(credit) => self.socket.send(Ws::Binary(credit.into())).await.is_ok(),
+            Err(_) => false,
+        }
+    }
 }
 
 impl Frames for Socket {
     const OVER_RELAY: bool = true;
     async fn send_frame(&mut self, frame: Vec<u8>) -> bool {
+        while self.credit < frame.len() as u64 {
+            if !self.read_one().await {
+                return false;
+            }
+        }
+        self.credit -= frame.len() as u64;
         let data = RelayMessage::Data {
             peer_id: 0,
             message: frame,
@@ -263,21 +303,16 @@ impl Frames for Socket {
 
     async fn next_frame(&mut self) -> Option<Vec<u8>> {
         // A frame is kept until its credit is sent, so a cancelled call loses nothing.
-        while self.pending.is_none() {
-            match self.socket.next().await? {
-                Ok(Ws::Binary(bytes)) => match RelayMessage::decode(&bytes) {
-                    Ok(RelayMessage::Data { message, .. }) => self.pending = Some(message),
-                    Ok(RelayMessage::Close { .. }) | Err(_) => return None,
-                    Ok(_) => {}
-                },
-                Ok(Ws::Ping(_) | Ws::Pong(_)) => {}
-                _ => return None,
+        while self.pending.is_empty() {
+            if !self.read_one().await {
+                return None;
             }
         }
-        let bytes = u32::try_from(self.pending.as_ref()?.len()).ok()?;
-        let credit = RelayMessage::Credit { peer_id: 0, bytes }.encode().ok()?;
-        self.socket.send(Ws::Binary(credit.into())).await.ok()?;
-        self.pending.take()
+        let bytes = u32::try_from(self.pending.front()?.len()).ok()?;
+        if !self.grant(bytes).await {
+            return None;
+        }
+        self.pending.pop_front()
     }
 }
 
@@ -321,10 +356,15 @@ async fn connect(
         match LinkMessage::decode(&reply) {
             Ok(LinkMessage::Control(control)) if *control == Control::Accepted => {
                 pool.relay.capped.store(false, Ordering::SeqCst);
-                Ok(Socket {
+                let mut socket = Socket {
                     socket,
-                    pending: None,
-                })
+                    pending: VecDeque::new(),
+                    credit: 0,
+                };
+                if !socket.grant(CREDIT_WINDOW).await {
+                    return Err("the relay closed the link".to_string());
+                }
+                Ok(socket)
             }
             Ok(LinkMessage::Control(control)) if *control == Control::PoolCapped => {
                 let note = "the relay's monthly pool limit is used up; \
@@ -445,11 +485,15 @@ pub(crate) struct Relayed {
     pub(crate) id: u32,
     pub(crate) frames: mpsc::Receiver<Vec<u8>>,
     pub(crate) outbound: mpsc::Sender<RelayMessage>,
+    pub(crate) credit: Arc<Semaphore>,
 }
 
 impl Frames for Relayed {
     const OVER_RELAY: bool = true;
     async fn send_frame(&mut self, frame: Vec<u8>) -> bool {
+        if !crate::remote::link::spend(&self.credit, frame.len()).await {
+            return false;
+        }
         let data = RelayMessage::Data {
             peer_id: self.id,
             message: frame,
@@ -609,6 +653,7 @@ mod against_the_fake_relay {
     async fn two_computers_pair_and_work_through_the_relay() {
         let relay = FakeRelay::new("relay.test");
         relay.add_account(DEVICE_KEY);
+        relay.enforce_credit();
         relay.set_now(crate::remote::now());
         let server = Server::start(relay.clone()).await.unwrap();
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

@@ -114,7 +114,6 @@ fn hash(path: &Path) -> String {
     digest(path)
 }
 
-
 fn name(relative: &Path) -> String {
     relative.to_string_lossy().replace('\\', "/")
 }

@@ -607,6 +607,8 @@ pub fn replay(request: &ReplayRequest<'_>) -> Result<Replayed, String> {
         return Err("the project has file names that cannot be replayed onto".into());
     }
     let left: Vec<String> = request.left_out.iter().map(|p| p.to_lowercase()).collect();
+    let mut folded = Folded::default();
+    files.keys().for_each(|path| folded.count(path, true));
     let mut previous = wire.to_string();
     let mut steps: Vec<(Files, String)> = Vec::new();
     let mut held = BTreeSet::new();
@@ -624,8 +626,12 @@ pub fn replay(request: &ReplayRequest<'_>) -> Result<Replayed, String> {
         if count > limits.max_files {
             return Err("the returned commits change too many files".into());
         }
+        // One process for the sizes of the whole commit.
+        let shas = changes.iter().filter_map(|c| c.new.as_ref());
+        let mut sized = sizes(&repo, shas.map(|new| new.sha.as_str()))?.into_iter();
         for change in &changes {
-            check(&repo, change, &left, &files, limits)?;
+            let size = change.new.as_ref().and_then(|_| sized.next());
+            check(&repo, change, size, &left, &files, limits)?;
             let name = change.path.rsplit('/').next().unwrap_or_default();
             if HELD.iter().any(|held| name.eq_ignore_ascii_case(held)) {
                 held.insert(change.path.clone());
@@ -633,19 +639,18 @@ pub fn replay(request: &ReplayRequest<'_>) -> Result<Replayed, String> {
         }
         // Removals first, so a file can become a folder.
         for change in changes.iter().filter(|c| c.new.is_none()) {
-            files.remove(&change.path);
+            if files.remove(&change.path).is_some() {
+                folded.count(&change.path, false);
+            }
         }
         for change in &changes {
             if let Some(new) = &change.new {
-                let path = change.path.to_lowercase();
-                if files
-                    .keys()
-                    .filter(|have| **have != change.path)
-                    .any(|have| overlaps(&have.to_lowercase(), &path))
-                {
+                if folded.taken(&change.path, files.contains_key(&change.path)) {
                     return Err(format!("{}: another file is in its place", change.path));
                 }
-                files.insert(change.path.clone(), new.clone());
+                if files.insert(change.path.clone(), new.clone()).is_none() {
+                    folded.count(&change.path, true);
+                }
             }
         }
         let message = run(command(&repo).args(["log", "-1", "--format=%B", commit, "--"]))?;
@@ -723,6 +728,46 @@ fn changes(repo: &Path, parent: &str, commit: &str) -> Result<Vec<Change>, Strin
     Ok(changes)
 }
 
+/// The files of a tree and the folders they are in, without regard to case: how many of the
+/// files have each, so that looking a path up does not scan them all.
+#[derive(Default)]
+struct Folded {
+    files: std::collections::HashMap<String, usize>,
+    folders: std::collections::HashMap<String, usize>,
+}
+
+impl Folded {
+    fn count(&mut self, path: &str, add: bool) {
+        let path = path.to_lowercase();
+        let step = |map: &mut std::collections::HashMap<String, usize>, key: &str| {
+            let held = map.entry(key.to_string()).or_default();
+            *held = if add {
+                *held + 1
+            } else {
+                held.saturating_sub(1)
+            };
+        };
+        for (at, _) in path.match_indices('/') {
+            step(&mut self.folders, &path[..at]);
+        }
+        step(&mut self.files, &path);
+    }
+
+    /// Whether a file other than `path` itself (`held`: the tree has it) is where it would go:
+    /// its case twin, a file in a folder of its name, or a file where one of its folders is.
+    fn taken(&self, path: &str, held: bool) -> bool {
+        let path = path.to_lowercase();
+        let has = |map: &std::collections::HashMap<String, usize>, key: &str| {
+            map.get(key).copied().unwrap_or_default()
+        };
+        has(&self.files, &path) > usize::from(held)
+            || has(&self.folders, &path) > 0
+            || path
+                .match_indices('/')
+                .any(|(at, _)| has(&self.files, &path[..at]) > 0)
+    }
+}
+
 /// Whether two paths are one, or one is a folder the other is in.
 fn overlaps(a: &str, b: &str) -> bool {
     let inside = |a: &str, b: &str| {
@@ -735,6 +780,7 @@ fn overlaps(a: &str, b: &str) -> bool {
 fn check(
     repo: &Path,
     change: &Change,
+    size: Option<u64>,
     left: &[String],
     files: &Files,
     limits: Limits,
@@ -756,15 +802,32 @@ fn check(
     if !["100644", "100755", "120000"].contains(&new.mode.as_str()) {
         return Err(format!("{path}: only files and links can be returned"));
     }
-    let size = sizes(repo, std::iter::once(new.sha.as_str()))?;
-    if size
-        .first()
-        .is_none_or(|size| *size > limits.max_file_bytes)
-    {
+    if size.is_none_or(|size| size > limits.max_file_bytes) {
         return Err(format!("{path}: it is over the size limit"));
     }
     if new.mode == "120000" && link_leads_out(path, &checkpoints::blob(repo, &new.sha)?) {
         return Err(format!("{path}: a link leading out of the project"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod folded_tests {
+    use super::Folded;
+
+    #[test]
+    fn a_place_is_taken_by_a_case_twin_a_folder_or_a_parent_file() {
+        let mut folded = Folded::default();
+        folded.count("src/Lib.rs", true);
+        assert!(!folded.taken("src/Lib.rs", true), "the file itself");
+        assert!(folded.taken("src/lib.rs", false), "a case twin");
+        assert!(folded.taken("SRC", false), "a folder is there");
+        assert!(
+            folded.taken("src/lib.rs/more", false),
+            "a file is in the way"
+        );
+        assert!(!folded.taken("src/other.rs", false));
+        folded.count("src/Lib.rs", false);
+        assert!(!folded.taken("src", false), "the folder went with its file");
+    }
 }

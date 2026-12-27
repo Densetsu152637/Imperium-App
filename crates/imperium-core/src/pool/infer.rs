@@ -24,8 +24,8 @@ use tokio::time::Instant;
 
 use super::Pool;
 use super::availability;
-use super::requests::{CANCEL, PART, REPLY, Requester};
 use super::lock;
+use super::requests::{CANCEL, PART, REPLY, Requester};
 use crate::DaemonState;
 
 /// Starts the reply of a worker whose user is using it; the sender then runs the call itself.

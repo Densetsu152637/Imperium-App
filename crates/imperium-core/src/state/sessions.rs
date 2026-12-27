@@ -753,38 +753,30 @@ impl DaemonState {
     }
 
     /// The folders outside `sessions/` that hold session `id`'s text: its workflow run's
-    /// journal and its hand-over stage.
+    /// journal and its hand-over stage and project files.
     fn run_and_stage_dirs(&self, id: &str) -> impl Iterator<Item = PathBuf> {
         let data = self.paths.data_dir();
-        let stage = data
-            .join(super::protect::HANDOVER_DIR)
-            .join(format!("{id}.stage"));
+        let handover = data.join(super::protect::HANDOVER_DIR);
+        let pieces = [
+            handover.join(format!("{id}.stage")),
+            handover.join(format!("{id}.files")),
+        ];
         crate::workflow_runs::journal::dir(data, id)
             .into_iter()
-            .chain([stage])
+            .chain(pieces)
     }
 
-    /// Removes what is left of an erased session's own storage beside its journal; whether
-    /// anything was there. A failure is named in `failed`.
-    fn sweep_erased(&self, id: &str, failed: &mut Vec<String>) -> bool {
+    /// The files and the folders of `id`'s transcript and its other storage beside the journal.
+    fn erasable(&self, id: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
         let sessions = self.paths.data_dir().join("sessions");
         let journal = sessions.join(format!("{id}.jsonl"));
-        let mut found = false;
-        let mut note = |path: &Path, result: std::io::Result<()>| match result {
-            Ok(()) => found = true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => failed.push(format!("{}: {error}", path.display())),
-        };
         // The conversation with the copies its replacement leaves beside it: an erased
         // session keeps none of them.
         let mut files = vec![journal.clone(), sessions.join(format!("{id}.turns.jsonl"))];
         files.extend(imperium_engine::conversation_files(&journal));
         files.push(imperium_engine::sent_file(&journal));
         files.extend(imperium_engine::key_and_lock_files(&journal));
-        for path in files {
-            note(&path, std::fs::remove_file(&path));
-        }
-        for path in [
+        let dirs = [
             imperium_engine::segments_dir(&journal),
             imperium_engine::agents_dir(&journal),
             imperium_engine::results_dir(&journal),
@@ -793,7 +785,31 @@ impl DaemonState {
         ]
         .into_iter()
         .chain(self.run_and_stage_dirs(id))
-        {
+        .collect();
+        (files, dirs)
+    }
+
+    /// Whether anything of session `id` is still on disk.
+    #[cfg(feature = "handover")]
+    pub(super) fn has_session_files(&self, id: &str) -> bool {
+        let (files, dirs) = self.erasable(id);
+        self.meta_path(id).exists() || files.iter().chain(&dirs).any(|path| path.exists())
+    }
+
+    /// Removes what is left of an erased session's own storage beside its journal; whether
+    /// anything was there. A failure is named in `failed`.
+    pub(super) fn sweep_erased(&self, id: &str, failed: &mut Vec<String>) -> bool {
+        let mut found = false;
+        let mut note = |path: &Path, result: std::io::Result<()>| match result {
+            Ok(()) => found = true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => failed.push(format!("{}: {error}", path.display())),
+        };
+        let (files, dirs) = self.erasable(id);
+        for path in files {
+            note(&path, std::fs::remove_file(&path));
+        }
+        for path in dirs {
             note(&path, std::fs::remove_dir_all(&path));
         }
         found

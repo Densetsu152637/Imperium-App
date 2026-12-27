@@ -62,6 +62,20 @@ struct Offer {
     prepared: snapshot::Prepared,
 }
 
+/// Takes the snapshot of `options` with every secret `session` can reach looked for, in place
+/// of the look `options` came with. Nothing is offered when the stored secrets cannot be read.
+fn scanned_snapshot(
+    daemon: &DaemonState,
+    session: &str,
+    options: &snapshot::Options<'_>,
+) -> Result<snapshot::Prepared, String> {
+    let scan = FinalScan::of_session(daemon, session).map_err(|error| error.to_string())?;
+    snapshot::prepare(&snapshot::Options {
+        known: &|bytes| scan.bytes_hold_secret(bytes),
+        ..*options
+    })
+}
+
 /// Makes the snapshot that would be sent. Nothing leaves this computer but the question which
 /// earlier snapshot the worker still holds.
 pub(super) async fn offer(
@@ -89,25 +103,23 @@ pub(super) async fn offer(
     let (id, project, guarded) = (peer.id.clone(), ask.project.clone(), ask.guarded);
     let (asking, session) = (Arc::clone(&daemon), ask.session.clone());
     let prepared = tokio::task::spawn_blocking(move || {
-        let keep = BTreeSet::new();
-        // Nothing is offered when the stored secrets cannot be read.
-        let scan = FinalScan::of_session(&asking, &session).map_err(|error| error.to_string())?;
-        snapshot::prepare(&snapshot::Options {
-            data: &data,
-            peer: &id,
-            project: &project,
-            writer: false,
-            keep: &keep,
-            guarded: &|path| guarded(path),
-            known: &|bytes| {
-                scan.bytes_hold_secret(bytes)
-                    || (std::str::from_utf8(bytes).is_ok() && scan.text_holds_secret(bytes))
+        scanned_snapshot(
+            &asking,
+            &session,
+            &snapshot::Options {
+                data: &data,
+                peer: &id,
+                project: &project,
+                writer: false,
+                keep: &BTreeSet::new(),
+                guarded: &|path| guarded(path),
+                known: &|_| false,
+                held: held.as_deref(),
+                cap: None,
+                #[cfg(test)]
+                unfiltered: false,
             },
-            held: held.as_deref(),
-            cap: None,
-            #[cfg(test)]
-            unfiltered: false,
-        })
+        )
     })
     .await
     .map_err(|_| "the snapshot could not be made".to_string())??;
@@ -385,6 +397,74 @@ fn cancel_there(requester: Requester, task_id: String) {
 
 #[cfg(test)]
 mod tests {
+    /// A stored value with no shape of a token is known only from the store: the offer must
+    /// look for it, both in the filter and in the final scan.
+    #[test]
+    fn an_offer_leaves_out_a_stored_value_that_has_no_token_shape() {
+        use imperium_config::{DirectorySecrets, SecretStore as _};
+
+        const STORED: &str = "internal value of the billing database";
+        let root = tempfile::tempdir().unwrap();
+        let (data, project) = (root.path().join("data"), root.path().join("project"));
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("settings.yaml"), format!("db: {STORED}\n")).unwrap();
+        std::fs::write(project.join("kept.txt"), "kept\n").unwrap();
+        for args in [
+            &["init", "--quiet"][..],
+            &["add", "-A"],
+            &["commit", "--quiet", "-m", "one"],
+        ] {
+            let done = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&project)
+                .args(["-c", "user.name=a", "-c", "user.email=a@example.invalid"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(done.success(), "git {args:?}");
+        }
+        let secrets = Arc::new(DirectorySecrets::new(root.path().join("secrets")));
+        let name: SecretName = "billing-db".parse().unwrap();
+        secrets.store(&name, STORED).unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let paths = imperium_config::Paths::under(&root.path().join("home"));
+        let daemon = DaemonState::with_secrets(paths, settings, None, secrets);
+        let take = |unfiltered| {
+            scanned_snapshot(
+                &daemon,
+                "s1",
+                &snapshot::Options {
+                    data: &data,
+                    peer: "0123abcd",
+                    project: &project,
+                    writer: false,
+                    keep: &BTreeSet::new(),
+                    guarded: &|_| false,
+                    known: &|_| false,
+                    held: None,
+                    cap: None,
+                    unfiltered,
+                },
+            )
+        };
+
+        let prepared = take(false).unwrap();
+        assert_eq!(prepared.sent, ["kept.txt"]);
+        assert!(
+            prepared
+                .left_out
+                .iter()
+                .any(|left| left.path == "settings.yaml" && left.reason == "holds a secret"),
+            "{:?}",
+            prepared.left_out
+        );
+        assert!(take(true).is_err(), "the final scan did not look for it");
+    }
+
     use super::*;
 
     fn request(command: &str, digest: Option<&str>) -> Value {

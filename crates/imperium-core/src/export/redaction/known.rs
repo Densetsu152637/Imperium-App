@@ -260,6 +260,42 @@ fn remote_records(state: &DaemonState) -> Result<Vec<PathBuf>, RedactionError> {
     Ok(records)
 }
 
+/// The token names of the servers saved in the desktop app (`<config>/desktop/servers`).
+fn desktop_server_names(config: &Path) -> Result<Vec<String>, RedactionError> {
+    let unreadable = || RedactionError::Unreadable("the desktop app's saved servers".into());
+    let entries = match std::fs::read_dir(config.join("desktop").join("servers")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(unreadable()),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|_| unreadable())?.path();
+        let file = file_name(&path);
+        if !(file.starts_with("server-") && file.ends_with(".json")) {
+            continue;
+        }
+        let Some(profile) = read_json(path)? else {
+            continue;
+        };
+        let target = &profile["target"];
+        // An SSH profile stores no token here.
+        if target["kind"] != "tls" {
+            continue;
+        }
+        let name = target["pin"]
+            .as_str()
+            .and_then(|pin| pin.parse::<imperium_client::SpkiPin>().ok())
+            .zip(profile["name"].as_str().zip(target["url"].as_str()))
+            .and_then(|(pin, (name, url))| {
+                imperium_config::desktop_server_secret(name, url, &pin.to_string())
+            })
+            .ok_or_else(unreadable)?;
+        names.push(name.to_string());
+    }
+    Ok(names)
+}
+
 /// A JSON file of the daemon's; `None` when there is none.
 fn read_json(path: PathBuf) -> Result<Option<Value>, RedactionError> {
     let unreadable = || RedactionError::Unreadable(file_name(&path));
@@ -288,6 +324,7 @@ fn names(
             .filter_map(|record| record.file_stem()?.to_str())
             .map(|remote| format!("remote.{remote}.token")),
     );
+    names.extend(desktop_server_names(&state.config_dir())?);
     let mut servers = mentioned.clone();
     let mut plugin_dirs = vec![state.config_dir().join("plugins")];
 

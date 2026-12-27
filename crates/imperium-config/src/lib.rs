@@ -18,6 +18,7 @@ pub mod autostart;
 mod budgets;
 mod build_profile;
 mod cloud_endpoint;
+mod desktop_servers;
 mod endpoints;
 mod environment;
 pub mod hook_approvals;
@@ -94,6 +95,7 @@ pub use registry::{
 };
 pub use sealed::{open_sealed, seal, write_sealed_file};
 mod push_seal;
+pub use desktop_servers::desktop_server_secret;
 pub use push_seal::{PushTitle, open_push, seal_push};
 pub use secret_owners::{
     CLOUD_KEY_SECRET, RESERVED_SECRET_PREFIX, SecretUser, cloud_secret, connector_owns,

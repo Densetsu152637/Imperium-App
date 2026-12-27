@@ -9,7 +9,7 @@ use imperium_config::{PoolAvailability, PoolGpuUse, PoolWorkerSettings};
 use imperium_protocol::methods::PoolUnavailable;
 
 use super::activity::{self, Idle, Power};
-use super::worker::Worker;
+use super::worker::{State, Worker};
 use crate::DaemonState;
 /// The user's own use of this computer, apart from their sessions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,8 +80,12 @@ pub(super) fn yields(daemon: &DaemonState, worker: &Worker) -> Option<&'static s
     if let Some(activity) = user_activity(daemon) {
         return Some(activity.words());
     }
-    (!state.on_battery && activity::sample().power == Power::Battery)
-        .then_some("it runs on battery")
+    on_battery_against_choice(&state, activity::sample().power).then_some("it runs on battery")
+}
+
+/// Whether the computer runs on battery and the worker's own setting does not allow that.
+fn on_battery_against_choice(state: &State, power: Power) -> bool {
+    !state.on_battery && power == Power::Battery
 }
 
 /// Why this computer takes no work now; `None` when it does.
@@ -205,5 +209,74 @@ mod tests {
             yields(&daemon, &worker),
             Some("this computer takes no pool work now")
         );
+    }
+
+    /// A call already running looks again at both: the pause, and a turn of the user's own.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pause_and_the_users_own_turn_each_stop_a_running_call() {
+        const NOT_NOW: Option<&str> = Some("this computer takes no pool work now");
+        // It takes connections and never answers, so a turn goes on.
+        let model = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let config = format!(
+            "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"http://{}/v1\"\n\
+             [workflow]\nenabled = false\n[memory]\nenabled = false\n",
+            model.local_addr().unwrap()
+        );
+        let mut settings = imperium_config::Config::from_layers([
+            imperium_config::Layer::defaults(),
+            imperium_config::Layer::new(
+                imperium_config::Source::User("test".into()),
+                config.parse().unwrap(),
+            ),
+        ])
+        .settings()
+        .unwrap();
+        // Whoever is at this machine's keyboard or GPU does not decide the test.
+        settings.pool.worker.when = PoolAvailability::Always;
+        settings.pool.worker.gpu = PoolGpuUse::Share;
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let daemon = DaemonState::with_secrets(
+            imperium_config::Paths::under(home.path()),
+            settings,
+            None,
+            std::sync::Arc::new(imperium_config::MemorySecrets::new()),
+        );
+        let loopback = "127.0.0.1:0".parse().unwrap();
+        crate::pool::enable(&daemon, true, Some(loopback), Some(true))
+            .await
+            .unwrap();
+        let pool = crate::pool::of(&daemon).unwrap();
+        assert_eq!(yields(&daemon, &pool.worker), None);
+
+        crate::pool::pause(&daemon, true).await.unwrap();
+        assert_eq!(yields(&daemon, &pool.worker), NOT_NOW);
+        crate::pool::pause(&daemon, false).await.unwrap();
+        assert_eq!(yields(&daemon, &pool.worker), None);
+
+        let (session, _events) = daemon
+            .create_session(&project.path().display().to_string(), None)
+            .unwrap();
+        session.send("a turn of my own".into()).unwrap();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while daemon.working_sessions().0 == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the turn starts");
+        assert_eq!(yields(&daemon, &pool.worker), NOT_NOW);
+    }
+
+    #[test]
+    fn a_running_call_follows_the_battery_choice_of_the_worker() {
+        let refused = State::default();
+        assert!(on_battery_against_choice(&refused, Power::Battery));
+        assert!(!on_battery_against_choice(&refused, Power::Mains));
+        let allowed = State {
+            on_battery: true,
+            ..State::default()
+        };
+        assert!(!on_battery_against_choice(&allowed, Power::Battery));
     }
 }

@@ -28,6 +28,8 @@ With `handover.files` on for both computers and a project that is a Git reposito
 - A folder without Git, or a far side that takes no files: the preview says the files stay here.
 - Changes to `.gitattributes`, `.gitmodules` or `.lfsconfig` are held until "Accept the Git settings files".
 - Returned files that are refused: the conversation still returns and says why.
+- A new hand-over while the last copy was not erased is refused. If that computer is gone for good, "That computer
+  is gone: forget the copy there" allows the next hand-over.
 - A daemon without hand-over shows no actions, and says so for a session that is away.
 
 ## Accessibility and variants
@@ -38,3 +40,4 @@ All actions are buttons; confirmations put the focus on Cancel.
 
 - 2026-12-27 Added with the desktop actions. The journey is unwalked.
 - 2026-12-27 Project files can go along and come back. Steps 6 to 8 are unwalked.
+- 2026-12-27 After "Bring back" the transcript shows the turns done there; a lost copy can be forgotten. Unwalked.

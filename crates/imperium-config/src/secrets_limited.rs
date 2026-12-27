@@ -64,6 +64,10 @@ impl LimitedSecrets {
 impl Sealed for LimitedSecrets {}
 
 impl SecretStore for LimitedSecrets {
+    fn kept_inside(&self, folder: &std::path::Path) -> bool {
+        self.inner.kept_inside(folder)
+    }
+
     fn load_raw(
         &self,
         name: &SecretName,

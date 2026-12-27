@@ -148,7 +148,7 @@ impl DaemonState {
         if old && record.state == State::Far(Far::Staged) {
             record.state = State::Far(Far::Tombstone(Ended::NeverActivated));
             self.put_handover(id, &record, "expired")?;
-            let _ = std::fs::remove_dir_all(self.stage_dir(id));
+            self.drop_pieces(id);
         }
         Ok(Some(record))
     }
@@ -342,7 +342,7 @@ impl DaemonState {
         let Some(mut record) = self.far_record(id)? else {
             if matches!(request, Request::Cancel(_)) {
                 // An upload that stopped half way left its pieces and no record.
-                let _ = std::fs::remove_dir_all(self.stage_dir(id));
+                self.drop_pieces(id);
                 return Ok(self.status_of(None));
             }
             return Err("nothing was handed over under this id".into());
@@ -376,7 +376,9 @@ impl DaemonState {
         record.state = State::Far(side.state);
         record.epoch = side.epoch;
         self.put_handover(id, &record, event)?;
-        if state != Far::Active {
+        if matches!(side.state, Far::Tombstone(_)) {
+            self.drop_pieces(id);
+        } else if state != Far::Active {
             // The pieces going either way are of an earlier step.
             let _ = std::fs::remove_dir_all(self.stage_dir(id));
         }
@@ -545,7 +547,12 @@ impl DaemonState {
         let Some(mut record) = self.far_record(id)? else {
             return Err("this session was not handed over to this computer".into());
         };
-        let done = record.state == State::Far(Far::Tombstone(Ended::Returned));
+        // `kept` of this epoch too: the operator's erase may have stopped half way, and only a
+        // close that finishes it may tell home that the copy is gone.
+        let done = matches!(
+            record.state,
+            State::Far(Far::Tombstone(Ended::Returned | Ended::Kept))
+        );
         if record.epoch != epoch || !(done || record.state == State::Far(Far::Frozen)) {
             return Err("only a frozen session of this epoch is closed".into());
         }
@@ -558,8 +565,7 @@ impl DaemonState {
         }
         // Also the retry after a crash between the tombstone and the erasing.
         self.erase_handed_over(id)?;
-        let _ = std::fs::remove_dir_all(self.stage_dir(id));
-        let _ = std::fs::remove_dir_all(self.files_dir(id));
+        self.drop_pieces(id);
         Ok(self.status_of(Some(&record)))
     }
 
@@ -573,35 +579,52 @@ impl DaemonState {
             State::Far(Far::Staged) => Ended::NeverActivated,
             State::Far(Far::Active | Far::Frozen) => Ended::Kept,
             // An erasing that failed or was cut off half way is finished.
-            State::Far(Far::Tombstone(ended)) if self.meta_path(id).exists() => ended,
+            State::Far(Far::Tombstone(ended)) if self.has_session_files(id) => ended,
             _ => return Err("there is nothing left to erase".into()),
         };
         record.state = State::Far(Far::Tombstone(ended));
         self.put_handover(id, &record, "erased")?;
         self.erase_handed_over(id)?;
-        let _ = std::fs::remove_dir_all(self.stage_dir(id));
+        self.drop_pieces(id);
         Ok(())
+    }
+
+    /// The staged conversation and the project files on their way either way.
+    fn drop_pieces(&self, id: &str) {
+        let _ = std::fs::remove_dir_all(self.stage_dir(id));
+        let _ = std::fs::remove_dir_all(self.files_dir(id));
     }
 
     /// Deletes a handed-over session, loaded or only on disk.
     fn erase_handed_over(&self, id: &str) -> Result<(), String> {
         let path = self.meta_path(id);
-        if !path.exists() {
-            return Ok(());
+        if path.exists() {
+            if let Some(session) = self.session(id) {
+                session.stop();
+            } else if !self.is_archived(id) {
+                let meta = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|text| serde_json::from_str(&text).ok())
+                    .ok_or("the record of the session cannot be read")?;
+                self.remember_archived(id, &meta, &self.journal_path(id));
+            }
+            self.delete_session_frozen(id, false)?;
         }
-        if self.session(id).is_none() && !self.is_archived(id) {
-            let meta = std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|text| serde_json::from_str(&text).ok())
-                .ok_or("the record of the session cannot be read")?;
-            self.remember_archived(id, &meta, &self.journal_path(id));
+        // The transcript: deleting a session keeps it, erasing must not. Runs without the meta
+        // record too, to finish an erasing that was cut off.
+        let mut left = Vec::new();
+        self.sweep_erased(id, &mut left);
+        if left.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("these could not be removed: {}", left.join("; ")))
         }
-        self.delete_session_frozen(id, false).map(drop)
     }
 
     /// Drops what no call will come for: a staged copy that is too old, and the pieces of an
     /// upload that stopped before it left a record.
     pub(crate) fn sweep_handovers(&self) {
+        self.check_handover_restore();
         let _lock = self.handover_lock();
         for (id, record) in self.handover_records() {
             if record.state == State::Far(Far::Staged)
@@ -615,10 +638,25 @@ impl DaemonState {
         };
         for entry in entries.flatten() {
             let name = entry.file_name();
-            let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".stage")) else {
+            let Some(name) = name.to_str() else {
                 continue;
             };
-            if !self.record_path(id).exists() && older_than(&entry.path(), STAGED_FOR) {
+            let Some(id) = name
+                .strip_suffix(".stage")
+                .or_else(|| name.strip_suffix(".files"))
+            else {
+                continue;
+            };
+            // Nothing will come for the pieces of an ended hand-over, or of one that stopped
+            // before it left a record.
+            let ended = matches!(
+                load(&self.record_path(id)),
+                Loaded::Record(Record {
+                    state: State::Far(Far::Tombstone(_)),
+                    ..
+                })
+            );
+            if ended || (!self.record_path(id).exists() && older_than(&entry.path(), STAGED_FOR)) {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }
@@ -735,7 +773,12 @@ mod tests {
             std::fs::write(folder.path().join(index.to_string()), b"").unwrap();
         }
         let mut lines = Vec::new();
-        assert!(!list_folder(folder.path(), folder.path(), &mut lines));
+        assert!(!list_folder(
+            folder.path(),
+            folder.path(),
+            false,
+            &mut lines
+        ));
         assert_eq!(lines.len(), MOST_LISTED);
     }
 
@@ -755,8 +798,117 @@ mod tests {
         state.put_handover("s2", &record, "activated").unwrap();
         std::fs::create_dir_all(state.data_dir().join("sessions")).unwrap();
         std::fs::write(state.meta_path("s2"), r#"{"title":"t"}"#).unwrap();
-        std::fs::write(state.journal_path("s2"), "").unwrap();
-        state.far_erase("s2").unwrap();
-        assert!(!state.meta_path("s2").exists());
+        // Once with the meta record, once as an erasing that was cut off after it.
+        for round in 0..2 {
+            let sessions = state.data_dir().join("sessions");
+            let journal = state.journal_path("s2");
+            std::fs::write(&journal, "text").unwrap();
+            std::fs::write(sessions.join("s2.turns.jsonl"), "text").unwrap();
+            std::fs::create_dir_all(imperium_engine::segments_dir(&journal)).unwrap();
+            for path in imperium_engine::conversation_files(&journal) {
+                std::fs::write(path, "text").unwrap();
+            }
+            std::fs::create_dir_all(state.files_dir("s2")).unwrap();
+            state.far_erase("s2").unwrap();
+            assert!(!state.has_session_files("s2"), "round {round}");
+            assert!(!state.files_dir("s2").exists(), "round {round}");
+        }
+    }
+
+    #[test]
+    fn a_cancel_and_the_sweep_drop_the_project_files_too() {
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon(home.path());
+        state
+            .put_handover("s1", &record(Far::Staged), "staged")
+            .unwrap();
+        for dir in [state.stage_dir("s1"), state.files_dir("s1")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        state.far_request("s1", Request::Cancel(Epoch(2))).unwrap();
+        assert!(!state.stage_dir("s1").exists());
+        assert!(!state.files_dir("s1").exists());
+        std::fs::create_dir_all(state.files_dir("s1")).unwrap();
+        state.sweep_handovers();
+        assert!(
+            !state.files_dir("s1").exists(),
+            "an ended hand-over keeps nothing"
+        );
+    }
+
+    #[test]
+    fn a_cut_off_marker_write_is_finished_and_an_older_copy_is_still_a_restore() {
+        use crate::handover::Marker;
+        use imperium_config::SecretStore as _;
+
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon(home.path());
+        state
+            .put_handover("s1", &record(Far::Active), "activated")
+            .unwrap();
+        let name = state.marker_secret().unwrap();
+        // Only the outside copy of the next write made it to disk.
+        let next = Marker::after(state.inside_marker().as_ref(), &state.marker_records());
+        state
+            .secrets
+            .store(&name, &serde_json::to_string(&next).unwrap())
+            .unwrap();
+        state.check_handover_restore();
+        assert!(state.restored_ids().is_empty());
+        assert_eq!(state.inside_marker(), Some(next.clone()));
+        // A copy further ahead means that the data folder went back.
+        let later = Marker::after(Some(&next), &[]);
+        state
+            .secrets
+            .store(&name, &serde_json::to_string(&later).unwrap())
+            .unwrap();
+        state.check_handover_restore();
+        assert_eq!(state.restored_ids(), vec!["s1".to_string()]);
+    }
+
+    #[test]
+    fn a_staged_copy_that_is_too_old_is_swept_with_its_pieces() {
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon(home.path());
+        state
+            .put_handover("s1", &record(Far::Staged), "staged")
+            .unwrap();
+        for dir in [state.stage_dir("s1"), state.files_dir("s1")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let old = SystemTime::now() - STAGED_FOR - std::time::Duration::from_secs(3_600);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(state.record_path("s1"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        state.sweep_handovers();
+        assert!(!state.stage_dir("s1").exists());
+        assert!(!state.files_dir("s1").exists());
+        let expired = state.far_record("s1").unwrap().unwrap();
+        assert_eq!(
+            expired.state,
+            State::Far(Far::Tombstone(Ended::NeverActivated))
+        );
+    }
+
+    #[test]
+    fn a_close_agrees_to_the_whole_of_a_cut_list() {
+        let (home, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let state = daemon(home.path());
+        state
+            .put_handover("s1", &record(Far::Frozen), "frozen")
+            .unwrap();
+        std::fs::create_dir_all(state.data_dir().join("sessions")).unwrap();
+        let meta = serde_json::json!({ "own_folder": true, "project_dir": folder.path() });
+        std::fs::write(state.meta_path("s1"), meta.to_string()).unwrap();
+        for index in 0..=MOST_LISTED {
+            std::fs::write(folder.path().join(index.to_string()), b"").unwrap();
+        }
+        let mut shown = state.far_unreturned("s1").unwrap().unreturned;
+        assert_eq!(shown.pop().as_deref(), Some(NOT_ALL));
+        let cut = list_sha256(&shown);
+        assert!(state.far_close("s1", Epoch(2), Some(&cut)).is_err());
     }
 }

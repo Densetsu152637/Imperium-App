@@ -284,6 +284,12 @@ pub trait SecretStore: sealed::Sealed + Send + Sync + fmt::Debug {
         false
     }
 
+    /// Whether the store keeps its secrets as files under `folder`, so that a copy of that
+    /// folder carries them along.
+    fn kept_inside(&self, _folder: &std::path::Path) -> bool {
+        false
+    }
+
     /// The names of every secret the store holds, Imperium's own included, or `None` when it
     /// cannot list them (an OS keychain). Names only: a value still needs a load.
     fn stored_names(&self) -> Result<Option<Vec<SecretName>>, SecretError> {
