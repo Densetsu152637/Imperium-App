@@ -93,19 +93,31 @@ impl Agent {
     /// Resolves once this agent's running turn is asked to be cancelled; never for an agent
     /// whose turn is not cancelled this way.
     pub(in crate::agent) async fn cancelled(&self) {
-        if self.fork.is_some() {
-            return std::future::pending().await;
-        }
-        if self.id != ROOT_AGENT {
-            if !self.shared.escalation.bound() {
+        self.cancel_signalled().await;
+    }
+
+    /// [`Agent::cancelled`] as a future that borrows nothing of the agent, for a wait beside
+    /// one that borrows it mutably.
+    pub(in crate::agent) fn cancel_signalled(
+        &self,
+    ) -> impl std::future::Future<Output = ()> + Send + use<> {
+        // `None`: this turn is never cancelled this way.
+        let shared = (self.fork.is_none()
+            && (self.id == ROOT_AGENT || self.shared.escalation.bound()))
+        .then(|| Arc::clone(&self.shared));
+        let id = self.id.clone();
+        async move {
+            let Some(shared) = shared else {
                 return std::future::pending().await;
+            };
+            if id != ROOT_AGENT {
+                return shared.escalation.until_cancelled(&id).await;
             }
-            return self.shared.escalation.until_cancelled(&self.id).await;
-        }
-        let mut cancel = self.shared.controls.cancel_signal();
-        if cancel.wait_for(|cause| cause.is_some()).await.is_err() {
-            // The session is gone: nobody cancels anything any more.
-            std::future::pending::<()>().await;
+            let mut cancel = shared.controls.cancel_signal();
+            if cancel.wait_for(|cause| cause.is_some()).await.is_err() {
+                // The session is gone: nobody cancels anything any more.
+                std::future::pending::<()>().await;
+            }
         }
     }
 

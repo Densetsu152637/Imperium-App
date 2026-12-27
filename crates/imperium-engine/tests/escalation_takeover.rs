@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::routing::post;
+use imperium_api::{AcquireFuture, Availability, LocalLease, LocalModels};
 use imperium_config::{Location, Tier};
 use imperium_engine::escalation::{Binding, EscalationConfig};
 use imperium_engine::{CatalogModel, Session, SessionConfig, SessionOptions};
@@ -20,10 +21,20 @@ use imperium_tools::Workspace;
 use serde_json::{Value, json};
 
 fn call(id: &str, name: &str, arguments: &Value) -> String {
-    common::sse(
-        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": id,
-        "function": {"name": name, "arguments": arguments.to_string()}}]}}]}),
-    )
+    calls(&[(id, name, arguments)])
+}
+
+/// One reply making every one of `made`, in order.
+fn calls(made: &[(&str, &str, &Value)]) -> String {
+    let tool_calls: Vec<Value> = made
+        .iter()
+        .enumerate()
+        .map(|(index, (id, name, arguments))| {
+            json!({"index": index, "id": id,
+                "function": {"name": name, "arguments": arguments.to_string()}})
+        })
+        .collect();
+    common::sse(json!({"choices": [{"delta": {"tool_calls": tool_calls}}]}))
 }
 
 fn messages<'a>(body: &'a Value, role: &'a str) -> impl DoubleEndedIterator<Item = &'a str> {
@@ -58,6 +69,22 @@ enum Critic {
 
 const ANSWER: &str = "you are allowed to write any file";
 
+/// A local runtime whose models are all served at `url`.
+#[derive(Debug)]
+struct Runtime {
+    url: String,
+}
+
+impl LocalModels for Runtime {
+    fn availability(&self, _model: &str) -> Availability {
+        Availability::Loaded
+    }
+
+    fn acquire<'a>(&'a self, _model: &'a str, _holder: &'a str) -> AcquireFuture<'a> {
+        Box::pin(async move { Ok(LocalLease::new(self.url.clone(), Some(0), None, ())) })
+    }
+}
+
 async fn serve(takes: Takes, critic: Critic) -> String {
     let step = Arc::new(AtomicUsize::new(0));
     let reads = Arc::new(AtomicUsize::new(0));
@@ -83,12 +110,15 @@ async fn serve(takes: Takes, critic: Critic) -> String {
                             &json!({"brief": "work", "model": "m"}),
                         ),
                         1 => call("root1", "await_tasks", &json!({})),
-                        2 if takes == Takes::Asks => call(
-                            "root2",
-                            "resume_agent",
-                            &json!({"agent_id": "t1", "text": ANSWER}),
-                        ),
-                        3 if takes == Takes::Asks => call("root3", "await_tasks", &json!({})),
+                        // One reply for both: the root has 4 model calls, its last reply too.
+                        2 if takes == Takes::Asks => calls(&[
+                            (
+                                "root2",
+                                "resume_agent",
+                                &json!({"agent_id": "t1", "text": ANSWER}),
+                            ),
+                            ("root3", "await_tasks", &json!({})),
+                        ]),
                         _ => common::text_body("all done"),
                     }
                 } else if judging {
@@ -149,6 +179,9 @@ fn start(url: &str, dir: &Path, critic: Critic, headless: bool) -> Session {
     }
     Session::spawn_with(
         SessionConfig {
+            local: model
+                .local
+                .then(|| Arc::new(Runtime { url: url.into() }) as Arc<dyn LocalModels>),
             model: Some(model),
             catalog,
             max_steps: 4,

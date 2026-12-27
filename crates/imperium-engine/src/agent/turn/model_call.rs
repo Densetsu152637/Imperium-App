@@ -300,9 +300,8 @@ impl Agent {
             }
         };
         let mut stop = self.shared.controls.stop_signal();
-        // Only the root's own turn is cancelled this way.
-        let cancellable = self.id == ROOT_AGENT && self.fork.is_none();
-        let mut cancel = self.shared.controls.cancel_signal();
+        // The root's own turn, or a takeover's.
+        let cancelled = self.cancel_signalled();
         let streamed = tokio::select! {
             result = ticket.client.stream_seam(request, &seam, &mut on_delta) => {
                 if let (Ok(sent), Some(effort), None) = (&result, plan.effort, resume) {
@@ -315,7 +314,7 @@ impl Agent {
             () = maybe_signalled(self.pause.as_mut()) => Streamed::Paused,
             Ok(_) = stop.wait_for(|stopped| *stopped) => Streamed::Stopped,
             // Dropping the request ends the generation here too; the turn then ends.
-            Ok(_) = cancel.wait_for(|cause| cause.is_some()), if cancellable => Streamed::Stopped,
+            () = cancelled => Streamed::Stopped,
         };
         Streaming {
             streamed,
