@@ -19,6 +19,7 @@ pub use chat::{
     ReasoningStyle, SeamWire, StreamDelta, StreamFailure, stream_chat, stream_chat_deltas,
     stream_chat_seam, stream_chat_with, stream_completion, stream_failure,
 };
+pub use client::vllm_token_count;
 pub use client::{
     ChatClient, ChatClientBuilder, ChatClients, ChatFuture, DEFAULT_KIND, LlamaCpp,
     OpenAiCompatible, SeamFuture, TokenFuture, Tokenizer,

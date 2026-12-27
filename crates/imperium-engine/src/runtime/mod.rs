@@ -27,6 +27,14 @@ use imperium_protocol::session::SessionEvent;
 
 use crate::ResolvedModel;
 
+/// Whether `model` is served by the configured vLLM endpoint, whose tokenizer route differs.
+fn is_vllm(model: &ResolvedModel) -> bool {
+    model
+        .spec
+        .split_once(':')
+        .is_some_and(|(endpoint, _)| endpoint == imperium_config::VLLM_ENDPOINT)
+}
+
 pub(crate) use estimate::{content_tokens, message_tokens, prompt_tokens, text_tokens, whole};
 pub(crate) use holders::{Held, Route, TurnHolders};
 #[cfg(test)]
@@ -334,6 +342,9 @@ impl ModelRuntime {
         if model.local {
             return None;
         }
+        if is_vllm(model) {
+            return imperium_models::vllm_token_count(&model.endpoint, &model.model, text).await;
+        }
         let client = endpoint::client(
             &self.clients,
             &self.http,
@@ -342,6 +353,24 @@ impl ModelRuntime {
         )
         .ok()?;
         client.tokenizer()?.count_tokens(text).await.ok()
+    }
+
+    /// The tokens `model`'s chat template renders for `messages` (OpenAI wire shapes) and its
+    /// tokenizer counts; `None` where either is missing. Never takes a slot or loads a model.
+    pub(crate) async fn template_tokens(
+        &self,
+        model: &ResolvedModel,
+        messages: &serde_json::Value,
+    ) -> Option<u64> {
+        if model.local || is_vllm(model) {
+            return None;
+        }
+        let client = self.endpoint_client(model).ok()?;
+        client
+            .tokenizer()?
+            .template_tokens(messages, &[])
+            .await
+            .ok()
     }
 
     /// A client for `model`'s endpoint with no lease, to ask a hosted server about itself.

@@ -2872,3 +2872,11 @@ lists the replies nothing asked for.
 
 The harness reads `prompt` and `subagent_replay` and echoes the rest back as `task.raw` for the
 scorer to use. The prompt is sent as the one user message of the run.
+
+## Token counts for Ratio programs (implemented)
+
+A program's count is `Exact` when the named model's own tokenizer answers: bare text through
+`/tokenize` (vLLM takes `{"model", "prompt"}` there), a rendered request through
+`/apply-template` and then `/tokenize`. Otherwise it is `Estimated`: a supervised local model
+(asking would take a slot), no tokenizer, a 404, error or 5 s timeout, or a rendered request on
+vLLM. Labelled text is never sent to a hosted endpoint, and no redirect is followed.

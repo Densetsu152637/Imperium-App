@@ -367,6 +367,15 @@ impl Tokenizer for LlamaCpp {
     }
 }
 
+/// vLLM's token count of `text`, over a client that follows no redirect; `None` when the server
+/// does not answer it within the tokenizer's timeout.
+pub async fn vllm_token_count(endpoint: &Endpoint, model: &str, text: &str) -> Option<u64> {
+    let http = local_client(&endpoint.base_url).unwrap_or_else(no_redirect_client);
+    llamacpp::vllm_count_tokens(&http, endpoint, model, text)
+        .await
+        .ok()
+}
+
 /// Builds a client for an endpoint, sharing the session's HTTP client.
 pub type ChatClientBuilder =
     Box<dyn Fn(&reqwest::Client, Endpoint) -> Arc<dyn ChatClient> + Send + Sync>;
@@ -625,6 +634,32 @@ mod tests {
         ] {
             assert!(!is_loopback(bad, &lo), "{bad}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_vllm_count_is_the_servers_and_a_404_is_none() {
+        let app = axum::Router::new().route(
+            "/tokenize",
+            axum::routing::post(
+                |axum::Json(body): axum::Json<serde_json::Value>| async move {
+                    assert_eq!(body["add_special_tokens"], false);
+                    axum::Json(serde_json::json!({"count": 5, "tokens": [1, 2, 3, 4, 5]}))
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let endpoint = Endpoint {
+            base_url: base.clone(),
+            api_key: None,
+        };
+        assert_eq!(vllm_token_count(&endpoint, "m", "text").await, Some(5));
+        let missing = Endpoint {
+            base_url: format!("{base}/nowhere/v1"),
+            api_key: None,
+        };
+        assert_eq!(vllm_token_count(&missing, "m", "text").await, None);
     }
 
     #[test]

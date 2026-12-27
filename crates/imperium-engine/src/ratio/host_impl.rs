@@ -74,7 +74,7 @@ impl Host for RatioHost {
 
     fn count_tokens(
         self: Arc<Self>,
-        frame: FrameCtx,
+        _frame: FrameCtx,
         cx: Option<EffectCtx>,
         model: ModelRef,
         what: Countable,
@@ -82,18 +82,23 @@ impl Host for RatioHost {
         if let Some(cx) = &cx {
             self.ask(cx);
         }
-        let estimated = |text: &str| TokenCount {
-            tokens: estimate_tokens(text),
-            method: CountMethod::Estimated,
-        };
-        // The tokenizer counts bare text. A rendered request goes through no chat template here,
-        // so its count is an estimate however it is made.
-        let (text, labelled, bare) = match what {
+        // Bare text goes to the tokenizer; a rendered request goes through the server's chat
+        // template first (`/apply-template`), and is only an estimate without one.
+        let (text, labelled, wire) = match what {
             Countable::Text(t) => {
                 let labelled = t.is_labelled();
-                (t.value, labelled, true)
+                (t.value, labelled, None)
             }
-            Countable::Rendered(r) => (models::rendered_text(&r), !r.labels().is_empty(), false),
+            Countable::Rendered(r) => {
+                let wire = models::chat_messages(&r).map(|messages| {
+                    serde_json::Value::Array(messages.iter().map(|m| m.to_wire()).collect())
+                });
+                (
+                    models::rendered_text(&r),
+                    !r.labels().is_empty(),
+                    Some(wire),
+                )
+            }
         };
         // A local model has no tokenizer to ask without taking a slot: its count is the native
         // loop's estimate, margin and overheads included.
@@ -103,28 +108,32 @@ impl Host for RatioHost {
                 method: CountMethod::Estimated,
             }));
         }
-        let Some(entry) = self.frame_model(&frame).cloned() else {
-            return ready(Ok(estimated(&text)));
+        let estimate = TokenCount {
+            tokens: estimate_tokens(&text),
+            method: CountMethod::Estimated,
         };
-        // The tokenizer is the frame's model's: a count for another model is an estimate.
-        let own = self.model(&model.0).is_ok_and(|m| m.name == entry.name);
-        if !bare || !own {
-            return ready(Ok(estimated(&text)));
-        }
+        let Ok(entry) = self.model(&model.0).cloned() else {
+            return ready(Ok(estimate));
+        };
         // A secret is never sent to a hosted model's tokenizer: it is estimated instead.
         if labelled && entry.location != Location::Local {
-            return ready(Ok(estimated(&text)));
+            return ready(Ok(estimate));
         }
         self.spawn(async move {
-            match entry.count_tokens(&text).await {
-                // The model's own tokenizer, through its server.
-                Some(n) => Ok(TokenCount {
-                    tokens: n,
+            // The model's own tokenizer, through its server.
+            let counted = match wire {
+                None => entry.count_tokens(&text).await,
+                Some(Ok(messages)) => entry.template_tokens(&messages).await,
+                Some(Err(_)) => None,
+            };
+            Ok(match counted {
+                Some(tokens) => TokenCount {
+                    tokens,
                     method: CountMethod::Exact,
-                }),
+                },
                 // No tokenizer, or the server could not count: the estimate, as the engine does.
-                None => Ok(estimated(&text)),
-            }
+                None => estimate,
+            })
         })
     }
 
