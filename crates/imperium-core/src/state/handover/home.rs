@@ -164,6 +164,85 @@ fn to_append(have: &[Value], far: &[Value], sent: usize, epoch: Epoch) -> Vec<Va
         .collect()
 }
 
+/// The hosted models the returned events show were called, each once, in order.
+fn hosted_models(added: &[Value], is_local: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut specs: Vec<String> = Vec::new();
+    for line in added {
+        if line["event"]["type"] != "model_call_completed" {
+            continue;
+        }
+        let Some(spec) = line["event"]["model"].as_str() else {
+            continue;
+        };
+        if !is_local(spec) && !specs.iter().any(|had| had == spec) {
+            specs.push(spec.to_string());
+        }
+    }
+    specs
+}
+
+/// The notice written when a session comes back.
+fn returned_notice(computer: &str, specs: &[String]) -> String {
+    let providers: Vec<&str> = specs
+        .iter()
+        .map(|spec| {
+            spec.split_once(':')
+                .map_or(spec.as_str(), |(provider, _)| provider)
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut text = format!("Back from `{computer}`. Its copy is still there.");
+    for provider in providers {
+        text.push_str(&format!(
+            " Messages were sent to `{provider}` there. Imperium cannot take them back; \
+             `{provider}`'s own rules decide how long they are kept."
+        ));
+    }
+    text
+}
+
+/// What the preview says about the files on this side.
+fn work_lines(root: &Path) -> Vec<String> {
+    use crate::safe_git;
+    let Some(top) = safe_git::toplevel(root) else {
+        return vec!["Here: the folder is not a Git repository".into()];
+    };
+    let commit = safe_git::head(&top).map_or_else(
+        || "no commit".to_string(),
+        |sha| sha.chars().take(12).collect(),
+    );
+    let branch = safe_git::run(safe_git::command(&top).args(["rev-parse", "--abbrev-ref", "HEAD"]))
+        .map_or_else(|_| "unknown".to_string(), |out| safe_git::text(&out));
+    let changes = safe_git::run(&mut safe_git::status(&top)).map_or_else(
+        |_| "unknown".to_string(),
+        |out| safe_git::text(&out).lines().count().to_string(),
+    );
+    vec![
+        format!("Here: branch {branch}, commit {commit}, uncommitted changes: {changes}"),
+        "There: a new empty folder; no branch, commit or files go along".into(),
+    ]
+}
+
+/// Cuts off a last line that a crash left half written, so appending does not join onto it.
+fn drop_torn_line(journal: &Path) -> std::io::Result<()> {
+    let bytes = match std::fs::read(journal) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if bytes.is_empty() || bytes.ends_with(b"\n") {
+        return Ok(());
+    }
+    let whole = bytes
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |end| end + 1);
+    let file = std::fs::OpenOptions::new().write(true).open(journal)?;
+    file.set_len(whole as u64)?;
+    file.sync_all()
+}
+
 /// Home's conversation with what was added there; the far one whole when it was compacted,
 /// since its text is no longer the same messages.
 fn conversation(
@@ -182,6 +261,11 @@ fn conversation(
 }
 
 impl DaemonState {
+    /// Whether `id` was handed over and runs on the other computer.
+    pub(crate) fn handover_away(&self, id: &str) -> bool {
+        matches!(self.home_record(id), Ok(Some((_, side))) if side.state == Home::Away)
+    }
+
     async fn connect_remote(&self, name: &str) -> Result<(Client, String), String> {
         if !plain(name) {
             return Err("that is not the name of a saved remote".into());
@@ -321,18 +405,37 @@ impl DaemonState {
         let (state, session) = (Arc::clone(&self), id.clone());
         let report = off_thread(move || state.handover_report(&session)).await?;
         let size = std::fs::metadata(self.journal_path(&id)).map_or(0, |found| found.len());
-        let masked = serde_json::to_string(&report.counts).map_err(say)?;
+        let masked: u64 = report
+            .counts
+            .iter()
+            .map(|found| u64::from(found.count))
+            .sum();
+        let session = self.session(&id).ok_or("the session is not running")?;
+        let root = session.workspace().root().to_path_buf();
+        let work = off_thread(move || Ok(work_lines(&root))).await?;
+        let model = session
+            .model()
+            .unwrap_or_else(|| "none chosen yet".to_string());
+        let mut lines = vec![
+            format!("Computer: {} ({remote}), reached {how}", hello.computer),
+            format!("Conversation size: {size} bytes"),
+            format!("known secrets and passages that look like secrets are masked: {masked}"),
+            "other secrets may be in the text unnoticed".into(),
+        ];
+        lines.extend(work);
+        lines.extend([
+            "Tools, connectors and secrets: none go along, and what is there was not checked"
+                .into(),
+            "Rules there: that computer's default permissions; no allowance goes along".into(),
+            format!(
+                "Model there: {model}, if that computer has it; it may be hosted and will read \
+                 the whole conversation"
+            ),
+            "The operator of that computer can read all of it".into(),
+        ]);
         Ok(HandoverPreview {
             token,
-            lines: vec![
-                format!("Computer: {} ({remote}), reached {how}", hello.computer),
-                format!("Conversation: {size} bytes"),
-                format!("known secrets and passages that look like secrets are masked: {masked}"),
-                "other secrets may be in the text unnoticed".into(),
-                "Rules there: that computer's default permissions; no allowance goes along".into(),
-                "Model there: the one the conversation names, if that computer has it; it may be hosted".into(),
-                "the operator of that computer can read all of it".into(),
-            ],
+            lines,
             left_out: vec!["project files are not sent".into()],
             ..HandoverPreview::default()
         })
@@ -578,6 +681,7 @@ impl DaemonState {
             return Err("the other computer's history no longer starts with what was sent".into());
         }
         let journal = self.journal_path(id);
+        drop_torn_line(&journal).map_err(say)?;
         let have = lines_of(std::fs::read(&journal).ok().as_ref());
         let added = to_append(&have, &far_events, sent_events.len(), epoch);
         let compacted = added
@@ -622,25 +726,38 @@ impl DaemonState {
         for line in &added {
             text.push_str(&format!("{line}\n"));
         }
-        let notice = AgentEvent {
-            agent_id: ROOT_AGENT.to_string(),
-            event: SessionEvent::Notice {
-                message: format!(
-                    "Back from {computer}. What was sent there cannot be taken back; its copy \
-                     is still there until you close it."
-                ),
-            },
-        };
-        let mut notice = serde_json::to_value(&notice).map_err(say)?;
-        notice["at_ms"] = (chrono::Utc::now().timestamp_millis().max(0) as u64).into();
-        text.push_str(&notice.to_string());
-        text.push('\n');
+        let specs = hosted_models(&added, |spec| {
+            self.resolve_model(Some(spec))
+                .is_ok_and(|model| model.local)
+        });
+        // Marked like a returned event, so a repeated merge writes it once.
+        let mark = far_events.len() as u64;
+        let noted = have
+            .iter()
+            .any(|line| line["handover"]["epoch"] == epoch.0 && line["handover"]["index"] == mark);
+        if !noted {
+            let notice = AgentEvent {
+                agent_id: ROOT_AGENT.to_string(),
+                event: SessionEvent::Notice {
+                    message: returned_notice(computer, &specs),
+                },
+            };
+            let mut notice = serde_json::to_value(&notice).map_err(say)?;
+            notice["at_ms"] = (chrono::Utc::now().timestamp_millis().max(0) as u64).into();
+            notice["handover"] = serde_json::json!({"epoch": epoch.0, "index": mark});
+            text.push_str(&notice.to_string());
+            text.push('\n');
+        }
         let mut file = std::fs::OpenOptions::new()
             .append(true)
             .open(&journal)
             .map_err(say)?;
         file.write_all(text.as_bytes()).map_err(say)?;
-        file.sync_all().map_err(say)
+        file.sync_all().map_err(say)?;
+        for spec in &specs {
+            imperium_engine::record_sent(&journal, spec).map_err(say)?;
+        }
+        Ok(())
     }
 
     /// Erases the far copy of a session that is home again, agreeing to the list of what stays
@@ -716,6 +833,46 @@ mod tests {
             vec![json!("secret"), json!("new")]
         );
         assert_eq!(conversation(Some(base), far.clone(), 1, true), far);
+    }
+
+    #[test]
+    fn a_merge_stopped_anywhere_and_repeated_returns_each_event_once() {
+        let line = |kind: &str| json!({"agent_id": "root", "event": {"type": kind}});
+        let sent = vec![line("turn_started")];
+        let far = [
+            sent[0].clone(),
+            line("turn_started"),
+            line("text_delta"),
+            line("turn_completed"),
+        ];
+        let whole = to_append(&sent, &far, 1, Epoch(1));
+        for stopped in 0..=whole.len() {
+            let mut have = sent.clone();
+            have.extend_from_slice(&whole[..stopped]);
+            let rest = to_append(&have, &far, 1, Epoch(1));
+            have.extend(rest);
+            assert_eq!(have.len(), 1 + whole.len(), "stopped after {stopped}");
+        }
+    }
+
+    #[test]
+    fn a_torn_last_line_is_dropped() {
+        let folder = tempfile::tempdir().unwrap();
+        let journal = folder.path().join("s.jsonl");
+        std::fs::write(&journal, "{\"a\":1}\n{\"b\":").unwrap();
+        drop_torn_line(&journal).unwrap();
+        assert_eq!(std::fs::read_to_string(&journal).unwrap(), "{\"a\":1}\n");
+    }
+
+    #[test]
+    fn the_notice_names_the_hosted_providers_used_there() {
+        let call = |model: &str| json!({"event": {"type": "model_call_completed", "model": model}});
+        let added = [call("anthropic:x"), call("ollama:y"), call("anthropic:x")];
+        let specs = hosted_models(&added, |spec| spec.starts_with("ollama:"));
+        assert_eq!(specs, ["anthropic:x"]);
+        let notice = returned_notice("box", &specs);
+        assert!(notice.contains("`box`") && notice.contains("`anthropic`"));
+        assert!(!notice.contains("ollama"));
     }
 
     #[test]

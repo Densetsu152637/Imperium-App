@@ -388,6 +388,11 @@ fn preview_of(
 
 static WRITING: Mutex<()> = Mutex::new(());
 
+/// Notes a send that was made elsewhere, such as on the computer a session was handed to.
+pub fn record_sent(journal: &Path, spec: &str) -> std::io::Result<()> {
+    record(journal, spec)
+}
+
 /// Notes that `spec` is being sent the conversation as far as it now goes.
 fn record(journal: &Path, spec: &str) -> std::io::Result<()> {
     let _writing = WRITING

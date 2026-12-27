@@ -336,12 +336,17 @@ impl Connection {
     }
 
     fn handover_status(&self, id: &str) -> HandoverStatusResult {
+        #[cfg(feature = "handover")]
+        let away = self.state.handover_away(id);
+        #[cfg(not(feature = "handover"))]
+        let away = false;
         let question = self.state.handover_refusal(id);
         let (state, computer) = match self.state.handover_record(id) {
             Loaded::Never => (HandoverState::None, None),
             Loaded::Unreadable => (HandoverState::Frozen, None),
             Loaded::Record(record) => {
                 let state = match record.state {
+                    State::Home(_) if away => HandoverState::Active,
                     State::Home(_) | State::Far(_) if question.is_some() => HandoverState::Frozen,
                     State::Home(_) => HandoverState::None,
                     State::Far(_) => HandoverState::Active,
