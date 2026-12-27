@@ -1,7 +1,7 @@
+use super::scope_events;
 use crate::attachments::uploads::{
     UploadCancel, UploadChunk, UploadFinish, UploadLimit, UploadStart,
 };
-use super::scope_events;
 use imperium_protocol::jsonrpc::server_features;
 use imperium_protocol::methods::{SessionImport, SessionImportParams};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
@@ -957,6 +957,10 @@ impl Connection {
             caller_key,
             ..
         } = params;
+        // Not even a decline, and not with the session's own caller key.
+        if self.state.is_scheduled_session(&session_id) {
+            self.user_only_widening(false, "answer a scheduled run's request")?;
+        }
         let lasting = matches!(
             decision,
             PermissionDecision::AllowAlways { .. } | PermissionDecision::AllowAndSwitchMode
@@ -1343,7 +1347,13 @@ impl Connection {
         let release_id = self.release_id;
         let created_here = self.created_sessions.contains(&params.session_id);
         let is_user = self.is_the_user();
+        let scheduled = if self.state.is_scheduled_session(&params.session_id) {
+            self.user_only_widening(false, "control a scheduled run's session")
+        } else {
+            Ok(())
+        };
         async move {
+            scheduled?;
             // Archiving works on archived sessions too (which are not running).
             match params.action.as_str() {
                 "release_on_idle" => {
@@ -1574,6 +1584,14 @@ impl Connection {
                         .map_err(|error| {
                             ErrorObject::new(codes::INVALID_PARAMS, error.to_string())
                         })?;
+                    if mode == imperium_api::PermissionMode::Full
+                        && state.is_scheduled_session(&params.session_id)
+                    {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            "a scheduled run never runs in the full permission mode",
+                        ));
+                    }
                     if let Some(setting) = state.settings().permissions.disabled_by(mode) {
                         return Err(ErrorObject::new(
                             codes::INVALID_PARAMS,

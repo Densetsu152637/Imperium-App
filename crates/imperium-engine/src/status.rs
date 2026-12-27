@@ -138,6 +138,8 @@ pub(crate) struct Controls {
     /// Whether the session's running turn was given up for good (`Session::abandon_kept_turn`):
     /// not even a stop holds it then.
     turn_abandoned: std::sync::atomic::AtomicBool,
+    /// Set for a scheduled `auto` run, before its first message (see `Session::set_scheduled`).
+    pub(crate) scheduled: std::sync::OnceLock<std::sync::Arc<crate::scheduled::ScheduledRun>>,
 }
 
 /// A model waiting for the turn boundary, and the answer sent once the session has taken it.
@@ -171,6 +173,7 @@ impl Controls {
             workflow: std::sync::OnceLock::new(),
             workflow_offers: Default::default(),
             turn_abandoned: std::sync::atomic::AtomicBool::new(false),
+            scheduled: Default::default(),
         }
     }
 
