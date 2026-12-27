@@ -178,6 +178,12 @@ impl Connection {
                     }) {
                         self.user_only("answer the maths tool's setup")?;
                     }
+                    if self.state.approvals().list().iter().any(|approval| {
+                        approval.id == params.id
+                            && approval.kind == crate::media_sidecar::APPROVAL_KIND
+                    }) {
+                        self.user_only("answer the media sidecar's setup")?;
+                    }
                     if params.approve
                         && self
                             .state

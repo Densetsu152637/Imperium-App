@@ -101,6 +101,9 @@ impl Drop for Withdraw<'_> {
     }
 }
 
+/// The card that asks to set the sidecar up.
+pub(crate) const APPROVAL_KIND: &str = "media_setup";
+
 /// Asks the user, in the session whose call needs it, before the first setup.
 #[derive(Debug)]
 pub(crate) struct SetupConsent {
@@ -119,7 +122,7 @@ impl SetupHook for SetupConsent {
             // A card of its own, so no permission rule or session mode answers it.
             let (id, answer) = state.approvals().request_for_session(
                 &state,
-                "media_setup",
+                APPROVAL_KIND,
                 &self.session_id,
                 ROOT_AGENT,
                 format!(
