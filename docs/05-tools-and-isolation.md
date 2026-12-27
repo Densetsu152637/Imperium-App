@@ -1638,6 +1638,7 @@ the session summary's `permission_mode`.
 | `auto` | run | as `default`, but a [classifier](#auto-mode-implemented) may let it run | as `default`, classifier as for edits | as `default`, classifier as for edits |
 | `accept_edits` | run | run | allow rule, else ask | allow rule, else ask |
 | `plan` (plan only) | run | refused | refused | refused |
+| `dont_ask` (never asks) | as `default` | refused if it would ask | refused if it would ask | refused if they would ask |
 | `full` (full access) | run | run | run | run |
 
 In every mode, deny rules refuse first and ask rules ask, every time. "Ask, every call" means

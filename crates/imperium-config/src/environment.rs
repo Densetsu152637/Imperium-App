@@ -406,7 +406,11 @@ impl EnvironmentConfig {
                     .position(|known| *known == mode)
                     .unwrap_or(usize::MAX)
             };
-            if strictness(mode) < strictness(base.permissions.mode) {
+            if let Some(setting) = base.permissions.disabled_by(mode) {
+                out.refused.push(format!(
+                    "permissions.mode = {mode} is turned off by {setting}"
+                ));
+            } else if strictness(mode) < strictness(base.permissions.mode) {
                 out.settings.permissions.mode = mode;
                 out.applied.push(format!("permissions.mode = {mode}"));
             } else if mode != base.permissions.mode {

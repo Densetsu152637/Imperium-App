@@ -1159,6 +1159,10 @@ impl Permissions {
             // auto-mode classifier, do not settle it.
             floored = true;
         }
+        // Later upgrades to a question (above) are refusals in `dont_ask`.
+        if self.mode() == PermissionMode::DontAsk && matches!(decision, Decision::Ask { .. }) {
+            decision = Decision::Refuse(Refusal::DontAsk);
+        }
         Judgement {
             decision,
             rule,
@@ -1285,6 +1289,8 @@ pub enum Refusal {
     Rule,
     /// The session is in plan mode, which only reads.
     Plan,
+    /// The session is in `dont_ask` mode and the call would have asked.
+    DontAsk,
     /// A command would change what only the user may (`mcp.trusted_projects`): refused in every
     /// mode, whatever a rule or an answer says.
     Protected,
@@ -1365,8 +1371,14 @@ pub fn decide_call(
     };
     // An ask rule asks every time: an "always this session" approval does not lift it.
     let ask_rule = rule == Some(RuleAction::Ask);
-    // `dont_ask` is held as strictly as `plan` until it has its own rules.
-    if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk) {
+    // `dont_ask` decides as `default` does and refuses whatever that would ask.
+    if mode == PermissionMode::DontAsk {
+        return match decide_call(PermissionMode::Default, kind, rule, floor) {
+            Decision::Ask { .. } => Decision::Refuse(Refusal::DontAsk),
+            decided => decided,
+        };
+    }
+    if mode == PermissionMode::Plan {
         return if kind == CallKind::Read || !(asks_by_default || ask_rule) {
             if ask_rule {
                 Decision::Ask { sticky: false }
@@ -4452,5 +4464,29 @@ mod tests {
                 .decision,
             Decision::Refuse(Refusal::Rule)
         );
+    }
+
+    #[test]
+    fn dont_ask_refuses_what_default_would_ask_and_never_asks() {
+        use RuleAction::{Allow, Ask, Deny};
+        let kinds = [
+            CallKind::Read,
+            CallKind::Edit,
+            CallKind::Execute,
+            CallKind::Other { asks: false },
+            CallKind::Other { asks: true },
+        ];
+        for kind in kinds {
+            for rule in [None, Some(Allow), Some(Ask), Some(Deny)] {
+                for floor in [false, true] {
+                    let got = decide_call(PermissionMode::DontAsk, kind, rule, floor);
+                    let want = match decide_call(PermissionMode::Default, kind, rule, floor) {
+                        Decision::Ask { .. } => Decision::Refuse(Refusal::DontAsk),
+                        other => other,
+                    };
+                    assert_eq!(got, want, "{kind:?} {rule:?} {floor}");
+                }
+            }
+        }
     }
 }

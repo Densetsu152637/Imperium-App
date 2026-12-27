@@ -15,7 +15,7 @@ import { effortHint, effortToSend, optionsWithSent } from "../sessions/effort";
 import { modeLockedHint, modeToSend, type SessionMode } from "../sessions/sessionMode";
 import { formatTokens } from "@imperium/client";
 import { useSettings } from "../settings/settings";
-import { DONT_ASK_MODE, PERMISSION_MODES, type PermissionMode } from "../settings/permissionModes";
+import { PERMISSION_MODES, type PermissionMode } from "../settings/permissionModes";
 
 export { asSpec, localDescription, localSpec, memoryPlan, modelOptions, sizeShort, tokensShort } from "../models/modelOptions";
 
@@ -301,7 +301,7 @@ export function PermissionModeSelect({
         aria-label="Permission mode"
         className="mode-select-button"
         value={pending ?? current ?? "default"}
-        options={current === "dont_ask" ? [...MODE_OPTIONS, { ...DONT_ASK_MODE }] : MODE_OPTIONS}
+        options={MODE_OPTIONS}
         disabled={disabled || pending !== null}
         onChange={choose}
       />

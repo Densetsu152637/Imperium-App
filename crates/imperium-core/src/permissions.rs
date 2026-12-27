@@ -576,7 +576,10 @@ fn shown(path: &Path, home: Option<&Path>) -> String {
 /// stays. So `default`, `auto`, `accept_edits` and `full` all become `ask`.
 pub(crate) fn capped_mode(mode: imperium_api::PermissionMode) -> imperium_api::PermissionMode {
     match mode {
-        mode @ (imperium_api::PermissionMode::Plan | imperium_api::PermissionMode::DontAsk) => mode,
+        imperium_api::PermissionMode::Plan => imperium_api::PermissionMode::Plan,
+        // `dont_ask` runs allow-listed calls, which a capped turn must ask for: only `plan`
+        // neither runs them nor asks.
+        imperium_api::PermissionMode::DontAsk => imperium_api::PermissionMode::Plan,
         _ => imperium_api::PermissionMode::Ask,
     }
 }

@@ -845,6 +845,13 @@ impl Agent {
             self.workspace
                 .permissions()
                 .judge(self.caller(), name, &Target::Other, kind, None);
+        let mut judged = judged;
+        if judged.decision == Decision::Refuse(Refusal::DontAsk)
+            && !judged.floored
+            && self.shared.pre_approved.contains(name)
+        {
+            judged.decision = Decision::Run;
+        }
         if let Decision::Refuse(why) = judged.decision {
             return Err(self.refusal(why, refused(why, summary)));
         }
@@ -1382,6 +1389,12 @@ impl Agent {
             kind,
             floor_override,
         );
+        if decision == Decision::Refuse(Refusal::DontAsk)
+            && !floored
+            && self.shared.pre_approved.contains(rule_tool)
+        {
+            decision = Decision::Run;
+        }
         if let Decision::Refuse(why) = decision {
             return finish(false, self.refusal(why, refused(why, &summary)));
         }
@@ -1987,6 +2000,14 @@ impl Agent {
             CallKind::Other { asks: tool.asks() },
             Some(tool.asks_every_time()),
         );
+        if decision == Decision::Refuse(Refusal::DontAsk)
+            && (floored || !self.shared.pre_approved.contains(name))
+        {
+            return refuse(
+                DeniedBy::Mode,
+                "it would ask, and this session never asks (dont_ask)",
+            );
+        }
         if let Decision::Ask { sticky } = decision {
             let settled = (!floored && self.shared.pre_approved.contains(name))
                 || (sticky && self.shared.allowed_for_session(name, &Target::Other));
@@ -2072,7 +2093,7 @@ impl Agent {
     pub(super) fn refusal(&self, why: Refusal, text: String) -> String {
         let by = match why {
             Refusal::Rule => DeniedBy::Rule,
-            Refusal::Plan => DeniedBy::Mode,
+            Refusal::Plan | Refusal::DontAsk => DeniedBy::Mode,
             Refusal::Protected | Refusal::Configuration | Refusal::SubagentPush => DeniedBy::Floor,
             Refusal::SecretPath => DeniedBy::Unattended,
         };
@@ -2698,6 +2719,14 @@ impl Agent {
             call_kind(invocation),
             None,
         );
+        let decision = if decision == Decision::Refuse(Refusal::DontAsk)
+            && !floored
+            && self.shared.pre_approved.contains(tool)
+        {
+            Decision::Run
+        } else {
+            decision
+        };
         if let Decision::Refuse(why) = decision {
             return Err(Unrun::Judged(why));
         }
@@ -3215,6 +3244,10 @@ pub(super) fn refused(why: Refusal, summary: &str) -> String {
             "{summary} was refused: the command names, or may name, a path the user keeps secret \
              (`ratio.secret_paths`), which asks the user every time, and nobody attends this \
              session. Do the task without that file, and say in your report what it needs."
+        ),
+        Refusal::DontAsk => format!(
+            "{summary} was not run: it would ask the user, and this session never asks \
+             (`dont_ask`). Do the task without it, and say in your report what it needs."
         ),
         Refusal::Plan => format!(
             "The session is in plan mode, which only reads: {summary} was not run. Read and \

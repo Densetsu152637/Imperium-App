@@ -1,0 +1,2 @@
+- `dont_ask` permission mode: never asks; what `default` would ask is refused (pre-approved tools still run). Headless evaluations now run in it.
+- `permissions.disable_bypass_mode` and `permissions.disable_auto_mode` turn the `full` and `auto` modes off.

@@ -973,6 +973,14 @@ impl Connection {
             return Err(forbidden(reason));
         }
         let options = &params.options;
+        if let Some(mode) = options.permission_mode.as_deref()
+            && let Ok(mode) = mode.parse::<imperium_api::PermissionMode>()
+            && let Some(setting) = self.state.settings().permissions.disabled_by(mode)
+        {
+            return Err(forbidden(format!(
+                "the {mode} permission mode is turned off by {setting}"
+            )));
+        }
         let widening_mode = options.permission_mode.as_deref().is_some_and(|mode| {
             !matches!(
                 mode.parse::<imperium_api::PermissionMode>(),
@@ -1319,6 +1327,12 @@ impl Connection {
                         .map_err(|error| {
                             ErrorObject::new(codes::INVALID_PARAMS, error.to_string())
                         })?;
+                    if let Some(setting) = state.settings().permissions.disabled_by(mode) {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            format!("the {mode} permission mode is turned off by {setting}"),
+                        ));
+                    }
                     state.set_permission_mode(&session, mode);
                     return Ok(SessionControlResult {
                         permission_mode: Some(session.permission_mode().as_str().to_string()),

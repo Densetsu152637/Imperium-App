@@ -835,6 +835,8 @@ impl DaemonState {
         } else {
             settings.permissions.mode
         });
+        // A mode the user turned off since (a resumed session, a saved default) is `default`.
+        let permission_mode = self.settings().permissions.allowed_mode(permission_mode);
         workspace.permissions().set_mode(permission_mode);
         if options.capped {
             workspace.permissions().cap_for_life();

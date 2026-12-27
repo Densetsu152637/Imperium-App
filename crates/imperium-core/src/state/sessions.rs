@@ -843,6 +843,7 @@ impl DaemonState {
         } else {
             mode
         };
+        let mode = self.settings().permissions.allowed_mode(mode);
         session.set_permission_mode(mode);
         self.update_meta(session.id(), |meta| {
             meta.insert("permission_mode".into(), mode.as_str().into());
