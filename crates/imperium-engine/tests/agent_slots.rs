@@ -126,7 +126,8 @@ async fn a_spawn_beyond_the_cap_waits_and_then_runs() {
                 assert!(ok);
                 finished += 1;
             }
-            SessionEvent::TurnCompleted { .. } => break,
+            // A subagent's turn completes too; only the root's ends the run.
+            SessionEvent::TurnCompleted { .. } if event.agent_id == ROOT_AGENT => break,
             SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
@@ -151,7 +152,8 @@ async fn a_task_cancelled_while_queued_makes_no_model_call() {
             SessionEvent::TaskFinished { task_id, ok, .. } => {
                 assert_eq!(ok, cancelled.as_ref() != Some(&task_id));
             }
-            SessionEvent::TurnCompleted { .. } => break,
+            // A subagent's turn completes too; only the root's ends the run.
+            SessionEvent::TurnCompleted { .. } if event.agent_id == ROOT_AGENT => break,
             SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
