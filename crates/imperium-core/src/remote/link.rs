@@ -1,0 +1,446 @@
+//! The daemon's end of the relay: one outbound WebSocket, registered with the relay key, and one
+//! Noise session per phone the relay forwards. It runs only while remote access is on; turning
+//! it off, or signing out of Imperium Cloud, closes it and every session on it. The relay is
+//! not trusted: it sees only ciphertext, and a phone is admitted by its Noise key alone.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+
+use axum::extract::ws::Message as RpcMessage;
+use futures_util::{SinkExt, StreamExt};
+use imperium_api::encoding::hex;
+use imperium_remote_proto::control::{Control, LinkMessage, Register, RelayHost};
+use imperium_remote_proto::frame::{CloseReason, PeerKind, RelayMessage};
+use imperium_remote_proto::keys::{Addr, PairingSecret, RelaySigningKey};
+use imperium_remote_proto::limits::{IDLE_TIMEOUT_SECS, MAX_LINK_MESSAGE};
+use imperium_remote_proto::ticket::Ticket;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
+use tokio::time::{Instant, timeout};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::{HeaderValue, header};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+
+use crate::DaemonState;
+use crate::phone::noise::{Frames, Relayed, serve_relayed};
+
+const CONNECT: Duration = Duration::from_secs(15);
+const BEAT: Duration = Duration::from_secs(30);
+/// How often an idle link looks again whether it may connect.
+const RECHECK: Duration = Duration::from_secs(60);
+const FIRST_RETRY: Duration = Duration::from_secs(1);
+const LAST_RETRY: Duration = Duration::from_secs(60);
+/// Phones served at once; the relay's further ones are closed.
+const MAX_PEERS: usize = 16;
+/// Messages a session may have waiting before it is dropped.
+const INBOUND: usize = 128;
+const OUTBOUND: usize = 32;
+
+trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
+type Socket = WebSocketStream<Box<dyn Io>>;
+
+/// Starts the link's task. It holds the state weakly, so it ends with the daemon.
+pub(crate) fn start(state: &Arc<DaemonState>) {
+    tokio::spawn(run(Arc::downgrade(state)));
+}
+
+/// The key that signs tickets, only while remote access is on.
+pub(crate) fn ticket_key(state: &DaemonState) -> Option<RelaySigningKey> {
+    if !super::enabled(state) {
+        return None;
+    }
+    super::relay_key(state.secrets().as_ref(), false)
+        .ok()
+        .flatten()
+}
+
+/// What a pairing link carries for the relay.
+pub(crate) struct Offer {
+    pub(crate) addr: String,
+    pub(crate) host: String,
+    pub(crate) ticket: String,
+}
+
+/// The relay part of a pairing link for the secret `secret_hex`; `None` while remote access is
+/// off.
+pub(crate) fn pairing_offer(state: &DaemonState, secret_hex: &str) -> Option<Offer> {
+    let key = ticket_key(state)?;
+    let secret = PairingSecret::from_bytes(&super::unhex32(secret_hex)?);
+    let addr = Addr::of_daemon(&key.public());
+    let (_, proof) = secret.derive(&addr);
+    Some(Offer {
+        addr: hex(&addr.0),
+        host: state.remote().relay().0,
+        ticket: hex(&Ticket::pairing(&key, &proof, super::now()).encode()),
+    })
+}
+
+/// What one registration needs; `None` while the link may not exist.
+struct Wanted {
+    key: RelaySigningKey,
+    host: String,
+    url: String,
+    bearer: String,
+}
+
+fn wanted(state: &DaemonState) -> Option<Wanted> {
+    let key = ticket_key(state)?;
+    let bearer = crate::cloud::device_key(state)?;
+    let (host, url) = state.remote().relay();
+    Some(Wanted {
+        key,
+        host,
+        url,
+        bearer,
+    })
+}
+
+async fn run(state: Weak<DaemonState>) {
+    let mut retry = FIRST_RETRY;
+    loop {
+        let Some(daemon) = state.upgrade() else {
+            return;
+        };
+        // Registered before the look, so a change between the two is not missed.
+        let changed = Arc::clone(&daemon.remote().changed).notified_owned();
+        tokio::pin!(changed);
+        changed.as_mut().enable();
+        let pause = match wanted(&daemon) {
+            None => RECHECK,
+            Some(wanted) => match connect(&wanted).await {
+                Ok(socket) => {
+                    retry = FIRST_RETRY;
+                    serve(&daemon, &wanted, socket).await;
+                    FIRST_RETRY
+                }
+                Err(why) => {
+                    tracing::warn!(%why, "the relay could not be reached");
+                    let pause = retry;
+                    retry = (retry * 2).min(LAST_RETRY);
+                    pause
+                }
+            },
+        };
+        // A waiting link does not keep the daemon's state alive.
+        drop(daemon);
+        let _ = timeout(pause, changed).await;
+    }
+}
+
+/// Splits a relay URL into TLS or not, host and port. Plain `ws` is for loopback only.
+fn target(url: &str) -> Option<(bool, String, u16)> {
+    let (tls, rest) = match url.split_once("://")? {
+        ("wss", rest) => (true, rest),
+        ("ws", rest) => (false, rest),
+        _ => return None,
+    };
+    let authority = rest.split('/').next()?;
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !port.contains(']') => (host, port.parse().ok()?),
+        _ => (authority, if tls { 443 } else { 80 }),
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let loopback = host
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback());
+    (!host.is_empty() && (tls || loopback)).then(|| (tls, host.to_string(), port))
+}
+
+async fn transport(tls: bool, host: String, port: u16) -> Result<Box<dyn Io>, String> {
+    let tcp = TcpStream::connect((host.as_str(), port))
+        .await
+        .map_err(|error| error.to_string())?;
+    if !tls {
+        return Ok(Box::new(tcp));
+    }
+    use rustls_platform_verifier::BuilderVerifierExt;
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .and_then(BuilderVerifierExt::with_platform_verifier)
+        .map_err(|error| error.to_string())?
+        .with_no_client_auth();
+    let name = rustls::pki_types::ServerName::try_from(host).map_err(|error| error.to_string())?;
+    let stream = tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(name, tcp)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(Box::new(stream))
+}
+
+async fn binary(socket: &mut Socket) -> Result<Vec<u8>, String> {
+    loop {
+        match socket.next().await {
+            Some(Ok(Message::Binary(bytes))) => return Ok(bytes.to_vec()),
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+            Some(Ok(_)) | None => return Err("the relay closed the link".to_string()),
+            Some(Err(error)) => return Err(error.to_string()),
+        }
+    }
+}
+
+async fn control(socket: &mut Socket) -> Result<Control, String> {
+    match LinkMessage::decode(&binary(socket).await?).map_err(|error| error.to_string())? {
+        LinkMessage::Control(control) => Ok(*control),
+        LinkMessage::Frame(_) => Err("the relay sent a frame before registration".to_string()),
+    }
+}
+
+/// Connects and registers. The device key goes only in the `Authorization` header and is in no
+/// error.
+async fn connect(wanted: &Wanted) -> Result<Socket, String> {
+    let (tls, host, port) = target(&wanted.url).ok_or("the relay's address is not usable")?;
+    let mut request = wanted
+        .url
+        .as_str()
+        .into_client_request()
+        .map_err(|error| error.to_string())?;
+    let mut bearer = HeaderValue::from_str(&format!("Bearer {}", wanted.bearer))
+        .map_err(|_| "the device key is not a header value")?;
+    bearer.set_sensitive(true);
+    request.headers_mut().insert(header::AUTHORIZATION, bearer);
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_LINK_MESSAGE))
+        .max_frame_size(Some(MAX_LINK_MESSAGE));
+    let registration = async {
+        let stream = transport(tls, host, port).await?;
+        let (mut socket, _) =
+            tokio_tungstenite::client_async_with_config(request, stream, Some(config))
+                .await
+                .map_err(|error| error.to_string())?;
+        let Control::Challenge(challenge) = control(&mut socket).await? else {
+            return Err("the relay sent no challenge".to_string());
+        };
+        let relay = RelayHost::new(wanted.host.as_str()).map_err(|error| error.to_string())?;
+        let register = Control::Register(Register::sign(&wanted.key, &challenge, &relay));
+        socket
+            .send(Message::Binary(register.encode().into()))
+            .await
+            .map_err(|error| error.to_string())?;
+        match control(&mut socket).await? {
+            Control::Accepted => Ok(socket),
+            _ => Err("the relay refused the registration".to_string()),
+        }
+    };
+    timeout(CONNECT, registration)
+        .await
+        .map_err(|_| "the relay did not answer in time".to_string())?
+}
+
+/// Sends every revocation the relay may still need.
+async fn revoke(daemon: &DaemonState, key: &RelaySigningKey, socket: &mut Socket) -> bool {
+    for revocation in super::revocations(daemon.data_dir(), key) {
+        let message = Control::Revoke(revocation).encode();
+        if socket.send(Message::Binary(message.into())).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+fn encoded(message: &RelayMessage) -> Option<Message> {
+    message
+        .encode()
+        .ok()
+        .map(|bytes| Message::Binary(bytes.into()))
+}
+
+/// Runs a registered link until it breaks or may no longer exist. Its sessions end with it.
+async fn serve(daemon: &Arc<DaemonState>, wanted: &Wanted, mut socket: Socket) {
+    let mut revocations = daemon.devices().watch_revocations();
+    if !revoke(daemon, &wanted.key, &mut socket).await {
+        return;
+    }
+    let addr = Addr::of_daemon(&wanted.key.public());
+    let (outbound, mut queued) = mpsc::channel::<RelayMessage>(OUTBOUND);
+    let mut peers: HashMap<u32, mpsc::Sender<Vec<u8>>> = HashMap::new();
+    let mut sessions = JoinSet::new();
+    let mut beat = tokio::time::interval(BEAT);
+    let mut heard = Instant::now();
+    loop {
+        let changed = daemon.remote().changed.notified();
+        tokio::pin!(changed);
+        changed.as_mut().enable();
+        let reply = tokio::select! {
+            incoming = socket.next() => {
+                let Some(Ok(message)) = incoming else { return };
+                heard = Instant::now();
+                match message {
+                    Message::Binary(bytes) => match RelayMessage::decode(&bytes) {
+                        Ok(message) => on_frame(
+                            daemon, addr, message, &mut peers, &mut sessions, &outbound,
+                        ),
+                        Err(_) => return,
+                    },
+                    Message::Close(_) => return,
+                    _ => None,
+                }
+            }
+            Some(message) = queued.recv() => {
+                if let RelayMessage::Close { peer_id, .. } = &message {
+                    peers.remove(peer_id);
+                }
+                Some(message)
+            }
+            Some(_) = sessions.join_next() => None,
+            result = revocations.changed() => {
+                if result.is_err() || !revoke(daemon, &wanted.key, &mut socket).await {
+                    return;
+                }
+                None
+            }
+            () = &mut changed => {
+                if !still_wanted(daemon, wanted) {
+                    return;
+                }
+                None
+            }
+            _ = beat.tick() => {
+                if heard.elapsed() > Duration::from_secs(IDLE_TIMEOUT_SECS)
+                    || !still_wanted(daemon, wanted)
+                    || socket.send(Message::Ping(Default::default())).await.is_err()
+                {
+                    return;
+                }
+                Some(RelayMessage::Ping { peer_id: 0 })
+            }
+        };
+        if let Some(message) = reply.as_ref().and_then(encoded)
+            && socket.send(message).await.is_err()
+        {
+            return;
+        }
+    }
+}
+
+fn still_wanted(daemon: &DaemonState, current: &Wanted) -> bool {
+    wanted(daemon).is_some_and(|now| now.url == current.url && now.bearer == current.bearer)
+}
+
+/// Handles one frame from the relay, and returns what to send back at once.
+fn on_frame(
+    daemon: &Arc<DaemonState>,
+    addr: Addr,
+    message: RelayMessage,
+    peers: &mut HashMap<u32, mpsc::Sender<Vec<u8>>>,
+    sessions: &mut JoinSet<()>,
+    outbound: &mpsc::Sender<RelayMessage>,
+) -> Option<RelayMessage> {
+    let close = |peer_id| {
+        Some(RelayMessage::Close {
+            peer_id,
+            reason: CloseReason::Error,
+        })
+    };
+    match message {
+        RelayMessage::Open { peer_id, kind } => {
+            if peers.len() >= MAX_PEERS || peers.contains_key(&peer_id) {
+                return close(peer_id);
+            }
+            let Ok(unfinished) = daemon.devices().handshakes().try_acquire_owned() else {
+                return close(peer_id);
+            };
+            let (inbound, frames) = mpsc::channel(INBOUND);
+            peers.insert(peer_id, inbound);
+            let session = Peer {
+                id: peer_id,
+                frames,
+                outbound: outbound.clone(),
+            };
+            let daemon = Arc::clone(daemon);
+            let relayed = Relayed {
+                addr,
+                pairing: kind == PeerKind::Pairing,
+            };
+            sessions.spawn(async move {
+                serve_relayed(session, daemon, unfinished, relayed).await;
+            });
+            None
+        }
+        RelayMessage::Data { peer_id, message } => {
+            let bytes = u32::try_from(message.len()).ok()?;
+            let sender = peers.get(&peer_id)?;
+            if sender.try_send(message).is_err() {
+                peers.remove(&peer_id);
+                return close(peer_id);
+            }
+            Some(RelayMessage::Credit { peer_id, bytes })
+        }
+        RelayMessage::Close { peer_id, .. } => {
+            // The session's queue ends, and with it the session.
+            peers.remove(&peer_id);
+            None
+        }
+        _ => None,
+    }
+}
+
+/// One phone's frames on the link. Dropping it closes the peer at the relay.
+struct Peer {
+    id: u32,
+    frames: mpsc::Receiver<Vec<u8>>,
+    outbound: mpsc::Sender<RelayMessage>,
+}
+
+impl Peer {
+    async fn end(&mut self, reason: CloseReason) {
+        let peer_id = self.id;
+        let _ = self
+            .outbound
+            .send(RelayMessage::Close { peer_id, reason })
+            .await;
+    }
+}
+
+impl Frames for Peer {
+    async fn frame(&mut self) -> Option<Vec<u8>> {
+        self.frames.recv().await
+    }
+
+    async fn send(&mut self, frame: Vec<u8>) -> Option<()> {
+        let data = RelayMessage::Data {
+            peer_id: self.id,
+            message: frame,
+        };
+        self.outbound.send(data).await.ok()
+    }
+
+    async fn control(&mut self, _message: RpcMessage) -> bool {
+        // The relay link has its own keepalive.
+        true
+    }
+
+    async fn refuse(&mut self) {
+        self.end(CloseReason::Revoked).await;
+    }
+
+    async fn close(&mut self) {
+        self.end(CloseReason::Normal).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::target;
+
+    #[test]
+    fn plain_websocket_is_for_loopback_only() {
+        assert_eq!(
+            target("wss://relay.example/v1/daemon"),
+            Some((true, "relay.example".to_string(), 443))
+        );
+        assert_eq!(
+            target("ws://127.0.0.1:9/v1/daemon"),
+            Some((false, "127.0.0.1".to_string(), 9))
+        );
+        assert_eq!(target("ws://[::1]:9"), Some((false, "::1".to_string(), 9)));
+        assert_eq!(target("ws://relay.example/v1/daemon"), None);
+        assert_eq!(target("https://relay.example"), None);
+    }
+}

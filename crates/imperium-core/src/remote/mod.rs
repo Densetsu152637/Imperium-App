@@ -6,7 +6,7 @@
 //! turns it on. The names `imperium.remote.*` are reserved, so no RPC reads or writes them.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use imperium_api::encoding::hex;
 use imperium_config::{SecretName, SecretStore};
@@ -21,6 +21,8 @@ use tokio::sync::Notify;
 
 use crate::DaemonState;
 
+pub(crate) mod link;
+
 /// The key that signs `state.json`.
 const STATE_SECRET: &str = "imperium.remote.state";
 /// The daemon's Ed25519 relay key, as a hex seed.
@@ -33,7 +35,7 @@ const REVOKE_KEPT_SECS: u64 = imperium_remote_proto::limits::BOUND_TICKET_LIFETI
 #[derive(Debug, Default)]
 pub struct Remote {
     /// Wakes the link when the state changed.
-    changed: Notify,
+    changed: Arc<Notify>,
     /// Makes `enable` and `disable` follow one another.
     writing: Mutex<()>,
     /// A test's relay: its host and the address to connect to.
@@ -252,7 +254,6 @@ pub(crate) fn disable(state: &DaemonState) -> Result<RemoteStatusResult, ErrorOb
 }
 
 /// A revoked phone, to be told to the relay.
-// The relay link sends these.
 #[derive(Debug, Serialize, Deserialize)]
 struct Revoked {
     relay_key: String,
@@ -273,7 +274,6 @@ fn revoked(data_dir: &Path) -> Vec<Revoked> {
 }
 
 /// Keeps a forgotten phone's relay key until the relay has no ticket of it left to honour.
-#[allow(dead_code)]
 pub(crate) fn queue_revoke(data_dir: &Path, relay_key: &str) {
     let mut list = revoked(data_dir);
     let at = now();
@@ -293,7 +293,6 @@ pub(crate) fn queue_revoke(data_dir: &Path, relay_key: &str) {
 }
 
 /// The signed revocations to send the relay.
-#[allow(dead_code)]
 fn revocations(data_dir: &Path, key: &RelaySigningKey) -> Vec<Revoke> {
     revoked(data_dir)
         .into_iter()

@@ -68,9 +68,11 @@ sha2 = "0.11.1"
 sysinfo = { version = "0.40.5", default-features = false, features = ["network", "system"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+# The relay link checks the relay certificate as the system does.
+rustls-platform-verifier = "0.7.1"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 # The connecting side of a machine pool pairing (feature `pool`).
-tokio-tungstenite = { version = "0.30.0", optional = true }
+tokio-tungstenite = "0.30.0"
 tower-service = "0.3.3"
 toml = "1.2.1"
 tracing = "0.1.44"
@@ -116,7 +118,7 @@ testing = []
 test-hooks = ["imperium-tools/test-hooks"]
 # The machine pool (`pool/`): pairing the user's own computers on the local network. Off by default
 # and in release builds (`scripts/check-rust.sh` checks); this crate's tests turn it on.
-pool = ["dep:tokio-tungstenite", "imperium-protocol/pool"]
+pool = ["imperium-protocol/pool"]
 
 [lints]
 workspace = true

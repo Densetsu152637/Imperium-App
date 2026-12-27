@@ -142,6 +142,7 @@ impl DaemonState {
     /// the retries of revocations queued by an offline sign-out.
     pub fn start_cloud(self: &Arc<Self>) {
         crate::cloud::start(self);
+        crate::remote::link::start(self);
     }
 
     /// Model download suggestions and the live `models.suggest_downloads` switch.

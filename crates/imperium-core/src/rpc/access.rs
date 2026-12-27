@@ -285,7 +285,15 @@ impl Connection {
                             .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
                         result["noise_key"] =
                             Value::String(imperium_api::encoding::hex(&key.public().0));
-                        result["pair_secret"] = Value::String(devices.new_secret());
+                        let secret = devices.new_secret();
+                        if let Some(offer) =
+                            crate::remote::link::pairing_offer(&self.state, &secret)
+                        {
+                            result["relay_addr"] = Value::String(offer.addr);
+                            result["relay_host"] = Value::String(offer.host);
+                            result["relay_ticket"] = Value::String(offer.ticket);
+                        }
+                        result["pair_secret"] = Value::String(secret);
                     }
                     Ok(result)
                 })
