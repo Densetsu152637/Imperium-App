@@ -484,6 +484,12 @@ impl Session {
         self.controls.set_unattended_turns(host);
     }
 
+    /// How many of the session's subagents run at once (`agents.max_concurrent`; 0 is no cap).
+    /// Set when the session is made, before its first turn.
+    pub fn set_agent_cap(&self, cap: u32) {
+        self.controls.slots.set_cap(cap);
+    }
+
     /// Makes every turn of this session unattended (a session a schedule started).
     pub fn set_always_unattended(&self) {
         self.controls.set_always_unattended();
@@ -523,7 +529,9 @@ impl Session {
             return;
         };
         for agent in self.agents.list() {
-            if agent.agent_id == imperium_protocol::session::ROOT_AGENT || agent.status != AgentStatus::Running {
+            if agent.agent_id == imperium_protocol::session::ROOT_AGENT
+                || agent.status != AgentStatus::Running
+            {
                 continue;
             }
             self.emitter.emit(

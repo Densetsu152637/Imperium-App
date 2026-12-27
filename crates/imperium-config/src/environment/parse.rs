@@ -35,6 +35,15 @@ impl EnvironmentConfig {
         if let Some(budgets) = self.section(&mut table, "budgets") {
             self.read_budgets(budgets);
         }
+        if let Some(mut agents) = self.section(&mut table, "agents") {
+            if let Some(value) = agents.remove("max_concurrent") {
+                match value.as_integer().and_then(|cap| u32::try_from(cap).ok()) {
+                    Some(cap) => self.max_agents = Some(cap),
+                    None => self.refuse("agents.max_concurrent: expected a whole number"),
+                }
+            }
+            self.leftovers("agents", agents, "is not an environment setting");
+        }
         if let Some(limits) = self.section(&mut table, "limits") {
             self.limits = Some(limits);
         }

@@ -421,5 +421,48 @@ fn the_bundled_doctrine_requires_its_imperium_entry_for_every_role() {
             );
         }
         assert!(!printed.contains(":CLAUDE.md"), "{role}: {printed}");
+        for (file, section) in claude_lane(&bundled, &bundled) {
+            let reference = match section {
+                true => "-claude-lane".to_string(),
+                false => format!(":{file} ("),
+            };
+            assert!(!printed.contains(&reference), "{role} {file}: {printed}");
+        }
     }
+}
+
+/// The pack's Claude-lane material under `folder`: files marked `Lane: claude`
+/// (`false`), and files holding a `(Claude lane)` section (`true`).
+fn claude_lane(root: &Path, folder: &Path) -> Vec<(String, bool)> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(claude_lane(root, &path));
+            continue;
+        }
+        if path.extension().is_none_or(|extension| extension != "md") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let name = path
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        // The lane line stands in the file's head, not where prose mentions one.
+        if text
+            .lines()
+            .take(6)
+            .any(|line| line.starts_with("Role:") && line.contains("Lane: claude"))
+        {
+            found.push((name, false));
+        } else if text
+            .lines()
+            .any(|line| line.starts_with('#') && line.ends_with("(Claude lane)"))
+        {
+            found.push((name, true));
+        }
+    }
+    found
 }

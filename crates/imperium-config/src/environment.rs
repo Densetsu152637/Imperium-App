@@ -247,6 +247,8 @@ pub struct EnvironmentConfig {
     ratio: Option<Table>,
     /// A file set `harness.task_scope = "off"`, the one `[harness]` value a repository may set.
     task_scope_off: bool,
+    /// `agents.max_concurrent`: it may only lower the user's cap, or set one where there is none.
+    max_agents: Option<u32>,
     /// The `[limits]` table as written; checked leaf by leaf against the user's caps.
     limits: Option<Table>,
     refused: Vec<String>,
@@ -378,6 +380,7 @@ impl EnvironmentConfig {
         self.apply_budgets(&mut out);
         self.apply_ratio(base, &mut out);
         self.apply_task_scope(&mut out);
+        self.apply_max_agents(&mut out);
         self.apply_limits(base, &mut out);
         if let Err(error) = out.settings.validate() {
             // Narrowing cannot make the settings inconsistent on its own, but the user's own
@@ -602,6 +605,26 @@ impl EnvironmentConfig {
         if self.task_scope_off && out.settings.harness.task_scope != crate::HarnessMode::Off {
             out.settings.harness.task_scope = crate::HarnessMode::Off;
             out.applied.push("harness.task_scope = \"off\"".into());
+        }
+    }
+
+    fn apply_max_agents(&self, out: &mut EnvironmentSettings) {
+        let Some(requested) = self.max_agents else {
+            return;
+        };
+        let yours = out.settings.agents.max_concurrent;
+        if requested == yours {
+            return;
+        }
+        if requested != 0 && (yours == 0 || requested < yours) {
+            out.settings.agents.max_concurrent = requested;
+            out.applied
+                .push(format!("agents.max_concurrent = {requested}"));
+        } else {
+            out.refused.push(format!(
+                "agents.max_concurrent = {requested} was ignored: an environment can only lower \
+                 it (yours is {yours})"
+            ));
         }
     }
 
@@ -946,6 +969,24 @@ enabled = false",
     /// not raise one, add to the secret lists but not remove an entry, and its `harness.select`,
     /// `harness.offered`, `ratio.trusted_projects` and `ratio.authored` are ignored with a notice
     /// naming each.
+    #[test]
+    fn a_project_may_only_lower_the_agent_cap() {
+        let three = project(&[("config.toml", "[agents]\nmax_concurrent = 3")]);
+        for (yours, expected) in [("", 3), ("[agents]\nmax_concurrent = 8", 3)] {
+            assert_eq!(
+                applied(&three, yours).settings.agents.max_concurrent,
+                expected
+            );
+        }
+        let out = applied(&three, "[agents]\nmax_concurrent = 2");
+        assert_eq!(out.settings.agents.max_concurrent, 2);
+        assert!(!out.refused.is_empty());
+        let none = project(&[("config.toml", "[agents]\nmax_concurrent = 0")]);
+        let out = applied(&none, "[agents]\nmax_concurrent = 2");
+        assert_eq!(out.settings.agents.max_concurrent, 2);
+        assert!(!out.refused.is_empty());
+    }
+
     #[test]
     fn a_project_may_only_turn_task_scopes_off() {
         let off = project(&[("config.toml", "[harness]\ntask_scope = \"off\"")]);
