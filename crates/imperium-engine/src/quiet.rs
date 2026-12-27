@@ -119,3 +119,20 @@ mod tests {
         assert_eq!(wait_for_quiet(&*view, &run_now, None).await, Waited::RunNow);
     }
 }
+
+/// Keeps an unattended turn's place among the daemon's unattended turns until dropped.
+pub type TurnTicket = Box<dyn std::any::Any + Send>;
+
+/// What the daemon gives a session so that its unattended turns give way to the user and take
+/// turns on the local models.
+pub trait UnattendedTurns: Send + Sync {
+    /// The load an unattended turn waits out between its model calls.
+    fn load(&self) -> std::sync::Arc<dyn LoadView>;
+
+    /// Waits for a turn's place on the local model `model`, which has `slots` slots.
+    fn admit(
+        &self,
+        model: String,
+        slots: u32,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = TurnTicket> + Send>>;
+}

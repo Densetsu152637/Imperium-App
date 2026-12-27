@@ -110,7 +110,8 @@ impl Connection {
             }
             CloudSetLimits::NAME => call::<CloudSetLimits>(c.params.take(), |next: CloudLimits| {
                 let current = crate::cloud::limits(&self.state);
-                let raised = crate::cloud::raises(&current, &next);
+                let raised =
+                    crate::cloud::raises(&current, &next) || crate::cloud::needs_reset(&self.state);
                 if raised {
                     self.refuse_on_server(server_features::CLOUD_SIGN_IN)?;
                     self.account_gate("raise an Imperium Cloud cap")?;

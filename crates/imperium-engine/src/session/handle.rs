@@ -376,6 +376,32 @@ impl Session {
         self.controls.set_turn_priority(priority);
     }
 
+    /// Installs what lets the session's unattended turns give way. For the daemon only.
+    pub fn set_unattended_turns(&self, host: Arc<dyn crate::UnattendedTurns>) {
+        self.controls.set_unattended_turns(host);
+    }
+
+    /// Makes every turn of this session unattended (a session a schedule started).
+    pub fn set_always_unattended(&self) {
+        self.controls.set_always_unattended();
+        self.controls.set_turn_priority(TurnPriority::Unattended);
+    }
+
+    /// Like [`send`](Self::send), for work nobody is waiting for.
+    pub fn send_unattended(&self, text: String) -> Result<(), SessionClosed> {
+        self.send_root_at(
+            self.inboxes.next_id(),
+            text,
+            false,
+            TurnPriority::Unattended,
+        )
+    }
+
+    /// Like [`send_as`](Self::send_as), for work nobody is waiting for.
+    pub fn send_unattended_as(&self, id: String, text: String) -> Result<(), SessionClosed> {
+        self.send_root_at(id, text, false, TurnPriority::Unattended)
+    }
+
     /// Released when a person says to run the session now, whatever the load.
     pub fn run_now(&self) -> &RunNow {
         self.controls.run_now()
@@ -595,14 +621,24 @@ impl Session {
     }
 
     pub(super) fn send_root(&self, text: String, user_typed: bool) -> Result<(), SessionClosed> {
+        self.send_root_at(self.inboxes.next_id(), text, user_typed, TurnPriority::User)
+    }
+
+    fn send_root_at(
+        &self,
+        id: String,
+        text: String,
+        user_typed: bool,
+        priority: TurnPriority,
+    ) -> Result<(), SessionClosed> {
         self.commands
             .send(Command::Message(QueuedMessage {
-                id: self.inboxes.next_id(),
+                id,
                 text,
                 steer: false,
                 attachments: Vec::new(),
                 user_typed,
-                priority: Default::default(),
+                priority,
                 sender: Default::default(),
                 count: Default::default(),
             }))

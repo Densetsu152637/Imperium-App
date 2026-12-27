@@ -1354,6 +1354,7 @@ impl DaemonState {
             }),
         });
         envelopes::check_envelope_workspace(&options, &workspace)?;
+        let scheduled = options.schedule.is_some();
         let session = Session::spawn_with(
             SessionConfig {
                 attended,
@@ -1654,6 +1655,13 @@ impl DaemonState {
                 placement.environment_id.clone(),
                 session.subscribe(),
             );
+        }
+        session.set_unattended_turns(Arc::new(crate::unattended::SessionTurns {
+            load: self.load_view(),
+            gate: Arc::clone(&self.load_monitor().unattended),
+        }));
+        if scheduled {
+            session.set_always_unattended();
         }
         let session = Arc::new(session);
         if let Some(eval) = &eval {

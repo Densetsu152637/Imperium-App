@@ -2,7 +2,7 @@
 //! recording of what it changed.
 
 use super::*;
-use imperium_protocol::session::StopCause;
+use imperium_protocol::session::{StopCause, TurnPriority};
 
 /// How long a cancelled turn may take to end by itself: a model request ends at once, a tool call
 /// in flight may finish and keep its result. A turn that is still running then is given up where
@@ -223,9 +223,48 @@ impl Loop<'_> {
         // be told: a message taken off the queue is never out of sight.
         shared.controls.set_turn_message(Some(message_id));
         root.set_turn_author(user_typed);
+        let user_waits = shared
+            .inboxes
+            .list(ROOT_AGENT)
+            .is_ok_and(|queued| queued.iter().any(|queued| queued.priority.is_user()));
+        let priority = if shared.controls.always_unattended() {
+            TurnPriority::Unattended
+        } else if user_waits {
+            TurnPriority::User
+        } else {
+            message.priority
+        };
+        shared.controls.set_turn_priority(priority);
         // Until the turn itself runs, the session is just as busy: whatever the steps before it
         // await (hooks, loading the model, compacting for it) must not leave commands unanswered.
         let mut handles_open = true;
+        // An unattended turn on a local model waits its turn and keeps it until it ends.
+        // Dropped on every way out of this function.
+        let _place = if priority.is_user() {
+            None
+        } else {
+            match (shared.controls.unattended_turns(), root.local_slots()) {
+                (Some(host), Some((model, slots))) => {
+                    let admitted = host.admit(model, slots);
+                    let wait = async {
+                        tokio::select! {
+                            place = admitted => Some(place),
+                            // A user came to wait: the turn goes on without queueing.
+                            () = shared.controls.raised() => None,
+                        }
+                    };
+                    match self.before_turn(wait, &mut handles_open).await {
+                        Ok(Some(place)) => place,
+                        Ok(None) => {
+                            self.cancel_unstarted(&text, &attachments);
+                            return Ok(());
+                        }
+                        Err(()) => return Err("stopped"),
+                    }
+                }
+                _ => None,
+            }
+        };
         let prepared = match self
             .before_turn(
                 shared.prepare_prompt(text.clone(), user_typed),
