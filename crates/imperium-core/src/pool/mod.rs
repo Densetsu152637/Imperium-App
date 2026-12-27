@@ -54,11 +54,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use imperium_config::{SecretError, SecretName, SecretStore};
+use imperium_config::SecretStore;
 use imperium_protocol::methods::{PoolPeer, PoolRight};
-use imperium_remote_proto::keys::{KEY_LEN, NoiseKeypair};
+use imperium_remote_proto::keys::NoiseKeypair;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -73,9 +71,6 @@ use peers::{Peer, Peers};
 use presence::{AddressSaves, Live, Seen};
 use tokio::sync::Semaphore;
 pub use worker::{enable, pause, resume, status};
-
-/// The secret that holds this computer's Noise private key.
-const KEY_SECRET: &str = "imperium.remote.noise";
 
 /// How long one message to a paired computer may take. Closing a channel takes at most two.
 const TELL: Duration = Duration::from_millis(400);
@@ -337,7 +332,10 @@ impl Pool {
         for answer in answers {
             told += usize::from(answer.await.unwrap_or(false));
         }
-        self.sessions.forget(id, &every_task());
+        // Only the right to have work run here ends the work that is running here.
+        if lost.contains(&PoolRight::Serves) {
+            self.sessions.forget(id, &every_task());
+        }
         for right in &lost {
             let about = about(&peer, *right);
             self.audit.record(Event::Revoked, Some(about), None);
@@ -353,7 +351,9 @@ impl Pool {
     fn revoked_by_peer(&self, peer: &Peer, right: PoolRight) -> bool {
         let (lost, saved) = self.peers.clear(&peer.id, Some(right));
         if lost.is_some() {
-            self.sessions.forget(&peer.id, &every_task());
+            if right == PoolRight::Serves {
+                self.sessions.forget(&peer.id, &every_task());
+            }
             self.audit
                 .record(Event::RevokedByPeer, Some(about(peer, right)), None);
         }
@@ -370,24 +370,7 @@ impl Pool {
         if let Some(key) = &*held {
             return Ok(Arc::clone(key));
         }
-        let failed = |error: SecretError| PoolError::Key(error.to_string());
-        let name = SecretName::internal(KEY_SECRET);
-        let key = match secrets.load(&name).map_err(failed)? {
-            Some(stored) => {
-                let private: [u8; KEY_LEN] = URL_SAFE_NO_PAD
-                    .decode(stored)
-                    .ok()
-                    .and_then(|bytes| bytes.try_into().ok())
-                    .ok_or_else(|| PoolError::Key("it does not hold a key".into()))?;
-                NoiseKeypair::from_private(&private)
-            }
-            None => {
-                let key = NoiseKeypair::generate();
-                let private = URL_SAFE_NO_PAD.encode(key.private_bytes().as_slice());
-                secrets.store(&name, &private).map_err(failed)?;
-                key
-            }
-        };
+        let key = crate::noise_key::load_or_create(secrets).map_err(PoolError::Key)?;
         let key = Arc::new(key);
         *held = Some(Arc::clone(&key));
         Ok(key)
@@ -498,7 +481,7 @@ fn every_task() -> imperium_protocol::methods::PoolTaskRef {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use imperium_config::MemorySecrets;
+    use imperium_config::{MemorySecrets, SecretName};
     use imperium_protocol::methods::{
         PoolWorker, PoolWorkerLoad, PoolWorkerReport, PoolWorkerState,
     };
@@ -544,13 +527,28 @@ mod tests {
         let made = pool(dir.path()).key(&secrets).unwrap().public();
         assert_eq!(pool(dir.path()).key(&secrets).unwrap().public(), made);
 
-        let name = SecretName::internal(KEY_SECRET);
+        let name = SecretName::internal(crate::noise_key::NOISE_KEY_SECRET);
         secrets.store(&name, "not a key").unwrap();
         assert!(matches!(
             pool(dir.path()).key(&secrets),
             Err(PoolError::Key(_))
         ));
         assert_eq!(secrets.load(&name).unwrap().as_deref(), Some("not a key"));
+    }
+
+    #[test]
+    fn the_phone_listener_and_the_pool_share_one_key() {
+        let dir = tempfile::tempdir().unwrap();
+        for pool_first in [true, false] {
+            let secrets = MemorySecrets::new();
+            let phone = || crate::noise_key::load_or_create(&secrets).unwrap().public();
+            let pooled = || pool(dir.path()).key(&secrets).unwrap().public();
+            let (first, second) = match pool_first {
+                true => (pooled(), phone()),
+                false => (phone(), pooled()),
+            };
+            assert_eq!(first, second);
+        }
     }
 
     /// One end of a connection in memory.

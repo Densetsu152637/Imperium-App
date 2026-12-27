@@ -527,6 +527,14 @@ impl DaemonState {
                 params.session_id, params.comparison_id
             ));
         }
+        // All or nothing: one that runs on another computer cannot be archived.
+        if let Some(why) = members
+            .iter()
+            .filter(|id| **id != params.session_id && self.session(id).is_some())
+            .find_map(|id| self.handover_refusal(id))
+        {
+            return Err(why);
+        }
         // The winner may have been archived by an earlier pick; keeping it runs it again.
         if self.session(&params.session_id).is_none() {
             self.unarchive(&params.session_id)

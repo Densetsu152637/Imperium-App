@@ -98,7 +98,12 @@ impl RelayTransport {
         let connect = Connect::bound(&self.phone, addr, ticket, &challenge, &host);
         admit(&mut socket, connect).await?;
         let channel = handshake(&mut socket, Mode::Bound, &key, &self.daemon, &addr).await?;
-        Ok(Box::new(RelayDuplex { socket, channel }))
+        Ok(Box::new(RelayDuplex {
+            socket,
+            channel,
+            owed: 0,
+            ready: None,
+        }))
     }
 }
 
@@ -143,7 +148,12 @@ pub async fn pair_through_relay(
         admit(&mut socket, Connect::pairing(addr, ticket, proof)).await?;
         let key = NoiseKeypair::generate();
         let channel = handshake(&mut socket, Mode::Pairing(&psk), &key, daemon, &addr).await?;
-        let mut duplex = RelayDuplex { socket, channel };
+        let mut duplex = RelayDuplex {
+            socket,
+            channel,
+            owed: 0,
+            ready: None,
+        };
         let hello = serde_json::json!({
             "name": name,
             "relay_key": encode_hex(&phone.public().to_bytes()),
@@ -260,22 +270,14 @@ async fn binary(socket: &mut Socket) -> Result<Option<Vec<u8>>, LinkError> {
     }
 }
 
-/// The next Noise message from the computer, granting the relay credit for it.
-async fn data(socket: &mut Socket) -> Result<Option<Vec<u8>>, LinkError> {
+/// The next Noise message from the computer, `None` when the link closed. Safe to cancel.
+async fn next_data(socket: &mut Socket) -> Result<Option<Vec<u8>>, LinkError> {
     loop {
         let Some(bytes) = binary(socket).await? else {
             return Ok(None);
         };
         match RelayMessage::decode(&bytes) {
-            Ok(RelayMessage::Data { message, .. }) => {
-                if let Ok(bytes) = u32::try_from(message.len())
-                    && let Ok(credit) = (RelayMessage::Credit { peer_id: 0, bytes }).encode()
-                {
-                    // A lost grant shows as a lost link; the message in hand is still good.
-                    let _ = socket.feed(Message::Binary(credit.into())).await;
-                }
-                return Ok(Some(message));
-            }
+            Ok(RelayMessage::Data { message, .. }) => return Ok(Some(message)),
             Ok(RelayMessage::Close { .. }) => return Ok(None),
             Ok(RelayMessage::Credit { .. } | RelayMessage::Ping { .. }) => {}
             _ => return Err(refused()),
@@ -283,9 +285,31 @@ async fn data(socket: &mut Socket) -> Result<Option<Vec<u8>>, LinkError> {
     }
 }
 
+/// Queues the credit for `bytes` the computer sent. A lost grant shows as a lost link.
+async fn grant(socket: &mut Socket, bytes: usize) {
+    if let Ok(bytes) = u32::try_from(bytes)
+        && let Ok(credit) = (RelayMessage::Credit { peer_id: 0, bytes }).encode()
+    {
+        let _ = socket.feed(Message::Binary(credit.into())).await;
+    }
+}
+
+/// The next Noise message of the handshake, with its credit.
+async fn data(socket: &mut Socket) -> Result<Option<Vec<u8>>, LinkError> {
+    let Some(message) = next_data(socket).await? else {
+        return Ok(None);
+    };
+    grant(socket, message.len()).await;
+    Ok(Some(message))
+}
+
 struct RelayDuplex {
     socket: Socket,
     channel: Channel,
+    /// Bytes not yet granted back, and a message not yet handed out: a dropped `recv` leaves
+    /// both for the next one, so no frame is lost to the awaits after it was read.
+    owed: usize,
+    ready: Option<Vec<u8>>,
 }
 
 impl Duplex for RelayDuplex {
@@ -305,14 +329,20 @@ impl Duplex for RelayDuplex {
     fn recv(&mut self) -> BoxFuture<'_, Result<Option<String>, LinkError>> {
         Box::pin(async move {
             loop {
-                let Some(part) = data(&mut self.socket).await? else {
-                    return Ok(None);
-                };
-                // Flush the credit queued by `data`.
+                if self.owed > 0 {
+                    grant(&mut self.socket, self.owed).await;
+                    self.owed = 0;
+                }
                 let _ = self.socket.flush().await;
-                if let Some(message) = self.channel.open(&part).map_err(|_| refused())? {
+                if let Some(message) = self.ready.take() {
                     return String::from_utf8(message).map(Some).map_err(|_| refused());
                 }
+                let Some(part) = next_data(&mut self.socket).await? else {
+                    return Ok(None);
+                };
+                // Decrypted before any await: the channel counts every frame.
+                self.owed += part.len();
+                self.ready = self.channel.open(&part).map_err(|_| refused())?;
             }
         })
     }

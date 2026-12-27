@@ -10,7 +10,7 @@ use imperium_config::SecretName;
 use super::DaemonState;
 use super::branch::BranchRequest;
 use super::protect::HANDOVER_DIR;
-use crate::handover::{Ended, Far, Loaded, Marker, Record, State, load, restored, save};
+use crate::handover::{Ended, Far, Home, Loaded, Marker, Record, State, load, restored, save};
 
 /// The calls another computer makes about a session it hands to this one.
 #[cfg(feature = "handover")]
@@ -317,6 +317,17 @@ impl DaemonState {
         };
         self.put_handover(id, &record, "preparing")
     }
+}
+
+/// Whether a hand-over still holds the session: it runs elsewhere, or was handed here.
+pub(super) fn held(record: &Loaded) -> bool {
+    let Loaded::Record(record) = record else {
+        return false;
+    };
+    !matches!(
+        record.state,
+        State::Home(Home::Here) | State::Far(Far::Nothing | Far::Staged | Far::Tombstone(_))
+    )
 }
 
 /// A run that a schedule or a workflow owns stays where that owner is.

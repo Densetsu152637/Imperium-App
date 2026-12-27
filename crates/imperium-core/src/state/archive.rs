@@ -260,6 +260,64 @@ impl DaemonState {
         self.archived_map().contains_key(id)
     }
 
+    /// Takes a frozen session out of memory before a hand-over writes its files. Unlike
+    /// [`Self::archive`] it keeps the worktrees, the environment and the record. True when it
+    /// was loaded.
+    #[cfg(feature = "handover")]
+    pub(super) fn unload_for_return(&self, id: &str) -> Result<bool, String> {
+        let _workspaces = self
+            .workspaces_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.is_moving(id) {
+            return Err(format!(
+                "session {id} is being moved to another project; try again in a moment"
+            ));
+        }
+        let Some(session) = self.session(id) else {
+            return Ok(false);
+        };
+        let working = session
+            .agents()
+            .iter()
+            .any(|agent| agent.status == AgentStatus::Running);
+        if working && !session.is_stopped() {
+            session.stop();
+            session.abandon_kept_turn();
+            record_stop_over(id, &self.journal_path(id));
+        }
+        run_blocking(|| session.stop_processes_now());
+        self.forget_session(id);
+        Ok(true)
+    }
+
+    /// Loads a session that is this computer's again. A failure leaves it for the next resume.
+    #[cfg(feature = "handover")]
+    pub(super) fn load_returned(&self, id: &str) {
+        if self.session(id).is_some() {
+            return;
+        }
+        let loaded = if self.is_archived(id) {
+            self.unarchive(id)
+                .map(drop)
+                .map_err(|error| error.to_string())
+        } else {
+            match read_meta(&self.meta_path(id)) {
+                Some(meta) => self
+                    .resume_from_meta(id, &meta, &self.journal_path(id), false)
+                    .map(|(session, _)| {
+                        let summary = self.summary(&session);
+                        self.announce(SESSION_UPDATED, &summary);
+                    })
+                    .map_err(|error| error.to_string()),
+                None => Err("it has no record here".into()),
+            }
+        };
+        if let Err(error) = loaded {
+            tracing::info!(%error, "the returned session stays closed until it is resumed");
+        }
+    }
+
     /// Archives a running session: records it, stops it, and tells every client. A turn that is
     /// running, or waiting on a permission, is cancelled with every call it has open. Archiving
     /// an archived session changes nothing.

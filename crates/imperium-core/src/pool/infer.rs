@@ -22,6 +22,7 @@ use tokio::sync::{Semaphore, mpsc};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
+use super::Pool;
 use super::availability;
 use super::requests::{CANCEL, PART, REPLY, Requester};
 use super::{Pool, lock};
@@ -364,6 +365,8 @@ pub(super) fn offered(daemon: &DaemonState) -> Vec<String> {
 /// Runs calls on this daemon's local models, `pool.worker.max_concurrent` at once.
 pub(super) struct DaemonRunner {
     pub(super) daemon: Weak<DaemonState>,
+    /// Weak: the pool holds the sessions that hold a runner.
+    pub(super) pool: Weak<Pool>,
     pub(super) slots: Arc<Semaphore>,
 }
 
@@ -371,6 +374,7 @@ impl Runner for DaemonRunner {
     fn run(&self, infer: PoolInfer, deltas: Deltas) -> Running {
         Box::pin(run_offered(
             self.daemon.clone(),
+            self.pool.clone(),
             Arc::clone(&self.slots),
             infer,
             deltas,
@@ -381,6 +385,7 @@ impl Runner for DaemonRunner {
 /// Runs `infer` if this computer offers its model, once a pool slot is free.
 async fn run_offered(
     daemon: Weak<DaemonState>,
+    pool: Weak<Pool>,
     slots: Arc<Semaphore>,
     infer: PoolInfer,
     deltas: Deltas,
@@ -389,7 +394,7 @@ async fn run_offered(
         .acquire_owned()
         .await
         .map_err(|_| "this computer is stopping".to_string())?;
-    let Some(daemon) = daemon.upgrade() else {
+    let (Some(daemon), Some(pool)) = (daemon.upgrade(), pool.upgrade()) else {
         return Err("this computer is stopping".into());
     };
     if !offered(&daemon).contains(&infer.model) {
@@ -398,7 +403,7 @@ async fn run_offered(
     let call: Call = serde_json::from_value(infer.request)
         .map_err(|_| "the request cannot be read".to_string())?;
     // Each model call is a step: none starts while the user wants the computer.
-    if let Some(why) = availability::yields(&daemon) {
+    if let Some(why) = availability::yields(&daemon, &pool.worker) {
         return Err(format!("{IN_USE}{why}"));
     }
     let running = run_local(&daemon, &infer.model, &call, "pool", move |delta| {
@@ -410,7 +415,7 @@ async fn run_offered(
     let wanted = async {
         loop {
             tokio::time::sleep(LOOK_EVERY).await;
-            if let Some(why) = availability::yields(&daemon) {
+            if let Some(why) = availability::yields(&daemon, &pool.worker) {
                 break why;
             }
         }

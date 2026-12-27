@@ -228,6 +228,20 @@ type Key = (String, String);
 #[derive(Default)]
 pub(super) struct Sessions {
     tasks: Mutex<HashMap<Key, Arc<Task>>>,
+    /// The tasks being prepared, and whether each was cancelled meanwhile.
+    preparing: Mutex<HashMap<Key, bool>>,
+}
+
+/// Held while a task is prepared.
+pub(super) struct Preparing {
+    sessions: Arc<Sessions>,
+    key: Key,
+}
+
+impl Drop for Preparing {
+    fn drop(&mut self) {
+        lock(&self.sessions.preparing).remove(&self.key);
+    }
 }
 
 /// What a start or re-attach brings from the channel.
@@ -301,6 +315,16 @@ impl Sessions {
         Ok(true)
     }
 
+    /// Notes that a task is being prepared, so that a cancel that comes before it starts is kept.
+    pub(super) fn prepare(self: &Arc<Self>, peer: &str, task_id: &str) -> Preparing {
+        let key = (peer.to_string(), task_id.to_string());
+        lock(&self.preparing).entry(key.clone()).or_insert(false);
+        Preparing {
+            sessions: Arc::clone(self),
+            key,
+        }
+    }
+
     /// Starts the task in `place`. It and its folders last until it is cancelled or orphaned.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn start(
@@ -327,6 +351,9 @@ impl Sessions {
         let key = (peer.to_string(), start.task_id.clone());
         {
             let mut tasks = lock(&self.tasks);
+            if lock(&self.preparing).get(&key) == Some(&true) {
+                return Err("the task was cancelled".into());
+            }
             if tasks.contains_key(&key) || tasks.len() >= MAX_TASKS {
                 return Err("this computer cannot take the task now".into());
             }
@@ -380,7 +407,11 @@ impl Sessions {
     }
 
     pub(super) fn cancel(&self, peer: &str, task_id: &str) {
-        if let Some(task) = lock(&self.tasks).get(&(peer.to_string(), task_id.to_string())) {
+        let key = (peer.to_string(), task_id.to_string());
+        if let Some(cancelled) = lock(&self.preparing).get_mut(&key) {
+            *cancelled = true;
+        }
+        if let Some(task) = lock(&self.tasks).get(&key) {
             task.cancel.send_replace(true);
         }
     }
@@ -388,6 +419,11 @@ impl Sessions {
     /// Ends the named task of a paired computer, unless it is held under a later epoch; with no
     /// name, every task of that computer.
     pub(super) fn forget(&self, peer: &str, gone: &PoolTaskRef) {
+        for ((owner, id), cancelled) in lock(&self.preparing).iter_mut() {
+            if owner == peer && (gone.task_id.is_empty() || *id == gone.task_id) {
+                *cancelled = true;
+            }
+        }
         for ((owner, id), task) in lock(&self.tasks).iter() {
             let named =
                 gone.task_id.is_empty() || (*id == gone.task_id && task.epoch <= gone.epoch);

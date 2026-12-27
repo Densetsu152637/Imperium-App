@@ -272,6 +272,10 @@ impl DaemonState {
                 if let Ok(Err(error)) = swept.await {
                     tracing::warn!(%error, "could not delete old session bundles");
                 }
+                #[cfg(feature = "handover")]
+                if let Some(state) = daemon.upgrade() {
+                    let _ = tokio::task::spawn_blocking(move || state.sweep_handovers()).await;
+                }
                 tokio::time::sleep(SWEEP_EVERY).await;
             }
         });

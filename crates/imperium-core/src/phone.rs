@@ -15,7 +15,7 @@
 pub(crate) mod noise;
 
 use imperium_api::encoding::hex;
-use imperium_config::{SecretName, SecretStore};
+use imperium_config::SecretStore;
 use imperium_remote_proto::keys::{
     KEY_LEN, NoiseKeypair, PairingSecret, RelayPublicKey, RelaySigningKey,
 };
@@ -49,11 +49,7 @@ const CODE_LIFETIME: Duration = Duration::from_secs(120);
 pub const MAX_PAIR_FAILURES: u32 = 5;
 /// The notice that a phone was paired over the channel; only the user's own clients get it.
 pub(crate) const PAIRED_NOTICE: &str = "phone.paired";
-/// A bound ticket with less than this left is replaced.
-const TICKET_REFRESH_SECS: u64 = 7 * 24 * 60 * 60;
 const PHONE_APP: &str = include_str!("phone.html");
-/// The secret that holds the daemon's Noise private key, as hex.
-const NOISE_KEY_SECRET: &str = "imperium.remote.noise";
 const TOKEN_SUBPROTOCOL_PREFIX: &str = "imperium.token.";
 
 /// Methods a phone may call, by scope.
@@ -141,9 +137,6 @@ struct Device {
     /// The phone's relay key, as hex, for the tickets it connects through the relay with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relay_key: Option<String>,
-    /// The Unix time its newest ticket ends.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    ticket_until: Option<u64>,
 }
 
 /// Outstanding pairing codes and the wrong guesses made against them.
@@ -410,7 +403,6 @@ impl Devices {
             token_sha256: hex(&Sha256::digest(token.as_bytes())),
             noise_key: None,
             relay_key: None,
-            ticket_until: None,
             scopes,
             paired_at: Local::now().to_rfc3339(),
         };
@@ -468,21 +460,7 @@ impl Devices {
         if let Some(key) = &*held {
             return Ok(Arc::clone(key));
         }
-        let name = SecretName::internal(NOISE_KEY_SECRET);
-        let key = match secrets.load(&name).map_err(|error| error.to_string())? {
-            Some(stored) => {
-                let private = key_bytes(&stored)
-                    .ok_or_else(|| format!("{NOISE_KEY_SECRET} does not hold a key"))?;
-                NoiseKeypair::from_private(&private)
-            }
-            None => {
-                let key = NoiseKeypair::generate();
-                secrets
-                    .store(&name, &hex(key.private_bytes().as_slice()))
-                    .map_err(|error| error.to_string())?;
-                key
-            }
-        };
+        let key = crate::noise_key::load_or_create(secrets)?;
         let key = Arc::new(key);
         *held = Some(Arc::clone(&key));
         Ok(key)
@@ -552,7 +530,6 @@ impl Devices {
             token_sha256: String::new(),
             noise_key: Some(key.to_string()),
             relay_key: relay_key.map(str::to_string),
-            ticket_until: None,
             scopes,
             paired_at: Local::now().to_rfc3339(),
         };
@@ -585,31 +562,16 @@ impl Devices {
         self.revocations.subscribe()
     }
 
-    /// A new bound ticket for the device `id`, as hex, signed by `daemon`: when `force`, or when
-    /// its last one ends within [`TICKET_REFRESH_SECS`]. `None` for a device with no relay key.
-    pub(crate) fn ticket_for(
-        &self,
-        id: &str,
-        daemon: &RelaySigningKey,
-        force: bool,
-    ) -> Option<String> {
+    /// A new bound ticket for the device `id`, as hex, signed by `daemon`; `None` for a device
+    /// with no relay key. Each connection gets one: nothing tells the computer whether the phone
+    /// stored the last.
+    pub(crate) fn ticket_for(&self, id: &str, daemon: &RelaySigningKey) -> Option<String> {
         let now = u64::try_from(Local::now().timestamp()).ok()?;
-        let mut devices = self.devices.lock().unwrap_or_else(PoisonError::into_inner);
-        let device = devices.iter_mut().find(|device| device.id == id)?;
+        let devices = self.devices.lock().unwrap_or_else(PoisonError::into_inner);
+        let device = devices.iter().find(|device| device.id == id)?;
         let phone = relay_public(device.relay_key.as_deref()?)?;
-        let due = device
-            .ticket_until
-            .is_none_or(|until| until < now.saturating_add(TICKET_REFRESH_SECS));
-        if !force && !due {
-            return None;
-        }
         let until = now.saturating_add(BOUND_TICKET_LIFETIME_SECS);
-        let ticket = hex(&Ticket::bound(daemon, phone, until).encode());
-        device.ticket_until = Some(until);
-        if let Err(error) = self.save(&devices) {
-            tracing::warn!(%error, "a phone's ticket date could not be saved");
-        }
-        Some(ticket)
+        Some(hex(&Ticket::bound(daemon, phone, until).encode()))
     }
 
     pub(crate) fn handshakes(&self) -> Arc<Semaphore> {
@@ -869,7 +831,6 @@ mod tests {
                 scopes: scopes(list),
                 paired_at: String::new(),
                 relay_key: None,
-                ticket_until: None,
             })
             .methods
         };
@@ -1186,5 +1147,29 @@ mod tests {
             listen_address("127.0.0.1", false).is_err(),
             "a port is needed"
         );
+    }
+}
+
+#[cfg(test)]
+mod ticket_tests {
+    use super::*;
+
+    #[test]
+    fn a_ticket_is_sent_again_though_one_was_just_issued() {
+        let dir = tempfile::tempdir().unwrap();
+        let devices = Devices::load(dir.path().join("devices.json"));
+        let relay = RelaySigningKey::from_seed(&[7; KEY_LEN]);
+        let id = "device".to_string();
+        devices.devices.lock().unwrap().push(Device {
+            id: id.clone(),
+            name: "phone".into(),
+            token_sha256: String::new(),
+            noise_key: None,
+            scopes: default_scopes(),
+            paired_at: String::new(),
+            relay_key: Some(hex(&relay.public().to_bytes())),
+        });
+        assert!(devices.ticket_for(&id, &relay).is_some());
+        assert!(devices.ticket_for(&id, &relay).is_some());
     }
 }
