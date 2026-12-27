@@ -350,3 +350,16 @@ mod tests;
     assert!(!names.contains(&"gated/tests.rs".to_string()), "{names:?}");
     assert!(names.contains(&"ungated/tests.rs".to_string()), "{names:?}");
 }
+
+/// The review record in docs/05 names every entry with its class or its reason for no cap.
+#[test]
+fn every_listed_site_is_in_the_review_record() {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/05-tools-and-isolation.md");
+    let text = std::fs::read_to_string(docs).unwrap();
+    let missing: Vec<&str> = ALLOWED
+        .iter()
+        .map(|(path, _, _)| *path)
+        .filter(|path| !text.contains(&format!("| `{path}` |")))
+        .collect();
+    assert!(missing.is_empty(), "not in the review record: {missing:?}");
+}

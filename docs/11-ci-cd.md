@@ -373,7 +373,9 @@ action that is not installed, which must be unavailable. On macOS and Windows th
 runs only on CI (the `CI` variable), since elsewhere it would prompt whoever runs the tests.
 
 **Resource caps.** The `limits` job runs `imperium-limits`' tests on the three systems (on Linux
-in a delegated cgroup that `sudo` creates). The `limits-dbus` job runs the daemon's cgroup
+in a delegated cgroup that `sudo` creates) and then the ignored `spawn_time` test, which prints
+`MEASURE spawn_time` lines for a process and a hook with and without a unit and sets no bound.
+The `limits-dbus` job runs the daemon's cgroup
 setup against a real systemd user manager (`scripts/ci/limits-dbus.sh`): from a root-owned cgroup, from a
 `systemd-run --scope` and with `busctl` failing or slow. It first asks that daemon, built with default
 features, for the machine pool (`scripts/ci/default-build-pool.py`): every `pool.*` call must answer
