@@ -132,8 +132,8 @@ mod logind {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use zbus::blocking::Connection;
     use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+    use zbus::{Connection, block_on};
 
     const LOGIN: &str = "org.freedesktop.login1";
     const NO_SESSION: &str = "org.freedesktop.login1.NoSessionForPID";
@@ -160,7 +160,7 @@ mod logind {
         std::thread::Builder::new()
             .name("logind".into())
             .spawn(move || {
-                let clients = Connection::system()
+                let clients = block_on(Connection::system())
                     .ok()
                     .and_then(|bus| clients_of(&sshd, |pid| session_of(&bus, pid)));
                 let _ = sender.send(clients);
@@ -190,13 +190,13 @@ mod logind {
     }
 
     fn session_of(bus: &Connection, pid: u32) -> Result<Option<Session>, String> {
-        let path: OwnedObjectPath = match bus.call_method(
+        let path: OwnedObjectPath = match block_on(bus.call_method(
             Some(LOGIN),
             "/org/freedesktop/login1",
             Some("org.freedesktop.login1.Manager"),
             "GetSessionByPID",
             &(pid,),
-        ) {
+        )) {
             Ok(reply) => reply
                 .body()
                 .deserialize()
@@ -206,16 +206,15 @@ mod logind {
             }
             Err(error) => return Err(error.to_string()),
         };
-        let properties: HashMap<String, OwnedValue> = bus
-            .call_method(
-                Some(LOGIN),
-                &path,
-                Some("org.freedesktop.DBus.Properties"),
-                "GetAll",
-                &("org.freedesktop.login1.Session",),
-            )
-            .and_then(|reply| reply.body().deserialize())
-            .map_err(|error| error.to_string())?;
+        let properties: HashMap<String, OwnedValue> = block_on(bus.call_method(
+            Some(LOGIN),
+            &path,
+            Some("org.freedesktop.DBus.Properties"),
+            "GetAll",
+            &("org.freedesktop.login1.Session",),
+        ))
+        .and_then(|reply| reply.body().deserialize())
+        .map_err(|error| error.to_string())?;
         let property = |name: &str| {
             properties
                 .get(name)
