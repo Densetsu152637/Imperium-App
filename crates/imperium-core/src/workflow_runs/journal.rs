@@ -158,7 +158,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         save(tmp.path(), &header()).unwrap();
         assert_eq!(load(tmp.path()).unwrap(), header());
-        use PermissionMode::{Ask, Default, Full};
+        use PermissionMode::{Ask, Default, DontAsk, Full, Plan};
         assert_eq!(narrower(Default, Full), Default);
         assert_eq!(narrower(Full, Ask), Ask);
         assert_eq!(narrower(DontAsk, Plan), Plan);
