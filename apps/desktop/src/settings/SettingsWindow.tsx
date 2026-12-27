@@ -60,7 +60,7 @@ import { PoolSection } from "../pool/PoolSection";
 import { OWN_POOL_KEYS } from "../pool/model";
 import { insideTauri } from "../daemon/connection";
 import { DRAFT_PANES, UnsavedEditsContext, UnsavedEditsQuestion, useSettingsGuard } from "./unsavedEdits";
-import { pendingNames, saveAll } from "./pendingEdits";
+import { pendingNames, saveAll, sectionOf } from "./pendingEdits";
 
 type Props = {
   layoutControls: LayoutControls;

@@ -214,7 +214,7 @@ export function EntryView({
   capped?: boolean;
   /** What the own tools of the session's harness can do, said on the main agent's permission requests; a subagent's say it is not known. */
   toolEffects?: ToolEffects;
-  onRespond: (requestId: number, decision: PermissionDecision) => void;
+  onRespond: (requestId: number, decision: PermissionDecision, siteChoice?: BrowserSiteChoice) => void;
   onAlwaysAllow?: (requestId: number, rule: PermissionRule) => void;
   onAnswer: (requestId: number, answers: string[]) => void;
   onOpenAgent?: (agentId: string) => void;

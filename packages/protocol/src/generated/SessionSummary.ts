@@ -148,6 +148,11 @@ capped?: boolean,
  */
 reaches_further: boolean, 
 /**
+ * Set when `reaches_further` holds for the permission mode alone. A paired phone that may
+ * send still steers such a session.
+ */
+further_by_mode_only?: boolean, 
+/**
  * What the root agent runs: `{ name: "native" }` or the pinned package. Absent from
  * daemons before 0.103.
  */

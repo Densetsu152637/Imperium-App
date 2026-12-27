@@ -6,7 +6,6 @@ import type { DaemonClient } from "@imperium/client";
 import { Badge } from "@imperium/ui";
 import { wideningCaller } from "../daemon/userCall";
 import { remoteIndicator } from "./remote";
-import { wideningCaller } from "../daemon/userCall";
 
 const EVERY_MS = 10_000;
 
