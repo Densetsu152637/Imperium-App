@@ -163,6 +163,19 @@ impl Supervisor {
             .map_err(|error| error.to_string())
     }
 
+    /// A slot on `id` for `holder`'s call that never swaps a loaded model out: it fails with
+    /// "needs eviction of <model>" when loading `id` would take one out.
+    pub async fn acquire_beside(
+        &self,
+        id: &str,
+        holder: &str,
+        request: LocalRequest,
+    ) -> Result<LocalLease, String> {
+        self.acquire_slot(id, holder, request, AcquireMode::NoSwap)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     /// Puts back when `id` was last used, and last used by the user's own calls, after a
     /// restart that only resized its pool, so the reload does not count as use: the idle unload
     /// and the interactive hold still run from the last real call. Left alone when a call runs

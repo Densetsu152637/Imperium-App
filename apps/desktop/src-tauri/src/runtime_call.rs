@@ -150,6 +150,7 @@ const METHODS: [&str; 88] = [
     "models.download",
     "models.test",
     "models.bench",
+    "models.check",
     "models.tune",
     "models.tune_cancel",
     "models.unload",
@@ -184,6 +185,7 @@ fn limit(method: &str, params: &Value) -> Duration {
                 | "plugins.marketplace_add"
                 | "plugins.update"
                 | "models.test"
+                | "models.check"
         )
     {
         REVIEW_LIMIT

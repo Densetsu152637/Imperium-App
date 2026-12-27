@@ -20,6 +20,8 @@ Steps
 | 10 | Settings | "Settings for <name>" (tooltip "Context, slots, GPU layers...") | The model configuration dialog on that model (MOD-04) |
 | 11 | Tune (llama.cpp models) | "Tune" on a row that says "Not tuned" | The row shows the configuration being measured and a Cancel button. When it ends the row shows the date and how much faster it is, with "Re-tune" |
 | 12 | Remove | "Remove <name>" (tooltip "Delete the downloaded files") | Confirm group "Confirm removing <name>": question text, "Delete files", "Cancel" |
+| 13 | Check a model | "Checks" under the row (hidden on a daemon without model checks; vLLM and NCM rows read "Checks: not checked") | "File:" and "Placement:" lines (nothing loads) and "Smoke test: not checked", or the saved result |
+| 14 | Smoke test | "Run smoke test" (unavailable while local models or the model are off) | "loading and calling one test tool...", then "tool call passed, N tok/s decode, N tok/s prefill" or "failed: <reason>"; the row stays usable |
 
 A model the installed llama.cpp is too old for shows "cannot run here", with the build it needs and the update command below its row; "Make default" and "Test" are unavailable. If it is already the default it stays marked "default": the setting is kept, a notice says why, the new-session panel does not preselect it ("No model"), and it is used again once llama.cpp can run it. After an update the row is usable again. When such a model was the default, a warning above the model folders says that it no longer is, and why. A model with experts in RAM shows "experts of N layers in RAM" in its fit.
 
@@ -38,6 +40,7 @@ Edge and error branches
 | 9 | In use | Unload disabled, title "An agent is mid-turn on it, so it stays loaded" in Resources |
 | 12 | Model is the default | Removal asks to choose another default first (dialog "This is your default model for new sessions. Choose the one to use instead:" with select "New default model", option "choose a model...") or "No other model is on to take over." |
 | 12 | Files shared with another app (LM Studio cache) | Warning in the confirm text (record) |
+| 14 | Loading would unload another model | Group "Confirm unloading <model>": "Unload and run" or "Cancel"; nothing is unloaded without "Unload and run" |
 
 Accessibility per step
 | Step | Keyboard only | Screen reader announcement | Contrast | Focus |
@@ -62,3 +65,4 @@ What changed
 - 2026-12-23 RT-OPT/surface: a llama.cpp row shows its tuning state, with Tune, Re-tune and Cancel (step 11). Not yet walked.
 - 2026-12-23 LAND-547: "Use" is "Make default"; models the runtime is too old for. Not walked.
 - 2026-12-26 #839: step 8 shows the graphics recovery pause until Test has started the model and saved the clearance. Other models can load while that save is pending if they fit. The cross-client recovery journey awaits its walk.
+- 2026-12-27 MODEL-ONBOARD/b: "Checks" on each row with the header, placement and smoke-test lines. Not yet walked.

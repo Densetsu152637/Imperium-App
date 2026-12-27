@@ -23,6 +23,7 @@ mod limits;
 mod local;
 mod mcp_login;
 mod memory;
+mod model_check;
 mod mods;
 mod ncm;
 mod pack;

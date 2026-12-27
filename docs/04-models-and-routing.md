@@ -2805,6 +2805,20 @@ at most 30 minutes unless `--minutes` says otherwise, and can be cancelled. The 
 the model file, the runtime build or the hardware changes. `models.local.tuned_profiles = false`
 ([10](10-configuration.md)) loads every model as your own settings say and keeps the profiles.
 
+## Local model checks (implemented)
+
+`models.check` runs one step of a check on a llama.cpp GGUF model; vLLM and NCM models answer
+"not checked". `header` reads context, architecture, quantisation, the chat template, whether it
+mentions tools, its tool-call format and thinking tags. `preview` asks the planner where the model
+would go at its context; nothing loads. `smoke` runs only on the user's own ask, and only with
+`models.local.enabled` on: it loads the model as a background call, makes one scripted tool call
+(the tool is never run, the reply is only compared) within 60 s of the load, and records decode
+and prefill speed. When loading would unload another model it answers `needs_eviction` unless the
+call says `evict`. A failed step never changes whether the model is listed or usable. Results are
+saved in `<data>/model-checks.json` per model file and runtime build; a missing or unreadable file
+reads as not checked. A saved smoke failure also comes back with the other steps, its reason
+prefixed `smoke test:`. `imperium models check <id>` shows the three steps.
+
 ## Cost accounting
 
 Every call records prompt, cached, and completion tokens, latency, time-to-first-token,
