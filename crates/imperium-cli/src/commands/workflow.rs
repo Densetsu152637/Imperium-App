@@ -80,6 +80,10 @@ pub(crate) fn run(command: WorkflowCommand) -> anyhow::Result<()> {
             project,
             packs,
         } => workflow::resolve(&role, &task, project, packs),
+        WorkflowCommand::Approve {
+            workflow: name,
+            hash,
+        } => workflow::approve(&name, hash.as_deref()),
         _ => super::not_available("workflow"),
     }
 }

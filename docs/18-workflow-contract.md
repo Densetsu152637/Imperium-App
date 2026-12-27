@@ -597,3 +597,24 @@ session.
   session id at once, and the run's end reaches the starting session as a background notice. The
   run inherits the starter's mode, read-only state, schedule mark and unattended and capped
   limits. The message flag that offers the tool is not in the protocol yet.
+
+### Pack packages (`pack:<pack>/<package>`)
+
+A pack's `ratio.packages` load as `pack:<pack>/<package>`. A package's `user:<sibling>` imports
+resolve to the same pack's package, never to the user's folder or a shipped package. It runs only
+at a closure hash the user approved; a changed file is a new hash and needs approval again. The
+approval is kept in the daemon's data folder (`workflow-runs/pack-approvals.json`), so no pack,
+project or environment file can give it.
+
+`workflows.list` gives each one with `meta.pack` (`approved`, `closureHash`, `root`, `trustSites`);
+the protocol has no pack source, so `source` reads `user`. A package that fails `ratio check` is
+not listed, and a new session's notices carry the diagnostic. `ratio.trust` still decides what
+trust sites do.
+
+`imperium workflow approve pack:<pack>/<package> [--hash H]` shows the hash and trust sites and
+asks the user to type the start of the hash. It needs a terminal and refuses `--remote`; there is
+no daemon method for approval, so agents, MCP clients and peers have none to call. Packs that only
+an environment configures are not reachable by the command yet.
+
+Pack profiles such as `critic` are the pack's agent files (`doctrine:critic`), which
+`workflow.agent` names.

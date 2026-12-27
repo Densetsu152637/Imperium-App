@@ -932,3 +932,27 @@ mod refused_configuration_tests {
         assert!(!refused_write(&beside), "{beside}");
     }
 }
+
+#[cfg(test)]
+mod pack_profile_tests {
+    use super::*;
+
+    /// `workflow.agent` with profile `critic` names `doctrine:critic`, which is the pack's file.
+    #[test]
+    fn the_bundled_packs_critic_profile_is_an_agent_file() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../policy/imperium-doctrine");
+        let pack = imperium_workflow::Pack::load_local_checked(&root).unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let index = ContextIndex::pack_only(project.path(), pack);
+        let mut extensions = imperium_extensions::Extensions::default();
+        with_pack_agents(&mut extensions, &index);
+        let critic = extensions
+            .agent("doctrine:critic")
+            .expect("the pack's critic");
+        assert!(
+            critic.path.ends_with("agents/critic.md"),
+            "{:?}",
+            critic.path
+        );
+    }
+}
