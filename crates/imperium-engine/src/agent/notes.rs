@@ -3,7 +3,8 @@
 //! is in the conversation.
 
 use super::*;
-use crate::scope_eject::{Label, label_of};
+use crate::scope_eject::label_of;
+use crate::scope_store::Label;
 
 /// The provider's own tool, whose results are its own words.
 const NOTES_TOOL: &str = "agent_notes";
