@@ -18,9 +18,12 @@ export async function saveBuffer(place: Place, buffer: Buffer): Promise<string |
   if (tooLargeToSave(params.text)) return TOO_LARGE_TO_SAVE;
   try {
     const result = await writeFile(params, token);
-    buffer.saved = sent;
-    buffer.base = { hash: result.hash, file_id: result.file_id };
-    buffer.disk = { ...buffer.disk, hash: result.hash, fileId: result.file_id };
+    // The buffer is the editor's long-lived state for this file: a save is recorded in it.
+    Object.assign(buffer, {
+      saved: sent,
+      base: { hash: result.hash, file_id: result.file_id },
+      disk: { ...buffer.disk, hash: result.hash, fileId: result.file_id },
+    });
     return null;
   } catch (failure) {
     return (failure as FilesWriteRefusal).message;

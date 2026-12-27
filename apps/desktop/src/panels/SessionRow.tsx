@@ -7,14 +7,14 @@
 import { Archive, ArchiveRestore, Download, FolderInput, Pencil, Pin, PinOff, Settings, Trash } from "lucide-react";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 
-import { plain } from "../shared/plainText";
+import { plain } from "../shared/plainText.ts";
 import type { EnvironmentInfo } from "@imperium/protocol";
 
 import { formatCost, sessionTitle, totals, type SessionState } from "@imperium/client";
-import { Menu, type MenuItem } from "../components/Menu";
+import { Menu, type MenuItem } from "../components/Menu.tsx";
 import type { SharingKind } from "../sessions/sharing";
-import { Tooltip } from "../components/Tooltip";
-import { projectName } from "../environments/projectIcons";
+import { Tooltip } from "../components/Tooltip.tsx";
+import { projectName } from "../environments/projectIcons.tsx";
 import { modelAliases, modelName } from "../models/modelNames";
 import { agentOfSession, agentTitle, startedByNote } from "../sessions/agents";
 import { branchNote } from "../sessions/branches";

@@ -11,19 +11,19 @@ const UPLOAD_PROTOCOL_MINOR = 131;
 
 /** The daemon allows 8 open uploads a connection: later files wait for one of these slots. */
 const AT_ONCE = 4;
-let sending = 0;
+const slots = { sending: 0 };
 const waiting: (() => void)[] = [];
 
 async function inSlot<T>(run: () => Promise<T>): Promise<T> {
   // A slot freed while others wait passes straight to the first of them.
-  if (sending >= AT_ONCE) await new Promise<void>((free) => waiting.push(free));
-  else sending++;
+  if (slots.sending >= AT_ONCE) await new Promise<void>((free) => waiting.push(free));
+  else slots.sending++;
   try {
     return await run();
   } finally {
     const next = waiting.shift();
     if (next) next();
-    else sending--;
+    else slots.sending--;
   }
 }
 

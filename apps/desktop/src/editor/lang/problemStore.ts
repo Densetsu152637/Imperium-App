@@ -12,16 +12,16 @@ type Notifications = { onNotification: (listener: (notification: { method: strin
 const MAX_FILES = 500;
 const files = new Map<string, Published>();
 const listeners = new Set<() => void>();
-let list: Published[] = [];
+const published: { list: Published[] } = { list: [] };
 
 const changed = () => {
-  list = [...files.values()].filter((file) => file.diagnostics.length > 0);
+  published.list = [...files.values()].filter((file) => file.diagnostics.length > 0);
   listeners.forEach((listener) => listener());
 };
 
 export const publishedFor = (path: string): Published | undefined => files.get(pathKey(path));
 
-export const allPublished = (): Published[] => list;
+export const allPublished = (): Published[] => published.list;
 
 export function subscribeProblems(listener: () => void): () => void {
   listeners.add(listener);

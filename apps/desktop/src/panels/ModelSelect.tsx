@@ -15,7 +15,7 @@ import { effortHint, effortToSend, optionsWithSent } from "../sessions/effort.ts
 import { modeLockedHint, modeToSend, type SessionMode } from "../sessions/sessionMode.ts";
 import { formatTokens, type DaemonClient } from "@imperium/client";
 import { useSettings } from "../settings/settings.ts";
-import { PERMISSION_MODES, type PermissionMode } from "../settings/permissionModes";
+import { PERMISSION_MODES, type PermissionMode } from "../settings/permissionModes.ts";
 
 export { asSpec, localDescription, localSpec, memoryPlan, modelOptions, sizeShort, tokensShort } from "../models/modelOptions.ts";
 

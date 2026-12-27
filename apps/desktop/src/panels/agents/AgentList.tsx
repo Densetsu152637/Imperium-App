@@ -4,13 +4,13 @@ import { Bot, Pencil, Plus, Trash } from "lucide-react";
 import type { EnvironmentAgent, PersistentAgentStatus } from "@imperium/protocol";
 
 import { Badge, EmptyState, Notice, InfoTip } from "@imperium/ui";
-import { IconButton } from "../../components/IconButton";
-import { Row } from "../../components/SettingsRow";
-import { describePermissions, suggestionsLabel } from "../../sessions/agents";
-import { agentDraftOf } from "../../sessions/agentForm";
-import { type AgentModels, AgentModelBadge } from "./AgentModel";
+import { IconButton } from "../../components/IconButton.tsx";
+import { Row } from "../../components/SettingsRow.tsx";
+import { describePermissions, suggestionsLabel } from "../../sessions/agents.ts";
+import { agentDraftOf } from "../../sessions/agentForm.ts";
+import { type AgentModels, AgentModelBadge } from "./AgentModel.tsx";
 import type { Draft } from "./agentHooks";
-import { AgentStatusDisplay } from "./AgentStatusDisplay";
+import { AgentStatusDisplay } from "./AgentStatusDisplay.tsx";
 
 /** What a row shows and does. */
 interface AgentRowProps {

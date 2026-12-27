@@ -23,7 +23,7 @@ import { AgentContextList } from "./AgentContextList.tsx";
 import { AgentNotesSection } from "./AgentNotesSection.tsx";
 import { AgentSchedules } from "./AgentSchedules.tsx";
 import { AgentStatusDisplay } from "./AgentStatusDisplay.tsx";
-import { UnattendedSection } from "./UnattendedSection";
+import { UnattendedSection } from "./UnattendedSection.tsx";
 
 export interface AgentPageViewProps {
   agent: EnvironmentAgent;

@@ -29,7 +29,7 @@ export type ServerFile = {
   bind?(beforeSave: BeforeSave | null): void;
 };
 
-let versions = 0;
+const documents = { versions: 0 };
 
 export function serverView(file: ServerFile): { extension: Extension; current: () => Diagnostic[] | null; saved: (view: EditorView) => void } {
   const target = { session_id: file.sessionId, path: file.path };
@@ -62,7 +62,7 @@ export function serverView(file: ServerFile): { extension: Extension; current: (
   };
 
   const send = (method: "lang.open" | "lang.change", doc: Text, view: EditorView) => {
-    version = ++versions;
+    version = ++documents.versions;
     sentDoc = doc;
     since = ChangeSet.empty(doc.length);
     const sent = call(method, { file: target, text: doc.toString(), version }).catch(() => undefined);
