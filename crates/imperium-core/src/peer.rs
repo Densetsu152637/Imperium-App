@@ -1006,3 +1006,21 @@ mod tests {
         let _ = zombie.wait();
     }
 }
+
+#[cfg(test)]
+mod operator_tests {
+    use super::testing::{FakeMachine, pretend};
+    use super::*;
+
+    #[test]
+    fn the_operators_shell_settles_a_hand_over_and_nothing_an_agent_or_sshd_does() {
+        let may = |machine: FakeMachine| {
+            let _pretending = pretend(machine);
+            may_operate(testing::COMMAND, u64::MAX)
+        };
+        assert!(may(FakeMachine::at_the_terminal()));
+        assert!(may(FakeMachine::over_ssh(None)));
+        assert!(!may(FakeMachine::at_the_terminal().marked()));
+        assert!(!may(FakeMachine::at_the_terminal().forwarded()));
+    }
+}
