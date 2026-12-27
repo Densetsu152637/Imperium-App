@@ -95,7 +95,10 @@ impl Agent {
             .filter(|message| matches!(message, imperium_api::ChatMessage::System { .. }))
             .cloned()
             .collect();
-        messages.push(imperium_api::ChatMessage::user(text));
+        // Measured as it would join: an input large enough to be stored joins as its handle.
+        messages.push(imperium_api::ChatMessage::user(
+            self.as_it_joins(text, room.window),
+        ));
         let tokens = Request {
             messages: &messages,
             spans: &std::collections::HashMap::new(),

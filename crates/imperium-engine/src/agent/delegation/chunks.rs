@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::agent::*;
 
 use super::task::{Abandonment, run_subagent};
@@ -130,6 +132,19 @@ impl Agent {
         }
         let id = self.shared.artefacts.store(&text);
         handle_message(&id, &text)
+    }
+
+    /// What a message `text` would add to the conversation, storing nothing: the handle and
+    /// outline [`Agent::guard_input`] gives an input the native loop keeps out, else the text.
+    /// A harness's own turn does not guard its input, so there it is the text.
+    pub(in crate::agent) fn as_it_joins<'a>(&self, text: &'a str, window: u64) -> Cow<'a, str> {
+        let harness = self.ratio.is_some()
+            || (self.id == ROOT_AGENT && lock(&self.shared.ratio_harness).is_some());
+        if harness || !self.fills_window(text, window) {
+            return Cow::Borrowed(text);
+        }
+        // An id as long as the store's, so the estimate is that of the real handle.
+        Cow::Owned(handle_message("a0000-0000", text))
     }
 
     /// Whether `text` is past the share of the window that makes it an artefact: only the root

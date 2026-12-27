@@ -28,6 +28,7 @@ const EXCLUDED: &[Excluded] = &[
             "duration_ms",
             "queue_wait_ms",
             "time_to_first_token_ms",
+            "tokens_per_sec",
             "until_unix_ms",
         ],
         events: &[],

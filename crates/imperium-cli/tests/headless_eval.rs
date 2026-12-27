@@ -484,6 +484,7 @@ async fn a_run_replays_subagents_and_prints_the_documented_json() {
             "endpoint_errors",
             "engine",
             "error",
+            "escalation",
             "exit_reason",
             "failed_tool_calls",
             "final_reply",
@@ -505,6 +506,7 @@ async fn a_run_replays_subagents_and_prints_the_documented_json() {
             "subagents",
             "system_prompt",
             "task",
+            "task_scope",
             "tool_loading",
             "tools",
             "transcript",
@@ -512,6 +514,10 @@ async fn a_run_replays_subagents_and_prints_the_documented_json() {
             "wall_time_ms",
         ]
     );
+    // Both new blocks are inert in a run that asks for neither.
+    assert_eq!(out["task_scope"], Value::Null);
+    assert_eq!(out["escalation"]["enabled"], false, "{out:#}");
+    assert_eq!(out["escalation"]["takeovers"], json!([]), "{out:#}");
     assert_eq!(out["schema_version"], 3);
     assert_eq!(out["mode"], "run");
     assert_eq!(
@@ -1449,7 +1455,31 @@ async fn reactive_loading_sends_fewer_schemas_and_reaches_tools_on_demand() {
     expected.extend(strings(&["tool_search", "call_tool"]));
     assert_eq!(offered(&requests[0]), expected);
     let first_bytes = tools_text(&requests[0]).len();
-    assert!(first_bytes <= 5_800, "{first_bytes} bytes");
+    // The schemas keep their budget. `tool_search` also indexes the deferred tools, one short
+    // line each, which stays a small part of the schemas it stands for (design: at most 15%).
+    let tools = requests[0]["tools"].as_array().unwrap();
+    let index: Vec<&str> = tools
+        .iter()
+        .find(|tool| tool["function"]["name"] == "tool_search")
+        .and_then(|tool| tool["function"]["description"].as_str())
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("- "))
+        .collect();
+    assert!(!index.is_empty() && index.iter().all(|line| line.chars().count() <= 100 + 30));
+    // Each line with its newline, as the request's JSON spells it.
+    let index_bytes: usize = index
+        .iter()
+        .map(|line| serde_json::to_string(line).unwrap().len())
+        .sum();
+    assert!(
+        first_bytes - index_bytes <= 5_800,
+        "{first_bytes} bytes, {index_bytes} of them the index"
+    );
+    let index_names: Vec<String> = index
+        .iter()
+        .map(|line| line[2..].split(':').next().unwrap().to_string())
+        .collect();
     // Every request of the run carries the same list, and the searched schema is in the
     // conversation instead.
     assert!(
@@ -1470,6 +1500,12 @@ async fn reactive_loading_sends_fewer_schemas_and_reaches_tools_on_demand() {
     let deferred = loading["deferred"].as_array().unwrap();
     assert!(deferred.iter().any(|name| name == "update_plan"));
     assert!(deferred.iter().any(|name| name == "spawn_agent"));
+    // The index names deferred tools only.
+    assert!(
+        index_names
+            .iter()
+            .all(|n| deferred.iter().any(|d| d == n.as_str()))
+    );
     assert_eq!(
         loading["searched"],
         json!([{"names": ["update_plan"], "call": 1}])
@@ -1729,7 +1765,7 @@ async fn a_renamed_tool_is_searched_and_called_by_its_new_name_and_stored_by_the
         .unwrap()
         .to_string();
     assert!(
-        search.contains("plan,") && !search.contains("update_plan"),
+        search.contains("\n- plan: Keep the checklist.\n") && !search.contains("update_plan"),
         "{search}"
     );
     let found: Value = serde_json::from_str(&last_result(&requests[1])).unwrap();
@@ -4286,8 +4322,10 @@ async fn an_inner_command_is_denied_headless() {
     }
     let program = "try:\n    run_command(command=\"echo hi > made.txt\")\n\
                    except RuntimeError:\n    print(\"fallback\")\n";
+    // With no throwaway sandbox a headless command is denied, from a program as directly.
     for mode in ["default", "full"] {
-        let (out, requests, _) = run_program(program, &["--permission-mode", mode]).await;
+        let extra = ["--permission-mode", mode, "--sandbox", "none"];
+        let (out, requests, _) = run_program(program, &extra).await;
         assert!(program_result(&requests).contains("fallback"), "{out:#}");
         assert_eq!(out["code_mode"]["programs"][0]["inner"][0]["ok"], false);
     }

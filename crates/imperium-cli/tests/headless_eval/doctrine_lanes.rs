@@ -314,7 +314,12 @@ async fn an_emperor_root_spawns_an_aedile_leaf_on_the_pinned_pack() {
         for reference in pinned_required(role_file) {
             assert!(first.contains(&reference), "{reference}: {first}");
         }
-        assert!(!first.contains("imperium-doctrine:CLAUDE.md"), "{first}");
+        // The pack's entry text may link to CLAUDE.md; its own text must not be in the request.
+        let claude = fs::read_to_string(pack.join("CLAUDE.md")).unwrap();
+        for line in claude.lines().filter(|line| line.len() > 60) {
+            let quoted = serde_json::to_string(line).unwrap();
+            assert!(!first.contains(quoted.trim_matches('"')), "{line}: {first}");
+        }
     }
 
     let mut loaded = std::collections::BTreeMap::<String, Vec<String>>::new();
@@ -332,5 +337,11 @@ async fn an_emperor_root_spawns_an_aedile_leaf_on_the_pinned_pack() {
         for reference in pinned_required(role_file) {
             assert!(references.contains(&reference), "{agent}: {references:?}");
         }
+        assert!(
+            !references
+                .iter()
+                .any(|r| r == "imperium-doctrine:CLAUDE.md"),
+            "{agent}: {references:?}"
+        );
     }
 }
