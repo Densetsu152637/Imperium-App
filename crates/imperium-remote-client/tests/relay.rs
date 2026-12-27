@@ -1,6 +1,7 @@
 //! The relay path against the fake relay and a minimal computer: pairing, a bound connect, a
 //! reconnect, and the local network first. The phone is given no address of the computer.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,8 +12,9 @@ use imperium_remote_client::{
     LanFirst, RelayRoute, RelayTransport, encode_hex, pair_through_relay, relay_url,
 };
 use imperium_remote_proto::control::{Control, LinkMessage, Register};
-use imperium_remote_proto::frame::RelayMessage;
+use imperium_remote_proto::frame::{CREDIT_WINDOW, RelayMessage};
 use imperium_remote_proto::keys::{Addr, NoiseKeypair, PairingSecret, RelaySigningKey};
+use imperium_remote_proto::limits::MAX_LARGE_REASSEMBLED;
 use imperium_remote_proto::noise::{Channel, Mode, Responder};
 use imperium_remote_proto::ticket::Ticket;
 
@@ -27,11 +29,19 @@ async fn next(link: &Link) -> Vec<u8> {
     }
 }
 
+fn grant(link: &Link, peer_id: u32, bytes: u32) {
+    let credit = RelayMessage::Credit { peer_id, bytes };
+    link.send(&credit.encode().unwrap()).unwrap();
+}
+
 /// Echoes each request of a bound phone; pairs a new one.
 async fn computer(link: Link, relay: FakeRelay, key: RelaySigningKey, noise: NoiseKeypair) {
     let addr = Addr::of_daemon(&key.public());
     let secret = PairingSecret::from_bytes(&[7; 32]);
     let mut peers: std::collections::HashMap<u32, (bool, Option<Channel>)> = Default::default();
+    // What each phone granted, and the parts that wait for it.
+    let mut credits: std::collections::HashMap<u32, (usize, VecDeque<Vec<u8>>)> =
+        Default::default();
     loop {
         let bytes = next(&link).await;
         let Ok(message) = RelayMessage::decode(&bytes) else {
@@ -45,8 +55,19 @@ async fn computer(link: Link, relay: FakeRelay, key: RelaySigningKey, noise: Noi
             RelayMessage::Open { peer_id, kind } => {
                 let pairing = format!("{kind:?}") == "Pairing";
                 peers.insert(peer_id, (pairing, None));
+                grant(&link, peer_id, CREDIT_WINDOW);
+            }
+            RelayMessage::Credit { peer_id, bytes } => {
+                let (credit, waiting) = credits.entry(peer_id).or_default();
+                *credit += bytes as usize;
+                while waiting.front().is_some_and(|part| part.len() <= *credit) {
+                    let part = waiting.pop_front().unwrap();
+                    *credit -= part.len();
+                    send(peer_id, part);
+                }
             }
             RelayMessage::Data { peer_id, message } => {
+                grant(&link, peer_id, message.len() as u32);
                 let (pairing, channel) = peers.get_mut(&peer_id).unwrap();
                 let Some(channel) = channel else {
                     let (psk, _) = secret.derive(&addr);
@@ -57,7 +78,10 @@ async fn computer(link: Link, relay: FakeRelay, key: RelaySigningKey, noise: Noi
                     };
                     let responder = Responder::read(mode, &noise, Some(&addr), &message).unwrap();
                     let (new, reply) = responder.accept().unwrap();
+                    let mut new = new;
+                    new.set_receive_cap(MAX_LARGE_REASSEMBLED);
                     *channel = Some(new);
+                    credits.entry(peer_id).or_default().0 -= reply.len();
                     send(peer_id, reply);
                     continue;
                 };
@@ -76,7 +100,11 @@ async fn computer(link: Link, relay: FakeRelay, key: RelaySigningKey, noise: Noi
                 } else {
                     text
                 };
-                for part in channel.seal(answer.as_bytes()).unwrap() {
+                let (credit, waiting) = credits.entry(peer_id).or_default();
+                waiting.extend(channel.seal(answer.as_bytes()).unwrap());
+                while waiting.front().is_some_and(|part| part.len() <= *credit) {
+                    let part = waiting.pop_front().unwrap();
+                    *credit -= part.len();
                     send(peer_id, part);
                 }
             }
@@ -89,6 +117,7 @@ async fn computer(link: Link, relay: FakeRelay, key: RelaySigningKey, noise: Noi
 async fn the_phone_pairs_and_reconnects_with_only_the_relay() {
     let relay = FakeRelay::new("relay.test");
     relay.add_account(ACCOUNT);
+    relay.enforce_credit();
     let server = Server::start(relay.clone()).await.unwrap();
     let key = RelaySigningKey::generate();
     let noise = NoiseKeypair::generate();
@@ -139,6 +168,10 @@ async fn the_phone_pairs_and_reconnects_with_only_the_relay() {
         let mut link = transport.connect(&paired.token).await.unwrap();
         link.send("approve once".into()).await.unwrap();
         assert_eq!(link.recv().await.unwrap().unwrap(), "approve once");
+        // Several windows each way.
+        let long = "x".repeat(200 * 1024);
+        link.send(long.clone()).await.unwrap();
+        assert_eq!(link.recv().await.unwrap().unwrap(), long);
     }
 
     let stranger = RelayTransport::new(

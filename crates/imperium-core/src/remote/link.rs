@@ -11,13 +11,13 @@ use axum::extract::ws::Message as RpcMessage;
 use futures_util::{SinkExt, StreamExt};
 use imperium_api::encoding::hex;
 use imperium_remote_proto::control::{Control, LinkMessage, Register, RelayHost};
-use imperium_remote_proto::frame::{CloseReason, PeerKind, RelayMessage};
+use imperium_remote_proto::frame::{CREDIT_WINDOW, CloseReason, PeerKind, RelayMessage};
 use imperium_remote_proto::keys::{Addr, PairingSecret, RelaySigningKey};
 use imperium_remote_proto::limits::{IDLE_TIMEOUT_SECS, MAX_LINK_MESSAGE};
 use imperium_remote_proto::ticket::Ticket;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout};
 use tokio_tungstenite::WebSocketStream;
@@ -266,7 +266,7 @@ async fn serve(daemon: &Arc<DaemonState>, wanted: &Wanted, mut socket: Socket) {
     }
     let addr = Addr::of_daemon(&wanted.key.public());
     let (outbound, mut queued) = mpsc::channel::<RelayMessage>(OUTBOUND);
-    let mut peers: HashMap<u32, mpsc::Sender<Vec<u8>>> = HashMap::new();
+    let mut peers: HashMap<u32, PeerLink> = HashMap::new();
     let mut sessions = JoinSet::new();
     let mut beat = tokio::time::interval(BEAT);
     let mut announced = daemon.announcements();
@@ -349,7 +349,7 @@ fn on_frame(
     daemon: &Arc<DaemonState>,
     addr: Addr,
     message: RelayMessage,
-    peers: &mut HashMap<u32, mpsc::Sender<Vec<u8>>>,
+    peers: &mut HashMap<u32, PeerLink>,
     sessions: &mut JoinSet<()>,
     outbound: &mpsc::Sender<RelayMessage>,
 ) -> Option<RelayMessage> {
@@ -373,25 +373,39 @@ fn on_frame(
                 return close(peer_id);
             };
             let (inbound, frames) = mpsc::channel(INBOUND);
-            peers.insert(peer_id, inbound);
+            let credit = Arc::new(Semaphore::new(0));
+            peers.insert(
+                peer_id,
+                PeerLink {
+                    inbound,
+                    credit: Arc::clone(&credit),
+                },
+            );
+            // Without this grant the other end may not send its first handshake message.
+            let window = Some(RelayMessage::Credit {
+                peer_id,
+                bytes: CREDIT_WINDOW,
+            });
             #[cfg(feature = "pool-relay")]
             if kind == PeerKind::Computer {
                 let socket = crate::pool::relay::Relayed {
                     id: peer_id,
                     frames,
                     outbound: outbound.clone(),
+                    credit,
                 };
                 let daemon = Arc::clone(daemon);
                 sessions.spawn(async move {
                     let _unfinished = unfinished;
                     crate::pool::relay::accept(&daemon, addr, socket).await;
                 });
-                return None;
+                return window;
             }
             let session = Peer {
                 id: peer_id,
                 frames,
                 outbound: outbound.clone(),
+                credit,
             };
             let daemon = Arc::clone(daemon);
             let relayed = Relayed {
@@ -401,12 +415,12 @@ fn on_frame(
             sessions.spawn(async move {
                 serve_relayed(session, daemon, unfinished, relayed).await;
             });
-            None
+            window
         }
         RelayMessage::Data { peer_id, message } => {
             let bytes = u32::try_from(message.len()).ok()?;
-            let sender = peers.get(&peer_id)?;
-            if sender.try_send(message).is_err() {
+            let peer = peers.get(&peer_id)?;
+            if peer.inbound.try_send(message).is_err() {
                 peers.remove(&peer_id);
                 return close(peer_id);
             }
@@ -417,7 +431,43 @@ fn on_frame(
             peers.remove(&peer_id);
             None
         }
+        RelayMessage::Credit { peer_id, bytes } => {
+            if let Some(peer) = peers.get(&peer_id) {
+                let room = Semaphore::MAX_PERMITS - peer.credit.available_permits();
+                peer.credit.add_permits((bytes as usize).min(room));
+            }
+            None
+        }
         _ => None,
+    }
+}
+
+/// What the link loop keeps of one peer.
+struct PeerLink {
+    inbound: mpsc::Sender<Vec<u8>>,
+    /// The bytes the other end has granted. Each peer has its own, so one slow phone does not
+    /// hold the shared outbound queue.
+    credit: Arc<Semaphore>,
+}
+
+impl Drop for PeerLink {
+    fn drop(&mut self) {
+        // A sender that waits for a gone peer stops waiting.
+        self.credit.close();
+    }
+}
+
+/// Waits until `bytes` are granted and takes them; false when the peer is gone.
+pub(crate) async fn spend(credit: &Semaphore, bytes: usize) -> bool {
+    let Ok(bytes) = u32::try_from(bytes) else {
+        return false;
+    };
+    match credit.acquire_many(bytes).await {
+        Ok(permits) => {
+            permits.forget();
+            true
+        }
+        Err(_) => false,
     }
 }
 
@@ -426,6 +476,7 @@ struct Peer {
     id: u32,
     frames: mpsc::Receiver<Vec<u8>>,
     outbound: mpsc::Sender<RelayMessage>,
+    credit: Arc<Semaphore>,
 }
 
 impl Peer {
@@ -444,6 +495,9 @@ impl Frames for Peer {
     }
 
     async fn send(&mut self, frame: Vec<u8>) -> Option<()> {
+        if !spend(&self.credit, frame.len()).await {
+            return None;
+        }
         let data = RelayMessage::Data {
             peer_id: self.id,
             message: frame,
@@ -516,6 +570,7 @@ mod relay_tests {
     async fn a_phone_pairs_through_the_relay_and_gets_a_bound_ticket() {
         let relay = FakeRelay::new("relay.test");
         relay.add_account(DEVICE_KEY);
+        relay.enforce_credit();
         relay.set_now(super::super::now());
         let server = Server::start(relay.clone()).await.unwrap();
         let home = tempfile::tempdir().unwrap();
@@ -572,6 +627,17 @@ mod relay_tests {
         let daemon = state.devices().noise_key(state.secrets().as_ref()).unwrap();
         let (initiator, first) =
             Initiator::start(Mode::Pairing(&psk), &noise, &daemon.public(), Some(&addr)).unwrap();
+        let window = RelayMessage::Credit {
+            peer_id: 0,
+            bytes: imperium_remote_proto::frame::CREDIT_WINDOW,
+        };
+        phone.send(&window.encode().unwrap()).unwrap();
+        // The computer's own grant, without which the relay would close this peer.
+        loop {
+            if let Ok(RelayMessage::Credit { .. }) = RelayMessage::decode(&next(&phone).await) {
+                break;
+            }
+        }
         send(&phone, first);
         let mut channel = initiator.finish(&data(&phone).await).unwrap();
         let relay_key: String = RelaySigningKey::generate()

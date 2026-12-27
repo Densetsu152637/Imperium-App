@@ -15,8 +15,8 @@
 //! - signed revocations and push requests from the daemon.
 //!
 //! Every refusal answers [`Control::Refused`] and closes the link, with no reason, as the real
-//! relay does. Credit flow control, timeouts and rate limits are not modelled; credit frames are
-//! forwarded unchanged.
+//! relay does. Credit frames are forwarded unchanged; data beyond the granted credit closes the
+//! peer only after [`FakeRelay::enforce_credit`]. Timeouts and rate limits are not modelled.
 //!
 //! [`FakeRelay::set_tamper`] turns it into a tampering relay that flips, drops, replays or swaps
 //! `data` frames, and [`FakeRelay::recorded`] returns every byte it forwarded, for tests that
@@ -104,10 +104,13 @@ struct Peer {
     phone_link: u64,
     addr: Addr,
     phone_key: Option<[u8; KEY_LEN]>,
+    /// Bytes that may still go to the daemon and to the phone.
+    credit: [u64; 2],
 }
 
 struct State {
     pool_capped: bool,
+    credit_enforced: bool,
     host: RelayHost,
     now: u64,
     accounts: HashMap<String, u64>,
@@ -157,6 +160,7 @@ impl FakeRelay {
             tamper: Tamper::None,
             data_seen: [0; 2],
             pool_capped: false,
+            credit_enforced: false,
             held: None,
             recorded: Vec::new(),
             pushes: Vec::new(),
@@ -223,6 +227,11 @@ impl FakeRelay {
     /// Opens a link to `endpoint` as the account `token` authenticates. The relay's challenge
     /// is waiting in the link's inbox.
     /// Makes every later pool connect answer that the monthly cap is used up.
+    /// Refuses data beyond the granted credit, as the relay does.
+    pub fn enforce_credit(&self) {
+        self.lock().credit_enforced = true;
+    }
+
     pub fn set_pool_capped(&self, capped: bool) {
         self.lock().pool_capped = capped;
     }
@@ -510,6 +519,7 @@ impl State {
                 phone_link: link,
                 addr: connect.addr,
                 phone_key,
+                credit: [0; 2],
             },
         );
         if let Some(state) = self.links.get_mut(&link) {
@@ -544,9 +554,36 @@ impl State {
                 if let RelayMessage::Close { reason, .. } = message {
                     return self.close_peer(peer_id, reason);
                 }
+                if !self.spend(peer_id, Direction::DaemonToPhone, &message) {
+                    return self.close_peer(peer_id, CloseReason::Error);
+                }
                 self.forward(Direction::DaemonToPhone, phone_link, frame.encode());
             }
         }
+    }
+
+    /// Counts a frame going `direction`: a grant adds to the other direction, and data beyond
+    /// what was granted is refused when credit is enforced.
+    fn spend(&mut self, peer_id: u32, direction: Direction, message: &RelayMessage) -> bool {
+        let enforced = self.credit_enforced;
+        let Some(peer) = self.peers.get_mut(&peer_id) else {
+            return true;
+        };
+        let (own, other) = match direction {
+            Direction::PhoneToDaemon => (0, 1),
+            Direction::DaemonToPhone => (1, 0),
+        };
+        match message {
+            RelayMessage::Credit { bytes, .. } => peer.credit[other] += u64::from(*bytes),
+            RelayMessage::Data { message, .. } if enforced => {
+                let Some(left) = peer.credit[own].checked_sub(message.len() as u64) else {
+                    return false;
+                };
+                peer.credit[own] = left;
+            }
+            _ => {}
+        }
+        true
     }
 
     fn on_phone_frame(&mut self, link: u64, peer_id: u32, frame: Frame) {
@@ -559,6 +596,9 @@ impl State {
         };
         match message {
             RelayMessage::Data { .. } | RelayMessage::Credit { .. } | RelayMessage::Ping { .. } => {
+                if !self.spend(peer_id, Direction::PhoneToDaemon, &message) {
+                    return self.close_peer(peer_id, CloseReason::Error);
+                }
                 self.forward(Direction::PhoneToDaemon, daemon_link, frame.encode());
             }
             RelayMessage::Close { reason, .. } => self.close_peer(peer_id, reason),

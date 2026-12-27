@@ -1,6 +1,7 @@
 //! One phone link through the relay: an outbound WebSocket, admitted by a daemon-signed ticket,
 //! carrying a Noise session with the computer.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -8,7 +9,7 @@ use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use imperium_phone_link::{Duplex, LinkError, Token, Transport, hex_key};
 use imperium_remote_proto::control::{Connect, Control, LinkMessage, RelayHost};
-use imperium_remote_proto::frame::RelayMessage;
+use imperium_remote_proto::frame::{CREDIT_WINDOW, RelayMessage};
 use imperium_remote_proto::keys::{
     Addr, KEY_LEN, NoiseKeypair, NoisePublicKey, PairingSecret, RelaySigningKey,
 };
@@ -97,12 +98,22 @@ impl RelayTransport {
         let (mut socket, challenge) = dial(&self.route.url, &self.account).await?;
         let connect = Connect::bound(&self.phone, addr, ticket, &challenge, &host);
         admit(&mut socket, connect).await?;
-        let channel = handshake(&mut socket, Mode::Bound, &key, &self.daemon, &addr).await?;
+        let mut credit = 0;
+        let channel = handshake(
+            &mut socket,
+            Mode::Bound,
+            &key,
+            &self.daemon,
+            &addr,
+            &mut credit,
+        )
+        .await?;
         Ok(Box::new(RelayDuplex {
             socket,
             channel,
             owed: 0,
-            ready: None,
+            ready: VecDeque::new(),
+            credit,
         }))
     }
 }
@@ -147,12 +158,22 @@ pub async fn pair_through_relay(
         let (mut socket, _) = dial(&route.url, account).await?;
         admit(&mut socket, Connect::pairing(addr, ticket, proof)).await?;
         let key = NoiseKeypair::generate();
-        let channel = handshake(&mut socket, Mode::Pairing(&psk), &key, daemon, &addr).await?;
+        let mut credit = 0;
+        let channel = handshake(
+            &mut socket,
+            Mode::Pairing(&psk),
+            &key,
+            daemon,
+            &addr,
+            &mut credit,
+        )
+        .await?;
         let mut duplex = RelayDuplex {
             socket,
             channel,
             owed: 0,
-            ready: None,
+            ready: VecDeque::new(),
+            credit,
         };
         let hello = serde_json::json!({
             "name": name,
@@ -232,11 +253,30 @@ async fn handshake(
     key: &NoiseKeypair,
     daemon: &[u8; KEY_LEN],
     addr: &Addr,
+    credit: &mut u64,
 ) -> Result<Channel, LinkError> {
     let (initiator, first) =
         Initiator::start(mode, key, &NoisePublicKey(*daemon), Some(addr)).map_err(|_| refused())?;
+    // Grant first, then wait for the computer's grant: the relay closes a peer that sends
+    // without credit.
+    grant(socket, CREDIT_WINDOW as usize).await;
+    socket.flush().await.map_err(|_| refused())?;
+    while (*credit as usize) < first.len() {
+        match next_frame(socket).await? {
+            Some(Incoming::Credit(bytes)) => *credit += u64::from(bytes),
+            _ => return Err(refused()),
+        }
+    }
+    *credit -= first.len() as u64;
     send_data(socket, first).await?;
-    let reply = data(socket).await?.ok_or_else(refused)?;
+    let reply = loop {
+        match next_frame(socket).await? {
+            Some(Incoming::Credit(bytes)) => *credit += u64::from(bytes),
+            Some(Incoming::Data(message)) => break message,
+            None => return Err(refused()),
+        }
+    };
+    grant(socket, reply.len()).await;
     let mut channel = initiator.finish(&reply).map_err(|_| refused())?;
     channel.set_receive_cap(MAX_LARGE_REASSEMBLED);
     Ok(channel)
@@ -270,16 +310,23 @@ async fn binary(socket: &mut Socket) -> Result<Option<Vec<u8>>, LinkError> {
     }
 }
 
-/// The next Noise message from the computer, `None` when the link closed. Safe to cancel.
-async fn next_data(socket: &mut Socket) -> Result<Option<Vec<u8>>, LinkError> {
+/// What the computer sent that the connection acts on.
+enum Incoming {
+    Data(Vec<u8>),
+    Credit(u32),
+}
+
+/// The next Noise message or grant of the computer, `None` when the link closed. Safe to cancel.
+async fn next_frame(socket: &mut Socket) -> Result<Option<Incoming>, LinkError> {
     loop {
         let Some(bytes) = binary(socket).await? else {
             return Ok(None);
         };
         match RelayMessage::decode(&bytes) {
-            Ok(RelayMessage::Data { message, .. }) => return Ok(Some(message)),
+            Ok(RelayMessage::Data { message, .. }) => return Ok(Some(Incoming::Data(message))),
+            Ok(RelayMessage::Credit { bytes, .. }) => return Ok(Some(Incoming::Credit(bytes))),
             Ok(RelayMessage::Close { .. }) => return Ok(None),
-            Ok(RelayMessage::Credit { .. } | RelayMessage::Ping { .. }) => {}
+            Ok(RelayMessage::Ping { .. }) => {}
             _ => return Err(refused()),
         }
     }
@@ -294,22 +341,34 @@ async fn grant(socket: &mut Socket, bytes: usize) {
     }
 }
 
-/// The next Noise message of the handshake, with its credit.
-async fn data(socket: &mut Socket) -> Result<Option<Vec<u8>>, LinkError> {
-    let Some(message) = next_data(socket).await? else {
-        return Ok(None);
-    };
-    grant(socket, message.len()).await;
-    Ok(Some(message))
-}
-
 struct RelayDuplex {
     socket: Socket,
     channel: Channel,
-    /// Bytes not yet granted back, and a message not yet handed out: a dropped `recv` leaves
+    /// Bytes not yet granted back, and messages not yet handed out: a dropped `recv` leaves
     /// both for the next one, so no frame is lost to the awaits after it was read.
     owed: usize,
-    ready: Option<Vec<u8>>,
+    ready: VecDeque<Vec<u8>>,
+    /// What the computer lets this side send before it grants more.
+    credit: u64,
+}
+
+impl RelayDuplex {
+    /// Decrypted before any await: the channel counts every frame.
+    fn take(&mut self, part: &[u8]) -> Result<(), LinkError> {
+        self.owed += part.len();
+        if let Some(message) = self.channel.open(part).map_err(|_| refused())? {
+            self.ready.push_back(message);
+        }
+        Ok(())
+    }
+
+    async fn grant_owed(&mut self) {
+        if self.owed > 0 {
+            grant(&mut self.socket, self.owed).await;
+            self.owed = 0;
+        }
+        let _ = self.socket.flush().await;
+    }
 }
 
 impl Duplex for RelayDuplex {
@@ -320,6 +379,16 @@ impl Duplex for RelayDuplex {
                 .seal(message.as_bytes())
                 .map_err(|_| refused())?
             {
+                // Wait for credit, still reading: the computer's own messages are kept for
+                // `recv` and granted back, or neither side could go on.
+                while self.credit < part.len() as u64 {
+                    self.grant_owed().await;
+                    match next_frame(&mut self.socket).await?.ok_or_else(refused)? {
+                        Incoming::Credit(bytes) => self.credit += u64::from(bytes),
+                        Incoming::Data(data) => self.take(&data)?,
+                    }
+                }
+                self.credit -= part.len() as u64;
                 send_data(&mut self.socket, part).await?;
             }
             Ok(())
@@ -329,20 +398,15 @@ impl Duplex for RelayDuplex {
     fn recv(&mut self) -> BoxFuture<'_, Result<Option<String>, LinkError>> {
         Box::pin(async move {
             loop {
-                if self.owed > 0 {
-                    grant(&mut self.socket, self.owed).await;
-                    self.owed = 0;
-                }
-                let _ = self.socket.flush().await;
-                if let Some(message) = self.ready.take() {
+                self.grant_owed().await;
+                if let Some(message) = self.ready.pop_front() {
                     return String::from_utf8(message).map(Some).map_err(|_| refused());
                 }
-                let Some(part) = next_data(&mut self.socket).await? else {
-                    return Ok(None);
-                };
-                // Decrypted before any await: the channel counts every frame.
-                self.owed += part.len();
-                self.ready = self.channel.open(&part).map_err(|_| refused())?;
+                match next_frame(&mut self.socket).await? {
+                    None => return Ok(None),
+                    Some(Incoming::Credit(bytes)) => self.credit += u64::from(bytes),
+                    Some(Incoming::Data(part)) => self.take(&part)?,
+                }
             }
         })
     }

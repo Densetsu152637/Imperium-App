@@ -349,6 +349,10 @@ impl RelayMessage {
     }
 }
 
+/// The credit each receiver grants when a peer opens. A sender has none before it and may never
+/// send more than it was granted, so the relay closes a peer that does.
+pub const CREDIT_WINDOW: u32 = 64 * 1024;
+
 fn check_credit(bytes: u32) -> Result<(), DecodeError> {
     if bytes == 0 || bytes > MAX_CREDIT_GRANT {
         return Err(DecodeError::Invalid("credit grant"));
