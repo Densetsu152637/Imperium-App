@@ -1116,6 +1116,13 @@ impl DaemonState {
                 session_id: id.clone(),
             }));
         }
+        // Questions about code structure; read-only, and on this machine's files only.
+        if !remote && self.settings().harness.code_query {
+            tools.push(Arc::new(imperium_tools::codeq::CodeqTool::new(
+                workspace.clone(),
+                None,
+            )));
+        }
         if self.settings().memory.session_search {
             tools.push(Arc::new(session_search::SessionSearchTool {
                 daemon: self.me.clone(),

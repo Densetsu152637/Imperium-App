@@ -2872,3 +2872,29 @@ lists the replies nothing asked for.
 
 The harness reads `prompt` and `subagent_replay` and echoes the rest back as `task.raw` for the
 scorer to use. The prompt is sent as the one user message of the run.
+
+## Code queries (`codeq`)
+
+Agents have a `codeq` tool, arguments `{query, symbol, lang?, path?}`, for `definition`,
+`references`, `implementations`, `callers`, `callees`, `impact` (callers to depth 3) and `tests`
+(the tests among them), in Rust, TypeScript/JavaScript, Python and Go. There is no CLI command.
+`harness.code_query` (on by default) removes it; eval sessions offer their own tools, so it is
+off there; with `harness.tool_loading` it is deferred like other non-core tools. A remote session
+is not offered it.
+
+- It parses the files at each call with tree-sitter, off the async runtime, and keeps no index.
+  Ignored files and files over 512 KiB are skipped; at most 4000 files, 48 MiB and 10 s.
+- It reads only inside the working folders (links that leave them are refused), leaves out files a
+  `codeq`, `read_file` or `grep` rule covers, is read-only and runs alongside other reads.
+- A syntax answer matches by name and is labelled `heuristic`. `implementations` is `unresolved`
+  where syntax cannot tell (always for Go).
+- `lang` comes from the argument, the path, the project's marker files or the only language
+  present; otherwise the tool reports the choice as ambiguous or unsupported.
+- At most 60 locations are listed. A location outside the working folders shows its path only.
+
+Cost (CI5): `crates/imperium-tools/tests/codeq.rs` counts tool output as bytes / 4, no model.
+Structural set (12 questions): `callers total`, `callees total` and `impact side` in each of the
+four languages, against `grep` of the symbol plus reading the file. Plain-lookup set (12):
+`return 2`, `report` and `filler that` in each, where `grep` answers directly; the tool's
+description tells the agent to prefer `grep` there. The test asserts the structural total is
+lower and prints both totals. Measured numbers: not yet recorded (awaiting the first test run).
