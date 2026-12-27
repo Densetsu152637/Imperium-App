@@ -1615,3 +1615,75 @@ async fn a_worktree_task_does_not_run_once_worktrees_are_switched_off() {
     assert_eq!(run["status"], "skipped", "{run}");
     assert_eq!(asked.agent.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn a_task_for_a_busy_agent_stays_started_and_stop_ends_its_turn() {
+    let home = tempfile::tempdir().unwrap();
+    let model = common::http::serve_completions(|| async {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR
+    })
+    .await;
+    let daemon = watched_daemon(&home, &model, NO_LEDGER);
+    let mut app = user(&daemon);
+    let env = environment(&daemon, &home, "Work", false);
+    let made = call(
+        &mut app,
+        "environments.agent_create",
+        json!({"environment_id": env.id, "name": "Planner", "role": "Plans."}),
+    )
+    .unwrap();
+    let agent = made["id"].as_str().unwrap().to_string();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while daemon.project_agents().agent(&agent).is_none() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the agent starts");
+    let session = daemon.project_agents().agent(&agent).unwrap();
+    let task = with(
+        task_in(&env.id),
+        &json!({"to_agent": agent, "triggers": [{"kind": "at", "time": "2099-01-01 00:00"}]}),
+    );
+    let made = call(&mut app, "schedules.create", json!({"task": task})).unwrap();
+    let id = made["task"]["id"].as_str().unwrap().to_string();
+    call(&mut app, "schedules.run", json!({"id": id})).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while session.turn_message().is_none() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the agent's turn begins");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let run = run_as(&mut app, &id, &["started"], 5).await;
+    call(&mut app, "schedules.stop", json!({"run_id": run["run_id"]})).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while session.turn_message().is_some() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the turn ends with the run");
+}
+
+#[tokio::test]
+async fn a_configured_run_whose_turn_failed_leaves_its_session_usable() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let model =
+        common::http::serve_completions(|| async { axum::http::StatusCode::BAD_REQUEST }).await;
+    let entry = format!(
+        "{NO_LEDGER}\n[[schedules]]\nid = \"cfg\"\ntrigger = {{ at = \"2099-01-01 00:00\" }}\n\
+         action = {{ prompt = \"go\", project = '{}' }}",
+        project.path().display()
+    );
+    let daemon = watched_daemon(&home, &model, &entry);
+    let mut app = user(&daemon);
+    call(&mut app, "schedules.run", json!({"id": "cfg"})).unwrap();
+    let run = run_as(&mut app, "cfg", ENDED, 60).await;
+    assert_eq!(run["status"], "failed", "{run}");
+    let session = daemon.session(run["session_id"].as_str().unwrap()).unwrap();
+    assert!(!session.is_stopped());
+}

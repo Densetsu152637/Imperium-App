@@ -452,3 +452,16 @@ fn typed_report(task: &SubagentTask, report: &Json) -> Result<Value, HostError> 
         _ => Ok(Value::text(text)),
     }
 }
+
+#[cfg(test)]
+mod tier_tests {
+    use super::engine_tier;
+
+    #[test]
+    fn every_program_tier_is_one_a_spawn_reads() {
+        for tier in ["basic", "standard", "strong", "frontier"] {
+            let named = engine_tier(tier).expect("a known tier");
+            assert!(named.parse::<imperium_config::Tier>().is_ok(), "{tier}");
+        }
+    }
+}
