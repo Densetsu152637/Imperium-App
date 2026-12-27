@@ -64,6 +64,7 @@ use imperium_protocol::methods::{
 use imperium_protocol::methods::{
     SessionEvalCreate, SessionEvalCreateParams, SessionEvalResult, SessionPromptPreview,
 };
+use imperium_protocol::methods::{SystemHandoff, SystemHandoffParams, SystemHandoffResult};
 use imperium_protocol::methods::{
     SystemLease, SystemLeaseParams, SystemLeaseResult, SystemLifetime, SystemLifetimeParams,
 };

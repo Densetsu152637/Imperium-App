@@ -25,7 +25,8 @@ use imperium_client::launch::{LeaseRequest, attach};
 use imperium_config::Paths;
 use imperium_protocol::discovery::{DaemonEndpoint, read_endpoint};
 use imperium_protocol::methods::{
-    LeaseKind, Peer, Shutdown, ShutdownParams, SystemLifetime, SystemLifetimeParams,
+    LeaseKind, Peer, Shutdown, ShutdownParams, SystemHandoff, SystemHandoffParams, SystemLifetime,
+    SystemLifetimeParams,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime};
@@ -385,6 +386,13 @@ async fn stop(version: String, only_bundled: bool) -> Result<(), String> {
     };
     let ask = async {
         let mut client = Client::connect(&endpoint, peer).await.ok()?;
+        // Only an update stops the bundled daemon alone: record what was running first. A daemon
+        // that cannot is stopped all the same, and resumes from disk as after any restart.
+        if only_bundled
+            && let Err(error) = client.call::<SystemHandoff>(SystemHandoffParams {}).await
+        {
+            eprintln!("imperium-core wrote no handoff snapshot: {error}");
+        }
         client.call::<Shutdown>(ShutdownParams {}).await.ok()
     };
     let _ = tokio::time::timeout(ASK_TIMEOUT, ask).await;

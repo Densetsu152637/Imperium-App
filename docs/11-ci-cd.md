@@ -686,6 +686,36 @@ not that repository's commit. The script reruns when `HEAD`, the branch's ref or
 changes; it names only paths that exist, because Cargo treats a missing one as always stale (a
 `git gc` or `git pack-refs` removes the loose branch ref) and would otherwise rebuild every time.
 
+### `imperium update`
+
+A CLI archive install updates itself with `imperium update`; a deb or rpm install is updated with
+the package manager and a desktop install from the app, and the command refuses both.
+
+- `--check` prints the installed and the latest version and changes nothing. Exit status: 0 up to
+  date, 10 update available, 1 error.
+- **Channels:** `--channel stable|experimental`, else the `update.channel` setting, else the channel
+  the installed version names. A lower version is never installed within a channel; moving to the
+  other channel's lower version needs `--channel`.
+- **Feed:** each release carries `cli.json` (`scripts/ci/cli-manifest.sh`), a platform to archive
+  URL and signature. `package-cli.sh` signs the archives with the desktop updater's
+  `TAURI_SIGNING_PRIVATE_KEY`, and the download is checked against the public key in
+  `tauri.conf.json`. An unsigned or altered download is refused. The signature does not cover the
+  version, so every new program must report the manifest's version before anything is replaced.
+- **Install:** `imperium`, `imperium-core`, `imperium-script`, `policy/` and `pets/` are swapped
+  together or not at all. Running files are renamed aside into `.imperium-previous/`.
+- **Daemon:** a running daemon writes its handoff snapshot and stops first. The new one must answer
+  the protocol handshake within 60 seconds, or the previous files and daemon come back and the
+  command fails.
+- **Handoff:** `system.handoff` (the user's own local process only, so not on a server: stop the
+  daemon there first) writes `handoff.json` in the data folder, readable by the owner only. It names
+  the running sessions, whether each waits for an answer, its model, the daemon's own work, outside
+  MCP clients, and the background commands and terminals that will be lost, which the command
+  prints. It holds no prompts, command lines, approvals or tokens. The next start loads those
+  sessions, tells them what was lost and deletes the file; one older than an hour is ignored.
+  Cut-off turns, queued messages and agents come back as after any restart, and an open permission
+  request or question is asked again when the resumed turn repeats the call.
+- **Rollback:** `imperium update --rollback` goes back to the files the last update replaced.
+
 ### Desktop updates
 
 The desktop app updates itself. It checks on a schedule, downloads a newer build in the
@@ -694,7 +724,11 @@ install it at once. **Settings → Updates** (also opened by the version button 
 shows the installed version, when it last checked and when it checks next, and has two buttons:
 **Check for updates** (checks now; a newer build downloads and waits for a restart) and **Check
 and install** (checks now and, when a newer build exists, downloads it, installs it, and
-restarts). It also chooses the channel (main or experimental) and the schedule:
+restarts). It also chooses the channel (main or experimental) and the schedule.
+The channel is the `update.channel` setting that `imperium update` reads (main is `stable`), so
+changing it in either place changes both; a choice saved by an earlier version is carried over once.
+Before an update stops the bundled daemon it asks for the same handoff snapshot as
+`imperium update`:
 
 - **Check automatically:** every day (the default), every 7 days, or every 28 days. The interval
   runs from the last *successful* check, whose time is saved (`update.json` in the app's config

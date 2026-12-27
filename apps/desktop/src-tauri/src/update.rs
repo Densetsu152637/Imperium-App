@@ -71,6 +71,13 @@ impl Channel {
         }
     }
 
+    fn setting(self) -> &'static str {
+        match self {
+            Self::Main => "stable",
+            Self::Experimental => "experimental",
+        }
+    }
+
     fn follows(self, release: &Release) -> bool {
         let experimental = release.tag_name.contains(EXPERIMENTAL_MARK);
         match self {
@@ -388,6 +395,44 @@ fn sync_login_entry<R: Runtime>(app: &AppHandle<R>, at_login: bool) -> Result<()
     result.map_err(|error| format!("Could not change the login entry: {error}"))
 }
 
+/// `update.channel`, the value `imperium update` reads too, when something set it. The desktop's
+/// `main` is its `stable`.
+fn shared_channel() -> Option<Channel> {
+    let paths = imperium_config::Paths::from_env().ok()?;
+    let config = imperium_config::load(&paths, None, std::env::vars()).ok()?;
+    let source = config.explain("update.channel")?.source?;
+    if matches!(source, imperium_config::Source::Default) {
+        return None;
+    }
+    Some(match config.settings().ok()?.update.channel {
+        imperium_config::UpdateChannel::Stable => Channel::Main,
+        imperium_config::UpdateChannel::Experimental => Channel::Experimental,
+    })
+}
+
+/// Saves `channel` as `update.channel` in the user's config file, without a daemon.
+fn save_shared_channel(channel: Channel) -> Result<(), String> {
+    let paths = imperium_config::Paths::from_env().map_err(|error| error.to_string())?;
+    let value = serde_json::Value::from(channel.setting());
+    imperium_config::set_user_setting(&paths, "update.channel", &value, std::env::vars())
+        .map(drop)
+        .map_err(|error| error.to_string())
+}
+
+/// The channel to follow, and the desktop's own earlier choice when it still has to be carried
+/// over into `update.channel`.
+fn starting_channel(
+    shared: Option<Channel>,
+    saved: Option<Channel>,
+    version: &str,
+) -> (Channel, Option<Channel>) {
+    match (shared, saved) {
+        (Some(shared), _) => (shared, None),
+        (None, Some(saved)) => (saved, Some(saved)),
+        (None, None) => (Channel::of_version(version), None),
+    }
+}
+
 fn preferences_file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path()
         .app_config_dir()
@@ -399,9 +444,18 @@ fn preferences_file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
 pub fn setup<R: Runtime>(app: &AppHandle<R>) {
     let version = app.package_info().version.to_string();
     let saved = read_preferences(app);
-    let channel = saved
-        .channel
-        .unwrap_or_else(|| Channel::of_version(&version));
+    let (channel, carry) = starting_channel(shared_channel(), saved.channel, &version);
+    // Once: the desktop's own saved choice goes away when `update.channel` holds it.
+    let carried = carry.map_or(Ok(()), save_shared_channel);
+    match carried {
+        Ok(()) if saved.channel.is_some() => {
+            if let Err(error) = write_preferences(app, |saved| saved.channel = None) {
+                eprintln!("{error}");
+            }
+        }
+        Ok(()) => {}
+        Err(error) => eprintln!("Could not save the update channel: {error}"),
+    }
     let schedule = Schedule::saved();
     app.manage(Updater {
         inner: Mutex::new(Inner {
@@ -490,8 +544,15 @@ pub fn install_on_exit<R: Runtime>(app: &AppHandle<R>) {
 async fn check<R: Runtime>(app: &AppHandle<R>) {
     let updater = app.state::<Updater>();
     let _checking = updater.checking.lock().await;
+    // `imperium config set` may have changed the channel since the last check.
+    let shared = shared_channel();
     let (channel, downloaded) = {
-        let inner = updater.inner.lock().expect("updater state");
+        let mut inner = updater.inner.lock().expect("updater state");
+        if let Some(shared) = shared.filter(|shared| *shared != inner.channel) {
+            inner.channel = shared;
+            inner.ready = None;
+            inner.switch = None;
+        }
         let downloaded = inner
             .ready
             .as_ref()
@@ -755,7 +816,7 @@ pub fn update_set_channel<R: Runtime>(
     updater: tauri::State<'_, Updater>,
     channel: Channel,
 ) -> Result<UpdateStatus, String> {
-    write_preferences(&app, |saved| saved.channel = Some(channel))?;
+    save_shared_channel(channel)?;
     {
         let mut inner = updater.inner.lock().expect("updater state");
         inner.channel = channel;
@@ -1097,5 +1158,28 @@ mod tests {
             missing_platform(Channel::Main, true),
             MissingPlatform::Error(_)
         ));
+    }
+}
+
+#[cfg(test)]
+mod shared_channel_tests {
+    use super::*;
+
+    #[test]
+    fn the_setting_wins_and_an_earlier_choice_is_carried_over_once() {
+        let experimental = Some(Channel::Experimental);
+        assert_eq!(
+            starting_channel(Some(Channel::Main), experimental, "1.0.0"),
+            (Channel::Main, None)
+        );
+        assert_eq!(
+            starting_channel(None, experimental, "1.0.0"),
+            (Channel::Experimental, experimental)
+        );
+        assert_eq!(
+            starting_channel(None, None, "1.0.0-experimental.1"),
+            (Channel::Experimental, None)
+        );
+        assert_eq!(Channel::Main.setting(), "stable");
     }
 }
