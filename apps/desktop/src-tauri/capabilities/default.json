@@ -36,6 +36,8 @@
     "allow-browser-control",
     "allow-browser-act",
     "allow-browser-pane",
+    "allow-browser-cookies-opt-out",
+    "allow-browser-clear-data",
     "allow-terminal-open",
     "allow-terminal-attach",
     "allow-terminal-detach",

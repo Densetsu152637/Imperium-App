@@ -47,6 +47,14 @@ fn view_event(page: &BrowserPage) -> SessionEvent {
     }
 }
 
+/// Adds what the panel shows about the cookies: domain names only, never values.
+async fn badge(browser: &BrowserSetup, page: &mut BrowserPage) {
+    let badge = browser.cookie_badge().await;
+    page.shared_cookies = badge.shared_cookies;
+    page.signed_in = badge.signed_in;
+    page.cookie_sites = badge.cookie_sites;
+}
+
 /// The session's browser; browser tools being off is the one way it can be missing.
 fn browser_of(state: &DaemonState, session_id: &str) -> Result<BrowserSetup, ErrorObject> {
     if state.session(session_id).is_none() {
@@ -79,11 +87,12 @@ pub(crate) async fn control(
         return Ok(BrowserControlResult { view: None });
     }
     let changed = !browser.takeover.user_driving();
-    let view = browser
+    let mut view = browser
         .take_over()
         .await
         .map(page)
         .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
+    badge(&browser, &mut view).await;
     if changed {
         session.notify(SessionEvent::BrowserControl { user: true });
     }
@@ -136,11 +145,12 @@ pub(crate) async fn act(
     params: BrowserActParams,
 ) -> Result<BrowserActResult, ErrorObject> {
     let browser = browser_of(&state, &params.session_id)?;
-    let view = browser
+    let mut view = browser
         .user_act(&params.action)
         .await
         .map(page)
         .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))?;
+    badge(&browser, &mut view).await;
     if let Some(session) = state.session(&params.session_id) {
         session.notify(view_event(&view));
     }

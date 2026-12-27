@@ -3173,3 +3173,8 @@ Resources panel's loaded models, the session list's hover, the context breakdown
 the Agents panel and task lines, and notices such as *Switched model from … to …*. The real id or
 spec is the secondary text or hover. Ids and specs sent to the daemon and stored in settings are
 unchanged. A notice already shown keeps the name it was written with.
+
+The Browser panel's **Cookies** menu lists the domains with a cookie after the user's own takeover
+or action (names only), takes the session off the saved sign-ins for good, and clears browsing
+data after a confirmation. Both go through the app's own connection
+([05](05-tools-and-isolation.md#browser-cookies-sign-ins-and-unattended-turns-implemented)).

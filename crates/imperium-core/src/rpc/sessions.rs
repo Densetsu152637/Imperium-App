@@ -1,6 +1,7 @@
 use imperium_protocol::jsonrpc::server_features;
-use imperium_protocol::methods::browser_sites::{
-    BrowserSitesList, BrowserSitesListResult, BrowserSitesRevoke,
+use imperium_protocol::methods::{
+    BrowserClearData, BrowserCookiesOptOut, BrowserSitesList, BrowserSitesListResult,
+    BrowserSitesRevoke,
 };
 use imperium_protocol::methods::{SessionImport, SessionImportParams};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
@@ -580,6 +581,26 @@ impl Connection {
                     async move {
                         gate?;
                         crate::browser_control::control(state, params).await
+                    }
+                })
+            }
+            BrowserCookiesOptOut::NAME => {
+                call_later::<BrowserCookiesOptOut, _>(c.params.take(), c.later, |params| {
+                    let gate = self.browser_takeover_gate();
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        gate?;
+                        crate::browser_policy::opt_out(state, params).await
+                    }
+                })
+            }
+            BrowserClearData::NAME => {
+                call_later::<BrowserClearData, _>(c.params.take(), c.later, |params| {
+                    let gate = self.browser_takeover_gate();
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        gate?;
+                        crate::browser_policy::clear_data(state, params).await
                     }
                 })
             }

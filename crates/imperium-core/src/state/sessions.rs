@@ -1203,6 +1203,42 @@ impl DaemonState {
         }
     }
 
+    /// Records that the user took the session off the saved cookies, so a resume keeps it.
+    pub(crate) fn record_browser_opt_out(
+        &self,
+        id: &str,
+    ) -> Result<(), imperium_protocol::jsonrpc::ErrorObject> {
+        self.modify_meta(id, |meta| {
+            meta.insert(crate::browser_policy::RECORD_KEY.into(), true.into());
+        })
+        .map(|_| ())
+        .map_err(|error| {
+            imperium_protocol::jsonrpc::ErrorObject::new(
+                imperium_protocol::jsonrpc::codes::INTERNAL_ERROR,
+                format!("could not record the opt-out: {error}"),
+            )
+        })
+    }
+
+    /// Deletes the shared browser profile (`browser.clear_data` with no session).
+    pub(crate) async fn clear_shared_browser_data(&self) -> Result<(), String> {
+        let service = self
+            .browser_service
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(service) = service {
+            return service.clear_shared().await;
+        }
+        let folder = self.paths.browser_profile_dir().join("shared");
+        match std::fs::remove_dir_all(folder) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(format!("could not delete the shared profile: {error}"))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// A running session's browser, which the user may take over.
     pub fn browser_of(&self, id: &str) -> Option<BrowserSetup> {
         self.browsers

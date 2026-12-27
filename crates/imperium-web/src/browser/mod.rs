@@ -24,6 +24,7 @@ use std::time::Duration;
 
 mod cleanup;
 mod conn;
+mod cookies;
 mod find;
 mod guards;
 mod host;
@@ -47,6 +48,7 @@ mod testing;
 pub use sites::{FILE_NAME as SITES_FILE_NAME, SiteStore, Verdict as SiteVerdictOnFile};
 mod tools;
 
+pub use cookies::{BrowserPolicy, CookieBadge, SIGNED_IN_REFUSED};
 pub use find::{FindFuture, FindModel, FindRequest};
 pub use host::{DirectLauncher, Launched, Launcher};
 pub use pane::{MousePhase, PaneInput};

@@ -21,6 +21,16 @@ export async function actInBrowser(invoke: Invoke, sessionId: string, action: Br
   return (await invoke("browser_act", { session: sessionId, action })) as BrowserActResult;
 }
 
+/** Takes the session off the saved sign-ins, for good. */
+export async function optOutOfCookies(invoke: Invoke, sessionId: string): Promise<void> {
+  await invoke("browser_cookies_opt_out", { session: sessionId });
+}
+
+/** Deletes the shared profile: every saved sign-in. */
+export async function clearBrowsingData(invoke: Invoke): Promise<void> {
+  await invoke("browser_clear_data", {});
+}
+
 /** About ten requests a second; after a refusal or a failure the pane waits longer. */
 export const PANE_INTERVAL_MS = 100;
 export const PANE_RETRY_MS = 2000;

@@ -25,8 +25,9 @@ use std::time::Duration;
 
 use imperium_client::Client;
 use imperium_protocol::methods::{
-    BrowserActParams, BrowserActResult, BrowserAction, BrowserControlParams, BrowserControlResult,
-    Method, SessionBrowserAct, SessionBrowserControl,
+    BrowserActParams, BrowserActResult, BrowserAction, BrowserClearData, BrowserControlParams,
+    BrowserControlResult, BrowserCookiesOptOut, BrowserSessionParams, Method, SessionBrowserAct,
+    SessionBrowserControl,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime, WebviewWindow};
@@ -141,6 +142,52 @@ pub async fn browser_control<R: Runtime>(
         CONTROL_TIMEOUT,
     )
     .await
+}
+
+/// Takes one session off the saved sign-ins, for good.
+#[tauri::command]
+pub async fn browser_cookies_opt_out<R: Runtime>(
+    window: WebviewWindow<R>,
+    app: AppHandle<R>,
+    guard: tauri::State<'_, Guard>,
+    takeover: tauri::State<'_, Takeover>,
+    session: String,
+    daemon: String,
+) -> Result<(), String> {
+    check(window.label(), &guard, &session)?;
+    attached_daemon_is_local(&window, &daemon)?;
+    Takeover::call::<BrowserCookiesOptOut>(
+        &takeover.client,
+        app.package_info().version.to_string(),
+        BrowserSessionParams {
+            session_id: Some(session),
+        },
+        ACT_TIMEOUT,
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Deletes the shared browser profile.
+#[tauri::command]
+pub async fn browser_clear_data<R: Runtime>(
+    window: WebviewWindow<R>,
+    app: AppHandle<R>,
+    guard: tauri::State<'_, Guard>,
+    takeover: tauri::State<'_, Takeover>,
+    daemon: String,
+) -> Result<(), String> {
+    // No session is named: the checks on the window and environment still apply.
+    check(window.label(), &guard, "shared")?;
+    attached_daemon_is_local(&window, &daemon)?;
+    Takeover::call::<BrowserClearData>(
+        &takeover.client,
+        app.package_info().version.to_string(),
+        BrowserSessionParams { session_id: None },
+        CONTROL_TIMEOUT,
+    )
+    .await
+    .map(|_| ())
 }
 
 /// Does what the user did in the session's browser while driving it.

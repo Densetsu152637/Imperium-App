@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { actInBrowser, controlBrowser, PANE_INTERVAL_MS, PANE_RETRY_MS, watchPane } from "../src/sessions/browserTakeover.ts";
+import { actInBrowser, controlBrowser, PANE_INTERVAL_MS, PANE_RETRY_MS, watchPane, clearBrowsingData, optOutOfCookies } from "../src/sessions/browserTakeover.ts";
 
 test("taking over and giving back ask the app's browser_control command", async () => {
   const sent: Array<[string, Record<string, unknown>]> = [];
@@ -64,4 +64,15 @@ test("the live pane asks one frame at a time, waits after a failure, and says wh
   assert.deepEqual(sent, [true, true, true, false]);
   assert.deepEqual(frames, ["one"]);
   assert.deepEqual(pauses, [PANE_INTERVAL_MS, PANE_RETRY_MS, PANE_INTERVAL_MS]);
+});
+
+test("opting out and clearing go through the app's own commands", async () => {
+  const calls: [string, Record<string, unknown>][] = [];
+  const invoke = async (command: string, args: Record<string, unknown>) => void calls.push([command, args]);
+  await optOutOfCookies(invoke, "s1");
+  await clearBrowsingData(invoke);
+  assert.deepEqual(calls, [
+    ["browser_cookies_opt_out", { session: "s1" }],
+    ["browser_clear_data", {}],
+  ]);
 });
