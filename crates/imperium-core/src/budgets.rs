@@ -848,13 +848,26 @@ pub(crate) fn watch_session(
     mut events: broadcast::Receiver<AgentEvent>,
 ) {
     let daemon = Arc::downgrade(state);
+    // Booking writes the ledger to disk. It has a task and a queue of its own, so a slow write
+    // never makes the listener fall behind the session's events and lose a call.
+    let (calls, mut booked) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(async move {
         loop {
-            let event = match events.recv().await {
-                Ok(event) => event,
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            match events.recv().await {
+                Ok(event) => {
+                    if matches!(event.event, SessionEvent::ModelCallCompleted { .. })
+                        && calls.send(event).is_err()
+                    {
+                        return;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => return,
-            };
+            }
+        }
+    });
+    tokio::spawn(async move {
+        while let Some(event) = booked.recv().await {
             let SessionEvent::ModelCallCompleted {
                 model,
                 usage,
@@ -1540,6 +1553,64 @@ fn settings_from_wire(settings: &wire::BudgetSettings) -> BudgetSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_slow_ledger_write_loses_no_call() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = imperium_config::Paths::under(home.path());
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        let settings = imperium_config::load(&paths, None, Vec::new())
+            .unwrap()
+            .settings()
+            .unwrap();
+        let secrets = Arc::new(imperium_config::MemorySecrets::new());
+        let state = DaemonState::with_secrets(paths, settings, None, secrets);
+        let (sender, events) = broadcast::channel(8);
+        watch_session(&state, "s".into(), None, events);
+        let call = |tokens| AgentEvent {
+            agent_id: "root".into(),
+            event: SessionEvent::ModelCallCompleted {
+                model: "openrouter:m".into(),
+                usage: imperium_protocol::session::TokenUsage {
+                    prompt_tokens: tokens,
+                    ..Default::default()
+                },
+                duration_ms: 1,
+                queue_wait_ms: None,
+                time_to_first_token_ms: None,
+                tokens_per_sec: None,
+                cost_usd: None,
+                cost_currency: None,
+            },
+        };
+        let delta = AgentEvent {
+            agent_id: "root".into(),
+            event: SessionEvent::TextDelta { text: "a".into() },
+        };
+        // Stands for a write that stalls: nothing can be booked meanwhile.
+        let stalled = state.budgets().inner.lock().unwrap();
+        let events = [call(1), call(2)]
+            .into_iter()
+            .chain(std::iter::repeat_n(delta, 40));
+        for event in events {
+            sender.send(event).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        drop(stalled);
+        let booked = || {
+            let inner = state.budgets().inner.lock().unwrap();
+            let rows = inner.1.days.values().flatten();
+            rows.map(|row| (row.tokens, row.calls))
+                .fold((0, 0), |all, row| (all.0 + row.0, all.1 + row.1))
+        };
+        for _ in 0..200 {
+            if booked() == (3, 2) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(booked(), (3, 2));
+    }
 
     fn date(text: &str) -> NaiveDate {
         NaiveDate::parse_from_str(text, DATE).unwrap()
