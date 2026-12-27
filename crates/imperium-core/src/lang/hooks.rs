@@ -258,7 +258,9 @@ impl ProjectHook for Hook {
             // Rust sources count too where a project's build code may run.
             .filter(|path| {
                 exec_files::affects_build(path)
-                    || path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("rs"))
+                    || path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("rs"))
             })
             .collect();
         if paths.is_empty() {

@@ -10,8 +10,8 @@ pub(crate) fn install<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::B
 
 #[cfg(target_os = "macos")]
 pub(crate) fn install<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
-    use tauri::menu::{Menu, MenuItem};
     use tauri::Manager;
+    use tauri::menu::{Menu, MenuItem};
 
     const QUIT: &str = "imperium-quit";
     builder

@@ -25,11 +25,11 @@ use std::time::Duration;
 mod blob;
 mod cleanup;
 mod conn;
+mod cookies;
+mod diagnostics;
 mod fetch_guard;
 #[cfg(test)]
 mod fetch_guard_tests;
-mod cookies;
-mod diagnostics;
 mod find;
 mod guards;
 mod host;

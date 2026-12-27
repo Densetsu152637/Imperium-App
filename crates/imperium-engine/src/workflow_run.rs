@@ -296,7 +296,10 @@ mod tests {
         guard.restore(0, 3);
         let first = guard.admit_continued().expect("counted before the restart");
         let _second = guard.admit_continued().expect("counted before the restart");
-        assert!(guard.admit_continued().is_err(), "the running limit still holds");
+        assert!(
+            guard.admit_continued().is_err(),
+            "the running limit still holds"
+        );
         drop(first);
         assert!(guard.admit().is_err(), "no new agent may start");
         assert_eq!(guard.used().1, 3);
@@ -357,5 +360,4 @@ impl std::fmt::Debug for WorkflowOffer {
             .field("ask", &self.ask)
             .finish_non_exhaustive()
     }
-
 }
