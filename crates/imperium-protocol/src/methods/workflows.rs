@@ -148,12 +148,31 @@ pub struct WorkflowsRunParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub resume: Option<String>,
+    /// Run in the environment of this absolute folder (made temporary when none has it), in
+    /// place of `environment_id` and `session_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project_dir: Option<String>,
+    /// A local operator's approval reference for `project_dir`, as in `session.create`. Only the
+    /// user's own connection may use it; the run takes no other override and cannot be resumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub permission_envelope_ref: Option<String>,
+    /// Ask for the right to answer the run's permission requests, as `session.create`
+    /// `caller_key`: given only to a connection that passes the same person check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub caller_key: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct WorkflowsRunResult {
     pub session_id: String,
+    /// The run's caller key, when it was asked for and may be given. Secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub caller_key: Option<String>,
 }
 
 /// `workflows.get`: a run's phases and agent tree.

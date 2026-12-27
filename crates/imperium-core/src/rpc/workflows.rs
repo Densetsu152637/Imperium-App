@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use imperium_engine::{Session, WorkflowGuard, WorkflowOffer, WorkflowStarter};
 use imperium_protocol::methods::{
-    WORKFLOW_DEFAULT_BUDGET_TOKENS, WORKFLOW_DEFAULT_LIMIT, WORKFLOW_DEFAULT_MAX_AGENTS,
-    WORKFLOW_DEFAULT_WALL_SECONDS, WORKFLOW_SESSION_KIND, WorkflowEvent, WorkflowInfo,
-    WorkflowLimits, WorkflowRunRef, WorkflowSource, WorkflowStatus, WorkflowSummary, WorkflowsGet,
-    WorkflowsGetResult, WorkflowsList, WorkflowsListParams, WorkflowsListResult, WorkflowsRun,
-    WorkflowsRunParams, WorkflowsRunResult, WorkflowsStop, WorkflowsStopResult,
+    PermissionEnvelope, WORKFLOW_DEFAULT_BUDGET_TOKENS, WORKFLOW_DEFAULT_LIMIT,
+    WORKFLOW_DEFAULT_MAX_AGENTS, WORKFLOW_DEFAULT_WALL_SECONDS, WORKFLOW_SESSION_KIND,
+    WorkflowEvent, WorkflowInfo, WorkflowLimits, WorkflowRunRef, WorkflowSource, WorkflowStatus,
+    WorkflowSummary, WorkflowsGet, WorkflowsGetResult, WorkflowsList, WorkflowsListParams,
+    WorkflowsListResult, WorkflowsRun, WorkflowsRunParams, WorkflowsRunResult, WorkflowsStop,
+    WorkflowsStopResult,
 };
 use serde_json::Value;
 
@@ -18,6 +19,7 @@ use crate::workflow_trigger;
 
 use super::*;
 use crate::DaemonState;
+use crate::environments::FolderGuard;
 use crate::workflow_runs::{Pending, Record, journal};
 
 /// What holds a scheduled run's session before its first turn, or why it must not start.
@@ -59,8 +61,18 @@ impl Connection {
                 Ok(self.state.workflow_list(&params))
             }),
             WorkflowsRun::NAME => call::<WorkflowsRun>(c.params.take(), |params| {
+                // A key only for a run this call starts and no envelope bounds: an approved
+                // envelope session takes its out-of-scope requests to the user alone.
+                let wants_key = params.caller_key == Some(true)
+                    && params.resume.is_none()
+                    && params.permission_envelope_ref.is_none();
                 let session_id = self.workflow_run(params)?;
-                Ok(WorkflowsRunResult { session_id })
+                let caller_key = (wants_key && self.caller_key_grantable().is_ok())
+                    .then(|| self.state.mint_caller_key(&session_id));
+                Ok(WorkflowsRunResult {
+                    session_id,
+                    caller_key,
+                })
             }),
             WorkflowsGet::NAME => call::<WorkflowsGet>(c.params.take(), |params| {
                 let run = self.workflow_record(&params)?;
@@ -94,7 +106,10 @@ impl Connection {
             .ok_or_else(|| invalid_params("no such workflow run"))
     }
 
-    fn workflow_run(&mut self, params: WorkflowsRunParams) -> Result<String, ErrorObject> {
+    fn workflow_run(&mut self, mut params: WorkflowsRunParams) -> Result<String, ErrorObject> {
+        if params.permission_envelope_ref.is_some() {
+            return self.enveloped_workflow_run(params);
+        }
         if let Some(id) = params.resume.as_deref() {
             self.steering_gate(id, "resume this workflow run")?;
             // What a run started with stays: a hosted run is the user's own to continue.
@@ -122,9 +137,122 @@ impl Connection {
             }
             None => None,
         };
-        let id = self.state.start_workflow(params, parent)?;
+        let made = self.folder_environment(&mut params)?;
+        let started = self.state.start_workflow(params, parent);
+        let id = self.settle_environment(made, started)?;
         self.created_sessions.insert(id.clone());
         Ok(id)
+    }
+
+    /// A run under a local operator's approval: bound to the approved folder, with none of the
+    /// other ways to say where or how it runs.
+    fn enveloped_workflow_run(
+        &mut self,
+        mut params: WorkflowsRunParams,
+    ) -> Result<String, ErrorObject> {
+        self.user_only("use an approved session permission envelope")?;
+        let approval = params.permission_envelope_ref.take().unwrap_or_default();
+        if params.environment_id.is_some()
+            || params.session_id.is_some()
+            || params.resume.is_some()
+            || params.read_only
+            || params.hosted_strong
+            || params.caller_key.is_some()
+        {
+            return Err(invalid_params(
+                "an approved envelope requires a project_dir run without overrides",
+            ));
+        }
+        let dir = params
+            .project_dir
+            .take()
+            .filter(|dir| Path::new(dir).is_absolute())
+            .ok_or_else(|| {
+                invalid_params("an approved permission envelope requires an absolute project_dir")
+            })?;
+        // Never resolve the caller's path again after consuming the approval.
+        let (root, envelope) = self
+            .state
+            .claim_permission_envelope(&dir, &approval)
+            .map_err(invalid_params)?;
+        params.project_dir = Some(
+            root.to_str()
+                .ok_or_else(|| {
+                    invalid_params("the approved project directory must be valid UTF-8")
+                })?
+                .to_owned(),
+        );
+        let made = self.folder_environment(&mut params)?;
+        let started = self
+            .state
+            .start_enveloped_workflow(params, (root, envelope));
+        let id = self.settle_environment(made, started)?;
+        self.created_sessions.insert(id.clone());
+        Ok(id)
+    }
+
+    /// Turns `project_dir` into `environment_id`, judged as `session.create` judges a bare
+    /// folder. Answers with the environment when this call made it.
+    fn folder_environment(
+        &self,
+        params: &mut WorkflowsRunParams,
+    ) -> Result<Option<String>, ErrorObject> {
+        let Some(dir) = params.project_dir.take() else {
+            return Ok(None);
+        };
+        if params.environment_id.is_some() || params.session_id.is_some() {
+            return Err(invalid_params(
+                "give project_dir, or environment_id or session_id, not both",
+            ));
+        }
+        if !Path::new(&dir).is_absolute() {
+            return Err(invalid_params("project_dir must be an absolute folder"));
+        }
+        if !self.is_the_user()
+            && let Some(reason) =
+                crate::environment_access::protected_folder_refusal(&self.state, &dir)
+        {
+            return Err(invalid_params(reason.to_string()));
+        }
+        let guard = (!self.is_the_user())
+            .then(|| crate::environment_access::protected_folder_guard(&self.state));
+        let (env, made) = self
+            .state
+            .environments()
+            .for_folder_marked(
+                &dir,
+                true,
+                guard.as_ref().map(|guard| guard as FolderGuard<'_>),
+            )
+            .map_err(|error| invalid_params(error.to_string()))?;
+        if super::sessions::widening_permissions(&env.permissions)
+            && let Err(error) = self.user_only_widening(
+                false,
+                "start a run in an environment whose own permissions allow more",
+            )
+        {
+            if made {
+                self.state.sweep_temporary_environment(&env.id);
+            }
+            return Err(error);
+        }
+        params.environment_id = Some(env.id.clone());
+        Ok(made.then_some(env.id))
+    }
+
+    /// A temporary environment made for a run that did not start is not left.
+    fn settle_environment(
+        &self,
+        made: Option<String>,
+        started: Result<String, ErrorObject>,
+    ) -> Result<String, ErrorObject> {
+        if let Some(id) = made {
+            if started.is_err() {
+                self.state.sweep_temporary_environment(&id);
+            }
+            self.state.announce_environments();
+        }
+        started
     }
 }
 
@@ -194,7 +322,17 @@ impl DaemonState {
         params: WorkflowsRunParams,
         parent: Option<Arc<Session>>,
     ) -> Result<String, ErrorObject> {
-        self.start_run(params, parent, None)
+        self.start_run(params, parent, None, None)
+    }
+
+    /// Starts a run bound to a claimed permission envelope. It is not journalled: a resume
+    /// could not have the envelope, which is single use.
+    fn start_enveloped_workflow(
+        self: &Arc<Self>,
+        params: WorkflowsRunParams,
+        envelope: (PathBuf, PermissionEnvelope),
+    ) -> Result<String, ErrorObject> {
+        self.start_run(params, None, None, Some(envelope))
     }
 
     /// Starts a schedule's run: under the task's session options, held by `hold` before its
@@ -206,7 +344,7 @@ impl DaemonState {
         model: Option<String>,
         hold: Hold<'_>,
     ) -> Result<String, ErrorObject> {
-        self.start_run(params, None, Some((options, model, hold)))
+        self.start_run(params, None, Some((options, model, hold)), None)
     }
 
     fn start_run(
@@ -214,6 +352,7 @@ impl DaemonState {
         params: WorkflowsRunParams,
         parent: Option<Arc<Session>>,
         scheduled: Option<(SessionOptions, Option<String>, Hold<'_>)>,
+        envelope: Option<(PathBuf, PermissionEnvelope)>,
     ) -> Result<String, ErrorObject> {
         if !self.settings().ratio.enabled {
             return Err(invalid_params(
@@ -281,7 +420,8 @@ impl DaemonState {
             Some((options, model, hold)) => (Some(options), model, Some(hold)),
             None => (None, None, None),
         };
-        let journalled = scheduled.is_none();
+        let enveloped = envelope.is_some();
+        let journalled = scheduled.is_none() && !enveloped;
         let mut options = SessionOptions {
             harness: Some(params.workflow.clone()),
             kind: Some(WORKFLOW_SESSION_KIND.to_owned()),
@@ -299,6 +439,10 @@ impl DaemonState {
                 ..scheduled
             };
         }
+        if let Some((root, envelope)) = envelope {
+            options.permission_envelope_root = Some(root);
+            options.permission_envelope = Some(envelope);
+        }
         let package_hash = self
             .workflow_package_hash(&params.workflow, Some(&environment_id))
             .map_err(invalid_params)?;
@@ -306,6 +450,12 @@ impl DaemonState {
             .create_in_environment(&environment_id, model.as_deref(), options)
             .map_err(|error| invalid_params(error.to_string()))?;
         let id = session.id().to_string();
+        if enveloped && !session.has_permission_envelope() {
+            let _ = self.archive(&id);
+            return Err(invalid_params(
+                "the approved permission envelope could not be activated",
+            ));
+        }
         if let Some((parent, summary)) = &parent {
             // Never wider than the starter: its folders and its mode.
             let folders = self.summary(&session).folders;
@@ -475,6 +625,9 @@ fn offered_run(workflow: String, args: Value, parent: String) -> WorkflowsRunPar
         limits: None,
         resume: None,
         hosted_strong: false,
+        project_dir: None,
+        permission_envelope_ref: None,
+        caller_key: None,
     }
 }
 

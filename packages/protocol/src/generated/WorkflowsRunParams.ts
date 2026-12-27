@@ -14,4 +14,19 @@ hosted_strong?: boolean, read_only?: boolean,
 /**
  * Resume this stopped run from its journal.
  */
-resume?: string, };
+resume?: string, 
+/**
+ * Run in the environment of this absolute folder (made temporary when none has it), in
+ * place of `environment_id` and `session_id`.
+ */
+project_dir?: string, 
+/**
+ * A local operator's approval reference for `project_dir`, as in `session.create`. Only the
+ * user's own connection may use it; the run takes no other override and cannot be resumed.
+ */
+permission_envelope_ref?: string, 
+/**
+ * Ask for the right to answer the run's permission requests, as `session.create`
+ * `caller_key`: given only to a connection that passes the same person check.
+ */
+caller_key?: boolean, };

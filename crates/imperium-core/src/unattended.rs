@@ -295,7 +295,6 @@ mod tests {
             workflow: None,
             schedule: schedule.map(str::to_string),
             run_now: false,
-            workflow: None,
         }
     }
 
@@ -356,6 +355,23 @@ mod tests {
         let agent = turns(&gate, "agent", None);
         assert!(!agent.deferrable());
         assert_eq!(agent.request(Lane::local("a")).max_defer_ms, Some(0));
+    }
+
+    /// A workflow run's agents (however the run was started, `run_workflow` over MCP included)
+    /// take the same gate as other unattended work, so the user's own turns go first.
+    #[tokio::test]
+    async fn a_workflow_runs_agents_wait_at_the_same_gate() {
+        let gate = Arc::new(UnattendedGate::default());
+        let view: Arc<dyn LoadView> = ManualLoad::new(Load::Quiet);
+        gate.observe(view, vec![("a".to_string(), 1, Placement::default())], 1);
+        let mut run = turns(&gate, "run", None);
+        run.workflow = Some(Weak::new());
+        let agent = run.admit_agent("worker", Lane::local("a"), 1);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), agent)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
