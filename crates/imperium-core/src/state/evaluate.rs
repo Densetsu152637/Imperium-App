@@ -71,6 +71,10 @@ struct Live {
     model: ResolvedModel,
     judge: Option<ResolvedModel>,
     token_ceiling: u64,
+    /// Tokens the evaluation has used so far: each case gets what is left of the ceiling.
+    spent: std::sync::atomic::AtomicU64,
+    /// The session whose program asked; `None` for the user. Its budgets hold the evaluation.
+    caller: Option<String>,
     cancel: Arc<AtomicBool>,
     /// The candidate passed the frame gate: every session of the evaluation is tool-less and
     /// in plan mode, and there is no sandbox.
@@ -125,10 +129,19 @@ impl Live {
         harness: Option<(&str, Program)>,
         write: bool,
     ) -> Result<Turn, String> {
+        let left = self
+            .token_ceiling
+            .saturating_sub(self.spent.load(Ordering::Relaxed));
+        if left == 0 {
+            return Err("the evaluation's token ceiling is used up".into());
+        }
+        if let Some(caller) = &self.caller {
+            crate::budgets::may_spend(&self.state, caller, &model.spec)?;
+        }
         let workspace = Workspace::new()?;
         let folder = workspace.0.to_string_lossy().into_owned();
         let spec = harness.as_ref().map(|(spec, _)| *spec);
-        let options = options(&model.model, model.local, spec, write, self.token_ceiling)?;
+        let options = options(&model.model, model.local, spec, write, left)?;
         let mut prepared = crate::eval::Prepared::new(&options, false)?;
         prepared.model = model.clone();
         prepared.candidate = harness.map(|(_, program)| program);
@@ -147,10 +160,15 @@ impl Live {
         drop(session);
         let _ = self.state.delete_session(&id, false);
         let ledger = run.result(&folder);
+        let cost = ledger.root.cost_usd + ledger.subagents.cost_usd;
         let tokens: u64 = [ledger.root, ledger.subagents]
             .iter()
             .map(|l| l.prompt_tokens.saturating_add(l.completion_tokens))
             .sum();
+        self.spent.fetch_add(tokens, Ordering::Relaxed);
+        if let Some(caller) = &self.caller {
+            crate::budgets::record_for(&self.state, caller, &model.spec, tokens, cost);
+        }
         let (output, steps) = result?;
         Ok(Turn {
             output,
@@ -291,7 +309,7 @@ impl DaemonState {
         environment_id: Option<&str>,
         id: &str,
     ) -> Result<HarnessEvaluateResult, String> {
-        self.spawn_evaluation(environment_id, id)?;
+        self.spawn_evaluation(environment_id, id, None)?;
         Ok(HarnessEvaluateResult {
             started: true,
             message: Some("the evaluation is running; its evidence appears when it ends".into()),
@@ -305,6 +323,7 @@ impl DaemonState {
         &self,
         environment_id: Option<&str>,
         id: &str,
+        caller: Option<&str>,
     ) -> Result<
         (
             tokio::task::JoinHandle<Result<crate::eval::evaluation::Record, String>>,
@@ -339,6 +358,10 @@ impl DaemonState {
             .map(|judge| self.resolve_model(Some(judge)))
             .transpose()
             .map_err(|e| e.to_string())?;
+        // Refused before the first model call.
+        if let Some(caller) = caller {
+            crate::budgets::may_spend(&state, caller, &model.spec)?;
+        }
         let token_ceiling = self.settings().eval.token_ceiling;
         let cancel = Arc::new(AtomicBool::new(false));
         {
@@ -356,6 +379,8 @@ impl DaemonState {
             model,
             judge,
             token_ceiling,
+            spent: std::sync::atomic::AtomicU64::new(0),
+            caller: caller.map(str::to_owned),
             cancel: Arc::clone(&cancel),
             thought,
         };

@@ -1624,9 +1624,13 @@ pub struct SubagentRegistry {
     pub(crate) run: Option<crate::eval::RunSubagents>,
     /// In an evaluation run: `ratio.trust`, which nobody is there to be asked about.
     pub(crate) trust: Option<crate::eval::RunTrust>,
-    /// The daemon and the session's environment, for `meta.evaluate`. An evaluation's own
+    /// The daemon, the session's environment and the session, for `meta.evaluate`. An evaluation's own
     /// sessions have none, so a candidate never evaluates another.
-    pub(crate) evaluator: Option<(std::sync::Weak<crate::state::DaemonState>, Option<String>)>,
+    pub(crate) evaluator: Option<(
+        std::sync::Weak<crate::state::DaemonState>,
+        Option<String>,
+        String,
+    )>,
 }
 
 /// Stops an evaluation whose caller went away.
@@ -1676,9 +1680,9 @@ impl imperium_engine::ratio::SubagentHarnesses for SubagentRegistry {
         let evaluator = self.evaluator.clone();
         let id = id.to_owned();
         Box::pin(async move {
-            let (daemon, environment) = evaluator.ok_or("this session evaluates no candidate")?;
+            let (daemon, environment, caller) = evaluator.ok_or("this session evaluates no candidate")?;
             let state = daemon.upgrade().ok_or("the daemon is stopping")?;
-            let (running, cancel) = state.spawn_evaluation(environment.as_deref(), &id)?;
+            let (running, cancel) = state.spawn_evaluation(environment.as_deref(), &id, Some(&caller))?;
             // A cancelled turn drops this future, which stops the evaluation.
             let _stop = StopOnDrop(cancel);
             let record = running.await.map_err(|e| e.to_string())??;

@@ -2254,7 +2254,7 @@ impl DaemonState {
                     trust: eval.as_ref().map(|eval| eval.trust(settings)),
                     evaluator: eval
                         .is_none()
-                        .then(|| (self.me.clone(), options.environment_id.clone())),
+                        .then(|| (self.me.clone(), options.environment_id.clone(), id.clone())),
                 })
                     as Arc<dyn imperium_engine::ratio::SubagentHarnesses>),
                 // Harnesses the model writes (`ratio.authored`, off by default): the user's own
