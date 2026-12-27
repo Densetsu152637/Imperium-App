@@ -59,3 +59,4 @@ What changed
 - 2026-12-20 UX-JOURNEYS/map-fix-r1: journey added (the critic found the Files panel had none).
 - 2026-12-23 LAND-547: links between the Review and Files panels. Not walked.
 - 2026-12-23 SHOWDIFF/836: *Show diff* scrolls to the first changed line, the panel a link leads to gets a usable height, and at a narrow window it opens as a sheet. Coded check `apps/desktop/e2e/links.spec.ts` at 1440x900 and 560x800. Not walked.
+- 2026-12-27 66/E8: in the desktop app, a text file of a project not yet trusted for language services shows *Trust this project?*. *Trust project* trusts the folder and reads the file again; *Not now* hides the banner for that project until the window closes. Not walked.

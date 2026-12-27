@@ -48,6 +48,8 @@ fn main() {
             "terminal_close",
             "terminal_list",
             "files_write",
+            "projects_trust",
+            "projects_untrust",
             "mod_load_trusted",
             "reveal_file",
             "window_glass",

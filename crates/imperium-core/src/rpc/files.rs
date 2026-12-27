@@ -13,6 +13,7 @@
 //! connection, and nobody on a server. It runs before the params are read. `files.write_enabled`
 //! turns saving off for the app too.
 
+use imperium_protocol::methods::{Accepted, ProjectTrustParams, ProjectsTrust, ProjectsUntrust};
 use imperium_protocol::methods::{
     FILE_BUSY, FILE_CONFLICT, FileContent, FilesBaseline, FilesBaselineParams, FilesBaselineResult,
     FilesList, FilesListParams, FilesListResult, FilesLocate, FilesLocateParams, FilesLocateResult,
@@ -163,6 +164,26 @@ impl Connection {
                             state.files_write(params).await.map_err(files_error)?;
                         Ok(saved)
                     }
+                })
+            }
+            ProjectsTrust::NAME => {
+                if let Err(refused) = self.save_admitted() {
+                    return Some(Err(refused));
+                }
+                call::<ProjectsTrust>(c.params.take(), |params: ProjectTrustParams| {
+                    crate::project_trust::trust(&self.state, &params.path)
+                        .map_err(|why| ErrorObject::new(codes::INVALID_PARAMS, why))?;
+                    Ok(Accepted::default())
+                })
+            }
+            ProjectsUntrust::NAME => {
+                if let Err(refused) = self.save_admitted() {
+                    return Some(Err(refused));
+                }
+                call::<ProjectsUntrust>(c.params.take(), |params: ProjectTrustParams| {
+                    crate::project_trust::untrust(&self.state, &params.path)
+                        .map_err(|why| ErrorObject::new(codes::INVALID_PARAMS, why))?;
+                    Ok(Accepted::default())
                 })
             }
             _ => return None,

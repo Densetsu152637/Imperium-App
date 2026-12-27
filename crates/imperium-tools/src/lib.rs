@@ -5,6 +5,7 @@
 #![warn(unreachable_pub)]
 
 mod caps;
+pub mod codeq;
 mod command_shell;
 pub mod confine;
 mod control_text;

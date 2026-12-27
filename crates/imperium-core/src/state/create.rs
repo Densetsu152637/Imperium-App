@@ -1031,9 +1031,8 @@ impl DaemonState {
         let (mut mcp, mcp_notices) = if eval.is_some() {
             (Vec::new(), Vec::new())
         } else {
-            crate::mcp::session_servers(&mcp_settings, project_dir_path, |name| {
-                self.secrets.load(name)
-            })
+            let held = crate::project_trust::verified(&self.paths, &mcp_settings, project_dir_path);
+            crate::mcp::session_servers(&held, project_dir_path, |name| self.secrets.load(name))
         };
         notices.extend(mcp_notices);
         // Plugins' servers are not among `mcp`: they start when an agent activates the plugin.
@@ -1243,6 +1242,17 @@ impl DaemonState {
                 daemon: self.me.clone(),
                 session_id: id.clone(),
             }));
+        }
+        // Questions about code structure; read-only, and on this machine's files only.
+        if !remote && self.settings().harness.code_query {
+            tools.push(Arc::new(imperium_tools::codeq::CodeqTool::new(
+                workspace.clone(),
+                // A language server that is already running proves answers; none is started.
+                Some(Arc::new(crate::lang::query::ServerBackend {
+                    daemon: self.me.clone(),
+                    root: workspace.root().to_path_buf(),
+                })),
+            )));
         }
         if self.settings().memory.session_search {
             tools.push(Arc::new(session_search::SessionSearchTool {

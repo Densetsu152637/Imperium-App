@@ -68,7 +68,7 @@ web_paths+=')'
 # `security` label (gate-any-os.sh then requires Windows and Linux green). PR_LABELS is the JSON list
 # of the pull request's label names.
 windows_paths='^('
-windows_paths+='crates/imperium-(limits|pty|sandbox|tools|local|script-worker)/|'
+windows_paths+='crates/imperium-(limits|lsp|pty|sandbox|tools|local|script-worker)/|'
 windows_paths+='crates/imperium-policy/(src/(auto_scope/|rules/|read_only\.rs)|tests/(screen_|auto_corpus))|'
 windows_paths+='apps/desktop/src-tauri/|Cargo\.toml|rust-toolchain\.toml|\.cargo/|deny\.toml|'
 windows_paths+='scripts/ci/|scripts/check-rust\.sh|scripts/limited\.sh|\.github/workflows/'

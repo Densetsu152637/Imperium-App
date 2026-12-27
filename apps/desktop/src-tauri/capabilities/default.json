@@ -43,6 +43,8 @@
     "allow-terminal-close",
     "allow-terminal-list",
     "allow-files-write",
+    "allow-projects-trust",
+    "allow-projects-untrust",
     "allow-mod-load-trusted",
     "allow-reveal-file",
     "allow-window-glass",

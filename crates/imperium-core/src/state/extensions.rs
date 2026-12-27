@@ -284,7 +284,8 @@ impl DaemonState {
             .collect();
         // A project's agent files are read only when the user trusts the project, as for its
         // `.mcp.json` servers.
-        let project_trusted = self.settings().mcp.trusts(project_dir);
+        let project_trusted =
+            crate::project_trust::trusts(&self.paths, &self.settings(), project_dir);
         // Folders an agent installed or a marketplace installed hold downloaded content: no
         // daemon `${VAR}`, no rewriting hooks. The record says which; a folder's provenance file
         // can only add to the set.

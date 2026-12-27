@@ -58,7 +58,7 @@ fn project_dir(
 
 /// Whether sessions load the agent files of `project`.
 fn trusted(state: &DaemonState, project: &Path) -> bool {
-    state.settings().mcp.trusts(project)
+    crate::project_trust::trusts(state.paths(), &state.settings(), project)
 }
 
 /// What a file's path below its folder may be: up to `MAX_DEPTH + 1` parts of letters, digits,

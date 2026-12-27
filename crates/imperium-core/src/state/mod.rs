@@ -60,6 +60,7 @@ mod eval;
 mod extensions;
 pub(crate) mod harness;
 mod isolation;
+mod lang;
 pub(crate) use extensions::plugin_switch;
 mod agent_worktree;
 mod config_access;
@@ -265,6 +266,8 @@ pub struct DaemonState {
     settings: RwLock<Arc<Settings>>,
     /// Serialises saves of model settings.
     pub(crate) config_saves: Mutex<()>,
+    /// The running language servers.
+    pub(crate) lang: crate::lang::LangHost,
     /// Serialises reads and writes of the config change journal (`config_changes`).
     pub(crate) config_journal: Mutex<()>,
     /// The configuration layers the settings were built from, so a save rebuilds them with
@@ -517,6 +520,7 @@ impl DaemonState {
             paths,
             settings: RwLock::new(Arc::new(settings)),
             config_saves: Mutex::new(()),
+            lang: crate::lang::LangHost::default(),
             config_journal: Mutex::new(()),
             config_layers: Mutex::new(None),
             ratio,

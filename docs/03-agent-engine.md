@@ -3066,3 +3066,37 @@ reply's index order, normalised to unit length. No configured model, a supervise
 an Imperium Cloud model is `Unsupported`; a failed status, a short, ragged or zero reply is
 `ModelFailed`. A labelled text goes only to an embedder on this machine, and an unpriced embedder
 elsewhere is refused while a cost cap is set.
+## Code queries (`codeq`)
+
+Agents have a `codeq` tool, arguments `{query, symbol, lang?, path?}`, for `definition`,
+`references`, `implementations`, `callers`, `callees`, `impact` (callers to depth 3) and `tests`
+(the tests among them), in Rust, TypeScript/JavaScript, Python and Go. There is no CLI command.
+`harness.code_query` (on by default) removes it; eval sessions offer their own tools, so it is
+off there; with `harness.tool_loading` it is deferred like other non-core tools. A remote session
+is not offered it.
+
+- It parses the files at each call with tree-sitter, off the async runtime, and keeps no index.
+  Ignored files and files over 512 KiB are skipped; at most 4000 files, 48 MiB and 10 s.
+- It reads only inside the working folders (links that leave them are refused), leaves out files a
+  `codeq`, `read_file` or `grep` rule covers, is read-only and runs alongside other reads.
+- A syntax answer matches by name and is labelled `heuristic`. `implementations` is `unresolved`
+  where syntax cannot tell (always for Go).
+- `lang` comes from the argument, the path, the project's marker files or the only language
+  present; otherwise the tool reports the choice as ambiguous or unsupported.
+- At most 60 locations are listed. A location outside the working folders shows its path only.
+
+A language server that is already running for a trusted project answers first (D24). Its answer
+is labelled `proven` and marked authoritative. `codeq` never starts, installs or restarts a
+server and runs no project code. In every other case the syntax answer is given and the result
+names why: absent, not running, untrusted, turned off, still indexing (the server reports work in
+progress), no such capability, unsaved edits, a definition outside the project folder, too many
+definitions or callers, files left out of the walk, or an error. A server's partial answer is
+never shown as proven. `tests` picks the server's callers that syntax sees as tests, so it is not
+marked proven. In CLI-only sessions no server runs, so every result is heuristic.
+
+Cost (CI5): `crates/imperium-tools/tests/codeq.rs` counts tool output as bytes / 4, no model.
+Structural set (12 questions): `callers total`, `callees total` and `impact side` in each of the
+four languages, against `grep` of the symbol plus reading the file. Plain-lookup set (12):
+`return 2`, `report` and `filler that` in each, where `grep` answers directly; the tool's
+description tells the agent to prefer `grep` there. The test asserts the structural total is
+lower and prints both totals. Measured numbers: not yet recorded (awaiting the first test run).

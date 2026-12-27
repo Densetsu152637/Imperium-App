@@ -3330,6 +3330,7 @@ dependencies = [
  "imperium-ipc",
  "imperium-limits",
  "imperium-local",
+ "imperium-lsp",
  "imperium-mcp",
  "imperium-media",
  "imperium-memory",
@@ -3567,6 +3568,15 @@ dependencies = [
  "tempfile",
  "toml",
  "zip",
+]
+
+[[package]]
+name = "imperium-lsp"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

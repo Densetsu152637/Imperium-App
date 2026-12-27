@@ -1,0 +1,13 @@
+[
+  {"id": "rust-analyzer", "language": "rust", "extensions": ["rs"], "program": "rust-analyzer", "args": []},
+  {"id": "gopls", "language": "go", "extensions": ["go"], "program": "gopls", "args": []},
+  {"id": "clangd", "language": "c", "extensions": ["c", "h", "cc", "cpp", "hpp"], "program": "clangd", "args": []},
+  {"id": "typescript", "language": "typescript", "extensions": ["ts", "tsx", "js", "jsx", "mjs", "cjs"],
+   "program": "typescript-language-server", "npm": {"package": "typescript-language-server", "bin": "typescript-language-server"}, "args": ["--stdio"]},
+  {"id": "pyright", "language": "python", "extensions": ["py", "pyi"],
+   "program": "pyright-langserver", "npm": {"package": "pyright", "bin": "pyright-langserver"}, "args": ["--stdio"]},
+  {"id": "bash", "language": "shellscript", "extensions": ["sh", "bash"],
+   "program": "bash-language-server", "npm": {"package": "bash-language-server", "bin": "bash-language-server"}, "args": ["start"]},
+  {"id": "yaml", "language": "yaml", "extensions": ["yaml", "yml"],
+   "program": "yaml-language-server", "npm": {"package": "yaml-language-server", "bin": "yaml-language-server"}, "args": ["--stdio"]}
+]
