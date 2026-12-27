@@ -303,6 +303,14 @@ fn keeps_active(paths: &Paths, store: &Store, proposal: &Proposal) -> Result<(),
     let Some(version) = store.active.get(&proposal.package) else {
         return Ok(());
     };
+    // One choice of a variant slot takes the place of another: nothing else is lost.
+    let chooses_again = proposal.tool == imperium_engine::ratio::VERIFIER_TOOL
+        && store.records.iter().any(|r| {
+            r.slot && r.promotion.package == proposal.package && r.promotion.version == *version
+        });
+    if chooses_again {
+        return Ok(());
+    }
     let knobs = |of: &Proposal| {
         of.inputs
             .get("values")
@@ -643,7 +651,13 @@ fn standing<'a>(
             && store
                 .canaried
                 .iter()
-                .filter(|other| own(other) && other.candidate == c.candidate)
+                // Of this evaluation only: what an earlier one of the candidate lost stays lost,
+                // and a new one gives it again.
+                .filter(|other| {
+                    own(other)
+                        && other.candidate == c.candidate
+                        && other.entry.at_ms == c.entry.at_ms
+                })
                 .all(stands)
     })
 }
