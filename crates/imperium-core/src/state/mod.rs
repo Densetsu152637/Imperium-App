@@ -71,6 +71,8 @@ mod model_awareness;
 mod models;
 mod move_reach;
 mod move_session;
+mod owned;
+pub use owned::OwnedRecord;
 mod pack_note;
 pub(crate) mod protect;
 mod release;

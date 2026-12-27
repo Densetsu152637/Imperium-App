@@ -57,7 +57,7 @@ pub(crate) use checks::{
 pub(crate) use limits::RunningGuard;
 pub(crate) use rpc::{dismiss, get, review_now, start_suggestion};
 pub(crate) use run::run_review;
-pub(crate) use schedule::{Trigger, announce, start, tick};
+pub(crate) use schedule::{Trigger, announce, notice, start, tick};
 pub(crate) use watch::{initiative_turn, restore_review, watch_agent};
 
 const DAY_MS: u64 = 86_400_000;
@@ -184,6 +184,8 @@ struct Live {
     sessions: HashSet<String>,
     /// When the user last talked to an agent (a message that was not the daemon's).
     chats: HashMap<String, u64>,
+    /// The message each agent's latest review was asked with.
+    sent: HashMap<String, String>,
     /// Agents that were deleted: nothing is written for them again.
     forgotten: HashSet<String>,
     /// The issues and pull requests (`owner/name#12`) a running review was shown, by agent: the
