@@ -4,6 +4,7 @@ import { Badge, EmptyState, LoadingState } from "@imperium/ui";
 import { MessagesSquare } from "lucide-react";
 import { useState } from "react";
 
+import { NewSession } from "./Drive.tsx";
 import { SessionView } from "./SessionView.tsx";
 import { sessionName, sessionStatus } from "./status.ts";
 
@@ -11,17 +12,20 @@ export function Sessions({
   sessions,
   failed,
   client,
+  interact = false,
   onRefresh,
 }: {
   sessions: SessionSummary[] | null;
   /** Whether the last listing failed. */
   failed: boolean;
   client: DaemonClient | null;
+  /** Whether this phone was paired to drive agents. */
+  interact?: boolean;
   onRefresh: () => void;
 }) {
   const [opened, setOpened] = useState<string | null>(null);
   const shown = sessions?.find(({ session_id }) => session_id === opened);
-  if (shown) return <SessionView key={shown.session_id} summary={shown} client={client} onBack={() => setOpened(null)} />;
+  if (shown) return <SessionView key={shown.session_id} summary={shown} client={client} interact={interact} onBack={() => setOpened(null)} />;
 
   const refresh = (
     <button type="button" className="small" onClick={onRefresh}>
@@ -50,6 +54,16 @@ export function Sessions({
           );
         })}
       </ul>
+      {interact && client && (
+        <NewSession
+          sessions={sessions}
+          client={client}
+          onCreated={(id) => {
+            setOpened(id);
+            onRefresh();
+          }}
+        />
+      )}
       <div className="actions">{refresh}</div>
     </>
   );

@@ -313,6 +313,7 @@ async fn a_stop_before_the_turn_starts_puts_the_merge_back() {
             tokens: 500,
             cost_usd: None,
             currency: None,
+            ..Default::default()
         },
     );
     world.fake.set_mergeable(REPO, 7, "CONFLICTING", "DIRTY");

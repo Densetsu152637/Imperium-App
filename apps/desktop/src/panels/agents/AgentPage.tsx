@@ -20,7 +20,9 @@ import {
 } from "../../sessions/agentPage";
 import { AgentContextList } from "./AgentContextList";
 import { AgentNotesSection } from "./AgentNotesSection";
+import { AgentSchedules } from "./AgentSchedules";
 import { AgentStatusDisplay } from "./AgentStatusDisplay";
+import { UnattendedSection } from "./UnattendedSection";
 
 export interface AgentPageViewProps {
   agent: EnvironmentAgent;
@@ -217,6 +219,8 @@ export function AgentPage({ client, environmentId, session, ...rest }: Props) {
     >
       <AgentNotesSection key={notesKey} client={client} environmentId={environmentId} agentId={agentId} />
       <AgentContextList session={session} />
+      <AgentSchedules client={client} environmentId={environmentId} agent={rest.agent} disabled={rest.disabled} />
+      <UnattendedSection client={client} disabled={rest.disabled} environmentId={environmentId} agentId={agentId} />
     </AgentPageView>
   );
 }

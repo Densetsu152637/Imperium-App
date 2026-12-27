@@ -468,6 +468,12 @@ fn describe_agent(agent: &EnvironmentAgent) -> String {
     if let Some(limits) = describe_permissions(&agent.permissions) {
         text.push_str(&format!("    limited to: {limits}\n"));
     }
+    if let Some(reason) = &agent.start_error {
+        text.push_str(&format!(
+            "    not running: {}\n",
+            crate::initiative::plain(reason)
+        ));
+    }
     text
 }
 
@@ -707,6 +713,11 @@ mod tests {
         let shown = describe(&remote);
         assert!(shown.contains("runtime: wsl Ubuntu") && shown.contains("agent Planner"));
         assert_eq!(absolute(Path::new("/srv/app")).unwrap(), "/srv/app");
+
+        let mut failed = remote.agents[0].clone();
+        failed.session_id = Some("s1".into());
+        failed.start_error = Some("the model is unavailable".into());
+        assert!(describe_agent(&failed).contains("not running: the model is unavailable"));
     }
 
     #[test]

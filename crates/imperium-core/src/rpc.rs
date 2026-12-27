@@ -19,8 +19,8 @@ use imperium_protocol::agents::{
 };
 use imperium_protocol::budgets::{BudgetsGet, BudgetsGetParams, BudgetsSet, BudgetsUsage};
 use imperium_protocol::initiative::{
-    InitiativeDismiss, InitiativeGet, InitiativeReview, InitiativeStart, NoticesList,
-    NoticesListParams, NoticesMarkRead, NoticesMarkReadParams,
+    InitiativeDismiss, InitiativeGet, InitiativeReview, InitiativeStart, NoticeKind, NoticesList,
+    NoticesListParams, NoticesListResult, NoticesMarkRead, NoticesMarkReadParams,
 };
 use imperium_protocol::jsonrpc::{ErrorObject, Request, RequestId, Response, codes};
 use imperium_protocol::methods::{
@@ -185,6 +185,7 @@ mod lookup;
 mod memory;
 mod models;
 mod pets;
+mod phone_gate;
 mod policy;
 #[cfg(feature = "pool")]
 mod pool;
@@ -275,10 +276,14 @@ pub struct Connection {
     handshake_done: bool,
     /// For a paired phone: the only methods it may call.
     allowed: Option<Vec<&'static str>>,
+    /// The paired phone's id, for the log.
+    pub(crate) device: Option<String>,
     /// What the client called itself in the handshake.
     client_name: Option<String>,
     /// The protocol the client named in the handshake: it decides which events it is sent.
     client_protocol: Option<ProtocolVersion>,
+    /// The protocol minor the client named in the handshake.
+    client_minor: u32,
     /// The evaluation sessions this connection made (a prompt preview's too, while it runs):
     /// deleted when it ends.
     eval_sessions: Arc<EvalSessions>,
@@ -320,6 +325,8 @@ pub struct Connection {
     /// The sessions this connection created with `session.create`: a caller that is not the
     /// user may archive these (ending work it started itself), and no other.
     created_sessions: std::collections::HashSet<String>,
+    /// The chunked uploads this connection has open; their part files go with it.
+    uploads: crate::attachments::uploads::Uploads,
 }
 
 impl Connection {
@@ -333,8 +340,10 @@ impl Connection {
             state,
             handshake_done: false,
             allowed: None,
+            device: None,
             client_name: None,
             client_protocol: None,
+            client_minor: 0,
             eval_sessions: Arc::default(),
             peer: None,
             daemon_pid: std::process::id(),
@@ -353,6 +362,7 @@ impl Connection {
             cloud_owned: Arc::default(),
             release_id: next_release_id(),
             created_sessions: std::collections::HashSet::new(),
+            uploads: Default::default(),
         }
     }
 
@@ -423,8 +433,10 @@ impl Connection {
             state,
             handshake_done: false,
             allowed: Some(allowed),
+            device: None,
             client_name: None,
             client_protocol: None,
+            client_minor: 0,
             eval_sessions: Arc::default(),
             peer: None,
             daemon_pid: std::process::id(),
@@ -443,6 +455,7 @@ impl Connection {
             cloud_owned: Arc::default(),
             release_id: next_release_id(),
             created_sessions: std::collections::HashSet::new(),
+            uploads: Default::default(),
         }
     }
 
@@ -500,8 +513,13 @@ impl Connection {
             imperium_protocol::methods::MODEL_BENCH_PROGRESS => self.allowed.is_none(),
             imperium_protocol::methods::MODEL_TUNE_PROGRESS => self.allowed.is_none(),
             // Suggestions, reasons and sources are the user's own business, not a phone's.
-            imperium_protocol::initiative::INITIATIVE_CHANGED
-            | imperium_protocol::initiative::INITIATIVE_NOTICE => self.allowed.is_none(),
+            imperium_protocol::initiative::INITIATIVE_CHANGED => self.allowed.is_none(),
+            // An older client cannot parse the kinds added after it.
+            imperium_protocol::initiative::INITIATIVE_NOTICE => {
+                self.allowed.is_none()
+                    && serde_json::from_value::<NoticeKind>(notification.params["kind"].clone())
+                        .is_ok_and(|kind| kind.known_to(self.client_minor))
+            }
             // What a persistent agent is doing is the user's own business, not a phone's.
             imperium_protocol::agents::AGENT_STATUS_CHANGED => self.allowed.is_none(),
             // The account's security notices are the user's, not a phone's.
@@ -550,7 +568,15 @@ impl Connection {
         let mut later: Option<Later> = None;
         let params = request.params;
         let outcome = match request.method.as_str() {
-            Handshake::NAME => call::<Handshake>(params, |params| self.handshake(params)),
+            Handshake::NAME => {
+                call::<Handshake>(params, |params| self.handshake(params)).map(|mut result| {
+                    // Only a paired phone is told its scopes, so its app shows what it may do.
+                    if let Some(allowed) = &self.allowed {
+                        result["scopes"] = serde_json::json!(phone_gate::scopes(allowed));
+                    }
+                    result
+                })
+            }
             _ if !self.handshake_done => Err(ErrorObject::new(
                 codes::HANDSHAKE_REQUIRED,
                 "call system.handshake first",
@@ -571,12 +597,17 @@ impl Connection {
             // position), so a gate that looked a field up by name in the raw params would see
             // nothing in an array and the decoded call would still go ahead.
             method if !named(params.as_ref()) => Err(positional(method)),
-            method => self.dispatch(Dispatch {
-                method,
-                params,
-                later: &mut later,
-                subscription: &mut subscription,
-            }),
+            method => match self.allowed.as_ref().map_or(Ok(()), |_| {
+                phone_gate::refuse(&self.state, method, params.as_ref())
+            }) {
+                Err(refused) => Err(refused),
+                Ok(()) => self.dispatch(Dispatch {
+                    method,
+                    params,
+                    later: &mut later,
+                    subscription: &mut subscription,
+                }),
+            },
         };
         let id = request.id;
         if let (Ok(_), Some(later)) = (&outcome, later) {
@@ -689,6 +720,7 @@ impl Connection {
         self.handshake_done = true;
         self.client_name = Some(params.client.name.clone());
         self.client_protocol = Some(params.protocol);
+        self.client_minor = params.protocol.minor;
         Ok(HandshakeResult {
             daemon: Peer {
                 name: "imperium-core".into(),
@@ -1009,6 +1041,26 @@ mod tests {
         );
         assert!(full.receives(&notice));
         assert!(!phone.receives(&notice));
+    }
+
+    #[test]
+    fn an_older_client_hears_only_the_notice_kinds_it_knows() {
+        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let state = DaemonState::new(Paths::under(home.path()), settings, None);
+        let mut old = Connection::new(std::sync::Arc::clone(&state));
+        old.client_minor = 130;
+        let mut new = Connection::new(state);
+        new.client_minor = 131;
+        let notice = |kind| {
+            imperium_protocol::jsonrpc::Notification::new(
+                imperium_protocol::initiative::INITIATIVE_NOTICE,
+                json!({"kind": kind}),
+            )
+        };
+        assert!(old.receives(&notice("digest")));
+        assert!(!old.receives(&notice("blocked")));
+        assert!(new.receives(&notice("blocked")));
     }
 
     #[test]
@@ -1485,6 +1537,11 @@ mod tests {
             (
                 EnvironmentAgentUpdate::NAME,
                 json!({"environment_id": env, "agent_id": "a", "initiative": "suggest"}),
+            ),
+            // A session limit above the default.
+            (
+                EnvironmentAgentUpdate::NAME,
+                json!({"environment_id": env, "agent_id": "a", "max_per_day": 1000}),
             ),
             (
                 SessionRunTool::NAME,

@@ -3419,3 +3419,68 @@ async fn the_harness_has_no_tool_that_answers_a_folder_approval() {
         .len();
     assert_eq!(folders, 1);
 }
+
+#[tokio::test]
+async fn a_schedule_tool_only_proposes_although_the_connection_passes_the_person_check() {
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let daemon = daemon_with(&CONFIG.replace("{URL}", "http://127.0.0.1:9"), data.path());
+    daemon.start_scheduler();
+    let endpoint = start_daemon(daemon).await;
+    let mut harness = initialized(Harness::start(&endpoint).await).await;
+    let environment = harness
+        .ok(
+            "create_environment",
+            json!({"name": "app", "folders": [folder(&project)]}),
+        )
+        .await;
+
+    let task = json!({
+        "name": "Nightly",
+        "prompt": "Look at the build.",
+        "environment": environment["id"],
+        "triggers": [{"kind": "every", "interval": "24h"}],
+    });
+    let created = harness.ok("schedule_create", task.clone()).await;
+    assert_eq!(created["approved"], false, "{created}");
+    assert_eq!(created["task"]["origin"], "agent");
+    assert_eq!(created["task"]["permission"], "auto");
+    assert_eq!(created["task"]["budget"]["cost_usd"], 1.0);
+    assert!(
+        created["message"].as_str().unwrap().contains("approve"),
+        "{created}"
+    );
+    let id = created["task"]["id"].clone();
+
+    let changed = harness
+        .ok("schedule_update", json!({"id": id, "name": "Morning"}))
+        .await;
+    assert_eq!(changed["approved"], false, "{changed}");
+    assert_eq!(changed["task"]["origin"], "agent");
+    for refused in [
+        json!({"id": id, "allow": ["run_command"]}),
+        json!({"id": id, "permission": "full"}),
+        json!({"id": id, "budget": {"cost_usd": 100}}),
+    ] {
+        let (failed, reply) = harness.tool("schedule_update", refused).await;
+        assert!(failed, "{reply}");
+    }
+
+    // The user's own task is not the agent's to change or delete.
+    let mut user = user_client(&endpoint).await;
+    let own = user
+        .call_value("schedules.create", json!({"task": task}))
+        .await
+        .unwrap();
+    assert_eq!(own["task"]["origin"], "user");
+    for tool in ["schedule_update", "schedule_delete"] {
+        let (failed, reply) = harness.tool(tool, json!({"id": own["task"]["id"]})).await;
+        assert!(failed, "{reply}");
+    }
+
+    let listed = harness.ok("schedule_list", json!({})).await;
+    assert_eq!(listed["schedules"].as_array().unwrap().len(), 2, "{listed}");
+    let runs = harness.ok("schedule_runs", json!({"id": id})).await;
+    assert_eq!(runs["runs"], json!([]));
+    harness.ok("schedule_delete", json!({"id": id})).await;
+}

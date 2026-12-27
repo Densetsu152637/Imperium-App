@@ -10,7 +10,7 @@
 //!   also when the process it names is gone (a crash or a hang can leave a socket open), which
 //!   [`Lifetime::reap`] checks.
 //! * Work is what the daemon does on its own: running turns, enabled schedules with a run to
-//!   come, persistent agents with initiative, GitHub responders (see
+//!   come, persistent agents with initiative or waiting work, GitHub responders (see
 //!   `DaemonState::work_references`).
 //!
 //! The decision to exit is made under the same lock that grants leases, so a client either gets

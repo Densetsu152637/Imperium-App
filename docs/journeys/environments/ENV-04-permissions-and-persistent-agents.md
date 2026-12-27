@@ -1,6 +1,6 @@
 # ENV-04: Environment permissions and persistent agents (with initiative)
 
-Persona: user who wants an always-available agent in a project that may suggest work on its own.
+Persona: user who wants a persistent agent in a project that may suggest work on its own.
 Goal: add path grants and rules for one environment, create a persistent agent with narrowed tools, and set its initiative.
 Entry state: existing environment "Proj" saved with at least one folder; global permissions empty (POL-01).
 Preconditions: F-DEV; a usable model.
@@ -12,7 +12,7 @@ Steps
 | 2 | Grant a path | Click a preset (group "Presets", e.g. a package cache) or type in "Path to grant" and choose "Access for the new path": "Read-only" or "Read and write" | The path appears in "Granted paths" ("Access to <path>" select, "Remove <path>"); a preset not on this machine shows "(not found)" |
 | 3 | Add a rule | Rules: "Action" (Allow/Ask/Deny), "Tool" (run_command, write_file, edit_file, read_file, list_dir, web_fetch, *), "Pattern" (placeholder per tool, e.g. "command prefix, e.g. cargo test") | Rule line appears; "Remove rule <action tool pattern>" removes it; empty state "No rules: reads run, and writes, edits, and commands ask." |
 | 4 | Save | Save | Rules reach running sessions at their next tool call; paths reach sessions started afterwards |
-| 5 | Open Agents | "Agents" section | Intro "Persistent agents are always-available sessions that keep their conversation across days..." and an Add button (title "Add a persistent agent"); empty "No agents - Add one to get an always-available assistant for this environment." |
+| 5 | Open Agents | "Agents" section | Intro "Persistent agents are sessions that keep their conversation across days..." and an Add button (title "Add a persistent agent"); empty "No agents - Add one to get an always-available assistant for this environment." |
 | 6 | Create an agent | Add -> one form, also used to edit: "Name", "Role template" (only fills an empty "Role"), "Role", "Model" (the default option says which model is used), "Initiative", "Permission mode" and "Effort" (each with "Follow the global setting (value)"), "Request expiry (minutes)", "Local files only", "MCP servers" and "Plugins" ("Only these" lists what is installed; a saved name that is gone stays, marked missing), "First task (optional)" | A warning appears when the environment has no existing folder. Nothing is sent until Save (Ctrl+S, not the environment Save). A first task is the agent's first message, kept until it can start. A failed save keeps the form and shows the error. "Back to agents" and "Cancel" ask "Discard changes?" when something is unsaved |
 | 7 | Open its page | Click the agent's name in the list | Page with "Back to agents", the name and one status (state, reason, warning); buttons "Open chat", "Pause" ("Resume" while paused), "Restart", "Fresh conversation", "Agent settings"; "Activity", newest first, where a started session has "Open session" |
 | 7a | Start working with it | "Open chat" (row or page) | The window closes on the persistent session; it keeps history across restarts |
@@ -57,3 +57,18 @@ What changed
 - 2026-12-27 PERSIST-26A: steps 7 to 7d: the agent page, status, Pause and the session menu; not yet walked.
 - 2026-12-27 PERSIST-27: steps 6, 8 and 9: one form that saves only with Save; not yet walked.
 - 2026-12-27 PERSIST-26B: steps 7e to 7g: notes, proposed notes and the context list; not yet walked.
+
+## Running unattended
+
+An agent's page has "Running unattended": the daemon must run (switch "Start the daemon at login") and the machine must be awake. Where the daemon cannot make a login entry (server, AppImage, no daemon binary) the switch is disabled and the page says why.
+
+An agent that cannot start shows "Not running" and the reason on its row, also when it has an
+earlier conversation; "Open chat" on the row opens that conversation and is disabled when there is
+none. A single notice announces the failed start; Imperium tries again by itself.
+
+An agent's page has "Scheduled work": the tasks that send it a prompt, each with its last outcome
+("held", "not delivered: why"), a form (name, prompt, every) and "Remove". Entries from the
+configuration file are listed without "Remove".
+
+"Running unattended" on an agent's page also shows whether the machine is kept awake while agents
+work, and why it cannot be.

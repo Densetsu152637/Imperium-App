@@ -38,7 +38,8 @@
 //!   `session.send`, `session.builtin`, `session.agent_resume`, `session.agent_ask`,
 //!   `session.compare`, `session.merge`, `session.queue`), confirming a commit or a pull request the rules do not
 //!   already allow (`session.review_commit`, `session.review_pull_request` with `confirmed`), and the
-//!   triggers that run agents' work (`initiative.start`, `schedules.run`, `projects.message`);
+//!   triggers that run agents' work (`initiative.start`, `schedules.run`, `projects.message`), and
+//!   giving or taking away an agent's scheduled work (`schedules.create`, `schedules.delete`);
 //! - moving a session to another project (`session.move`), whose folders and rules it then has;
 //! - the file pane's reads (`files.roots`, `files.read`, `files.list`, and `files.locate` and
 //!   `files.stat`, which also place the links of a transcript), which the daemon answers only to
@@ -74,7 +75,7 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 119] = [
+const METHODS: [&str; 122] = [
     "voice.consent_grant",
     "voice.consent_revoke",
     "runtime.install",
@@ -121,6 +122,7 @@ const METHODS: [&str; 119] = [
     "environments.update",
     "environments.agent_create",
     "environments.agent_update",
+    "daemon.autostart_set",
     "environments.agent_pause",
     "environments.agent_resume",
     "environments.agent_restart",
@@ -141,6 +143,8 @@ const METHODS: [&str; 119] = [
     "session.review_pull_request",
     "initiative.start",
     "schedules.run",
+    "schedules.create",
+    "schedules.delete",
     "projects.message",
     "cloud.add_model",
     "files.roots",

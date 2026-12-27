@@ -262,10 +262,24 @@ impl DaemonState {
             .transcription
             .as_ref()
             .and_then(|transcription| service(&transcription.endpoint, &transcription.model));
+        // A video setting that cannot be used leaves the tool out; the daemon carries on.
+        let video = settings.video.as_ref().and_then(|video| {
+            imperium_media::Video::load(
+                video.comfyui_url.as_deref(),
+                video.workflow.as_deref(),
+                video.image_workflow.as_deref(),
+                video.timeout_minutes,
+            )
+            .unwrap_or_else(|warning| {
+                tracing::warn!("media.video is left out: {warning}");
+                None
+            })
+        });
         let media = Media {
             image,
             speech,
             transcription,
+            video,
         };
         (!media.is_empty()).then(|| Arc::new(media))
     }
@@ -505,8 +519,30 @@ impl DaemonState {
         events: broadcast::Receiver<AgentEvent>,
         timeout: std::time::Duration,
     ) -> Result<String, String> {
-        self.wait_for_sent(session, events, timeout, None, false)
+        self.wait_for_turn_watched(session, events, timeout, true, |_, _| {})
             .await
+    }
+
+    /// [`DaemonState::wait_for_turn`], showing every event to `watch` (with whether it is the
+    /// root agent's). Unless `answer_questions`, a question is left for the user to answer.
+    pub(crate) async fn wait_for_turn_watched(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        events: broadcast::Receiver<AgentEvent>,
+        timeout: std::time::Duration,
+        answer_questions: bool,
+        watch: impl FnMut(bool, &SessionEvent) + Send,
+    ) -> Result<String, String> {
+        self.wait_watching(
+            session,
+            events,
+            timeout,
+            None,
+            false,
+            answer_questions,
+            watch,
+        )
+        .await
     }
 
     /// [`Self::wait_for_turn`] for the turn answering `sent`, which is read back from the
@@ -515,10 +551,25 @@ impl DaemonState {
     pub(crate) async fn wait_for_sent(
         self: &Arc<Self>,
         session: &Arc<Session>,
+        events: broadcast::Receiver<AgentEvent>,
+        timeout: std::time::Duration,
+        sent: Option<&str>,
+        last_only: bool,
+    ) -> Result<String, String> {
+        self.wait_watching(session, events, timeout, sent, last_only, true, |_, _| {})
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn wait_watching(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
         mut events: broadcast::Receiver<AgentEvent>,
         timeout: std::time::Duration,
         sent: Option<&str>,
         last_only: bool,
+        answer_questions: bool,
+        mut watch: impl FnMut(bool, &SessionEvent) + Send,
     ) -> Result<String, String> {
         let mut reply = String::new();
         let every = crate::turn_watch::RECONCILE_EVERY;
@@ -553,6 +604,7 @@ impl DaemonState {
                     }
                 };
                 let root = event.agent_id == ROOT_AGENT;
+                watch(root, &event.event);
                 match event.event {
                     SessionEvent::PermissionRequested {
                         request_id,
@@ -565,7 +617,9 @@ impl DaemonState {
                     SessionEvent::QuestionsAsked {
                         request_id,
                         questions,
-                    } => answer_with_recommendations(session, request_id, &questions),
+                    } if answer_questions => {
+                        answer_with_recommendations(session, request_id, &questions)
+                    }
                     SessionEvent::TextDelta { text } if root => reply.push_str(&text),
                     SessionEvent::ToolStarted { .. } if root && last_only => reply.clear(),
                     SessionEvent::TurnCompleted { .. } if root => return Ok(()),
@@ -2236,6 +2290,14 @@ impl DaemonState {
         }));
         if scheduled {
             session.set_always_unattended();
+        } else if placement.marks.schedule.is_some() {
+            // A run's session opened again, as after a restart: its run and the gate that held
+            // it are over. No saved allow rule starts to apply to it, and nothing judges for
+            // the person.
+            session.restrict_allows(&[]);
+            if session.permission_mode() == imperium_api::PermissionMode::Auto {
+                session.set_permission_mode(imperium_api::PermissionMode::Default);
+            }
         }
         if default_auto {
             session.set_default_auto(self.default_auto_mark(&id));

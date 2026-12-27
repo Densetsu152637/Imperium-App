@@ -35,7 +35,7 @@ use crate::error::LinkError;
 use crate::spki::spki_of_certificate;
 use crate::transport::{Duplex, Transport};
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 /// The most of a `/pair` response that is read; the computer's answer is a few hundred bytes.
 const MAX_PAIR_RESPONSE_BYTES: usize = 64 * 1024;
@@ -214,7 +214,7 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-fn pinned_config(pin: SpkiPin) -> Result<ClientConfig, LinkError> {
+pub(crate) fn pinned_config(pin: SpkiPin) -> Result<ClientConfig, LinkError> {
     let provider = provider();
     let verifier = Arc::new(PinVerifier {
         pin,
@@ -239,14 +239,14 @@ fn system_config() -> Result<ClientConfig, LinkError> {
 
 /// Where to connect: a `wss://` address, split once.
 #[derive(Debug, Clone)]
-struct Endpoint {
-    url: String,
+pub(crate) struct Endpoint {
+    pub(crate) url: String,
     host: String,
     port: u16,
 }
 
 impl Endpoint {
-    fn parse(url: &str) -> Result<Self, LinkError> {
+    pub(crate) fn parse(url: &str) -> Result<Self, LinkError> {
         let request = url
             .into_client_request()
             .map_err(|error| LinkError::InvalidUrl(error.to_string()))?;
@@ -303,7 +303,7 @@ fn tls_error(error: &std::io::Error) -> LinkError {
     }
 }
 
-fn ws_error(error: tungstenite::Error) -> LinkError {
+pub(crate) fn ws_error(error: tungstenite::Error) -> LinkError {
     match error {
         tungstenite::Error::Http(response) => match response.status().as_u16() {
             401 | 403 => LinkError::Unauthorized,
@@ -321,7 +321,7 @@ fn ws_error(error: tungstenite::Error) -> LinkError {
 
 /// A TCP connection to `endpoint` with a completed TLS handshake under `config`. Nothing but
 /// the TLS ClientHello has been written when this returns an error.
-async fn tls_connect(
+pub(crate) async fn tls_connect(
     config: &Arc<ClientConfig>,
     endpoint: &Endpoint,
 ) -> Result<TlsStream<TcpStream>, LinkError> {

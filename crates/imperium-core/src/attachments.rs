@@ -4,6 +4,8 @@
 //! tools read-only (local workspaces). A file inside the session's folders or path grants is
 //! referenced where it is; a pasted, uploaded, or outside file is copied into the folder.
 
+pub(crate) mod uploads;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -114,16 +116,25 @@ pub(crate) async fn attach(
         _ => params.name.clone(),
     };
     let attachment = attachments::stage(&staging, &next_id(), &name, source).map_err(invalid)?;
+    Ok(staged_result(state, session, attachment))
+}
+
+/// What a client is told about a newly staged file.
+fn staged_result(
+    state: &DaemonState,
+    session: &Session,
+    attachment: Attachment,
+) -> SessionAttachResult {
     let image_data = attachments::image_data(&attachment);
     let vision = session_vision(state, session);
     // The session's own snapshot decides, as it does when the message is sent.
     let describe = describe_flag(attachment.kind, vision, || session.describer_available());
-    Ok(SessionAttachResult {
+    SessionAttachResult {
         vision,
         attachment,
         image_data,
         describe,
-    })
+    }
 }
 
 /// Where an `@` mention's file comes from. A mention is held to what the file tools allow: the

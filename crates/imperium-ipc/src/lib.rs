@@ -12,6 +12,7 @@
 #[cfg(target_os = "macos")]
 mod copy_metadata;
 mod inherited_fds;
+mod keep_awake;
 #[cfg(target_os = "linux")]
 mod landlock_exec;
 mod loader_env;
@@ -28,6 +29,7 @@ mod windows;
 #[cfg(target_os = "macos")]
 pub use copy_metadata::{copy_access_list, copy_flags};
 pub use inherited_fds::close_inherited_on_exec;
+pub use keep_awake::{Awake, SystemAwake};
 #[cfg(target_os = "linux")]
 pub use landlock_exec::{LANDLOCK_NOT_ENFORCED, confine_before_exec};
 pub use loader_env::refused_variable;

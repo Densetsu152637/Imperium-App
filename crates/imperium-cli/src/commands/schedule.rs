@@ -43,7 +43,7 @@ pub(crate) struct ScheduleFields {
     #[arg(long)]
     pub(crate) workflow: Option<String>,
     /// Give the run to this agent of the environment.
-    #[arg(long, requires = "env")]
+    #[arg(long, alias = "to-agent", requires = "env")]
     pub(crate) agent: Option<String>,
 }
 
@@ -81,6 +81,9 @@ pub(crate) enum ScheduleCommand {
         id: String,
         #[arg(long)]
         json: bool,
+        /// Show the calls that ran without your answer in its `auto` runs.
+        #[arg(long)]
+        calls: bool,
     },
     /// Stop a running scheduled task.
     Stop { id: String },
@@ -98,6 +101,15 @@ pub(crate) fn run(command: ScheduleCommand) -> anyhow::Result<()> {
         ScheduleCommand::List { json: false } => schedule::list(),
         ScheduleCommand::Run { id } => schedule::run(id),
         ScheduleCommand::Approve { id } => schedule::approve(id),
+        ScheduleCommand::PauseAll => schedule::kill_switch(true),
+        ScheduleCommand::Resume => schedule::kill_switch(false),
+        ScheduleCommand::Runs {
+            id,
+            json,
+            calls: true,
+        } => schedule::calls(&id, json),
+        ScheduleCommand::Add(fields) if fields.agent.is_some() => schedule::add_for_agent(*fields),
+        ScheduleCommand::Delete { id } => schedule::delete(id),
         _ => super::not_available("schedule"),
     }
 }

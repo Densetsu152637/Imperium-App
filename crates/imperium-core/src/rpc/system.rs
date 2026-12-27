@@ -1,4 +1,11 @@
+use imperium_config::autostart;
+use imperium_protocol::methods::DaemonAutostart;
+
 use super::*;
+
+fn internal_autostart(reason: impl std::fmt::Display) -> ErrorObject {
+    ErrorObject::new(codes::INTERNAL_ERROR, format!("start at login: {reason}"))
+}
 
 impl Connection {
     /// The `system` methods: `None` for a method of another group.
@@ -9,14 +16,20 @@ impl Connection {
         Some(match c.method {
             DaemonAutostartGet::NAME => {
                 call::<DaemonAutostartGet>(c.params.take(), |_: DaemonAutostartGetParams| {
-                    Err(not_served_yet(DaemonAutostartGet::NAME))
+                    self.autostart_state()
                 })
             }
-            // What starts at sign-in runs unattended: the user's own call.
             DaemonAutostartSet::NAME => {
-                call::<DaemonAutostartSet>(c.params.take(), |_: DaemonAutostartSetParams| {
-                    self.user_only_widening(false, "change whether the daemon starts by itself")?;
-                    Err(not_served_yet(DaemonAutostartSet::NAME))
+                call::<DaemonAutostartSet>(c.params.take(), |p: DaemonAutostartSetParams| {
+                    self.user_only_widening(false, "starting the daemon at login")?;
+                    let exe = self.autostart_support().map_err(internal_autostart)?;
+                    if p.enabled {
+                        autostart::enable(&exe).map(drop)
+                    } else {
+                        autostart::disable().map(drop)
+                    }
+                    .map_err(|error| internal_autostart(error.to_string()))?;
+                    self.autostart_state()
                 })
             }
             EventsSubscribe::NAME => {
@@ -109,5 +122,22 @@ impl Connection {
             }),
             _ => return None,
         })
+    }
+}
+
+impl Connection {
+    /// The executable a login entry would start, or why there can be none.
+    fn autostart_support(&self) -> Result<std::path::PathBuf, String> {
+        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+        let appdir = std::env::var_os("APPDIR").map(std::path::PathBuf::from);
+        autostart::support(&exe, appdir.as_deref(), self.on_server())?;
+        Ok(exe)
+    }
+
+    fn autostart_state(&self) -> Result<DaemonAutostart, ErrorObject> {
+        let supported = self.autostart_support().is_ok();
+        // A system whose entry cannot be read has none to report.
+        let enabled = supported && autostart::is_enabled().map_err(internal_autostart)?;
+        Ok(DaemonAutostart { enabled, supported })
     }
 }

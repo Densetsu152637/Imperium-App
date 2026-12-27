@@ -83,6 +83,8 @@ impl Tracker {
 /// Shared between a session's handle and its agents.
 #[derive(Debug)]
 pub(crate) struct Controls {
+    /// Set while the running turn answers a scheduled task's message.
+    pub(crate) agent_schedule: std::sync::atomic::AtomicBool,
     tracker: Mutex<Tracker>,
     default_policy: ResumePolicy,
     policy: Mutex<Option<ResumePolicy>>,
@@ -138,6 +140,8 @@ pub(crate) struct Controls {
     /// Whether the session's running turn was given up for good (`Session::abandon_kept_turn`):
     /// not even a stop holds it then.
     turn_abandoned: std::sync::atomic::AtomicBool,
+    /// Set for a scheduled `auto` run, before its first message (see `Session::set_scheduled`).
+    pub(crate) scheduled: std::sync::OnceLock<std::sync::Arc<crate::scheduled::ScheduledRun>>,
 }
 
 /// A model waiting for the turn boundary, and the answer sent once the session has taken it.
@@ -146,6 +150,7 @@ pub(crate) type NextModel = (ResolvedModel, oneshot::Sender<()>);
 impl Controls {
     pub(crate) fn new(default_policy: ResumePolicy) -> Self {
         Controls {
+            agent_schedule: Default::default(),
             tracker: Mutex::new(Tracker::default()),
             default_policy,
             policy: Mutex::new(None),
@@ -171,6 +176,7 @@ impl Controls {
             workflow: std::sync::OnceLock::new(),
             workflow_offers: Default::default(),
             turn_abandoned: std::sync::atomic::AtomicBool::new(false),
+            scheduled: Default::default(),
         }
     }
 

@@ -768,7 +768,15 @@ impl Agent {
             return AutoGate::NotApplicable;
         }
         if self.shared.auto_permissions.classifier == AutoClassifier::V2 {
-            return self.gate_v2(target, tool, reads, input).await;
+            let gate = self.gate_v2(target, tool, reads, input).await;
+            // Nothing is settled without the user in a scheduled run: a block pauses it too.
+            return match (self.scheduled_run(), gate) {
+                (Some(run), AutoGate::Refused { reason, .. }) => {
+                    run.denied();
+                    AutoGate::Asks(reason)
+                }
+                (_, gate) => gate,
+            };
         }
         let input = match self.judged_input(input) {
             Ok(input) => input,
@@ -816,6 +824,30 @@ impl Agent {
         } else {
             AutoGate::Asks(reason)
         }
+    }
+
+    /// The gate of the scheduled `auto` run this session is, if it is one.
+    pub(super) fn scheduled_run(&self) -> Option<&std::sync::Arc<crate::scheduled::ScheduledRun>> {
+        self.shared.controls.scheduled.get()
+    }
+
+    /// Whether the call to `tool` may start: always, outside a scheduled `auto` run.
+    pub(super) fn scheduled_admits(&self, tool: &str, arguments: &str) -> bool {
+        let Some(run) = self.scheduled_run() else {
+            return true;
+        };
+        // Commands have no sandbox here, so none run, whatever a rule says.
+        if matches!(tool, "run_command" | "run_script") {
+            run.denied();
+            return false;
+        }
+        let measured = self
+            .resolve_classifier(None)
+            .is_ok_and(|model| run.is_measured(&model.spec));
+        if !measured {
+            run.mark_unavailable();
+        }
+        run.admit(&self.id, tool, arguments)
     }
 
     /// What the classifier reads of a call. A program's read is judged with the program in view,
@@ -897,6 +929,13 @@ impl Agent {
 
     /// Writes an auto decision to the session's journal (and shows it to clients) as a notice.
     fn record_auto(&self, tool: &str, input: &str, allow: bool, reason: &str) {
+        if let Some(run) = self.scheduled_run() {
+            let verdict = if allow { "allow" } else { "block" };
+            run.note(&self.id, tool, "classifier", Some(verdict), Some(reason));
+            if !allow {
+                run.denied();
+            }
+        }
         let call = truncate(&shown(input), 160);
         let message = if allow {
             format!("Auto mode allowed {tool} {call}: {reason}")
@@ -1181,6 +1220,13 @@ impl Agent {
     ) -> Result<Classified, Failure> {
         let settings = &self.shared.auto_permissions;
         let model = self.classifier_model().await?;
+        if let Some(run) = self.scheduled_run() {
+            if !run.is_measured(&model.spec) {
+                run.mark_unavailable();
+                return Err(Failure::Failed("auto unavailable".into()));
+            }
+            run.classifying_with(&model.spec);
+        }
         // In `auto` by default, only a model that passed the measurement gives a verdict.
         if let Some(chosen) = self.shared.controls.default_auto()
             && !default::listed_model(&chosen.passed, &model, self.shared.local.as_deref())

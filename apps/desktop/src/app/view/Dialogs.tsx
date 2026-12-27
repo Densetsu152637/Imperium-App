@@ -159,6 +159,7 @@ export function EnvironmentDialog({ app }: DialogsProps) {
       environment={environmentById(environments, envWindow.id)}
       client={client}
       confirmDelete={envWindow.confirmDelete}
+      section={envWindow.section}
       agentId={envWindow.agentId}
       sessionOf={(id) => app.state.store.allSessions.find((session) => session.summary.session_id === id)}
       onSaved={(env) => {

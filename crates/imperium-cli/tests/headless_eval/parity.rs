@@ -147,12 +147,7 @@ async fn observed(case: &Case, harness: Option<&str>) -> Value {
         extra.extend(["--harness", harness]);
     }
     let outcome = daemon
-        .run(&run_args(
-            "Do the task.",
-            workspace.path(),
-            &url,
-            &extra,
-        ))
+        .run(&run_args("Do the task.", workspace.path(), &url, &extra))
         .await;
     assert_eq!(outcome.code, 0, "{}: {:#}", case.name, outcome.json);
     let events: Vec<Value> = std::fs::read_to_string(&journal)

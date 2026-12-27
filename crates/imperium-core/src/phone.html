@@ -3,12 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#16181d">
+<meta name="theme-color" content="#081024">
 <title>Imperium</title>
 <style>
-  :root { --bg: #f6f6f4; --panel: #fff; --fg: #1b1c1f; --muted: #6b6f78; --border: #dcdde1; --accent: #b45309; --ok: #15803d; --danger: #b91c1c; }
+  /* This page stands alone: the values are copied from packages/ui's navy and white tokens. */
+  :root { --bg: #ffffff; --panel: #ffffff; --fg: #1c1433; --muted: #463d63; --border: rgb(48 30 110 / 0.18); --accent: #2a1a66; --accent-ink: #ffffff; --ok: #11613b; --danger: #a0221b; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #16181d; --panel: #1f2229; --fg: #e8e9ec; --muted: #9aa0ab; --border: #30343d; --accent: #f59e0b; --ok: #4ade80; --danger: #f87171; }
+    :root { --bg: #081024; --panel: #0e1936; --fg: #f1f4fa; --muted: #c0c8dc; --border: rgb(255 255 255 / 0.16); --accent: #ffffff; --accent-ink: #0a1433; --ok: #5fd39a; --danger: #ff8f85; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 16px/1.45 system-ui, sans-serif; }
@@ -17,7 +18,8 @@
   .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 8px; }
   .muted { color: var(--muted); font-size: 0.85rem; }
   button { font: inherit; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--fg); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  @media (pointer: coarse) { button, input { min-height: 44px; min-width: 44px; } }
   .actions { display: flex; gap: 8px; margin-top: 8px; }
   .actions button { flex: 1; }
   input { font: inherit; width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--fg); margin-bottom: 8px; }

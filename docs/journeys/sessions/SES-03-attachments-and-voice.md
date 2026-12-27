@@ -28,6 +28,8 @@ Edge and error branches
 | 1 | File larger than "Largest attachment (MiB)" (`sessions.attachment_max_mib`) | Chip fails with a reason; can be removed; send still works with the others |
 | 1 | Model cannot see images and `attachments.describe` off | Chip says it will not be seen (delivery label); with describe on a describing model summarises it |
 | 3 | Dropping a non-file (text) | Ignored |
+| 1,3 | Window connected to a server | Same actions: the app uploads the file (name only, never its path). The chip shows the percentage; Remove cancels. The finished chip's tooltip says it is kept with the session and deleted with it |
+| 1,3 | Window on a server older than chunked uploads | The button and drop keep the "cannot be attached on a server yet" message; paste and mention still work |
 | 6 | A chip is still uploading | Send disabled until all uploads finish (comments alone can send) |
 | 7 | Push-to-talk key "Off (mic button only)" | Key does nothing; the mic works |
 | 7 | Recording key mode "toggle" | One press of the key starts, the next stops; it also stops by itself after the longest recording (default 120 s) with a notice; Esc cancels |
@@ -50,6 +52,7 @@ Variants
 
 What changed
 
+- 2026-12-27 APP-UPLOAD-SERVER: attaching and dropping work in server windows, with progress and cancel; not yet walked.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-27 VOICE/CAP: WAV capture, toggle mode and the recording indicator; not yet walked.
 - 2026-12-22 FU-a/ptt: the push-to-talk key is any free combination the user chooses; not yet walked.

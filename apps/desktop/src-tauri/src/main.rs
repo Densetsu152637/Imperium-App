@@ -24,6 +24,7 @@ mod session_erase;
 mod store;
 mod terminal;
 mod update;
+mod upload;
 mod webview2_policy;
 mod window_glass;
 
@@ -161,6 +162,11 @@ fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if matches!(event, tauri::WindowEvent::Destroyed) {
         terminal::window_closed(window.app_handle(), window.label());
         remote_servers::window_closed(window.app_handle(), window.label());
+        upload::window_closed(window.app_handle(), window.label());
+    }
+    // The paths of a drop are recorded here, from the window's own event (see `upload`).
+    if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+        upload::dropped(window.app_handle(), window.label(), paths);
     }
     // Closing the main window quits the app, taking any detached panel windows with it
     // (they are not docked, so they reopen at the next start). Exiting here runs the
@@ -205,6 +211,8 @@ fn main() {
         )
         .manage(daemon::DaemonControl::default())
         .manage(remote_servers::RemoteServers::default())
+        // The files chosen or dropped for upload to a server.
+        .manage(upload::Uploads::default())
         // The app's own environment, read at start (see `plugin_approval`).
         .manage(plugin_approval::Guard::capture())
         // The connection the Browser panel's takeover goes through (see `browser_takeover`).
@@ -234,6 +242,10 @@ fn main() {
             remote_servers::remote_open,
             remote_servers::remote_call,
             remote_servers::remote_close,
+            upload::upload_choose,
+            upload::upload_dropped,
+            upload::upload_send,
+            upload::upload_cancel,
             daemon::daemon_status,
             daemon::daemon_start,
             daemon::daemon_stop,

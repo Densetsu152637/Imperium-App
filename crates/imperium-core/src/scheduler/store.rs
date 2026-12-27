@@ -2,9 +2,9 @@
 //! `<data>/schedules/tasks.json` beside the user's `[[schedules]]`, which stay in the
 //! configuration file and are never copied here.
 //!
-//! A task is checked whole each time it is made, changed or switched on. **None is started yet**
-//! ([`held`]): the daemon keeps them until it can hold a run to its folders, tools and budget,
-//! and a task in `auto` until unattended `auto` is supported.
+//! A task is checked whole each time it is made, changed or switched on. An approved one is
+//! started by its triggers and by run now, unless the daemon cannot hold the run to what the
+//! task says ([`refusal`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -115,9 +115,11 @@ impl TaskStore {
         environments: &Environments,
         fields: ScheduleTaskFields,
         origin: ScheduleOrigin,
+        cost_cap: Option<f64>,
     ) -> Result<ScheduleTask, TaskError> {
         let id = new_id().map_err(|error| invalid(error.to_string()))?;
         let mut task = checked(merged(blank(id, origin), fields), environments)?;
+        capped(&mut task.budget, cost_cap)?;
         task.approved_hash = (origin == ScheduleOrigin::User).then(|| gate::task_hash(&task));
         self.change(|tasks| {
             if tasks.len() >= MAX_TASKS {
@@ -142,6 +144,7 @@ impl TaskStore {
         fields: ScheduleTaskFields,
         by: ScheduleOrigin,
         proposal: bool,
+        cost_cap: Option<f64>,
     ) -> Result<ScheduleTask, TaskError> {
         self.change(|tasks| {
             let stored = find(tasks, id)?;
@@ -150,6 +153,7 @@ impl TaskStore {
             }
             let approved = gate::may_start(stored).is_ok();
             let mut task = checked(merged(stored.clone(), fields), environments)?;
+            capped(&mut task.budget, cost_cap)?;
             task.approved_hash =
                 (by == ScheduleOrigin::User && approved).then(|| gate::task_hash(&task));
             if by != ScheduleOrigin::User {
@@ -172,6 +176,23 @@ impl TaskStore {
             }
             stored.approved_hash = Some(hash.to_string());
             Ok(stored.clone())
+        })
+    }
+
+    pub(super) fn unapprove_agent(&self, agent_id: &str) -> Result<(), TaskError> {
+        if !self
+            .list()
+            .iter()
+            .any(|task| task.to_agent.as_deref() == Some(agent_id))
+        {
+            return Ok(());
+        }
+        self.change(|tasks| {
+            tasks
+                .iter_mut()
+                .filter(|task| task.to_agent.as_deref() == Some(agent_id))
+                .for_each(|task| task.approved_hash = None);
+            Ok(())
         })
     }
 
@@ -225,20 +246,22 @@ impl TaskStore {
     }
 }
 
-/// Why a stored task is not started, for its row and for a client that asks to run it.
-pub(super) fn held(task: &ScheduleTask) -> String {
-    match task.permission {
-        SchedulePermission::Auto => {
-            "kept, not started: this daemon does not run a task unattended in auto yet"
-        }
-        _ => "kept, not started: this daemon does not run stored tasks yet",
+/// Why the daemon does not start `task`, when it cannot hold a run to what it says.
+pub(super) fn refusal(task: &ScheduleTask) -> Option<&'static str> {
+    if task.workflow.is_some() {
+        Some("scheduled workflows are not built")
+    } else {
+        None
     }
-    .to_string()
 }
 
-/// A stored task's row in `schedules.list`. It has no next run, since nothing starts it.
+/// A stored task's row in `schedules.list`, without what its runs add.
 pub(super) fn row(task: ScheduleTask) -> ScheduleRow {
     let triggers: Vec<String> = task.triggers.iter().map(shown).collect();
+    let problem = match gate::may_start(&task) {
+        Ok(()) => refusal(&task).map(str::to_string),
+        Err(reason) => Some(format!("{reason} (hash {})", gate::task_hash(&task))),
+    };
     ScheduleRow {
         id: task.id.clone(),
         enabled: task.enabled,
@@ -251,14 +274,7 @@ pub(super) fn row(task: ScheduleTask) -> ScheduleRow {
         last_ok: None,
         running: false,
         deferred: None,
-        problem: Some(match gate::may_start(&task) {
-            Ok(()) => held(&task),
-            Err(reason) => format!(
-                "{reason} (hash {}); {}",
-                gate::task_hash(&task),
-                held(&task)
-            ),
-        }),
+        problem,
         name: Some(task.name.clone()),
         origin: Some(task.origin),
         task: Some(task),
@@ -397,6 +413,7 @@ fn find<'a>(tasks: &'a mut [ScheduleTask], id: &str) -> Result<&'a mut ScheduleT
 /// A new task before its fields are set: every default, and no approval.
 fn blank(id: String, origin: ScheduleOrigin) -> ScheduleTask {
     ScheduleTask {
+        to_agent: None,
         id,
         name: String::new(),
         enabled: true,
@@ -426,12 +443,18 @@ fn blank(id: String, origin: ScheduleOrigin) -> ScheduleTask {
 
 /// `task` with the given fields in place of its own.
 fn merged(task: ScheduleTask, fields: ScheduleTaskFields) -> ScheduleTask {
+    let to_agent = fields
+        .to_agent
+        .clone()
+        .or_else(|| task.to_agent.clone())
+        .filter(|id| !id.is_empty());
     // An empty text clears an optional field.
     let text = |given: Option<String>, stored: Option<String>| match given {
         Some(given) => Some(given.trim().to_string()).filter(|given| !given.is_empty()),
         None => stored,
     };
     ScheduleTask {
+        to_agent,
         id: task.id,
         name: fields.name.unwrap_or(task.name),
         enabled: fields.enabled.unwrap_or(task.enabled),
@@ -487,10 +510,45 @@ fn checked(mut task: ScheduleTask, environments: &Environments) -> Result<Schedu
     let environment = environments
         .find(reference)
         .map_err(|error| invalid(error.to_string()))?;
-    task.folders = checked_folders(&task.folders, &environment)?;
-    checked_worktree(&task.worktree, &task.folders, &environment)?;
+    if let Some(agent_id) = &task.to_agent {
+        checked_for_agent(&task, agent_id, &environment)?;
+    } else {
+        task.folders = checked_folders(&task.folders, &environment)?;
+        checked_worktree(&task.worktree, &task.folders, &environment)?;
+    }
     task.environment = environment.id;
     Ok(task)
+}
+
+/// A task for an agent works in the agent's own mode, permissions and model, so it may say
+/// nothing about them.
+fn checked_for_agent(
+    task: &ScheduleTask,
+    agent_id: &str,
+    environment: &EnvironmentInfo,
+) -> Result<(), TaskError> {
+    if !environment.agents.iter().any(|agent| agent.id == agent_id) {
+        return Err(invalid(format!(
+            "no persistent agent with the id {agent_id} in this environment"
+        )));
+    }
+    let plain = blank(String::new(), task.origin);
+    let set = [
+        ("folders", !task.folders.is_empty()),
+        ("profile", task.profile.is_some()),
+        ("model", task.model.is_some()),
+        ("mode", task.mode.is_some()),
+        ("permission", task.permission != plain.permission),
+        ("allow", !task.allow.is_empty()),
+        ("worktree", task.worktree != plain.worktree),
+        ("budget", task.budget != plain.budget),
+    ];
+    match set.iter().find(|(_, set)| *set) {
+        Some((field, _)) => Err(invalid(format!(
+            "a task for an agent cannot set {field}: the agent's own settings apply"
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn checked_name(name: &str) -> Result<String, TaskError> {
@@ -533,6 +591,7 @@ fn checked_triggers(triggers: &[ScheduleTrigger]) -> Result<(), TaskError> {
                 ScheduleTrigger::Cron { expression, tz } => {
                     if let Some(tz) = tz {
                         checked_zone(tz)?;
+                        imperium_automation::zone(tz)?;
                     }
                     Trigger::parse(Some(expression), None, None)
                 }
@@ -545,8 +604,7 @@ fn checked_triggers(triggers: &[ScheduleTrigger]) -> Result<(), TaskError> {
         .map_err(|error| invalid(format!("triggers: {error}")))
 }
 
-/// Whether `tz` is written as a time zone name (`Europe/Paris`, `Etc/GMT+5`). Whether there is
-/// such a zone is for the code that computes due times to say.
+/// Whether `tz` is written as a time zone name (`Europe/Paris`, `Etc/GMT+5`).
 fn checked_zone(tz: &str) -> Result<(), String> {
     let written = tz.starts_with(|c: char| c.is_ascii_alphabetic())
         && tz.len() <= 64
@@ -601,6 +659,19 @@ fn checked_budget(budget: &ScheduleBudget) -> Result<(), TaskError> {
         .is_some_and(|cost| !cost.is_finite() || cost < 0.0)
     {
         return Err(invalid("budget: cost_usd must be 0 or more"));
+    }
+    Ok(())
+}
+
+/// A proposal's cost budget: filled in with `cap` when it names none, refused above it.
+fn capped(budget: &mut ScheduleBudget, cap: Option<f64>) -> Result<(), TaskError> {
+    let Some(cap) = cap else { return Ok(()) };
+    let cost = *budget.cost_usd.get_or_insert(cap);
+    if cost > cap {
+        return Err(invalid(format!(
+            "budget: a task that an agent makes or changes may cost at most {cap} US$ a run \
+             (scheduler.agent_max_budget_usd)"
+        )));
     }
     Ok(())
 }
@@ -687,6 +758,7 @@ mod tests {
 
     fn task(id: &str) -> ScheduleTask {
         ScheduleTask {
+            to_agent: None,
             name: "Nightly".into(),
             prompt: "Look at the build.".into(),
             environment: "home".into(),
@@ -811,5 +883,25 @@ mod tests {
             );
         }
         assert!(checked_triggers(&[]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod agent_task_tests {
+    use super::*;
+
+    #[test]
+    fn a_change_of_agent_ends_the_approval_and_an_old_task_keeps_its_hash() {
+        let mut task = blank("t".into(), ScheduleOrigin::User);
+        let before = gate::task_hash(&task);
+        let written = serde_json::to_value(&task).unwrap();
+        assert!(written.get("to_agent").is_none());
+        task.to_agent = Some("a1".into());
+        assert_ne!(gate::task_hash(&task), before);
+        let fields = ScheduleTaskFields {
+            to_agent: Some(String::new()),
+            ..ScheduleTaskFields::default()
+        };
+        assert_eq!(merged(task, fields).to_agent, None);
     }
 }

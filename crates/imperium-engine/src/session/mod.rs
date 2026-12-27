@@ -22,8 +22,8 @@ pub use run::cut_off_by_restart;
 use run::*;
 pub(crate) use shared::Shared;
 use shared::*;
-pub use turns::CANCEL_GRACE;
 use turns::*;
+pub use turns::{AGENT_SCHEDULE_SENDER, CANCEL_GRACE};
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
