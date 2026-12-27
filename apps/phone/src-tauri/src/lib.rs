@@ -9,12 +9,18 @@
 //! - `credential`: the device tokens, in the Android Keystore and the iOS Keychain;
 //! - `links`: links open in the system browser, never in the web view.
 
+mod alerts;
+#[cfg(target_os = "android")]
+mod background;
 mod bridge;
+#[cfg(any(test, target_os = "android"))]
+mod check;
 mod computers;
 mod credential;
 #[cfg(feature = "e2e")]
 mod e2e;
 mod links;
+mod notify;
 mod pairing;
 
 use std::sync::Arc;
@@ -26,8 +32,10 @@ use tauri::ipc::Channel;
 use tauri::plugin::{PluginApi, TauriPlugin};
 use tauri::{AppHandle, Manager, State, Wry};
 
+use alerts::{Alerts, Schedule};
 use bridge::{Bridge, BridgeError, BridgeEvent, ComputerView};
 use computers::ComputerStore;
+use notify::{Notifier, NotifySettings};
 use pairing::{PairingEntry, PinnedDialer};
 
 /// The line the smoke jobs wait for in logcat (Android) and in the simulator's unified log (iOS,
@@ -68,17 +76,65 @@ async fn computers(bridge: State<'_, Bridge>) -> Result<Vec<ComputerView>, Bridg
 /// Pairs with a computer from a link or typed details, as the phone named `device`.
 #[tauri::command]
 async fn pair(
+    app: AppHandle,
     bridge: State<'_, Bridge>,
+    alerts: State<'_, Alerts>,
     entry: PairingEntry,
     device: String,
 ) -> Result<ComputerView, BridgeError> {
-    bridge.pair(entry, &device, now()).await
+    let first = bridge.computers().is_empty();
+    let computer = bridge.pair(entry, &device, now()).await?;
+    if first {
+        alerts::ask_permission(&app);
+    }
+    alerts.sync(bridge.computers().len());
+    Ok(computer)
 }
 
 /// Forgets a computer and deletes its token.
 #[tauri::command]
-async fn unpair(bridge: State<'_, Bridge>, computer: String) -> Result<(), BridgeError> {
-    bridge.unpair(&computer)
+async fn unpair(
+    bridge: State<'_, Bridge>,
+    alerts: State<'_, Alerts>,
+    computer: String,
+) -> Result<(), BridgeError> {
+    bridge.unpair(&computer)?;
+    alerts.sync(bridge.computers().len());
+    Ok(())
+}
+
+/// The notification switches, and whether this platform has the background check.
+#[derive(serde::Serialize)]
+struct NotifyView {
+    #[serde(flatten)]
+    settings: NotifySettings,
+    background_supported: bool,
+}
+
+#[tauri::command]
+async fn notify_settings(alerts: State<'_, Alerts>) -> Result<NotifyView, BridgeError> {
+    Ok(NotifyView {
+        settings: alerts.notifier.settings(),
+        background_supported: cfg!(target_os = "android"),
+    })
+}
+
+#[tauri::command]
+async fn set_notify_settings(
+    bridge: State<'_, Bridge>,
+    alerts: State<'_, Alerts>,
+    notifications: bool,
+    background: bool,
+) -> Result<(), BridgeError> {
+    alerts
+        .notifier
+        .set_settings(NotifySettings {
+            notifications,
+            background,
+        })
+        .map_err(|message| BridgeError::new(bridge::ErrorKind::Invalid, message))?;
+    alerts.sync(bridge.computers().len());
+    Ok(())
 }
 
 /// Tries a computer again now.
@@ -102,10 +158,14 @@ async fn rpc_call(
 /// subscription, and starts the links.
 #[tauri::command]
 async fn rpc_subscribe(
+    app: AppHandle,
     bridge: State<'_, Bridge>,
     events: Channel<BridgeEvent>,
 ) -> Result<(), BridgeError> {
     bridge.subscribe(Box::new(move |event| {
+        if let Some(alerts) = app.try_state::<Alerts>() {
+            alerts.observe(&event);
+        }
         // A page that is gone needs no events; its successor subscribes again.
         let _ = events.send(event);
     }));
@@ -140,18 +200,45 @@ fn credentials(
     Ok(Arc::new(imperium_phone_link::MemoryCredential::new()))
 }
 
+#[cfg(target_os = "android")]
+fn schedule(api: &PluginApi<Wry, ()>) -> Result<Schedule, Box<dyn std::error::Error>> {
+    let job =
+        api.register_android_plugin("io.github.densetsu152637.imperium.phone", "BackgroundCheck")?;
+    Ok(Arc::new(move |enabled| {
+        // Scheduling again at the next start repairs a failure here.
+        if job
+            .run_mobile_plugin::<()>("set", serde_json::json!({ "enabled": enabled }))
+            .is_err()
+        {
+            log::warn!("the background check could not be changed");
+        }
+    }))
+}
+
+/// Only Android checks in the background.
+#[cfg(not(target_os = "android"))]
+fn schedule(_api: &PluginApi<Wry, ()>) -> Result<Schedule, Box<dyn std::error::Error>> {
+    Ok(Arc::new(|_| {}))
+}
+
 /// Makes the bridge, before any window exists that could call it, and keeps the web view on the
 /// app's own page.
 fn shell() -> TauriPlugin<Wry> {
     tauri::plugin::Builder::new("phone-shell")
         .on_navigation(|_, url| links::may_load(url))
         .setup(|app, api| {
-            let computers = ComputerStore::open(&app.path().app_data_dir()?)?;
+            let dir = app.path().app_data_dir()?;
+            let computers = ComputerStore::open(&dir)?;
+            let paired = computers.all().len();
+            let schedule = schedule(&api)?;
             app.manage(Bridge::new(
                 Arc::new(PinnedDialer),
                 credentials(api)?,
                 computers,
             ));
+            let alerts = Alerts::start(app.clone(), Notifier::new(&dir), schedule);
+            alerts.sync(paired);
+            app.manage(alerts);
             Ok(())
         })
         .build()
@@ -168,6 +255,10 @@ pub fn run() {
 
     let builder = tauri::Builder::default().plugin(shell());
     #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_notification::init());
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    #[cfg(mobile)]
     let builder = builder.plugin(
         tauri_plugin_opener::Builder::new()
             .open_js_links_on_click(false)
@@ -182,11 +273,13 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_ready,
             computers,
+            notify_settings,
             open_link,
             pair,
             reconnect,
             rpc_call,
             rpc_subscribe,
+            set_notify_settings,
             unpair
         ])
         .run(tauri::generate_context!())

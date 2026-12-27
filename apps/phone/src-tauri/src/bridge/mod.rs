@@ -394,11 +394,19 @@ impl Bridge {
 
 /// The record a pairing by `request` belongs to: a known computer's, or a new one.
 fn record_for(computers: &ComputerStore, request: &PairRequest) -> Computer {
-    computers.record_for(
+    let mut computer = computers.record_for(
         request.address.host(),
         &request.address.url(),
         &request.pin.to_hex(),
-    )
+    );
+    computer.daemon_key = request.noise.as_ref().map(|offer| {
+        offer
+            .daemon_key
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    });
+    computer
 }
 
 fn storage_failed(error: CredentialError) -> BridgeError {

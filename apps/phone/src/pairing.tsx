@@ -1,4 +1,5 @@
 import { Field, Notice } from "@imperium/ui";
+import { checkPermissions, Format, requestPermissions, scan } from "@tauri-apps/plugin-barcode-scanner";
 import { useState, type FormEvent } from "react";
 
 import { describe } from "./bridge/errors.ts";
@@ -40,6 +41,28 @@ export function PairingForm({ onPair }: PairingFormProps) {
   const [device, setDevice] = useState("Phone");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // The scanned link holds the pairing secret: it goes straight to the native side and is never
+  // kept in the page's state or shown.
+  const scanCode = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      let camera = await checkPermissions();
+      if (camera !== "granted") camera = await requestPermissions();
+      if (camera !== "granted") {
+        setError("The camera is not allowed. Paste the link instead.");
+        return;
+      }
+      const { content } = await scan({ formats: [Format.QRCode] });
+      await onPair({ kind: "link", uri: content.trim() }, device.trim() || "Phone");
+    } catch (reason) {
+      setError(describe(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -90,6 +113,9 @@ export function PairingForm({ onPair }: PairingFormProps) {
       <div className="actions">
         <button type="submit" className="primary" disabled={busy}>
           {busy ? "Pairing" : "Pair"}
+        </button>
+        <button type="button" className="ghost" disabled={busy} onClick={() => void scanCode()}>
+          Scan the QR code
         </button>
         <button type="button" className="ghost" disabled={busy} onClick={() => setManual(!manual)}>
           {manual ? "Paste a link instead" : "Enter the details instead"}

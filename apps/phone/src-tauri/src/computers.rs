@@ -19,6 +19,10 @@ pub struct Computer {
     pub url: String,
     /// The SHA-256 of the computer's key, 64 hexadecimal characters.
     pub pin: String,
+    /// The computer's Noise public key, as hex, when the phone paired by keys: the credential
+    /// store then holds this phone's private key, not a token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daemon_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -86,6 +90,7 @@ impl ComputerStore {
             name: name.into(),
             url: url.into(),
             pin: pin.into(),
+            daemon_key: None,
         }
     }
 
