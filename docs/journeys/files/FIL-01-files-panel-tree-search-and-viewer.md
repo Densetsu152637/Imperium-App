@@ -66,3 +66,38 @@ What changed
 - 2026-12-20 UX-JOURNEYS/map-fix-r1: journey added (the critic found the Files panel had none).
 - 2026-12-23 LAND-547: links between the Review and Files panels. Not walked.
 - 2026-12-23 SHOWDIFF/836: *Show diff* scrolls to the first changed line, the panel a link leads to gets a usable height, and at a narrow window it opens as a sheet. Coded check `apps/desktop/e2e/links.spec.ts` at 1440x900 and 560x800. Not walked.
+- 2026-12-27 66/E8: in the desktop app, a text file of a project not yet trusted for language services shows *Trust this project?*. *Trust project* trusts the folder and reads the file again; *Not now* hides the banner for that project until the window closes. Not walked.
+
+## Problems in a file (66/E10a)
+
+1. Open a JSON file with an unclosed brace, in a trusted or untrusted project.
+2. After typing stops for half a second a wavy underline and a gutter mark show at the problem.
+3. F8 moves to the next problem, Shift-F8 to the previous one, Ctrl/Cmd-Shift-M opens the list.
+4. No language server starts for this, and no project trust is needed.
+
+
+## Paused language servers
+
+When files that decide what a language server runs change, a notice names the project and the
+files. **Resume** accepts them and starts the servers again; **Keep paused** closes the notice and
+leaves them stopped. Only the desktop app can answer.
+
+After a restart of the app, opening the Files panel of a paused project shows the notice again.
+
+## Language server problems, hover and completion (66/E11)
+
+1. With language servers enabled, open a source file in a trusted project and type an error: within
+   two seconds it is underlined, and fixing it clears it.
+2. Problems below the tree lists the problems of each file; a row opens that file at its line.
+3. Hover a name for its documentation; type `.` and choose a completion.
+4. With servers paused or stopped the last problems show as stale and editing carries on.
+5. With `editor.lang.enabled` off, none of this happens and only the built-in checks show.
+
+## Quick fixes and saving with a language server
+
+With a language server running for the open file:
+
+1. Press `Ctrl+.` on a problem. The fixes are listed, the preferred one first; with no server, the list says why.
+2. Pick one. The text changes, the tab is marked unsaved and nothing is written. `Ctrl+Z` undoes it in one step.
+3. Pick a fix that touches other files. *Review changes* shows one diff each; files that configure the agent are unticked. *Apply* writes the ticked ones; a file changed meanwhile is not written.
+4. With format on save set to *explicit*, `Ctrl+S` formats and then saves. A server silent for 2 s leaves the save unformatted, with a note.

@@ -418,6 +418,13 @@ impl Agent {
     /// is given up when the session is stopped: dropping it ends the search.
     async fn execute_until_stopped(&self, invocation: &Invocation) -> Result<String, String> {
         let run = async {
+            // Diagnostics quote file lines: only files this agent may read unasked.
+            if let Invocation::Diagnostics { query } = invocation {
+                let may_read = |path: &str| self.reads_unasked(path);
+                return imperium_tools::diagnostics::run(&self.workspace, query, &may_read)
+                    .await
+                    .map_err(|error| error.to_string());
+            }
             invocation
                 .execute_in(&self.workspace, self.tool_window())
                 .await

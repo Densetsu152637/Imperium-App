@@ -88,6 +88,8 @@ pub enum Class {
     Search,
     /// The built-in reference MCP server (`lookup`): capped, at below-normal priority.
     Lookup,
+    /// A language server.
+    Lsp,
     Internal,
     Model,
 }
@@ -106,6 +108,7 @@ impl Class {
             Self::Browser => "browser",
             Self::Search => "search",
             Self::Lookup => "lookup",
+            Self::Lsp => "lsp",
             Self::Internal => "internal",
             Self::Model => "model",
         }
@@ -644,6 +647,10 @@ impl Unit {
     }
 }
 
+/// The longest a freeze waits to be confirmed.
+#[cfg(unix)]
+const FREEZE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// A running unit. Dropping it stops everything left in it.
 pub struct Unit {
     pid: u32,
@@ -765,6 +772,26 @@ impl fmt::Debug for UnitHandle {
 }
 
 impl UnitHandle {
+    /// Suspends every process of the unit and waits until the OS confirms it. `false` when it
+    /// cannot (Windows) or is not confirmed within [`FREEZE_WAIT`]: stop the unit instead.
+    #[must_use]
+    pub fn freeze(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.os.freeze(FREEZE_WAIT)
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+
+    /// Lets a frozen unit run again. Harmless on one that was never frozen.
+    pub fn thaw(&self) {
+        #[cfg(unix)]
+        self.os.thaw();
+    }
+
     /// Says the unit is a background command's, which the watchdog stops before a command the
     /// agent is waiting on ([`LiveUnit::background`]).
     pub fn mark_background(&self) {

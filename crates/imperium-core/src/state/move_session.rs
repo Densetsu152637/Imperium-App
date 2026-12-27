@@ -453,7 +453,9 @@ impl DaemonState {
             .filter(|_| !remote)
             .and_then(|env| env.folders.first())
             .map(|first| {
-                crate::mcp::session_servers(&settings.settings, Path::new(first), |_| Ok(None))
+                let first = Path::new(first);
+                let held = crate::project_trust::verified(&self.paths, &settings.settings, first);
+                crate::mcp::session_servers(&held, first, |_| Ok(None))
                     .0
                     .into_iter()
                     .map(|server| server.name)

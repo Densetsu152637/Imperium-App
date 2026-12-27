@@ -172,6 +172,7 @@ mod environments;
 pub(crate) mod errors;
 mod files;
 mod harnesses;
+mod lang;
 mod local_search;
 mod models;
 mod pets;
@@ -631,6 +632,9 @@ impl Connection {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_worktrees(&mut c) {
+            return outcome;
+        }
+        if let Some(outcome) = self.dispatch_lang(&mut c) {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_files(&mut c) {

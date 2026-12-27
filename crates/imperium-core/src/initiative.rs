@@ -78,6 +78,7 @@ pub(crate) const REVIEW_TOOLS: &[&str] = &[
     "list_dir",
     "glob",
     "grep",
+    "diagnostics",
     "update_plan",
     "context_load",
     "memory_search",

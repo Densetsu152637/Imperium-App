@@ -1,0 +1,13 @@
+[
+  {"id": "rust-analyzer", "install": "rustup component add rust-analyzer", "language": "rust", "extensions": ["rs"], "program": "rust-analyzer", "args": []},
+  {"id": "gopls", "install": "go install golang.org/x/tools/gopls@latest", "language": "go", "extensions": ["go"], "program": "gopls", "args": []},
+  {"id": "clangd", "language": "c", "extensions": ["c", "h", "cc", "cpp", "hpp"], "program": "clangd", "args": []},
+  {"id": "typescript", "install": "npm install -g typescript-language-server typescript", "language": "typescript", "extensions": ["ts", "tsx", "js", "jsx", "mjs", "cjs"],
+   "program": "typescript-language-server", "npm": {"package": "typescript-language-server", "bin": "typescript-language-server"}, "args": ["--stdio"]},
+  {"id": "pyright", "install": "npm install -g pyright", "language": "python", "extensions": ["py", "pyi"],
+   "program": "pyright-langserver", "npm": {"package": "pyright", "bin": "pyright-langserver"}, "args": ["--stdio"]},
+  {"id": "bash", "install": "npm install -g bash-language-server", "language": "shellscript", "extensions": ["sh", "bash"],
+   "program": "bash-language-server", "npm": {"package": "bash-language-server", "bin": "bash-language-server"}, "args": ["start"]},
+  {"id": "yaml", "install": "npm install -g yaml-language-server", "language": "yaml", "extensions": ["yaml", "yml"],
+   "program": "yaml-language-server", "npm": {"package": "yaml-language-server", "bin": "yaml-language-server"}, "args": ["--stdio"]}
+]

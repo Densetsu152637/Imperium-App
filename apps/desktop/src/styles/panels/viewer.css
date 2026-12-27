@@ -214,3 +214,23 @@
   background: var(--code-bg);
   color: var(--text);
 }
+
+/* Quick fixes, over the editor (66/E12). */
+.files-quickfix {
+  position: absolute;
+  bottom: 0.5rem;
+  left: 0.5rem;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  max-height: 60%;
+  max-width: 90%;
+  overflow: auto;
+  padding: 0.25rem;
+  background: Canvas;
+  border: 1px solid GrayText;
+  border-radius: 6px;
+}
+.files-quickfix button {
+  text-align: left;
+}

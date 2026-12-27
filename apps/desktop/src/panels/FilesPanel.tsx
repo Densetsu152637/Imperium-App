@@ -9,7 +9,7 @@
 // shows its preview beside the source (editor/preview/, plan 66 stage E5).
 
 import { File, FileImage, FileText, FolderOpen, Search } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { DaemonClient } from "@imperium/client";
 import type { SessionFile } from "@imperium/protocol";
 
@@ -20,11 +20,19 @@ import { TabStrip } from "../editor/TabStrip.tsx";
 import { useThemes } from "../editor/themes/store.ts";
 import { useEditorDoc } from "../editor/tabStore.ts";
 import { EditorNotices } from "../editor/EditorNotices.tsx";
+import { ProblemsView } from "../editor/lang/ProblemsView.tsx";
+import { langSettings, languageOf } from "../editor/lang/server.ts";
+import { openAt } from "../files/openAt.ts";
 import { useEditor } from "../editor/useEditor.ts";
+import { saveModes } from "../editor/lang/edits.ts";
+import type { BeforeSave } from "../editor/lang/extension.ts";
+import { ReviewDialog, type Review } from "../editor/lang/ReviewDialog.tsx";
 import { useExternal } from "../editor/useExternal.ts";
 import { useSettings } from "../settings/settings";
 import { triggers } from "../settings/shortcuts.ts";
 import { cutNotice, formatBytes, markerNotice, parseQuickOpen, visibleName, type FileView } from "../files/content.ts";
+import { decline, trustProject, wasDeclined } from "../files/trust.ts";
+import { appBridge } from "../daemon/userCall.ts";
 import type { FilesModel } from "../files/useFiles.ts";
 import { TreeView } from "../files/treeView.tsx";
 import { Viewer } from "../files/viewer.tsx";
@@ -74,6 +82,7 @@ export function FilesPanel({ model, client, onNewSession }: { model: FilesModel;
         </Notice>
       )}
       {model.tree.rows.length > 0 && <TreeView tree={model.tree} openKey={model.openKey} onOpen={model.openFromTree} treeRef={tree} idBase={treeId} />}
+      <ProblemsView roots={model.roots ?? []} open={openAt} />
       <TabStrip model={model} />
       <div className="files-open">
         <Body model={model} preview={preview} focusSearch={() => input.current?.focus()} toTree={toTree} />
@@ -172,16 +181,45 @@ function TextContent({
     { reread: model.refresh, baseline: model.baseline },
   );
   const prefs = useEditorDoc().prefs;
+  const rootPath = file?.root.path;
+  const filePath = file?.path;
+  const { entries, request } = model.lang;
+  const [review, setReview] = useState<Review | null>(null);
+  const [saveNote, setSaveNote] = useState<string | null>(null);
+  const beforeSave = useRef<BeforeSave | null>(null);
+  const server = useMemo(() => {
+    if (!model.sessionId || !request || !rootPath || !filePath) return undefined;
+    const settings = langSettings(entries, filePath);
+    if (!settings.enabled) return undefined;
+    return { sessionId: model.sessionId, path: `${rootPath.replace(/[\\/]$/, "")}/${filePath}`,
+      request,
+      settings,
+      onSave: saveModes(entries, languageOf(filePath)),
+      review: setReview,
+      bind: (run: BeforeSave | null) => void (beforeSave.current = run),
+    };
+  }, [model.sessionId, request, rootPath, filePath, entries]);
   const colours = useThemes().find((theme) => theme.id === prefs.theme)?.colours;
   // Auto save, off unless chosen; a file that would ask for a confirmation waits for the user.
-  const autoSave = prefs.autoSave && editor.dirty && editor.auto;
+  const autoSave = prefs.autoSave && editor.dirty;
   const latestSave = useRef(editor.save);
   latestSave.current = editor.save;
+  const shown = useRef("");
+  shown.current = `${rootPath}/${filePath}`;
+  // A save first fixes and formats as the user chose. An auto save writes only what needs no question.
+  const runSave = async (explicit: boolean, write: boolean) => {
+    const at = shown.current;
+    setSaveNote(null);
+    const note = editor.reason === null && beforeSave.current ? await beforeSave.current(explicit) : null;
+    if (shown.current !== at) return;
+    setSaveNote(note);
+    if (write) latestSave.current();
+  };
   useEffect(() => {
     if (!autoSave) return;
-    const timer = window.setTimeout(() => latestSave.current(), 1000);
+    const timer = window.setTimeout(() => void runSave(false, editor.auto), 1000);
     return () => window.clearTimeout(timer);
-  }, [autoSave, editor.text]);
+  }, [autoSave, editor.auto, editor.text]);
   useExternal(
     () => (file ? model.stat(file.root.index, file.path) : Promise.resolve(undefined)),
     editor.hash,
@@ -193,6 +231,10 @@ function TextContent({
         <Viewer
           key={`${model.sessionId}:${file?.root.index ?? 0}:${file?.path ?? ""}`}
           text={editor.text}
+          check={model.check}
+          server={server}
+          saved={editor.saves}
+          path={file?.path}
           editable={editor.reason === null}
           initial={editor.state}
           onChange={editor.change}
@@ -214,13 +256,18 @@ function TextContent({
         onKeyDown={(event) => {
           if (!triggers(event.nativeEvent, shortcuts, "editor.save")) return;
           event.preventDefault();
-          editor.save();
+          void runSave(true, true);
         }}
       >
         <EditorNotices key={`${model.sessionId}:${file?.root.index}:${file?.path}`} editor={editor} byAgent={model.changed} />
+        {view.askTrust && file && !model.onServer && appBridge().inside && <TrustBanner key={file.root.path} folder={file.root.path} onTrusted={model.refresh} />}
         {markers && <Notice tone="warn">{markers}</Notice>}
         {view.cut && <Notice tone="info">{cutNotice(view.cut)}</Notice>}
         {view.note && <Notice tone="info">{view.note}</Notice>}
+        {saveNote && <Notice tone="info">{saveNote}</Notice>}
+        {review && file && rootPath && model.sessionId && (
+          <ReviewDialog review={review} sessionId={model.sessionId} root={file.root.index} rootPath={rootPath} read={model.read} onClose={() => setReview(null)} />
+        )}
         {file && isMarkdownName(file.name) ? (
           <MarkdownSplit
             size={view.size}
@@ -378,5 +425,47 @@ function QuickOpen({ model, input }: { model: FilesModel; input: React.RefObject
         </p>
       )}
     </div>
+  );
+}
+
+/** Asks once per project whether to trust it for language services. */
+function TrustBanner({ folder, onTrusted }: { folder: string; onTrusted: () => void }) {
+  const [hidden, setHidden] = useState(() => wasDeclined(folder));
+  const [failed, setFailed] = useState<string | null>(null);
+  if (hidden) return null;
+  return (
+    <Notice
+      tone="info"
+      title="Trust this project?"
+      action={
+        <>
+          <button
+            type="button"
+            onClick={() =>
+              void trustProject(folder).then(
+                () => {
+                  setHidden(true);
+                  onTrusted();
+                },
+                (failure: unknown) => setFailed((failure as { message?: string }).message ?? String(failure)),
+              )
+            }
+          >
+            Trust project
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              decline(folder);
+              setHidden(true);
+            }}
+          >
+            Not now
+          </button>
+        </>
+      }
+    >
+      {failed ?? `Language servers run code from ${visibleName(folder)}, and its .mcp.json servers may start. Only trust a project you know.`}
+    </Notice>
   );
 }

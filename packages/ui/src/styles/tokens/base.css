@@ -166,6 +166,11 @@
   --on-danger: #0a1433;
   --ok-soft: rgb(95 211 154 / 0.14);
   --warn: #f0c264;
+  /* Problems in the editor: the status colours, so they pass the same contrast test. */
+  --diag-error: var(--danger);
+  --diag-warning: var(--warn);
+  --diag-info: var(--accent-text);
+  --diag-hint: var(--text-muted);
   --warn-soft: rgb(240 194 100 / 0.14);
 
   /* Elevation: one step lighter and more opaque per tier, with a shadow on the raised and floating ones */

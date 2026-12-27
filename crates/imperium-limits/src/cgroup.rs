@@ -386,6 +386,11 @@ impl UnitCgroup {
         read_at(&self.dir, name)
     }
 
+    /// Freezes or thaws every process of the unit.
+    pub(crate) fn set_frozen(&self, frozen: bool) -> io::Result<()> {
+        write_at(&self.dir, "cgroup.freeze", if frozen { "1" } else { "0" })
+    }
+
     /// Moves the process `pid` into the unit.
     pub(crate) fn join(&self, pid: i32) -> io::Result<()> {
         write_at(&self.dir, "cgroup.procs", &pid.to_string())

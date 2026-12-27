@@ -3,6 +3,7 @@
 
 import { CommandPalette } from "../../commands/CommandPalette";
 import { environmentById } from "../../environments/byId";
+import { PausedNotices } from "../../editor/lang/paused";
 import { DownloadTray } from "../../models/downloads/DownloadTray";
 import { ChangeSettingsContext, SettingsContext } from "../../settings/settings";
 import { ConnectionBanner } from "../../shared/ConnectionBanner";
@@ -49,6 +50,7 @@ export function MainWindow({ app, view }: { app: AppModel; view: WorkspaceView }
           <FailureToasts toasts={failureToasts} onDismiss={dismissFailureToast}>
             {/* Every model download, wherever it started, until it ends (models/downloads). */}
             {!isDetached && <DownloadTray client={client} />}
+            {!isDetached && <PausedNotices client={client} />}
           </FailureToasts>
           {confirmDialog}
           {state.overlays.editingLayout && <LayoutEditorBar app={app} />}

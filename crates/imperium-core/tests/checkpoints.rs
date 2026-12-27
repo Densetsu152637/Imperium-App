@@ -599,11 +599,9 @@ async fn the_baseline_follows_the_last_checkpoint_and_a_rewind_waits_for_a_held_
     }
 }
 
-/// A rewind requested while a turn runs is refused with the reason. (The plan words this as
-/// "stops the turn"; `Session::stop` only pauses a turn, which then stays running, and the
-/// engine has no call that ends one, so the refusal stands until that exists.)
+/// A rewind requested while a turn runs ends the turn first, then puts the files back.
 #[tokio::test]
-async fn a_rewind_during_a_turn_is_refused_while_the_engine_cannot_end_a_turn() {
+async fn a_rewind_during_a_turn_ends_the_turn_and_then_rewinds() {
     let repo = repository();
     let dir = repo.path().to_path_buf();
     let url = serve(dir.clone()).await;
@@ -614,19 +612,14 @@ async fn a_rewind_during_a_turn_is_refused_while_the_engine_cannot_end_a_turn() 
     session.send("slow".into()).unwrap();
     tokio::time::sleep(Duration::from_millis(800)).await;
     let mut connection = connect(&state).await;
-    let refused = call(
+    call(
         &mut connection,
         "session.rewind",
         json!({"session_id": id, "checkpoint": 1, "mode": "files"}),
     )
     .await
-    .expect_err("a rewind during a turn is refused");
-    assert!(refused.contains("a turn is running"), "{refused}");
-    assert_eq!(
-        read(dir.join("a.txt")),
-        "two
-"
-    );
+    .expect("a rewind during a turn stops it");
+    assert_eq!(read(dir.join("a.txt")), "one\n");
     session.stop();
 }
 
