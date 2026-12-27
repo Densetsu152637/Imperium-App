@@ -28,7 +28,7 @@ import { ConnectorsHead, ModelsHead, NotificationExtras, PanelsPane } from "./Ap
 import { RestartNotice } from "./RestartNotice";
 import { groupEntries } from "./configGroups";
 import { FIELDS, type Field } from "./fields";
-import { CONFIG_SECTIONS, APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, SERVERS_SECTION, TAIL_SECTIONS, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, type Section } from "./sections";
+import { CONFIG_SECTIONS, APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, SERVERS_SECTION, POOL_SECTION, TAIL_SECTIONS, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, type Section } from "./sections";
 import { WorktreeLocationNotice } from "./WorktreeLocationNotice";
 import { LocalSearchCard } from "./LocalSearchCard";
 import { FieldRow } from "./FieldRow";
@@ -46,6 +46,8 @@ import { AboutSection } from "./AboutSection";
 import { daemonKey, type Status } from "../shared/ConnectionBanner";
 import { ServerReadOnly } from "./ServerReadOnly";
 import { ServersSection } from "./ServersSection";
+import { PoolSection } from "../pool/PoolSection";
+import { OWN_POOL_KEYS } from "../pool/model";
 import { insideTauri } from "../daemon/connection";
 import { DRAFT_PANES, UnsavedEditsContext, UnsavedEditsQuestion, useSettingsGuard } from "./unsavedEdits";
 import { pendingNames, saveAll } from "./pendingEdits";
@@ -164,7 +166,7 @@ export function SettingsWindow(props: Props) {
       .filter(([id]) => present.has(`config:${id}`) || !config)
       .map(([id, label]) => ({ id: `config:${id}`, label, group: "Agent and daemon" }));
   }, [config]);
-  const sections = [...APP_SECTIONS, ...(insideTauri() ? [SERVERS_SECTION] : []), ...configSections, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, ...TAIL_SECTIONS];
+  const sections = [...APP_SECTIONS, ...(insideTauri() ? [SERVERS_SECTION] : []), ...configSections, POOL_SECTION, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, ...TAIL_SECTIONS];
 
   const set = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     onChange({ ...settings, [key]: value });
@@ -309,6 +311,18 @@ export function SettingsWindow(props: Props) {
     }
     if (DRAFT_PANES.has(section) && paneClient) return null;
     switch (section) {
+      case "pool": {
+        if (!client) return <EmptyState title="Connect to imperium-core to use the machine pool." />;
+        const entry = config?.entries.find((each) => each.key === "pool.worker.when");
+        const limits = config?.entries.filter((each) => paneOf(each) === "pool" && !OWN_POOL_KEYS.has(each.key)) ?? [];
+        return (
+          <PoolSection
+            client={client}
+            when={entry && { value: entry.value, set: (value) => void setConfigValue(entry.key, value) }}
+            rows={configRows(limits)}
+          />
+        );
+      }
       case "panels":
         return (
           <PanelsPane

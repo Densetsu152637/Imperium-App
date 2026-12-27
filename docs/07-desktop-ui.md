@@ -3161,3 +3161,12 @@ Resources panel's loaded models, the session list's hover, the context breakdown
 the Agents panel and task lines, and notices such as *Switched model from … to …*. The real id or
 spec is the secondary text or hover. Ids and specs sent to the daemon and stored in settings are
 unchanged. A notice already shown keeps the name it was written with.
+
+## Machine pool (implemented)
+
+Settings -> Machine pool pairs the user's own computers on the local network (journey SET-16).
+Both fingerprints are shown at pairing; a finished pairing is noticed by reading `pool.peers` while
+`pairing_open`. All `pool.*` calls go on the app's own connection, so a remote daemon that refuses
+them, or a daemon without the `pool` feature, gets the reason and no controls. "Last seen" comes from
+`pool.status` and only for computers this one sends work to. While worker mode is on, the header and
+a tray icon say so; both follow the local daemon and no setting or dismissal removes them.

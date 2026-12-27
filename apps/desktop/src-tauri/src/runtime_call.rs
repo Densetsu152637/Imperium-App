@@ -71,7 +71,7 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 88] = [
+const METHODS: [&str; 101] = [
     "runtime.install",
     "runtime.update",
     "runtime.set_server",
@@ -165,6 +165,14 @@ const METHODS: [&str; 88] = [
     "harnesses.check",
     "harnesses.source",
     "harnesses.replay",
+    "pool.pair_begin",
+    "pool.pair_accept",
+    "pool.peers",
+    "pool.status",
+    "pool.revoke",
+    "pool.worker.enable",
+    "pool.worker.pause",
+    "pool.worker.status",
 ];
 /// How long the daemon may take to answer (it starts the work and answers at once).
 const LIMIT: Duration = Duration::from_secs(60);
@@ -350,6 +358,21 @@ mod tests {
 
     /// The settings an agent may set are the same list in the daemon (imperium-policy), here and
     /// in the webview, so all three send the same keys through the app's own connection.
+    #[test]
+    fn the_pool_calls_of_settings_are_made_and_no_other_pool_call() {
+        for method in [
+            "pool.pair_begin",
+            "pool.peers",
+            "pool.revoke",
+            "pool.worker.enable",
+        ] {
+            assert!(allowed(method, &serde_json::json!({})), "{method}");
+        }
+        for method in ["pool.infer", "pool.session_start", "pool.snapshot_put"] {
+            assert!(!allowed(method, &serde_json::json!({})), "{method}");
+        }
+    }
+
     #[test]
     fn the_agents_settings_are_listed_the_same_in_all_three_places() {
         let policy = listed(
