@@ -757,6 +757,7 @@ impl DaemonState {
         let mut files = vec![journal.clone(), sessions.join(format!("{id}.turns.jsonl"))];
         files.extend(imperium_engine::conversation_files(&journal));
         files.push(imperium_engine::sent_file(&journal));
+        files.extend(imperium_engine::key_and_lock_files(&journal));
         for path in files {
             note(&path, std::fs::remove_file(&path));
         }
@@ -768,6 +769,10 @@ impl DaemonState {
             imperium_engine::ratio::harnesses_dir(&journal),
         ] {
             note(&path, std::fs::remove_dir_all(&path));
+        }
+        // A workflow run's own journal, outside the sessions folder.
+        if let Some(run) = crate::workflow_runs::journal::dir(self.paths.data_dir(), id) {
+            note(&run, std::fs::remove_dir_all(&run));
         }
         found
     }

@@ -52,6 +52,12 @@ fn lock_path(journal: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// The files beside a journal that only an erased session is rid of: the candidate tools'
+/// signing key and the journal's lock file.
+pub fn key_and_lock_files(journal: &Path) -> [PathBuf; 2] {
+    [journal.with_extension("candidates.key"), lock_path(journal)]
+}
+
 fn take_lock(journal: &Path) -> std::io::Result<File> {
     let lock = OpenOptions::new()
         .create(true)
