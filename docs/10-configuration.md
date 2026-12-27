@@ -684,8 +684,18 @@ is reported as failed unless it also removes the file's copy), and until the mov
 without moving it. An unreadable leftover file is logged and ignored for reads, and a keychain
 write that cannot remove an older file copy fails rather than being quietly shadowed. The file
 is deleted once empty (the key file is left, and may be deleted by hand). Name the passphrase
-file `something.key` so the safety floor asks before an agent writes it. Not built: rekeying or
-changing the passphrase, a passphrase prompt, and a desktop notice for the fallback.
+file `something.key` so the safety floor asks before an agent writes it.
+
+`imperium secret rekey` makes a new key file, and `imperium secret rekey --new-passphrase-file
+PATH` moves a passphrase store to the passphrase in `PATH`; then point
+`IMPERIUM_SECRETS_PASSPHRASE_FILE` at it and restart the daemon, which still holds the old one.
+Rekeying is a command of this machine only (no RPC, refused with `--remote`), the safety floor
+asks before an agent runs it, and it is refused for keychain and folder stores and when the
+current key or passphrase does not open the file. A key-file rekey writes `secrets.key.new`,
+then the secrets file, then renames the new key; after a crash in between, the store still opens
+and the next write finishes or discards the rekey. While the fallback is in use the desktop shows
+"Secrets in a file" in the title bar. Not built: a passphrase prompt, and switching between a key
+file and a passphrase.
 
 Secrets are never written to logs, transcripts, telemetry, or exported sessions,
 and the protocol exposes `secret.set` / `secret.delete` but no read.

@@ -14,6 +14,7 @@ import { PANELS_ICON } from "../../settings/sections";
 import { bindingFor } from "../../settings/shortcuts";
 import { requestSettingsClose } from "../../settings/closeGuard";
 import type { Status } from "../../shared/ConnectionBanner";
+import { secretsNotice } from "../../shared/secretsNotice";
 import { UpdateControl } from "../../shared/UpdateControl";
 import { HelpMenu } from "../../tour/HelpMenu";
 import type { WorkspaceView } from "../layout/workspaceView";
@@ -140,6 +141,11 @@ export function Titlebar({ state, view, approvalsWaiting, environmentName, start
       <span className="muted connection" data-state={status.kind}>
         {connectionText(status)}
         {status.kind === "connected" && status.client.daemon?.server === true && <Badge>Server</Badge>}
+        {secretsNotice(status) && (
+          <Badge tone="warn" title={secretsNotice(status) ?? undefined}>
+            Secrets in a file
+          </Badge>
+        )}
       </span>
       <span className="spacer" />
       <UpdateControl updates={updates} onOpen={() => { setSettingsRequest({ section: "updates" }); setShowSettings(true); }} />

@@ -77,7 +77,7 @@ request carries the same honest `User-Agent` (`Imperium/<version> (AI agent web 
   appear in errors or logs.
 - *Who can change this.* The file tools never write `config.toml` and no app-config tool changes
   `[web]`. The agent floor makes an agent's direct `imperium config set|unset web.*` and
-  `imperium secret set|delete` commands ask the user (also wrapped in a shell, or with
+  `imperium secret set|delete|rekey` commands ask the user (also wrapped in a shell, or with
   `--remote`, a quoted executable path with spaces, or quoted or escaped words, which the floor
   reads as a shell does). Under the policy tier that is a speed bump, not a boundary: a shell
   write to `config.toml` is not checked. For real protection use the OS or container
