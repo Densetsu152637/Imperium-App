@@ -1456,6 +1456,10 @@ async fn a_reopened_session_of_a_cut_off_run_makes_no_model_call() {
     let before = run_as(&mut app, &id, &["needs_you"], 20).await;
     let session_id = before["session_id"].as_str().unwrap().to_string();
     let calls = asked.agent.load(Ordering::SeqCst);
+    // Its process ends here: tasks still holding the daemon must not keep the journal.
+    for session in daemon.sessions() {
+        session.release_journal();
+    }
     drop(app);
     drop(daemon);
 

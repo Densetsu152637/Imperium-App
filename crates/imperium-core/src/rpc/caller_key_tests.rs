@@ -162,12 +162,7 @@ async fn the_creator_answers_its_own_sessions_request_from_a_new_connection() {
 
     // A daemon started again reads the key's digest back from the session's record when it
     // resumes the session, and not before.
-    let again = DaemonState::with_secrets(
-        Paths::under(daemon.home.path()),
-        Config::from_layers([Layer::defaults()]).settings().unwrap(),
-        None,
-        Arc::new(MemorySecrets::new()),
-    );
+    let again = restarted(&daemon);
     assert!(!again.caller_key_matches(&id, &key));
     again.resume_sessions();
     assert!(again.caller_key_matches(&id, &key));
@@ -438,12 +433,20 @@ async fn a_server_gives_no_key() {
 
 /// A daemon over the same data folder as `daemon`, as after a restart.
 fn restarted(daemon: &Daemon) -> Arc<DaemonState> {
+    end_journals(&daemon.state);
     DaemonState::with_secrets(
         Paths::under(daemon.home.path()),
         Config::from_layers([Layer::defaults()]).settings().unwrap(),
         None,
         Arc::new(MemorySecrets::new()),
     )
+}
+
+/// Releases the journals `state`'s sessions hold, as the end of its process would.
+fn end_journals(state: &DaemonState) {
+    for session in state.sessions() {
+        session.release_journal();
+    }
 }
 
 /// The digest in session `id`'s record (`caller_key_sha256`), if any.
@@ -484,6 +487,7 @@ async fn the_creators_key_answers_the_session_after_a_daemon_restart() {
         Ok(json!({}))
     );
 
+    end_journals(&again);
     let third = restarted(&daemon);
     assert!(third.resume_sessions() >= 1);
     assert_eq!(recorded_digest(&daemon, &id), Some(digest));
@@ -735,6 +739,8 @@ async fn a_permission_envelope_requires_a_trusted_creator_and_stays_with_one_ses
     );
     assert!(state.session(id).unwrap().has_permission_envelope());
 
+    // Its tasks may still hold the daemon, so end its hold on the journals as its end would.
+    end_journals(&state);
     drop((creator, loopback, state));
     let again = envelope_daemon(home.path(), &url);
     assert!(again.resume_sessions() >= 1);

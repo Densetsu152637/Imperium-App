@@ -1752,7 +1752,7 @@ async fn a_runtime_change_during_a_turn_leaves_one_session_and_one_writer() {
     assert!(old.turn_message().is_none());
     // The replaced session writes nothing more, even while something still holds it.
     let _ = old.send("ghost".into());
-    busy.gate.send(true).unwrap();
+    busy.gate.send_replace(true);
     say(&busy.state, &busy.session, "after the change").await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     let journal = std::fs::read_to_string(&busy.journal).unwrap();
@@ -1770,7 +1770,7 @@ async fn messages_waiting_at_a_runtime_change_are_the_new_sessions_to_run() {
     change_runtime(&mut busy);
     let (state, agent) = (Arc::clone(&busy.state), busy.agent.clone());
     until(|| state.project_agents().agent(&agent).is_some()).await;
-    busy.gate.send(true).unwrap();
+    busy.gate.send_replace(true);
     let journal = busy.journal.clone();
     until(|| {
         std::fs::read_to_string(&journal)

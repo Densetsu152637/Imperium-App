@@ -56,6 +56,8 @@ async fn an_answer_from_before_a_restart_is_refused_and_runs_nothing() {
     let old = asked(&session).await;
 
     // The first daemon still holds its waiting session, so its record is as a kill leaves it.
+    // The kill would release its journal too.
+    session.release_journal();
     let state = daemon(home.path(), &url);
     assert_eq!(state.resume_sessions(), 1);
     let session = state.session(&id).unwrap();

@@ -7,7 +7,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use imperium_api::{Load, LoadView};
+use imperium_api::{AcquireFuture, Availability, Load, LoadView, LocalModels};
 use imperium_engine::{
     QueueError, QueueStore, ResolvedModel, Session, SessionConfig, SessionOptions, TurnTicket,
     UnattendedTurns,
@@ -43,6 +43,20 @@ impl UnattendedTurns for Never {
     }
 }
 
+/// The local runtime. Only a session with one waits for a lane; no turn gets as far as a model.
+#[derive(Debug)]
+struct Loaded;
+
+impl LocalModels for Loaded {
+    fn availability(&self, _model: &str) -> Availability {
+        Availability::Loaded
+    }
+
+    fn acquire<'a>(&'a self, _model: &'a str, _holder: &'a str) -> AcquireFuture<'a> {
+        Box::pin(std::future::pending())
+    }
+}
+
 fn config(dir: &std::path::Path) -> SessionConfig {
     common::session_config(
         "held-1".into(),
@@ -71,6 +85,7 @@ fn waiting_with(dir: &std::path::Path, options: SessionOptions) -> Session {
             kind: "llamacpp".into(),
             reasoning: None,
         }),
+        local: Some(Arc::new(Loaded)),
         ..config(dir)
     };
     let session = Session::spawn_with(config, options).unwrap();

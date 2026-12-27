@@ -1131,6 +1131,8 @@ impl DaemonState {
         // Its background commands end with it, even while something still holds the session.
         if let Some(session) = removed {
             session.stop_processes();
+            // The next session of this journal may start while the handle is still held.
+            session.release_journal();
         }
         // So do its terminals, and its file handles (before anything is removed).
         self.end_session_terminals(id);

@@ -7,7 +7,7 @@ use imperium_protocol::session::AgentEvent;
 const BUSY_DECLASSIFY: &str = "a turn is running: declassify when it ends";
 
 /// How a turn that was running when the daemon stopped is failed.
-const CUT_OFF_RUNNING: &str = "the daemon stopped during this turn";
+pub(super) const CUT_OFF_RUNNING: &str = "the daemon stopped during this turn";
 
 /// How a stopped turn that was not kept is failed.
 const CUT_OFF_STOPPED: &str =
@@ -99,13 +99,16 @@ pub(super) async fn run(
     let end_cut_off = restart.end_cut_off;
     // A turn a stop halted before the restart goes on once the session is resumed, and one the
     // restart cut off as it ran goes on at once, from the last round it kept.
-    let mut held = settings.resume
-        && restore_root(
+    let (mut held, untold) = if settings.resume {
+        restore_root(
             &shared,
             &mut root,
             (settings.journal_path.as_path(), messages_path.as_path()),
             restart,
-        );
+        )
+    } else {
+        (false, false)
+    };
     // Everything read once from the whole history has been: hold the recent part from here on.
     shared.emitter.bound_history();
     shared.controls.set_ready();
@@ -122,12 +125,12 @@ pub(super) async fn run(
     };
     // A blocked turn is continued once its latch clears, also after a restart.
     held |= idle.latch.as_ref().is_some_and(|latch| latch.held);
-    if settings.resume
-        && !held
-        && !end_cut_off
-        && let Err(reason) = idle.resume_ratio_turn(&mut root).await
-    {
-        return session_ended(&shared, &settings.id, reason);
+    if settings.resume && !held && !end_cut_off {
+        if let Err(reason) = idle.resume_ratio_turn(&mut root, untold).await {
+            return session_ended(&shared, &settings.id, reason);
+        }
+    } else if untold {
+        fail_cut_off(&shared, CUT_OFF_RUNNING);
     }
     loop {
         let message = match idle.next_message(&mut root, &queue, &mut stop, held).await {
@@ -439,15 +442,40 @@ fn unanswered(history: &[AgentEvent]) -> (Vec<Ask>, Vec<Ask>) {
     (permissions, questions)
 }
 
+/// Whether a harness turn's tape waits to be taken up (`ratio.resume`).
+fn has_resume_tape(shared: &Shared) -> bool {
+    let harness = shared
+        .ratio_harness
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    harness
+        .as_ref()
+        .and_then(|harness| harness.watch.as_ref()?.resume_tape())
+        .is_some_and(|tape| tape.exists())
+}
+
+/// Tells that the turn a restart cut off failed.
+pub(super) fn fail_cut_off(shared: &Shared, message: &str) {
+    shared.emitter.emit(
+        ROOT_AGENT,
+        SessionEvent::TurnFailed {
+            message: message.into(),
+            stopped: None,
+            reason: None,
+        },
+    );
+}
+
 /// Brings a resumed session's root agent back to where the restart cut it off. Returns whether
 /// a turn goes on: one the user had stopped, once the session is resumed, or one the restart cut
-/// off as it ran, at once. `paths` are the journal and the saved conversation.
+/// off as it ran, at once. Then whether the cut-off turn has not been reported as failed yet,
+/// because a harness turn's tape may still finish it. `paths` are the journal and the saved conversation.
 fn restore_root(
     shared: &Shared,
     root: &mut Agent,
     paths: (&std::path::Path, &std::path::Path),
     restart: Restart,
-) -> bool {
+) -> (bool, bool) {
     let Restart {
         cut_off,
         held,
@@ -561,15 +589,13 @@ fn restore_root(
         CutOff::Stopped if !is_held => Some(CUT_OFF_STOPPED),
         CutOff::Stopped | CutOff::No => None,
     };
-    if let Some(message) = failure {
-        shared.emitter.emit(
-            ROOT_AGENT,
-            SessionEvent::TurnFailed {
-                message: message.into(),
-                stopped: None,
-                reason: None,
-            },
-        );
+    // A turn with no kept rounds may have a harness tape: it has not failed until that is
+    // known to be unusable.
+    let untold = failure == Some(CUT_OFF_RUNNING) && !unsaved && has_resume_tape(shared);
+    if let Some(message) = failure
+        && !untold
+    {
+        fail_cut_off(shared, message);
     }
     // After the turn's end is told, as a turn that ends by itself is saved.
     if unsaved {
@@ -612,7 +638,7 @@ fn restore_root(
         );
     }
     shared.agents.mark_interrupted(&interrupted);
-    is_held || continued
+    (is_held || continued, untold)
 }
 
 /// Brings a kept turn's conversation in line with the journal before it is restored: every call

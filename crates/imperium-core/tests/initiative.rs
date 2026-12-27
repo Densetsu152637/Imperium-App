@@ -1555,6 +1555,10 @@ async fn a_restart_during_a_review_leaves_the_agent_in_the_users_mode() {
     );
 
     // The daemon restarts mid-review: a new daemon over the same files.
+    // The old daemon's process is gone: its journals are released, as its end would.
+    for session in fixture.daemon.sessions() {
+        session.release_journal();
+    }
     let restarted = DaemonState::new(
         imperium_config::Paths::under(fixture._home.path()),
         fixture.settings.clone(),
@@ -1757,6 +1761,10 @@ async fn a_report_turn_continued_after_a_restart_is_still_held() {
     reports[0]["at"] = json!(0);
     std::fs::write(&book, saved.to_string()).unwrap();
 
+    // The old daemon's process is gone: its journals are released, as its end would.
+    for session in fixture.daemon.sessions() {
+        session.release_journal();
+    }
     let restarted = DaemonState::new(
         imperium_config::Paths::under(fixture._home.path()),
         fixture.settings.clone(),
@@ -2491,6 +2499,10 @@ async fn a_restart_keeps_a_self_started_session_unattended() {
     let id = started[0].session_id.clone();
     assert!(fixture.daemon.budgets().is_self_started(&id));
 
+    // The old daemon's process is gone: its journals are released, as its end would.
+    for session in fixture.daemon.sessions() {
+        session.release_journal();
+    }
     let second = DaemonState::new(
         imperium_config::Paths::under(fixture._home.path()),
         fixture.settings.clone(),
