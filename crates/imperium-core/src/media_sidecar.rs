@@ -87,9 +87,9 @@ fn consent_message(data_dir: &Path, extra: &str) -> String {
 }
 
 /// Takes the approval card back when the call waiting for it goes away.
-struct Withdraw<'a> {
-    state: &'a DaemonState,
-    id: u64,
+pub(crate) struct Withdraw<'a> {
+    pub(crate) state: &'a DaemonState,
+    pub(crate) id: u64,
 }
 
 impl Drop for Withdraw<'_> {

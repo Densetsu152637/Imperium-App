@@ -231,6 +231,11 @@ pub enum ToolEvent {
         /// The process serving the page, when the session started one.
         command: Option<String>,
     },
+    /// Something to tell the session's clients while the call runs, such as what it waits for.
+    Notice {
+        /// The text to show.
+        message: String,
+    },
     /// An image for the model that made the call, not for the clients. A model that reads images
     /// is shown it after the tool results; for any other it is described in the call's result.
     ModelImage(ToolImage),

@@ -114,6 +114,11 @@ impl Video {
         }))
     }
 
+    /// Whether the ComfyUI runs on this machine (127.0.0.0/8, `::1` or `localhost`).
+    pub(crate) fn is_loopback(&self) -> bool {
+        is_loopback(&self.url)
+    }
+
     /// The ComfyUI host and port, for the approval summary.
     pub(crate) fn host(&self) -> String {
         match reqwest::Url::parse(&self.url) {
@@ -435,6 +440,18 @@ impl Drop for GiveUp {
     }
 }
 
+fn is_loopback(url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let host = url.host_str().unwrap_or_default();
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -473,5 +490,30 @@ mod tests {
         assert_eq!(graph["a"], prompt);
         assert_eq!(graph["b"], format!("a {prompt}"));
         assert_eq!(graph["f"], 81);
+    }
+}
+
+#[cfg(test)]
+mod loopback_tests {
+    use super::is_loopback;
+
+    #[test]
+    fn a_remote_comfyui_is_not_scheduled() {
+        for local in [
+            "http://127.0.0.1:8188",
+            "http://127.9.9.9",
+            "http://[::1]:8188",
+            "http://localhost:8188",
+        ] {
+            assert!(is_loopback(local), "{local}");
+        }
+        for remote in [
+            "http://10.0.0.2:8188",
+            "https://comfy.example",
+            "http://localhost.example",
+            "nonsense",
+        ] {
+            assert!(!is_loopback(remote), "{remote}");
+        }
     }
 }

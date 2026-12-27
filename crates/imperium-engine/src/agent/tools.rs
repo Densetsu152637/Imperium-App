@@ -3165,6 +3165,7 @@ pub(super) fn wire_rule(rule: PermissionRule) -> imperium_protocol::permissions:
 /// A provider's event as the session reports it; `None` for kinds it does not report.
 pub(super) fn tool_event(event: ToolEvent) -> Option<SessionEvent> {
     Some(match event {
+        ToolEvent::Notice { message } => SessionEvent::Notice { message },
         ToolEvent::MediaCreated { path, kind, prompt } => {
             SessionEvent::MediaCreated { path, kind, prompt }
         }
@@ -3373,5 +3374,19 @@ mod hook_payload_tests {
         assert_eq!(payload["last_assistant_message"], "all done");
         assert_eq!(payload["stop_hook_active"], false);
         assert_eq!(payload["session_id"], "s1");
+    }
+}
+
+#[cfg(test)]
+mod media_notice_tests {
+    use super::*;
+
+    #[test]
+    fn a_tools_waiting_status_reaches_the_sessions_events() {
+        let message = "waiting for the local models".to_string();
+        let event = tool_event(ToolEvent::Notice {
+            message: message.clone(),
+        });
+        assert!(matches!(event, Some(SessionEvent::Notice { message: m }) if m == message));
     }
 }

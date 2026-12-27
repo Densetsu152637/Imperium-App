@@ -312,6 +312,8 @@ pub struct DaemonState {
     speech: OnceLock<Arc<imperium_local::speech::SpeechServer>>,
     pub(crate) media_sidecar: OnceLock<Arc<imperium_local::media_sidecar::MediaSidecar>>,
     pub(crate) media_setup_lock: tokio::sync::Mutex<()>,
+    /// One scheduled media job at a time.
+    pub(crate) media_job_lock: Arc<tokio::sync::Mutex<()>>,
     /// The `gh` to use instead of the one on the PATH (for tests).
     gh: OnceLock<PathBuf>,
     /// Notifications for every connected client, such as schedule runs.
@@ -530,6 +532,7 @@ impl DaemonState {
             speech: OnceLock::new(),
             media_sidecar: OnceLock::new(),
             media_setup_lock: Default::default(),
+            media_job_lock: Default::default(),
             gh: OnceLock::new(),
             announcements: broadcast::channel(256).0,
             scheduler: OnceLock::new(),

@@ -44,6 +44,7 @@ mod local;
 mod local_search;
 mod marketplaces;
 mod mcp;
+mod media_schedule;
 mod media_sidecar;
 mod merge;
 mod mod_install;

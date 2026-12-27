@@ -1115,6 +1115,15 @@ impl DaemonState {
                         session_id: id.clone(),
                     }));
             }
+            let local_speech =
+                (settings.media.speech.as_ref()).is_some_and(|speech| speech.backend == "sidecar");
+            media_tools = media_tools.with_scheduler(
+                Arc::new(crate::media_schedule::SessionScheduler {
+                    state: self.me.clone(),
+                    session_id: id.clone(),
+                }),
+                local_speech,
+            );
             tools.push(Arc::new(media_tools));
         }
         // Files a page offers are saved in the session's scratch folder (which its agents may

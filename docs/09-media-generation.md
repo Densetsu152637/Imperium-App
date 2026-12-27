@@ -67,6 +67,16 @@ stopped session removes the job from ComfyUI's queue or interrupts it, best effo
 | Music / audio         | Sidecar                                 | Hosted                                    |
 | Vision input          | llama.cpp with `mmproj`, vLLM multimodal | Hosted                                   |
 
+## Sharing the machine with the language models
+
+With local models on, speech from the sidecar and video on a loopback ComfyUI (`127.0.0.0/8`,
+`::1`, `localhost`) claim memory before they run, one job at a time. When there is not enough, the
+daemon asks before it unloads an idle model; a refusal fails the call. A model in use, queued or
+held by an agent is never unloaded: the job waits up to 10 minutes and the session says so.
+A ComfyUI on another machine is not scheduled. The memory a job needs is a fixed estimate
+(speech 1 GiB VRAM and 2 GiB RAM, video 12 GiB VRAM), and the wait and the ask are fixed until the
+settings `media.make_room`, `media.wait_minutes` and `media.video.vram_gb` exist.
+
 ## Media sidecar
 
 - A `uv` project in `sidecars/media/` (`fake-speech` for tests and `kokoro-speech`), installed into a managed environment on first use with

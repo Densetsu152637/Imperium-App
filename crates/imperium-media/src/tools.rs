@@ -21,8 +21,32 @@ pub trait SetupHook: Send + Sync + std::fmt::Debug {
     fn ensure_speech(&self) -> SetupFuture<'_>;
 }
 
+/// A job that competes with the language models for this machine's memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaJob {
+    /// Speech from the local sidecar.
+    Speech,
+    /// Video on a ComfyUI running on this machine.
+    Video,
+}
+
+/// Held while the job runs; dropping it releases the memory.
+pub type MediaClaim = Box<dyn Send>;
+/// Tells the session's clients something while the job waits.
+pub type NoticeFn<'a> = dyn Fn(String) + Send + Sync + 'a;
+pub type ClaimFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<MediaClaim, String>> + Send + 'a>>;
+
+/// Makes room for a job before it runs; `Err` says why it must not.
+pub trait JobScheduler: Send + Sync + std::fmt::Debug {
+    fn claim<'a>(&'a self, job: MediaJob, notice: &'a NoticeFn<'a>) -> ClaimFuture<'a>;
+}
+
 #[derive(Debug, Clone)]
 pub struct MediaTools {
+    /// Schedules the speech sidecar, when speech runs there.
+    local_speech: bool,
+    scheduler: Option<Arc<dyn JobScheduler>>,
     setup: Option<Arc<dyn SetupHook>>,
     media: Arc<Media>,
     http: reqwest::Client,
@@ -35,8 +59,30 @@ impl MediaTools {
         self
     }
 
+    /// Schedules local jobs through `scheduler`: video on a loopback ComfyUI, and speech when
+    /// `local_speech` says it runs on this machine.
+    pub fn with_scheduler(mut self, scheduler: Arc<dyn JobScheduler>, local_speech: bool) -> Self {
+        self.scheduler = Some(scheduler);
+        self.local_speech = local_speech;
+        self
+    }
+
+    async fn claim(
+        &self,
+        job: MediaJob,
+        context: &ToolContext<'_>,
+    ) -> Result<Option<MediaClaim>, String> {
+        let Some(scheduler) = &self.scheduler else {
+            return Ok(None);
+        };
+        let notice = |message: String| (context.emit)(ToolEvent::Notice { message });
+        scheduler.claim(job, &notice).await.map(Some)
+    }
+
     pub fn new(media: Arc<Media>) -> Self {
         MediaTools {
+            local_speech: false,
+            scheduler: None,
             setup: None,
             media,
             http: reqwest::Client::new(),
@@ -149,18 +195,33 @@ impl ToolProvider for MediaTools {
                             format!("saved {path}")
                         })
                 }
-                "media_video" => media.video(http, root, args.video()?).await.map(|path| {
-                    (context.emit)(ToolEvent::MediaCreated {
-                        path: path.clone(),
-                        kind: "video".into(),
-                        prompt: args.prompt.clone(),
-                    });
-                    format!("saved {path}")
-                }),
+                "media_video" => {
+                    let request = args.video()?;
+                    let _claim = match media.video.as_ref() {
+                        // A ComfyUI on another machine uses none of this one's memory.
+                        Some(video) if video.is_loopback() => {
+                            self.claim(MediaJob::Video, context).await?
+                        }
+                        _ => None,
+                    };
+                    media.video(http, root, request).await.map(|path| {
+                        (context.emit)(ToolEvent::MediaCreated {
+                            path: path.clone(),
+                            kind: "video".into(),
+                            prompt: args.prompt.clone(),
+                        });
+                        format!("saved {path}")
+                    })
+                }
                 "media_speak" => {
                     if let Some(hook) = &self.setup {
                         hook.ensure_speech().await?;
                     }
+                    let _claim = if self.local_speech {
+                        self.claim(MediaJob::Speech, context).await?
+                    } else {
+                        None
+                    };
                     media
                         .speak(
                             http,

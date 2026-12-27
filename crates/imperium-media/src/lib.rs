@@ -23,7 +23,9 @@ pub use image::{
     OpenAiImages,
 };
 pub use speech::{OpenAiSpeech, Speech, SpeechFuture, SpeechGenerator};
-pub use tools::{MediaTools, SetupFuture, SetupHook};
+pub use tools::{
+    ClaimFuture, JobScheduler, MediaClaim, MediaJob, MediaTools, NoticeFn, SetupFuture, SetupHook,
+};
 pub use video::{Video, VideoRequest};
 
 const TIMEOUT: Duration = Duration::from_secs(600);
