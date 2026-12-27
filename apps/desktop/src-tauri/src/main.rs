@@ -11,6 +11,7 @@ mod browser;
 mod browser_takeover;
 mod daemon;
 mod file_write;
+mod harness_approval;
 mod mod_frames;
 mod mod_latch;
 mod plugin_approval;
@@ -248,6 +249,7 @@ fn main() {
             update::update_install_now,
             update::update_switch_install,
             plugin_approval::plugin_approve,
+            harness_approval::harness_approve,
             auto_merge::auto_merge_enable,
             runtime_call::runtime_user_call,
             session_erase::session_erase,

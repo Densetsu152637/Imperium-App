@@ -6,6 +6,13 @@ use crate::harness;
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum HarnessCommand {
+    /// Promoted versions, standing ranges and canaried changes, as JSON.
+    Promotions,
+    /// Go back to a package's previous version. Promoting is only possible in the desktop app.
+    Revert {
+        /// The package, such as `user:consul`.
+        package: String,
+    },
     /// The packages (built-in, your folders, the ones Imperium ships) and harness profiles,
     /// with which one each name runs.
     List {
@@ -92,6 +99,8 @@ pub(crate) fn run(command: HarnessCommand) -> anyhow::Result<()> {
             environment,
         } => harness::evaluate(candidate, environment),
         HarnessCommand::Suites => harness::suites(),
+        HarnessCommand::Promotions => harness::promotions(),
+        HarnessCommand::Revert { package } => harness::revert(package),
         HarnessCommand::SuiteImport { path } => harness::suite_import(&path),
     }
 }

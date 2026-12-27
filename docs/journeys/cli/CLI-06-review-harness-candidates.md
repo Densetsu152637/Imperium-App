@@ -23,3 +23,9 @@ Every step works from the keyboard. Model text is shown as plain text, with cont
 ## What changed
 
 - 2026-12-27 Candidate review was added. The journey is unwalked.
+
+## Promotion, revert and ranges
+
+In the desktop app: open Settings, Harness candidates, show a candidate's evidence (behavior, source, evidence), then Promote and confirm in the native dialog and presence check. Cancel approves nothing. The list above shows promoted versions (Revert), standing ranges (Revoke) and canaried changes.
+
+On the command line: `imperium harness promotions` lists them and `imperium harness revert <package>` goes back one version. There is no command that promotes.

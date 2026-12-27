@@ -2574,6 +2574,29 @@ effect. A suite's judge is a second session without a harness that must answer e
 The model client takes no seed, so the second run is a fresh sample. A run that stops early is
 only logged and leaves no evidence; `meta.evaluate` is told why it stopped.
 
+## Promoting a candidate
+
+Promotion is the user's act, in the desktop app only. **Promote** (in Settings, Harness candidates)
+runs the app's own command: a single-use challenge bound to the candidate and evidence digests and
+to the connection, a native confirmation naming the package, version, closure hash and whether
+instruction text changes, then the daemon's OS presence check. It is refused without current
+evidence, with a failed canary, or for a change that touches a protected region or adds a tool or
+effect.
+
+The daemon keeps the approval record (author model, previous version, file digest) in its own data.
+The version files under `<config>/harness-versions/<package>/` are in the safety floor and apply
+only when they match a record and still build the approved closure; otherwise the previous version
+runs, with a notice. Live sessions select their harness again at the next turn boundary. Revert is
+one click (or `imperium harness revert <package>`); the command line never promotes.
+
+A **standing range** (same confirmation) lets a session try named values of one overlay knob for 7
+days. A proposal whose evaluation and canary pass applies to that session only and is listed for
+review; a failed canary or a held-out score below the current one beyond the interval reverts it.
+Revoking takes effect at once. A range needs a pinned suite, and never makes a version.
+
+Limits: subagents on a harness run the package as it is on disk, and the MCP server offers no
+revert tool.
+
 ## Running evals through the harness (implemented)
 
 `imperium run` runs one task through the real agent loop, against any OpenAI-compatible

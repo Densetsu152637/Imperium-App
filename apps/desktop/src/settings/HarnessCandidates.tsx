@@ -2,6 +2,7 @@
 // model wrote is shown as plain text. All three calls are the user's own (`GATED_METHODS`).
 
 import { useEffect, useId, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 
 import type {
   EnvironmentListResult,
@@ -11,8 +12,10 @@ import type {
   HarnessEvidenceResult,
 } from "@imperium/protocol";
 import type { DaemonClient } from "@imperium/client";
-import { callGated } from "../daemon/userCall";
-import { candidateState, scoreText } from "./harnessCandidates";
+import { attachedToken, callGated } from "../daemon/userCall";
+import { candidateState } from "./harnessCandidates";
+import { HarnessPromotions } from "./HarnessPromotions";
+import { HarnessReview } from "./HarnessReview";
 
 const message = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
 
@@ -20,6 +23,13 @@ function Candidate({ client, environment, candidate }: { client: DaemonClient; e
   const [evidence, setEvidence] = useState<HarnessEvidenceResult | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const params = { environment_id: environment || undefined, candidate: candidate.id };
+  const [knob, setKnob] = useState("");
+  const [allowed, setAllowed] = useState("");
+  const approve = (range?: { package: string; knob: string; values: string[] }) =>
+    void invoke<boolean>("harness_approve", { environment: environment || null, candidate: candidate.id, range: range ?? null, daemon: attachedToken() }).then(
+      (done) => setNote(done ? "Approved." : "Cancelled."),
+      (reason: unknown) => setNote(message(reason)),
+    );
   const show = () => callGated<HarnessEvidenceResult>(client, "harnesses.evidence", params).then(setEvidence, (reason: unknown) => setNote(message(reason)));
   const evaluate = () =>
     callGated<HarnessEvaluateResult>(client, "harnesses.evaluate", params).then(
@@ -41,18 +51,26 @@ function Candidate({ client, environment, candidate }: { client: DaemonClient; e
       {note && <p role="status">{note}</p>}
       {evidence && (
         <>
-          <p>Predicted: {evidence.candidate.predicted_effect}</p>
-          <p>Baseline: {scoreText(evidence.baseline)}</p>
-          <p>Candidate: {scoreText(evidence.result)}</p>
-          <ul>
-            {(evidence.behavior_diff ?? []).map((line, index) => (
-              <li key={index}>{line}</li>
-            ))}
-            {(evidence.blocked ?? []).map((line, index) => (
-              <li key={`blocked-${index}`}>Cannot be promoted: {line}</li>
-            ))}
-          </ul>
-          <pre>{evidence.source_diff}</pre>
+          <HarnessReview evidence={evidence} onPromote={() => approve()} />
+          {evidence.candidate.kind === "overlay" && (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                const values = allowed.split(",").map((v) => v.trim()).filter(Boolean);
+                approve({ package: candidate.package, knob: knob.trim(), values });
+              }}
+            >
+              <label>
+                Knob <input value={knob} onChange={(event) => setKnob(event.target.value)} />
+              </label>
+              <label>
+                Allowed values <input value={allowed} onChange={(event) => setAllowed(event.target.value)} />
+              </label>
+              <button className="ghost" type="submit">
+                Allow this range for 7 days
+              </button>
+            </form>
+          )}
         </>
       )}
     </li>
@@ -117,6 +135,7 @@ export function HarnessCandidates({ client }: { client: DaemonClient }) {
               </option>
             ))}
           </select>
+          <HarnessPromotions client={client} />
           <CandidateList key={environment} client={client} environment={environment} />
         </>
       )}

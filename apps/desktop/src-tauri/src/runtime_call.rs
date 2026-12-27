@@ -162,6 +162,9 @@ const METHODS: [&str; 88] = [
     "harnesses.candidates",
     "harnesses.evidence",
     "harnesses.evaluate",
+    "harnesses.promotions",
+    "harnesses.revert",
+    "harnesses.range_revoke",
 ];
 /// How long the daemon may take to answer (it starts the work and answers at once).
 const LIMIT: Duration = Duration::from_secs(60);

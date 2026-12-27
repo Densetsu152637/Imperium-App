@@ -139,6 +139,31 @@ pub fn test(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub fn promotions() -> anyhow::Result<()> {
+    let found = block_on(async {
+        let (mut client, _) = connect().await?;
+        let params = imperium_protocol::methods::HarnessPromotionsParams {};
+        Ok(client
+            .call::<imperium_protocol::methods::HarnessPromotions>(params)
+            .await?)
+    })?;
+    println!("{}", serde_json::to_string_pretty(&found)?);
+    Ok(())
+}
+
+pub fn revert(package: String) -> anyhow::Result<()> {
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let params = imperium_protocol::methods::HarnessRevertParams { package };
+        client
+            .call::<imperium_protocol::methods::HarnessRevert>(params)
+            .await?;
+        Ok(())
+    })?;
+    println!("Reverted.");
+    Ok(())
+}
+
 /// Runs turn `turn` of `session` again from its tape: an error when it does not go as recorded.
 pub fn replay(session: String, turn: u32, json: bool) -> anyhow::Result<()> {
     let result = block_on(async {
