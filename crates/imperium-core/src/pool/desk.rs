@@ -15,9 +15,12 @@ use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tokio::time::{Interval, MissedTickBehavior, interval};
 
+use super::audit::Event;
+use super::grants::Grants;
 use super::infer::{self, Calls, DaemonRunner, ToSession};
 use super::lease::Lease;
 use super::requests::REPLY;
+use super::result::Writer;
 use super::session::{self, Attach, Place};
 use super::{Pool, approvals, availability, cache, isolation, pairing};
 use crate::DaemonState;
@@ -181,6 +184,7 @@ async fn begin(
     let runtime = settings.isolation.container_runtime.clone();
     let image = settings.isolation.container_image.clone();
     let (owner, asked) = (peer.clone(), start.clone());
+    let walk_timeout = Duration::from_secs(worker.walk_timeout_s.max(1));
     let place = tokio::task::spawn_blocking(move || {
         let (run, root) = session::run_folder()?;
         // Refused before anything is checked out.
@@ -194,12 +198,25 @@ async fn begin(
             &paths.workspace,
         )?;
         let workspace = paths.workspace.clone();
-        let commands = isolation.commands(paths, &asked.task_id)?;
+        let grants = Arc::new(Grants::default());
+        grants.set(&asked.grants)?;
+        let writer = match (&git_dir, &asked.commit) {
+            (Some(git_dir), Some(commit)) if asked.writer => {
+                let writer = Writer::open(git_dir, &paths.folder, &asked.task_id, commit)?;
+                Some(tokio::sync::Mutex::new(writer))
+            }
+            _ => None,
+        };
+        let commands =
+            isolation.commands(paths, &asked.task_id, Arc::clone(&grants), writer.is_some())?;
         Ok::<_, String>(Place {
             workspace,
             commands,
             git_dir,
             run: Some(run),
+            grants,
+            writer,
+            walk_timeout,
         })
     })
     .await
@@ -208,6 +225,11 @@ async fn begin(
         daemon: weak,
         slots,
     });
+    let names = place.grants.names();
+    if !names.is_empty() {
+        let note = format!("from {peer}: {}", names.join(", "));
+        pool.audit.record(Event::SecretsReceived, None, Some(&note));
+    }
     pool.sessions
         .start(&peer, start, model, lease, place, runner, attach)
 }

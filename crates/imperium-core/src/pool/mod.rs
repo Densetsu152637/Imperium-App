@@ -25,6 +25,7 @@ mod cache;
 mod channel;
 mod client;
 mod desk;
+mod grants;
 mod infer;
 mod isolation;
 mod lease;
@@ -34,8 +35,10 @@ mod peers;
 mod placement;
 mod presence;
 mod requests;
+mod result;
 mod session;
 mod snapshot;
+mod walk;
 mod worker;
 
 pub(crate) use infer::register as register_models;
