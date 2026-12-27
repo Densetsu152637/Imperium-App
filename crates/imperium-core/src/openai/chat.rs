@@ -994,6 +994,7 @@ mod tests {
             finished: AtomicBool::new(false),
             _reservation: budgets::reserve_api_call(daemon, "llamacpp:m", 100, 0.0).unwrap(),
             _permit: daemon.openai().try_permit(4).unwrap(),
+            hold: None,
         }
     }
 
