@@ -86,15 +86,53 @@ pub async fn resume(daemon: &Arc<DaemonState>) -> Result<Option<SocketAddr>, Poo
         );
         return Ok(None);
     };
-    let (enabled, address) = (state.enabled, state.listen);
-    lock(&pool.worker.inner).state = state;
+    let (enabled, saved) = (state.enabled, state.listen);
+    lock(&pool.worker.inner).state = state.clone();
     if !enabled {
         return Ok(None);
     }
-    let listening = listener::open(daemon, &pool, address.unwrap_or(ANYWHERE)).await?;
+    let listening = open_saved(daemon, &pool, saved).await?;
     let address = listening.address;
+    if saved.is_some_and(|saved| saved != address) {
+        let mut state = state;
+        state.listen = Some(address);
+        save(daemon, &state).await?;
+        lock(&pool.worker.inner).state = state;
+    }
     lock(&pool.worker.inner).listening = Some(listening);
     Ok(Some(address))
+}
+
+/// Listens where worker mode listened before. Where that no longer can be (another program holds
+/// the port, or the address is gone), on a free port there, or else anywhere on the local
+/// network: nobody named an address now, and worker mode must be able to come back.
+async fn open_saved(
+    daemon: &Arc<DaemonState>,
+    pool: &Arc<Pool>,
+    saved: Option<SocketAddr>,
+) -> Result<listener::Listening, PoolError> {
+    let Some(saved) = saved else {
+        return listener::open(daemon, pool, ANYWHERE).await;
+    };
+    let mut why = match listener::open(daemon, pool, saved).await {
+        Err(why @ PoolError::Listen { .. }) => why,
+        opened => return opened,
+    };
+    for address in [SocketAddr::new(saved.ip(), 0), ANYWHERE] {
+        match listener::open(daemon, pool, address).await {
+            Ok(opened) => {
+                tracing::warn!(
+                    %why,
+                    now = %opened.address,
+                    "worker mode listens at a new address: paired computers must learn it"
+                );
+                return Ok(opened);
+            }
+            Err(error @ PoolError::Listen { .. }) => why = error,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(why)
 }
 
 /// Every network interface and a free port.
@@ -119,8 +157,10 @@ pub async fn enable(
         let opened = if now.is_some() && listen.is_none_or(|listen| Some(listen) == now) {
             None
         } else {
-            let address = listen.or(state.listen).unwrap_or(ANYWHERE);
-            Some(listener::open(daemon, &pool, address).await?)
+            Some(match listen {
+                Some(address) => listener::open(daemon, &pool, address).await?,
+                None => open_saved(daemon, &pool, state.listen).await?,
+            })
         };
         if let Some(opened) = &opened {
             state.listen = Some(opened.address);

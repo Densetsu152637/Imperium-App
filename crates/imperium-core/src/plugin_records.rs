@@ -757,14 +757,15 @@ fn judge(
     if seen.hash != record.hash {
         return Some("its content changed since Imperium recorded it".to_string());
     }
-    // What an agent installed adds agents, skills and commands to every later session, so it
-    // loads only once approved, with code or without; a marketplace or user install without
-    // code loads as it always did.
-    if !code && record.origin != Origin::Agent {
+    // What an agent installed, or a team's shared list brought, adds agents, skills and commands
+    // to every later session, so it loads only once approved, with code or without; a
+    // marketplace or user install without code loads as it always did.
+    if !code && !matches!(record.origin, Origin::Agent | Origin::Team) {
         return None;
     }
     let digest = plugins::runs(&plugin).digest();
     match &record.approval {
+        None if record.origin == Origin::Team => Some(TEAM_UNAPPROVED.to_string()),
         None if !code => Some(AGENT_UNAPPROVED.to_string()),
         None => Some("not approved: approve to load".to_string()),
         // Versions before approvals counted for agent installs carried an approval over for an
@@ -783,6 +784,9 @@ fn judge(
         Some(_) => None,
     }
 }
+
+/// Why a plugin from a team's shared list is withheld before the user approved it.
+pub(crate) const TEAM_UNAPPROVED: &str = "it came from your team's shared list and you have not approved it: approve it in the Imperium desktop app (Plugins, Installed) to load what it holds";
 
 /// Why a plugin an agent installed is withheld before the user approved it, whether or not it
 /// has hooks or servers.
@@ -1550,6 +1554,18 @@ const X = 1
         // `hash_files` is handed a list that names the link, as when a file is swapped after the walk.
         let stamps = vec![("link.txt".to_string(), 6, None)];
         assert!(hash_files(dir.path(), &stamps).is_err());
+    }
+
+    #[test]
+    fn a_team_plugin_without_code_loads_only_once_approved() {
+        let home = home();
+        let team = plugin(&home, "shared", "shared", false);
+        record(&home, &team, Origin::Team, None);
+        let withheld_now = reasons(&home, &TestVerifier);
+        assert_eq!(withheld_now.len(), 1, "{withheld_now:?}");
+        assert_eq!(withheld_now[0].1, TEAM_UNAPPROVED);
+        record(&home, &team, Origin::Team, Some(ApprovalKind::Counted));
+        assert!(withheld(&home).is_empty());
     }
 
     #[test]
