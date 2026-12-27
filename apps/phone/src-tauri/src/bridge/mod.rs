@@ -23,6 +23,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::computers::{Computer, ComputerStore};
+use crate::lock::AppLock;
 use crate::pairing::{PairRequest, PairingEntry};
 
 pub use error::{BridgeError, ErrorKind};
@@ -206,6 +207,7 @@ impl Shared {
 
 pub struct Bridge {
     shared: Arc<Shared>,
+    lock: Arc<AppLock>,
 }
 
 impl Bridge {
@@ -213,8 +215,10 @@ impl Bridge {
         dialer: Arc<dyn Dialer>,
         credentials: Arc<dyn Credential>,
         computers: ComputerStore,
+        lock: Arc<AppLock>,
     ) -> Self {
         Bridge {
+            lock,
             shared: Arc::new(Shared {
                 dialer,
                 credentials,
@@ -360,13 +364,24 @@ impl Bridge {
         Ok(())
     }
 
-    /// Calls `method` on a computer and returns its result.
+    /// The switch of the app lock.
+    pub fn lock(&self) -> &AppLock {
+        &self.lock
+    }
+
+    /// Calls `method` on a computer and returns its result. A call that acts on the computer
+    /// first waits for the app lock.
     pub async fn call(
         &self,
         id: &str,
         method: String,
         params: Value,
     ) -> Result<Value, BridgeError> {
+        // Before the call is queued: its time limit must not run while the prompt is open.
+        if !self.shared.registry().links.contains_key(id) {
+            return Err(BridgeError::unknown_computer());
+        }
+        self.lock.check(&method).await?;
         let (reply, answer) = oneshot::channel();
         {
             let registry = self.shared.registry();
@@ -394,11 +409,19 @@ impl Bridge {
 
 /// The record a pairing by `request` belongs to: a known computer's, or a new one.
 fn record_for(computers: &ComputerStore, request: &PairRequest) -> Computer {
-    computers.record_for(
+    let mut computer = computers.record_for(
         request.address.host(),
         &request.address.url(),
         &request.pin.to_hex(),
-    )
+    );
+    computer.daemon_key = request.noise.as_ref().map(|offer| {
+        offer
+            .daemon_key
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    });
+    computer
 }
 
 fn storage_failed(error: CredentialError) -> BridgeError {

@@ -10,6 +10,7 @@ export type FailureKind =
   | "pairing_refused"
   | "invalid"
   | "storage"
+  | "locked"
   | "failed";
 
 type Failure = { kind: FailureKind; message: string; rpc?: ErrorObject };
