@@ -57,7 +57,7 @@ pub(crate) use checks::{
 pub(crate) use limits::RunningGuard;
 pub(crate) use rpc::{dismiss, get, review_now, start_suggestion};
 pub(crate) use run::run_review;
-pub(crate) use schedule::{Trigger, announce, start, tick};
+pub(crate) use schedule::{Trigger, announce, notice, start, tick};
 pub(crate) use watch::{initiative_turn, restore_review, watch_agent};
 
 const DAY_MS: u64 = 86_400_000;

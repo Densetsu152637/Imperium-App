@@ -1545,3 +1545,28 @@ async fn a_session_an_agent_starts_takes_its_model_not_the_default() {
     });
     assert_eq!(asked.expect("its request")["model"], "other");
 }
+
+#[test]
+fn only_the_user_sets_an_agents_mode_and_effort() {
+    for (method, extra) in [
+        (
+            "environments.agent_update",
+            json!({"permission_mode": "plan"}),
+        ),
+        ("environments.agent_update", json!({"effort": "low"})),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let state = common::config::fake_daemon(home.path(), "http://127.0.0.1:9/v1");
+        let mut connection = imperium_core::Connection::new(Arc::clone(&state));
+        common::rpc::request(&mut connection, 1, "initialize", json!({}));
+        let mut params = extra;
+        params["environment_id"] = json!("home");
+        params["agent_id"] = json!("a");
+        let handled = common::rpc::request(&mut connection, 2, method, params);
+        let response = handled.response.expect("an immediate reply");
+        assert!(matches!(
+            response.outcome,
+            imperium_protocol::jsonrpc::Outcome::Error(_)
+        ));
+    }
+}

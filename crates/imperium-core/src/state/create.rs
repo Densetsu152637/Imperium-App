@@ -331,6 +331,26 @@ impl DaemonState {
     /// tools) starts in with `settings` (an environment's narrowed ones): `default`, never the
     /// user's own `permissions.mode` (plan would stall it), but a stricter mode the
     /// environment's own file asked for.
+    /// The permission mode and effort a session's record holds.
+    pub(crate) fn recorded_run_settings(
+        &self,
+        session_id: &str,
+    ) -> (
+        Option<imperium_api::PermissionMode>,
+        Option<imperium_api::Effort>,
+    ) {
+        let meta: serde_json::Value = std::fs::read_to_string(self.meta_path(session_id))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        (
+            meta["permission_mode"]
+                .as_str()
+                .and_then(|m| m.parse().ok()),
+            meta["effort"].as_str().and_then(|e| e.parse().ok()),
+        )
+    }
+
     pub(crate) fn unattended_mode(&self, settings: &Settings) -> imperium_api::PermissionMode {
         let strictness = |mode: imperium_api::PermissionMode| {
             imperium_api::PermissionMode::ALL

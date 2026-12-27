@@ -1247,7 +1247,12 @@ impl Connection {
                     state
                         .check_selectable(&model)
                         .map_err(|error| ErrorObject::new(codes::MODEL_UNAVAILABLE, error))?;
-                    Some(session.set_model(model).await.map_err(switch_error)?)
+                    let spec = model.spec.clone();
+                    let switched = session.set_model(model).await.map_err(switch_error)?;
+                    if is_user {
+                        state.note_agent_choice(session.id(), Some(spec), None, None);
+                    }
+                    Some(switched)
                 }
                 "compact" => Some(session.compact().await.map_err(switch_error)?),
                 "set_harness" => {
@@ -1294,6 +1299,10 @@ impl Connection {
                             ErrorObject::new(codes::INVALID_PARAMS, error.to_string())
                         })?;
                     state.set_effort(&session, effort);
+                    if is_user {
+                        let chosen = effort.as_str().to_string();
+                        state.note_agent_choice(session.id(), None, None, Some(chosen));
+                    }
                     return Ok(SessionControlResult {
                         effort: Some(session.effort().as_str().to_string()),
                         effort_sent: state.effort_sent(&session),
@@ -1320,6 +1329,10 @@ impl Connection {
                             ErrorObject::new(codes::INVALID_PARAMS, error.to_string())
                         })?;
                     state.set_permission_mode(&session, mode);
+                    if is_user {
+                        let chosen = session.permission_mode().as_str().to_string();
+                        state.note_agent_choice(session.id(), None, Some(chosen), None);
+                    }
                     return Ok(SessionControlResult {
                         permission_mode: Some(session.permission_mode().as_str().to_string()),
                         ..SessionControlResult::default()

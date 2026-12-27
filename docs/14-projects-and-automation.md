@@ -57,6 +57,13 @@ environment has that folder first, which sends `session.create` `temporary_envir
 in `environments.json`, and `environments.list` shows the flag so a client can hide or badge it
 (protocol 0.110).
 
+**An agent's own settings.** A persistent agent keeps a model, permission mode and effort of its
+own, passed at every start; without one it follows the global setting (`follow` in
+`environments.agent_update`). Only the user sets them, there or in the agent's own session. Once,
+for agents saved before this, a value in the agent's conversation that differs from the global
+setting is kept and said in a notice. A recorded model that is gone is replaced by the default only
+when both are local or both hosted; otherwise the agent does not start and says why.
+
 **What an environment owns.** The worktrees its sessions are given are recorded as its own
 (`environments-owned.json`). `environments.delete` removes them with the environment, and
 `environments.delete_preview` (the user's own call) lists what would be removed and kept. A

@@ -166,7 +166,7 @@ pub(crate) fn announce(daemon: &Arc<DaemonState>, agent_id: &str) {
 }
 
 /// Tells every client what an agent's review left, to show as a notice.
-pub(super) fn notice(
+pub(crate) fn notice(
     daemon: &DaemonState,
     env: &EnvironmentInfo,
     agent: &EnvironmentAgent,
