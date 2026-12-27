@@ -36,6 +36,11 @@
 //! is counted and ended at its cap (`resend.rs` says what follows), so the cap is enforced there
 //! and advisory on a hosted model.
 //!
+//! `model.generate_watched` is answered for a local model (`call.rs`): its reasoning is fed, in
+//! memory only, to Ratio's loop detector, which ends the request or has it answered with
+//! thinking off. A hosted model's card says it does not stream reasoning, so Ratio reports the
+//! call `Unsupported`.
+//!
 //! Stage 8 answers the typed tool built-ins, each with its own record, and `eval.run_tests`
 //! (`typed/mod.rs`), and the pins and artefacts of `context.*` (`ops.rs`). Every one is decided as
 //! the tool it stands for; a program's install of an extension is asked every time and refused

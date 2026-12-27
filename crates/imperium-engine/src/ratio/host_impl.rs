@@ -25,6 +25,10 @@ impl Host for RatioHost {
         let schema_asked = req.schema.is_some();
         let required = req.require_schema;
         let builtin = req.builtin.clone();
+        // A request the watch stopped has no reply to have enforced anything.
+        let stops = req
+            .loop_watch
+            .is_some_and(|w| w.action == ::ratio::host::LoopAction::Stop);
         Box::pin(async move {
             let got = collect(&mut stream, None, None).await?;
             if got.end.finish == ::ratio::host::Finish::Cancelled {
@@ -36,7 +40,7 @@ impl Host for RatioHost {
             }
             // Enforced only when the client wrote the schema to the request: a call that
             // required it gets no unconstrained reply in its place.
-            if required && got.enforced.is_none() {
+            if required && got.enforced.is_none() && !(stops && got.loop_signal.is_some()) {
                 return Err(HostError::unsupported(format!(
                     "`{builtin}` requires the reply schema to be enforced, and the request went \
                      without it"
@@ -137,6 +141,9 @@ impl Host for RatioHost {
                 // Imperium ends a local model's thinking at the cap itself. For a hosted model
                 // the cap is advisory, which Ratio logs once per site.
                 thinking_cap: entry.model.local,
+                // A local model's reasoning streams, so a loop watch can read it. A hosted
+                // model's thinking cannot be closed and continued, so it is not watched.
+                reasoning_stream: entry.model.local,
                 ..entry.card
             },
         })
