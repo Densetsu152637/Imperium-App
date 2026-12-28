@@ -23,6 +23,8 @@ apply. No shell and no `cmd.exe` is involved.
 - The tier is the strictest of the project's open sessions, else `isolation.tier`. Tier 1 uses the
   OS sandbox and may write only the project and `<data>/lsp-cache`; where it cannot, no server
   starts. Windows runs at tier 0, and the status says so.
+- A server is given no process id to watch (`processId` is null): in the sandbox the daemon's id names
+  nothing, and a server that looked for it would exit. It ends with its streams and its unit.
 
 ## What a server may do
 
