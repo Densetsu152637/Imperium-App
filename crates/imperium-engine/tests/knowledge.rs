@@ -41,7 +41,8 @@ use tokio::sync::broadcast;
 /// says `web` or `mcp`) calls a web or an MCP tool, then reports. A fork answers by its
 /// question: `plain` answers at once, `tag` answers with the answer delimiters in it, `slow`
 /// waits first, `tool <name> <json>` makes one call and says what came back, `twice` makes two
-/// calls of `web_fetch` at once.
+/// calls of `web_fetch` at once, `long` answers with 3,000 characters, and `preamble` says
+/// something beside a read before it answers (`preamble wait` answers too late for any test).
 #[derive(Default)]
 struct Lab {
     requests: Mutex<Vec<Value>>,
@@ -155,6 +156,24 @@ async fn reply(lab: &Lab, body: &Value) -> String {
                 tokio::time::sleep(Duration::from_millis(ms)).await;
             }
             return text("slow answer");
+        }
+        if question.starts_with("long") {
+            return text(&"x".repeat(3_000));
+        }
+        if question.starts_with("preamble") {
+            if results.is_empty() {
+                return stream(json!({"content": "let me look", "tool_calls": [{
+                    "index": 0, "id": id,
+                    "function": {"name": "read_file", "arguments": "{\"path\":\"a.txt\"}"}}]}));
+            }
+            // Long enough past the last piece for the next one to be sent.
+            let ms = if question.ends_with("wait") {
+                60_000
+            } else {
+                600
+            };
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            return text("the answer is 42");
         }
         if question.starts_with("tag") {
             return text(
@@ -2518,4 +2537,102 @@ async fn a_list_frozen_without_run_script_stays_without_it_when_code_mode_is_tur
         "{answer}"
     );
     assert!(runner.started().is_empty());
+}
+
+// ---- the forming answer ----
+
+/// What a client watching saw of the root's questions: each piece's text, and `None` where a
+/// question ended. Every one of them names the same question.
+fn watched(events: &mut broadcast::Receiver<AgentEvent>) -> Vec<Option<String>> {
+    let mut ids = Vec::new();
+    let mut seen = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        match event.event {
+            SessionEvent::QuestionDelta { question_id, text } => {
+                assert_eq!(event.agent_id, "root");
+                ids.push(question_id);
+                seen.push(Some(text));
+            }
+            SessionEvent::QuestionAnswered { question_id, .. } => {
+                ids.push(question_id);
+                seen.push(None);
+            }
+            _ => {}
+        }
+    }
+    ids.dedup();
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    seen
+}
+
+fn piece(text: &str) -> Option<String> {
+    Some(text.to_string())
+}
+
+/// Asks `question` of a kept agent; what a watching client saw, and the session.
+async fn asked_and_watched(
+    dir: &std::path::Path,
+    arguments: Value,
+) -> (Vec<Option<String>>, Session) {
+    let lab = Arc::new(Lab::default());
+    let url = serve(Arc::clone(&lab)).await;
+    files(dir);
+    let session = start(&url, dir, Options::default());
+    let mut events = session.subscribe();
+    research(&session, &mut events, "research the alpha module").await;
+    let mut watcher = session.subscribe();
+    say(
+        &session,
+        &mut events,
+        &format!("tool ask_agent {arguments}"),
+    )
+    .await;
+    (watched(&mut watcher), session)
+}
+
+#[tokio::test]
+async fn a_forming_answer_is_sent_live_and_starts_over_after_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let (seen, session) =
+        asked_and_watched(dir.path(), json!({"agent": "t1", "question": "preamble"})).await;
+    assert_eq!(
+        seen,
+        [
+            piece(""),
+            piece("let me look"),
+            piece(""),
+            piece("the answer is 42"),
+            None
+        ]
+    );
+    assert!(answers(&session)[0].1.contains("the answer is 42"));
+    // Live only: neither the history nor the journal holds a piece.
+    assert!(
+        !history(&session)
+            .iter()
+            .any(|event| matches!(event.event, SessionEvent::QuestionDelta { .. }))
+    );
+    let journal = std::fs::read_to_string(dir.path().join(".sessions/s.jsonl")).unwrap();
+    assert!(journal.contains("question_answered"));
+    assert!(!journal.contains("question_delta"), "{journal}");
+}
+
+#[tokio::test]
+async fn a_forming_answer_stops_where_the_answered_event_is_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let (seen, _session) =
+        asked_and_watched(dir.path(), json!({"agent": "t1", "question": "long"})).await;
+    assert_eq!(seen, [piece(""), piece(&"x".repeat(2_000)), None]);
+}
+
+#[tokio::test]
+async fn no_forming_answer_follows_a_question_that_timed_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let (seen, session) = asked_and_watched(
+        dir.path(),
+        json!({"agent": "t1", "question": "preamble wait", "timeout_s": 2}),
+    )
+    .await;
+    assert_eq!(answers(&session)[0].0, QuestionOutcome::Timeout);
+    assert_eq!(seen, [piece(""), piece("let me look"), piece(""), None]);
 }

@@ -71,7 +71,8 @@ pub fn closes_open_line(open: bool, root: bool, event: &SessionEvent) -> bool {
         | SessionEvent::StatusChanged { .. }
         | SessionEvent::QueueChanged { .. }
         | SessionEvent::PermissionResolved { .. }
-        | SessionEvent::PlanReviewResolved { .. } => false,
+        | SessionEvent::PlanReviewResolved { .. }
+        | SessionEvent::QuestionDelta { .. } => false,
         // Subagent replies are not printed.
         SessionEvent::TextDelta { .. } => root,
         _ => true,
@@ -111,6 +112,20 @@ mod tests {
                 messages: Vec::new()
             }
         ));
+    }
+
+    #[test]
+    fn a_forming_answer_leaves_an_open_thinking_line_open() {
+        // Nothing prints for it, so a subagent's answer must not end the root's thinking line.
+        // Each model call starts over with an empty piece.
+        for text in ["", "a"] {
+            let delta = SessionEvent::QuestionDelta {
+                question_id: "q1".into(),
+                text: text.into(),
+            };
+            assert!(!closes_open_line(true, false, &delta), "{text:?}");
+            assert!(!closes_open_line(true, true, &delta), "{text:?}");
+        }
     }
 
     #[test]

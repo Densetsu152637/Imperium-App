@@ -2,7 +2,7 @@
 // subagent a button that keeps it as a knowledge agent under a topic; for a kept one its badge and
 // topic, what its card says (model, sources with the changed ones marked, what a question costs,
 // how much of the last one was cached, outside material in its context), the questions asked of it
-// with their asker, outcome and cost, an Ask box that puts a question to it as the user, and
+// with their asker, outcome and cost (and the answer as it is being written), an Ask box that puts a question to it as the user, and
 // Retire. The logic is in knowledge.ts.
 
 import { BookOpen, Send } from "lucide-react";
@@ -171,6 +171,13 @@ export function KnowledgeSection({ session, task, onKeep, onRetire, onAsk }: Pro
                 {asked.costUsd !== null && <span className="muted">{usd(asked.costUsd)}</span>}
               </div>
               <p className="knowledge-question-text">{asked.text}</p>
+              {asked.outcome === null && asked.forming && (
+                // Not a live region: a screen reader is not told of every piece.
+                <div aria-live="off">
+                  <p className="muted">Still being written, not yet checked for outside material</p>
+                  <p className="knowledge-answer">{asked.forming}</p>
+                </div>
+              )}
               {asked.answer && <p className="knowledge-answer">{asked.answer}</p>}
               {answerMarks(asked).length > 0 && <p className="muted">{answerMarks(asked).join(" · ")}</p>}
             </li>
