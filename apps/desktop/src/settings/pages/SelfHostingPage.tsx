@@ -42,7 +42,6 @@ export function ApiPage() {
     <>
       {api}
       <PairComputer />
-      <OwnNetworkPhone />
     </>
   );
 }
@@ -66,7 +65,8 @@ function PairComputer() {
 const isSet = (value: unknown) => value === true || (typeof value === "string" && value.trim() !== "");
 const OWN_NETWORK_KEYS: readonly string[] = ["phone.bind", "phone.allow_lan", "phone.public_url"];
 
-function OwnNetworkPhone() {
+/** The `config:phone` part: the phone's own listener keys, drawn as this group only. */
+export function OwnNetworkPhone() {
   const { config, configRows } = useSettingsPage();
   const entries = paneEntries(config?.entries ?? [], "config:phone");
   if (entries.length === 0) return null;
