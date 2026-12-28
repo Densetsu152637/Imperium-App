@@ -2,8 +2,7 @@
 .pairing-qr {
   max-width: 100%;
   height: auto;
-  background: white;
-  /* Black on white is what a camera reads: the system's colours would take the modules away. */
+  /* Black on white is what a camera reads, painted by the SVG itself: the system's colours would take the modules away. */
   forced-color-adjust: none;
 }
 
