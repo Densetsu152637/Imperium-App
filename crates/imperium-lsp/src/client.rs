@@ -419,6 +419,9 @@ impl Client {
     /// # Errors
     /// When the server does not answer.
     pub async fn initialize_held(&self, options: Value) -> Result<Value, LspError> {
+        // No process to watch: many servers look for `processId` every few seconds and exit when
+        // it is gone, and in a sandbox with a process namespace of its own the daemon's id names
+        // nothing. A server ends with its streams and its unit instead.
         let uri = to_uri(&self.shared.root);
         let name = self.shared.root.file_name().map_or_else(
             || "project".to_owned(),
@@ -428,7 +431,7 @@ impl Client {
             .request(
                 "initialize",
                 json!({
-                    "processId": std::process::id(),
+                    "processId": null,
                     "initializationOptions": options,
                     "rootUri": uri,
                     "workspaceFolders": [{"uri": uri, "name": name}],

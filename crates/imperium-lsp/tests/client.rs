@@ -42,6 +42,8 @@ async fn start(sync: u8) -> (Client, UnboundedReceiver<Event>, Fake) {
     let initialized = tokio::spawn(async move { starting.initialize().await });
     let first = fake.next().await;
     assert_eq!(first["method"], "initialize");
+    // Present, as the protocol asks, and no id a sandboxed server would look for in vain.
+    assert_eq!(first["params"].get("processId"), Some(&Value::Null));
     assert_eq!(
         first["params"]["workspaceFolders"]
             .as_array()
