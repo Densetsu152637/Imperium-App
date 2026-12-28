@@ -595,9 +595,10 @@ export function fakeLocalModels(daemon: FakeDaemon) {
  * Local models with their switches: `models.local`, `models.config` and `models.set_config`
  * follow `state.disabled`, so a model turned off or on is listed as such afterwards.
  */
-export function fakeSwitchedModels(daemon: FakeDaemon, ids: string[], disabled: string[]) {
+export function fakeSwitchedModels(daemon: FakeDaemon, ids: string[], disabled: string[], offRows: string[] = []) {
   const state = { ids, disabled: new Set(disabled.map((id) => `llamacpp:${id}`)), localOn: true };
-  const on = (id: string) => !state.disabled.has(`llamacpp:${id}`);
+  // As the daemon does: a model is off when its spec is listed, or its only table row is off.
+  const on = (id: string) => !state.disabled.has(`llamacpp:${id}`) && !offRows.includes(id);
   daemon.on("models.local", (): LocalModelListResult => ({
     enabled: true,
     folders: ["/models"],
@@ -622,7 +623,10 @@ export function fakeSwitchedModels(daemon: FakeDaemon, ids: string[], disabled: 
       context_length: 32_768, metadata_card: "", draft_in_use: null, draft_notice: null, enabled: on(id),
       weights_bytes: 2 * GIB, layers: 28, gpu_layers: 0, vram_bytes: 0, ram_bytes: 3 * GIB,
     })),
-    table: [],
+    table: offRows.map((id) => {
+      const saved = { alias: null, enabled: false, tags: [] };
+      return { id: `row-${id}`, spec: `llamacpp:${id}`, location: "local", endpoint_configured: true, saved, effective: { ...saved, tier: "standard" } };
+    }),
     defaults: effective,
     cache_types: ["f16"],
     file: "/config/imperium.toml",

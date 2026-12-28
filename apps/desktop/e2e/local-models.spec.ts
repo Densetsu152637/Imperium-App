@@ -8,8 +8,9 @@ import { type FakeDaemon } from "./fake-daemon.ts";
 import { expect, test } from "./fixtures.ts";
 import { openApp } from "./journeys/journey.ts";
 
-async function openModels(page: Page, daemon: FakeDaemon, disabled: string[]) {
+async function openModels(page: Page, daemon: FakeDaemon, disabled: string[], localOn = true) {
   const state = fakeSwitchedModels(daemon, ["tiny-a", "tiny-b"], disabled);
+  state.localOn = localOn;
   await openApp(page);
   await page.getByRole("banner").getByRole("button", { name: "Local models" }).click();
   const dialog = page.getByRole("dialog", { name: "Models" });
@@ -51,4 +52,21 @@ test("at 600 px the page shows names and switches without a sideways scroll", as
   for (const name of ["tiny-a", "tiny-b"]) await expect(dialog.getByRole("switch", { name, exact: true })).toBeInViewport();
   const table = dialog.getByRole("table");
   expect(await table.evaluate((element) => element.getBoundingClientRect().right - element.closest("[role=dialog]")!.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+});
+
+test("an open model kept on the left while local models are off is marked off", async ({ page, daemon }) => {
+  const { dialog, nav } = await openModels(page, daemon, [], false);
+  await dialog.getByRole("button", { name: "Settings for tiny-a" }).click();
+  await nav.getByRole("searchbox", { name: "Search models" }).fill("tiny");
+  await expect(nav.getByRole("button", { name: /tiny-a/ })).toContainText("off");
+});
+
+test("a model whose only table row is off reads off on the page and on its own page", async ({ page, daemon }) => {
+  fakeSwitchedModels(daemon, ["tiny-a"], [], ["tiny-a"]);
+  await openApp(page);
+  await page.getByRole("banner").getByRole("button", { name: "Local models" }).click();
+  const dialog = page.getByRole("dialog", { name: "Models" });
+  await expect(dialog.getByRole("switch", { name: "tiny-a", exact: true })).not.toBeChecked();
+  await dialog.getByRole("button", { name: "Settings for tiny-a" }).click();
+  await expect(dialog.getByRole("switch", { name: /Use this model/ })).not.toBeChecked();
 });

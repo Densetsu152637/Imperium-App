@@ -21,6 +21,7 @@ function NavEntry({
   kind,
   s,
   off,
+  localOff,
   changed,
   modelMarks,
 }: {
@@ -28,6 +29,7 @@ function NavEntry({
   kind: "local" | "table";
   s: ConfigState;
   off: Set<string>;
+  localOff: boolean;
   changed: (id: string, kind: "local" | "table") => boolean;
   modelMarks: ModelMarks;
 }) {
@@ -39,7 +41,7 @@ function NavEntry({
   // A table row is off by its own switch (or its model's); a local model by the list.
   const isOff = row
     ? (config?.disabled ?? []).includes(row.spec) || !(tableDrafts[row.id]?.enabled ?? row.effective.enabled)
-    : off.has(specOf(item));
+    : localOff || off.has(specOf(item));
   return (
     <DialogNavItem
       icon={kind === "local" ? Cpu : Boxes}
@@ -110,7 +112,7 @@ export function ModelNav({ s, sel, off, localOff, changed, modelMarks }: ModelNa
   };
   const tableItems = arrange(config?.table ?? []);
   const entry = (item: Item, kind: "local" | "table") => (
-    <NavEntry key={`${kind}:${item.id}`} item={item} kind={kind} s={s} off={off} changed={changed} modelMarks={modelMarks} />
+    <NavEntry key={`${kind}:${item.id}`} item={item} kind={kind} s={s} off={off} localOff={localOff} changed={changed} modelMarks={modelMarks} />
   );
   return (
     <>
