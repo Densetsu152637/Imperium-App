@@ -67,7 +67,8 @@ export function Row({
     <div className={`settings-row ${controlPlacement}${description ? " described" : ""}${sub ? " sub" : ""}`}>
       <div className="settings-row-text">
         <span className="settings-row-label">
-          {label} {badge}
+          {/* The name in its own element: a badge beside it is not part of the name. */}
+          <span>{label}</span> {badge}
         </span>
         {description && (
           <span ref={text} id={id} className={`settings-row-description${expanded ? " expanded" : ""}`}>

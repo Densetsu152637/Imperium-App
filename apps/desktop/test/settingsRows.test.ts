@@ -35,6 +35,11 @@ test("a row's control stands on the label's line unless it needs the width", () 
   assert.match(renderToStaticMarkup(createElement(Row, { label: "Plain" })), /class="settings-row inline"/);
 });
 
+test("a badge beside a row's name is not part of the name's element", () => {
+  const html = renderToStaticMarkup(createElement(Row, { label: "Phone listener", badge: createElement("span", null, "Needs restart") }));
+  assert.match(html, /<span>Phone listener<\/span> <span>Needs restart<\/span>/);
+});
+
 test("an unchanged row keeps its default in the control's tooltip; a changed one shows it beside Reset", () => {
   const unchanged = row("autoScroll", DEFAULT_SETTINGS.autoScroll);
   assert.match(unchanged, /data-tooltip="Default: On"><div class="settings-row-control">/);
