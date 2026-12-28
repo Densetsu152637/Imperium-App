@@ -34,3 +34,10 @@ test-group = "loopback-ports"
 filter = "binary_id(imperium-ipc::confine) & test(/cpu_spin|default_cpu_limit/)"
 test-group = "host-isolation"
 threads-required = "num-test-threads"
+
+# These two start a second daemon in their own process after a fixed 200 ms sleep, which was too
+# short under load, so nothing runs beside them (docs/flakes.md).
+[[profile.default.overrides]]
+filter = "binary_id(imperium-core::it) & test(/^environment_agents::(a_restart_delivers_a_started_sessions_report_and_keeps_the_days_count|sessions_an_agent_started_stay_restricted_after_the_agent_is_deleted_and_the_daemon_restarts)$/)"
+test-group = "host-isolation"
+threads-required = "num-test-threads"
