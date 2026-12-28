@@ -214,8 +214,8 @@ async fn code_mode_changes_apply_to_new_sessions_and_a_missing_worker_is_explain
     assert!(offered_in(&state, &environment.id, &requests).await);
     for (mode, expected) in [
         (EnvironmentCodeMode::Off, false),
-        // The model is on this machine, so `auto` offers it.
-        (EnvironmentCodeMode::Auto, true),
+        // `auto` is for a model that runs on this machine; `fake:m` is not one.
+        (EnvironmentCodeMode::Auto, false),
     ] {
         state
             .environments()
