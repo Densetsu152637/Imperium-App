@@ -254,6 +254,7 @@ mod tests {
             "phone.bind",
             "api.openai_compatible.enabled",
             "pets.behaviours",
+            "sessions.requests",
             "Permissions.Mode",
             "ISOLATION.TIER",
         ] {
