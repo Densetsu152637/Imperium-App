@@ -81,7 +81,7 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 183] = [
+const METHODS: [&str; 188] = [
     "workflows.stop",
     "environments.agent_activity",
     "notices.mark_read",
@@ -104,6 +104,11 @@ const METHODS: [&str; 183] = [
     "voice.consent_grant",
     "runtime.whisper_install",
     "runtime.whisper_update",
+    "runtime.vllm_setup",
+    "runtime.vllm_remove",
+    "packs.check",
+    "packs.accept",
+    "packs.reject",
     "voice.consent_revoke",
     "config.export",
     "config.import",
@@ -302,6 +307,8 @@ fn limit(method: &str, params: &Value) -> Duration {
                 | "plugins.update"
                 | "models.test"
                 | "models.check"
+                | "packs.check"
+                | "runtime.vllm_remove"
         )
     {
         REVIEW_LIMIT
@@ -635,6 +642,30 @@ mod tests {
             let approved = serde_json::json!({"approved": true});
             assert_eq!(limit(method, &approved), DOWNLOAD_LIMIT);
             assert_eq!(limit(method, &serde_json::json!({})), LIMIT);
+        }
+    }
+
+    /// The calls of protocol 0.132 that only the user makes are on the webview's gated list and
+    /// made by this command, and a fetch or a removal is given the time it needs.
+    #[test]
+    fn the_vllm_and_pack_decisions_are_forwarded() {
+        let webview = include_str!("../../src/daemon/userCall.ts");
+        let start = "export const GATED_METHODS = [";
+        let from = webview.find(start).expect("the list") + start.len();
+        let body = &webview[from..from + webview[from..].find(']').expect("its end")];
+        let gated: Vec<&str> = body.split('"').skip(1).step_by(2).collect();
+        for method in [
+            "runtime.vllm_setup",
+            "runtime.vllm_remove",
+            "packs.check",
+            "packs.accept",
+            "packs.reject",
+        ] {
+            assert!(gated.contains(&method), "{method}");
+            assert!(allowed(method, &serde_json::json!({})), "{method}");
+        }
+        for method in ["packs.check", "runtime.vllm_remove"] {
+            assert_eq!(limit(method, &serde_json::json!({})), REVIEW_LIMIT);
         }
     }
 

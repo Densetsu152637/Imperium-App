@@ -40,7 +40,12 @@ impl Connection {
         Some(match c.method {
             HarnessesList::NAME => {
                 call::<HarnessesList>(c.params.take(), |_: HarnessesListParams| {
-                    Ok(self.state.harnesses_list())
+                    // A paired phone sees only what it may choose.
+                    Ok(if self.allowed.is_some() {
+                        self.state.harnesses_list_remote()
+                    } else {
+                        self.state.harnesses_list()
+                    })
                 })
             }
             HarnessesCheck::NAME => {

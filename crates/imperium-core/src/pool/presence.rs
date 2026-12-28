@@ -72,6 +72,9 @@ fn tidied(mut report: PoolWorkerReport) -> PoolWorkerReport {
     }
     report.reason = report.reason.map(|reason| plain(&reason, MAX_TEXT));
     report
+        .profiles
+        .retain(|name, hash| name.len().max(hash.len()) <= MAX_TEXT);
+    report
 }
 
 impl Pool {

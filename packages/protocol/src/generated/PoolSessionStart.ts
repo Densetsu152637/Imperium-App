@@ -13,4 +13,16 @@ grants: Array<PoolSecretGrant>,
 /**
  * The conversation so far, when a task is resumed on another worker.
  */
-transcript?: unknown, };
+transcript?: unknown, 
+/**
+ * The shipped Ratio profile the task runs, by name: never its source.
+ */
+profile?: string, 
+/**
+ * The closure hash of `profile`; another version is refused.
+ */
+profile_hash?: string, 
+/**
+ * The key of the profile's tape, in hex; none asks for no tape.
+ */
+tape_key?: string, };

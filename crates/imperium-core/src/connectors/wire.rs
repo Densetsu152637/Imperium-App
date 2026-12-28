@@ -31,6 +31,7 @@ pub(super) fn to_wire(server: &McpServerSettings) -> McpServerConfig {
             })
         }),
         catalog: server.catalog.clone(),
+        oauth: None,
     }
 }
 

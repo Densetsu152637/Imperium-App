@@ -11,7 +11,7 @@ Steps
 | 1 | Pair | Scan the QR code, or paste the pairing link | The computer is listed and connected |
 | 2 | Allow a request | Trigger a permission request on the computer (SES-04), then open Approvals | The request is shown; allowing it asks to unlock the phone (at most once in five minutes), then resolves it on the computer |
 | 3 | Read a session | Sessions -> a session | Its transcript, read-only; links open in the system browser |
-| 3a | Drive an agent (pairing with `interact`) | In a plain session send a message, answer a question, Stop or Resume; Sessions -> New session, pick an environment | Each asks to unlock the phone and then happens on the computer; a permission request reads "Waiting for permission on the computer"; without `interact`, or in a session that reaches further, there is no composer |
+| 3a | Drive an agent (pairing with `interact`) | In a plain session send a message, answer a question, Stop or Resume; Sessions -> New session, pick an environment and, when the computer offers one, a Profile (starts on Native) | Each asks to unlock the phone and then happens on the computer; a permission request reads "Waiting for permission on the computer"; without `interact`, or in a session that reaches further, there is no composer |
 | 3b | Pat the pet (`pets.enabled` on) | Tap Pat on the card above the views | The pet of the shown computer is patted; offline the card holds still and Pat is disabled; a pairing that may not pat has no button |
 | 4 | Switch computers | Pick another computer in the switcher | That computer's requests, sessions and activity |
 | 5 | Notifications | Allow notifications when asked after the first pairing; trigger a request (SES-04), close the app | A notification names the computer and says a request is waiting; on Android it also arrives with the app closed, within about 15 minutes |
@@ -30,6 +30,8 @@ Edge and error branches
 | 1 | Camera not allowed or no code read | A reason is shown; pasting the link still works |
 | 1 | Expired or withdrawn QR link | Pairing refused; run `imperium phone pair --qr` again |
 | 1 | Link made with `--trust system` | Refused with a message |
+| 3a | The computer refuses the picked profile | Its words are shown, nothing is created and the form keeps the pick |
+| 3a | Older computer, or `profile.remote` accepts nothing | No Profile choice; New session works as before |
 | 2 | Computer offline | "Not connected", not "Nothing to approve" |
 | 5 | Notifications refused | The app works as before and posts nothing |
 | 2 | No screen lock or biometric set up, app lock on | Nothing is sent; the message says to set one up (or turn the lock off, which also needs one) |
@@ -44,6 +46,7 @@ What changed
 - 2026-12-27 PH/8: app lock added. Not walked.
 - 2026-12-27 PH/6: interact step added. Not walked.
 - 2026-12-27 P9/P2: pet card added. Not walked. Screenshots (dark, light, reduced transparency) to be taken.
+- 2026-12-28 PROFILE/REMOTE-UI: the new-session form offers the profiles the computer accepts (step 3a). Not walked.
 
 ## Away from home (relay)
 

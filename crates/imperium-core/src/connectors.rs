@@ -226,6 +226,7 @@ fn info(state: &DaemonState, name: &str, server: &McpServerSettings) -> McpServe
             checked_at: None,
             missing_secrets: Vec::new(),
             sign_in: None,
+            needs_scope: None,
         });
     if !server.enabled {
         status.state = "disabled".into();
@@ -555,6 +556,7 @@ pub(crate) async fn test(
                 checked_at: Some(unix_ms()),
                 missing_secrets: Vec::new(),
                 sign_in: None,
+                needs_scope: None,
             },
             Err(error) => McpStatus {
                 state: "error".into(),
@@ -563,6 +565,7 @@ pub(crate) async fn test(
                 checked_at: Some(unix_ms()),
                 missing_secrets: Vec::new(),
                 sign_in: None,
+                needs_scope: None,
             },
         };
         state.connector_status().set(&params.name, status);
@@ -734,6 +737,7 @@ fn expand(
             timeout_s: None,
             limits: None,
             catalog: Some(entry.id.clone()),
+            oauth: None,
         },
         secrets,
     ))
@@ -908,6 +912,7 @@ mod tests {
                 timeout_s: None,
                 limits: None,
                 catalog: None,
+                oauth: None,
             },
             secrets: BTreeMap::new(),
             create,

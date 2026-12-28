@@ -1318,6 +1318,10 @@ A task can owe a report of a given shape. `spawn_agent` then carries `report_sch
   call, by cancelling it or the harness that started it; a steering message pauses it as it would a
   running one. Chunk agents keep their own gate, and agents placed on a pool worker are not
   counted. There is no budget taper: cost budgets bound spending.
+- With `pool-ratio-resume` (off in releases), a `run_there` task may run a Ratio profile that came
+  with the app, named by its closure hash: the one named for it, else the session's, where the
+  worker accepts it (`profile.remote`). Its tools and rights are those of the plain task.
+  A worker goes on from a lost worker's tape when sent one; the engine does not send one yet.
 - Hitting a budget ends the child with a partial result and a `budget_exhausted` status.
 
 ### Subagents are not capped, and an unfinished one is continued (implemented)
@@ -2283,7 +2287,8 @@ harness), and is pinned when chosen:
 - **Where.** `imperium run --profile` (or `--harness`); `session.create`'s `profile` (formerly `harness`);
   `session.control` `set_harness`; `harness.select`, the harness code mode runs for sessions a person starts ([session modes](#session-modes-chat-and-code-implemented)). Selecting a
   harness other than `native` through `session.create` or `set_harness` is the user's own call
-  (`-32005` to an agent's command, a mod's page or a paired phone), and so is `config.set` of
+  (`-32005` to an agent's command or a mod's page; a paired phone, a remote TLS client and a
+  server's client may name in `session.create` what `profile.remote` accepts), and so is `config.set` of
   `ratio.*` and `harness.*` (`-32005`). The gate passes only a process of the user's own on the
   local socket (`Connection::user_only`); loopback TCP and forwarded clients are refused.
   `imperium mcp-serve` is such a process: it connects (and reconnects) only over the local socket

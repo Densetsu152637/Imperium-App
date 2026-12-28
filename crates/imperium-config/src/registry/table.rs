@@ -296,6 +296,7 @@ pub static SETTINGS: &[SettingDef] = &[
     def("voice.speak.personality_voice", "Personality voice", STRING, "auto, off, or a voice id."),
     def("profile.select", "Default profile", STRING, "The new name of harness.select."),
     def("profile.offered", "Offered profiles", StringList, "The new name of harness.offered."),
+    def("profile.remote", "Profiles for other devices", StringList, "What a paired phone or another computer may choose for a new session: shipped, qualified names and source prefixes."),
     def("ratio.resume", "Resume Ratio turns", Bool, "Keep a running turn's tape in the session's data folder, so it can resume."),
     def("pool.dispatch.auto", "Automatic pool placement", Bool, "Place read-only subagents on your pool workers without being asked."),
     choice("pool.dispatch.writers", "Pool placement of writers", &["ask", "never"], "Whether subagents that write may run on a pool worker."),

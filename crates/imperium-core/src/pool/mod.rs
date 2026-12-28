@@ -37,9 +37,12 @@ mod pairing;
 mod peers;
 mod placement;
 mod presence;
+mod ratio_run;
 #[cfg(feature = "pool-relay")]
 pub(crate) mod relay;
 mod requests;
+#[cfg(feature = "pool-ratio-resume")]
+mod resign;
 mod result;
 mod session;
 mod snapshot;
@@ -51,6 +54,7 @@ pub(crate) use infer::register as register_models;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
@@ -206,8 +210,12 @@ pub struct Pool {
     worker: worker::Worker,
     /// The sessions it runs for the computers that send it work.
     sessions: Arc<session::Sessions>,
+    /// Set by a test only: see [`Pool::ratio_resume_on`].
+    ratio_resume_off: AtomicBool,
     #[cfg(feature = "pool-relay")]
     relay: relay::State,
+    /// Set by a test to have this pool behave as one built without the relay.
+    relay_left_out: AtomicBool,
 }
 
 /// The pool of each daemon in this process: one, outside tests.
@@ -245,12 +253,38 @@ impl Pool {
             last_number: Mutex::new(0),
             worker: worker::Worker::default(),
             sessions: Arc::default(),
+            ratio_resume_off: AtomicBool::new(false),
+            relay_left_out: AtomicBool::new(false),
             handoffs: Mutex::default(),
             started: tokio::time::Instant::now(),
             seen: Mutex::new(HashMap::new()),
             reaching: Mutex::new(HashSet::new()),
             address_saves: Mutex::new(AddressSaves::default()),
         })
+    }
+
+    /// Whether an interrupted Ratio run may go on at another worker: the feature
+    /// `pool-ratio-resume`, unless a test turned it off for this pool.
+    pub fn ratio_resume_on(&self) -> bool {
+        cfg!(feature = "pool-ratio-resume") && !self.ratio_resume_off.load(Ordering::Relaxed)
+    }
+
+    /// For tests: [`Pool::ratio_resume_on`] is false from now on, for this pool alone.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn turn_ratio_resume_off(&self) {
+        self.ratio_resume_off.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether this pool was built with the relay.
+    // The relay switch of `pool.*` is what will ask.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn relay_in_this_build(&self) -> bool {
+        cfg!(feature = "pool-relay") && !self.relay_left_out.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn leave_out_the_relay(&self) {
+        self.relay_left_out.store(true, Ordering::Relaxed);
     }
 
     /// Asks the computer `peer` over its open channel, if there is one for `right`.
@@ -777,6 +811,7 @@ mod tests {
             reason: Some("its user is working\n".into()),
             offered_models: Vec::new(),
             free_vram_mb: None,
+            profiles: Default::default(),
         };
         theirs
             .say(&channel::Message::Report(Box::new(report)))

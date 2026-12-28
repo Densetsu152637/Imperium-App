@@ -125,6 +125,7 @@ const UNCLASSIFIED_KEYS: &[&str] = &[
     "pool.worker.when",
     "pool.worker.yield_s",
     "profile.offered",
+    "profile.remote",
     "profile.select",
     "resume.at_time",
     "resume.max_wait_hours",
