@@ -38,6 +38,9 @@
 //! - Utilisation is the busiest engine's, an engine's being the sum over its processes (at most
 //!   100), and is filled in only when the machine has one PCI display adapter and the counters
 //!   name one adapter LUID; otherwise, or without engine counters, it is unknown, never zero.
+//! - The Microsoft Basic Render Driver has counters on every machine; its LUID, read from the
+//!   DirectX registry key, is left out of both figures. Any other further LUID still leaves them
+//!   unknown.
 //! - Temperature is not read: Windows exposes it only through vendor libraries, which need
 //!   `unsafe` code.
 //! - An Intel adapter is listed only when its name is a discrete one ([`intel_has_own_memory`]);
@@ -86,7 +89,8 @@ ConvertTo-Json -Compress -Depth 4 -InputObject @{adapters=$a;memory=$m}";
 /// Memory and engine counters: one compact JSON object with `adapter_memory` and
 /// `process_memory`, each a list of `{Name, DedicatedUsage}`, and `engines`, a list of
 /// `{Name, UtilizationPercentage}`, busiest first and cut at 4000 so that the idle ones cannot
-/// push the document past the tool's output cap.
+/// push the document past the tool's output cap; and `software_luids`, the `AdapterLuid` of each
+/// Microsoft Basic Render Driver (vendor 0x1414, device 0x8c) in the DirectX registry key.
 pub const COUNTER_SCRIPT: &str = "$ErrorActionPreference='SilentlyContinue'; \
 $a=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory | Select-Object Name,DedicatedUsage); \
 $p=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory | Select-Object Name,DedicatedUsage); \
@@ -98,7 +102,9 @@ $e=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine | 
 if ($e.Count -eq 0) { \
 $e=@((Get-Counter -Counter '\\GPU Engine(*)\\Utilization Percentage').CounterSamples | ForEach-Object { [pscustomobject]@{Name=$_.InstanceName;UtilizationPercentage=$_.CookedValue} }) }; \
 $e=@($e | Sort-Object -Property UtilizationPercentage -Descending | Select-Object -First 4000); \
-ConvertTo-Json -Compress -Depth 3 -InputObject @{adapter_memory=$a;process_memory=$p;engines=$e}";
+$w=@(Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\DirectX\\*' | \
+Where-Object { $_.VendorId -eq 0x1414 -and $_.DeviceId -eq 0x8c } | ForEach-Object { $_.AdapterLuid }); \
+ConvertTo-Json -Compress -Depth 3 -InputObject @{adapter_memory=$a;process_memory=$p;engines=$e;software_luids=$w}";
 
 /// The AMD and Intel adapters, as the adapter script says.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -286,6 +292,7 @@ pub fn parse_counters(json: &str) -> Option<Counters> {
             entry.get("DedicatedUsage").and_then(bytes)?,
         ))
     };
+    let software = software_luids(&root);
     // One adapter may appear as several `phys_N` instances; they share a LUID.
     let mut adapters: HashMap<String, u64> = HashMap::new();
     for (name, value) in entries(root.get("adapter_memory"), MAX_COUNTERS)
@@ -293,6 +300,9 @@ pub fn parse_counters(json: &str) -> Option<Counters> {
         .filter_map(usage)
     {
         let luid = name.split("_phys_").next().unwrap_or(&name).to_string();
+        if software.contains(&luid) {
+            continue;
+        }
         let total = adapters.entry(luid).or_insert(0);
         *total = total.saturating_add(value);
     }
@@ -311,7 +321,7 @@ pub fn parse_counters(json: &str) -> Option<Counters> {
         let total = processes.entry(pid).or_insert(0);
         *total = total.saturating_add(value);
     }
-    let utilization_percent = engine_load(&root, adapters.keys());
+    let utilization_percent = engine_load(&root, adapters.keys(), &software);
     let mut adapters: Vec<u64> = adapters.into_values().collect();
     adapters.sort_unstable();
     let mut processes: Vec<(u32, u64)> = processes.into_iter().collect();
@@ -323,10 +333,26 @@ pub fn parse_counters(json: &str) -> Option<Counters> {
     })
 }
 
+/// The LUIDs of the software adapter, written as the counter names write them. Windows has it on
+/// every machine, with memory and engine counters of its own, though it is no GPU.
+fn software_luids(root: &Value) -> HashSet<String> {
+    entries(root.get("software_luids"), MAX_ADAPTERS)
+        .into_iter()
+        // The registry's 64-bit value: high half first, as in the counter names.
+        .filter_map(|v| v.as_u64().or_else(|| v.as_i64().map(|n| n as u64)))
+        .map(|luid| format!("luid_0x{:08x}_0x{:08x}", luid >> 32, luid & 0xffff_ffff))
+        .collect()
+}
+
 /// The busiest engine's load: each engine is the sum over its processes, capped at 100. Instances
 /// are named `pid_P_luid_H_L_phys_N_eng_N_engtype_T`. `None` when no engine has a figure, or when
-/// the engines and `memory_luids` together name more than one adapter.
-fn engine_load<'a>(root: &Value, memory_luids: impl Iterator<Item = &'a String>) -> Option<f32> {
+/// the engines and `memory_luids` together name more than one adapter. The `software` adapter's
+/// engines are not counted.
+fn engine_load<'a>(
+    root: &Value,
+    memory_luids: impl Iterator<Item = &'a String>,
+    software: &HashSet<String>,
+) -> Option<f32> {
     let mut luids: HashSet<String> = memory_luids.cloned().collect();
     let mut engines: HashMap<String, f64> = HashMap::new();
     for entry in entries(root.get("engines"), MAX_COUNTERS) {
@@ -340,6 +366,9 @@ fn engine_load<'a>(root: &Value, memory_luids: impl Iterator<Item = &'a String>)
         let Some((luid, _)) = engine.split_once("_phys_") else {
             continue;
         };
+        if software.contains(luid) {
+            continue;
+        }
         luids.insert(luid.to_string());
         if let Some(load) = entry
             .get("UtilizationPercentage")
@@ -591,6 +620,10 @@ mod tests {
         include_str!("../tests/fixtures/gpu/windows-gpu-igpu-and-nvidia.json");
     const INTEL_ARC: &str = include_str!("../tests/fixtures/gpu/windows-gpu-intel-arc.json");
     const ENGINES: &str = include_str!("../tests/fixtures/gpu/windows-engines.json");
+    /// Captured on a Windows 11 PC with one graphics card (and a virtual monitor); the card's
+    /// instance id is blanked and most idle rows are cut.
+    const SINGLE_CARD: &str =
+        include_str!("../tests/fixtures/gpu/windows-gpu-single-card-capture.json");
 
     /// The adapters and counters of one sample file (which holds both, as one document).
     fn read(sample: &str) -> (Adapters, Counters) {
@@ -783,6 +816,18 @@ mod tests {
             "engines":{"Name":"pid_1_luid_0x0_0x1_phys_0_eng_0_engtype_3d","UtilizationPercentage":0}}"#;
         let counters = parse_counters(idle).expect("counters");
         assert_eq!(counters.utilization_percent, Some(0.0));
+    }
+
+    #[test]
+    fn the_software_adapter_of_a_real_single_card_machine_does_not_hide_its_figures() {
+        let (adapters, counters) = read(SINGLE_CARD);
+        assert_eq!(adapters.pci_adapters, 1);
+        assert_eq!(counters.utilization_percent, Some(14.0));
+        assert_eq!(counters.adapters, vec![3_878_948_864]);
+        // The capture names the software adapter only because the script asks for it.
+        assert!(COUNTER_SCRIPT.contains("Microsoft\\DirectX\\*"));
+        assert!(COUNTER_SCRIPT.contains("$_.DeviceId -eq 0x8c"));
+        assert!(COUNTER_SCRIPT.contains("software_luids=$w"));
     }
 
     #[test]

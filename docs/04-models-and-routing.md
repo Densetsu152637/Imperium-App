@@ -1826,7 +1826,7 @@ limits: the counters are named by adapter LUID, so the memory in use is filled i
 machine has a single PCI display adapter and it is not above the adapter's size, and otherwise
 stays unknown (half free for planning); utilisation is the busiest engine's (an engine's being the
 sum over its processes, at most 100) and is shown only with a single PCI display adapter and a
-single adapter LUID in the counters, else unknown, never zero; temperature is not available for AMD
+single adapter LUID in the counters (the Microsoft Basic Render Driver's aside), else unknown, never zero; temperature is not available for AMD
 and Intel on Windows, since Windows exposes it only through vendor libraries, which need `unsafe`
 code (forbidden in this workspace); only discrete
 Intel GPUs (Arc A/B/C/S series, Flex, Data Center) are listed, not the integrated "Arc Graphics" or
