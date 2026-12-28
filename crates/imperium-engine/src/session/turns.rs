@@ -9,6 +9,23 @@ use imperium_protocol::session::{StopCause, TurnPriority};
 /// it waits, and every call left open is closed with a result that says so.
 pub const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How many reminders in a row a turn gets over an open request before it ends anyway.
+const MAX_REMINDERS: usize = 2;
+
+/// Whether the turn since `began` put something to the user: a question, or a call they declined.
+fn left_to_the_user(shared: &Shared, began: usize) -> bool {
+    shared.emitter.with_history_since(began, |history, at| {
+        history.get(at..).unwrap_or_default().iter().any(|event| {
+            event.agent_id == ROOT_AGENT
+                && match &event.event {
+                    SessionEvent::QuestionsAsked { .. } => true,
+                    SessionEvent::Notice { message } => message.starts_with("You declined a call"),
+                    _ => false,
+                }
+        })
+    })
+}
+
 /// Resolves at `deadline`; never without one.
 async fn at(deadline: Option<tokio::time::Instant>) {
     match deadline {
@@ -474,7 +491,8 @@ impl Loop<'_> {
             return Ok(());
         }
         let began = shared.emitter.event_count();
-        self.run_turn(root, text, attachments, &mut handles_open)
+        let typed = (user_typed && shared.holds_requests()).then_some(waiting.text);
+        self.run_turn(root, text, attachments, typed, &mut handles_open)
             .await?;
         self.latch_if_blocked(root, began, !capped_turn);
         if !handles_open {
@@ -588,6 +606,7 @@ impl Loop<'_> {
         root: &mut Agent,
         text: String,
         attachments: Vec<Attachment>,
+        typed: Option<String>,
         handles_open: &mut bool,
     ) -> Result<(), &'static str> {
         let shared = self.shared;
@@ -604,11 +623,82 @@ impl Loop<'_> {
             Some(note) => format!("{note}\n\n{text}"),
             None => text,
         };
-        let turn = root.run_turn_with(text, attachments, recalled);
+        let book = shared.request_book();
+        let since = imperium_api::time::unix_ms();
+        // The open requests of the user's, as one line with a typed message.
+        let line = typed.as_deref().and_then(|message| {
+            crate::requests::begin_turn(&book, message, &shared.waiting_messages())
+        });
+        let recalled = match (recalled, line) {
+            (Some(recalled), Some(line)) => Some(format!("{recalled}\n{line}")),
+            (recalled, line) => recalled.or(line),
+        };
+        let mut ok = false;
+        let turn = async { ok = root.run_turn_with(text, attachments, recalled).await.ok };
         if self.drive(turn, handles_open).await? {
             root.end_abandoned_turn(began, Some(shown));
+        } else if let Some(message) = typed
+            && ok
+        {
+            self.hold_over_requests(root, &message, since, began, handles_open)
+                .await?;
         }
         self.end_turn(root, checkpoints, snapshot).await;
+        Ok(())
+    }
+
+    /// Goes on with a finished turn while a request of the user's is new, or active without a next
+    /// step: with the list of what is open, at most [`MAX_REMINDERS`] times in a row. A stop, a
+    /// declined call or a question to the user ends it at once; a budget limit or a failure never
+    /// gets here.
+    async fn hold_over_requests(
+        &mut self,
+        root: &mut Agent,
+        message: &str,
+        since: u64,
+        mut began: usize,
+        handles_open: &mut bool,
+    ) -> Result<(), &'static str> {
+        let shared = self.shared;
+        let book = shared.request_book();
+        for reminders in 0..=MAX_REMINDERS {
+            if shared.controls.cancel_asked().is_some()
+                || shared.controls.is_stopped()
+                || left_to_the_user(shared, began)
+            {
+                break;
+            }
+            let waiting = shared.waiting_messages();
+            crate::requests::answer_single(&book, message, since, &waiting);
+            let Some((reminder, ids)) = crate::requests::reminder(&book, &waiting) else {
+                break;
+            };
+            if reminders == MAX_REMINDERS {
+                shared.emitter.emit(
+                    ROOT_AGENT,
+                    SessionEvent::Notice {
+                        message: format!("Requests still open: {}.", ids.join(", ")),
+                    },
+                );
+                break;
+            }
+            began = shared.emitter.event_count();
+            // The daemon's words, not the user's: the auto-mode classifier's record of what the
+            // user asked stays as it is.
+            let asked = lock(&shared.user_requests).clone();
+            root.set_turn_author(false);
+            let shown = reminder.clone();
+            let mut ok = false;
+            let turn = async { ok = root.run_turn_with(reminder, Vec::new(), None).await.ok };
+            let abandoned = self.drive(turn, handles_open).await?;
+            *lock(&shared.user_requests) = asked;
+            if abandoned {
+                root.end_abandoned_turn(began, Some(shown));
+            }
+            if abandoned || !ok {
+                break;
+            }
+        }
         Ok(())
     }
 
@@ -644,7 +734,7 @@ impl Loop<'_> {
                 let message = claimed.header.message.clone();
                 root.ratio_resume = Some(claimed);
                 let mut handles_open = true;
-                self.run_turn(root, message, Vec::new(), &mut handles_open)
+                self.run_turn(root, message, Vec::new(), None, &mut handles_open)
                     .await?;
                 // A turn that no harness took up leaves the claim behind.
                 if let Some(left) = root.ratio_resume.take() {
