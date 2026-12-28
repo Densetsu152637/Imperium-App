@@ -401,11 +401,6 @@ impl Conversations {
         }
     }
 
-    /// Seeds the main conversation with what earlier turns left (before the first turn).
-    pub fn seed_main(&self, messages: impl IntoIterator<Item = ConvMessage>) {
-        self.seed_main_with_spans(messages, HashMap::new());
-    }
-
     pub(super) fn seed_main_with_spans(
         &self,
         messages: impl IntoIterator<Item = ConvMessage>,

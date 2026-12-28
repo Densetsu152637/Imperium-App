@@ -147,14 +147,6 @@ impl MemoryJournal {
     pub fn lines(&self) -> std::sync::MutexGuard<'_, Vec<Batch>> {
         self.lines.lock().unwrap_or_else(PoisonError::into_inner)
     }
-
-    /// Removes an agent's head (the secret store cleared).
-    pub fn forget_head(&self, agent: &str) {
-        self.heads
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(agent);
-    }
 }
 
 impl StoreJournal for MemoryJournal {
