@@ -14,7 +14,7 @@ export type CloudTier = (typeof CLOUD_TIERS)[number];
 
 /** What the picker says when nobody is signed in to Imperium Cloud. */
 export const SIGNED_OUT_NOTE =
-  "Sign in to Imperium Cloud to browse its models. Nothing is asked of the cloud until you do.";
+  "Sign in to browse the hosted models. Nothing is asked of the cloud until you do.";
 
 /** What the picker says under the list: a catalogue model is only usable once it is in the table. */
 export const NOT_ROUTED_NOTE =
