@@ -81,7 +81,7 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 188] = [
+const METHODS: [&str; 190] = [
     "workflows.stop",
     "environments.agent_activity",
     "notices.mark_read",
@@ -270,6 +270,8 @@ const METHODS: [&str; 188] = [
     "pool.worker.enable",
     "pool.worker.pause",
     "pool.worker.status",
+    "pool.relay.set",
+    "pool.relay.status",
 ];
 /// How long the daemon may take to answer (it starts the work and answers at once).
 const LIMIT: Duration = Duration::from_secs(60);
@@ -577,10 +579,17 @@ mod tests {
             "pool.peers",
             "pool.revoke",
             "pool.worker.enable",
+            "pool.relay.set",
+            "pool.relay.status",
         ] {
             assert!(allowed(method, &serde_json::json!({})), "{method}");
         }
-        for method in ["pool.infer", "pool.session_start", "pool.snapshot_put"] {
+        for method in [
+            "pool.infer",
+            "pool.session_start",
+            "pool.snapshot_put",
+            "pool.relay.connect",
+        ] {
             assert!(!allowed(method, &serde_json::json!({})), "{method}");
         }
     }
