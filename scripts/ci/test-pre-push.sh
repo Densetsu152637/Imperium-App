@@ -85,3 +85,21 @@ formatted="$(git -C "$dir/formatted" rev-parse HEAD)"
 unformatted="$(git -C "$dir/old" rev-parse HEAD)"
 PATH="$dir/wrong:$PATH" expect "wrong tools first on PATH: an unformatted commit" fail . "$unformatted"
 PATH="$dir/wrong:$PATH" expect "wrong tools first on PATH: a formatted commit" pass . "$formatted"
+
+# The hook runs cargo in the export of the pushed commit, so that commit's cargo configuration must
+# not be in it: an alias `fmt` would replace the check (and `run` would build and start its code).
+# The commit is made in another worktree, so that no checkout above the export holds the file.
+# `--version --` takes the arguments of the hook and ends with success. On a filesystem that
+# ignores case, cargo reads `.Cargo` too.
+for case in lower:.cargo upper:.Cargo; do
+  config_dir="${case#*:}"
+  alias="$dir/alias-${case%:*}" # two names that differ also where case does not
+  git worktree add -q --detach "$alias" "$formatted"
+  mkdir "$alias/$config_dir"
+  printf '[alias]\nfmt = ["--version", "--"]\n' > "$alias/$config_dir/config.toml"
+  printf 'pub fn a(  ) {}\n' > "$alias/a/src/lib.rs"
+  git -C "$alias" add -A -f
+  git -C "$alias" commit -qm alias
+  expect "an unformatted commit whose $config_dir configuration replaces cargo fmt" fail . \
+    "$(git -C "$alias" rev-parse HEAD)"
+done
