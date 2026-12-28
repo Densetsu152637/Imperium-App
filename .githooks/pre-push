@@ -45,7 +45,10 @@ check_object() { # check_object <pushed object>
   git cat-file -e "$commit:Cargo.toml" 2>/dev/null || return 0
   # Under the Git directory: the same disk as the repository, and outside every checkout.
   export_dir="$(mktemp -d "$gitdir/format-check.XXXXXX")"
-  set -- '*.rs' '*.toml'
+  # No cargo configuration from the pushed commit: an alias, a wrapper or a `rustc` set there would
+  # run that commit's code. The format check needs none of it. `icase`: cargo also reads `.Cargo`
+  # where the filesystem ignores case.
+  set -- '*.rs' '*.toml' ':(exclude,glob,icase)**/.cargo/**'
   ! git cat-file -e "$commit:Cargo.lock" 2>/dev/null || set -- "$@" Cargo.lock
   # Through a file, so that a failed archive is seen without `pipefail`.
   git archive --output="$export_dir/pushed.tar" "$commit" -- "$@"

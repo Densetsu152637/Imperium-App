@@ -335,7 +335,7 @@ tree) with the toolchain its `rust-toolchain.toml` names, one package at a time 
 `cargo fmt --all` is too long a command for Windows, and refuses the push when a file is not
 formatted. It also refuses a push it cannot check, such as an object it cannot read; when Git gives it
 no ref (everything up to date) it checks `HEAD`. It is POSIX `sh`, so a `bash` or `sort` earlier on
-`PATH` than Git's own (Windows System32) is not used. It builds nothing and takes about a minute on this repository. It does not reach
+`PATH` than Git's own (Windows System32) is not used. It builds nothing and takes about a minute on this repository. It leaves the pushed commit's `.cargo` configuration out, so that pushing a commit never runs its code through a cargo alias or setting. It does not reach
 Dependabot or cloud sessions; the `lint` job stays the check of record.
 `scripts/ci/test-pre-push.sh` tests it, including a linked worktree and a branch without the hook;
 the `docs` job runs it on every pull request.
