@@ -21,6 +21,7 @@ function window(drafts: Record<string, boolean>) {
     pet: "",
     projectWorktrees: true,
     worktreeDir: "",
+    sessions: { mode: "", profile: "", codeMode: "" },
     runtime: { kind: "local" },
     runtimeChanged: false,
     newFolders: [],
