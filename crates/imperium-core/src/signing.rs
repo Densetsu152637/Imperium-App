@@ -12,6 +12,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use imperium_api::encoding::unhex;
 use imperium_config::{SecretError, SecretName};
 use imperium_protocol::methods::SigningPinEntry;
 use ring::rand::{SecureRandom as _, SystemRandom};
@@ -112,16 +113,6 @@ pub(crate) fn seed_hex(stored: &str) -> Option<String> {
         .decode(stored.trim())
         .ok()
         .map(|seed| imperium_api::encoding::hex(&seed))
-}
-
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    (0..text.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok())
-        .collect()
 }
 
 /// The fingerprint of a public key written in hex: the SHA-256 of its bytes.
@@ -254,5 +245,38 @@ mod tests {
         assert!(verify(None, b"manifest", Some(&signature)).is_err());
         assert!(verify(None, b"manifest", None).is_ok());
         assert_ne!(fingerprint(&key), fingerprint(&other.public_key()));
+    }
+
+    /// Signer text is untrusted: the shared decoder must accept and refuse what the copy it
+    /// replaced did.
+    #[test]
+    fn a_public_key_is_64_hex_digits_in_either_case_and_nothing_else() {
+        let pair = Signer(Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap());
+        let signature = pair.sign(b"manifest");
+        let key = pair.public_key();
+        let upper = key.to_uppercase();
+        assert!(fingerprint(&key).is_some());
+        assert_eq!(fingerprint(&upper), fingerprint(&key));
+        assert!(verify(Some(&upper), b"manifest", Some(&signature)).is_ok());
+        for refused in [
+            String::new(),
+            // The wrong length, even and odd.
+            key[2..].to_owned(),
+            format!("{key}00"),
+            key[1..].to_owned(),
+            format!("{key}0"),
+            // 64 bytes, not all hex digits: a sign is what `from_str_radix` alone would take.
+            "+a".repeat(32),
+            "-1".repeat(32),
+            " a".repeat(32),
+            "0g".repeat(32),
+            "\u{e9}".repeat(32),
+        ] {
+            assert_eq!(fingerprint(&refused), None, "{refused:?}");
+            assert!(
+                verify(Some(&refused), b"manifest", Some(&signature)).is_err(),
+                "{refused:?}"
+            );
+        }
     }
 }

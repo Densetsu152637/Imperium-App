@@ -9,8 +9,9 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
+use imperium_api::time::unix_ms as now_ms;
 use imperium_github::{GitHub, MergeSettings};
 use imperium_protocol::methods::{
     PULL_REQUESTS_CHANGED, PrState, PrStatus, PullRequestsChangedParams,
@@ -179,12 +180,6 @@ impl Default for PrMonitor {
             review: crate::autofix::review::Ledger::default(),
         }
     }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 impl PrMonitor {

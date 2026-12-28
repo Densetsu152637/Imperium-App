@@ -39,6 +39,7 @@ enum Taken {
 mod checks;
 mod forge;
 mod limits;
+use imperium_api::sync::lock;
 pub(crate) use limits::run_out;
 mod prompt;
 mod reviews;
@@ -108,10 +109,6 @@ pub(crate) const REVIEW_TOOLS: &[&str] = &[
     // Only proposes during a review or a report turn.
     "agent_notes",
 ];
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// A proposed note and the labels of the conversation that proposed it.
 #[derive(Debug, Clone, Serialize, Deserialize)]

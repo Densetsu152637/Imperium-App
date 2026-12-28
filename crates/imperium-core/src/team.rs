@@ -8,8 +8,9 @@
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+use imperium_api::time::unix_secs as now;
 use imperium_config::{
     TEAM_PREVIOUS_FILE, TeamAccepted, TeamCopy, TeamMark, apply_team, apply_team_file, team_rules,
     team_warnings,
@@ -310,12 +311,6 @@ pub(crate) fn start(state: &Arc<DaemonState>) {
             }
         }
     });
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
 }
 
 /// The joined team, or none. A file that cannot be read is an error, never "not joined".

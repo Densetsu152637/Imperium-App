@@ -25,6 +25,7 @@ use ::ratio::SessionStore;
 use ::ratio::host::{DeniedBy, HostError};
 use ::ratio::interp::commitments::KeySet;
 use ::ratio::tape::redaction_digest;
+use imperium_api::encoding::hex;
 use imperium_api::framing::ratio::frame_data;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -188,10 +189,6 @@ impl StoreJournal for MemoryJournal {
 }
 
 const ZERO: &str = "0000000000000000000000000000000000000000000000000000000000000000";
-
-fn hex(bytes: &[u8]) -> String {
-    ::ratio::tape::hex(bytes)
-}
 
 /// The batch's MAC: over the agent, the chain, the epoch, `prev` and the records' SHA-256, each
 /// length-prefixed after a domain tag.

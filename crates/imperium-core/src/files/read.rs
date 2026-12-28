@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use base64::Engine;
 use cap_std::fs::{Dir, OpenOptions};
+use imperium_api::encoding::hex;
 use imperium_protocol::methods::{FileContent, FileImage, FileKind};
 use imperium_protocol::subagent_result::MAX_REPORT_BYTES;
 use sha2::{Digest, Sha256};
@@ -332,16 +333,6 @@ pub(super) fn hash_of(file: &mut cap_std::fs::File) -> Result<Option<String>, Fi
     let mut hash = Sha256::new();
     hash.update(&bytes);
     Ok(Some(hex(&hash.finalize())))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    bytes
-        .iter()
-        .fold(String::with_capacity(bytes.len() * 2), |mut text, byte| {
-            let _ = write!(text, "{byte:02x}");
-            text
-        })
 }
 
 /// The line endings of a text: `lf`, `crlf`, `mixed` (any lone CR is mixed) or `none`, and for

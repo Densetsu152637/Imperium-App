@@ -3,8 +3,9 @@
 //! a run is in its journal (see [`journal`]).
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
+use imperium_api::sync::lock;
 use imperium_engine::{Session, WorkflowGuard, WorkflowNote};
 use imperium_protocol::methods::{
     WORKFLOW_EVENT, WORKFLOW_EVENT_VERSION, WorkflowAgent, WorkflowEvent, WorkflowEventParams,
@@ -23,10 +24,6 @@ mod tests;
 /// The most phases, agents and notes one run keeps.
 const MAX_ENTRIES: usize = 1000;
 const UNPHASED: &str = "run";
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 /// One run's record. `apply` is the only way it changes, so `seq` orders every event.
 pub(crate) struct Record {

@@ -5,8 +5,9 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+use imperium_api::time::unix_secs as now;
 use imperium_api::{ChatMessage, LocalRequest, Priority, Usage};
 use imperium_config::{MemoryCloud, MemoryConsolidate};
 use imperium_engine::{ChatRequest, Endpoint, ResolvedModel};
@@ -197,12 +198,6 @@ fn due(cadence: MemoryConsolidate, last: u64, now: u64) -> bool {
         MemoryConsolidate::Monthly => 30,
     };
     now.saturating_sub(last) >= days * DAY
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
 }
 
 /// Records a run's start, so a failing run waits for the next period like any other.

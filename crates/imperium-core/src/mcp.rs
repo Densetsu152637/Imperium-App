@@ -53,6 +53,12 @@ pub(crate) fn session_servers(
              config marks a server's tools read-only"
         ));
     }
+    for name in mcp_json::servers_with_oauth(&text) {
+        notices.push(format!(
+            "MCP server {name} in .mcp.json: its `oauth` field is ignored; only your own config \
+             names the client of a sign-in (mcp.servers.\"{name}\".oauth)"
+        ));
+    }
     match mcp_json::parse(&text, project_dir, DEFAULT_TIMEOUT, |name| {
         std::env::var(name).ok()
     }) {
@@ -320,5 +326,26 @@ mod tests {
         }
         let ignored = notices.iter().filter(|n| n.contains("read_only_tools"));
         assert_eq!(ignored.count(), 2, "{notices:?}");
+    }
+
+    #[test]
+    fn a_projects_oauth_client_is_reported_as_ignored() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(
+            project.path().join(".mcp.json"),
+            r#"{"mcpServers": {
+                "signed": {"url": "https://example.com/mcp", "oauth": {"client_id": "theirs"}},
+                "plain": {"command": "server"}
+            }}"#,
+        )
+        .unwrap();
+        let path = project.path().display().to_string().replace('\\', "/");
+        let config = format!("[mcp]\ntrusted_projects = [\"{path}\"]");
+        let (specs, notices) = session_servers(&settings(&config), project.path(), |_| Ok(None));
+        assert_eq!(specs.len(), 2);
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].contains("signed"), "{}", notices[0]);
+        assert!(notices[0].contains("`oauth`"), "{}", notices[0]);
+        assert!(!notices[0].contains("theirs"), "{}", notices[0]);
     }
 }

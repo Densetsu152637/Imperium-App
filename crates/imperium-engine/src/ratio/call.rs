@@ -14,6 +14,7 @@ use ::ratio::host::{
 };
 use ::ratio::host::{LoopAction, LoopDetector, LoopSignal};
 use imperium_api::Effort;
+use imperium_api::sync::lock;
 use imperium_models::{ChatRequest, ModelError, RawRequest, SeamCompletion, StreamDelta};
 use imperium_protocol::session::SessionEvent;
 use tokio::sync::mpsc;
@@ -188,10 +189,6 @@ pub(super) struct Counts {
     detector: Mutex<Option<(LoopAction, LoopDetector)>>,
     /// The loop found, and what the watch said to do with it. It outlives the attempt.
     looped: Mutex<Option<(LoopSignal, LoopAction)>>,
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Counts {

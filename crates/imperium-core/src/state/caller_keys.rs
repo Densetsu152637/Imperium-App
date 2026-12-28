@@ -26,6 +26,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
+use imperium_api::encoding::hex;
 use sha2::{Digest, Sha256};
 
 use super::DaemonState;
@@ -40,10 +41,6 @@ pub(crate) struct CallerKeys(Mutex<HashMap<String, [u8; 32]>>);
 
 fn digest(key: &str) -> [u8; 32] {
     Sha256::digest(key.as_bytes()).into()
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn unhex(text: &str) -> Option<[u8; 32]> {

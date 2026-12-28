@@ -49,13 +49,14 @@ mod snapshot;
 mod walk;
 mod worker;
 
+use imperium_api::sync::lock;
 pub(crate) use infer::register as register_models;
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use imperium_config::{PoolCountsAsLocal, SecretStore};
@@ -149,10 +150,6 @@ async fn bind_lan(address: SocketAddr) -> Result<(TcpListener, SocketAddr), Pool
     // Reachable on loopback too: keep sandboxed commands off it, as the other listeners do.
     imperium_tools::hide_loopback_port(bound.port());
     Ok((listener, bound))
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Text from another computer as it is kept and shown: at most `max` characters, none of them a
@@ -530,6 +527,7 @@ impl Pool {
         // One that connected while the relay was turned off replaces nothing.
         #[cfg(feature = "pool-relay")]
         if S::OVER_RELAY && !self.relay_on() {
+            self.dropped_relayed(&peer.id, right);
             return;
         }
         let number = self.next_number();
@@ -546,6 +544,8 @@ impl Pool {
         #[cfg(feature = "pool-relay")]
         if S::OVER_RELAY {
             if !self.relay_on() {
+                drop(channels);
+                self.dropped_relayed(&peer.id, right);
                 return;
             }
             self.mark_relayed(number);

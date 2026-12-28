@@ -16,8 +16,9 @@ pub mod shell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
+use imperium_api::time::unix_ms as now_ms;
 use imperium_pty::{Exit, Pty, SpawnError, Spec};
 
 use crate::state::DaemonState;
@@ -219,14 +220,6 @@ impl Terminal {
 
 fn clamp(cols: u16, rows: u16) -> (u16, u16) {
     (cols.clamp(1, MAX_COLS), rows.clamp(1, MAX_ROWS))
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| {
-            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-        })
 }
 
 /// The daemon's terminals, by id.

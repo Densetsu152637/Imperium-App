@@ -81,7 +81,7 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 188] = [
+const METHODS: [&str; 190] = [
     "workflows.stop",
     "environments.agent_activity",
     "notices.mark_read",
@@ -270,6 +270,8 @@ const METHODS: [&str; 188] = [
     "pool.worker.enable",
     "pool.worker.pause",
     "pool.worker.status",
+    "pool.relay.set",
+    "pool.relay.status",
 ];
 /// How long the daemon may take to answer (it starts the work and answers at once).
 const LIMIT: Duration = Duration::from_secs(60);
@@ -407,14 +409,12 @@ pub async fn runtime_user_call<R: Runtime>(
     params: Value,
     daemon: String,
 ) -> Result<Value, String> {
-    if !own_window(window.label()) {
-        return Err("these calls are made only from the app's own windows".into());
-    }
-    if let Some(variable) = guard.refused() {
-        return Err(format!(
-            "{variable} is set in this app's environment, which could change what the app loads: \
-             start Imperium without it. Nothing was sent."
-        ));
+    if let Some(refused) = window_and_environment(
+        window.label(),
+        &guard,
+        "these calls are made only from the app's own windows",
+    )? {
+        return Err(format!("{refused}. Nothing was sent."));
     }
     if !allowed(&method, &params) {
         return Err(format!("{method} is not a call the app makes this way"));
@@ -431,7 +431,18 @@ pub async fn runtime_user_call<R: Runtime>(
         return sign_in_call(app.package_info().version.to_string(), &method, params).await;
     }
     let mut client = connect(app.package_info().version.to_string()).await?;
-    match tokio::time::timeout(limit(&method, &params), client.call_value(&method, params)).await {
+    let limit = limit(&method, &params);
+    call_within(&mut client, &method, params, limit).await
+}
+
+/// One untyped call of `method` on `client`, waiting at most `limit` for the answer.
+async fn call_within(
+    client: &mut Client,
+    method: &str,
+    params: Value,
+    limit: Duration,
+) -> Result<Value, String> {
+    match tokio::time::timeout(limit, client.call_value(method, params)).await {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(error)) => Err(error.to_string()),
         Err(_) => Err(format!("{method} did not answer in time")),
@@ -454,11 +465,7 @@ async fn sign_in_call(version: String, method: &str, params: Value) -> Result<Va
     let Some(client) = held.as_mut() else {
         return Err("no sign-in is in progress: start again".into());
     };
-    let result = match tokio::time::timeout(LIMIT, client.call_value(method, params)).await {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(error)) => Err(error.to_string()),
-        Err(_) => Err(format!("{method} did not answer in time")),
-    };
+    let result = call_within(client, method, params, LIMIT).await;
     if sign_in_over(starting, &result) {
         *held = None;
     }
@@ -508,6 +515,70 @@ pub(crate) fn attached_to_local(attached: &str, local: &str) -> Result<(), Strin
     } else {
         Err("this window is attached to another imperium-core than the one on this computer's              local socket, and the app makes these calls only to its own: nothing was sent.              Make the change on the computer that daemon runs on"
             .into())
+    }
+}
+
+/// The window and environment checks an own command makes before anything is sent: `Err(denied)`
+/// for a window that is not the app's own, `Ok(Some(why))` when the app's environment holds a
+/// variable the daemon refuses in a peer. Each command reports that in its own way.
+pub(crate) fn window_and_environment(
+    window: &str,
+    guard: &Guard,
+    denied: &str,
+) -> Result<Option<String>, String> {
+    if !own_window(window) {
+        return Err(denied.into());
+    }
+    Ok(guard.refused().map(|variable| {
+        format!(
+            "{variable} is set in this app's environment, which could change what the app loads: \
+             start Imperium without it"
+        )
+    }))
+}
+
+/// Why a session id that is not [`plain_id`] is refused.
+pub(crate) const NOT_PLAIN_ID: &str = "the session id must be 1 to 256 characters of plain text";
+
+/// Whether `session` is a plain-text session id: 1 to 256 characters, none a control character.
+pub(crate) fn plain_id(session: &str) -> bool {
+    !session.is_empty() && session.chars().count() <= 256 && !session.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+mod shared_check_tests {
+    use super::*;
+
+    #[test]
+    fn a_window_that_is_not_the_apps_own_is_denied_with_the_commands_words() {
+        let guard = Guard::from_names(["PATH"]);
+        for window in ["main", "panel-browser"] {
+            assert_eq!(window_and_environment(window, &guard, "no"), Ok(None));
+        }
+        for window in ["mod-frame", "panel-", "imperium-mod", ""] {
+            assert_eq!(
+                window_and_environment(window, &guard, "no"),
+                Err("no".to_string()),
+                "{window}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_variable_is_named_and_the_window_is_checked_first() {
+        let guard = Guard::from_names(["PATH", "LD_PRELOAD"]);
+        assert_eq!(
+            window_and_environment("main", &guard, "no"),
+            Ok(Some(
+                "LD_PRELOAD is set in this app's environment, which could change what the app \
+                 loads: start Imperium without it"
+                    .to_string()
+            ))
+        );
+        assert_eq!(
+            window_and_environment("mod-frame", &guard, "no"),
+            Err("no".to_string())
+        );
     }
 }
 
@@ -577,10 +648,17 @@ mod tests {
             "pool.peers",
             "pool.revoke",
             "pool.worker.enable",
+            "pool.relay.set",
+            "pool.relay.status",
         ] {
             assert!(allowed(method, &serde_json::json!({})), "{method}");
         }
-        for method in ["pool.infer", "pool.session_start", "pool.snapshot_put"] {
+        for method in [
+            "pool.infer",
+            "pool.session_start",
+            "pool.snapshot_put",
+            "pool.relay.connect",
+        ] {
             assert!(!allowed(method, &serde_json::json!({})), "{method}");
         }
     }

@@ -10,7 +10,7 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use ::ratio::Value;
 use ::ratio::frame::FrameCtx;
@@ -19,6 +19,7 @@ use ::ratio::host::{
     ToolInvocation, ToolOutcome,
 };
 use ::ratio::tape::{Resolution, Resolver, TapeError, TapeSink, hex};
+use imperium_api::time::unix_ms as now_ms;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -53,12 +54,6 @@ pub(crate) struct Header {
     pub index: i64,
     pub history: String,
     pub started_ms: u64,
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// The digest of the conversation a turn starts from.

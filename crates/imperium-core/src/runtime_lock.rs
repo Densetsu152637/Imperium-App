@@ -20,8 +20,9 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+pub(crate) use imperium_api::time::unix_ms as now_ms;
 use imperium_local::supervisor::{LoadedStatus, Supervisor};
 
 /// How often the holdings are looked at again when nothing signals a change.
@@ -164,12 +165,6 @@ pub(crate) fn identity(pid: u32) -> Option<(String, u64)> {
     let process = system.process(pid)?;
     let name = process.name().to_string_lossy().into_owned();
     (!name.is_empty()).then(|| (name, process.start_time().saturating_mul(1000)))
-}
-
-pub(crate) fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// A record written, and when its holding began (kept across rewrites).

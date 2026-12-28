@@ -6,9 +6,10 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use imperium_api::sync::lock;
 use imperium_api::{LocalModels, LocalRequest, Priority, holder};
 use imperium_config::ModelLaunch;
 use imperium_local::hardware::Hardware;
@@ -103,11 +104,6 @@ pub(crate) struct Tuning {
     next_id: AtomicU64,
     /// Serialises reads and writes of the two files.
     files: Mutex<()>,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    // Every update is a single assignment or insert, so the state stays consistent.
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Tuning {

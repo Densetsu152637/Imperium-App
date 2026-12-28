@@ -15,11 +15,12 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
 use imperium_api::Load;
+use imperium_api::sync::lock;
 use imperium_automation::{Missed, RunOutcome, Trigger, jittered, next_run, parse_duration};
 use imperium_config::ScheduleSettings;
 use imperium_engine::{RunNow, Session, Waited, wait_for_quiet};
@@ -208,10 +209,6 @@ impl std::fmt::Debug for Scheduler {
             .field("schedules", &self.entries.len())
             .finish_non_exhaustive()
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Scheduler {
