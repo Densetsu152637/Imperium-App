@@ -80,8 +80,57 @@ impl DaemonState {
         book::copy(&self.request_book(source), &self.request_book(branch));
     }
 
+    /// How many of the session's requests are still open, for the session list.
+    pub(crate) fn open_requests(&self, id: &str) -> Option<u32> {
+        let open = book::read(&self.request_book(id))
+            .iter()
+            .filter(|request| matches!(request.state.as_str(), "new" | "active" | "waiting"))
+            .count();
+        u32::try_from(open).ok().filter(|open| *open > 0)
+    }
+
     /// Removes a deleted session's requests.
     pub(crate) fn remove_requests(&self, id: &str) {
         book::remove(&self.request_book(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::DaemonState;
+
+    fn daemon(home: &std::path::Path) -> std::sync::Arc<DaemonState> {
+        let config = "[models]\ndefault = \"fake:m\"\n\
+                      [endpoints.fake]\nbase_url = \"http://127.0.0.1:9/v1\"\n\
+                      [workflow]\nenabled = false";
+        let settings = imperium_config::Config::from_layers([
+            imperium_config::Layer::defaults(),
+            imperium_config::Layer::new(
+                imperium_config::Source::User("test".into()),
+                config.parse().unwrap(),
+            ),
+        ])
+        .settings()
+        .unwrap();
+        DaemonState::new(imperium_config::Paths::under(home), settings, None)
+    }
+
+    /// A rewind of the conversation goes through `fork_session`.
+    #[tokio::test]
+    async fn a_fork_takes_the_open_requests_with_it() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let state = daemon(home.path());
+        let (session, _) = state
+            .create_session(&folder.path().display().to_string(), None)
+            .unwrap();
+        let id = session.id().to_string();
+        state.record_requests(&id, "- a\n- b").unwrap();
+
+        let fork = state.fork_session(&id, 0, None).unwrap();
+
+        let forked = state.requests(&fork).items;
+        assert_eq!(forked.len(), 2);
+        assert_eq!(forked, state.requests(&id).items);
     }
 }

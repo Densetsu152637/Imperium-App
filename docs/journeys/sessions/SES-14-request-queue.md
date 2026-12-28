@@ -11,6 +11,7 @@ The desktop app is connected to Imperium Core, "Request queue" (Settings, Sessio
 | 5 | Correct one | "Change the request's words", edit, Enter | The new words show. Escape keeps the old ones. |
 | 6 | Remove one | "Drop request" | It leaves the list; focus moves to the next request, or the one before. |
 | 7 | Add one | Type in "Add a request", Enter | It is listed as open. |
+| 8 | Look from elsewhere | Switch to another session | The row of the one with open requests says how many, such as "2 open". |
 
 ## Error cases
 
@@ -25,4 +26,4 @@ its own and wraps long words, down to a 400 px window. With the setting off, not
 
 ## What changed
 
-The request queue is new.
+The request queue is new. The session list counts a session's open requests.

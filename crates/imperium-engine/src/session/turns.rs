@@ -19,7 +19,9 @@ fn left_to_the_user(shared: &Shared, began: usize) -> bool {
             event.agent_id == ROOT_AGENT
                 && match &event.event {
                     SessionEvent::QuestionsAsked { .. } => true,
-                    SessionEvent::Notice { message } => message.starts_with("You declined a call"),
+                    SessionEvent::Notice { message } => {
+                        message.starts_with(crate::agent::DECLINED_NOTICE)
+                    }
                     _ => false,
                 }
         })
@@ -73,6 +75,9 @@ const ANNOUNCE_AFTER: std::time::Duration = std::time::Duration::from_millis(500
 
 /// What the loop works with between turns.
 pub(super) struct Loop<'a> {
+    /// The session was resumed and has run no turn since: the next one is given its open
+    /// requests word for word, which no compaction need have put back.
+    pub(super) resumed: bool,
     pub(super) shared: &'a Arc<Shared>,
     pub(super) bridge: &'a Arc<BridgeResults>,
     pub(super) commands: &'a mut mpsc::UnboundedReceiver<Command>,
@@ -629,10 +634,11 @@ impl Loop<'_> {
         let line = typed.as_deref().and_then(|message| {
             crate::requests::begin_turn(&book, message, &shared.waiting_messages())
         });
-        let recalled = match (recalled, line) {
-            (Some(recalled), Some(line)) => Some(format!("{recalled}\n{line}")),
-            (recalled, line) => recalled.or(line),
-        };
+        let open = (std::mem::take(&mut self.resumed) && shared.holds_requests())
+            .then(|| crate::requests::open_block(&book))
+            .flatten();
+        let blocks: Vec<String> = [recalled, line, open].into_iter().flatten().collect();
+        let recalled = (!blocks.is_empty()).then(|| blocks.join("\n"));
         let mut ok = false;
         let turn = async { ok = root.run_turn_with(text, attachments, recalled).await.ok };
         if self.drive(turn, handles_open).await? {

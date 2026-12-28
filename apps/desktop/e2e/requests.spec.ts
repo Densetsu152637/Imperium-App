@@ -65,3 +65,17 @@ test("five requests are counted, listed and settled by keyboard", async ({ page,
   await expect(row("point three, again")).toContainText("Done: tested");
   expect(await requests.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
+
+test("a session row names its open requests", async ({ page, daemon }) => {
+  await openApp(page);
+  const row = page.locator('[data-session-row="s1"]');
+  await expect(row).toBeVisible();
+  await expect(row).not.toContainText("open");
+  const items: SessionRequest[] = ["a", "b"].map((words, at) => ({ id: `r${at + 1}`, state: "new", words, created_ms: 1, updated_ms: 1 }));
+
+  daemon.notify("session.requests_changed", { session_id: "s1", items });
+  await expect(row).toContainText("2 open");
+
+  daemon.notify("session.requests_changed", { session_id: "s1", items: items.map((item) => ({ ...item, state: "done" })) });
+  await expect(row).not.toContainText("open");
+});

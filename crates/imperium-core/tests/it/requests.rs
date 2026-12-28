@@ -9,13 +9,19 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use imperium_core::{Connection, DaemonState};
+use imperium_core::{Connection, DaemonState, SessionOptions};
 use imperium_protocol::session::{AgentEvent, SessionEvent};
 use serde_json::{Value, json};
 
 /// A model that answers each request with the next of `calls` (by the tool results it has been
 /// given), then with text; every request body is kept.
 async fn model(calls: Vec<Value>) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let calls = calls.into_iter().map(|call| ("request_update", call));
+    model_calling(calls.collect()).await
+}
+
+/// [`model`] with each call's tool named.
+async fn model_calling(calls: Vec<(&'static str, Value)>) -> (String, Arc<Mutex<Vec<Value>>>) {
     let bodies: Arc<Mutex<Vec<Value>>> = Arc::default();
     let seen = Arc::clone(&bodies);
     let calls = Arc::new(calls);
@@ -28,9 +34,9 @@ async fn model(calls: Vec<Value>) -> (String, Arc<Mutex<Vec<Value>>>) {
             });
             seen.lock().unwrap().push(body);
             let delta = match calls.get(done) {
-                Some(arguments) => json!({"tool_calls": [{
+                Some((name, arguments)) => json!({"tool_calls": [{
                     "index": 0, "id": format!("c{done}"),
-                    "function": {"name": "request_update", "arguments": arguments.to_string()}
+                    "function": {"name": name, "arguments": arguments.to_string()}
                 }]}),
                 None => json!({"content": "Done."}),
             };
@@ -325,4 +331,313 @@ async fn the_user_changes_requests_and_they_follow_a_branch_and_a_delete() {
         kept,
         "a copy of its own"
     );
+}
+
+/// Waits until the session's turn, with any turns held after it, is over.
+async fn idle(state: &Arc<DaemonState>, id: &str) -> Vec<AgentEvent> {
+    after_turns(state, id, 1).await;
+    let session = state.session(id).unwrap();
+    for _ in 0..600 {
+        if session.turn_message().is_none() {
+            return session.subscribe_with_history().0;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the turn does not end");
+}
+
+/// The text of every message of a request body.
+fn contents(body: &Value) -> Vec<&str> {
+    body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|message| message["content"].as_str())
+        .collect()
+}
+
+/// Waits for the event `wanted` picks a request id out of.
+async fn asked(
+    events: &mut tokio::sync::broadcast::Receiver<AgentEvent>,
+    wanted: fn(&SessionEvent) -> Option<u64>,
+) -> u64 {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Some(id) = wanted(&events.recv().await.unwrap().event) {
+                return id;
+            }
+        }
+    })
+    .await
+    .expect("the agent asks")
+}
+
+#[tokio::test]
+async fn the_session_list_counts_open_requests() {
+    let (url, _) = model(Vec::new()).await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let state = fake_daemon(home.path(), &url);
+    let mut connection = user(&state).await;
+    let id = create(&state, folder.path());
+
+    send(&mut connection, &id, "- add a flag\n- write a test", true).await;
+    after_notice(&state, &id).await;
+
+    let listed = call(&mut connection, "session.list", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(listed["sessions"][0]["open_requests"], 2);
+}
+
+const NESTED: &str = "- first point\n  - nested\n- second point";
+const NESTED_OPEN: &str = "r1 new: first point\n  - nested";
+
+#[tokio::test]
+async fn a_compaction_puts_open_requests_back_word_for_word() {
+    let (url, bodies) = model(Vec::new()).await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let state = fake_daemon_with_settings(
+        home.path(),
+        &url,
+        "[[models.catalog]]\nid = \"m\"\nspec = \"fake:m\"\nlocation = \"cloud\"\n\
+         tier = \"standard\"\ncontext_window = 200000\n",
+    );
+    let mut connection = user(&state).await;
+    let id = create(&state, folder.path());
+    send(&mut connection, &id, NESTED, true).await;
+    after_notice(&state, &id).await;
+    idle(&state, &id).await;
+    for (turns, text) in [(4, "one more"), (5, "and another")] {
+        send(&mut connection, &id, text, false).await;
+        after_turns(&state, &id, turns).await;
+        idle(&state, &id).await;
+    }
+
+    call(
+        &mut connection,
+        "session.control",
+        json!({"session_id": id, "action": "compact"}),
+    )
+    .await
+    .unwrap();
+    send(&mut connection, &id, "go on", false).await;
+    after_turns(&state, &id, 6).await;
+
+    let bodies = bodies.lock().unwrap();
+    assert!(
+        contents(bodies.last().unwrap())
+            .iter()
+            .any(|text| text.contains(NESTED_OPEN))
+    );
+}
+
+#[tokio::test]
+async fn a_resumed_session_is_given_its_open_requests_word_for_word() {
+    let (url, bodies) = model(Vec::new()).await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let state = fake_daemon(home.path(), &url);
+    let mut connection = user(&state).await;
+    let id = create(&state, folder.path());
+    send(&mut connection, &id, NESTED, true).await;
+    after_notice(&state, &id).await;
+    idle(&state, &id).await;
+    drop(connection);
+    drop(state);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let state = fake_daemon(home.path(), &url);
+    assert_eq!(state.resume_sessions(), 1);
+    let mut connection = user(&state).await;
+    let before = bodies.lock().unwrap().len();
+    send(&mut connection, &id, "go on", false).await;
+    for _ in 0..600 {
+        if bodies.lock().unwrap().len() > before {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let bodies = bodies.lock().unwrap();
+    assert!(
+        contents(&bodies[before])
+            .iter()
+            .any(|text| text.contains(NESTED_OPEN))
+    );
+}
+
+#[tokio::test]
+async fn a_question_to_the_user_ends_a_turn_over_open_requests() {
+    let (url, _) = model_calling(vec![(
+        "ask_user",
+        json!({"questions": [{"question": "Which?", "recommended": "a"}]}),
+    )])
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let state = fake_daemon(home.path(), &url);
+    let mut connection = user(&state).await;
+    let id = create(&state, folder.path());
+    let mut events = state.session(&id).unwrap().subscribe();
+
+    send(&mut connection, &id, "- a\n- b", true).await;
+    let request = asked(&mut events, |event| match event {
+        SessionEvent::QuestionsAsked { request_id, .. } => Some(*request_id),
+        _ => None,
+    })
+    .await;
+    call(
+        &mut connection,
+        "session.answer",
+        json!({"session_id": id, "request_id": request, "answers": ["a"]}),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(started(&idle(&state, &id).await), 1);
+    assert_eq!(states(&items(&mut connection, &id).await), ["new", "new"]);
+}
+
+#[tokio::test]
+async fn a_declined_call_ends_a_turn_over_open_requests() {
+    let (url, _) = model_calling(vec![(
+        "write_file",
+        json!({"path": "a.txt", "content": "x"}),
+    )])
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let state = fake_daemon(home.path(), &url);
+    let mut connection = user(&state).await;
+    let id = create(&state, folder.path());
+    call(
+        &mut connection,
+        "session.control",
+        json!({"session_id": id, "action": "set_permission_mode", "permission_mode": "ask"}),
+    )
+    .await
+    .unwrap();
+    let mut events = state.session(&id).unwrap().subscribe();
+
+    send(&mut connection, &id, "- a\n- b", true).await;
+    let request = asked(&mut events, |event| match event {
+        SessionEvent::PermissionRequested { request_id, .. } => Some(*request_id),
+        _ => None,
+    })
+    .await;
+    call(
+        &mut connection,
+        "session.respond",
+        json!({"session_id": id, "request_id": request, "decision": "deny"}),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(started(&idle(&state, &id).await), 1);
+    assert_eq!(states(&items(&mut connection, &id).await), ["new", "new"]);
+}
+
+/// A process as an agent's command is: it carries the spawn mark.
+fn agents_process() -> std::process::Child {
+    let (program, args): (&str, &[&str]) = if cfg!(windows) {
+        ("ping", &["-n", "30", "127.0.0.1"])
+    } else {
+        ("sleep", &["30"])
+    };
+    std::process::Command::new(program)
+        .args(args)
+        .env(imperium_tools::SPAWNED_MARK, "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_agents_process_neither_records_reads_nor_changes_requests() {
+    let (url, _) = model(Vec::new()).await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let state = fake_daemon(home.path(), &url);
+    let mut connection = user(&state).await;
+    let id = create(&state, folder.path());
+    let mut agent = agents_process();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let now = imperium_api::time::unix_ms() / 1000;
+    let mut command = Connection::new(Arc::clone(&state)).with_peer(Some((agent.id(), now)));
+    greet(&mut command).await;
+
+    send(&mut command, &id, "- a\n- b", true).await;
+    after_turns(&state, &id, 1).await;
+    let recorded = items(&mut connection, &id).await;
+    let read = call(&mut command, "session.requests", json!({"session_id": id})).await;
+    let changed = call(
+        &mut command,
+        "session.request_update",
+        json!({"session_id": id, "action": "add", "words": "x"}),
+    )
+    .await;
+    let _ = agent.kill();
+    let _ = agent.wait();
+
+    assert!(recorded.is_empty(), "{recorded:?}");
+    assert!(read.is_err(), "{read:?}");
+    assert!(changed.is_err(), "{changed:?}");
+}
+
+#[tokio::test]
+async fn an_unattended_session_is_not_held_over_requests() {
+    let (url, bodies) = model(Vec::new()).await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let state = fake_daemon(home.path(), &url);
+    let mut connection = user(&state).await;
+    let options = SessionOptions {
+        unattended: true,
+        ..SessionOptions::default()
+    };
+    let (session, _) = state
+        .create_session_with(&folder.path().display().to_string(), None, options)
+        .unwrap();
+    let id = session.id().to_string();
+
+    send(&mut connection, &id, "- a\n- b", true).await;
+
+    assert_eq!(started(&idle(&state, &id).await), 1);
+    let bodies = bodies.lock().unwrap();
+    assert_eq!(bodies.len(), 1);
+    assert!(!offered(&bodies[0]));
+}
+
+#[tokio::test]
+async fn a_subagent_is_not_offered_the_request_tool() {
+    let (url, bodies) = model_calling(vec![("spawn_agent", json!({"brief": "look around"}))]).await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let state = fake_daemon(home.path(), &url);
+    let mut connection = user(&state).await;
+    let id = create(&state, folder.path());
+    let of_subagent = |body: &Value| {
+        let text = contents(body).join("\n");
+        text.contains("look around") && !text.contains("- add a flag")
+    };
+
+    send(&mut connection, &id, "- add a flag\n- write a test", true).await;
+    for _ in 0..600 {
+        if bodies.lock().unwrap().iter().any(of_subagent) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let bodies = bodies.lock().unwrap();
+    assert!(offered(&bodies[0]), "the root is offered it");
+    let body = bodies
+        .iter()
+        .find(|body| of_subagent(body))
+        .expect("the subagent calls the model");
+    assert!(!offered(body));
 }

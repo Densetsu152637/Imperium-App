@@ -123,6 +123,7 @@ pub(super) fn summary(session: &Session) -> SessionSummary {
         workflow: None,
         imported_from: None,
         away: None,
+        open_requests: None,
     }
 }
 

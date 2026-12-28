@@ -14,6 +14,10 @@ export type RequestChange =
 export const shownRequests = (items: readonly SessionRequest[]): SessionRequest[] =>
   items.filter((item) => item.state !== "dropped");
 
+/** How many requests are still open, for the session list; absent with none. */
+export const openRequests = (items: readonly SessionRequest[]): number | undefined =>
+  items.filter((item) => item.state === "new" || item.state === "active" || item.state === "waiting").length || undefined;
+
 /** The line's words, or `null` when there is nothing to say: no request, or one that is done. */
 export function requestSummary(items: readonly SessionRequest[]): string | null {
   const shown = shownRequests(items);

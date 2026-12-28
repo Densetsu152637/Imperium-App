@@ -5,7 +5,7 @@
 //! `request_update` tool and the check that holds a turn over an open request. It lies beside the
 //! journal as `<id>.requests`, so it survives a restart and goes with the session.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
@@ -137,9 +137,8 @@ fn requests_of(book: Book) -> Vec<SessionRequest> {
     book.items.into_iter().map(|item| item.request).collect()
 }
 
-fn push(book: &mut Book, words: String, context: Option<String>, source: String) {
+fn push(book: &mut Book, words: String, context: Option<String>, source: String, now: u64) {
     book.next += 1;
-    let now = unix_ms();
     book.items.push(Item {
         request: SessionRequest {
             id: format!("r{}", book.next),
@@ -181,8 +180,10 @@ pub fn record(
     let source = digest(message);
     update(path, |book| {
         book.off = false;
+        // One time for the whole message: with its source, it names the message's requests.
+        let now = unix_ms();
         for (words, context) in requests {
-            push(book, words, context, source.clone());
+            push(book, words, context, source.clone(), now);
         }
         Ok(())
     })
@@ -244,7 +245,7 @@ pub fn change_by_user(
     };
     update(path, |book| {
         if action == "add" {
-            push(book, words()?, None, String::new());
+            push(book, words()?, None, String::new(), unix_ms());
             return Ok(());
         }
         let id = id.ok_or_else(|| format!("{action} needs id"))?;
@@ -388,12 +389,42 @@ fn block_of(text: &str) -> String {
     format!("<relevant-memories>\n{text}\n</relevant-memories>")
 }
 
+/// The requests of the messages still waiting in the queue, each named by its source and time.
+/// The same words may have been sent before: the newest are the waiting ones.
+fn waiting_batches(book: &Book, waiting: &[String]) -> HashSet<(String, u64)> {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for text in waiting {
+        *counts.entry(digest(text)).or_default() += 1;
+    }
+    let mut batches = HashSet::new();
+    for (source, count) in counts {
+        let mut times: Vec<u64> = book
+            .items
+            .iter()
+            .filter(|item| item.source == source)
+            .map(|item| item.request.created_ms)
+            .collect();
+        times.sort_unstable();
+        times.dedup();
+        batches.extend(
+            times
+                .into_iter()
+                .rev()
+                .take(count)
+                .map(|time| (source.clone(), time)),
+        );
+    }
+    batches
+}
+
 /// Open requests that are not those of a message still waiting in the queue.
 fn visible<'a>(book: &'a Book, waiting: &[String]) -> Vec<&'a Item> {
-    let waiting: Vec<String> = waiting.iter().map(|text| digest(text)).collect();
+    let waiting = waiting_batches(book, waiting);
     book.items
         .iter()
-        .filter(|item| is_open(item) && !waiting.contains(&item.source))
+        .filter(|item| {
+            is_open(item) && !waiting.contains(&(item.source.clone(), item.request.created_ms))
+        })
         .collect()
 }
 
@@ -447,29 +478,35 @@ pub(crate) fn answer_single(path: &Path, message: &str, since: u64, waiting: &[S
         return;
     }
     let own = digest(message);
-    let waiting: Vec<String> = waiting.iter().map(|text| digest(text)).collect();
     let _ = update(path, |book| {
         if book.off {
             return Ok(());
         }
+        let waiting = waiting_batches(book, waiting);
         // The requests one `record` made share their source and time.
         let mut batches: HashMap<(String, u64), usize> = HashMap::new();
-        let mut newest = 0;
+        let mut newest = None;
         for item in &book.items {
             *batches
                 .entry((item.source.clone(), item.request.created_ms))
                 .or_default() += 1;
-            if item.source == own {
-                newest = newest.max(item.request.created_ms);
+            // The turn's own message was recorded before the turn began and waits no more.
+            let created = item.request.created_ms;
+            if item.source == own
+                && created <= since
+                && !waiting.contains(&(item.source.clone(), created))
+            {
+                newest = newest.max(Some(created));
             }
         }
         for item in &mut book.items {
             let created = item.request.created_ms;
-            let of_this_turn = (item.source == own && created == newest)
-                || (created >= since && !waiting.contains(&item.source));
+            let batch = (item.source.clone(), created);
+            let of_this_turn = (item.source == own && Some(created) == newest)
+                || (created >= since && !waiting.contains(&batch));
             if !item.source.is_empty()
                 && of_this_turn
-                && batches.get(&(item.source.clone(), created)) == Some(&1)
+                && batches.get(&batch) == Some(&1)
                 && is_unsettled(item)
             {
                 item.request.state = "done".into();
@@ -547,4 +584,39 @@ pub(crate) fn open_block(path: &Path) -> Option<String> {
         })
         .collect();
     (!open.is_empty()).then(|| block_of(&format!("Open requests:\n{}", open.join("\n"))))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn states(path: &Path) -> Vec<(String, String)> {
+        read(path)
+            .into_iter()
+            .map(|request| (request.id, request.state))
+            .collect()
+    }
+
+    #[test]
+    fn a_queued_message_with_the_same_words_is_not_the_turns_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.requests");
+        let one = || vec![("continue".to_string(), None)];
+        record(&path, "continue", one()).unwrap();
+        let since = unix_ms();
+        std::thread::sleep(Duration::from_millis(5));
+        record(&path, "continue", one()).unwrap();
+        let waiting = vec!["continue".to_string()];
+
+        let (_, ids) = reminder(&path, &waiting).expect("the running turn's request is open");
+        assert_eq!(ids, ["r1"]);
+        answer_single(&path, "continue", since, &waiting);
+
+        assert_eq!(
+            states(&path),
+            [("r1".into(), "done".into()), ("r2".into(), "new".into())]
+        );
+    }
 }
