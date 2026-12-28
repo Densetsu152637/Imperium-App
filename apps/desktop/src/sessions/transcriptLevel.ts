@@ -82,7 +82,8 @@ export function useTranscriptLevel(sessionId: string, fromSettings: TranscriptVi
 /**
  * Keeps the reader's place when the level changes: the messages and cards in view stay in the page at
  * every level, so the first of them that is still there afterwards is put back where it was. While the
- * view follows the newest output there is no place to keep.
+ * view follows the newest output there is no place to keep. The transcript is a live region: while the
+ * new level's rows go in it is off, so that a screen reader hears the announcement and not the rows.
  */
 export function useKeptPlace(transcript: RefObject<HTMLElement | null>, level: TranscriptView, reading: boolean): void {
   const drawn = useRef(level);
@@ -91,6 +92,7 @@ export function useKeptPlace(transcript: RefObject<HTMLElement | null>, level: T
   // Read while rendering: the page still holds the rows of the level before.
   if (drawn.current !== level && container) {
     drawn.current = level;
+    container.setAttribute("aria-live", "off");
     const top = container.getBoundingClientRect().top;
     place.current = reading
       ? Array.from(container.children)
@@ -106,5 +108,12 @@ export function useKeptPlace(transcript: RefObject<HTMLElement | null>, level: T
     if (!element || !kept) return;
     const moved = kept.row.getBoundingClientRect().top - element.getBoundingClientRect().top - kept.offset;
     if (Math.abs(moved) >= 1) element.scrollBy({ top: moved, behavior: "instant" });
+  }, [level, transcript]);
+  // Live again once the accessibility tree has taken the rows in.
+  useEffect(() => {
+    const element = transcript.current;
+    if (element?.getAttribute("aria-live") !== "off") return;
+    const timer = window.setTimeout(() => element.setAttribute("aria-live", "polite"), 100);
+    return () => window.clearTimeout(timer);
   }, [level, transcript]);
 }
