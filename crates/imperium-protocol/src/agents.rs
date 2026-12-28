@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::initiative::Initiative;
-use crate::methods::{Accepted, EnvironmentInfo, Method};
+use crate::methods::{Accepted, Method};
 
 wire_copy!(
     /// Which of a kind of outside tool an agent may use.
@@ -269,16 +269,6 @@ wire_default!(
         pub agent_id: String,
     }
 );
-
-/// The agent whose session is `session_id`, if the environment has one.
-pub fn agent_of_session<'a>(
-    env: &'a EnvironmentInfo,
-    session_id: &str,
-) -> Option<&'a EnvironmentAgent> {
-    env.agents
-        .iter()
-        .find(|agent| agent.session_id.as_deref() == Some(session_id))
-}
 
 wire_copy!(
     /// What a persistent agent is doing (protocol 0.131).
