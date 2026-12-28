@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Refuses a push whose Rust is not formatted (docs/11, "Formatting before a push"). Installed for
+# every linked worktree by scripts/install-hooks.sh. It checks each pushed commit, not the working
+# tree, with that commit's own toolchain file, and builds nothing. Self-contained on purpose: a
+# branch cut before this hook has none of it.
+set -euo pipefail
+
+gitdir="$(git rev-parse --absolute-git-dir)"
+unset GIT_WORK_TREE GIT_INDEX_FILE
+export GIT_DIR="$gitdir"
+
+checked=" "
+export_dir=""
+trap '[ -z "$export_dir" ] || rm -rf "$export_dir"' EXIT
+
+# `cargo fmt --all` names every file in one rustfmt command, longer than Windows allows: one
+# package at a time, all of them before failing.
+check_format() {
+  local listed packages package unformatted=0
+  listed="$(cargo tree --workspace --locked --depth 0 --prefix none --format '{p}')" || return 1
+  packages="$(awk 'NF { print $1 }' <<<"$listed" | sort -u)"
+  [ -n "$packages" ] || { echo "cargo tree lists no workspace members." >&2; return 1; }
+  for package in $packages; do
+    cargo fmt --package "$package" --check || unformatted=1
+  done
+  return "$unformatted"
+}
+
+while read -r _ sha _ _; do
+  case "$sha" in *[!0]*) ;; *) continue ;; esac # a deleted branch
+  commit="$(git rev-parse --verify --quiet "$sha^{commit}")" || continue
+  case "$checked" in *" $commit "*) continue ;; esac
+  checked="$checked$commit "
+  git cat-file -e "$commit:Cargo.toml" 2>/dev/null || continue
+  # Under the Git directory: the same disk as the repository, and outside every checkout.
+  export_dir="$(mktemp -d "$gitdir/format-check.XXXXXX")"
+  paths=('*.rs' '*.toml')
+  ! git cat-file -e "$commit:Cargo.lock" 2>/dev/null || paths+=(Cargo.lock)
+  git archive "$commit" -- "${paths[@]}" | tar -x -C "$export_dir"
+  if ! (cd "$export_dir" && check_format); then
+    echo "pre-push: commit ${commit:0:9} is not formatted, or could not be checked; nothing was sent." >&2
+    echo "Run cargo fmt --package <name> on the packages above and commit." >&2
+    exit 1
+  fi
+  rm -rf "$export_dir"
+  export_dir=""
+done

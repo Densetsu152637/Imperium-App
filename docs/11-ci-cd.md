@@ -285,6 +285,19 @@ release build on Linux x86-64, Linux aarch64 and Windows (`MEASURE` lines in the
 a 2 second cold-start floor, catches a broken worker), and the 10-minute relay protocol fuzz run. It runs daily on the
 default branch and by hand; a failing job is a red run.
 
+### Formatting before a push
+
+Run `bash scripts/install-hooks.sh` once in a clone. It copies the tracked hooks of `.githooks/`
+into the shared Git directory and sets `core.hooksPath` to that copy, which covers every linked
+worktree, also one on a branch cut before the hooks. Run it again after `.githooks/` changes.
+
+The pre-push hook checks the Rust formatting of every commit about to be sent (not of the working
+tree) with the toolchain its `rust-toolchain.toml` names, one package at a time because
+`cargo fmt --all` is too long a command for Windows, and refuses the push when a file is not
+formatted. It builds nothing and takes about a minute on this repository. It does not reach
+Dependabot or cloud sessions; the `lint` job stays the check of record.
+`scripts/ci/test-pre-push.sh` tests it, including a linked worktree and a branch without the hook.
+
 ### A red release train
 
 A train run is a CI run of a push to `train/**` or of a pull request from `release/*`.
