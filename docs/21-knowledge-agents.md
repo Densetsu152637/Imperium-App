@@ -386,8 +386,10 @@ cost; *Keep as knowledge* and *Retire* sit beside *Continue with…*.
 **Moved into stage 3:** an *Ask* box and `session.agent_ask` for the user (see
 [stage 3 as built](#stage-3-as-built)).
 
-**Later, not built:** fork streaming events, `ask_agent` in `imperium mcp-serve`
-([20](20-claude-harness.md)), task-tree edges for waiting questions, and a wait-for map for deeper
+`imperium mcp-serve` offers `list_knowledge_agents` and `ask_agent` to an outside agent for the
+sessions it started ([20](20-claude-harness.md#asking-knowledge-agents)).
+
+**Later, not built:** fork streaming events, task-tree edges for waiting questions, and a wait-for map for deeper
 asking.
 
 **Acceptance for the item.** One task (a research subagent reads a crate; two subagents then
@@ -541,7 +543,7 @@ questions and for a fork finishing after its session closed.
   or relative forms) and by `list_dir`, `grep` or `glob` over a covering folder or pattern. A hold-out, like the clarification cases.
 - **Not built:** a browser-preview check of the panel (the panel is reviewed as code and its rules
   are tested), the acceptance measurement of the item, fork streaming events,
-  `ask_agent` in `imperium mcp-serve`, task-tree edges for waiting questions and a wait-for map.
+  task-tree edges for waiting questions and a wait-for map.
 
 ## Phone access
 

@@ -124,6 +124,8 @@ it and let it expire. A request not received by the daemon cannot consume it.
 | `schedule_create` | Proposes a task (`name`, `prompt`, `environment`, `triggers`, `folders?`, `permission?`, `budget?`). It runs only after the user approves it. |
 | `schedule_update` | Proposes a change to a task an agent made (`id` and the fields to change). The approval ends. |
 | `schedule_delete` | Removes a task an agent made that is not approved and has never run (`id`). |
+| `list_knowledge_agents` | The [knowledge agents](21-knowledge-agents.md) of a session this server started (`session_id`): finished subagents kept so that they can be asked about what they read, each with the daemon's card. |
+| `ask_agent` | Asks one of them (`session_id`, `agent` by id or title, `question`, `timeout_s?`). See [asking knowledge agents](#asking-knowledge-agents). |
 | `hardware_info` | GPUs, RAM, the memory local models may use, free space for downloads, the llama.cpp runtime. |
 | `list_models` | The models `start_session` accepts: model-table rows and enabled local models, each with the `model` to pass. |
 | `list_local_models` | Local models with repository, size, quantisation, context, placement, KV-cache estimate, loaded; the default model and folders. |
@@ -327,6 +329,20 @@ in with `scheduler.agent_max_budget_usd` (default 1.0) when absent and refused a
 that names no permission gets `auto`. Allow rules, worktrees and the other fields are the
 user's to set. There is no tool that approves, runs, enables, stops, pauses or resumes a task,
 because the daemon cannot tell this server from the user.
+
+### Asking knowledge agents
+
+`ask_agent` is the daemon's `session.agent_ask`, on a session this server started only. It is a
+model call and costs money. The result has the `outcome` (`answered`, `timeout`, `cancelled`,
+`refused` or `failed`), the `answer` (the reason when there is none) inside the untrusted frame,
+the marks `degraded`, `untrusted_web` and `untrusted_tools`, and `cost_usd` and `usage` from the
+session's `question_answered` event. A question the daemon turns down, such as one to a retired
+agent or over 4,000 characters, is a `refused` outcome, not a tool error. The limits are the
+daemon's own. A dropped connection never sends a question again. With `knowledge.enabled` off,
+both tools say so. Neither is offered by `--tools`.
+
+The server has one connection to the daemon, so other calls wait while a question is answered
+(at most `timeout_s`, default 300 seconds).
 
 ## Setting it up
 

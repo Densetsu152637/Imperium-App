@@ -49,6 +49,7 @@ use std::time::Duration;
 
 mod access;
 mod envelope;
+mod knowledge;
 mod models;
 mod profile;
 mod schedules;
@@ -971,6 +972,9 @@ async fn run_tool(
                 return result;
             }
             if let Some(result) = schedules::run(hub, other, args).await {
+                return result;
+            }
+            if let Some(result) = knowledge::run(hub, other, args).await {
                 return result;
             }
             match workspace::run(hub, other, args).await {
@@ -2331,6 +2335,7 @@ fn tools() -> Vec<Value> {
     .chain(workspace::tools())
     .chain(schedules::tools())
     .chain(workflows::tools())
+    .chain(knowledge::tools())
     .collect()
 }
 
@@ -2418,6 +2423,8 @@ mod tests {
             "wait_for_workflow",
             "stop_workflow",
             "resume_workflow",
+            "list_knowledge_agents",
+            "ask_agent",
         ];
         let mut sorted = names.clone();
         sorted.sort();
@@ -2745,6 +2752,12 @@ mod tests {
         assert!(!repeatable("session.send"));
         assert!(!repeatable("session.respond"));
         assert!(!repeatable("session.control"));
+    }
+
+    /// A question is a model call that costs money: a dropped connection must not send it again.
+    #[test]
+    fn a_reconnect_never_sends_a_question_twice() {
+        assert!(!repeatable("session.agent_ask"));
     }
 
     #[test]
