@@ -781,7 +781,15 @@ async fn only_the_user_lets_a_model_without_refusals_classify() {
         TOOL,
         "let it".into(),
     );
-    assert!(desktop.state.approvals().list().is_empty());
+    // The user's first session also asks about the maths tool, where there is a download for it;
+    // the classifier's request has no card.
+    let cards = desktop.state.approvals().list();
+    assert!(
+        cards
+            .iter()
+            .all(|card| card.kind == crate::cas_setup::APPROVAL_KIND),
+        "{cards:?}"
+    );
     assert_eq!(outcome(&respond(&mut user, id, 1, None)), Ok(json!({})));
 
     let server = daemon(true);
