@@ -77,6 +77,31 @@ def harness_false_targets(root="."):
     return count
 
 
+def undeclared_modules(root="."):
+    """Files under a crate's tests/it that no `mod` line compiles: their tests never run, and
+    neither side of the comparison below lists them."""
+    found = []
+    crates = os.path.join(root, "crates")
+    for crate in sorted(os.listdir(crates)):
+        top = os.path.join(crates, crate, "tests", "it")
+        for folder, _, files in os.walk(top):
+            # The file whose `mod` lines declare this folder's files.
+            owners = [os.path.join(top, "main.rs")] if folder == top else [
+                os.path.join(folder, "mod.rs"), folder + ".rs"]
+            declared = set()
+            for owner in owners:
+                if os.path.isfile(owner):
+                    with open(owner, encoding="utf-8") as source:
+                        declared |= set(re.findall(r"^\s*(?:pub(?:\([a-z]+\))?\s+)?mod\s+(\w+)\s*;",
+                                                   source.read(), re.M))
+            for file in sorted(files):
+                stem, extension = os.path.splitext(file)
+                root_file = file == "mod.rs" or (folder == top and file == "main.rs")
+                if extension == ".rs" and not root_file and stem not in declared:
+                    found.append(os.path.relpath(os.path.join(folder, file), root))
+    return found
+
+
 def main(shards):
     root = os.getcwd()
     today, protocol_today, own_main = collections.Counter(), collections.Counter(), set()
@@ -104,6 +129,7 @@ def main(shards):
             protocol_run[(target, name)] += n
 
     problems = compare(today, run) + compare(protocol_today, protocol_run)
+    problems += [f"not compiled, no `mod` line declares it: {file}" for file in undeclared_modules()]
     missing = OWN_MAIN - own_main
     # held_exec and unit_ledger hold no test off Linux, but are built everywhere.
     if missing:
