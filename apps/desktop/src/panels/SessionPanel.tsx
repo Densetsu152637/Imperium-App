@@ -49,6 +49,7 @@ import { canStop, isStopped } from "../sessions/stop";
 import { type QueueChange } from "../sessions/queue";
 import type { ToolEffects } from "../sessions/toolEffects";
 import { QueueView } from "./QueueView";
+import { RequestList } from "./RequestList";
 import { FinishedTasks } from "./FinishedTasks";
 import { PlanView } from "./SessionEntries";
 import { HarnessInspector } from "./HarnessInspector";
@@ -245,6 +246,9 @@ export function SessionPanel(props: SessionPanelProps) {
 
       <SessionNotices {...props} archived={archived} stopped={stopped} />
       {session.queue.length > 0 && <QueueView queue={session.queue} busy={session.busy} onChange={onChangeQueued} />}
+      {client && !archived && !session.summary.imported_from && (
+        <RequestList key={`requests-${sessionId}`} sessionId={sessionId} client={client} revision={`${entryCount}:${session.busy}`} />
+      )}
 
       {drawer && (
         <SessionDrawer {...props} {...{ drawer, drawerId, rendered, setRendered, sum }} close={() => setDrawer(null)} />

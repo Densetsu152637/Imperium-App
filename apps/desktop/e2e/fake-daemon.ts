@@ -398,6 +398,8 @@ export class FakeDaemon {
       };
     });
     this.on("session.skills", () => ({ skills: [] }));
+    // No requests kept, until a test scripts some.
+    this.on("session.requests", (params) => ({ session_id: (params as { session_id: string }).session_id, items: [] }));
     // Local search: another provider is chosen and nothing is installed, so its card offers nothing.
     this.on(
       "local_search.status",

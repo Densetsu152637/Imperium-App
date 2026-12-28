@@ -1,0 +1,28 @@
+# SES-14: See and settle the requests of a session
+
+The desktop app is connected to Imperium Core, "Request queue" (Settings, Sessions) is on, and a session is open.
+
+| Step | Intent | Action | Expected result |
+| --- | --- | --- | --- |
+| 1 | Ask for several things | Send a message with a list of five points | "Requests 0 of 5 done" shows above the composer, closed. |
+| 2 | See them | Open the line | Five requests in your words, each with its state. |
+| 3 | Watch | Let the agent work | The count follows as it settles them. A turn that would end over one is reminded, at most twice. |
+| 4 | Settle one yourself | "Mark request done", or "Reopen request" on a done one | The state and count change, and the change is announced. |
+| 5 | Correct one | "Change the request's words", edit, Enter | The new words show. Escape keeps the old ones. |
+| 6 | Remove one | "Drop request" | It leaves the list; focus moves to the next request, or the one before. |
+| 7 | Add one | Type in "Add a request", Enter | It is listed as open. |
+
+## Error cases
+
+- A change the daemon refuses is shown as an alert and nothing changes.
+- A session with a single answered message shows no line.
+- An archived or imported session shows no line.
+
+## Accessibility and variants
+
+Every control is a button or a field with a name and works by keyboard; changes are read out. The list scrolls on
+its own and wraps long words, down to a 400 px window. With the setting off, nothing new is recorded or held back.
+
+## What changed
+
+The request queue is new.
