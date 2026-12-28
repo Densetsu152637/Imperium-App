@@ -174,10 +174,6 @@ jobs:
     outputs:
       protocol: ${{ steps.protocol.outputs.passed }}
     steps:
-      - run: |
-          df -h /
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/powershell /opt/hostedtoolcache/CodeQL
-          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -192,7 +188,12 @@ jobs:
           # Only experimental and main write the cache; a pull request restores it (the repository's
           # cache quota is shared, and a pull request's own caches evict the ones every run reads).
           save-if: ${{ github.ref == 'refs/heads/experimental' || github.ref == 'refs/heads/main' }}
+      # No disk cleanup here: clippy writes no test binaries. The log shows what is left after the
+      # cache is restored and again after the build.
+      - run: df -h /
       - run: bash scripts/check-rust.sh lint
+      - if: ${{ !cancelled() }}
+        run: df -h /
       # A pull request into a release train that touches Rust code or the generated protocol
       # types: imperium-protocol's tests rewrite them, and any difference fails. A step of this job
       # rather than a job of its own: it needs no second runner or toolchain setup. Clippy's build
