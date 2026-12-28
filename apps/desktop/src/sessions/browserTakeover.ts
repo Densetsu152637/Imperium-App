@@ -31,6 +31,71 @@ export async function clearBrowsingData(invoke: Invoke): Promise<void> {
   await invoke("browser_clear_data", {});
 }
 
+// The import of one site's cookies from another browser (panels/CookieImportDialog.tsx). Its two
+// calls go through the app's own commands like the rest: names, counts and the site cross here,
+// never a cookie.
+
+export type CookieTarget = "shared" | "per_session" | "off";
+
+export type CookieSource = { id: string; browser: string; name: string };
+
+/** What an import would do; its `id` is what confirming names. */
+export type CookiePreview = {
+  id: string;
+  site: string;
+  source: string;
+  count: number;
+  skipped: Record<string, number>;
+  target: CookieTarget;
+};
+
+export type CookieSources = { sources: CookieSource[]; target: CookieTarget; preview?: CookiePreview };
+
+export type CookieImported = { site: string; imported: number; skipped: Record<string, number>; target: CookieTarget };
+
+/** The other browsers' profiles; with `look`, also what importing that site from one would do. */
+export async function cookieSources(invoke: Invoke, sessionId: string, look: { site?: string; source?: string } = {}): Promise<CookieSources> {
+  return (await invoke("browser_cookie_sources", { session: sessionId, look })) as CookieSources;
+}
+
+/** Imports exactly what `preview` showed; `own` sends it to a profile of this session's own. */
+export async function importCookies(invoke: Invoke, sessionId: string, preview: CookiePreview, own: boolean): Promise<CookieImported> {
+  const { id, site, source, count } = preview;
+  return (await invoke("browser_cookie_import", { session: sessionId, confirmed: { preview: id, site, source, count, own } })) as CookieImported;
+}
+
+const SKIPPED_WORDS: Record<string, string> = {
+  app_bound: "sealed by the browser to itself",
+  unknown_format: "stored in a form Imperium cannot read",
+  key_unavailable: "the system key was not given",
+  undecryptable: "the system key did not open them",
+  host_mismatch: "sealed for another site",
+  container: "in a container or private window",
+  partitioned: "kept for one embedding site only",
+  expired: "expired",
+};
+
+export const skippedTotal = (skipped: Record<string, number>): number => Object.values(skipped).reduce((sum, count) => sum + count, 0);
+
+/** One line a reason, for the left-out cookies. */
+export const skippedLines = (skipped: Record<string, number>): string[] =>
+  Object.entries(skipped).map(([reason, count]) => `${count}: ${SKIPPED_WORDS[reason] ?? "left out"}`);
+
+/** What the dialog says when the source browser seals cookies to itself; null when it does not. */
+export function sealedWords(browser: string, preview: CookiePreview): string | null {
+  const sealed = preview.skipped.app_bound ?? 0;
+  if (!sealed) return null;
+  const out = `${sealed} cookie${sealed === 1 ? " is" : "s are"} left out`;
+  return `${browser} protects cookies for ${preview.site} so that only ${browser} can read them: ${out}. To sign in to ${preview.site} with them, sign in here by hand instead: take the browser over and sign in.`;
+}
+
+export const targetWords = (target: CookieTarget): string =>
+  target === "shared"
+    ? "The shared browser profile. Every session sees what is in it."
+    : target === "per_session"
+      ? "This session's own browser profile."
+      : "Cookies are off for this session, so nothing can be imported.";
+
 /** About ten requests a second; after a refusal or a failure the pane waits longer. */
 export const PANE_INTERVAL_MS = 100;
 export const PANE_RETRY_MS = 2000;

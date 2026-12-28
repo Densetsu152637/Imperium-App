@@ -343,6 +343,8 @@ the others and follow the open session.
   cannot drive the signed-in browser
   ([05](05-tools-and-isolation.md#the-browsers-debugger-pipe-and-profile-implemented)). Outside
   the desktop app (the web build) the takeover is refused.
+  The panel's Cookies menu also has *Import from another browser…*: the user picks a browser profile,
+  looks at a site, sees the count, what is left out and the target profile, and confirms.
 
 Both panels use the shared states: the "You are driving", preview-command and error messages
 are Notices, and an empty panel is the compact empty state. Their toolbars wrap, and under 22 rem

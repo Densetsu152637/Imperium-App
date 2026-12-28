@@ -45,6 +45,8 @@
     "allow-browser-pane",
     "allow-browser-cookies-opt-out",
     "allow-browser-clear-data",
+    "allow-browser-cookie-sources",
+    "allow-browser-cookie-import",
     "allow-terminal-open",
     "allow-terminal-attach",
     "allow-terminal-detach",

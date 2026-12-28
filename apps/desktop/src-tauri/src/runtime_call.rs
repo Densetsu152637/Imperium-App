@@ -736,7 +736,7 @@ mod tests {
             (
                 "browser_takeover.rs",
                 include_str!("browser_takeover.rs"),
-                5,
+                7,
             ),
             (
                 "harness_approval.rs",

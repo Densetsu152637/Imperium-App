@@ -436,6 +436,11 @@ and it stops the screencast 3 seconds after the last request. Frames are not bla
 are never events and never reach agent tools. The method is declared by the daemon and the desktop
 app alone, not by the protocol crate.
 
+`session.browser_cookie_sources` and `session.browser_cookie_import`, declared the same way and behind
+the same check, bring one site's cookies from another browser into the session's browser: the import
+names a preview the daemon made for that session (site, source profile, count), once and within two
+minutes, is refused where cookies are off, and answers with counts and the site only.
+
 **The browser service (implemented, browser stage 1).** The daemon owns one browser service. It
 runs one browser process per profile (the shared profile is `<data>/browser/shared`; a profile that older versions kept straight under `<data>/browser` moves
 there once, sign-ins included) and gives

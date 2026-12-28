@@ -11,6 +11,7 @@ mod autofix;
 mod automerge;
 mod bench;
 mod browser_control;
+mod browser_import;
 mod browser_policy;
 mod budgets;
 mod keep_awake;
