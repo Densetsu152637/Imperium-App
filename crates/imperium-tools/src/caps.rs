@@ -45,8 +45,11 @@ pub use process::{
 
 /// Longest label a notice carries, in characters.
 const LABEL_CHARS: usize = 200;
-/// How long a unit's count of leftover processes may lag the processes that are really there.
-const SETTLE: Duration = Duration::from_millis(500);
+/// How long a unit's count of leftover processes may lag the processes that are really there. On a
+/// busy machine Windows was seen to count an ended one for over half a second. It is waited for only
+/// while the count exceeds the names, which a process that really runs has, so it delays no other
+/// command.
+const SETTLE: Duration = Duration::from_secs(2);
 const SETTLE_POLL: Duration = Duration::from_millis(10);
 /// How often what a command left is read while it is console hosts alone, and the pause between two
 /// reads: Windows ends the host of a console a moment after the last program in it.
@@ -633,7 +636,7 @@ impl Capped {
 /// be reported as leaving an unnamed one. Console hosts alone are read up to [`HOST_READS`] times:
 /// they end with the console. One that stays, whatever it is, is reported.
 async fn settled(mut read: impl FnMut() -> (usize, Vec<String>)) -> Vec<String> {
-    let started = std::time::Instant::now();
+    let started = tokio::time::Instant::now();
     let mut host_reads = 0;
     loop {
         let (count, mut names) = read();
@@ -738,6 +741,31 @@ mod tests {
         // A program that shows only once its host is alone in the list.
         let (left, reads) = settle(&[&["conhost.exe"], &["conhost.exe", "ping.exe"]]).await;
         assert_eq!((left.len(), reads), (2, 2));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_ended_process_still_counted_is_waited_for_and_no_longer() {
+        // Counted without a name for a second, then gone, or named all along.
+        for (last, expected) in [(0, vec![]), (1, vec!["ping.exe".to_owned()])] {
+            let (mut made, started) = (0, tokio::time::Instant::now());
+            let left = settled(|| {
+                made += 1;
+                let names = vec!["ping.exe".to_owned(); last];
+                (if made > 100 { last } else { last + 1 }, names)
+            })
+            .await;
+            assert_eq!((left, made), (expected, 101));
+            assert!(started.elapsed() < SETTLE);
+        }
+        // Nothing to wait for: one read and no time.
+        let started = tokio::time::Instant::now();
+        for reads in [&[&[][..]], &[&["ping.exe"][..]]] {
+            assert_eq!(settle(reads).await.1, 1);
+        }
+        assert!(started.elapsed().is_zero());
+        // One that stays without a name is reported.
+        assert_eq!(settled(|| (1, Vec::new())).await, ["?"]);
+        assert!(started.elapsed() >= SETTLE);
     }
 
     #[test]
