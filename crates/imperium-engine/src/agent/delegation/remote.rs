@@ -173,9 +173,17 @@ impl KeptTape {
         Ok(())
     }
 
-    /// Keeps an answer this computer signed, beside the calls of the tape.
-    fn signed(&mut self, decision: &Value) -> Result<(), &'static str> {
-        self.keep(&serde_json::json!({ "pool_decision": decision }).to_string())
+    /// Keeps an answer this computer signed and the request it answers, beside the calls of the
+    /// tape: a resume elsewhere signs it again only for that request.
+    fn signed(
+        &mut self,
+        decision: &Value,
+        request: Option<&(String, Value)>,
+    ) -> Result<(), &'static str> {
+        let request = request
+            .map(|(tool, arguments)| serde_json::json!({ "tool": tool, "arguments": arguments }));
+        let line = serde_json::json!({ "pool_decision": decision, "request": request });
+        self.keep(&line.to_string())
     }
 
     fn keep(&mut self, line: &str) -> Result<(), &'static str> {
@@ -415,6 +423,8 @@ impl Agent {
         };
         self.shared.agents.set_pool_task(&self.id, sent.clone());
         let mut calls = Vec::new();
+        // The requests not yet answered, by call id.
+        let mut asked = std::collections::HashMap::new();
         self.shared
             .agents
             .save_conversation(&self.id, &checkpoint(&brief, &name, &calls));
@@ -465,6 +475,9 @@ impl Agent {
                     arguments,
                     refused,
                 } => {
+                    if tape.is_some() {
+                        asked.insert(call_id.clone(), (tool.clone(), arguments.clone()));
+                    }
                     let allow = match refused {
                         Some(why) => {
                             // Each refusal is written down, so a worker that keeps asking
@@ -503,8 +516,11 @@ impl Agent {
                         self.tape_refused(&name, Some("the worker stopped sending it"));
                     }
                 }
-                RemoteEvent::Signed { decision, .. } => {
-                    let refused = tape.as_mut().and_then(|tape| tape.signed(&decision).err());
+                RemoteEvent::Signed { call_id, decision } => {
+                    let request = asked.remove(&call_id);
+                    let refused = tape
+                        .as_mut()
+                        .and_then(|tape| tape.signed(&decision, request.as_ref()).err());
                     self.tape_refused(&name, refused);
                 }
                 RemoteEvent::Done(mut text) => {
@@ -819,7 +835,8 @@ mod tests {
         let path = dir.path().join("t1.pooltape");
         let mut tape = kept(&path);
         tape.take(0, &[r#"{"e":1}"#.to_string()]).unwrap();
-        tape.signed(&json!({"call_id": "1-a", "allow": true}))
+        let request = ("run_command".to_string(), json!({"command": "ls"}));
+        tape.signed(&json!({"call_id": "1-a", "allow": true}), Some(&request))
             .unwrap();
         tape.take(1, &[r#"{"e":2}"#.to_string()]).unwrap();
         #[cfg(unix)]
@@ -832,7 +849,10 @@ mod tests {
         let lines: Vec<&str> = claimed.tape.lines().collect();
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0], r#"{"e":1}"#);
-        assert!(lines[1].starts_with(r#"{"pool_decision":"#));
+        let kept: Value = serde_json::from_str(lines[1]).unwrap();
+        assert_eq!(kept["pool_decision"]["call_id"], "1-a");
+        assert_eq!(kept["request"]["tool"], "run_command");
+        assert_eq!(kept["request"]["arguments"], json!({"command": "ls"}));
         assert_eq!(lines[2], r#"{"e":2}"#);
     }
 
