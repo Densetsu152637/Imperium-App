@@ -1,4 +1,4 @@
-# WEB-01: Web tools, search providers and the browser tools (Settings -> Web and GitHub)
+# WEB-01: Web tools, search providers and the browser tools (Settings -> Web and search)
 
 Persona: user giving agents web access on their terms.
 Goal: turn web tools on, choose and key a search provider (with fallbacks), set fetch, robots and cache rules, and set up the browser tools.
@@ -8,15 +8,15 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open | Settings -> "Web and GitHub" | The "Local search" card, then rows for every key in the table below, in daemon order |
+| 1 | Open | Settings -> "Web and search" (GitHub is a section of its own) | The "Local search" card, "Web tools", "Web search provider", "Search fallback providers", "Browser tools" and a closed "Advanced" group; on a new install no key, address or token field |
 | 2 | Web tools | Toggle "Web tools" | Off: agents get no web_fetch/web_search tools in new sessions |
-| 3 | Choose a provider | Select "Web search provider" (none, local, searxng, brave, tavily, kagi, exa; local is the default and needs no URL or key, see WEB-03) | "SearXNG URL" matters for searxng; the matching key row for the others ("Brave Search API key", "Tavily API key", "Kagi API token", "Exa API key", or the generic "Search API key") takes a secret name (placeholder "secret name"), never the key itself |
-| 4 | Store the key | Terminal: `imperium secret set <name>`; type the name into the row | The row shows the name only; a session's search succeeds |
-| 5 | Fallbacks | "Search fallback providers" (one per line) | Used when the first fails or is rate limited |
-| 6 | Domains | "Allowed domains" (one per line) | Fetching other domains is refused with a message naming the setting |
-| 7 | Cache and downloads | "Fetch cache lifetime (seconds)", "Fetch cache size (MB)", "Largest download (MB)", "Browser downloads folder" | Numbers accepted; empty means default |
-| 8 | robots | "robots.txt" (respect, off) and "Unreadable robots.txt" (allow, deny) | Fetch obeys; a blocked page explains robots as the reason |
-| 9 | Archived copies | "Archived copies of blocked pages" | Blocked pages may be read from an archive when on |
+| 3 | Choose a provider | Select "Web search provider" (none, local, searxng, brave, tavily, kagi, exa; local is the default and needs no URL or key, see WEB-03) | Only that provider's row appears: "SearXNG URL", "Brave Search API key", "Tavily API key", "Kagi API token" or "Exa API key"; a key row takes a secret name (placeholder "Secret name"), never the key itself |
+| 4 | Store the key | Terminal: `imperium secret set <name>`; type the name into the row | The row shows the name only, says whose it is and offers "Remove"; a session's search succeeds |
+| 5 | Fallbacks | "Add a fallback", then "Move ... earlier", "Move ... later" and "Remove fallback ..." on each item | The added provider's row appears; the order is the order tried; removing hides its row and keeps a stored value, which then shows under "Keys not in use" with its provider and "Remove" |
+| 6 | Domains (under "Advanced") | "Allowed domains" (one per line) | Fetching other domains is refused with a message naming the setting |
+| 7 | Cache and downloads (under "Advanced") | "Fetch cache lifetime (seconds)", "Fetch cache size (MB)", "Largest download (MB)", "Browser downloads folder" | Numbers accepted; empty means default |
+| 8 | robots (under "Advanced") | "robots.txt" (respect, off) and "Unreadable robots.txt" (allow, deny) | Fetch obeys; a blocked page explains robots as the reason |
+| 9 | Archived copies (under "Advanced") | "Archived copies of blocked pages" | Blocked pages may be read from an archive when on |
 | 10 | Browser tools | "Browser tools", "Browser path", "Headless browser" | Off: no browser tools; a path override changes the executable; headless off shows a visible browser (Browser panel, WEB-02) |
 | 11 | Prove | In a session ask the agent to search the web and fetch a page | A cited answer; tool calls show provider and URL |
 
@@ -31,8 +31,8 @@ Settings in this journey
 | `web.local.timeout_s` | Local engine timeout (seconds) | number | How long local search waits for one engine, 1 to 30. | user only |
 | `web.local.idle_stop_s` | Stop local search after idle (seconds) | number | 0 keeps it running. | user only |
 | `web.searxng_url` | SearXNG URL | text | A SearXNG instance with the JSON format enabled. | user only |
-| `web.api_key` | Search API key | text (secret name) | Keychain secret holding the Brave, Tavily, Kagi, or Exa key; a provider's own key below wins over it. | user only |
-| `web.search_fallback` | Search fallback providers | list, one per line | Providers tried in this order after the one above when it is blocked, fails or finds nothing: local, searxng, brave, tavily, kagi, or exa. The result says which one answered. Empty: no fallback. | user only |
+| `web.api_key` | Search API key | text (secret name); under "Advanced" until set | Keychain secret holding the Brave, Tavily, Kagi, or Exa key; a provider's own key below wins over it. | user only |
+| `web.search_fallback` | Search fallback providers | ordered list with "Add a fallback" (search results show one per line) | Providers tried in this order after the one above when it is blocked, fails or finds nothing: local, searxng, brave, tavily, kagi, or exa. The result says which one answered. Empty: no fallback. | user only |
 | `web.brave_key` | Brave Search API key | text (secret name) | Keychain secret holding your Brave Search API key. | user only |
 | `web.tavily_key` | Tavily API key | text (secret name) | Keychain secret holding your Tavily key. | user only |
 | `web.kagi_key` | Kagi API token | text (secret name) | Keychain secret holding your Kagi Search API token. | user only |
@@ -72,5 +72,6 @@ Variants
 
 What changed
 
+- 2026-12-28 UX1/WEB-1: only the providers in use show their keys, fallbacks are an ordered list, other settings are under "Advanced"; search finds hidden rows; not yet walked.
 - 2026-12-22 node 70/4: step 1 shows the Local search card, step 3 has the provider local, which is the default, and four `web.local.*` rows were added; not yet walked.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
