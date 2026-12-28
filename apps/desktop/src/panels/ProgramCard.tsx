@@ -7,7 +7,7 @@ import { useState } from "react";
 import { type ToolEntry, clipText } from "@imperium/client";
 import { ToolCall, ToolState } from "@imperium/ui";
 
-import { programCardView, toggledOpen } from "../sessions/programCard";
+import { programCardView, toggledOpen } from "../sessions/programCard.ts";
 
 export function ProgramCard({ program, calls, open: opened = false }: { program: ToolEntry; calls: ToolEntry[]; /** Card and calls open from the start (the Verbose level). */ open?: boolean }) {
   // `null` follows the program (open while it runs); a click on the row decides from then on.
