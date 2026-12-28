@@ -1,0 +1,50 @@
+// The compact Settings row: where its control stands, what a changed row says, and the description
+// that a screen reader always gets whole. Sizes are measured in e2e/settings-density.spec.ts.
+
+import assert from "node:assert/strict";
+import { register } from "node:module";
+import { test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+await import(new URL("../../../packages/ui/test/register.mjs", import.meta.url).href);
+register(
+  `data:text/javascript,${encodeURIComponent(`export async function resolve(specifier, context, next) {
+    try { return await next(specifier, context); } catch (error) {
+      if (!specifier.startsWith(".")) throw error;
+      for (const end of [".ts", ".tsx", "/index.ts"]) { try { return await next(specifier + end, context); } catch {} }
+      throw error;
+    }
+  }`)}`,
+);
+const { Row, describedBy } = await import("../src/components/SettingsRow.tsx");
+const { FieldRow } = await import("../src/settings/FieldRow.tsx");
+const { FIELDS } = await import("../src/settings/fields.ts");
+const { DEFAULT_SETTINGS } = await import("../src/settings/settings.ts");
+
+const field = (key: string) => FIELDS.find((each) => each.key === key)!;
+const row = (key: string, value: unknown) => renderToStaticMarkup(createElement(FieldRow, { field: field(key), value: value as never, onChange: () => {} }));
+
+test("a row's control stands on the label's line unless it needs the width", () => {
+  assert.match(row("restoreSession", true), /class="settings-row inline described"/);
+  assert.match(row("uiScale", 1), /class="settings-row below described"/);
+  assert.match(row("accent", "white"), /class="settings-row below described"/);
+  assert.match(renderToStaticMarkup(createElement(Row, { label: "Plain" })), /class="settings-row inline"/);
+});
+
+test("an unchanged row keeps its default in the control's tooltip; a changed one shows it beside Reset", () => {
+  const unchanged = row("autoScroll", DEFAULT_SETTINGS.autoScroll);
+  assert.match(unchanged, /title="Default: On"/);
+  assert.doesNotMatch(unchanged, /settings-default|reset-link/);
+  const changed = row("autoScroll", false);
+  assert.match(changed, /<span class="settings-default">Default: On<\/span>/);
+  assert.match(changed, /reset-link/);
+  assert.doesNotMatch(changed, /title="Default/);
+});
+
+test("the description has an id, added once to what a control is already described by", () => {
+  assert.match(renderToStaticMarkup(createElement(Row, { label: "L", description: "Words" })), /<span id="[^"]+" class="settings-row-description">Words<\/span>/);
+  assert.equal(describedBy(null, "d"), "d");
+  assert.equal(describedBy("why", "d"), "why d");
+  assert.equal(describedBy("why d", "d"), "why d");
+});

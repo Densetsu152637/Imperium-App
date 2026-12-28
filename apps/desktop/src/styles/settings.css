@@ -139,6 +139,30 @@
   min-width: 0;
 }
 
+.settings-row-description:not(.expanded) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.settings-row .settings-row-more {
+  min-height: var(--size-floor);
+  padding: 0 var(--sp-1);
+  font-size: var(--fs-sm);
+}
+
+/* The switch's click target is at least 24 x 24 CSS px at every interface scale. */
+.settings-row .switch::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 24px);
+  height: max(100%, 24px);
+  transform: translate(-50%, -50%);
+}
+
 .settings-row .slider {
   display: flex;
   align-items: center;
@@ -183,7 +207,7 @@
 .glass-preview {
   display: grid;
   grid-template-columns: 30% minmax(0, 1fr);
-  width: var(--settings-control-w);
+  width: min(100%, var(--settings-control-w));
   height: calc(120 * var(--px));
   margin-top: var(--sp-2);
   overflow: hidden;
@@ -654,4 +678,60 @@
 /* The keyboard handling's wrapper round the sidebar's entries: no box of its own. */
 .settings-nav-keys {
   display: contents;
+}
+
+/* ---- Compact rows: label and control on one line, the description under both ----
+   The dialog body's width decides, not the window's. Narrower than 560 px every control wraps
+   under its label (the column layout above). */
+.settings-window .dialog-body {
+  container: settings-body / inline-size;
+}
+
+@container settings-body (min-width: 560px) {
+  .settings-row.inline:not(:has(textarea)) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) fit-content(60%);
+    align-items: center;
+    column-gap: var(--sp-3);
+    row-gap: calc(2 * var(--px));
+    padding: calc(6 * var(--px)) 0;
+  }
+
+  /* With a description the row is tighter, so that a whole section of switches fits. */
+  .settings-row.inline.described:not(:has(textarea)) {
+    padding: calc(3 * var(--px)) 0;
+  }
+
+  .settings-row.inline.sub:not(:has(textarea)) {
+    padding-top: 0;
+  }
+
+  .settings-row.inline:not(:has(textarea)) > .settings-row-text {
+    display: contents;
+  }
+
+  .settings-row.inline:not(:has(textarea)) .settings-row-label {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .settings-row.inline:not(:has(textarea)) > .settings-row-control {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    justify-content: flex-end;
+  }
+
+  .settings-row.inline:not(:has(textarea)) .settings-row-description,
+  .settings-row.inline:not(:has(textarea)) .settings-row-more {
+    grid-column: 1 / -1;
+    justify-self: start;
+    max-width: calc(640 * var(--px));
+  }
+
+  .settings-row.inline:not(:has(textarea)) .settings-row-control .field:not(.numeric, .budget-number),
+  .settings-row.inline:not(:has(textarea)) .settings-row-control button.select {
+    width: var(--settings-control-w);
+    max-width: 100%;
+  }
 }

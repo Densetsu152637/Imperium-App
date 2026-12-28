@@ -22,21 +22,21 @@ export const NOTIFICATION_FIELDS: Field[] = [
     key: "titleBadge",
     section: "notifications",
     label: "Mark the window title",
-    description: "Put a dot before the title while something needs you and Imperium is in the background.",
+    description: "Dot the title while something needs you and Imperium is in the background.",
     control: { type: "toggle" },
   },
   {
     key: "notifyOnlyInBackground",
     section: "notifications",
     label: "Only when Imperium is in the background",
-    description: "Show system notifications only while no Imperium window has focus. Your system's do-not-disturb still applies.",
+    description: "Only while no Imperium window has focus. Do-not-disturb still applies.",
     control: { type: "toggle" },
   },
   {
     key: "notifyApproval",
     section: "notifications",
     label: "Notify when an agent needs approval",
-    description: "A system notification when an agent asks to run a tool, asks you a question, or an action waits for approval.",
+    description: "An agent asks to run a tool, asks a question, or an action needs approval.",
     control: { type: "toggle" },
   },
   {
@@ -57,7 +57,7 @@ export const NOTIFICATION_FIELDS: Field[] = [
     key: "notifyBudget",
     section: "notifications",
     label: "Notify about budgets and usage",
-    description: "A system notification when a budget reaches one of its alert thresholds (Settings → Budgets).",
+    description: "When a budget reaches an alert threshold (Settings → Budgets).",
     control: { type: "toggle" },
   },
   {
@@ -79,7 +79,7 @@ export const NOTIFICATION_FIELDS: Field[] = [
     section: "notifications",
     label: "Notify about agents' suggestions and sessions",
     description:
-      "A system notification when a persistent agent with initiative suggests work, reminds you what is left, or starts a session.",
+      "An agent suggests work, reminds you what is left, or starts a session.",
     control: { type: "toggle" },
   },
 ];

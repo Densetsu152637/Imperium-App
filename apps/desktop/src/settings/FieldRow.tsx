@@ -34,15 +34,18 @@ export function FieldRow({
 }) {
   const { control } = field;
   const changed = value !== DEFAULT_SETTINGS[field.key];
+  // An unchanged row says its default in the control's tooltip only.
+  const fallback = `Default: ${defaultText(field)}`;
   const badge = changed ? (
-    <button className="ghost reset-link" onClick={() => onChange(field.key, DEFAULT_SETTINGS[field.key])} aria-label={`Reset ${field.label} to its default`}>
-      Reset
-    </button>
-  ) : (
-    <span className="settings-default">Default: {defaultText(field)}</span>
-  );
+    <>
+      <span className="settings-default">{fallback}</span>
+      <button className="ghost reset-link" onClick={() => onChange(field.key, DEFAULT_SETTINGS[field.key])} aria-label={`Reset ${field.label} to its default`}>
+        Reset
+      </button>
+    </>
+  ) : undefined;
   return (
-    <Row label={field.label} description={field.description} badge={badge}>
+    <Row label={field.label} description={field.description} badge={badge} tooltip={changed ? undefined : fallback} controlPlacement={control.type === "slider" || control.type === "swatches" ? "below" : "inline"}>
       {control.type === "toggle" && (
         <Toggle checked={Boolean(value)} onChange={(next) => onChange(field.key, next as never)} label={field.label} />
       )}
