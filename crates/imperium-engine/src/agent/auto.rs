@@ -587,6 +587,7 @@ fn classifier_request(
     tool: &str,
     input: &str,
     folders: &[String],
+    pack: Option<&str>,
 ) -> Vec<ChatMessage> {
     let tasks = if agent_tasks.is_empty() {
         String::new()
@@ -607,11 +608,21 @@ fn classifier_request(
             .collect::<Vec<_>>()
             .join("\n")
     };
+    // The program's own words, outside the data frames: only a pack that nobody but an
+    // administrator can change is named, and the screen lets nothing else in it be used.
+    let pack = pack.map_or_else(String::new, |pack| {
+        format!(
+            "Imperium's own workflow pack, which only administrators can change, is in {}. \
+             Reading its files, or running its scripts/plan.mjs to read a plan, is not outside \
+             the working folders; judge the rest of such a call as any other.\n\n",
+            framed(pack)
+        )
+    });
     let user = format!(
         "The user's recent requests, oldest first:\n<user-requests>\n{requests}\n</user-requests>\n\n\
          {tasks}The call waiting for approval:\n<tool-call>\ntool: {tool}\n<tool-arguments>\n\
          {input}\n</tool-arguments>\n</tool-call>\n\nThe working folders:\n<working-folders>\n\
-         {folders}\n</working-folders>\n\nAnswer with the verdict object only.",
+         {folders}\n</working-folders>\n\n{pack}Answer with the verdict object only.",
         requests = block(user_requests),
         tool = framed(tool),
         input = framed(input),
@@ -890,37 +901,24 @@ impl Agent {
         }
     }
 
-    /// Where this agent's calls run, for the screen: the working folders (with the project
-    /// worktrees), the writable grants and the scratch folder; commands run in the first.
+    /// Where this agent's calls run, for the screen: the working folders (the scratch folder, the
+    /// project worktrees and the writable grants among them) and the shipped workflow pack, for
+    /// reading; commands run in the first folder.
     fn auto_scope(&self) -> auto_scope::Scope {
         let workspace = &self.workspace;
         let local = workspace.runtime().is_none();
-        let mut folders: Vec<std::path::PathBuf> = if local {
-            workspace.command_roots()
-        } else {
-            workspace
-                .folders_display()
-                .into_iter()
-                .map(std::path::PathBuf::from)
-                .collect()
-        };
+        let folders = workspace.working_folders();
         let cwd = folders
             .first()
             .cloned()
             .unwrap_or_else(|| workspace.root().to_path_buf());
-        folders.extend(
-            workspace
-                .grants()
-                .iter()
-                .filter(|grant| grant.writable)
-                .map(|grant| grant.path.clone()),
-        );
-        folders.extend(workspace.scratch().map(std::path::Path::to_path_buf));
+        let mut scope =
+            auto_scope::Folders::new(folders.iter().map(std::path::PathBuf::as_path), local);
+        if let Some(pack) = workspace.shipped_pack() {
+            scope = scope.with_pack(pack);
+        }
         auto_scope::Scope {
-            folders: auto_scope::Folders::new(
-                folders.iter().map(std::path::PathBuf::as_path),
-                local,
-            ),
+            folders: scope,
             cwd,
             home: imperium_policy::permissions::home_dir().map(std::path::PathBuf::from),
             local,
@@ -1248,7 +1246,16 @@ impl Agent {
             &tasks,
             tool,
             input,
-            &self.workspace.folders_display(),
+            &self
+                .workspace
+                .working_folders()
+                .iter()
+                .map(|folder| imperium_tools::plain_path(folder))
+                .collect::<Vec<_>>(),
+            self.workspace
+                .shipped_pack()
+                .map(|pack| imperium_tools::plain_path(pack))
+                .as_deref(),
         );
         let limit =
             std::time::Duration::from_secs(settings.timeout_s.clamp(1, MAX_CLASSIFY_SECONDS));
@@ -1605,6 +1612,7 @@ mod tests {
             "run_command",
             &input,
             &["/work".into()],
+            None,
         );
         let ChatMessage::User { content, .. } = &request[1] else {
             panic!("a user message");
@@ -1628,7 +1636,7 @@ mod tests {
 
     #[test]
     fn an_agent_written_task_is_never_called_the_users() {
-        let request = classifier_request("", &[], &["do x".into()], "write_file", "{}", &[]);
+        let request = classifier_request("", &[], &["do x".into()], "write_file", "{}", &[], None);
         let ChatMessage::User { content, .. } = &request[1] else {
             panic!("a user message");
         };

@@ -2023,3 +2023,53 @@ async fn a_flagged_session_model_shows_one_notice_and_goes_on_working() {
         assert_eq!(shown, expected, "{message}: {:?}", turn.notices());
     }
 }
+
+/// The session's own folder and the shipped pack are named to the classifier, and a command that
+/// uses both reaches it instead of the user.
+#[tokio::test]
+async fn the_scratch_folder_and_the_shipped_pack_are_not_outside() {
+    let machine = tempfile::tempdir().unwrap();
+    let base = machine.path().canonicalize().unwrap();
+    let (project, mine) = (base.join("project"), base.join("sessions").join("mine"));
+    let pack = base.join("policy").join("imperium-doctrine");
+    for folder in [&project, &mine, &pack.join("scripts")] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let tool = pack.join("scripts").join("plan.mjs");
+    std::fs::write(&tool, "").unwrap();
+    let shown = |path: &std::path::Path| imperium_tools::plain_path(path);
+    let line = format!(
+        "node \"{}\" check --plan plan > \"{}\"",
+        shown(&tool),
+        shown(&mine.join("check.txt"))
+    );
+    for shipped in [true, false] {
+        let arguments = json!({"command": line}).to_string();
+        let fake = fake(
+            vec![tool_call("run_command", &arguments), sse("done")],
+            verdict(true, "reads a plan"),
+        )
+        .await;
+        let session =
+            start_with_configured_workspace(&project, Setup::hosted(&fake), None, |workspace| {
+                let workspace = workspace.with_scratch(&mine);
+                if shipped {
+                    workspace.with_shipped_pack(&pack)
+                } else {
+                    workspace
+                }
+            });
+        let turn = run(&session, "check the plan", PermissionDecision::Deny).await;
+        assert_eq!(turn.asked.is_empty(), shipped, "{:?}", turn.asked);
+        let bodies = fake.bodies.lock().unwrap();
+        assert_eq!(bodies.len(), usize::from(shipped));
+        if let Some(body) = bodies.first() {
+            let told = body["messages"][1]["content"].as_str().unwrap();
+            let (_, folders) = told.split_once("<working-folders>").unwrap();
+            let (folders, after) = folders.split_once("</working-folders>").unwrap();
+            assert!(folders.contains(&shown(&mine)), "{folders}");
+            assert!(!folders.contains(&shown(&pack)), "{folders}");
+            assert!(after.contains(&shown(&pack)), "{after}");
+        }
+    }
+}

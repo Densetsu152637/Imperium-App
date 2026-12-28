@@ -96,8 +96,8 @@ mod worktree_pane;
 pub(crate) use environments::{AGENT_QUEUE_LIMIT, queue_full};
 pub(crate) use helpers::{answer_with_recommendations, bundled_dirs, bundled_pack, created_at};
 use helpers::{
-    bundled_packs, environment_text, idle_ms, lock_pending, recorded_unattended, same_path,
-    sandbox_for, session_attended, summary,
+    bundled_packs, environment_text, idle_ms, lock_pending, protected_pack, recorded_unattended,
+    same_path, sandbox_for, session_attended, summary,
 };
 pub use meta::SessionMarks;
 pub(crate) use meta::sweep_stale_meta_temps;

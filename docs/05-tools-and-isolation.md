@@ -1331,7 +1331,10 @@ the settings: its **scratch folder**, `<workspaces.root>/<environment-id>/sessio
 `read_write` grant added through the same workspace, so the permission rules, deny rules, and the
 safety floor apply to it exactly as to any other path, `run_command` can write to it under the
 sandbox tiers below, and the system prompt calls it the agent's scratch folder instead of listing
-it with the other grants. It is deleted when the session is archived or deleted.
+it with the other grants. It is also one of the session's working folders: auto mode's screen and
+its classifier, and `permissions.accept_edits_commands`, take it as one. Another session's folder is
+not, and a scratch folder that is, or has become, a link is not used. It is deleted when the
+session is archived or deleted.
 
 How far grants reach depends on where commands run:
 
@@ -2437,7 +2440,32 @@ A call that would ask with the session allowance offered goes through two steps.
    follow a link or junction deep inside the folders to somewhere outside, and `Read` rules are
    met only on named paths, not on what a walk reaches.
 
-2. **The classifier** judges what is left. Its prompt allows, when they serve the user's
+   <a id="the-shipped-workflow-pack"></a>**The shipped workflow pack.** One place
+   outside the working folders may be named: the workflow pack that ships with Imperium, where a
+   per-machine install put it. The daemon looks once whether only
+   administrators can change it: the owner and permissions of every file and folder of the pack,
+   of the two folders above it and of the path to it, and whether the daemon itself can open its
+   files for writing. A per-user install, a changed copy, a source tree, a pack that holds a link and
+   a daemon run as administrator all fail that, and their pack stays outside. A digest would not
+   do: a file the agent can change can be swapped between the check and the run.
+
+   Where it passes, these are not called outside:
+
+   - **reading** a file of the pack with `type`, `cat`, `more`, `head`, `tail`, `wc`, `grep`,
+     `findstr`, `ls`, `dir` or `Get-Content`. File tools still read the pack by reference;
+   - **running its plan tool to read a plan**: `node <pack>/scripts/plan.mjs` followed at once by
+     `status`, `check`, `show`, `list`, `ready`, `oversplit` or `revision`.
+
+   Everything else still asks: any write, copy or move there, the plan tool's other subcommands
+   (`publish`, `sync`, `complete`, `set`, ...), a live plan named as `@name` (it lies wherever its
+   registry says), the pack's other scripts, options before the script, a line that names a
+   `NODE_` variable, and a path that reaches the pack through a link, `..` or a short name. The
+   place of a script never allows it: what is let through goes to the classifier, which is told
+   where the pack is. The other words of the line, its redirects and its pipes are screened as
+   always.
+
+2. **The classifier** judges what is left. It is told the same working folders the
+   screen uses, the scratch folder second. Its prompt allows, when they serve the user's
    requests and stay inside the working folders: reading, listing and searching; creating and
    editing the files the work needs, without the user naming each file; creating folders,
    copying, moving and renaming, and deleting files the work created or build outputs; the

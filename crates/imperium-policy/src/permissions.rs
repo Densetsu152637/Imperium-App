@@ -211,13 +211,14 @@ pub struct OptIns {
 
 /// Where a session's calls are resolved: its working directory as rules see it (the first
 /// folder; a writer's worktree as the delegator's folder it stands in for), the folder its
-/// commands run in and whether that is on this machine, the home folder and the user's
-/// configuration folder (the `/` anchor of the user's rules).
+/// commands run in and whether that is on this machine, the session's own scratch folder, the home
+/// folder and the user's configuration folder (the `/` anchor of the user's rules).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Folders {
     working_dir: Option<String>,
     run_dir: Option<String>,
     local: bool,
+    scratch: Option<String>,
     home: Option<String>,
     config_dir: Option<String>,
 }
@@ -724,6 +725,18 @@ impl Permissions {
         Permissions {
             folders: Folders {
                 working_dir: Some(dir.to_string()),
+                ..self.folders
+            },
+            ..self
+        }
+    }
+
+    /// The same rules for a session whose own scratch folder is `dir` (none: it has none), which
+    /// `permissions.accept_edits_commands` takes as one of the working folders.
+    pub fn with_scratch_dir(self, dir: Option<&str>) -> Self {
+        Permissions {
+            folders: Folders {
+                scratch: dir.map(str::to_string),
                 ..self.folders
             },
             ..self
