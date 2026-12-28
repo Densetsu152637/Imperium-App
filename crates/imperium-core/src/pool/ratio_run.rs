@@ -95,12 +95,14 @@ thread_local! {
     static JUDGED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// What [`taken`] judged, by the list it was judged for.
+pub(super) static TAKEN: Mutex<BTreeMap<Vec<String>, BTreeMap<String, String>>> =
+    Mutex::new(BTreeMap::new());
+
 /// The embedded packages `remote` (`profile.remote`) accepts, by name, with their closure
 /// hashes. Judged once for each value of the list: judging a shipped one compiles it again, and
 /// a report is made on every beat.
 fn taken(remote: &[String]) -> BTreeMap<String, String> {
-    static TAKEN: Mutex<BTreeMap<Vec<String>, BTreeMap<String, String>>> =
-        Mutex::new(BTreeMap::new());
     lock(&TAKEN)
         .entry(remote.to_vec())
         .or_insert_with(|| {

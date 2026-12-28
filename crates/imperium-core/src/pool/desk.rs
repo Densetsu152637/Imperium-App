@@ -254,6 +254,71 @@ async fn begin(
         .start(&peer, start, model, lease, place, runner, attach)
 }
 
+/// Who this computer is, what it has, and whether it takes work now.
+fn hello_of(daemon: &Weak<DaemonState>, pool: &Pool) -> Hello {
+    let ram = sysinfo::System::new().map_or(0, |mut system| {
+        system.refresh_memory();
+        system.total_memory()
+    });
+    Hello {
+        name: pairing::own_name(),
+        version: crate::BUILD_VERSION,
+        protocol: PROTOCOL_VERSION,
+        cpu_cores: std::thread::available_parallelism().map_or(1, usize::from),
+        ram_mb: ram / (1024 * 1024),
+        status: status_of(daemon, pool),
+    }
+}
+
+/// What [`Desk::report`] reads.
+fn report_of(weak: &Weak<DaemonState>, pool: &Pool) -> Option<PoolWorkerReport> {
+    let daemon = weak.upgrade()?;
+    let hello = hello_of(weak, pool);
+    let hardware = daemon.local_runtime().map(|local| local.hardware());
+    let offered_models = infer::offered(&daemon);
+    let local = daemon.local_runtime().map(|local| &local.supervisor);
+    let models = offered_models
+        .iter()
+        .filter(|model| {
+            local.is_some_and(|local| {
+                imperium_api::LocalModels::slots_in_use(&**local, model).is_some()
+            })
+        })
+        .cloned()
+        .collect();
+    Some(PoolWorkerReport {
+        cpu: std::env::consts::ARCH.to_string(),
+        cpu_cores: u32::try_from(hello.cpu_cores).unwrap_or(u32::MAX),
+        memory_mb: hello.ram_mb,
+        gpus: hardware
+            .iter()
+            .flat_map(|hardware| &hardware.gpus)
+            .map(|gpu| PoolWorkerGpu {
+                name: gpu.name.clone(),
+                memory_mb: gpu.vram_total_bytes / (1024 * 1024),
+            })
+            .collect(),
+        models,
+        load: if hello.status.unavailable == Some(PoolUnavailable::Busy) {
+            PoolWorkerLoad::Busy
+        } else {
+            PoolWorkerLoad::Quiet
+        },
+        available: hello.status.unavailable.is_none(),
+        reason: hello.status.unavailable.map(|reason| {
+            // Which of the user's own uses it is, where that is why.
+            match availability::user_activity(&daemon) {
+                Some(activity) if reason == PoolUnavailable::Busy => activity.words(),
+                _ => words(reason),
+            }
+            .to_string()
+        }),
+        offered_models,
+        free_vram_mb: hardware.map(|hardware| hardware.vram_free_bytes() / (1024 * 1024)),
+        profiles: super::ratio_run::reported(&daemon, pool),
+    })
+}
+
 /// One paired computer's side of the scope, for as long as its channel is open.
 pub(super) struct Desk {
     daemon: Weak<DaemonState>,
@@ -312,18 +377,7 @@ impl Desk {
     }
 
     fn hello(&self) -> Hello {
-        let ram = sysinfo::System::new().map_or(0, |mut system| {
-            system.refresh_memory();
-            system.total_memory()
-        });
-        Hello {
-            name: pairing::own_name(),
-            version: crate::BUILD_VERSION,
-            protocol: PROTOCOL_VERSION,
-            cpu_cores: std::thread::available_parallelism().map_or(1, usize::from),
-            ram_mb: ram / (1024 * 1024),
-            status: self.status(),
-        }
+        hello_of(&self.daemon, &self.pool)
     }
 
     /// The answer to the JSON-RPC `message` of the other computer.
@@ -368,53 +422,11 @@ impl Desk {
         }
     }
 
-    /// What this computer reports of itself to one that sends it work.
-    pub(super) fn report(&self) -> Option<PoolWorkerReport> {
-        let daemon = self.daemon.upgrade()?;
-        let hello = self.hello();
-        let hardware = daemon.local_runtime().map(|local| local.hardware());
-        let offered_models = infer::offered(&daemon);
-        let local = daemon.local_runtime().map(|local| &local.supervisor);
-        let models = offered_models
-            .iter()
-            .filter(|model| {
-                local.is_some_and(|local| {
-                    imperium_api::LocalModels::slots_in_use(&**local, model).is_some()
-                })
-            })
-            .cloned()
-            .collect();
-        Some(PoolWorkerReport {
-            cpu: std::env::consts::ARCH.to_string(),
-            cpu_cores: u32::try_from(hello.cpu_cores).unwrap_or(u32::MAX),
-            memory_mb: hello.ram_mb,
-            gpus: hardware
-                .iter()
-                .flat_map(|hardware| &hardware.gpus)
-                .map(|gpu| PoolWorkerGpu {
-                    name: gpu.name.clone(),
-                    memory_mb: gpu.vram_total_bytes / (1024 * 1024),
-                })
-                .collect(),
-            models,
-            load: if hello.status.unavailable == Some(PoolUnavailable::Busy) {
-                PoolWorkerLoad::Busy
-            } else {
-                PoolWorkerLoad::Quiet
-            },
-            available: hello.status.unavailable.is_none(),
-            reason: hello.status.unavailable.map(|reason| {
-                // Which of the user's own uses it is, where that is why.
-                match availability::user_activity(&daemon) {
-                    Some(activity) if reason == PoolUnavailable::Busy => activity.words(),
-                    _ => words(reason),
-                }
-                .to_string()
-            }),
-            offered_models,
-            free_vram_mb: hardware.map(|hardware| hardware.vram_free_bytes() / (1024 * 1024)),
-            profiles: super::ratio_run::reported(&daemon, &self.pool),
-        })
+    /// Reads what this computer reports of itself to one that sends it work. It is to be run where
+    /// it may block: the first one of a process compiles the shipped profiles.
+    pub(super) fn report(&self) -> impl FnOnce() -> Option<PoolWorkerReport> + Send + 'static {
+        let (daemon, pool) = (Weak::clone(&self.daemon), Arc::clone(&self.pool));
+        move || report_of(&daemon, &pool)
     }
 
     /// The next notice or reply to the other computer.
