@@ -133,6 +133,10 @@ export function report({ runs, rows, superseded, unread = 0 }, landed, markdown)
   out.push(`- Landed trains: ${landed}; train runs per landed train: ${landed ? (runs.length / landed).toFixed(1) : 'n/a'}.`);
   out.push(`- Failed runs whose every failing check reproduces on the Windows computer: ${shown(all)}; counting unknown checks as reproducing (upper bound): ${upper(all)}.`);
   out.push(`- The same with macOS legs left out (runs that had only macOS failures drop): ${shown(gating)}; upper bound: ${upper(gating)}.`);
+  // web-e2e is only assumed to reproduce: nobody has run its failures on Windows.
+  const unproven = gating.map((checks) => checks.map((c) =>
+    (/^web-e2e/i.test(c.name) && c.repro.yes ? { ...c, repro: { ...c.repro, yes: null } } : c)));
+  out.push(`- The same without macOS legs and without taking web-e2e to reproduce: ${shown(unproven)}.`);
   out.push(`- Failing tests (counted once per run) that failed on the Windows leg: ${share(tests.filter((t) => t.windows).length, tests.length)}.`);
   out.push(`- Job logs that could not be read (their failures count as none parsed): ${unread}.`);
   out.push('');

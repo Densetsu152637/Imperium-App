@@ -18,7 +18,10 @@ export const GO = { firstResultSeconds: 180, firstResultShare: 0.5, fullSavingSe
 
 const CORE = { file: 'crates/imperium-core/src/lib.rs', after: 'pub fn run_limit_if_asked() {' };
 const CLI = { file: 'crates/imperium-cli/src/main.rs', after: 'fn run(cli: Cli) -> anyhow::Result<()> {' };
-const MARKER = '    std::hint::black_box(0u8);';
+const MARKER = /^ {4}std::hint::black_box\(\d+u8\);$/;
+const marker = (value) => `    std::hint::black_box(${value}u8);`;
+// The measurement's own sccache server, so that it neither reads nor stops the computer's.
+const SCCACHE_PORT = '4227';
 
 const cargo = (...args) => ['cargo', ...args];
 const clippy = (pkg) => cargo('clippy', '-p', pkg, '--all-targets', '--locked', '--', '-D', 'warnings');
@@ -30,11 +33,17 @@ const NEXTEST = cargo('nextest', 'run', '--workspace', '--locked');
 // build directory; an unmeasured step warms them.
 export function plan() {
   const cases = [];
-  const add = (group, id, options, steps) => cases.push({ group, id, env: {}, ...options, steps });
+  // No case uses a compiler wrapper unless it says so: an empty RUSTC_WRAPPER overrides the one a
+  // cargo config of the computer names.
+  const add = (group, id, { env = {}, seed }, steps) =>
+    cases.push({ group, id, env: { RUSTC_WRAPPER: '', ...env }, seed, steps });
   const warmup = (commands) => ({ commands, measured: false });
+  // An sccache case starts with an empty cache of its own and warms it with `seed`: the same commands
+  // on the unedited commit in another worktree.
   for (const [crate, edit, names] of [['imperium-core', CORE, ['budgets', 'checkpoints']], ['imperium-cli', CLI, ['version']]]) {
     const commands = [clippy(crate), tests(crate, ...names)];
-    add('edit', `${crate} fresh worktree with sccache`, { env: { RUSTC_WRAPPER: 'sccache', CARGO_INCREMENTAL: '0' } },
+    add('edit', `${crate} fresh worktree with sccache`,
+      { env: { RUSTC_WRAPPER: 'sccache', CARGO_INCREMENTAL: '0' }, seed: commands },
       [{ edit, commands, measured: true }]);
     add('edit', `${crate} warm checkout`, {}, [warmup(commands), { edit, commands, measured: true }]);
   }
@@ -48,15 +57,16 @@ export function plan() {
     { ref: 'HEAD~1', commands: [build], measured: true }, { ref: 'HEAD', commands: [build], measured: true }]);
   // The rival of a fixed-path pool: a second worktree filled from sccache with a base directory.
   const rival = { RUSTC_WRAPPER: 'sccache', CARGO_INCREMENTAL: '0', SCCACHE_BASEDIRS: '{work}' };
-  add('full', 'sccache base directory, first worktree', { env: rival }, [warmup([build])]);
-  add('full', 'sccache base directory, second worktree', { env: rival }, [{ edit: CORE, commands: [build], measured: true }]);
+  add('full', 'sccache base directory, second worktree', { env: rival, seed: [build] },
+    [{ edit: CORE, commands: [build], measured: true }]);
   for (const incremental of ['1', '0']) {
     const env = { CARGO_INCREMENTAL: incremental };
     const check = cargo('check', '-p', 'imperium-core', '--locked');
     add('incremental', `no-op check, incremental ${incremental}`, { env },
       [warmup([check]), ...Array.from({ length: 5 }, () => ({ commands: [check], measured: true }))]);
     add('incremental', `one-line edit, incremental ${incremental}`, { env },
-      [warmup([check]), ...Array.from({ length: 5 }, (_, i) => ({ [i % 2 ? 'revert' : 'edit']: CORE, commands: [check], measured: true }))]);
+      // A new value each time, so that no edit returns to a text already compiled.
+      [warmup([check]), ...Array.from({ length: 5 }, (_, i) => ({ edit: CORE, value: i + 1, commands: [check], measured: true }))]);
   }
   return cases;
 }
@@ -71,14 +81,32 @@ export const PARALLEL = [
 ];
 const parallelCommand = (jobs) => tests('imperium-core', 'budgets', 'checkpoints').concat('-j', String(jobs));
 
-export function applyEdit(text, { after }, remove = false) {
+export function applyEdit(text, { after }, remove = false, value = 0) {
   const lines = text.split('\n');
   const at = lines.findIndex((line) => line.trimEnd() === after);
   if (at < 0) throw new Error(`no line "${after}" to edit after`);
-  const has = lines[at + 1] === MARKER;
-  if (remove && has) lines.splice(at + 1, 1);
-  if (!remove && !has) lines.splice(at + 1, 0, MARKER);
+  const has = MARKER.test(lines[at + 1] ?? '');
+  if (has) lines.splice(at + 1, 1);
+  if (!remove) lines.splice(at + 1, 0, marker(value));
   return lines.join('\n');
+}
+
+// The environment of a case's commands. Without the case's own values no compiler wrapper runs.
+export const rowEnvironment = (base, values = {}, work = '') => ({
+  ...base,
+  RUSTC_WRAPPER: '',
+  ...Object.fromEntries(Object.entries(values).map(([name, value]) => [name, value.replace('{work}', work)])),
+});
+
+// What a row's cache state is recorded as.
+export const cacheState = (env) => ({
+  wrapper: env.RUSTC_WRAPPER || 'none',
+  incremental: env.CARGO_INCREMENTAL ?? 'cargo default',
+});
+
+export function cacheCounts(stats) {
+  const count = (name) => stats.match(new RegExp(`^Cache ${name}\\s+(\\d+)\\s*$`, 'm'))?.[1] ?? '?';
+  return `${count('hits')} hits, ${count('misses')} misses`;
 }
 
 export const median = (list) => {
@@ -182,13 +210,24 @@ async function run({ work, out, only }) {
   const memory = setInterval(() => record.sample(committedMiB()), 15_000);
   const save = () => fs.writeFileSync(out, JSON.stringify(record.data(), null, 2));
   const made = [];
-  const checkout = (name) => {
+  // The server it starts must not inherit a pipe, or the call would wait for the server to end.
+  const sccache = (env, ...args) =>
+    execFileSync('sccache', args, { env, encoding: 'utf8', stdio: args[0] === '--start-server' ? 'ignore' : 'pipe' });
+  const stopServer = (env) => {
+    try {
+      sccache(env, '--stop-server');
+    } catch {
+      // No server of the measurement is running.
+    }
+  };
+  const checkout = (name, values) => {
     const dir = path.join(root, `wt-${name}`);
     const target = path.join(root, `target-${name}`);
     fs.rmSync(target, { recursive: true, force: true });
     git(repo, 'worktree', 'add', '--quiet', '--detach', '--force', dir, head);
     made.push({ dir, target });
-    return { dir, env: { ...process.env, CARGO_TARGET_DIR: target, IMPERIUM_HOME: path.join(root, `home-${name}`) } };
+    const env = rowEnvironment(process.env, values, root);
+    return { dir, env: Object.assign(env, { CARGO_TARGET_DIR: target, IMPERIUM_HOME: path.join(root, `home-${name}`) }) };
   };
   const remove = () => {
     for (const { dir, target } of made.splice(0)) {
@@ -200,21 +239,42 @@ async function run({ work, out, only }) {
     for (const [index, item] of plan().entries()) {
       if (only && item.group !== only) continue;
       record.replace(item.id);
-      const { dir, env } = checkout(index);
-      for (const [name, value] of Object.entries(item.env)) env[name] = value.replace('{work}', root);
+      const { dir, env } = checkout(index, item.env);
+      const cached = env.RUSTC_WRAPPER === 'sccache';
+      if (cached) {
+        const cache = path.join(root, `sccache-${index}`);
+        Object.assign(env, { SCCACHE_DIR: cache, SCCACHE_SERVER_PORT: SCCACHE_PORT });
+        stopServer(env);
+        fs.rmSync(cache, { recursive: true, force: true });
+        sccache(env, '--start-server');
+        const seed = checkout(`${index}-seed`, item.env);
+        const done = await step(item.seed, {
+          cwd: seed.dir,
+          env: { ...env, CARGO_TARGET_DIR: seed.env.CARGO_TARGET_DIR, IMPERIUM_HOME: seed.env.IMPERIUM_HOME },
+        });
+        if (!done.ok) throw new Error(`the sccache warm-up of "${item.id}" failed`);
+        sccache(env, '--zero-stats');
+      }
       for (const next of item.steps) {
         const edit = next.edit ?? next.revert;
         if (edit) {
           const file = path.join(dir, edit.file);
-          fs.writeFileSync(file, applyEdit(fs.readFileSync(file, 'utf8'), edit, Boolean(next.revert)));
+          fs.writeFileSync(file, applyEdit(fs.readFileSync(file, 'utf8'), edit, Boolean(next.revert), next.value));
         }
         if (next.ref) git(dir, 'checkout', '--quiet', '--detach', next.ref === 'HEAD' ? head : `${head}~1`);
         const done = await step(next.commands, { cwd: dir, env });
         if (next.measured) {
-          record.add({ id: item.id, ...done, commands: next.commands.map((c) => c.join(' ')), env: item.env });
+          record.add({
+            id: item.id, ...done, commands: next.commands.map((c) => c.join(' ')), env: item.env, ...cacheState(env),
+            ...(cached && {
+              sccacheStats: sccache(env, '--show-stats'),
+              warmup: `empty cache, then ${item.seed.map((c) => c.join(' ')).join('; ')} on the unedited commit in another worktree`,
+            }),
+          });
           save();
         }
       }
+      if (cached) stopServer(env);
       remove();
     }
     if (!only || only === 'parallel') {
@@ -230,6 +290,7 @@ async function run({ work, out, only }) {
         record.add({
           id: item.id, ok: done.every((d) => d.ok), agree: new Set(done.map((d) => d.ok)).size === 1,
           seconds: (Date.now() - started) / 1000, verdicts: done.map((d) => d.ok), commands: [command.join(' ')],
+          ...cacheState(checkouts[0].env),
         });
         save();
         remove();
@@ -246,11 +307,15 @@ export function table({ head, toolchain, peakCommittedMiB, results }) {
   const rows = [...new Set(results.map((r) => r.id))].map((id) => {
     const of = results.filter((r) => r.id === id);
     const firsts = of.map((r) => r.firstResultSeconds).filter((v) => v !== null && v !== undefined);
-    return `| ${id} | ${of.length} | ${of.every((r) => r.ok) ? 'passed' : 'FAILED'} | ${firsts.length ? seconds(median(firsts)) : ''} | ${seconds(median(of.map((r) => r.seconds)))} | ${[...new Set(of.flatMap((r) => r.commands))].join('; ')} |`;
+    const last = of.at(-1);
+    const cache = `wrapper ${last.wrapper ?? '?'}, incremental ${last.incremental ?? '?'}${last.sccacheStats ? `, ${cacheCounts(last.sccacheStats)}` : ''}`;
+    return `| ${id} | ${of.length} | ${of.every((r) => r.ok) ? 'passed' : 'FAILED'} | ${firsts.length ? seconds(median(firsts)) : ''} | ${seconds(median(of.map((r) => r.seconds)))} | ${[...new Set(of.flatMap((r) => r.commands))].join('; ')} | ${cache} |`;
   });
   return [`Commit ${head}, ${toolchain}, peak committed memory ${peakCommittedMiB} MiB.`, '',
-    '| Row | Runs | Verdict | First test result (s) | End (s, median) | Command |', '| --- | --- | --- | --- | --- | --- |',
-    ...rows, '', `Go rule: ${JSON.stringify(decide(results))}`].join('\n');
+    '| Row | Runs | Verdict | First test result (s) | End (s, median) | Command | Cache state |', '| --- | --- | --- | --- | --- | --- | --- |',
+    ...rows, '',
+    ...results.filter((r) => r.sccacheStats).flatMap((r) => [`${r.id}: ${r.warmup}. sccache --show-stats:`, '',
+      '```text', r.sccacheStats.trimEnd(), '```', '']), `Go rule: ${JSON.stringify(decide(results))}`].join('\n');
 }
 
 async function main([command, ...rest]) {

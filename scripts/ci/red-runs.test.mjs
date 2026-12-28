@@ -53,6 +53,12 @@ test('an unknown check counts in the upper bound only', () => {
   assert.match(text, /harnesses: unknown \(w\)/);
 });
 
+test('web-e2e is also counted as not shown to reproduce', () => {
+  const row = (name) => ({ id: 1, day: 'd', branch: 'b', cls: 'candidate', checks: [{ name, failures: [], repro: { yes: true, why: 'w' } }] });
+  const text = report({ runs: [], rows: [row('web-e2e (3)'), row('lint')], superseded: 0 }, 0, false);
+  assert.match(text, /without taking web-e2e to reproduce: 1\/2 \(50%\)\./);
+});
+
 test('the report counts runs, landed trains and reproducible reds', () => {
   const runs = [
     { event: 'push', head_branch: 'train/a', head_sha: '1' },

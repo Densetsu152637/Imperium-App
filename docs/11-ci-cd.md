@@ -296,7 +296,8 @@ tree) with the toolchain its `rust-toolchain.toml` names, one package at a time 
 `cargo fmt --all` is too long a command for Windows, and refuses the push when a file is not
 formatted. It builds nothing and takes about a minute on this repository. It does not reach
 Dependabot or cloud sessions; the `lint` job stays the check of record.
-`scripts/ci/test-pre-push.sh` tests it, including a linked worktree and a branch without the hook.
+`scripts/ci/test-pre-push.sh` tests it, including a linked worktree and a branch without the hook;
+the `docs` job runs it on every pull request.
 
 ### Idle capacity
 
@@ -321,7 +322,12 @@ timed yet. It builds for hours, so run it only on an otherwise idle computer:
    to the same file, replacing the rows of a case run again and keeping the higher peak; a file of
    another commit or toolchain is refused. `list` shows the rows.
 4. `node scripts/measure-local-verify.mjs report <results.json>` gives the table with each row's
-   command, the toolchain, peak committed memory and the go rule.
+   command and cache state (compiler wrapper, incremental setting and, for sccache, its counts and
+   full statistics), the toolchain, peak committed memory and the go rule.
+
+Whatever the computer's cargo config names, only the rows called sccache use a compiler wrapper.
+Each of those runs its own sccache server (port 4227) on an empty cache under `<dir>`, warmed by the
+same commands on the unedited commit in another worktree; the computer's own cache is not touched.
 
 The go rule, fixed before timing: a pool is worth building only if the warm one-line edit of
 `imperium-core` reaches its first test result in under 3 minutes and in at most half the
@@ -354,10 +360,13 @@ A run cancelled with no failed or timed-out job was superseded and is not a fail
 
 1. Read every failed job of the run before pushing again: a push cancels the long jobs still
    running and hides what they would have said.
-2. **Infrastructure, time limit or a registered flake** ([flake register](flakes.md)): rerun the
-   failed jobs once (`gh run rerun <id> --failed`). Never rerun a leg that has not passed on a train
-   or release run in the last 7 days: it costs its whole time again. A second failure is a fault to
-   find.
+2. **Infrastructure, time limit or a registered flake** ([flake register](flakes.md)): rerun that
+   job, once. `gh run view <id> --json jobs` gives each job's `databaseId`;
+   `gh run rerun --job <databaseId>` reruns it and the jobs that need it, one such job after another.
+   `gh run rerun <id> --failed` reruns every failed job of the run, so use it only when every one of
+   them qualifies. Never rerun a leg that has not passed on a train or release run in the last 7
+   days: it costs its whole time again. A second failure is a fault to find. A candidate job that
+   passes on a rerun is not cleared: explain its failure or register it before the merge.
 3. **Candidate**: take each failing test by name. It belongs to the nodes of the train whose diff
    reaches the test; for a test that always runs because it scans the tree, to the nodes that
    changed what it scans. That node's writer fixes forward on the train. Split the train only when
@@ -373,7 +382,7 @@ fixes forward; the dependency bump the branch is named for does not touch them. 
 
 The runs of 1 to 28 December, classified: [docs/ci/red-trains.md](ci/red-trains.md).
 
-**A local pre-flight before a train push: not decided against.** The question was whether running
+**A local pre-flight before a train push: undecided.** The question was whether running
 `scripts/check-rust.sh` on the merged head before each train push would save red trains. The rule,
 fixed before counting, was to drop it if fewer than a third of the red train runs had every failing
 check reproducible on the maintainer's Windows computer. `red-runs.mjs` answers yes, no or unknown
@@ -385,14 +394,19 @@ runs of 1 to 28 December:
 | --- | --- | --- |
 | all 48 | 13 (27%) | 14 (29%) |
 | 41 with macOS legs left out | 16 (39%) | 19 (46%) |
+| the same, `web-e2e` not counted as yes | 8 (20%) | 19 (46%) |
 
-macOS legs do not block a merge or release, so the second row is the one that counts, and it is over
-a third: the rule does not drop the pre-flight. Two limits of the figure. "Yes" is itself an upper
-bound: `web-e2e` is taken to fail the same way on Windows (Playwright against a fake daemon) and was
-not run there, and the same holds for every Windows leg. And the rule counts every check, whereas
-`check-rust.sh` alone covers the `rust` and `lint` legs: only 3 of the 41 runs (7%) failed in
-nothing else. 59 of 100 failing tests failed on the Windows leg. No pre-flight receipts, register of
-failures of that computer or bisecting tool has been built.
+By the rule as written (every failing check of the red train runs) the share is under a third, upper
+bound included. Leaving macOS legs out, because they block no merge or release, is a reading of the
+rule made after counting and is for the owner to confirm. On that reading the share lies between 20%
+and 46%, on both sides of the threshold, so the figures decide nothing. `web-e2e` is assumed to fail
+the same way on Windows (Playwright against a fake daemon) and was not run there, and every Windows
+leg is taken to reproduce, although some failures depend on the hosted runner (short `RUNNER~1`
+paths, administrator rights); running the listed `web-e2e` failures on Windows would narrow the
+range. The rule also counts every check, whereas `check-rust.sh` alone covers the `rust` and `lint`
+legs: only 3 of the 41 runs (7%) failed in nothing else. 59 of 100 failing tests failed on the
+Windows leg. No pre-flight receipts, register of failures of that computer or bisecting tool has
+been built.
 
 ### A fault of the base branch
 

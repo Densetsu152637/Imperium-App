@@ -127,6 +127,12 @@ jobs:
         run: node --test scripts/ci/loc-report.test.mjs scripts/knob-prompt.test.mjs scripts/ncm-pin.test.mjs
       - name: Lookup evaluation runner tests
         run: node --test tools/lookup-eval/lookup-eval.test.mjs
+      - name: CI report and measurement script tests
+        run: node --test scripts/ci/base-faults.test.mjs scripts/ci/red-runs.test.mjs scripts/measure-local-verify.test.mjs scripts/idle-sample.test.mjs
+      # Here and not in `lint`, which a change to the hook alone does not run. The runner image has
+      # cargo and rustfmt; nothing is built.
+      - name: Pre-push hook tests
+        run: bash scripts/ci/test-pre-push.sh
       - name: Lines of code by crate and kind
         run: node scripts/ci/loc-report.mjs
 

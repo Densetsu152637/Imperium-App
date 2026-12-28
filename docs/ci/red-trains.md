@@ -14,6 +14,7 @@ run 52214018318, which was still in progress (a job tied to Linux, so no figure 
 - Landed trains: 15; train runs per landed train: 4.9.
 - Failed runs whose every failing check reproduces on the Windows computer: 13/48 (27%); counting unknown checks as reproducing (upper bound): 14/48 (29%).
 - The same with macOS legs left out (runs that had only macOS failures drop): 16/41 (39%); upper bound: 19/41 (46%).
+- The same without macOS legs and without taking web-e2e to reproduce: 8/41 (20%).
 - Failing tests (counted once per run) that failed on the Windows leg: 59/100 (59%).
 - Job logs that could not be read (their failures count as none parsed): 1.
 

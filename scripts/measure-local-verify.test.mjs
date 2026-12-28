@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { applyEdit, decide, plan, recorder, table } from './measure-local-verify.mjs';
+import { applyEdit, cacheState, decide, plan, recorder, rowEnvironment, table } from './measure-local-verify.mjs';
 
 test('the edits still find their lines, and revert to the same file', () => {
   const root = fileURLToPath(new URL('..', import.meta.url));
@@ -13,6 +13,40 @@ test('the edits still find their lines, and revert to the same file', () => {
     assert.notEqual(edited, text);
     assert.equal(applyEdit(edited, edit, true), text);
   }
+});
+
+test('only the sccache cases run a compiler wrapper, whatever the computer is set to', () => {
+  const computer = { RUSTC_WRAPPER: 'sccache' };
+  for (const item of plan()) {
+    const env = rowEnvironment(computer, item.env, 'w');
+    assert.equal(env.RUSTC_WRAPPER, item.id.includes('sccache') ? 'sccache' : '', item.id);
+    assert.equal(Boolean(item.seed), item.id.includes('sccache'), item.id);
+  }
+  // The parallel cases have no values of their own.
+  assert.deepEqual(cacheState(rowEnvironment(computer)), { wrapper: 'none', incremental: 'cargo default' });
+});
+
+test('the five one-line edits compile five different texts', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  for (const item of plan().filter((c) => c.id.startsWith('one-line edit'))) {
+    const edits = item.steps.filter((s) => s.measured);
+    let text = fs.readFileSync(`${root}/${edits[0].edit.file}`, 'utf8').replace(/\r\n/g, '\n');
+    const texts = new Set([text]);
+    for (const { edit, value } of edits) {
+      text = applyEdit(text, edit, false, value);
+      texts.add(text);
+    }
+    assert.equal(texts.size, 6);
+  }
+});
+
+test('the table names each row\'s cache state', () => {
+  const stats = 'Cache hits                       12\nCache misses                      3\n';
+  const text = table({ head: 'h', toolchain: 't', peakCommittedMiB: 1, results: [
+    { ...row('a', 1), wrapper: 'sccache', incremental: '0', sccacheStats: stats, warmup: 'empty cache' },
+  ] });
+  assert.match(text, /\| wrapper sccache, incremental 0, 12 hits, 3 misses \|/);
+  assert.match(text, /a: empty cache\. sccache --show-stats:/);
 });
 
 test('the plan times twenty checks and both crates both ways', () => {
