@@ -2278,6 +2278,55 @@ mod tests {
         assert_eq!(setup.next_mode(), ProfileMode::Shared);
     }
 
+    /// Answers `PerSession` while the browser's lock is free, which it is until the source was
+    /// read, and `after` once the import holds it.
+    #[derive(Debug)]
+    struct ChangedWhileReading {
+        instance: Arc<tokio::sync::Mutex<Option<Browser>>>,
+        after: ProfileMode,
+    }
+
+    impl crate::browser::cookies::BrowserPolicy for ChangedWhileReading {
+        fn mode(&self) -> ProfileMode {
+            match self.instance.try_lock() {
+                Ok(_) => ProfileMode::PerSession,
+                Err(_) => self.after,
+            }
+        }
+        fn unattended_turn(&self) -> bool {
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn an_import_is_refused_when_the_profile_setting_changes_while_the_source_is_read() {
+        for (after, own_profile, reason) in [
+            (ProfileMode::Shared, false, "previewed"),
+            (ProfileMode::Off, false, "cookies are off"),
+            (ProfileMode::Off, true, "cookies are off"),
+        ] {
+            let home = firefox_home();
+            let (setup, source, sets, data, _log) = importing(home.path(), false).await;
+            let policy = ChangedWhileReading {
+                instance: Arc::clone(&setup.instance),
+                after,
+            };
+            let setup = setup.with_policy(Arc::new(policy));
+            let preview = setup
+                .preview_import(data.path(), "example.com", &source)
+                .await
+                .unwrap();
+            assert_eq!(preview.target, ProfileMode::PerSession);
+            let refused = confirm(&setup, data.path(), &preview, own_profile)
+                .await
+                .unwrap_err();
+            assert!(refused.contains(reason), "{after:?}: {refused}");
+            assert!(sets.lock().unwrap().is_empty(), "{after:?}");
+            assert!(setup.instance.lock().await.is_some(), "{after:?}");
+            assert!(!setup.is_signed_in());
+        }
+    }
+
     #[tokio::test]
     async fn a_browser_that_refuses_the_cookies_is_not_quoted() {
         let home = firefox_home();

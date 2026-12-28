@@ -90,14 +90,14 @@ export function CookieImportView(props: CookieImportViewProps) {
               <legend>Browser and profile</legend>
               {sources.sources.map((one) => (
                 <label key={one.id}>
-                  <input type="radio" name="cookie-source" value={one.id} checked={source === one.id} onChange={() => props.onSource(one.id)} />
+                  <input type="radio" name="cookie-source" value={one.id} checked={source === one.id} disabled={busy} onChange={() => props.onSource(one.id)} />
                   {label(one)}
                 </label>
               ))}
             </fieldset>
             <label>
               Site
-              <input className="field" type="text" value={site} placeholder="example.com" spellCheck={false} onChange={(event) => props.onSite(event.currentTarget.value)} />
+              <input className="field" type="text" value={site} placeholder="example.com" spellCheck={false} disabled={busy} onChange={(event) => props.onSite(event.currentTarget.value)} />
             </label>
             <button type="submit" disabled={busy || !source || !site.trim()}>
               Look

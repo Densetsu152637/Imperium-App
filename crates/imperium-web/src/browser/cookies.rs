@@ -353,12 +353,21 @@ impl BrowserSetup {
         let imported = params.len();
 
         let mut guard = self.instance.lock().await;
-        // Looked at again under the lock an opt-out takes.
-        if self.opted_out() {
+        // Looked at again under the lock an opt-out takes: reading can take long (a system key
+        // prompt), and the setting is read live.
+        let mode = self.next_mode();
+        if mode == ProfileMode::Off {
             return Err(OFF_REFUSED.into());
         }
+        if !own_profile && mode != preview.target {
+            return Err(CHANGED_REFUSED.into());
+        }
         let had_own = own_profile && self.cookies.own_profile.swap(true, Ordering::SeqCst);
-        let target = self.next_mode();
+        let target = if own_profile {
+            ProfileMode::PerSession
+        } else {
+            mode
+        };
         // A browser already open in another profile is closed, so the next one is the target's.
         if self.cookies.opened().is_some_and(|mode| mode != target)
             && let Some(mut browser) = guard.take()

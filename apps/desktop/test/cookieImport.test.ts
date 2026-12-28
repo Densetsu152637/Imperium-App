@@ -14,7 +14,7 @@ await import(new URL("../../../packages/ui/test/register.mjs", import.meta.url).
 const { CookieImportView } = await import("../src/panels/CookieImportDialog.tsx");
 
 type Props = Parameters<typeof CookieImportView>[0];
-type Node = { type: unknown; props: { children?: ReactNode; footer?: ReactNode; type?: string; value?: string; onClick?: () => void; onChange?: (event: unknown) => void } };
+type Node = { type: unknown; props: { children?: ReactNode; footer?: ReactNode; type?: string; value?: string; disabled?: boolean; onClick?: () => void; onChange?: (event: unknown) => void } };
 
 const listed: CookieSources = {
   target: "shared",
@@ -121,4 +121,10 @@ test("a session with cookies off is told so and offered no import", () => {
   const off = { sources: { ...listed, target: "off" as const }, preview };
   assert.match(markup(off), /Cookies are off for this session/);
   assert.equal(importButtons(off).length, 0);
+});
+
+test("while a look or an import runs, the source and the site cannot be changed", () => {
+  const inputs = (busy: boolean) => elements(CookieImportView(view({ busy }))).filter((one) => one.type === "input" && (one.props.type === "radio" || one.props.type === "text"));
+  assert.deepEqual(inputs(true).map((one) => one.props.disabled), [true, true, true]);
+  assert.deepEqual(inputs(false).map((one) => one.props.disabled), [false, false, false]);
 });
