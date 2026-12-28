@@ -307,6 +307,29 @@ rule, fixed on 28 December 2026 before the first sample: **add the class only if
 day have 12 or more idle cores**, on the median day of at least a week. An hour with fewer than 45
 samples does not count. No week of samples has been taken yet.
 
+### Timing local verification
+
+`scripts/measure-local-verify.mjs` times warm against fresh local verification. Nothing has been
+timed yet. It builds for hours, so run it only on an otherwise idle computer:
+
+1. Take one exclusive cpu lease for the whole run, and stop other builds.
+2. In a clean checkout on an up-to-date toolchain (`rustup update`, the channel of
+   `rust-toolchain.toml` as CI installs it), with `sccache` and `cargo-nextest` on `PATH`.
+3. `node scripts/measure-local-verify.mjs run --work <dir> --out <results.json>`, with `<dir>` a
+   scratch folder on the repository's disk (it holds the worktrees and build folders, which are
+   removed afterwards). `--only edit`, `full`, `incremental` or `parallel` runs one group and adds
+   to the same file; `list` shows the rows.
+4. `node scripts/measure-local-verify.mjs report <results.json>` gives the table with each row's
+   command, the toolchain, peak committed memory and the go rule.
+
+The go rule, fixed before timing: a pool is worth building only if the warm one-line edit of
+`imperium-core` reaches its first test result in under 3 minutes and in at most half the
+fresh-worktree time, and the warm full check is at least 4 minutes shorter than the fresh one. Two
+checkouts only at 1.6 times the throughput of one or better, with equal verdicts; the sccache
+base-directory rival wins within 20 percent. The `imperium-cli` rows are reported and decide
+nothing. For the mode of candidate builds, compare the five no-op checks (fixed seconds) and the
+five one-line edits (marginal seconds) with incremental compilation on and off.
+
 ### A red release train
 
 A train run is a CI run of a push to `train/**` or of a pull request from `release/*`.

@@ -1,0 +1,254 @@
+#!/usr/bin/env node
+// Times warm against fresh local verification of this repository (docs/11, "Timing local
+// verification"). It builds a lot: run it only on an otherwise idle computer, under one exclusive
+// cpu lease, with the toolchain of rust-toolchain.toml.
+//   node scripts/measure-local-verify.mjs list
+//   node scripts/measure-local-verify.mjs run --work <dir> --out <results.json> [--only <group>]
+//   node scripts/measure-local-verify.mjs report <results.json>
+// --work holds the scratch worktrees and every build directory; it must be on the disk of the
+// repository. Groups: edit, full, incremental, parallel. It removes the worktrees it made.
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { committedMiB } from './idle-sample.mjs';
+
+// The go rule, fixed before any timing.
+export const GO = { firstResultSeconds: 180, firstResultShare: 0.5, fullSavingSeconds: 240, throughput: 1.6, rival: 0.2 };
+
+const CORE = { file: 'crates/imperium-core/src/lib.rs', after: 'pub fn run_limit_if_asked() {' };
+const CLI = { file: 'crates/imperium-cli/src/main.rs', after: 'fn run(cli: Cli) -> anyhow::Result<()> {' };
+const MARKER = '    std::hint::black_box(0u8);';
+
+const cargo = (...args) => ['cargo', ...args];
+const clippy = (pkg) => cargo('clippy', '-p', pkg, '--all-targets', '--locked', '--', '-D', 'warnings');
+const tests = (pkg, ...names) => cargo('test', '-p', pkg, '--locked', ...names.flatMap((n) => ['--test', n]));
+const FULL = ['bash', 'scripts/check-rust.sh'];
+const NEXTEST = cargo('nextest', 'run', '--workspace', '--locked');
+
+// A step: {edit?, revert?, ref?, commands, measured}. Steps of one case share its checkout and
+// build directory; an unmeasured step warms them.
+export function plan() {
+  const cases = [];
+  const add = (group, id, options, steps) => cases.push({ group, id, env: {}, ...options, steps });
+  const warmup = (commands) => ({ commands, measured: false });
+  for (const [crate, edit, names] of [['imperium-core', CORE, ['budgets', 'checkpoints']], ['imperium-cli', CLI, ['version']]]) {
+    const commands = [clippy(crate), tests(crate, ...names)];
+    add('edit', `${crate} fresh worktree with sccache`, { env: { RUSTC_WRAPPER: 'sccache', CARGO_INCREMENTAL: '0' } },
+      [{ edit, commands, measured: true }]);
+    add('edit', `${crate} warm checkout`, {}, [warmup(commands), { edit, commands, measured: true }]);
+  }
+  add('full', 'check-rust.sh fresh', {}, [{ commands: [FULL], measured: true }]);
+  add('full', 'check-rust.sh warm', {}, [warmup([FULL]), { edit: CORE, commands: [FULL], measured: true }]);
+  add('full', 'nextest warm', {}, [warmup([NEXTEST]), { edit: CORE, commands: [NEXTEST], measured: true }]);
+  const build = cargo('build', '--workspace', '--all-targets', '--locked');
+  add('full', 'apply, build, revert, build', {}, [warmup([build]),
+    { edit: CORE, commands: [build], measured: true }, { revert: CORE, commands: [build], measured: true }]);
+  add('full', 'checkout away, build, back, build', {}, [warmup([build]),
+    { ref: 'HEAD~1', commands: [build], measured: true }, { ref: 'HEAD', commands: [build], measured: true }]);
+  // The rival of a fixed-path pool: a second worktree filled from sccache with a base directory.
+  const rival = { RUSTC_WRAPPER: 'sccache', CARGO_INCREMENTAL: '0', SCCACHE_BASEDIRS: '{work}' };
+  add('full', 'sccache base directory, first worktree', { env: rival }, [warmup([build])]);
+  add('full', 'sccache base directory, second worktree', { env: rival }, [{ edit: CORE, commands: [build], measured: true }]);
+  for (const incremental of ['1', '0']) {
+    const env = { CARGO_INCREMENTAL: incremental };
+    const check = cargo('check', '-p', 'imperium-core', '--locked');
+    add('incremental', `no-op check, incremental ${incremental}`, { env },
+      [warmup([check]), ...Array.from({ length: 5 }, () => ({ commands: [check], measured: true }))]);
+    add('incremental', `one-line edit, incremental ${incremental}`, { env },
+      [warmup([check]), ...Array.from({ length: 5 }, (_, i) => ({ [i % 2 ? 'revert' : 'edit']: CORE, commands: [check], measured: true }))]);
+  }
+  return cases;
+}
+
+// The parallel cases: N checkouts at once, each running the same tests, and one test target five
+// times at once in one checkout.
+export const PARALLEL = [
+  { id: '1 checkout at -j 24', checkouts: 1, jobs: 24 },
+  { id: '2 checkouts at -j 12', checkouts: 2, jobs: 12 },
+  { id: '4 checkouts at -j 6', checkouts: 4, jobs: 6 },
+  { id: 'one test target five times in parallel', checkouts: 1, jobs: 24, copies: 5 },
+];
+const parallelCommand = (jobs) => tests('imperium-core', 'budgets', 'checkpoints').concat('-j', String(jobs));
+
+export function applyEdit(text, { after }, remove = false) {
+  const lines = text.split('\n');
+  const at = lines.findIndex((line) => line.trimEnd() === after);
+  if (at < 0) throw new Error(`no line "${after}" to edit after`);
+  const has = lines[at + 1] === MARKER;
+  if (remove && has) lines.splice(at + 1, 1);
+  if (!remove && !has) lines.splice(at + 1, 0, MARKER);
+  return lines.join('\n');
+}
+
+export const median = (list) => {
+  const sorted = [...list].sort((a, b) => a - b);
+  return (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
+};
+
+// results: [{id, ok, seconds, firstResultSeconds}], one per measured step (the steps of a case in
+// order). Returns the verdict of the go rule, or what is missing.
+export function decide(results) {
+  const first = (id) => results.find((r) => r.id === id && r.ok);
+  const fresh = first('imperium-core fresh worktree with sccache');
+  const warm = first('imperium-core warm checkout');
+  const fullFresh = first('check-rust.sh fresh');
+  const fullWarm = first('check-rust.sh warm');
+  if (!fresh?.firstResultSeconds || !warm?.firstResultSeconds || !fullFresh || !fullWarm) {
+    return { decided: false, why: 'a passing row of the go rule is missing' };
+  }
+  const targeted = warm.firstResultSeconds < GO.firstResultSeconds
+    && warm.firstResultSeconds <= GO.firstResultShare * fresh.firstResultSeconds;
+  const full = fullFresh.seconds - fullWarm.seconds >= GO.fullSavingSeconds;
+  const one = first('1 checkout at -j 24');
+  const two = first('2 checkouts at -j 12');
+  const second = first('sccache base directory, second worktree');
+  const build = first('apply, build, revert, build');
+  return {
+    decided: true,
+    pool: targeted && full,
+    targeted,
+    full,
+    // Throughput: two checkouts finish two runs in the time of one of them.
+    twoCheckouts: one && two ? (2 * one.seconds) / two.seconds >= GO.throughput && two.agree : null,
+    // The rival wins when a second worktree from sccache is within 20% of the fixed-path build.
+    rivalWins: second && build ? second.seconds <= build.seconds * (1 + GO.rival) : null,
+  };
+}
+
+const RESULT_LINE = /^(test \S.* \.\.\. |\s+(PASS|FAIL) \[)/m;
+
+function execute(command, { cwd, env }) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    let firstResult = null;
+    const child = spawn(command[0], command.slice(1), { cwd, env, stdio: ['ignore', 'pipe', 'inherit'] });
+    child.stdout.on('data', (chunk) => {
+      if (firstResult === null && RESULT_LINE.test(String(chunk))) firstResult = Date.now();
+    });
+    child.on('error', () => resolve({ code: 1, started, ended: Date.now(), firstResult }));
+    child.on('close', (code) => resolve({ code, started, ended: Date.now(), firstResult }));
+  });
+}
+
+// The commands of one step one after another; times are from the step's start.
+async function step(commands, options) {
+  const started = Date.now();
+  let firstResult = null;
+  let ok = true;
+  for (const command of commands) {
+    const done = await execute(command, options);
+    firstResult ??= done.firstResult;
+    if (done.code !== 0) {
+      ok = false;
+      break;
+    }
+  }
+  return {
+    ok,
+    seconds: (Date.now() - started) / 1000,
+    firstResultSeconds: firstResult === null ? null : (firstResult - started) / 1000,
+  };
+}
+
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+
+async function run({ work, out, only }) {
+  const repo = git(process.cwd(), 'rev-parse', '--show-toplevel');
+  const root = path.resolve(work);
+  if (path.parse(root).root.toLowerCase() !== path.parse(path.resolve(repo)).root.toLowerCase()) {
+    throw new Error('--work must be on the disk of the repository');
+  }
+  fs.mkdirSync(root, { recursive: true });
+  const results = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')).results : [];
+  const head = git(repo, 'rev-parse', 'HEAD');
+  const toolchain = execFileSync('rustc', ['-V'], { cwd: repo, encoding: 'utf8' }).trim();
+  let peak = 0;
+  const memory = setInterval(() => { peak = Math.max(peak, Number(committedMiB()) || 0); }, 15_000);
+  const save = () => fs.writeFileSync(out, JSON.stringify({ head, toolchain, peakCommittedMiB: peak, results }, null, 2));
+  const made = [];
+  const checkout = (name) => {
+    const dir = path.join(root, `wt-${name}`);
+    const target = path.join(root, `target-${name}`);
+    fs.rmSync(target, { recursive: true, force: true });
+    git(repo, 'worktree', 'add', '--quiet', '--detach', '--force', dir, head);
+    made.push({ dir, target });
+    return { dir, env: { ...process.env, CARGO_TARGET_DIR: target, IMPERIUM_HOME: path.join(root, `home-${name}`) } };
+  };
+  const remove = () => {
+    for (const { dir, target } of made.splice(0)) {
+      git(repo, 'worktree', 'remove', '--force', dir);
+      fs.rmSync(target, { recursive: true, force: true });
+    }
+  };
+  try {
+    for (const [index, item] of plan().entries()) {
+      if (only && item.group !== only) continue;
+      const { dir, env } = checkout(index);
+      for (const [name, value] of Object.entries(item.env)) env[name] = value.replace('{work}', root);
+      for (const next of item.steps) {
+        const edit = next.edit ?? next.revert;
+        if (edit) {
+          const file = path.join(dir, edit.file);
+          fs.writeFileSync(file, applyEdit(fs.readFileSync(file, 'utf8'), edit, Boolean(next.revert)));
+        }
+        if (next.ref) git(dir, 'checkout', '--quiet', '--detach', next.ref === 'HEAD' ? head : `${head}~1`);
+        const done = await step(next.commands, { cwd: dir, env });
+        if (next.measured) {
+          results.push({ id: item.id, ...done, commands: next.commands.map((c) => c.join(' ')), env: item.env });
+          save();
+        }
+      }
+      remove();
+    }
+    if (!only || only === 'parallel') {
+      for (const item of PARALLEL) {
+        const checkouts = Array.from({ length: item.checkouts }, (_, i) => checkout(`parallel-${i}`));
+        const command = parallelCommand(item.jobs);
+        for (const { dir, env } of checkouts) await step([command.concat('--no-run')], { cwd: dir, env });
+        const started = Date.now();
+        const runs = checkouts.flatMap(({ dir, env }) =>
+          Array.from({ length: item.copies ?? 1 }, () => step([command], { cwd: dir, env })));
+        const done = await Promise.all(runs);
+        results.push({
+          id: item.id, ok: done.every((d) => d.ok), agree: new Set(done.map((d) => d.ok)).size === 1,
+          seconds: (Date.now() - started) / 1000, verdicts: done.map((d) => d.ok), commands: [command.join(' ')],
+        });
+        save();
+        remove();
+      }
+    }
+  } finally {
+    clearInterval(memory);
+    remove();
+  }
+}
+
+export function table({ head, toolchain, peakCommittedMiB, results }) {
+  const seconds = (value) => (value === null || value === undefined ? '' : value.toFixed(1));
+  const rows = [...new Set(results.map((r) => r.id))].map((id) => {
+    const of = results.filter((r) => r.id === id);
+    const firsts = of.map((r) => r.firstResultSeconds).filter((v) => v !== null && v !== undefined);
+    return `| ${id} | ${of.length} | ${of.every((r) => r.ok) ? 'passed' : 'FAILED'} | ${firsts.length ? seconds(median(firsts)) : ''} | ${seconds(median(of.map((r) => r.seconds)))} | ${[...new Set(of.flatMap((r) => r.commands))].join('; ')} |`;
+  });
+  return [`Commit ${head}, ${toolchain}, peak committed memory ${peakCommittedMiB} MiB.`, '',
+    '| Row | Runs | Verdict | First test result (s) | End (s, median) | Command |', '| --- | --- | --- | --- | --- | --- |',
+    ...rows, '', `Go rule: ${JSON.stringify(decide(results))}`].join('\n');
+}
+
+async function main([command, ...rest]) {
+  const value = (name) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined);
+  if (command === 'list') {
+    for (const c of plan()) console.log(`${c.group}: ${c.id}: ${c.steps.filter((s) => s.measured).length} timing(s)`);
+    for (const p of PARALLEL) console.log(`parallel: ${p.id}: 1 timing(s)`);
+  } else if (command === 'run' && value('--work') && value('--out')) {
+    await run({ work: value('--work'), out: value('--out'), only: value('--only') });
+  } else if (command === 'report' && rest[0]) {
+    console.log(table(JSON.parse(fs.readFileSync(rest[0], 'utf8'))));
+  } else {
+    console.error('usage: measure-local-verify.mjs list | run --work <dir> --out <file> [--only <group>] | report <file>');
+    process.exitCode = 2;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));
