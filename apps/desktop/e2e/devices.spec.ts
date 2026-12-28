@@ -100,7 +100,7 @@ test("turning it on asks once with what the relay sees, and Pair a phone then wo
   const pair = settings.getByRole("button", { name: "Pair a phone" });
   await expect(pair).toBeDisabled();
   await settings.getByRole("switch", { name: AWAY }).click();
-  const ask = page.getByRole("dialog", { name: "Use your devices away from home?" });
+  const ask = page.getByRole("alertdialog", { name: "Use your devices away from home?" });
   await expect(ask).toContainText("metadata linked to your account");
   await ask.getByRole("button", { name: "I accept, turn on" }).click();
   await expect(settings.getByRole("switch", { name: AWAY })).toBeChecked();
