@@ -17,7 +17,7 @@
 //! passes [`Spec::env`] as the whole environment. A missing working folder falls back to
 //! `$HOME` silently, so [`Pty::spawn`] checks the folder itself.
 
-#![warn(missing_docs)]
+#![warn(unreachable_pub, missing_docs)]
 
 #[cfg(unix)]
 mod freeze;
