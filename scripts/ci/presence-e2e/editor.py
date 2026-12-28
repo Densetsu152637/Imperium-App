@@ -14,11 +14,12 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 import drive
 import normal_start
-from drive import check, log, scenario
+from drive import Atspi, Failed, check, log, scenario
+from gi.repository import GLib
 
 # The refusal of a call the daemon does not let this client make.
 FORBIDDEN = -32005
@@ -52,6 +53,31 @@ def protocol_version() -> "tuple[str, str]":
     return found[1], found[2]
 
 
+def on_screen() -> List[str]:
+    """What each visible node of the app says, for a failed save."""
+    said: List[str] = []
+    for node in normal_start.nodes():
+        try:
+            if node.get_state_set().contains(Atspi.StateType.SHOWING):
+                text = " ".join(normal_start.words(node).split())
+                if text:
+                    said.append(f"{node.get_role_name()}: {text[:200]}")
+        except GLib.Error:
+            continue
+    return said
+
+
+def report(target: Path) -> None:
+    """What a failed save left: the file, the window, and what the app and daemon logged."""
+    log(f"the file starts: {target.read_text()[:200]!r}")
+    log("the window shows:" + "".join(f"\n  {line}" for line in on_screen()[:300]))
+    for name, wanted in (("app-editor.log", r""), ("daemon.log", r"(?i)files|mod|refus|warn|error")):
+        source = drive.LOGS / name
+        lines = source.read_text(errors="replace").splitlines() if source.exists() else []
+        kept = [line for line in lines if re.search(wanted, line)][-60:]
+        log(f"{name}:" + "".join(f"\n  {line[:300]}" for line in kept))
+
+
 def run(project: Path, session: str) -> None:
     """Runs the editor's scenarios. `project` holds src/lib.rs, a root of `session`."""
     target = project / "src/lib.rs"
@@ -64,12 +90,21 @@ def run(project: Path, session: str) -> None:
             normal_start.named("Matching files")
             normal_start.xdotool("key", "Return")
             normal_start.click(normal_start.named("Contents of lib.rs"))
-            normal_start.xdotool("key", "ctrl+Home")
-            normal_start.xdotool("type", "--delay", "40", MARKER)
-            normal_start.xdotool("key", "Return", "ctrl+s")
-            normal_start.wait_for(
-                "the saved file", lambda: target.read_text().startswith(MARKER + "\n")
-            )
+            try:
+                normal_start.xdotool("key", "ctrl+Home")
+                normal_start.xdotool("type", "--delay", "40", MARKER)
+                normal_start.xdotool("key", "Return")
+                normal_start.wait_for(
+                    "the typed text as unsaved changes",
+                    lambda: any("Unsaved changes" in line for line in on_screen()),
+                )
+                normal_start.xdotool("key", "ctrl+s")
+                normal_start.wait_for(
+                    "the saved file", lambda: target.read_text().startswith(MARKER + "\n")
+                )
+            except Failed:
+                report(target)
+                raise
             check("// the twelfth line" in target.read_text(), "the rest of the file was lost")
 
     def spawn_marked() -> None:
