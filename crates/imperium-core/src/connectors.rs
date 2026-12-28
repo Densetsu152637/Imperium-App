@@ -1098,4 +1098,133 @@ mod tests {
         server.set_oauth("app", Some(ours), None);
         assert!(own_references("gh", &server, None).is_ok());
     }
+
+    /// An MCP server that wants a sign-in and its authorization server, on one loopback port.
+    async fn fake_sign_in_server() -> String {
+        use axum::Json;
+        use axum::http::{StatusCode, header};
+        use axum::routing::{get, post};
+        use serde_json::json;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let resource = json!({
+            "resource": format!("{base}/mcp"),
+            "authorization_servers": [base],
+        });
+        let metadata = json!({
+            "issuer": base,
+            "authorization_endpoint": format!("{base}/authorize"),
+            "token_endpoint": format!("{base}/token"),
+            "code_challenge_methods_supported": ["S256"],
+        });
+        let token = json!({
+            "access_token": "at", "token_type": "Bearer", "expires_in": 3600,
+            "refresh_token": "rt", "scope": "files:read",
+        });
+        let router = axum::Router::new()
+            .route(
+                "/mcp",
+                post(|| async {
+                    (
+                        StatusCode::UNAUTHORIZED,
+                        [(header::WWW_AUTHENTICATE, "Bearer")],
+                    )
+                }),
+            )
+            .route(
+                "/.well-known/oauth-protected-resource/mcp",
+                get(Json(resource)),
+            )
+            .route(
+                "/.well-known/oauth-authorization-server",
+                get(Json(metadata)),
+            )
+            .route("/token", post(Json(token)));
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        format!("{base}/mcp")
+    }
+
+    /// The query of a sign-in URL, by name.
+    fn query(address: &str) -> HashMap<String, String> {
+        reqwest::Url::parse(address)
+            .unwrap()
+            .query_pairs()
+            .map(|(name, value)| (name.into_owned(), value.into_owned()))
+            .collect()
+    }
+
+    /// What the user's browser does with a sign-in URL, then waits for the sign-in to end.
+    async fn finish_sign_in(state: &DaemonState, name: &str, address: &str) {
+        let asked = query(address);
+        let task = state
+            .connector_status()
+            .sign_ins()
+            .remove(name)
+            .unwrap()
+            .task;
+        let back = format!("{}?code=c&state={}", asked["redirect_uri"], asked["state"]);
+        reqwest::get(back).await.unwrap();
+        task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_missing_scope_is_listed_asked_for_at_login_and_cleared_by_it() {
+        use imperium_config::{Config, Layer, MemorySecrets};
+        use imperium_mcp::TokenSource;
+        use imperium_protocol::methods::McpLoginParams;
+
+        let url = fake_sign_in_server().await;
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::under(home.path());
+        let file = paths.user_config_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            format!(
+                "[mcp.servers.docs]\nurl = \"{url}\"\n\
+                 [mcp.servers.docs.oauth]\nclient_id = \"my-app\"\n"
+            ),
+        )
+        .unwrap();
+        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        let state =
+            DaemonState::with_secrets(paths, settings, None, Arc::new(MemorySecrets::new()));
+        let row = |state: &DaemonState| {
+            list(state)
+                .servers
+                .into_iter()
+                .find(|server| server.name == "docs")
+                .unwrap()
+                .status
+        };
+        let params = || McpLoginParams {
+            name: "docs".into(),
+        };
+
+        let first = login(Arc::clone(&state), params()).await.unwrap();
+        finish_sign_in(&state, "docs", &first.authorization_url).await;
+        assert_eq!(row(&state).sign_in.as_deref(), Some("signed_in"));
+        assert_eq!(row(&state).needs_scope, None);
+
+        // A session's call was refused for lacking a scope: it is noted on the shared source.
+        state
+            .connector_status()
+            .oauth_source("docs", state.secrets())
+            .insufficient_scope(&url, "files:write");
+        assert_eq!(row(&state).needs_scope.as_deref(), Some("files:write"));
+
+        let again = login(Arc::clone(&state), params()).await.unwrap();
+        assert_eq!(
+            query(&again.authorization_url)
+                .get("scope")
+                .map(String::as_str),
+            Some("files:read files:write")
+        );
+        finish_sign_in(&state, "docs", &again.authorization_url).await;
+        assert_eq!(row(&state).sign_in.as_deref(), Some("signed_in"));
+        assert_eq!(row(&state).needs_scope, None);
+    }
 }
