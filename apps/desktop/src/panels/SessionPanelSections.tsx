@@ -1,11 +1,10 @@
 import { Bot, GitBranch, Play, Square } from "lucide-react";
 import { DispatchPreviews } from "../pool/DispatchPreview";
 import { ProjectIcon } from "../environments/projectIcons";
-import { Notice, ToolGroup, Tooltip } from "@imperium/ui";
-import { ProgramCard } from "./ProgramCard";
+import { Notice, Tooltip } from "@imperium/ui";
 import type { useFollowScroll } from "../sessions/useFollowScroll";
 import { WaitLine } from "../components/WaitLine";
-import { agentName, authoredPackages, escapeHidden, sessionTitle, type groupToolRuns, type describeWait } from "@imperium/client";
+import { agentName, authoredPackages, escapeHidden, sessionTitle, type describeWait, type TranscriptItem, type TranscriptView } from "@imperium/client";
 import { BudgetSendPrompts } from "./BudgetSendPrompts";
 import { ModelSuggestionCard } from "./ModelSuggestionCard";
 import { StatusBadge } from "./StatusBadge";
@@ -13,7 +12,7 @@ import { ToolFailureCounter } from "./ToolFailureCounter";
 import { startedByNote } from "../sessions/agents";
 import { branchNote } from "../sessions/branches";
 import { SignerNote } from "../sessions/SignerNote";
-import { EntryView } from "./SessionEntries";
+import { EntryView, TranscriptRow } from "./SessionEntries";
 import type { SessionPanelProps } from "./SessionPanel";
 
 type SessionHeaderProps = Pick<SessionPanelProps, "session" | "icons" | "onStop" | "onResumeNow"> & {
@@ -118,45 +117,42 @@ export function SessionNotes({ session, titleOf = () => null, onOpenSession, onV
 }
 
 type SessionTranscriptProps = Pick<SessionPanelProps, "session" | "client" | "onSetModel" | "onRespond" | "onAlwaysAllow" | "onAnswer" | "onOpenAgent" | "onBranch" | "toolEffects" | "onStop" | "onResumeNow" | "budgetPrompts" | "offline"> & {
-  items: ReturnType<typeof groupToolRuns<SessionPanelProps["session"]["entries"][number]>>;
+  items: TranscriptItem<SessionPanelProps["session"]["entries"][number]>[];
+  level: TranscriptView;
   conversation: ReturnType<typeof useFollowScroll>["ref"];
   rendered: boolean; archived: boolean; wait: ReturnType<typeof describeWait>; stoppable: boolean;
 };
 export function SessionTranscript({ session, client = null, onSetModel, onRespond, onAlwaysAllow, onAnswer,
-  onOpenAgent, onBranch, toolEffects, onStop, onResumeNow, budgetPrompts = [], offline, items, conversation,
+  onOpenAgent, onBranch, toolEffects, onStop, onResumeNow, budgetPrompts = [], offline, items, level, conversation,
   rendered, archived, wait, stoppable }: SessionTranscriptProps) {
   return (
     <div className="conversation" aria-live="polite" ref={conversation}>
       <AuthoredPackages entries={session.entries} />
-      {items.map((item) =>
-        item.kind === "tools" ? (
-          <ToolGroup key={item.index} calls={item.calls} />
-        ) : item.kind === "program" ? (
-          <ProgramCard key={item.index} program={item.program} calls={item.calls} />
-        ) : item.entry.kind === "suggestion" ? (
-          <ModelSuggestionCard
-            key={item.index}
-            entry={item.entry}
-            sessionId={session.summary.session_id}
-            client={client}
-            onSetModel={(model) => onSetModel(model).catch(() => null)}
-          />
-        ) : (
-          <EntryView
-            key={item.index}
-            entry={item.entry}
-            rendered={rendered}
-            onRespond={onRespond}
-            onAlwaysAllow={onAlwaysAllow}
-            onAnswer={onAnswer}
-            onOpenAgent={onOpenAgent}
-            agentName={(id) => agentName(session, id)}
-            onBranch={archived ? undefined : onBranch}
-            capped={session.summary.capped === true}
-            toolEffects={toolEffects}
-          />
-        ),
-      )}
+      {items.map((item) => (
+        <TranscriptRow
+          key={item.index}
+          item={item}
+          level={level}
+          draw={(entry) =>
+            entry.kind === "suggestion" ? (
+              <ModelSuggestionCard entry={entry} sessionId={session.summary.session_id} client={client} onSetModel={(model) => onSetModel(model).catch(() => null)} />
+            ) : (
+              <EntryView
+                entry={entry}
+                rendered={rendered}
+                onRespond={onRespond}
+                onAlwaysAllow={onAlwaysAllow}
+                onAnswer={onAnswer}
+                onOpenAgent={onOpenAgent}
+                agentName={(id) => agentName(session, id)}
+                onBranch={archived ? undefined : onBranch}
+                capped={session.summary.capped === true}
+                toolEffects={toolEffects}
+              />
+            )
+          }
+        />
+      ))}
       {session.sent && <div className="message user prose pending">{session.sent.text}</div>}
       {wait ? (
         <WaitLine

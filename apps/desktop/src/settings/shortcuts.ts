@@ -13,6 +13,7 @@ export type ShortcutId =
   | "voice.stopSpeaking"
   | "session.next"
   | "session.previous"
+  | "transcript.cycle"
   | "panel.projects.toggle"
   | "panel.review.toggle"
   | "panel.models.toggle"
@@ -66,6 +67,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
   { id: "session.stop", label: "Stop or resume session", description: "Stop the running session, or resume a stopped one.", default: "Mod+." },
   { id: "session.next", label: "Next session", description: "Switch to the next open session in the list (archived ones are skipped).", default: "Mod+PageDown" },
   { id: "session.previous", label: "Previous session", description: "Switch to the previous open session in the list.", default: "Mod+PageUp" },
+  { id: "transcript.cycle", label: "Session output level", description: "Show more or less of the agent's work in this session: Summary, Normal, Thinking, Verbose.", default: "Mod+O" },
   { id: "panel.projects.toggle", label: "Projects panel", description: "Show or hide the Projects panel.", default: "Mod+Shift+E" },
   { id: "panel.review.toggle", label: "Review panel", description: "Show or hide the Review panel.", default: "Mod+Shift+D" },
   { id: "panel.models.toggle", label: "Models panel", description: "Show or hide the Models panel.", default: "Mod+Shift+M" },

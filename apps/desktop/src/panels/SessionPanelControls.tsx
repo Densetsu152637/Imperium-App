@@ -6,7 +6,10 @@ import { describeUsage, formatShare, indicator, modelSpec } from "../models/budg
 import { Badge, Tooltip } from "@imperium/ui";
 import { IconButton } from "../components/IconButton";
 import { Switch } from "../components/Switch";
-import { ROOT, breakdownUsed, describeUse, formatCost, formatCount, formatTokens, totals, type Entry, type SessionState } from "@imperium/client";
+import { ROOT, TRANSCRIPT_VIEWS, breakdownUsed, describeUse, formatCost, formatCount, formatTokens, totals, transcriptViewLabel, type Entry, type SessionState } from "@imperium/client";
+import { useId } from "react";
+import { useSettings } from "../settings/settings";
+import { sessionViews, useChosenView } from "../sessions/transcriptLevel";
 import { reasoningAvailable } from "../sessions/effort";
 import { sessionModeOf } from "../sessions/sessionMode";
 import { CompareForm } from "./ComparePanel";
@@ -89,6 +92,7 @@ export function SessionDrawer({ session, models, localModels, onCompare, onSetRe
               <Switch checked={rendered} onChange={setRendered} label="Render Markdown" />
               Render Markdown
             </label>
+            <SessionOutputChoice sessionId={session.summary.session_id} />
             <p className="muted">
               <Tooltip text={session.summary.project_dir} tapToShow>
                 <span tabIndex={0}>{projectName(session.summary.project_dir)} · {session.summary.isolation}</span>
@@ -106,6 +110,27 @@ export function SessionDrawer({ session, models, localModels, onCompare, onSetRe
         </div>
       )}
     </section>
+  );
+}
+
+/** How much of the work this session shows; "As in Settings" follows Settings → General → Chat. */
+function SessionOutputChoice({ sessionId }: { sessionId: string }) {
+  const fromSettings = useSettings().transcriptView;
+  const chosen = useChosenView(sessionId);
+  const name = useId();
+  const options = [{ value: null, label: "As in Settings", description: `Now ${transcriptViewLabel(fromSettings)}.` }, ...TRANSCRIPT_VIEWS];
+  return (
+    <fieldset className="session-output">
+      <legend>Session output</legend>
+      {options.map(({ value, label, description }) => (
+        <label key={label}>
+          <input type="radio" name={name} checked={chosen === value} onChange={() => sessionViews.set(sessionId, value)} />
+          <span>
+            {label} <span className="muted">{description}</span>
+          </span>
+        </label>
+      ))}
+    </fieldset>
   );
 }
 

@@ -30,8 +30,10 @@ import {
   formatResumeTime,
   totals,
   type SessionState,
-  groupToolRuns,
-  itemForEntry,
+  authoredPackages,
+  transcriptItemForEntry,
+  transcriptItems,
+  type TranscriptItem,
   describeWait,
   type Residency,
 } from "@imperium/client";
@@ -56,6 +58,7 @@ import { HandoverControls } from "./HandoverControls";
 import { LabelledBanner } from "./LabelledBanner";
 import { SessionHeader, SessionNotices, SessionNotes, SessionTranscript } from "./SessionPanelSections";
 import { SessionDrawer, SessionFooter, type SessionDrawerName } from "./SessionPanelControls";
+import { useKeptPlace, useTranscriptLevel } from "../sessions/transcriptLevel";
 
 export type SessionPanelProps = {
   session: SessionState;
@@ -152,7 +155,8 @@ export function SessionPanel(props: SessionPanelProps) {
     () => (imported ? session.entries.filter((entry) => (entry.kind !== "permission" && entry.kind !== "questions") || entry.answered) : session.entries),
     [session.entries, imported],
   );
-  const items = useMemo(() => groupToolRuns(entries), [entries]);
+  const { level, announcement } = useTranscriptLevel(sessionId, settings.transcriptView, settings.shortcuts);
+  const items = useMemo(() => transcriptItems(entries, level, { running: session.busy }), [entries, level, session.busy]);
 
   // Follows the newest output until the reader scrolls up.
   const follow = useFollowScroll({
@@ -164,7 +168,9 @@ export function SessionPanel(props: SessionPanelProps) {
   });
   const conversation = follow.ref;
 
-  useSessionSearchFocus(session, entries, focusEvent, follow);
+  useKeptPlace(conversation, level, follow.showJump);
+
+  useSessionSearchFocus(session, entries, items, focusEvent, follow);
 
   const sum = totals(session.calls);
   const archived = session.summary.archived;
@@ -239,7 +245,8 @@ export function SessionPanel(props: SessionPanelProps) {
         client={client}
       />
 
-      <SessionTranscript {...picking} {...{ items, conversation, rendered, archived, wait, stoppable }} />
+      <span className="visually-hidden" aria-live="polite">{announcement}</span>
+      <SessionTranscript {...picking} {...{ items, level, conversation, rendered, archived, wait, stoppable }} />
       <JumpToLatest follow={follow} />
       <CommentLayer sessionId={sessionId} container={conversation} />
 
@@ -269,7 +276,8 @@ export function SessionPanel(props: SessionPanelProps) {
 }
 
 function useSessionSearchFocus(
-  session: SessionState, entries: SessionState["entries"], focusEvent: SessionPanelProps["focusEvent"], follow: ReturnType<typeof useFollowScroll>,
+  session: SessionState, entries: SessionState["entries"], items: TranscriptItem<SessionState["entries"][number]>[],
+  focusEvent: SessionPanelProps["focusEvent"], follow: ReturnType<typeof useFollowScroll>,
 ) {
   const conversation = follow.ref;
   const sessionId = session.summary.session_id;
@@ -281,9 +289,11 @@ function useSessionSearchFocus(
         entries.map((entry) => entry.event),
         focusEvent.index,
       );
-      // A hit on a call folded into a group of calls lands on the group's line.
-      const item = index === null ? null : itemForEntry(groupToolRuns(entries), index);
-      const target = item === null ? null : conversation.current?.children.item(item);
+      // A hit on an entry folded into a line lands on that line.
+      const item = index === null ? null : transcriptItemForEntry(items, index, entries.length);
+      // The list of authored harnesses, when there is one, stands before the first item.
+      const before = authoredPackages(session.entries).length > 0 ? 1 : 0;
+      const target = item === null ? null : conversation.current?.children.item(item + before);
       if (!(target instanceof HTMLElement)) return;
       // The reader is looking at the hit now, not the newest output.
       follow.release();

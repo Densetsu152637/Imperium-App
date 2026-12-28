@@ -2,12 +2,13 @@
 // the session panel and a subagent's view (AgentView) both draw with them.
 
 import { GitBranch } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { BrowserSiteChoice, PermissionDecision, PermissionRule, Plan, Question } from "@imperium/protocol";
 import { describeRule } from "../components/PermissionsEditor.tsx";
-import { ApprovalCard, Badge, Notice, ThinkingBlock, ToolCall, type AlwaysChoice, type ApprovalDecision } from "@imperium/ui";
+import { ApprovalCard, Badge, Notice, ThinkingBlock, ToolCall, ToolGroup, WorkLine, type AlwaysChoice, type ApprovalDecision } from "@imperium/ui";
+import { ProgramCard } from "./ProgramCard.tsx";
 import { IconButton } from "../components/IconButton.tsx";
-import { describeOutcome, escapeHidden, formatCost, formatCount, splitSummary, type Entry } from "@imperium/client";
+import { describeOutcome, escapeHidden, formatCost, formatCount, splitSummary, type Entry, type TranscriptItem, type TranscriptView } from "@imperium/client";
 import { SentAttachments } from "../components/AttachmentChips.tsx";
 import { COMMENT_TARGET } from "./CommentLayer.tsx";
 import { PlanReviewView } from "./PlanReview.tsx";
@@ -195,6 +196,22 @@ function PermissionView({
       }
     />
   );
+}
+
+/** One item of a transcript at a level (`transcriptItems`): a line that folds calls or a turn's
+ * work, a program's card, a call's row, or whatever `draw` makes of an entry. */
+export function TranscriptRow({ item, level, draw }: { item: TranscriptItem<Entry>; level: TranscriptView; draw: (entry: Entry) => ReactNode }) {
+  const verbose = level === "verbose";
+  switch (item.kind) {
+    case "tools":
+      return <ToolGroup calls={item.calls} />;
+    case "program":
+      return <ProgramCard program={item.program} calls={item.calls} open={verbose} />;
+    case "work":
+      return <WorkLine work={item.work}>{() => item.items.map((inner) => <TranscriptRow key={inner.index} item={inner} level={level} draw={draw} />)}</WorkLine>;
+    case "entry":
+      return item.entry.kind === "tool" ? <ToolCall entry={item.entry} open={verbose} /> : draw(item.entry);
+  }
 }
 
 /** One transcript entry; the session panel and a subagent's view (AgentView) both draw with it. */

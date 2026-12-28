@@ -267,3 +267,16 @@
   flex-wrap: wrap;
   gap: var(--sp-1);
 }
+
+/* Session options: how much of the work this session shows. */
+.session-output {
+  margin: var(--sp-2) 0;
+  padding: 0;
+  border: none;
+}
+
+.session-output label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}

@@ -14,8 +14,8 @@ import type { Attachment, PermissionDecision, PermissionRule, RuntimeInstallJob,
 import { JumpToLatest } from "../components/JumpToLatest";
 import { ModelName } from "../components/ModelName";
 import { Menu } from "../components/Menu";
-import { Notice, ToolGroup } from "@imperium/ui";
-import { ProgramCard } from "./ProgramCard";
+import { Notice } from "@imperium/ui";
+import { useKeptPlace, useTranscriptLevel } from "../sessions/transcriptLevel";
 import { WaitLine } from "../components/WaitLine";
 import {
   type DaemonClient,
@@ -28,7 +28,9 @@ import {
   sessionTitle,
   type SessionState,
   type TaskState,
-  groupToolRuns,
+  transcriptItems,
+  type TranscriptItem,
+  type TranscriptView,
   describeWait,
   type Residency,
 } from "@imperium/client";
@@ -41,7 +43,7 @@ import { useNow } from "./AgentsPanel";
 import { Composer } from "./Composer";
 import { KnowledgeSection } from "./KnowledgeSection";
 import { QueueView } from "./QueueView";
-import { EntryView, PlanView } from "./SessionEntries";
+import { EntryView, PlanView, TranscriptRow } from "./SessionEntries";
 
 type Props = {
   session: SessionState;
@@ -78,8 +80,9 @@ export function AgentView(props: Props) {
   const settings = useSettings();
   const aliases = useModelNames();
   const [busyAction, setBusyAction] = useState(false);
-  const items = useMemo(() => groupToolRuns(task.entries), [task.entries]);
   const running = task.status === "running";
+  const { level, announcement } = useTranscriptLevel(session.summary.session_id, settings.transcriptView, settings.shortcuts);
+  const items = useMemo(() => transcriptItems(task.entries, level, { running }), [task.entries, level, running]);
   const now = useNow(running);
   const archived = session.summary.archived;
   const stopped = isStopped(session);
@@ -108,6 +111,7 @@ export function AgentView(props: Props) {
     enabled: settings.autoScroll,
     resetKey: `${session.summary.session_id}/${task.taskId}`,
   });
+  useKeptPlace(follow.ref, level, follow.showJump);
   const send: Props["onSend"] = (text, mode, attachments) => {
     follow.resume();
     return onSend(text, mode, attachments);
@@ -140,7 +144,8 @@ export function AgentView(props: Props) {
 
       <KnowledgeSection session={session} task={task} onKeep={onKeep} onRetire={onRetire} onAsk={onAsk} />
 
-      <AgentTranscript {...props} {...{ items, requests, wait, userMarkdown: settings.renderMarkdown, follow, running, stopped, paused }} />
+      <span className="visually-hidden" aria-live="polite">{announcement}</span>
+      <AgentTranscript {...props} {...{ items, level, requests, wait, userMarkdown: settings.renderMarkdown, follow, running, stopped, paused }} />
       <JumpToLatest follow={follow} />
 
       {task.queue.length > 0 && <QueueView queue={task.queue} busy={running} onChange={onChangeQueued} />}
@@ -233,7 +238,8 @@ function AgentHeader({ session, task, onBack, onResume, onCancel, archived, stop
 }
 
 type AgentTranscriptProps = Pick<Props, "session" | "task" | "onRespond" | "onAlwaysAllow" | "onAnswer" | "onStop"> & {
-  items: ReturnType<typeof groupToolRuns<SessionState["entries"][number]>>;
+  items: TranscriptItem<SessionState["entries"][number]>[];
+  level: TranscriptView;
   requests: SessionState["entries"];
   wait: ReturnType<typeof describeWait>;
   userMarkdown: boolean;
@@ -244,27 +250,20 @@ type AgentTranscriptProps = Pick<Props, "session" | "task" | "onRespond" | "onAl
 };
 
 function AgentTranscript({ session, task, onRespond, onAlwaysAllow, onAnswer, onStop,
-  items, requests, wait, userMarkdown, follow, running, stopped, paused }: AgentTranscriptProps) {
+  items, level, requests, wait, userMarkdown, follow, running, stopped, paused }: AgentTranscriptProps) {
   const name = (id: string) => agentName(session, id);
   return (
     <div className="conversation" aria-live="polite" ref={follow.ref}>
-      {items.map((item) =>
-        item.kind === "tools" ? (
-          <ToolGroup key={item.index} calls={item.calls} />
-        ) : item.kind === "program" ? (
-          <ProgramCard key={item.index} program={item.program} calls={item.calls} />
-        ) : (
-          <EntryView
-            key={item.index}
-            entry={item.entry}
-            rendered={userMarkdown}
-            onRespond={onRespond}
-            onAlwaysAllow={onAlwaysAllow}
-            onAnswer={onAnswer}
-            agentName={name}
-          />
-        ),
-      )}
+      {items.map((item) => (
+        <TranscriptRow
+          key={item.index}
+          item={item}
+          level={level}
+          draw={(entry) => (
+            <EntryView entry={entry} rendered={userMarkdown} onRespond={onRespond} onAlwaysAllow={onAlwaysAllow} onAnswer={onAnswer} agentName={name} />
+          )}
+        />
+      ))}
       {requests.map((entry, index) => (
         <EntryView
           key={`request-${index}`}
