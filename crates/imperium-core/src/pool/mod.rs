@@ -213,6 +213,8 @@ pub struct Pool {
     ratio_resume_off: AtomicBool,
     #[cfg(feature = "pool-relay")]
     relay: relay::State,
+    /// Set by a test to have this pool behave as one built without the relay.
+    relay_left_out: AtomicBool,
 }
 
 /// The pool of each daemon in this process: one, outside tests.
@@ -251,6 +253,7 @@ impl Pool {
             worker: worker::Worker::default(),
             sessions: Arc::default(),
             ratio_resume_off: AtomicBool::new(false),
+            relay_left_out: AtomicBool::new(false),
             handoffs: Mutex::default(),
             started: tokio::time::Instant::now(),
             seen: Mutex::new(HashMap::new()),
@@ -269,6 +272,18 @@ impl Pool {
     #[cfg(any(test, feature = "testing"))]
     pub fn turn_ratio_resume_off(&self) {
         self.ratio_resume_off.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether this pool was built with the relay.
+    // The relay switch of `pool.*` is what will ask.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn relay_in_this_build(&self) -> bool {
+        cfg!(feature = "pool-relay") && !self.relay_left_out.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn leave_out_the_relay(&self) {
+        self.relay_left_out.store(true, Ordering::Relaxed);
     }
 
     /// Asks the computer `peer` over its open channel, if there is one for `right`.

@@ -129,7 +129,53 @@ pub struct PoolStatusParams {}
 #[ts(export)]
 pub struct PoolStatusResult {
     pub workers: Vec<PoolWorker>,
+    /// The switch for working through the relay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub relay: Option<PoolRelayState>,
 }
+
+/// Whether the pool also works through the relay.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PoolRelayState {
+    /// The user's switch.
+    pub on: bool,
+    /// Whether `remote.enable` is on, which the computer that takes work needs.
+    pub remote_access: bool,
+    /// Whether the relay refused the last pool connection because the month is used up.
+    pub capped: bool,
+}
+
+/// `pool.relay.set`: the user's own call: turn the relay on or off for the pool.
+#[derive(Debug)]
+pub struct PoolRelaySet;
+
+impl Method for PoolRelaySet {
+    const NAME: &'static str = "pool.relay.set";
+    type Params = PoolRelaySetParams;
+    type Result = PoolRelayState;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PoolRelaySetParams {
+    pub on: bool,
+}
+
+/// `pool.relay.status`: the switch and its state.
+#[derive(Debug)]
+pub struct PoolRelayStatus;
+
+impl Method for PoolRelayStatus {
+    const NAME: &'static str = "pool.relay.status";
+    type Params = PoolRelayStatusParams;
+    type Result = PoolRelayState;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PoolRelayStatusParams {}
 
 /// Whether a computer that takes work is there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -330,3 +376,45 @@ impl Method for PoolWorkerStatus {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct PoolWorkerStatusParams {}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn the_relay_state_is_written_as_its_three_switches() {
+        let state = PoolRelayState {
+            on: true,
+            remote_access: false,
+            capped: true,
+        };
+        let wire = json!({"on": true, "remote_access": false, "capped": true});
+        assert_eq!(serde_json::to_value(state).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<PoolRelayState>(wire).unwrap(),
+            state
+        );
+        let set: PoolRelaySetParams = serde_json::from_value(json!({"on": true})).unwrap();
+        assert!(set.on);
+        assert_eq!(PoolRelaySet::NAME, "pool.relay.set");
+        assert_eq!(PoolRelayStatus::NAME, "pool.relay.status");
+    }
+
+    #[test]
+    fn a_pool_status_without_the_relay_still_reads() {
+        let old: PoolStatusResult = serde_json::from_value(json!({"workers": []})).unwrap();
+        assert_eq!(old.relay, None);
+        assert_eq!(serde_json::to_value(&old).unwrap(), json!({"workers": []}));
+        let new = PoolStatusResult {
+            workers: Vec::new(),
+            relay: Some(PoolRelayState::default()),
+        };
+        let wire = serde_json::to_value(&new).unwrap();
+        assert_eq!(
+            serde_json::from_value::<PoolStatusResult>(wire).unwrap(),
+            new
+        );
+    }
+}

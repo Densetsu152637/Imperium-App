@@ -1,16 +1,16 @@
 //! `memory.history`, `memory.show`, `memory.restore` and `memory.history_purge` (MG/5). The
 //! user's own calls: `access.rs` refuses them for phone and remote clients.
 
-use imperium_memory::Store;
 use imperium_memory::change::By;
 use imperium_memory::environment::{EnvironmentMemory, FILE_NAME, sections};
 use imperium_memory::overlay::{Overlay, Waiting};
+use imperium_memory::{Scope, Store};
 use imperium_protocol::methods::{
-    Accepted, MemoryConsolidate, MemoryHistory, MemoryHistoryPurge, MemoryHistoryResult,
-    MemoryHistoryTarget, MemoryOverlayApply, MemoryOverlayApplyResult, MemoryOverlayChange,
-    MemoryOverlayDrop, MemoryOverlayList, MemoryOverlayListParams, MemoryOverlayListResult,
-    MemoryOverlayTarget, MemoryRestore, MemoryRestoreParams, MemoryShow, MemoryShowParams,
-    MemoryShowResult,
+    Accepted, MemoryConsolidate, MemoryForget, MemoryForgetParams, MemoryForgetResult,
+    MemoryHistory, MemoryHistoryPurge, MemoryHistoryResult, MemoryHistoryTarget,
+    MemoryOverlayApply, MemoryOverlayApplyResult, MemoryOverlayChange, MemoryOverlayDrop,
+    MemoryOverlayList, MemoryOverlayListParams, MemoryOverlayListResult, MemoryOverlayTarget,
+    MemoryRestore, MemoryRestoreParams, MemoryShow, MemoryShowParams, MemoryShowResult,
 };
 
 use super::*;
@@ -31,6 +31,9 @@ impl Connection {
             }
             MemoryRestore::NAME => {
                 call::<MemoryRestore>(c.params.take(), |p| restore(&state, p).map_err(invalid))
+            }
+            MemoryForget::NAME => {
+                call::<MemoryForget>(c.params.take(), |p| forget(&state, p).map_err(invalid))
             }
             MemoryHistoryPurge::NAME => {
                 call::<MemoryHistoryPurge>(c.params.take(), |p| purge(&state, p).map_err(invalid))
@@ -160,13 +163,7 @@ fn place(state: &DaemonState, target: &MemoryHistoryTarget) -> Result<Place, Str
             section: (name != FILE_NAME).then(|| name.to_string()),
         });
     }
-    if name.is_empty()
-        || !name
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
-    {
-        return Err("not a memory name".to_string());
-    }
+    entry_name(name)?;
     let live = data
         .join("memory")
         .join("global")
@@ -177,6 +174,18 @@ fn place(state: &DaemonState, target: &MemoryHistoryTarget) -> Result<Place, Str
         live,
         section: None,
     })
+}
+
+/// A global entry's name, which names a file: nothing that could leave its folder.
+fn entry_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err("not a memory name".to_string());
+    }
+    Ok(())
 }
 
 /// Commits what someone else wrote since the last change the daemon made.
@@ -263,6 +272,26 @@ fn restore(state: &DaemonState, params: MemoryRestoreParams) -> Result<Accepted,
     Ok(Accepted {})
 }
 
+/// Deletes a global entry and records that in its history. It does not go through [`place`],
+/// which opens the history first: the entry is deleted even where no history can be written.
+fn forget(state: &DaemonState, params: MemoryForgetParams) -> Result<MemoryForgetResult, String> {
+    entry_name(&params.name)?;
+    let data = state.paths().data_dir();
+    let by = By {
+        tool: "memory_forget".to_string(),
+        ..By::default()
+    };
+    let forgotten = Store::new(data)
+        .with_sink(memory_history::sink(data))
+        .by(by)
+        .forget(&params.name, Scope::Global)
+        .map_err(|error| error.to_string())?;
+    Ok(MemoryForgetResult {
+        forgotten,
+        warning: memory_history::warning(),
+    })
+}
+
 fn purge(state: &DaemonState, target: MemoryHistoryTarget) -> Result<Accepted, String> {
     let place = place(state, &target)?;
     if place.section.is_some() {
@@ -272,4 +301,134 @@ fn purge(state: &DaemonState, target: MemoryHistoryTarget) -> Result<Accepted, S
     }
     place.repo.purge(&place.file)?;
     Ok(Accepted {})
+}
+
+#[cfg(test)]
+mod tests {
+    use imperium_config::{Config, Layer, Paths};
+    use imperium_memory::NewEntry;
+    use imperium_protocol::jsonrpc::Outcome;
+    use imperium_protocol::methods::Method;
+
+    use super::*;
+
+    struct User {
+        connection: Connection,
+        home: tempfile::TempDir,
+    }
+
+    /// The user's own connection to a daemon with a temporary home.
+    fn user() -> User {
+        let home = tempfile::tempdir().unwrap();
+        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        let state = DaemonState::new(Paths::under(home.path()), settings, None);
+        let mut user = User {
+            connection: Connection::new(state).as_desktop_app_for_tests(),
+            home,
+        };
+        user.call(
+            Handshake::NAME,
+            json!({
+                "client": {"name": "test", "version": "0"},
+                "protocol": {"major": PROTOCOL_VERSION.major, "minor": PROTOCOL_VERSION.minor}
+            }),
+        )
+        .unwrap();
+        user
+    }
+
+    impl User {
+        fn call(&mut self, method: &str, params: Value) -> Result<Value, ErrorObject> {
+            let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+            let handled = self.connection.handle_text(&request.to_string());
+            match handled.response.expect("an immediate reply").outcome {
+                Outcome::Result(result) => Ok(result),
+                Outcome::Error(error) => Err(error),
+            }
+        }
+
+        fn data(&self) -> std::path::PathBuf {
+            Paths::under(self.home.path()).data_dir().to_path_buf()
+        }
+
+        fn save(&self, name: &str) {
+            Store::new(&self.data())
+                .save(NewEntry {
+                    name: name.into(),
+                    description: "the shell".into(),
+                    kind: "user".into(),
+                    scope: Scope::Global,
+                    source: "test".into(),
+                    body: "fish".into(),
+                })
+                .unwrap();
+        }
+
+        fn file(&self, name: &str) -> std::path::PathBuf {
+            self.data()
+                .join("memory")
+                .join("global")
+                .join(format!("{name}.md"))
+        }
+    }
+
+    #[test]
+    fn forget_is_recorded_with_its_tool_and_time_and_can_be_restored() {
+        let mut user = user();
+        user.save("shell");
+        let done = user
+            .call(MemoryForget::NAME, json!({"name": "shell"}))
+            .unwrap();
+        assert_eq!(done["forgotten"], true);
+        assert!(!user.file("shell").exists());
+        let history = user
+            .call(MemoryHistory::NAME, json!({"name": "shell"}))
+            .unwrap();
+        let newest = &history["changes"][0];
+        assert_eq!(newest["tool"], "memory_forget");
+        assert!(newest["at_ms"].as_u64().unwrap() > 0);
+        let before = history["changes"][1]["rev"].as_str().unwrap();
+        user.call(
+            MemoryRestore::NAME,
+            json!({"target": {"name": "shell"}, "rev": before}),
+        )
+        .unwrap();
+        assert!(user.file("shell").is_file());
+
+        let unknown = user
+            .call(MemoryForget::NAME, json!({"name": "nobody"}))
+            .unwrap();
+        assert_eq!(unknown["forgotten"], false);
+    }
+
+    #[test]
+    fn a_name_that_is_not_an_entry_deletes_nothing() {
+        let mut user = user();
+        user.save("shell");
+        // What the names below would reach.
+        let outside = user.data().join("memory").join("outside.md");
+        std::fs::write(&outside, "kept").unwrap();
+        for name in ["", "../outside", "global/shell", "shell.md", ".."] {
+            let error = user
+                .call(MemoryForget::NAME, json!({"name": name}))
+                .expect_err(name);
+            assert_eq!(error.code, codes::INVALID_PARAMS, "{name}");
+            assert_eq!(error.message, "not a memory name", "{name}");
+        }
+        assert!(user.file("shell").is_file() && outside.is_file());
+    }
+
+    #[test]
+    fn an_entry_is_deleted_when_the_history_cannot_be_written_and_the_answer_warns() {
+        let mut user = user();
+        user.save("shell");
+        // A file where the history folder would be.
+        std::fs::write(user.data().join("memory").join("history"), "x").unwrap();
+        let done = user
+            .call(MemoryForget::NAME, json!({"name": "shell"}))
+            .unwrap();
+        assert_eq!(done["forgotten"], true);
+        assert!(done["warning"].is_string(), "{done}");
+        assert!(!user.file("shell").exists());
+    }
 }

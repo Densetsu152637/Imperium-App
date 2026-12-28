@@ -88,6 +88,7 @@ pub(crate) async fn login(
                             checked_at: Some(unix_ms()),
                             missing_secrets: Vec::new(),
                             sign_in: None,
+                            needs_scope: None,
                         },
                     );
                 }

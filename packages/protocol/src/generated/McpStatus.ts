@@ -20,4 +20,8 @@ missing_secrets: Array<string>,
  * Where a remote server's OAuth sign-in stands; `null` for servers that take no sign-in (a
  * local command, or a URL with a fixed token or `Authorization` header).
  */
-sign_in: "signed_in" | "signing_in" | "needs_sign_in" | null, };
+sign_in: "signed_in" | "signing_in" | "needs_sign_in" | null, 
+/**
+ * The scope the server asked for that the sign-in does not have.
+ */
+needs_scope?: string, };

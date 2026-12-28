@@ -17,4 +17,12 @@ installed: boolean, installing: boolean,
 /**
  * Why the last install failed.
  */
-error: string | null, };
+error: string | null, 
+/**
+ * Bytes downloaded so far, while installing.
+ */
+done_bytes?: number, 
+/**
+ * Why this package is the one offered.
+ */
+choice_reason?: string, };

@@ -223,6 +223,7 @@ fn builtin(state: &DaemonState, enabled: bool) -> McpServerInfo {
             checked_at: None,
             missing_secrets: Vec::new(),
             sign_in: None,
+            needs_scope: None,
         },
         builtin: true,
         builtin_state: Some(crate::lookup_server::state(

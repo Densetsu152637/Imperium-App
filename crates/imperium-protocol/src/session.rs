@@ -823,6 +823,12 @@ pub enum SessionEvent {
         #[ts(type = "number")]
         at_ms: u64,
     },
+    /// A piece of the reply to the question `question_id`, as the knowledge agent writes it.
+    /// Emitted under the asker's id.
+    QuestionDelta {
+        question_id: String,
+        text: String,
+    },
 }
 
 /// Who a turn is for (protocol 0.131). Only the daemon sets it, and it never changes the
@@ -1417,6 +1423,12 @@ pub const SCOPE_RECORD_PROTOCOL: crate::ProtocolVersion = crate::ProtocolVersion
     minor: 131,
 };
 
+/// The first protocol whose daemon sends `question_delta`.
+pub const QUESTION_DELTA_PROTOCOL: crate::ProtocolVersion = crate::ProtocolVersion {
+    major: 0,
+    minor: 132,
+};
+
 /// `session.declassify_challenge`: the desktop app's own call: a single-use challenge for the native dialog.
 #[derive(Debug)]
 pub struct SessionDeclassifyChallenge;
@@ -1548,6 +1560,25 @@ mod tests {
         }))
         .unwrap();
         assert!(!minimal.copied && !minimal.vision && minimal.preview.is_none());
+    }
+
+    /// `question_delta` (0.132) round-trips, and a journal written before it still reads.
+    #[test]
+    fn a_question_delta_round_trips_beside_an_older_journal() {
+        let delta = SessionEvent::QuestionDelta {
+            question_id: "q1".into(),
+            text: "the answer so".into(),
+        };
+        let wire = json!({"type": "question_delta", "question_id": "q1", "text": "the answer so"});
+        assert_eq!(serde_json::to_value(&delta).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<SessionEvent>(wire).unwrap(), delta);
+        let asked: SessionEvent = serde_json::from_value(json!({
+            "type": "question_asked", "question_id": "q1", "from": "root", "to": "k",
+            "text": "why", "at_ms": 1,
+        }))
+        .unwrap();
+        assert!(matches!(asked, SessionEvent::QuestionAsked { .. }));
+        assert!(QUESTION_DELTA_PROTOCOL.minor > SCOPE_RECORD_PROTOCOL.minor);
     }
 
     #[test]
