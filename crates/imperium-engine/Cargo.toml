@@ -69,3 +69,8 @@ imperium-workflow = { path = "../imperium-workflow" }
 ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.12.0", features = ["host-tests"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "test-util"] }
+
+# `ratio-lang`: its library target is named `ratio`, so the sources say `ratio::`, which cargo-machete
+# (it matches the package name) cannot see.
+[package.metadata.cargo-machete]
+ignored = ["ratio-lang"]
