@@ -41,6 +41,8 @@ fn start(
     let secrets: Arc<dyn SecretStore> = Arc::clone(secrets) as Arc<dyn SecretStore>;
     let settings = common::config::default_settings();
     let daemon = DaemonState::with_secrets(Paths::under(home), settings, None, secrets);
+    // The calls here are the user's own; the gate has its own tests.
+    daemon.treat_every_caller_as_the_user_for_tests(true);
     if let Some(url) = relay {
         daemon.remote().set_relay_for_tests(HOST, url);
     }
@@ -55,8 +57,6 @@ fn sign_in(secrets: &Arc<MemorySecrets>) {
 
 impl Computer {
     fn new(relay: Option<String>) -> Self {
-        // The calls here are the user's own; the gate has its own tests.
-        imperium_core::treat_every_caller_as_the_user_for_tests(true);
         let home = tempfile::tempdir().unwrap();
         let secrets = Arc::new(MemorySecrets::new());
         let daemon = start(home.path(), &secrets, relay.as_deref());

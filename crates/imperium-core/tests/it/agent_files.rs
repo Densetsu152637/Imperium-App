@@ -403,3 +403,22 @@ fn switching_one_daemons_callers_to_the_user_leaves_another_daemons_refused() {
     );
     assert!(!strangers.config_dir().join("agents/reviewer.md").exists());
 }
+
+/// The switch that makes a caller count as the user's own process is one daemon's: these tests
+/// share a program with others under plain `cargo test`, where it must not reach their daemons.
+#[test]
+fn the_user_switch_of_one_daemon_does_not_reach_another() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let switched = daemon(first.path(), "");
+    let untouched = daemon(second.path(), "");
+    switched.treat_every_caller_as_the_user_for_tests(true);
+    let save = json!({"target": user("reviewer.md"), "text": REVIEWER, "create": true});
+    assert_eq!(
+        call(&mut connect(&untouched), "agent_files.save", save.clone()),
+        Err(codes::FORBIDDEN)
+    );
+    assert!(!untouched.config_dir().join("agents/reviewer.md").exists());
+    let saved = call(&mut connect(&switched), "agent_files.save", save).unwrap();
+    assert_eq!(saved["saved"], true, "{saved}");
+}
