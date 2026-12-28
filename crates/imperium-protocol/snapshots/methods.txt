@@ -307,6 +307,8 @@ method session.plan_review_respond
 method session.prepare_envelope
 method session.prompt_preview
 method session.queue
+method session.request_update
+method session.requests
 method session.respond
 method session.review
 method session.review_commit
@@ -396,6 +398,7 @@ notification session.checkpoint
 notification session.created
 notification session.deleted
 notification session.event
+notification session.requests_changed
 notification session.updated
 notification system.resources_changed
 notification terminal.changed
