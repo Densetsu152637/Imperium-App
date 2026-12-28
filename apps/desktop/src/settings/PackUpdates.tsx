@@ -19,7 +19,7 @@ import {
   messageOf,
   shortHash,
   type Call,
-} from "./packUpdates.ts";
+} from "./packUpdatesModel.ts";
 
 /** An older daemon has no `packs.*`: the section then stays away. */
 const unsupported = (error: unknown): boolean => /method.?not.?found|unknown method|-32601/i.test(messageOf(error));

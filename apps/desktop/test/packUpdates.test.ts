@@ -10,7 +10,7 @@ import type { PackDiffResult, PackRow } from "@imperium/protocol";
 
 await import(new URL("../../../packages/ui/test/register.mjs", import.meta.url).href);
 const { PackList, PackReview } = await import("../src/settings/PackUpdates.tsx");
-const { acceptShown, canAccept, changedCounts, diffLines } = await import("../src/settings/packUpdates.ts");
+const { acceptShown, canAccept, changedCounts, diffLines } = await import("../src/settings/packUpdatesModel.ts");
 
 const version = (hash: string) => ({ hash: hash.repeat(64), commit: "c".repeat(40) });
 const row: PackRow = { name: "acw", url: "https://example.com/pack.git", pinned: version("a"), pending: version("b") };
