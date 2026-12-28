@@ -2,7 +2,7 @@
 // only: buffer text is never written to any store. A buffer keeps the text and the hash it was
 // loaded with, so a save always names what the user actually edited.
 
-import type { FileNeeds, FilesWriteBase } from "@imperium/protocol";
+import type { FileEncoding, FileNeeds, FilesWriteBase } from "@imperium/protocol";
 import type { EditorState } from "@codemirror/state";
 
 import { normalise, type Disk } from "./save.ts";
@@ -13,7 +13,7 @@ export type Buffer = {
   saved: string;
   disk: Disk;
   base: FilesWriteBase | null;
-  encoding: string;
+  encoding: FileEncoding;
   /** The `disk` of the last read taken in, so a re-render never puts an older read back over a save. */
   seen: Disk;
   /** The confirmations given in this tab. */
@@ -21,7 +21,7 @@ export type Buffer = {
   /** The editor's state (with its undo history) while the file is not on screen. */
   state?: EditorState;
   /** What the file holds now, when it changed under unsaved text. */
-  theirs?: { text: string; disk: Disk; encoding: string };
+  theirs?: { text: string; disk: Disk; encoding: FileEncoding };
   /** The file changed under a saved text and the editor shows the new one; `mine` is the last save. */
   outside?: { mine?: string };
   /** How often the user saved it: what the language server is told of, never a refresh. */
@@ -42,7 +42,7 @@ export const baseOf = (disk: Disk): FilesWriteBase | null =>
  * The buffer of a file, given what was just read of it. A clean buffer takes the new read; a dirty
  * one keeps its text and its base, so the next save is refused if the file changed underneath.
  */
-export function syncBuffer(key: string, read: { text: string; disk: Disk; encoding: string }): Buffer {
+export function syncBuffer(key: string, read: { text: string; disk: Disk; encoding: FileEncoding }): Buffer {
   const text = normalise(read.text);
   let buffer = buffers.get(key);
   if (!buffer) {

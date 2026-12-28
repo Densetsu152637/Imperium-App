@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EditorState } from "@codemirror/state";
-import type { FileNeeds, FilesBaselineResult } from "@imperium/protocol";
+import type { FileNeeds, FilesBaselineResult, FileEncoding } from "@imperium/protocol";
 
 import { attachedToken, NOT_CONNECTED } from "../daemon/userCall.ts";
 import { FILE_FORBIDDEN, isConflict, writeFile, FILE_BUSY, type FilesWriteRefusal } from "../files/bridge.ts";
@@ -16,7 +16,7 @@ export type Ask =
 
 export type Problem = { kind: "conflict" } | { kind: "error"; message: string };
 
-export type EditorFile = { sessionId: string; root: number; path: string; text: string; disk: Disk; encoding: string; cut: boolean; onServer: boolean };
+export type EditorFile = { sessionId: string; root: number; path: string; text: string; disk: Disk; encoding: FileEncoding; cut: boolean; onServer: boolean };
 
 export function useEditor(file: EditorFile, actions: { reread(): void; baseline(root: number, path: string): Promise<FilesBaselineResult> }) {
   const key = bufferKey(file.sessionId, file.root, file.path);

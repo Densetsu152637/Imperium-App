@@ -70,7 +70,7 @@ test("a text file is a text view with its lines, encoding and note", () => {
   const view = viewOf(text("a\nb\nc", { note: "1 invalid byte shown as U+FFFD" }));
   assert.ok(view.kind === "text");
   assert.equal(view.lines, 3);
-  assert.equal(view.encoding, "UTF-8");
+  assert.deepEqual([view.encoding, view.encodingName], ["utf8", "UTF-8"]);
   assert.equal(view.note, "1 invalid byte shown as U+FFFD");
   assert.equal(view.cut, null);
   assert.equal(view.highlight, true);
@@ -80,7 +80,7 @@ test("a text file is a text view with its lines, encoding and note", () => {
 test("a UTF-16 file says so", () => {
   const view = viewOf(text("hi", { encoding: "utf-16le" }));
   assert.ok(view.kind === "text");
-  assert.equal(view.encoding, "UTF-16 LE");
+  assert.deepEqual([view.encoding, view.encodingName], ["utf16le", "UTF-16 LE"]);
 });
 
 test("a binary file is a card with the daemon's reason", () => {

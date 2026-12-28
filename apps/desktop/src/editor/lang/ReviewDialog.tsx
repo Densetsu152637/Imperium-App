@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { Dialog } from "@imperium/ui";
-import type { FileNeeds, LangFileEdit } from "@imperium/protocol";
+import type { FileNeeds, LangFileEdit, FileEncoding } from "@imperium/protocol";
 
 import { attachedToken, NOT_CONNECTED } from "../../daemon/userCall.ts";
 import { writeFile } from "../../files/bridge.ts";
@@ -13,7 +13,7 @@ import { changedBlock, normalise, writeParams, type Disk } from "../save.ts";
 
 export type Review = { review: LangFileEdit[]; refused: string[] };
 
-type Row = { edit: LangFileEdit; path: string; ticked: boolean; before?: string; disk?: Disk; encoding?: string; status?: string };
+type Row = { edit: LangFileEdit; path: string; ticked: boolean; before?: string; disk?: Disk; encoding?: FileEncoding; status?: string };
 
 export function ReviewDialog({
   review,
@@ -71,7 +71,7 @@ export function ReviewDialog({
       // Ticking a guarded file, with its diff in view, is the user's confirmation.
       const needs: FileNeeds | undefined = row.disk.needs;
       try {
-        await writeFile(writeParams({ sessionId, root, path: row.path }, normalise(row.edit.text), row.disk, base, row.encoding ?? "utf-8", needs), token);
+        await writeFile(writeParams({ sessionId, root, path: row.path }, normalise(row.edit.text), row.disk, base, row.encoding ?? "utf8", needs), token);
         change(at, { status: "Written.", ticked: false, disk: undefined });
       } catch (failure) {
         change(at, { status: `Not written: ${(failure as { message?: string }).message ?? String(failure)}`, ticked: false });

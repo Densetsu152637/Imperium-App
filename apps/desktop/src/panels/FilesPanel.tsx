@@ -289,7 +289,7 @@ function TextContent({
           viewer
         )}
         <p className="files-status muted">
-          {view.lines} {view.lines === 1 ? "line" : "lines"} · {formatBytes(view.size)} · {view.encoding}
+          {view.lines} {view.lines === 1 ? "line" : "lines"} · {formatBytes(view.size)} · {view.encodingName}
           {!view.highlight && " · highlighting off"}
           {editor.dirty && <span className="files-dirty"> · ● Unsaved changes</span>}
         </p>

@@ -4,7 +4,7 @@
 // case), the paths the panel copies, and which finished tool calls changed the open file. Pure
 // apart from the calls it is handed, so node's test runner covers it (test/filesView.test.ts).
 
-import type { FileContent, FileRoot, FilesReadParams, SessionFile } from "@imperium/protocol";
+import type { FileContent, FileEncoding, FileRoot, FilesReadParams, SessionFile } from "@imperium/protocol";
 
 import type { Disk } from "../editor/save.ts";
 import type { GatedMethod } from "../daemon/userCall.ts";
@@ -46,6 +46,9 @@ export function encodingLabel(encoding: string | undefined): string {
       return (encoding ?? "").toUpperCase();
   }
 }
+
+/** The encodings `files.read` reports, as `files.write` takes them: the two are spelled differently. */
+const WIRE_ENCODINGS: Readonly<Record<string, FileEncoding>> = { "utf-8": "utf8", "utf-16le": "utf16le", "utf-16be": "utf16be" };
 
 // ---- markers ------------------------------------------------------------------------------------
 
@@ -156,7 +159,9 @@ export type FileView =
   | {
       kind: "text";
       text: string;
-      encoding: string;
+      /** What a save sends. `encodingName` is for display only. */
+      encoding: FileEncoding;
+      encodingName: string;
       /** Bytes in the file. */
       size: number;
       lines: number;
@@ -217,10 +222,13 @@ export function viewOf(content: FileContent, text: string = content.text ?? "", 
     return { kind: "image", size: content.size, mime: image.mime, src: `data:${image.mime};base64,${image.data}`, note: content.note ?? null };
   }
   const cut = loadedBytes < content.size ? { shown: loadedBytes, total: content.size } : null;
+  const encoding = WIRE_ENCODINGS[(content.encoding ?? "utf-8").toLowerCase()];
+  const encodingName = encodingLabel(content.encoding);
   return {
     kind: "text",
     text,
-    encoding: encodingLabel(content.encoding),
+    encoding: encoding ?? "utf8",
+    encodingName,
     size: content.size,
     lines: countLines(text),
     cut,
@@ -233,8 +241,9 @@ export function viewOf(content: FileContent, text: string = content.text ?? "", 
         bom: content.bom,
         eol: content.eol,
         eolMajority: content.eol_majority,
-        writable: content.writable,
-        refusal: content.write_refusal,
+        // An encoding a save cannot name is never saved as another one.
+        writable: encoding === undefined ? false : content.writable,
+        refusal: encoding === undefined ? `A ${encodingName} file cannot be saved here.` : content.write_refusal,
         needs: content.needs,
       },
     ...(content.project_trusted === false && { askTrust: true as const }),
