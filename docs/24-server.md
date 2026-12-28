@@ -54,7 +54,9 @@ volumes, so back those up.
 Keep each project in a folder of its own under `/workspaces` (`/workspaces/my-project`). The daemon
 keeps its environments' working folders there too, each named by the environment's id and holding its
 memory: a session or environment on one of those, or on `/workspaces` itself, is refused, as is one on
-the configuration or data folder.
+the configuration or data folder. A project folder directly in `/workspaces` named `home`,
+`unsorted` or with exactly twelve hexadecimal digits (`0123456789ab`) is refused too, because those
+names are the daemon's own: give it another name.
 
 ## Secrets
 
