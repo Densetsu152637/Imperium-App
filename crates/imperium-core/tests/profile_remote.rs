@@ -76,6 +76,20 @@ fn careful_profile(home: &Path) {
     .unwrap();
 }
 
+/// A profile of the user's that runs the shipped Consul with these tools for its root.
+fn ratio_profile(home: &Path, name: &str, tools: &str) {
+    let folder = config_dir(home).join("agents");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join(format!("{name}.md")),
+        format!(
+            "---\nname: {name}\ndescription: Consul with few tools.\nharness: ratio:consul\n\
+             tools: [{tools}]\n---\nAnswer briefly.\n"
+        ),
+    )
+    .unwrap();
+}
+
 async fn greet(mut connection: Connection) -> Connection {
     let hello = json!({"client": {"name": "other", "version": "0"}, "protocol": PROTOCOL_VERSION});
     rpc(&mut connection, "system.handshake", hello)
@@ -253,13 +267,27 @@ async fn a_phone_is_listed_only_what_it_may_choose_without_paths_hashes_or_setti
 async fn a_profile_lifts_no_tool_limit_and_a_phones_native_is_no_profile() {
     let home = tempfile::tempdir().unwrap();
     careful_profile(home.path());
+    ratio_profile(home.path(), "reader", "read_file");
+    ratio_profile(home.path(), "runner", "read_file, run_command");
     let extra = "[ratio]\nenabled = true\n[harness]\nselect = \"careful\"";
     let state = daemon(home.path(), extra);
     let mut phone = phone(&state).await;
 
     refused(create(&mut phone, "consul").await, "tool limit");
+    refused(create(&mut phone, "runner").await, "tool limit");
     let listed = rpc(&mut phone, "harnesses.list", json!({})).await.unwrap();
-    assert_eq!(listed["profiles"], json!([]), "{listed}");
+    let names: Vec<&Value> = listed["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["name"])
+        .collect();
+    assert_eq!(names, ["reader"], "{listed}");
+
+    let reader = create(&mut phone, "reader").await.expect("within the limit");
+    let id = reader["session_id"].as_str().unwrap().to_owned();
+    let session = row(&mut phone, &id).await;
+    assert_eq!(session["harness"]["profile"], "reader", "{session}");
 
     let unnamed = rpc(
         &mut phone,
