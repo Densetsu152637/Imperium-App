@@ -1,9 +1,10 @@
 //! Using a sign-in (the token source) and ending it (logout, revocation).
 
+use super::login::without_secret;
 use super::store::{CredentialStore, Stored, expiry, forget, forget_all, load, save};
 use super::token::token_request;
 use super::url::{canonical, form_body, http_client, is_local, secure_url};
-use super::{OAuthError, REFRESH_SKEW_SECS};
+use super::{OAuthError, REFRESH_SKEW_SECS, shown_scope};
 use crate::client::{TokenFuture, TokenSource};
 use imperium_api::time::unix_secs;
 use reqwest::Url;
@@ -26,6 +27,8 @@ pub struct OAuthSource {
     /// (so a rotated refresh token is not lost); it is dropped as soon as the store takes a newer
     /// one or is found empty.
     pub(super) fallback: std::sync::Mutex<Option<Stored>>,
+    /// The scopes the server said this sign-in lacks, until a new sign-in or a sign-out.
+    needed: std::sync::Mutex<Option<String>>,
 }
 
 impl fmt::Debug for OAuthSource {
@@ -44,7 +47,18 @@ impl OAuthSource {
             http: http_client().expect("an HTTP client without redirects builds"),
             refreshing: tokio::sync::Mutex::new(()),
             fallback: std::sync::Mutex::new(None),
+            needed: std::sync::Mutex::new(None),
         }
+    }
+
+    fn needed(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.needed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The scopes the server refused a request for lacking, as plain text (empty when it named
+    /// none), or `None` when it has not.
+    pub fn needed_scope(&self) -> Option<String> {
+        self.needed().clone()
     }
 
     pub(super) fn fallback(&self) -> std::sync::MutexGuard<'_, Option<Stored>> {
@@ -152,7 +166,9 @@ impl OAuthSource {
                         }
                     }
                     Some(_) => {
-                        tracing::warn!(server = %self.server, reason = %failure.message,
+                        let reason =
+                            without_secret(failure.message, stored.meta.client_secret.as_deref());
+                        tracing::warn!(server = %self.server, %reason,
                             "an MCP server's refresh token was rejected; the sign-in was removed");
                         let _ = forget(self.store.as_ref(), &self.server);
                         *self.fallback() = None;
@@ -162,8 +178,8 @@ impl OAuthSource {
                 }
             }
             Err(failure) => {
-                tracing::warn!(server = %self.server, reason = %failure.message,
-                    "could not refresh an MCP token");
+                let reason = without_secret(failure.message, stored.meta.client_secret.as_deref());
+                tracing::warn!(server = %self.server, %reason, "could not refresh an MCP token");
                 // The server may still accept the old token for a little while.
                 if !force && stored.meta.expires_at > unix_secs() {
                     stored.access
@@ -178,6 +194,7 @@ impl OAuthSource {
     pub async fn reset(&self) {
         let _turn = self.refreshing.lock().await;
         *self.fallback() = None;
+        *self.needed() = None;
     }
 
     /// For a server being removed: waits for a refresh in progress (so it cannot store tokens
@@ -186,6 +203,7 @@ impl OAuthSource {
     pub async fn forget_for_removal(&self) -> Result<Option<Revocation>, OAuthError> {
         let _turn = self.refreshing.lock().await;
         *self.fallback() = None;
+        *self.needed() = None;
         forget_for_removal(self.store.as_ref(), &self.server)
     }
 
@@ -195,6 +213,7 @@ impl OAuthSource {
     pub async fn logout(&self) -> Result<bool, OAuthError> {
         let _turn = self.refreshing.lock().await;
         let kept = self.fallback().take().is_some();
+        *self.needed() = None;
         let existed = logout(self.store.as_ref(), &self.server).await?;
         Ok(existed || kept)
     }
@@ -203,6 +222,24 @@ impl OAuthSource {
 impl TokenSource for OAuthSource {
     fn token<'a>(&'a self, url: &'a str, refresh: bool) -> TokenFuture<'a> {
         Box::pin(self.current(url, refresh))
+    }
+
+    fn insufficient_scope(&self, url: &str, scope: &str) {
+        // Only for the URL the sign-in was issued for.
+        let Ok(url) = Url::parse(url) else {
+            return;
+        };
+        if self.read(&canonical(&url)).is_none() {
+            return;
+        }
+        let mut needed = self.needed();
+        let mut all: Vec<&str> = needed.as_deref().unwrap_or_default().split(' ').collect();
+        for one in scope.split(' ') {
+            if !all.contains(&one) {
+                all.push(one);
+            }
+        }
+        *needed = Some(shown_scope(&all.join(" ")));
     }
 }
 
