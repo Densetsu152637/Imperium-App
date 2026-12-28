@@ -1112,6 +1112,33 @@ pub fn offered(name: &str, patterns: &[String]) -> bool {
     })
 }
 
+/// `profile.remote`'s word for the packages that came with the app.
+const SHIPPED_ENTRY: &str = "shipped";
+
+/// Whether this computer accepts `resolved` from a paired phone or another computer
+/// (`profile.remote`): each entry of `accepted` is `shipped`, a qualified name or a source
+/// prefix ([`offered`]'s patterns). The package that resolved is judged, never the name asked
+/// for.
+pub fn accepted_remotely(resolved: &Resolved, accepted: &[String]) -> bool {
+    let shipped = accepted.iter().any(|entry| entry.trim() == SHIPPED_ENTRY);
+    shipped && came_with_the_app(resolved) || offered(&resolved.program.name, accepted)
+}
+
+/// Whether `resolved` is a package that came with the app, as it came: a `std:` package, or a
+/// shipped `user:` one whose whole closure is the shipped one. A folder of the user's in place
+/// of a package it imports, or a promoted version, makes it another program.
+fn came_with_the_app(resolved: &Resolved) -> bool {
+    match resolved.source.as_str() {
+        "std" => true,
+        "user (shipped)" => shipped_registry()
+            .and_then(|registry| {
+                compiled(&registry, &resolved.program.name, "user (shipped)", None)
+            })
+            .is_ok_and(|pure| pure.program.closure_hash == resolved.program.closure_hash),
+        _ => false,
+    }
+}
+
 /// A package a model names (`spawn_agent`'s `harness`, `run_harness`): only a qualified or
 /// bare package name, never a profile or a file, and only one `harness.offered` matches once
 /// resolved.

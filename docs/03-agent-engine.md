@@ -2285,7 +2285,8 @@ harness), and is pinned when chosen:
 - **Where.** `imperium run --profile` (or `--harness`); `session.create`'s `profile` (formerly `harness`);
   `session.control` `set_harness`; `harness.select`, the harness code mode runs for sessions a person starts ([session modes](#session-modes-chat-and-code-implemented)). Selecting a
   harness other than `native` through `session.create` or `set_harness` is the user's own call
-  (`-32005` to an agent's command, a mod's page or a paired phone), and so is `config.set` of
+  (`-32005` to an agent's command or a mod's page; a paired phone, a remote TLS client and a
+  server's client may name in `session.create` what `profile.remote` accepts), and so is `config.set` of
   `ratio.*` and `harness.*` (`-32005`). The gate passes only a process of the user's own on the
   local socket (`Connection::user_only`); loopback TCP and forwarded clients are refused.
   `imperium mcp-serve` is such a process: it connects (and reconnects) only over the local socket

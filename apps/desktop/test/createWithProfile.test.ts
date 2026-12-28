@@ -68,14 +68,28 @@ test("refused on a connection that is not the local socket, the session runs nat
   assert.deepEqual(outcome, { ok: true, value: { created: CREATED, viaOwn: false, refused: words } });
 });
 
-test("a window attached to another daemon: the app's refusal also leads to a native session, made on the webview's connection", async () => {
-  const words =
-    "this window is attached to another imperium-core than the one on this computer's local socket, and the app makes these calls only to its own: nothing was sent.";
-  const own = connection(() => new Error(words));
+const ATTACHED =
+  "this window is attached to another imperium-core than the one on this computer's local socket, and the app makes these calls only to its own: nothing was sent.";
+
+test("attached to another computer, the picked profile is sent there on the window's connection", async () => {
+  const own = connection(() => new Error(ATTACHED));
   const webview = connection();
   const outcome = await createWithProfile({ webview: webview.caller, own: own.caller }, { environment_id: "env", profile: "consul" }, false);
-  assert.deepEqual(webview.sent, [{ environment_id: "env", profile: "native" }]);
+  assert.deepEqual(webview.sent, [{ environment_id: "env", profile: "consul" }]);
+  assert.deepEqual(outcome, { ok: true, value: { created: CREATED, viaOwn: false, refused: null } });
+});
+
+test("a profile the other computer has not accepted falls back to native there, naming profile.remote", async () => {
+  const words = "permission denied: the profile consul is not accepted from other devices: `profile.remote` on the computer that runs sessions does not list it";
+  const own = connection(() => new Error(ATTACHED));
+  const webview = connection((params) => (params.profile === "consul" ? forbidden(words) : CREATED));
+  const outcome = await createWithProfile({ webview: webview.caller, own: own.caller }, { environment_id: "env", profile: "consul" }, false);
+  assert.deepEqual(webview.sent, [
+    { environment_id: "env", profile: "consul" },
+    { environment_id: "env", profile: "native" },
+  ]);
   assert.equal(outcome.ok && outcome.value.refused, words);
+  assert.match(String(outcome.ok && outcome.value.refused), /profile\.remote/);
 });
 
 test("the refusal shown is the daemon's own words, without the app connection's error prefix", async () => {

@@ -2266,7 +2266,8 @@ An untouched picker sends no `harness`: the daemon applies the default itself, s
 cannot run (an environment's file turned Ratio off, a profile that no longer resolves) the session
 still starts, on the native loop with the daemon's notice, instead of being refused. A profile other
 than native is the user's own choice, so the desktop sends that create on the app's own connection
-(`runtime_user_call`) and the webview subscribes afterwards. When the choice is refused because the
+(`runtime_user_call`) and the webview subscribes afterwards. A window attached to another computer
+sends the profile on its own connection, and that computer decides (`profile.remote`). When the choice is refused because the
 connection is not the user's own on the local socket (the daemon's `-32005`, or the window is
 attached to another daemon), the session is created on *Native*, named explicitly, and a toast
 titled *<Profile> was not used* gives the daemon's words; it never runs another profile. Any other
