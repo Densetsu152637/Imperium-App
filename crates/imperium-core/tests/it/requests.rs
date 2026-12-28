@@ -14,7 +14,8 @@ use imperium_protocol::session::{AgentEvent, SessionEvent};
 use serde_json::{Value, json};
 
 /// A model that answers each request with the next of `calls` (by the tool results it has been
-/// given), then with text; every request body is kept.
+/// given), then with text; every request body is kept, except that of the title the session is
+/// given in the background, which is no call of a turn.
 async fn model(calls: Vec<Value>) -> (String, Arc<Mutex<Vec<Value>>>) {
     let calls = calls.into_iter().map(|call| ("request_update", call));
     model_calling(calls.collect()).await
@@ -32,7 +33,12 @@ async fn model_calling(calls: Vec<(&'static str, Value)>) -> (String, Arc<Mutex<
             let done = body["messages"].as_array().map_or(0, |messages| {
                 messages.iter().filter(|m| m["role"] == "tool").count()
             });
-            seen.lock().unwrap().push(body);
+            let asks_title = body["messages"][0]["content"]
+                .as_str()
+                .is_some_and(|text| text.contains("You name chat sessions"));
+            if !asks_title {
+                seen.lock().unwrap().push(body);
+            }
             let delta = match calls.get(done) {
                 Some((name, arguments)) => json!({"tool_calls": [{
                     "index": 0, "id": format!("c{done}"),
