@@ -107,7 +107,7 @@ export function VllmCard({ client, onChanged }: { client: DaemonClient; onChange
         </p>
       )}
       {onServer && view && (
-        <ServerUnavailable>A server sets up and removes vLLM for no connection. Its state is shown here.</ServerUnavailable>
+        <ServerUnavailable>A server sets up and removes vLLM for no connection: its owner manages it there. Its state is shown here.</ServerUnavailable>
       )}
       {view?.kind === "unusable" && (
         <>
