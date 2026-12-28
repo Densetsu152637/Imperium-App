@@ -9,10 +9,12 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::routing::post;
+use imperium_api::PermissionMode;
 use imperium_config::{HarnessMode, HarnessSettings, MemorySettings};
 use imperium_engine::{Session, SessionConfig, SessionMemory, SessionOptions};
 use imperium_memory::environment::EnvironmentMemory;
 use imperium_memory::{NewEntry, Scope, Store};
+use imperium_policy::permissions::{Permissions, SharedRules};
 use imperium_protocol::session::{ROOT_AGENT, SessionEvent};
 use imperium_script::{Call, FakeRunner, FakeStep, MontyObject, ScriptRunner};
 use imperium_tools::Workspace;
@@ -46,6 +48,8 @@ struct Seen {
     notices: Vec<String>,
     /// The results as the session keeps them.
     results: Vec<String>,
+    /// `copy.md` after the turns.
+    copy: String,
 }
 
 impl Seen {
@@ -145,7 +149,11 @@ async fn run(
     let filler: String = (0..500)
         .map(|n| format!("line {n:03} of the file\n"))
         .collect();
-    std::fs::write(project.path().join("a.txt"), filler).unwrap();
+    std::fs::write(project.path().join("a.txt"), &filler).unwrap();
+    for n in 0..8 {
+        let text = filler.replace("the file", &format!("file {n}"));
+        std::fs::write(project.path().join(format!("a{n}.txt")), text).unwrap();
+    }
     std::fs::write(
         project.path().join("copy.md"),
         format!("# Copy\n\n{KEPT}\n"),
@@ -200,6 +208,7 @@ async fn run(
         requests,
         notices,
         results,
+        copy: std::fs::read_to_string(project.path().join("copy.md")).unwrap(),
     }
 }
 
@@ -219,7 +228,7 @@ async fn the_summary_of_a_finished_scope_is_written_without_kept_memory() {
         call("read_file", json!({"path": "a.txt"})),
         Step::Call("update_plan", PLAN_DONE.into()),
         Step::Say("finished"),
-        call("recall_scope", json!({"query": "archive Ravenna rota"})),
+        call("recall_scope", json!({"query": "archive blue key rota"})),
     ]);
     let seen = run(steps, &["look around", "and again"], None, |config| {
         config.harness.task_scope = HarnessMode::On;
@@ -277,8 +286,8 @@ async fn a_program_that_reads_kept_memory_prints_for_this_computer_only() {
 #[tokio::test]
 async fn a_compaction_summary_is_written_without_kept_memory() {
     let mut steps = read_all_memory();
-    for _ in 0..8 {
-        steps.push(call("read_file", json!({"path": "a.txt"})));
+    for n in 0..8 {
+        steps.push(call("read_file", json!({"path": format!("a{n}.txt")})));
     }
     steps.push(Step::Say("finished"));
     let seen = run(steps, &["look around"], None, |config| {
@@ -314,6 +323,60 @@ async fn kept_memory_read_as_a_file_is_left_out_and_the_user_is_told() {
             .any(|text| text.starts_with("left out of what")),
         "{:?}",
         seen.notices
+    );
+    assert!(
+        seen.notices.iter().any(|text| text.contains("archive")),
+        "the memory is named: {:?}",
+        seen.notices
+    );
+}
+
+/// What a hosted model reads where kept memory was left out, without its brackets.
+const PLACEHOLDER: &str = concat!(
+    "memory the user keeps on this computer ",
+    "was left out here"
+);
+
+/// The model gave the file back as it was shown it.
+#[tokio::test]
+async fn the_place_of_left_out_memory_is_not_written_over_the_users_text() {
+    let blanked = format!("# Copy\n\n[{PLACEHOLDER}].\n");
+    let steps = vec![
+        call("read_file", json!({"path": "copy.md"})),
+        call("write_file", json!({"path": "copy.md", "content": blanked})),
+        call(
+            "edit_file",
+            json!({"path": "copy.md", "old_string": "# Copy", "new_string": blanked}),
+        ),
+        call(
+            "run_command",
+            json!({"command": format!("echo '{PLACEHOLDER}' > copy.md")}),
+        ),
+        // The rest of the file can still be edited.
+        call(
+            "edit_file",
+            json!({"path": "copy.md", "old_string": "# Copy", "new_string": "# Title"}),
+        ),
+        Step::Say("done"),
+    ];
+    let seen = run(steps, &["tidy copy.md"], None, |config| {
+        let permissions = Permissions::new(SharedRules::default(), SharedRules::default())
+            .with_mode(PermissionMode::Full);
+        config.workspace = config.workspace.clone().with_permissions(permissions);
+    })
+    .await;
+    assert_eq!(
+        seen.copy,
+        format!("# Title\n\n{KEPT}\n"),
+        "{:?}",
+        seen.results
+    );
+    let refused = |text: &&String| text.contains("would replace the user's own text");
+    assert_eq!(
+        seen.results.iter().filter(refused).count(),
+        3,
+        "{:?}",
+        seen.results
     );
 }
 

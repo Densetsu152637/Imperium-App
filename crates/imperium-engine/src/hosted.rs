@@ -43,7 +43,15 @@ const PREFIX: &str = concat!("<!--", "imperium:");
 pub(crate) const MARKED: &str = concat!("<!--", "imperium:marked-->");
 const OPEN: &str = concat!("<!--", "imperium:withheld-->");
 const CLOSE: &str = concat!("<!--", "imperium:/withheld-->");
-const LEFT_OUT: &str = "[memory the user keeps on this computer was left out here]";
+const LEFT_OUT: &str = concat!(
+    "[memory the user keeps on this computer ",
+    "was left out here]"
+);
+/// The same without its brackets, which a model may drop.
+const LEFT_OUT_WORDS: &str = concat!(
+    "memory the user keeps on this computer ",
+    "was left out here"
+);
 const RUN_SCRIPT: &str = "run_script";
 const INDEX_HEADER: &str = "Saved global memories:\n";
 const BLOCK_OPEN: &str = "<environment-memory>";
@@ -446,6 +454,29 @@ pub fn result_for_others(tool: &str, output: &str) -> String {
 /// session.
 pub fn text_for_others(text: &str) -> String {
     without_names(&strip(text))
+}
+
+/// Why a call that writes is not run: its new text holds what stands for memory left out of a
+/// request, so the user's own text would be written over. `None` for one that only keeps or takes
+/// away what is there.
+pub(crate) fn placeholder_refusal(arguments: &str) -> Option<&'static str> {
+    fn count(value: &Value) -> usize {
+        match value {
+            Value::String(text) => text.matches(LEFT_OUT_WORDS).count(),
+            Value::Array(items) => items.iter().map(count).sum(),
+            Value::Object(map) => map.values().map(count).sum(),
+            _ => 0,
+        }
+    }
+    let (all, old) = match serde_json::from_str::<Value>(arguments) {
+        Ok(value) => (count(&value), count(&value["old_string"])),
+        Err(_) => (arguments.matches(LEFT_OUT_WORDS).count(), 0),
+    };
+    (all > 2 * old).then_some(
+        "error: the text holds a note that stands where memory the user keeps on this computer was \
+         left out of what you were sent, so it would replace the user's own text; nothing was \
+         done. Leave that passage as it is and change only other parts, or ask the user.",
+    )
 }
 
 /// What a program printed. Its text no longer shows where memory it read went, so all of it

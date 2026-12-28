@@ -2874,7 +2874,8 @@ impl Agent {
         None
     }
 
-    /// Why a call whose command or path holds a control character is not run, if it does: a file
+    /// Why a call is not run for what its text holds, if so: the place of left-out memory in what
+    /// it would write ([`crate::hosted::placeholder_refusal`]), or a control character in a file
     /// tool's path, `run_command`'s command, and the command another tool would run (the
     /// preview's server).
     fn control_text_refusal(&self, call: &ToolCall) -> Option<String> {
@@ -2882,6 +2883,19 @@ impl Agent {
         let mapped = self.engine_name(&effective.function.name);
         let name = mapped.as_deref().unwrap_or(&effective.function.name);
         let arguments = &effective.function.arguments;
+        // Whatever can write: the file tools, a command, memory, a harness, another's tool.
+        let writes = matches!(
+            name,
+            "write_file"
+                | "edit_file"
+                | "run_command"
+                | "memory_remember"
+                | "memory_edit"
+                | crate::ratio::WRITE_HARNESS
+        ) || self.provider_for(name).is_some();
+        if writes && let Some(refusal) = crate::hosted::placeholder_refusal(arguments) {
+            return Some(refusal.to_owned());
+        }
         let command = match Invocation::parse(name, arguments) {
             Err(error @ ToolError::ControlText(_)) => return Some(format!("error: {error}")),
             Ok(Invocation::RunCommand { command, .. }) => command,
