@@ -659,6 +659,17 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check
+      # Unused dependencies: cargo-machete at a pinned version, its download checked by hash.
+      - name: Unused dependencies
+        env:
+          MACHETE: cargo-machete-v0.10.1-x86_64-unknown-linux-musl
+          MACHETE_SHA256: 785d381985140ffa172246d82089adeb7f2eb9c774d961c48f77a4494023afb5
+        run: |
+          mkdir -p "$RUNNER_TEMP/machete"
+          curl -fsSL -o "$RUNNER_TEMP/machete/release" "https://github.com/bnjbvr/cargo-machete/releases/download/v0.10.1/$MACHETE.tar.gz"
+          echo "$MACHETE_SHA256  $RUNNER_TEMP/machete/release" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/machete/release" -C "$RUNNER_TEMP/machete"
+          "$(find "$RUNNER_TEMP/machete" -type f -name cargo-machete)"
 
   # The relay wire protocol's decoders under cargo fuzz for 10 minutes (remote relay plan, stage
   # R0), on a change that touches the crate, the lockfile, the script or this workflow (detect.sh).

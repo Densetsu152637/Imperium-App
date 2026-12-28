@@ -13,6 +13,8 @@
 //! that time even when the timeout is longer. The temporary data folder holds the listener's
 //! private key; it is removed on exit, but a killed run can leave it behind.
 
+#![warn(unreachable_pub)]
+
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};

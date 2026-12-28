@@ -308,10 +308,6 @@ impl Web {
         }
     }
 
-    pub fn can_search(&self) -> bool {
-        !self.search.is_empty()
-    }
-
     /// Tool definitions: `web_fetch` and `web_search`.
     pub fn tool_specs(&self) -> Vec<ToolSpec> {
         // `web_search` is always offered: with no provider it says how to set one up.

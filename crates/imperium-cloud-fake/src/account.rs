@@ -15,7 +15,7 @@ use crate::util::{api_error, json_response};
 use crate::world::{Shared, authenticate, unauthorized};
 
 /// `GET /v1/account/balance`.
-pub async fn balance(State(world): State<Shared>, headers: HeaderMap) -> Response {
+pub(crate) async fn balance(State(world): State<Shared>, headers: HeaderMap) -> Response {
     let w = world.lock().expect("fake world lock");
     if authenticate(&w, &headers).is_none() {
         return unauthorized();
@@ -34,7 +34,7 @@ pub async fn balance(State(world): State<Shared>, headers: HeaderMap) -> Respons
 }
 
 /// `GET /v1/account/limits`.
-pub async fn limits(State(world): State<Shared>, headers: HeaderMap) -> Response {
+pub(crate) async fn limits(State(world): State<Shared>, headers: HeaderMap) -> Response {
     let w = world.lock().expect("fake world lock");
     if authenticate(&w, &headers).is_none() {
         return unauthorized();
@@ -53,7 +53,7 @@ pub async fn limits(State(world): State<Shared>, headers: HeaderMap) -> Response
 }
 
 /// `GET /v1/account/notices`.
-pub async fn notices(State(world): State<Shared>, headers: HeaderMap) -> Response {
+pub(crate) async fn notices(State(world): State<Shared>, headers: HeaderMap) -> Response {
     let w = world.lock().expect("fake world lock");
     if authenticate(&w, &headers).is_none() {
         return unauthorized();
@@ -67,7 +67,7 @@ pub async fn notices(State(world): State<Shared>, headers: HeaderMap) -> Respons
 }
 
 /// `GET /v1/account/usage?from&to&group_by`.
-pub async fn usage(
+pub(crate) async fn usage(
     State(world): State<Shared>,
     headers: HeaderMap,
     query: Result<Query<UsageQuery>, axum::extract::rejection::QueryRejection>,
@@ -157,7 +157,7 @@ pub async fn usage(
 }
 
 /// `POST /v1/keys/self/revoke`: the presented key stops working at once.
-pub async fn revoke_self(State(world): State<Shared>, headers: HeaderMap) -> Response {
+pub(crate) async fn revoke_self(State(world): State<Shared>, headers: HeaderMap) -> Response {
     let mut w = world.lock().expect("fake world lock");
     let Some(key) = authenticate(&w, &headers) else {
         return unauthorized();

@@ -20,6 +20,8 @@
 //! - [`oauth`]: the authorization-code (PKCE) and device flows;
 //! - [`scenario`]: the `Imperium-Test-Scenario` convention test keys use.
 
+#![warn(unreachable_pub)]
+
 pub mod account;
 pub mod catalogue;
 pub mod chat;

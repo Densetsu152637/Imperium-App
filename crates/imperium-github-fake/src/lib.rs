@@ -7,6 +7,8 @@
 //! Tests inject it in process by passing [`FakeGithub::url`] to the client's constructor; no
 //! setting, environment variable or feature selects a host.
 
+#![warn(unreachable_pub)]
+
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
