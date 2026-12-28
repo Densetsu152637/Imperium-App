@@ -90,8 +90,8 @@ pub use registry::set_eval_suite_pins;
 pub use registry::{
     LegacyWorktreeDir, NEVER_SYNC_ROOTS, RuleSpelling, SETTINGS, SYNC_UNITS, SetError, SettingDef,
     SettingKind, SettingState, SyncChange, SyncClass, SyncRule, SyncScope, SyncUnit, describe,
-    describe_key, migrate_local_switch, move_legacy_worktree_dir, set_user_setting,
-    set_user_settings, setting, sync_class, sync_direction, sync_unit, team_unit,
+    describe_key, migrate_local_switch, migrate_runtime_name, move_legacy_worktree_dir,
+    set_user_setting, set_user_settings, setting, sync_class, sync_direction, sync_unit, team_unit,
 };
 pub use sealed::{open_sealed, seal, write_sealed_file};
 mod push_seal;
