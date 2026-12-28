@@ -64,6 +64,25 @@ fn user_package(home: &Path, name: &str) {
     }
 }
 
+/// A daemon in server mode, turned on as the server image does: `daemon.server` is read from
+/// the environment alone, never from a file.
+fn server(home: &Path, extra: &str) -> Arc<DaemonState> {
+    let config = format!(
+        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"http://127.0.0.1:9/v1\"\n\
+         [workflow]\nenabled = false\n[memory]\nenabled = false\n{extra}"
+    );
+    let paths = imperium_config::Paths::under(home);
+    std::fs::create_dir_all(paths.user_config_file().parent().unwrap()).unwrap();
+    std::fs::write(paths.user_config_file(), config).unwrap();
+    let env = [("IMPERIUM_DAEMON__SERVER".to_owned(), "true".to_owned())];
+    let loaded = imperium_config::load(&paths, None, env).unwrap();
+    let settings = loaded.settings().unwrap();
+    assert!(settings.daemon.server);
+    let state = DaemonState::with_secrets(paths, settings, None, Arc::new(MemorySecrets::new()));
+    state.remember_config(&loaded);
+    state
+}
+
 /// A native profile of the user's that lets a session's root read only.
 fn careful_profile(home: &Path) {
     let folder = config_dir(home).join("agents");
@@ -253,6 +272,10 @@ async fn a_phone_is_listed_only_what_it_may_choose_without_paths_hashes_or_setti
     }
     let profiles = listed["profiles"].as_array().unwrap();
     assert!(profiles.iter().any(|p| p["name"] == "consul"));
+    assert!(
+        profiles.iter().all(|p| p["name"] != "aedile"),
+        "a subagent-only package has no turn to run: {profiles:?}"
+    );
     for profile in profiles {
         assert_eq!(profile["settings"], json!([]), "{profile}");
     }
@@ -310,8 +333,7 @@ async fn a_profile_lifts_no_tool_limit_and_a_phones_native_is_no_profile() {
 async fn a_servers_client_names_an_accepted_profile_and_a_desktops_loopback_names_none() {
     let home = tempfile::tempdir().unwrap();
     user_package(home.path(), "mine");
-    let extra = "[daemon]\nserver = true\n[ratio]\nenabled = true";
-    let state = daemon(home.path(), extra);
+    let state = server(home.path(), "[ratio]\nenabled = true");
     let mut client = other(&state).await;
     create(&mut client, "consul").await.expect("accepted");
     refused(create(&mut client, "user:mine").await, "profile.remote");
@@ -410,13 +432,16 @@ async fn a_remote_tls_session_with_a_profile_has_no_more_rights_than_one_without
     };
     let (without, with) = (session(&ids[0]), session(&ids[1]));
     assert_eq!(with["harness"]["profile"], "consul", "{with}");
-    for field in [
-        "permission_mode",
-        "environment_id",
-        "project_dir",
-        "reaches_further",
-    ] {
+    for field in ["permission_mode", "environment_id", "reaches_further"] {
         assert_eq!(with[field], without[field], "{field}");
+    }
+    // Home gives each session its own scratch folder, named after it: the two differ in that
+    // name alone.
+    let folder = |row: &Value| std::path::PathBuf::from(row["project_dir"].as_str().unwrap());
+    let (plain, profiled) = (folder(&without), folder(&with));
+    assert_eq!(profiled.parent(), plain.parent(), "{with}");
+    for (path, id) in [(&plain, &ids[0]), (&profiled, &ids[1])] {
+        assert_eq!(path.file_name().unwrap().to_str(), Some(id.as_str()));
     }
 
     // Nothing else is the client's to choose, at creation or afterwards.
