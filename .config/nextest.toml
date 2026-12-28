@@ -1,0 +1,17 @@
+# cargo-nextest runs every test in its own process, and tests of several programs at once
+# (scripts/check-rust.sh). Process-wide statics therefore need no group here.
+[profile.default]
+fail-fast = false
+# A test that passes only on a second try is a failure to look at, not to hide.
+retries = 0
+failure-output = "immediate-final"
+slow-timeout = { period = "120s" }
+
+# Tests of the host's own isolation and limits share the machine (cgroups, AppContainer profiles,
+# terminals), and CI's dedicated jobs run them one at a time: the same here.
+[test-groups]
+host-isolation = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "package(imperium-sandbox) | package(imperium-limits) | package(imperium-pty)"
+test-group = "host-isolation"

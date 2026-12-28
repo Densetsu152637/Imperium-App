@@ -111,6 +111,16 @@ if [ "${1:-}" = protocol ]; then
   exit 0
 fi
 
+# `snapshots` as the first argument writes and compares every checked-in export (CI's `snapshots`
+# job, which reports beside the tests): the protocol's, and the command-line help on Linux.
+if [ "${1:-}" = snapshots ]; then
+  rm -rf packages/protocol/src/generated
+  cargo test --locked -p imperium-protocol
+  cargo test --locked -p imperium-cli --bins help_snapshot
+  verify_exports
+  exit 0
+fi
+
 # `lint` as the first argument runs only the formatting and clippy checks (CI's fast-fail `lint` job
 # of a pull request, and its `clippy` job); the full run below repeats them before the tests.
 if [ "${1:-}" = lint ]; then
@@ -118,71 +128,90 @@ if [ "${1:-}" = lint ]; then
   cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
   exit 0
 fi
+if ! cargo nextest --version >/dev/null 2>&1; then
+  echo "The tests run under cargo-nextest: cargo install --locked cargo-nextest@0.9.152" >&2
+  exit 1
+fi
+# CI splits the tests into shards that run side by side: IMPERIUM_TEST_SHARD=<k>/<n>. What must not
+# run twice (the exports, the doc tests, the programs with their own main, the checks) is shard 1's.
+shard="${IMPERIUM_TEST_SHARD:-}"
+first=1
+partition=()
+if [ -n "$shard" ]; then
+  if ! [[ "$shard" =~ ^[1-9]/[1-9]$ ]]; then
+    echo "IMPERIUM_TEST_SHARD must be <shard>/<shards>, not '$shard'." >&2
+    exit 1
+  fi
+  [ "${shard%/*}" = 1 ] || first=0
+  partition=(--partition "hash:$shard")
+fi
 # CI's test jobs set IMPERIUM_SKIP_LINT: its `lint` and `clippy` jobs run these two checks.
 if [ -z "${IMPERIUM_SKIP_LINT:-}" ]; then
   check_format
 fi
 
-# The test-only `test-host` feature of imperium-github (any API host) must not reach a shipped build.
-for package in imperium-core imperium-cli imperium-desktop; do
-  # Captured first, so a failing `cargo tree` stops the script instead of reading as "not found".
-  tree="$(cargo tree --locked -p "$package" --edges normal,features)"
-  if grep -F 'imperium-github feature "test-host"' <<<"$tree"; then
-    echo "$package enables imperium-github's test-host feature in a normal build." >&2
+if [ "$first" = 1 ]; then
+  # The test-only `test-host` feature of imperium-github (any API host) must not reach a shipped build.
+  for package in imperium-core imperium-cli imperium-desktop; do
+    # Captured first, so a failing `cargo tree` stops the script instead of reading as "not found".
+    tree="$(cargo tree --locked -p "$package" --edges normal,features)"
+    if grep -F 'imperium-github feature "test-host"' <<<"$tree"; then
+      echo "$package enables imperium-github's test-host feature in a normal build." >&2
+      exit 1
+    fi
+    # Nor may code mode's test hooks (forcing a confinement stage to fail), nor the confinement
+    # probe's (imperium-tools' test-support, which pulls in the landlock crate).
+    if grep -E 'imperium-(script(-worker)?|tools|ipc) feature "test-support"' <<<"$tree"; then
+      echo "$package enables a test-support feature in a normal build." >&2
+      exit 1
+    fi
+    # Nor the browser proxy's test switch that opens loopback on every port.
+    if grep -F 'imperium-web feature "test-support"' <<<"$tree"; then
+      echo "$package enables imperium-web's test-support feature in a normal build." >&2
+      exit 1
+    fi
+    # Nor the daemon's own test hooks, one of which lets an evaluation client act as the user.
+    if grep -F 'imperium-core feature "testing"' <<<"$tree"; then
+      echo "$package enables imperium-core's testing feature in a normal build." >&2
+      exit 1
+    fi
+    # Nor the machine pool, which is not in a release yet: neither through a dependency, nor as the
+    # package's own feature, which the tree does not list.
+    own="$(cargo tree --locked -p "$package" --edges normal --depth 0 --format '{p} [{f}]')"
+    if grep -F 'imperium-protocol feature "pool"' <<<"$tree" ||
+      grep -E '\[(.*,)?pool(,.*)?\]' <<<"$own"; then
+      echo "$package enables the pool feature in a normal build." >&2
+      exit 1
+    fi
+  done
+  # The tree does not list the features of the package it is asked about, so the daemon's own are
+  # read here (`default = ["testing"]` would pass above).
+  features="$(cargo tree --locked -p imperium-core --edges normal --depth 0 --format '{p} [{f}]')"
+  if grep -E '\[(.*,)?testing(,.*)?\]' <<<"$features"; then
+    echo "imperium-core enables its own testing feature in a normal build." >&2
     exit 1
   fi
-  # Nor may code mode's test hooks (forcing a confinement stage to fail), nor the confinement
-  # probe's (imperium-tools' test-support, which pulls in the landlock crate).
-  if grep -E 'imperium-(script(-worker)?|tools|ipc) feature "test-support"' <<<"$tree"; then
-    echo "$package enables a test-support feature in a normal build." >&2
+  # Positive controls: with dev edges the features are listed, so the greps above match the real
+  # format.
+  tree="$(cargo tree --locked -p imperium-github --edges all,features)"
+  grep -qF 'imperium-github feature "test-host"' <<<"$tree" || {
+    echo "cargo tree no longer lists imperium-github's test-host feature; fix the leak check." >&2
     exit 1
-  fi
-  # Nor the browser proxy's test switch that opens loopback on every port.
-  if grep -F 'imperium-web feature "test-support"' <<<"$tree"; then
-    echo "$package enables imperium-web's test-support feature in a normal build." >&2
+  }
+  tree="$(cargo tree --locked -p imperium-core --edges all,features)"
+  grep -qF 'imperium-web feature "test-support"' <<<"$tree" || {
+    echo "cargo tree no longer lists imperium-web's test-support feature; fix the leak check." >&2
     exit 1
-  fi
-  # Nor the daemon's own test hooks, one of which lets an evaluation client act as the user.
-  if grep -F 'imperium-core feature "testing"' <<<"$tree"; then
-    echo "$package enables imperium-core's testing feature in a normal build." >&2
+  }
+  grep -qF 'imperium-core feature "testing"' <<<"$tree" || {
+    echo "cargo tree no longer lists imperium-core's testing feature; fix the leak check." >&2
     exit 1
-  fi
-  # Nor the machine pool, which is not in a release yet: neither through a dependency, nor as the
-  # package's own feature, which the tree does not list.
-  own="$(cargo tree --locked -p "$package" --edges normal --depth 0 --format '{p} [{f}]')"
-  if grep -F 'imperium-protocol feature "pool"' <<<"$tree" ||
-    grep -E '\[(.*,)?pool(,.*)?\]' <<<"$own"; then
-    echo "$package enables the pool feature in a normal build." >&2
+  }
+  grep -qF 'imperium-protocol feature "pool"' <<<"$tree" || {
+    echo "cargo tree no longer lists imperium-protocol's pool feature; fix the leak check." >&2
     exit 1
-  fi
-done
-# The tree does not list the features of the package it is asked about, so the daemon's own are
-# read here (`default = ["testing"]` would pass above).
-features="$(cargo tree --locked -p imperium-core --edges normal --depth 0 --format '{p} [{f}]')"
-if grep -E '\[(.*,)?testing(,.*)?\]' <<<"$features"; then
-  echo "imperium-core enables its own testing feature in a normal build." >&2
-  exit 1
+  }
 fi
-# Positive controls: with dev edges the features are listed, so the greps above match the real
-# format.
-tree="$(cargo tree --locked -p imperium-github --edges all,features)"
-grep -qF 'imperium-github feature "test-host"' <<<"$tree" || {
-  echo "cargo tree no longer lists imperium-github's test-host feature; fix the leak check." >&2
-  exit 1
-}
-tree="$(cargo tree --locked -p imperium-core --edges all,features)"
-grep -qF 'imperium-web feature "test-support"' <<<"$tree" || {
-  echo "cargo tree no longer lists imperium-web's test-support feature; fix the leak check." >&2
-  exit 1
-}
-grep -qF 'imperium-core feature "testing"' <<<"$tree" || {
-  echo "cargo tree no longer lists imperium-core's testing feature; fix the leak check." >&2
-  exit 1
-}
-grep -qF 'imperium-protocol feature "pool"' <<<"$tree" || {
-  echo "cargo tree no longer lists imperium-protocol's pool feature; fix the leak check." >&2
-  exit 1
-}
 if [ -z "${IMPERIUM_SKIP_LINT:-}" ]; then
   cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
 fi
@@ -191,7 +220,26 @@ fi
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 tested=0
-cargo test --workspace --locked --no-fail-fast 2>&1 | tee "$log" || tested=$?
+run() {
+  "$@" 2>&1 | tee -a "$log" || tested=$?
+}
+
+# Not under nextest: imperium-protocol's tests write the exports, several types to a file, which
+# only works within one process; these three programs have their own `main` (`harness = false`),
+# which cannot be listed. check-test-inventory.py holds the same names.
+filter='not (package(imperium-protocol) | binary_id(imperium-core::terminal) | binary_id(imperium-local::held_exec) | binary_id(imperium-local::unit_ledger))'
+if [ "$first" = 1 ]; then
+  run cargo test --locked --no-fail-fast -p imperium-protocol
+fi
+run cargo nextest run --workspace --locked --no-fail-fast -E "$filter" ${partition[@]+"${partition[@]}"}
+if [ "$first" = 1 ]; then
+  run cargo test --workspace --locked --no-fail-fast --test terminal --test held_exec --test unit_ledger
+  run cargo test --workspace --locked --no-fail-fast --doc
+  if [ -n "$shard" ]; then
+    run "$(command -v python3 || command -v python)" scripts/ci/check-test-inventory.py "${shard#*/}"
+  fi
+fi
+
 if [ "$tested" != 0 ]; then
   failed_tests "$log"
   # What the tests wrote is compared as well; the run fails either way.

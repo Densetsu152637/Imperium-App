@@ -5,7 +5,7 @@
 set -euo pipefail
 
 gate="$(cd "$(dirname "$0")" && pwd)/gate.sh"
-heavy='clippy rust deny script-worker limits limits-dbus confine-24 sandbox-noble web web-e2e python python-media-models python-cas harnesses presence-e2e server remote-proto-fuzz'
+heavy='clippy snapshots rust deny script-worker limits limits-dbus confine-24 sandbox-noble web web-e2e python python-media-models python-cas harnesses presence-e2e server remote-proto-fuzz'
 
 # needs code docs_only base_green heavy-result [job=result...]: a needs object with every heavy job
 # at heavy-result, every component present, presence true, and the overrides applied.
@@ -55,6 +55,7 @@ expect "code, no clippy leg skips clippy" pass true false false success \
   clippy=skipped output:clippy=false
 expect "code, clippy skipped although it has a leg" fail true false false success clippy=skipped
 expect "code, clippy failed" fail true false false success clippy=failure
+expect "code, stale snapshots fail" fail true false false success snapshots=failure
 expect "code, a heavy job cancelled" fail true false false success deny=cancelled
 expect "code, no presence change skips presence-e2e" pass true false false success \
   presence-e2e=skipped output:presence=false

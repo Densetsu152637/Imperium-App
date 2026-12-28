@@ -80,6 +80,7 @@ jobs:
           bash scripts/ci/test-check-protocol.sh
           bash scripts/ci/test-kani-guard.sh
           bash scripts/ci/test-toolchain-pin.sh
+          python3 scripts/ci/test-check-test-inventory.py
           bash scripts/ci/test-check-cloud-hosts.sh
           python3 scripts/ci/check-cloud-hosts.py
       - id: detect
@@ -238,6 +239,27 @@ jobs:
       - shell: bash
         run: bash scripts/check-rust.sh lint
 
+  # What the tests write and the repository checks in (the protocol's types, schemas and method
+  # names, the command-line help), compared beside the tests, so a stale one is red within minutes.
+  snapshots:
+    needs: detect
+    if: needs.detect.outputs.rust == 'true' && needs.detect.outputs.code == 'true' && needs.detect.outputs.heavy == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: 1.99.1
+      - run: bash scripts/ci/install-linux-deps.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust-ubuntu-22.04
+          save-if: false
+      - run: bash scripts/check-rust.sh snapshots
+
   rust:
     needs: [detect, lint]
     if: ${{ !cancelled() && needs.detect.result == 'success' && (needs.lint.result == 'success' || needs.lint.result == 'skipped') && needs.detect.outputs.rust == 'true' && needs.detect.outputs.code == 'true' && needs.detect.outputs.heavy == 'true' }}
@@ -272,6 +294,11 @@ jobs:
           # Only experimental and main write the cache; a pull request restores it (the repository's
           # cache quota is shared, and a pull request's own caches evict the ones every run reads).
           save-if: ${{ github.ref == 'refs/heads/experimental' || github.ref == 'refs/heads/main' }}
+      # The tests run under cargo-nextest (scripts/check-rust.sh), pinned here.
+      - uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
       # The server image confines commands with Landlock inside a container: Docker's default
       # seccomp profile must let its calls through (see scripts/ci/landlock-docker-probe.sh).
       - if: runner.os == 'Linux'
@@ -934,7 +961,7 @@ jobs:
   gate:
     name: CI gate${{ (github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) && ' (staging)' || startsWith(github.base_ref, 'release/') && ' (release train)' || '' }}
     if: ${{ always() && !(github.event_name == 'pull_request' && github.base_ref == 'experimental') }}
-    needs: [detect, docs, workflows, lint, clippy, rust, deny, remote-proto-fuzz, script-worker, limits, limits-dbus, confine-24, sandbox-noble, web, web-e2e, python, python-media-models, python-cas, presence-e2e, harnesses, server, source]
+    needs: [detect, docs, workflows, lint, clippy, snapshots, rust, deny, remote-proto-fuzz, script-worker, limits, limits-dbus, confine-24, sandbox-noble, web, web-e2e, python, python-media-models, python-cas, presence-e2e, harnesses, server, source]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -959,7 +986,7 @@ jobs:
   gate-any-os:
     name: CI gate (experimental)
     if: ${{ always() && github.event_name == 'pull_request' && github.base_ref == 'experimental' }}
-    needs: [detect, lint, docs, workflows, web, python, python-media-models, harnesses, source]
+    needs: [detect, lint, snapshots, docs, workflows, web, python, python-media-models, harnesses, source]
     runs-on: ubuntu-latest
     timeout-minutes: 130
     permissions:

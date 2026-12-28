@@ -281,6 +281,15 @@ both kept (WebKit is Tauri's engine on Linux and macOS). `remote-proto-fuzz` run
 `detect.sh` and `ci.yml`; a lockfile or toolchain change alone leaves it to the nightly run. The path lists live
 in `detect.sh` and are tested in `test-detect.sh`; keep them complete when a script the job runs through changes.
 
+**Rust tests.** `scripts/check-rust.sh` runs them with cargo-nextest (pinned in `ci.yml`; install it
+locally with `cargo install --locked cargo-nextest@0.9.152`), each test in its own process, with the
+test groups in `.config/nextest.toml`. `cargo test` runs what nextest cannot: `imperium-protocol`
+(its tests write several types into one file, which needs one process), the three programs with their
+own `main` (`terminal`, `held_exec`, `unit_ledger`) and the doc tests. In CI the run is split into
+shards (`IMPERIUM_TEST_SHARD`); shard 1 also has all of the above and runs
+`scripts/ci/check-test-inventory.py`, which fails unless the nextest partitions and
+`imperium-protocol` together list exactly the tests `cargo test` would.
+
 **Cache writes.** Every `Swatinem/rust-cache` step of a pull-request workflow has `save-if` for
 `experimental` and `main` only, so pull requests restore the shared cache and never write one (the
 repository's cache quota is 10 GB and pull-request caches evicted the ones every run reads).
@@ -355,6 +364,7 @@ another platform. The updater does not read the markers yet (a later node).
 | `workflows` | Always               | actionlint; the publish scripts' tests (`test-experimental-{publish,prepare,report}.sh`) on merge groups, nightly runs and pull requests that change `scripts/ci/` or `.github/workflows/` |
 | `lint`      | Pull requests, `Cargo.toml` exists | Fast-fail stage: `check-rust.sh lint` (fmt and clippy `-D warnings`) on Linux, before the long test legs, which wait for it; also runs on drafts |
 | `clippy`    | `Cargo.toml` exists | Format and clippy (`-D warnings`) on the OS legs `lint` does not cover: Windows and macOS, plus Linux on a release or main run, where `lint` is skipped |
+| `snapshots` | `Cargo.toml` exists | `check-rust.sh snapshots` on Linux: the checked-in exports (protocol types, tool schemas, method names, command-line help) against what the tests write, beside the tests so it reports early. It gates on every pull request that runs the tests |
 | `rust`      | `Cargo.toml` exists  | Tests on Linux, Windows, macOS (a pull request into `experimental`: Linux, plus Windows when OS-specific code or the `security` label is involved; macOS only for `main` and tags) |
 | `deny`      | `Cargo.toml` exists  | `cargo deny check` (advisories, licences, sources; `deny.toml`) and the Monty pin check (`scripts/ci/check-monty-pin.sh`) |
 | `script-worker` | `Cargo.toml` exists | The script worker and its driver: clippy and tests on Linux x86-64, Linux aarch64, macOS and Windows (on Windows through the daemon's confined launch: the probe runs in the worker's AppContainer and checks that it cannot read a user-only file, a labelled file, the CI runner's own test Credential Manager entry or a loopback port, cannot start a second process or break away from its job, and holds no handle it was not given; the labels cover new and renamed files, and a file moved in keeps its old descriptor, so a user-only file moved in stays closed and one moved from a folder open to containers is logged as the residual), then a release build that logs cold start, binary size and resident memory (`MEASURE` lines in the step summary) |
