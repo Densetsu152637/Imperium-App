@@ -2,7 +2,31 @@
 // The link holds the one-time secret, so it lives in the panel's state only: it is never stored
 // or logged, and goes when it expires, when the box changes and when the panel closes.
 
+import type { RemoteStatusResult } from "@imperium/protocol";
 import { withAttachedDaemon, type Bridge } from "../daemon/userCall.ts";
+import { NOT_OPEN_REASON, NOT_OPEN_TITLE } from "../models/cloudAccount.ts";
+
+export const AWAY = "Use my devices away from home";
+
+/** What Devices may offer for `remote.status`; `ownNetwork` is whether `phone.bind` is set. */
+export function awayState(status: RemoteStatusResult, ownNetwork: boolean) {
+  // A build that names no relay has no Imperium Cloud to reach yet: nothing is sent.
+  const open = status.relay !== undefined;
+  const signedIn = status.account_email !== undefined;
+  const away = status.on && signedIn && open;
+  /** Why using the devices away from home cannot be turned on. */
+  const why = !open ? `${NOT_OPEN_TITLE}. ${NOT_OPEN_REASON}` : !signedIn ? "Sign in to Imperium Cloud first." : null;
+  return {
+    open,
+    signedIn,
+    away,
+    why,
+    /** The switch can always be turned off again. */
+    switchOff: !status.on && why !== null,
+    /** Why no phone can pair: neither through Imperium Cloud nor over the user's own network. */
+    pairingBlocked: away || ownNetwork ? null : (why ?? `Turn on "${AWAY}" first.`),
+  };
+}
 
 export type PairLink = { link: string; expires_in_s: number; modules: boolean[][] };
 

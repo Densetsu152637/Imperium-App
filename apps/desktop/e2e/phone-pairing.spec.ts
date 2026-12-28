@@ -1,4 +1,4 @@
-// Settings, Away from home: pairing a phone from the desktop, with the native command answered
+// Settings, Devices: pairing a phone from the desktop, with the native command answered
 // by the test.
 
 import { expect, test } from "./fixtures";
@@ -7,6 +7,7 @@ import { openApp } from "./journeys/journey.ts";
 test("the panel shows the code, the link and what the phone may do, and the box renews the code", async ({ page, daemon, native }) => {
   let made = 0;
   native.on("phone_pair_link", () => ({ link: `imperium-pair:2?test-${++made}`, expires_in_s: 120, modules: [[true, false], [false, true]] }));
+  daemon.on("remote.status", () => ({ on: true, relay: "relay.example.net", account_email: "pat@example.com", fingerprint: "0a0b" }));
   await openApp(page);
   await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });

@@ -1,4 +1,4 @@
-# SET-16: Pair computers and turn worker mode on (Settings -> Machine pool)
+# SET-16: Pair computers and turn worker mode on (Settings -> Devices and Self-hosting)
 
 Persona: a user with two computers, usually on one local network; mouse and keyboard.
 Goal: let one computer send work to the other, see them, take one direction back.
@@ -7,7 +7,7 @@ Automated: `apps/desktop/e2e/pool.spec.ts` (scripted daemon).
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open | Settings -> Devices, heading "Machine pool" | "No paired computers."; Worker mode off |
+| 1 | Open | Settings -> "Devices", "Your other computers" | "No paired computers."; no address. "Pair under Self-hosting" opens Self-hosting, "Pair a computer" and "Worker mode" (off). Steps 2 to 6 are there; the list, removing, the relay switch and the audit (steps 7, 8, 12) stay on Devices |
 | 2 | Offer this computer | "Show pairing code" | One-time code, expiry, addresses, this computer's name and fingerprint |
 | 3 | Use the code on the other computer | Type it in "Pairing code from the other computer", "Pair" | Both computers show both fingerprints; compare them |
 | 4 | Pair back | Repeat 2 and 3 with the roles swapped | The computer is listed with both directions |

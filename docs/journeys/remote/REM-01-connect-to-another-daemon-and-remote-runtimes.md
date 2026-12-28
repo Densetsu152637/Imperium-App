@@ -9,7 +9,7 @@ Steps
 
 | # | Intent | Action | Expected visible result |
 | --- | --- | --- | --- |
-| 1 | Open server settings | Open Settings, then select Servers | Local daemon, any saved servers and an Add server form are visible. |
+| 1 | Open server settings | Open Settings, then select Self-hosting (part Servers, which says who needs it) | Local daemon, any saved servers and an Add server form are visible. |
 | 2 | Save a profile | Enter a short name, select Pinned TLS or SSH socket, complete the address and pin or SSH destination and host socket folder, then select Add server | The new profile is listed with Test, Connect and Remove. A TLS profile also shows the `imperium secret set` command for its token; run it in a local terminal and enter the token at the prompt. The SSH socket option is available on Unix. |
 | 3 | Verify the destination | Select Test | Settings reports the authenticated server mode. The workspace stays on its current daemon. |
 | 4 | Use the server | Select Connect and close Settings | The title bar shows Server. The projects and sessions belong to the server. The session menu offers Archive. Delete and Move are absent, including Move on the project menu. Browser takeover, auto-merge enable and plugin approval are absent. |

@@ -312,7 +312,9 @@ pub(crate) fn status(state: &DaemonState) -> RemoteStatusResult {
     let key = relay_key(state.secrets().as_ref(), false).ok().flatten();
     RemoteStatusResult {
         on,
-        relay: on.then(|| state.remote().relay().0),
+        // Present exactly when this build names a relay, on or off: the app says Imperium Cloud
+        // is not open without one.
+        relay: Some(state.remote().relay().0).filter(|host| !host.ends_with(".invalid")),
         account_email: crate::cloud::status(state)
             .account
             .map(|account| account.email),
@@ -330,7 +332,8 @@ fn usable_relay(state: &DaemonState) -> Result<String, ErrorObject> {
     let (host, _) = state.remote().relay();
     if host.ends_with(".invalid") {
         return Err(internal(
-            "remote access has no relay yet: this build names no relay host, so it stays off"
+            "Imperium Cloud is not open yet: this build names no relay host, so remote access \
+             stays off"
                 .to_string(),
         ));
     }

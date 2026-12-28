@@ -267,7 +267,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
   { label: "Pets", group: "App", parts: ["config:pets"] },
   { label: "Mods", group: "App", parts: ["mods"] },
   { label: "Imperium Cloud", group: "Account", parts: ["cloud"] },
-  { label: "Devices", group: "Account", parts: ["config:phone", "remote", "pool"] },
+  { label: "Devices", group: "Account", parts: ["remote", "pool"] },
   { label: "Team", group: "Account", parts: ["team"] },
   { label: "Agents and workflow", group: "Agents", parts: ["config:agents", "config:workflow"] },
   { label: "Personality", group: "Agents", parts: ["config:policy"] },
@@ -286,7 +286,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
   { label: "Worktrees", group: "System", parts: ["config:worktrees"] },
   { label: "Data and changes", group: "System", parts: ["data", "agent-changes"] },
   { label: "Daemon", group: "System", parts: ["daemon"] },
-  { label: "Self-hosting", group: "System", parts: ["servers", "api"] },
+  { label: "Self-hosting", group: "System", parts: ["servers", "api", "config:phone"] },
   { label: "Updates and about", group: "System", parts: ["updates", "about"] },
 ];
 

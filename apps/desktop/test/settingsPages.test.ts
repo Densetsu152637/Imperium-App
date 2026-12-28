@@ -46,6 +46,13 @@ test("every section id and every daemon setting's pane is on exactly one page", 
   for (const pane of [...Object.values(SECTION_PANES), ...Object.values(PREFIX_PANES)]) assert.ok(parts.includes(pane), pane);
 });
 
+test("the phone's own network keys are on Self-hosting, and Devices takes its icon from away from home", () => {
+  const page = (label: string) => SETTINGS_PAGES.find((each) => each.label === label);
+  assert.deepEqual(page("Devices")?.parts, ["remote", "pool"]);
+  assert.deepEqual(page("Self-hosting")?.parts, ["servers", "api", "config:phone"]);
+  assert.equal(SECTION_ICONS[page("Devices")!.parts[0]], SECTION_ICONS.remote);
+});
+
 test("the old section ids still name a section on a page", () => {
   const parts = new Set(SETTINGS_PAGES.flatMap((page) => page.parts));
   const old = ["general", "appearance", "chat", "notifications", "panels", "mods", "shortcuts", "editor", "daemon", "updates", "connectors", "remote", "servers", "pool", "permissions", "budgets", "api", "cloud", "agent-changes", "team", "data", "about"];

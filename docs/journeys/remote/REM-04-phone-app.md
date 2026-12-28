@@ -2,7 +2,7 @@
 
 Persona: user who answers requests and follows sessions from a phone.
 Goal: pair the app with a computer, allow a request, read a session, switch computers and unpair.
-Entry state: the app installed and not paired; the computer's phone listener on (REM-02).
+Entry state: the app installed and not paired; the computer's phone listener on (REM-02), or, with no listener, the computer and the phone signed in to Imperium Cloud and Away from home on.
 Preconditions: F-DEV; a phone or emulator with the app; `imperium phone pair --qr` on the computer.
 Replaces: none.
 
@@ -52,7 +52,7 @@ What changed
 ## Away from home (relay)
 
 1. Settings, "Away from home", "Sign in". The system browser opens Imperium's sign-in (never a view inside the app); the app gets this phone's own account key, kept in Keystore or Keychain. Not available on Android yet.
-2. Pair a computer whose link carries a relay address. The phone tries the local network, then the relay.
+2. Pair a computer whose link carries a relay address. The phone tries the local network, then the relay. A link of a computer with no phone listener names only the relay: the computer is listed by its fingerprint, with "through Imperium Cloud" for its address. Signed out, the link is refused with a message to sign in; an app too old for the link says to update.
 3. Away from the network, sessions and approvals work as on it. A refusal reads "the computer could not be reached through the relay", with no reason, and the local network keeps working.
 4. "Sign out" deletes the account key and every computer's relay key and ticket. Pairings for the local network stay.
 

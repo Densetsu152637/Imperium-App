@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open | Settings -> "Self-hosting" | Switch "OpenAI-compatible API" (off); rows Port, "Allow other computers"; sections "Models served" and "Hosted models" |
+| 1 | Open | Settings -> "Self-hosting", part "API" | Switch "OpenAI-compatible API" (off); rows Port, "Allow other computers"; sections "Models served" and "Hosted models" |
 | 2 | Turn on | Switch on | Rows appear: "Base URL" (code, with "Copy"), "API key" (button "Show token", button "Rotate"); a port is chosen for you from 11500 up and kept |
 | 3 | Copy and show | "Copy" -> "Copied"; "Show token" | Token shown in code with "Copy" and "Hide"; the clipboard holds it |
 | 4 | Prove it | `curl <base>/models -H "Authorization: Bearer <token>"` | JSON list includes the local model ids |
