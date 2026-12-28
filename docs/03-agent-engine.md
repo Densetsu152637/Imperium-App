@@ -953,7 +953,9 @@ is the Consul escalation workflow, whose content is the harnesses', not the engi
   the spawn budget's remainder, and a native one stops after `agents.max_steps` model calls (50
   when that is unset). It runs on the profile's `model` only when the model catalog has it and
   nothing moves off this machine that was on it or is labelled; otherwise on the task's model.
-  A call whose approval was not given is refused during the takeover without asking again.
+  A call whose approval was not given is refused during the takeover without asking again. That
+  record covers the takeover's own run and is not journalled: a task resumed after the hand-back
+  or a cancel, or after a daemon restart, can ask for the call again, and the user is asked.
 - **Hand-back.** Every takeover ends in exactly one `escalation_handback`: `finished`, `failed`,
   `cancelled` (the user cancelled the task's agent, or the task was paused) or `error` (a used-up
   budget or `402`, or the session stopped on it). `session.agent_cancel` stops a taken-over task;
