@@ -26,8 +26,6 @@ use zeroize::Zeroizing;
 mod chromium;
 mod firefox;
 mod keys;
-#[cfg(test)]
-mod tests;
 
 pub use keys::{KeyRequest, KeySource, KeyUnavailable, SystemKeys};
 
@@ -682,3 +680,6 @@ fn copy_private(from: &Path, to: &Path) -> io::Result<()> {
     io::copy(&mut source, &mut options.open(to)?)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
