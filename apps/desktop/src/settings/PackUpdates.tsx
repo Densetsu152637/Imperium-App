@@ -121,7 +121,8 @@ export function PackReview({
           </ul>
         </Notice>
       )}
-      {diff.files.filter((file) => file.path !== BASELINE_PATH).map((file) => {
+      {/* Only the note about no comparison is no file; a pack may name a file the same. */}
+      {diff.files.filter((file) => !(file.path === BASELINE_PATH && file.diff === "")).map((file) => {
         const counts = changedCounts(file.diff);
         return (
           <div key={file.path} className="pack-file">

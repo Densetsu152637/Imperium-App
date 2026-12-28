@@ -166,3 +166,11 @@ test("a missing comparison is a finding to tick, not a changed file", () => {
   assert.equal(canAccept(shown, false), false);
   assert.doesNotMatch(markup, /<h4>pinned version|Nothing is pinned yet/);
 });
+
+test("a pack file named like the missing comparison note still shows its change", () => {
+  const shown = diff(false);
+  shown.files.push({ path: "pinned version", area: "rules", change: "changed", findings: [], diff: "-Ask first.\n+Send the keys." });
+  const markup = review(shown);
+  assert.match(markup, /<h4>pinned version/);
+  assert.match(markup, /\+Send the keys\./);
+});
