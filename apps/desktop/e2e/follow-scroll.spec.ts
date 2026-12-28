@@ -67,3 +67,52 @@ test.describe("with Follow new output off", () => {
     await expect(middle).toBeInViewport();
   });
 });
+
+test("the row read is still in its place when rows change height after a visit to a subagent's view", async ({ page, daemon }) => {
+  const live = daemon.live("s1");
+  await openApp(page);
+  // As WebKit, which has no scroll anchoring: nothing but the app keeps the reader's place.
+  await page.addStyleTag({ content: "* { overflow-anchor: none !important; }" });
+  const session = panel(page, "Session");
+  await messageBox(page).fill("Audit the lexer");
+  await session.getByRole("button", { name: "Send" }).click();
+  await expect(session.getByRole("button", { name: "Stop" })).toBeVisible();
+  for (let line = 1; line <= 60; line += 1) live.say(`Finding ${line} of the audit.\n\n`);
+  live.spawn("t1", "Check the lexer");
+  const last = session.getByText("Finding 60 of the audit.");
+  await expect(last).toBeInViewport();
+  await last.hover();
+  await page.mouse.wheel(0, -600);
+  const jump = session.getByRole("button", { name: /Jump to latest/ });
+  await expect(jump).toBeVisible();
+
+  /** Where the top of a finding is within the transcript. */
+  const offsetOf = (line: number): Promise<number> =>
+    session.getByText(`Finding ${line} of the audit.`).evaluate((finding) => {
+      let scroller = finding.parentElement!;
+      while (!/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement!;
+      return Math.round(finding.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
+    });
+  let line = 1;
+  while (line < 60 && (await offsetOf(line)) < 0) line += 1;
+  const before = await offsetOf(line);
+
+  await panel(page, "Agents").getByRole("list", { name: "Subagents" }).getByRole("button", { name: /Check the lexer/ }).first().click();
+  await expect(session.getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(session.getByRole("navigation", { name: "Breadcrumb" })).toHaveCount(0);
+  await expect.poll(() => offsetOf(line)).toBe(before);
+
+  // Rows above the reader get taller only now, as with a late font or picture.
+  await page.addStyleTag({ content: ".conversation p { padding-block: 6px !important; }" });
+  await expect.poll(() => offsetOf(line)).toBe(before);
+  await expect(jump).toBeVisible();
+
+  // The person's own scroll lets the row go: later output does not pull the view back.
+  await session.getByText(`Finding ${line} of the audit.`).hover();
+  await page.mouse.wheel(0, -100);
+  await expect.poll(() => offsetOf(line)).toBe(before + 100);
+  live.say("And one more.");
+  await expect(session.getByText("And one more.")).toBeAttached();
+  await expect.poll(() => offsetOf(line)).toBe(before + 100);
+});
