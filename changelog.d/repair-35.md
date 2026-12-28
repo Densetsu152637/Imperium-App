@@ -1,4 +1,5 @@
 ---
 section: Fixed
 ---
-- The test that `DELETE` closes the bridge of its `mcp-serve --http --tools` session passes when the tests run under an agent: it runs in a process of its own, standing in for the user.
+
+- The phone pairing tests and end-to-end tests of the new settings, requests and transcript views that could not pass are repaired. No further change for users.

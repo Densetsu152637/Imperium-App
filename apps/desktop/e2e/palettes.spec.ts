@@ -104,6 +104,9 @@ test("a row is one tab stop, the arrows move and choose, and the chosen name is 
 });
 
 test("at 320 px the swatches wrap without a sideways scroll", async ({ page }) => {
+  // Playwright's WebKit on Windows crashes on a resize that follows a view transition (opening
+  // Settings is one). The layout is what is tested, so no motion.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await openApp(page);
   const settings = await openAppearance(page);
   await page.setViewportSize({ width: 320, height: 800 });
