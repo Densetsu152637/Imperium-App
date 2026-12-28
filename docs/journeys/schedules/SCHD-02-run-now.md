@@ -16,5 +16,5 @@ Steps
 
 Coded checks
 
-- `crates/imperium-core/tests/schedules.rs`: `an_agents_proposal_runs_only_after_the_user_approves_it`
+- `crates/imperium-core/tests/it/schedules.rs`: `an_agents_proposal_runs_only_after_the_user_approves_it`
 - `apps/desktop/e2e/schedules.spec.ts`: "history opens a run's session" and the SCHD-01, SCHD-02 test

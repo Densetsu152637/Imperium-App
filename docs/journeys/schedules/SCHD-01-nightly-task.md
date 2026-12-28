@@ -19,6 +19,6 @@ Steps
 
 Coded checks
 
-- `crates/imperium-core/tests/schedules.rs`: `a_nightly_task_runs_after_a_restart_and_a_missed_night_follows_its_setting`
+- `crates/imperium-core/tests/it/schedules.rs`: `a_nightly_task_runs_after_a_restart_and_a_missed_night_follows_its_setting`
 - `apps/desktop/test/schedules.test.ts`: what the edit form sends for a workflow or agent task
 - `apps/desktop/e2e/schedules.spec.ts`: the SCHD-01, SCHD-02 test

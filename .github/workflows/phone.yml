@@ -25,7 +25,7 @@ on:
       - crates/imperium-core/src/phone.html
       - crates/imperium-core/src/tls_listener.rs
       - crates/imperium-core/src/state.rs
-      - crates/imperium-core/tests/phone.rs
+      - crates/imperium-core/tests/it/phone.rs
       - crates/imperium-protocol/src/methods/phone.rs
       - crates/imperium-cli/src/phone.rs
   workflow_dispatch:

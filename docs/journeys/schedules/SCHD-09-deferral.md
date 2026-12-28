@@ -17,7 +17,7 @@ Steps
 
 Coded checks
 
-- `crates/imperium-core/tests/schedules.rs`: `do_not_disturb_holds_a_due_run_until_the_user_runs_it_now`
+- `crates/imperium-core/tests/it/schedules.rs`: `do_not_disturb_holds_a_due_run_until_the_user_runs_it_now`
 - `crates/imperium-core/src/scheduler/admit.rs`: `another_programs_lease_defers_a_run_and_says_whose`
 - `apps/desktop/e2e/schedules.spec.ts`: the SCHD-09 test
 

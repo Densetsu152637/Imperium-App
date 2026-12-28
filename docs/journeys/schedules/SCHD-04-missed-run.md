@@ -16,5 +16,5 @@ Steps
 
 Coded checks
 
-- `crates/imperium-core/tests/schedules.rs`: `a_nightly_task_runs_after_a_restart_and_a_missed_night_follows_its_setting`
+- `crates/imperium-core/tests/it/schedules.rs`: `a_nightly_task_runs_after_a_restart_and_a_missed_night_follows_its_setting`
 - `apps/desktop/e2e/schedules.spec.ts`: the SCHD-04, SCHD-06 test
