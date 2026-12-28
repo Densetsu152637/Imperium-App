@@ -115,7 +115,7 @@ pub(crate) fn run(command: SearchCommand) -> anyhow::Result<()> {
 
 /// The daemon refuses an agent's command too; this says it before anything is asked.
 fn refuse_for_agents(what: &str) -> anyhow::Result<()> {
-    crate::local::judge_caller(what, "Settings, Web and browser").map(drop)
+    crate::local::judge_caller(what, "Settings, Web and search").map(drop)
 }
 
 async fn status(client: &mut Client) -> anyhow::Result<LocalSearchStatusResult> {

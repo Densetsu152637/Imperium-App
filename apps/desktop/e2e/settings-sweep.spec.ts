@@ -98,6 +98,19 @@ async function expectSound(page: Page, surface: Locator, where: string): Promise
   await expectAccessible(page, where);
 }
 
+/** What under `surface` is styled to animate or transition for more than 1 ms. */
+const movingStyles = (surface: Locator): Promise<string[]> =>
+  surface.evaluate((root) =>
+    [root, ...root.querySelectorAll("*")].flatMap((element) =>
+      [null, "::before", "::after"].flatMap((pseudo) => {
+        const style = getComputedStyle(element, pseudo);
+        return (["animationDuration", "transitionDuration"] as const)
+          .filter((property) => style[property].split(",").some((one) => Number.parseFloat(one) > 0.001))
+          .map((property) => `${element.tagName.toLowerCase()}.${element.getAttribute("class") ?? ""}${pseudo ?? ""} ${property} ${style[property]}`);
+      }),
+    ),
+  );
+
 /** Opens Settings by its shortcut and Tabs to the first entry of the sidebar. */
 async function openSettings(page: Page): Promise<{ settings: Locator; items: Locator }> {
   await openApp(page);
@@ -253,6 +266,8 @@ test.describe("forced colours, reduced motion and scale 1.5", () => {
         await expect
           .poll(() => settings.evaluate((root) => root.getAnimations({ subtree: true }).filter((one) => one.playState === "running" && Number(one.effect?.getTiming().duration) > 1).length), { message: `reduced motion: ${label}` })
           .toBe(0);
+        // Read once, not polled: a short transition that runs and ends would pass the poll above.
+        expect(await movingStyles(settings), `reduced motion: ${label}`).toEqual([]);
         await page.screenshot({ path: join(folder, `${label.replaceAll(/\W+/g, "-")}.png`), animations: "disabled", caret: "hide", scale: "css" });
       });
     });

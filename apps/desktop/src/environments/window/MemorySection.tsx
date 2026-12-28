@@ -43,8 +43,8 @@ export function MemorySection({ w, a }: { w: WindowState; a: WindowActions }) {
         {working && (
           <span className="muted">
             {working.memory_exists ? "Memory.md exists" : "No Memory.md yet"}; {working.session_folders} session{" "}
-            {working.session_folders === 1 ? "folder" : "folders"}. Move all working folders in Settings → Working
-            folders.
+            {working.session_folders === 1 ? "folder" : "folders"}. Move all working folders in Settings → Data and
+            storage.
           </span>
         )}
       </RowNote>

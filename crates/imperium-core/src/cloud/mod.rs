@@ -70,7 +70,7 @@ const REVOKE_RETRY_MAX: Duration = Duration::from_secs(900);
 pub(crate) const PORTAL_URL: &str = "https://account.imperium-cloud.invalid";
 /// What a caller is told when it is not signed in.
 const NOT_SIGNED_IN: &str = "this computer is not signed in to Imperium Cloud: run `imperium \
-     cloud login`, or sign in in the desktop app's settings";
+     cloud login`, or sign in in the desktop app under Settings, Imperium Cloud";
 
 /// Opens a URL for the user. The daemon's is [`SystemBrowser`]; tests put a recorder in its
 /// place.
