@@ -23,10 +23,11 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use base64::Engine;
+use imperium_api::sync::lock;
 use imperium_protocol::methods::{PoolInfer, PoolSessionStart, PoolSessionStarted, PoolTaskRef};
 use imperium_sandbox::{Run, RunRoot};
 use serde_json::{Value, json};
@@ -161,10 +162,6 @@ struct Carried {
 /// The call of the profile's model in `call_id`, without the number of the task's own loop.
 fn own_id(call_id: &str) -> &str {
     call_id.split_once('-').map_or(call_id, |(_, own)| own)
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Task {

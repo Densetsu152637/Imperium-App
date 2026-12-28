@@ -6,8 +6,9 @@
 //! It holds ids, names and counts only: no prompts, command lines, approvals or tokens.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+use imperium_api::time::unix_ms as now_ms;
 use imperium_protocol::methods::{LeaseKind, WorkInfo};
 use serde::{Deserialize, Serialize};
 
@@ -42,14 +43,6 @@ pub(crate) struct SessionState {
 
 fn path_in(data_dir: &Path) -> PathBuf {
     data_dir.join("handoff.json")
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|since| u64::try_from(since.as_millis()).ok())
-        .unwrap_or_default()
 }
 
 /// Written beside `path`, readable by the owner only, and renamed over it.

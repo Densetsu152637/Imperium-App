@@ -1,8 +1,8 @@
 //! What the ledger keeps about one pull request.
 
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+pub(super) use imperium_api::time::unix_secs as now_secs;
 use serde::{Deserialize, Serialize};
 
 /// The newest id seen of each kind of comment. The three kinds have ids of their own.
@@ -87,13 +87,6 @@ impl Entry {
             reply_times: Vec::new(),
         }
     }
-}
-
-/// Seconds since the Unix epoch.
-pub(super) fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
 }
 
 /// A pull request: its repository in lower case, and its number.

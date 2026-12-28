@@ -21,8 +21,9 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+use imperium_api::time::unix_ms as now_ms;
 use imperium_cloud_client::catalogue::{ModelEntry, ModelList};
 use imperium_cloud_client::key::ApiKey;
 use imperium_cloud_client::routes;
@@ -76,12 +77,6 @@ fn catalogue_file(state: &DaemonState) -> PathBuf {
 pub(super) fn cached_entry(state: &DaemonState, id: &str) -> Option<ModelEntry> {
     let file: CatalogueFile = super::read_json(&catalogue_file(state))?;
     file.models.into_iter().find(|entry| entry.id == id)
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(0))
 }
 
 /// Whether `id` may become a model name in the user's config: the gateway's data is not trusted

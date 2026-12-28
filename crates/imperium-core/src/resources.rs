@@ -5,10 +5,11 @@
 //! least one watches, a task samples every [`INTERVAL`] and sends `system.resources_changed` to
 //! the watching connections. With nobody watching, nothing is sampled.
 
+use imperium_api::sync::lock;
 use imperium_protocol::session::StopCause;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use imperium_local::monitor::{Probe, Sample, SystemProbe};
@@ -26,10 +27,6 @@ use crate::state::DaemonState;
 pub(crate) const INTERVAL: Duration = Duration::from_secs(2);
 /// How far back endpoint activity is counted.
 const WINDOW: Duration = Duration::from_secs(15 * 60);
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// One model call, or one failed turn, from a session.
 #[derive(Debug, Clone)]

@@ -7,9 +7,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use chrono::{Datelike, Days, Local, Months, NaiveDate, Weekday};
+use imperium_api::sync::lock;
 use imperium_config::{
     Budget, BudgetAction, BudgetScope, BudgetSettings, BudgetWindow, DEFAULT_THRESHOLDS, WeekStart,
 };
@@ -33,10 +34,6 @@ const DATE: &str = "%Y-%m-%d";
 
 /// The id of the built-in limit on unattended agent work.
 pub(crate) const UNATTENDED_DEFAULT: &str = "unattended-default";
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// One model call, as a budget counts it.
 #[derive(Debug, Clone, Default, PartialEq)]

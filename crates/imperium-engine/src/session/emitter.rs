@@ -1,6 +1,8 @@
 //! A session's events: the history, the stream subscribers hear, and the brokers of what a
 //! turn waits on (permissions and questions).
 
+pub(crate) use imperium_api::sync::lock;
+
 use super::*;
 
 /// Journals, records, and broadcasts events, attributing each to an agent.
@@ -504,12 +506,6 @@ impl QuestionBroker {
         self.closed.store(true, Ordering::Relaxed);
         pending.clear();
     }
-}
-
-/// Locks a mutex, recovering from poisoning: every value guarded here stays valid if a panic
-/// interrupts its holder.
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Emitter {

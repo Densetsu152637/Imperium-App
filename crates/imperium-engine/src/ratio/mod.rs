@@ -84,6 +84,7 @@ mod host_impl;
 mod journal;
 pub use declared::Declarable;
 pub use host_impl::EMBEDDING_ALIAS;
+use imperium_api::sync::lock;
 mod models;
 mod observe;
 mod ops;
@@ -496,10 +497,6 @@ pub(crate) fn cancel_root_turn(runs: &RunEntries) {
     if let Some(run) = lock(runs).get(ROOT_TURN) {
         run.token.cancel();
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// 32 bytes from the operating system's generator.
