@@ -113,3 +113,26 @@ test("at 320 px the swatches wrap without a sideways scroll", async ({ page }) =
     expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth && element.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
   }
 });
+
+test("search draws Background and Accent as the same colour rows as Appearance", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await openApp(page);
+  const settings = await openAppearance(page);
+  const row = (name: string) => settings.getByRole("radiogroup", { name, exact: true });
+  const onPage = { background: await paint(row("Background")), accent: await paint(row("Accent")) };
+  const search = settings.getByRole("searchbox", { name: "Search settings" });
+
+  await search.fill("background");
+  await expect(row("Background").getByRole("radio")).toHaveCount(14);
+  expect(await paint(row("Background"))).toEqual(onPage.background);
+  await expect(row("Background").locator('[tabindex="0"]')).toHaveCount(1);
+  await row("Background").getByRole("radio", { name: "Blue", exact: true }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(row("Background").getByRole("radio", { name: "Sky", exact: true })).toBeChecked();
+  expect(await look(page)).toMatchObject({ dark: "sky", light: "sky" });
+
+  await search.fill("");
+  await row("Background").getByRole("radio", { name: "Blue", exact: true }).click();
+  await search.fill("accent");
+  expect(await paint(row("Accent"))).toEqual(onPage.accent);
+});
