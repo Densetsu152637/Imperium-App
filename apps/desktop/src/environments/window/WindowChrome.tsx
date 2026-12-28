@@ -1,6 +1,6 @@
 // The environment window's frame: the section list, the Cancel and Save footer, and the notices.
 
-import { Bot, FileText, Folder, ShieldCheck, SlidersHorizontal, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Bot, FileText, Folder, MessagesSquare, ShieldCheck, SlidersHorizontal, TriangleAlert, type LucideIcon } from "lucide-react";
 
 import { Notice } from "@imperium/ui";
 import { DialogNavGroup, DialogNavItem } from "../../components/Dialog";
@@ -9,6 +9,7 @@ import type { WindowState } from "./windowState";
 
 const SECTION_ICONS: Record<EnvironmentSectionId, LucideIcon> = {
   general: SlidersHorizontal,
+  sessions: MessagesSquare,
   folders: Folder,
   agents: Bot,
   memory: FileText,

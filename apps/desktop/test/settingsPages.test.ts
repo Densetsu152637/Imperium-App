@@ -81,9 +81,11 @@ test("the push-to-talk and recording keys are Keyboard's alone, and speech and i
 });
 
 test("every app setting that had a row still has exactly one", () => {
-  const had = ["restoreSession", "autoStartDaemon", "theme", "darkPalette", "lightPalette", "accent", "transparency", "windowTransparency", "glassTransparency", "windowFrame", "uiScale", "proseScale", "codeScale", "maxProseCh", "density", "proseFont", "reduceMotion", "sendKey", "renderMarkdown", "wrapCode", "autoScroll", "pushToTalkKey", "soundOnApproval", "soundOnFinish", "titleBadge", "notifyOnlyInBackground", "notifyApproval", "notifyFinished", "notifyFailed", "notifyBudget", "notifyDownload", "notifyUpdate", "notifyInitiative"];
+  const had = ["restoreSession", "autoStartDaemon", "theme", "darkPalette", "accent", "transparency", "windowTransparency", "glassTransparency", "windowFrame", "uiScale", "proseScale", "codeScale", "maxProseCh", "density", "proseFont", "reduceMotion", "sendKey", "renderMarkdown", "wrapCode", "autoScroll", "pushToTalkKey", "soundOnApproval", "soundOnFinish", "titleBadge", "notifyOnlyInBackground", "notifyApproval", "notifyFinished", "notifyFailed", "notifyBudget", "notifyDownload", "notifyUpdate", "notifyInitiative"];
   const keys = FIELDS.map((field) => field.key as string);
   for (const key of had) assert.equal(keys.filter((each) => each === key).length, 1, key);
+  // One Background row serves both themes and writes both palettes, so the light one has no row.
+  assert.equal(keys.filter((each) => each === "lightPalette").length, 0);
 });
 
 test("a runtime's section shows while it is installed or the user set one of its keys", () => {

@@ -2,12 +2,13 @@
 
 import type { EnvironmentCodeMode, EnvironmentSessionDefaults, SessionMode } from "@imperium/protocol";
 
-export type EnvironmentSectionId = "general" | "folders" | "agents" | "memory" | "config" | "permissions" | "danger";
+export type EnvironmentSectionId = "general" | "sessions" | "folders" | "agents" | "memory" | "config" | "permissions" | "danger";
 
 export type EnvironmentSection = { id: EnvironmentSectionId; label: string };
 
 const ALL: EnvironmentSection[] = [
   { id: "general", label: "General" },
+  { id: "sessions", label: "Sessions" },
   { id: "folders", label: "Folders & runtime" },
   { id: "agents", label: "Agents" },
   { id: "memory", label: "Memory & working folder" },

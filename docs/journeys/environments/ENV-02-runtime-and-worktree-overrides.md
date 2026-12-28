@@ -18,7 +18,7 @@ Steps
 | 8 | Folder override | Field "Worktree folder override" (placeholder "Inherited: <location>" or "Inherited from Settings -> Worktrees") | New worktrees for this environment go to <folder>/<repo>/<branch>; empty returns to the setting |
 | 9 | Remote runtime and override | With a remote runtime type an override | Notice "A worktree folder override applies only when the runtime is this machine: <path> is not saved with this runtime. Clear it, or choose This machine." |
 | 10 | Back to this machine | Runtime -> "This machine" ("Under the configured isolation tier") | Fields hide; the isolation tier from Settings -> Permissions applies |
-| 11 | How sessions start | "General" -> heading "Sessions" (also while creating an environment) | "New sessions start in" (Chat / Code), "Ratio profile" and "Code mode (agents may run small scripts)", each on "Follow Settings (now: ...)" until changed |
+| 11 | How sessions start | Section "Sessions" (also while creating an environment) | "New sessions start in" (Chat / Code), "Ratio profile" and "Code mode (agents may run small scripts)", each on "Follow Settings (now: ...)" until changed |
 | 12 | Set Code on Consul | Choose "Code", "Consul", code mode "On", Save; then New session for the environment | The Profile picker starts on Consul ("This environment's default"); the started session says "Consul profile" |
 | 13 | A pick wins | In that New session pick "Native" | This session runs the native loop; the environment's record is unchanged |
 

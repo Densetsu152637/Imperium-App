@@ -36,6 +36,7 @@ const read = readSplit;
 test("an existing environment shows every section, in order", () => {
   assert.deepEqual(ids({ creating: false, builtin: false }), [
     "general",
+    "sessions",
     "folders",
     "agents",
     "memory",
@@ -46,12 +47,13 @@ test("an existing environment shows every section, in order", () => {
 });
 
 test("a new environment has no working folder, configuration file or delete", () => {
-  assert.deepEqual(ids({ creating: true, builtin: false }), ["general", "folders", "agents", "permissions"]);
+  assert.deepEqual(ids({ creating: true, builtin: false }), ["general", "sessions", "folders", "agents", "permissions"]);
 });
 
 test("Home cannot be deleted but keeps its other sections", () => {
   assert.deepEqual(ids({ creating: false, builtin: true }), [
     "general",
+    "sessions",
     "folders",
     "agents",
     "memory",
@@ -91,7 +93,7 @@ test("an agent form is dirty once something differs from what it opened with", (
 });
 
 test("switching sections only hides the Agents pane, so its state is kept", () => {
-  const all: EnvironmentSectionId[] = ["general", "folders", "agents", "permissions"];
+  const all: EnvironmentSectionId[] = ["general", "sessions", "folders", "agents", "permissions"];
   assert.equal(paneHidden("agents", "agents"), false);
   for (const other of all.filter((id) => id !== "agents")) assert.equal(paneHidden(other, "agents"), true);
   const source = read("environments/EnvironmentWindow.tsx");

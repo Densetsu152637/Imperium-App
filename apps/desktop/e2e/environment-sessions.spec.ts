@@ -30,7 +30,10 @@ const codeModeEntry = (description: string): ConfigEntry => ({
 async function editDemo(page: Page): Promise<Locator> {
   await panel(page, "Projects").getByRole("button", { name: "More for demo", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
-  return page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Sessions" }) });
+  const sections = page.getByRole("button", { name: "Sessions", exact: true });
+  const dialog = page.getByRole("dialog").filter({ has: sections });
+  await dialog.getByRole("button", { name: "Sessions", exact: true }).click();
+  return dialog;
 }
 
 test("an environment set to Code and Consul starts the next session on Consul", async ({ page, daemon }) => {

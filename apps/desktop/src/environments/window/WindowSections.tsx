@@ -24,12 +24,9 @@ export function WindowSections({ w, a, props, current }: { w: WindowState; a: Wi
     <>
       {confirmDialog}
 
-      {current.id === "general" && (
-        <>
-          <GeneralSection w={w} a={a} />
-          <SessionsSection w={w} onOpenSettings={props.onOpenSettings && (() => openSettings(w, props, confirm))} />
-        </>
-      )}
+      {current.id === "general" && <GeneralSection w={w} a={a} />}
+
+      {current.id === "sessions" && <SessionsSection w={w} onOpenSettings={props.onOpenSettings && (() => openSettings(w, props, confirm))} />}
 
       {current.id === "folders" && <FoldersSection w={w} a={a} />}
 
