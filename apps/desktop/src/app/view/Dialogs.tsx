@@ -178,7 +178,7 @@ export function ModelDialogs({ app }: DialogsProps) {
 export function EnvironmentDialog({ app }: DialogsProps) {
   const { client } = app.state;
   const { environments, setEnvironments, setEnvId } = app.state.envs;
-  const { envWindow, setEnvWindow } = app.state.overlays;
+  const { envWindow, setEnvWindow, setSettingsRequest, setShowSettings } = app.state.overlays;
   const { replaceEnvironment, showEnvironment } = app.workspace;
   if (!envWindow || !(envWindow.id === null || environments.some((env) => env.id === envWindow.id))) return null;
   return (
@@ -201,6 +201,10 @@ export function EnvironmentDialog({ app }: DialogsProps) {
       }}
       onClose={() => setEnvWindow(null)}
       onOpenSession={app.actions.selectSession}
+      onOpenSettings={() => {
+        setSettingsRequest({ section: "config:agents" });
+        setShowSettings(true);
+      }}
     />
   );
 }

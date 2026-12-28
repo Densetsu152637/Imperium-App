@@ -136,7 +136,9 @@ export function NewSessionPanel({
     null;
   // Home is the built-in environment: its sessions default to chat, a custom one's to code.
   const home = environment?.builtin ?? true;
-  const profile = shownProfile(profiles, pickedProfile, home);
+  // The environment's own mode and profile, which an untouched picker starts on.
+  const own = environment?.sessions;
+  const profile = shownProfile(profiles, pickedProfile, home, own);
   const hasGit = environment !== null && gitEnvironments.includes(environment.id);
   // Narrowing needs project folders to narrow: Home has none until the user adds some.
   const narrowable = environment !== null && environment.folders.length > 0;
@@ -191,7 +193,7 @@ export function NewSessionPanel({
       worktree: hasGit && worktree && !narrowed,
       subfolder: narrowable ? subfolder.trim() : "",
       readOnly: narrowable && readOnly,
-      profile: harnessToSend(profiles, pickedProfile, home),
+      profile: harnessToSend(profiles, pickedProfile, home, own),
       text,
     }).then(() => setDraft(""), (reason: unknown) => {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -296,7 +298,7 @@ export function NewSessionPanel({
             </small>
           )}
         </span>
-        <ProfileSelect choices={profiles} value={profile} home={home} onChange={setPickedProfile} onOpenSettings={onOpenAgentSettings} />
+        <ProfileSelect choices={profiles} value={profile} home={home} own={own} onChange={setPickedProfile} onOpenSettings={onOpenAgentSettings} />
         {narrowable && (
           <>
             <input

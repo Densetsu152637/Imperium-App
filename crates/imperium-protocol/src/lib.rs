@@ -34,7 +34,7 @@ use ts_rs::TS;
 /// The protocol version this build speaks.
 pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion {
     major: 0,
-    minor: 132,
+    minor: 133,
 };
 
 wire_copy!(

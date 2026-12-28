@@ -69,6 +69,10 @@ wire_default!(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub temporary: Option<bool>,
+        /// How sessions started here begin. The user's own call. Added in 0.133.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub sessions: Option<EnvironmentSessionDefaults>,
     }
 );
 
@@ -128,6 +132,12 @@ wire_default!(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub temporary: Option<bool>,
+        /// Replaces the whole record of how sessions started here begin: an empty field follows
+        /// Settings, and leaving `sessions` out changes nothing. Sessions already started keep
+        /// what they recorded. The user's own call. Added in 0.133.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub sessions: Option<EnvironmentSessionDefaults>,
     }
 );
 

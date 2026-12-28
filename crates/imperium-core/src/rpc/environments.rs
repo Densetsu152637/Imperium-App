@@ -10,6 +10,10 @@ impl imperium_protocol::methods::Method for CreateWorktree {
     type Result = CreateWorktreeResult;
 }
 use crate::environments::FolderGuard;
+use std::path::Path;
+
+/// What a caller that is not the user is refused, for `sessions`.
+const SESSIONS_CALL: &str = "set how an environment's sessions start";
 
 impl Connection {
     /// The `environments` methods: `None` for a method of another group.
@@ -118,6 +122,16 @@ impl Connection {
                     if p.worktree_dir.is_some() {
                         self.user_only_widening(false, "set an environment's worktree folder")?;
                     }
+                    // Mode, profile and code mode say what its sessions run and may do.
+                    if let Some(sessions) = &p.sessions {
+                        self.user_only_widening(false, SESSIONS_CALL)?;
+                        if let Some(profile) = sessions.profile.as_deref() {
+                            let project = p.folders.first().map(Path::new);
+                            self.state
+                                .check_environment_profile(profile, None, project)
+                                .map_err(|error| failed(EnvironmentError::Invalid(error)))?;
+                        }
+                    }
                     // The deprecated `persistent_agent` adds an agent, as `agent_create` does.
                     if p.persistent_agent == Some(true) {
                         self.user_only_widening(false, "add a persistent agent")?;
@@ -149,6 +163,27 @@ impl Connection {
                     }
                     if p.persistent_agent == Some(true) {
                         self.user_only_widening(false, "add a persistent agent")?;
+                    }
+                    if let Some(sessions) = &p.sessions {
+                        self.user_only_widening(false, SESSIONS_CALL)?;
+                        // A profile the environment already has is not refused again, so the
+                        // other two can change after it stopped resolving.
+                        let kept = envs.get(&p.id);
+                        let kept_profile = kept
+                            .as_ref()
+                            .and_then(|env| env.sessions.as_ref())
+                            .and_then(|sessions| sessions.profile.as_deref());
+                        if let Some(profile) = sessions.profile.as_deref()
+                            && Some(profile.trim()) != kept_profile
+                        {
+                            let project = kept
+                                .as_ref()
+                                .and_then(|env| env.folders.first())
+                                .map(Path::new);
+                            self.state
+                                .check_environment_profile(profile, Some(&p.id), project)
+                                .map_err(|error| failed(EnvironmentError::Invalid(error)))?;
+                        }
                     }
                     let id = p.id.clone();
                     let renamed = p.name.is_some();

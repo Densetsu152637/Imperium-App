@@ -222,6 +222,21 @@ pub(crate) enum EnvCommand {
         /// Environment name or id.
         env: String,
     },
+    /// Show or set how sessions you start in an environment begin: chat or code, the profile,
+    /// and code mode. Without a flag, shows them.
+    Sessions {
+        /// Environment name or id.
+        env: String,
+        /// `chat`, `code`, or `follow` (follow Settings).
+        #[arg(long)]
+        mode: Option<String>,
+        /// A profile, such as `consul` or `native`, or `follow`.
+        #[arg(long)]
+        profile: Option<String>,
+        /// `on`, `off`, `auto` (local models only), or `follow`.
+        #[arg(long)]
+        code_mode: Option<String>,
+    },
     /// Show what the environment's own `.imperium/config.toml` changes for its sessions, and
     /// what it asked for that was refused (it can only narrow your settings).
     Config {
@@ -253,6 +268,19 @@ pub(crate) fn run(command: EnvCommand) -> anyhow::Result<()> {
             host,
         } => env::set_runtime(id, env::runtime(&kind, image, container, distro, host)?),
         EnvCommand::Test { env: id } => env::test(id),
+        EnvCommand::Sessions {
+            env: id,
+            mode,
+            profile,
+            code_mode,
+        } => env::sessions(
+            id,
+            env::SessionFlags {
+                mode,
+                profile,
+                code_mode,
+            },
+        ),
         EnvCommand::Config { env: id } => env::config(id),
         EnvCommand::Agent { command } => agent(command),
     }
