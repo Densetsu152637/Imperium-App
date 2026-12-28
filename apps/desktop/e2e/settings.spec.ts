@@ -467,3 +467,13 @@ for (const width of [600, 400]) {
     await expect(settings).toHaveCount(0);
   });
 }
+
+test("without the desktop updater the daemon's update channel row shows, once", async ({ page, daemon }) => {
+  daemon.config = [entry("update.channel", "Update channel", "enum", "main", "main", { options: ["main", "experimental"] })];
+  const settings = await openSettings(page);
+  await pane(settings, "Updates and about").click();
+  await expect(settings.getByText("Updates are available in the desktop app.")).toBeVisible();
+  await expect(settings.getByRole("combobox", { name: "Update channel" })).toHaveCount(1);
+  await settings.getByRole("searchbox", { name: "Search settings" }).fill("update.channel");
+  await expect(settings.getByRole("combobox", { name: "Update channel" })).toHaveCount(1);
+});
