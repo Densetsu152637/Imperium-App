@@ -6,16 +6,51 @@
 use std::path::{Path, PathBuf};
 
 use imperium_policy::permissions::{home_dir, refused_access, refused_write};
+use imperium_protocol::methods::UNSORTED_ENVIRONMENT;
 
 use crate::state::DaemonState;
 
 /// How a listed path blocks a folder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Block {
     /// The folder is the path, inside it, or holds it.
     Around,
     /// The folder is the path or holds it (a folder inside it is fine).
     Holding,
+    /// The path is `workspaces.root`: the folder is the path, holds it, or is an environment's
+    /// working folder in it (its memory and its sessions' scratch folders) or inside one. The
+    /// user may keep projects next to those (the server image's `/workspaces`), which are fine.
+    /// The names are the ids of the environments there are.
+    WorkingFolders(Vec<String>),
+}
+
+impl Block {
+    /// Whether a folder inside the path is blocked; `rest` is what follows the path, folded.
+    fn covers(&self, rest: &str) -> bool {
+        match self {
+            Block::Around => true,
+            Block::Holding => false,
+            Block::WorkingFolders(ids) => names_working_folder(rest, ids),
+        }
+    }
+}
+
+/// Whether `rest`, a path relative to `workspaces.root`, is an environment's working folder or
+/// inside one. An environment's folder is named by its id, so besides the `ids` there are, the
+/// folder of the sessions outside every environment counts and every name shaped like a generated
+/// id: a deleted environment's memory stays on disk. A `..` could lead into one, so it is refused.
+fn names_working_folder(rest: &str, ids: &[String]) -> bool {
+    let mut parts = rest
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .peekable();
+    let first = parts.peek().copied();
+    parts.any(|part| part == "..")
+        || first.is_none_or(|name| {
+            name.eq_ignore_ascii_case(UNSORTED_ENVIRONMENT)
+                || crate::environments::is_generated_id(name)
+                || ids.iter().any(|id| name.eq_ignore_ascii_case(id))
+        })
 }
 
 /// A path no environment may reach, and why.
@@ -166,15 +201,18 @@ fn system_entries() -> Vec<Protected> {
 /// a link, `/var` for `/private/var`) cannot hide it.
 pub(super) fn protected(state: &DaemonState) -> Vec<Protected> {
     let own = "it holds Imperium's own configuration, data or memory";
+    let environments = state.environments().list();
+    let ids = environments.into_iter().map(|env| env.id).collect();
+    // The default `workspaces.root` lies in the data folder, whose own entry keeps all of it closed.
     let daemon = [
-        state.paths().config_dir().to_path_buf(),
-        state.paths().data_dir().to_path_buf(),
-        state.workspaces_root(),
+        (state.paths().config_dir().to_path_buf(), Block::Around),
+        (state.paths().data_dir().to_path_buf(), Block::Around),
+        (state.workspaces_root(), Block::WorkingFolders(ids)),
     ]
     .into_iter()
-    .map(|path| Protected {
+    .map(|(path, block)| Protected {
         path,
-        block: Block::Around,
+        block,
         why: own,
         except: Vec::new(),
     });
@@ -252,13 +290,16 @@ fn refusal_of(path: &Path, resolved: &Path, list: &[Protected]) -> Option<String
     for entry in list {
         let blocked = fold(&entry.path);
         let holding = within(&blocked, &key);
-        let inside = within(&key, &blocked);
+        let inside = key
+            .strip_prefix(&blocked)
+            .filter(|rest| rest.starts_with('/'))
+            .is_some_and(|rest| entry.block.covers(rest));
         let long = fold(resolved);
         let excepted = entry.except.iter().any(|keep| {
             let keep = fold(keep);
             within(&key, &keep) || within(&long, &keep)
         });
-        if !excepted && (holding || (inside && entry.block == Block::Around)) {
+        if !excepted && (holding || inside) {
             return Some(format!(
                 "{} is refused: {} ({})",
                 path.display(),
@@ -334,6 +375,87 @@ mod tests {
             !refused("/h/u/.sshfs", &list),
             "a sibling that only shares a prefix"
         );
+    }
+
+    #[test]
+    fn a_project_beside_the_working_folders_is_allowed_and_an_environments_own_is_not() {
+        let list = [
+            entry(
+                "/workspaces",
+                Block::WorkingFolders(vec!["home".into(), "0123456789ab".into()]),
+            ),
+            entry("/var/lib/imperium/data", Block::Around),
+        ];
+        for closed in [
+            "/workspaces",
+            "/workspaces/",
+            "/workspaces/.",
+            "/workspaces/home",
+            "/workspaces/home/sessions/0123456789abcdef",
+            "/workspaces/0123456789ab",
+            "/workspaces//0123456789ab/sessions",
+            "/workspaces/./0123456789AB",
+            // A deleted environment's memory, and the sessions outside every environment.
+            "/workspaces/fedcba987654",
+            "/workspaces/unsorted",
+            // Written so that it leads into one, or out of the folder.
+            "/workspaces/smoke/../0123456789ab",
+            "/workspaces/../var/lib/imperium/data",
+            "/var/lib/imperium/data/projects/x",
+            "/var/lib/imperium",
+        ] {
+            assert!(refused(closed, &list), "{closed}");
+        }
+        for open in [
+            "/workspaces/smoke",
+            "/workspaces/smoke/src/home",
+            "/workspaces/homepage",
+            "/workspaces/unsorted-notes",
+            "/workspaces/0123456789abc",
+            "/workspaces-old/home",
+        ] {
+            assert!(!refused(open, &list), "{open}");
+        }
+    }
+
+    #[test]
+    fn a_link_beside_the_working_folders_is_judged_by_where_it_leads() {
+        let dir = tempfile::tempdir().unwrap();
+        // The root itself is reached through a link too.
+        let (real, root) = (dir.path().join("volume"), dir.path().join("workspaces"));
+        let data = dir.path().join("data");
+        for folder in ["0123456789ab", "project"] {
+            std::fs::create_dir_all(real.join(folder)).unwrap();
+        }
+        std::fs::create_dir_all(data.join("sessions")).unwrap();
+        make_link(&real, &root);
+        make_link(&real.join("0123456789ab"), &real.join("to-memory"));
+        make_link(&data, &real.join("to-data"));
+        make_link(&real, &real.join("to-root"));
+        make_link(&real.join("project"), &real.join("to-project"));
+        let list = with_resolved(vec![
+            Protected {
+                path: root.clone(),
+                ..entry("", Block::WorkingFolders(Vec::new()))
+            },
+            Protected {
+                path: data,
+                ..entry("", Block::Around)
+            },
+        ]);
+        let judged = |folder: PathBuf| {
+            let resolved = folder.canonicalize().unwrap();
+            refusal(&folder.display().to_string(), &resolved, &list)
+        };
+        for base in [&root, &real] {
+            for closed in ["", "0123456789ab", "to-memory", "to-data", "to-root"] {
+                assert!(judged(base.join(closed)).is_some(), "{closed}");
+            }
+            assert!(judged(base.join("to-data").join("sessions")).is_some());
+            for open in ["project", "to-project"] {
+                assert_eq!(judged(base.join(open)), None, "{open}");
+            }
+        }
     }
 
     #[test]

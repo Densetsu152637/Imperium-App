@@ -318,6 +318,56 @@ async fn a_caller_that_is_not_the_user_cannot_start_a_session_on_a_protected_fol
     new_session(&mut user(&daemon), mine.path()).await;
 }
 
+/// The server image's layout: `workspaces.root` is a folder of its own (`/workspaces`) in which the
+/// user's projects lie beside the environments' working folders.
+#[tokio::test]
+async fn a_project_beside_the_working_folders_starts_a_session_and_their_memory_stays_closed() {
+    let volume = tempfile::tempdir().unwrap();
+    let root = volume.path().to_path_buf();
+    let daemon = daemon_with(|settings| {
+        settings.daemon.server = true;
+        settings.workspaces.root = Some(root.clone());
+    });
+    assert_eq!(daemon.state.workspaces_root(), root);
+    let (project, second) = (root.join("smoke"), root.join("second"));
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+    new_session(&mut other(&daemon), &project).await;
+    let id = new_environment(&mut other(&daemon), &second).await;
+
+    let own = root.join(&id);
+    std::fs::create_dir_all(own.join("sessions")).unwrap();
+    let data = std::path::PathBuf::from(protected_folder(&daemon));
+    let config = daemon.state.paths().config_dir().to_path_buf();
+    std::fs::create_dir_all(&config).unwrap();
+    let running = daemon.state.sessions().len();
+    for closed in [
+        root.clone(),
+        own.clone(),
+        own.join("sessions"),
+        project.join("..").join(&id),
+        data,
+        config,
+    ] {
+        let what = closed.display().to_string();
+        let session = call(
+            &mut other(&daemon),
+            SessionCreate::NAME,
+            json!({"project_dir": closed, "temporary_environment": true}),
+        )
+        .await;
+        assert_refused(&session, &format!("session.create on {what}"));
+        let environment = call(
+            &mut other(&daemon),
+            "environments.create",
+            json!({"name": "Closed", "folders": [closed], "temporary": true}),
+        )
+        .await;
+        assert_refused(&environment, &format!("environments.create on {what}"));
+    }
+    assert_eq!(daemon.state.sessions().len(), running, "no session started");
+}
+
 // 3. session.attach with a plain path
 
 #[tokio::test]

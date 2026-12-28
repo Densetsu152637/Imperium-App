@@ -1491,9 +1491,20 @@ fn new_id() -> Result<String, getrandom::Error> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+/// Whether `name` is shaped like an id [`new_id`] makes, in either case (a file system may fold it).
+pub(crate) fn is_generated_id(name: &str) -> bool {
+    name.len() == 12 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_id_is_recognised_as_generated() {
+        assert!(is_generated_id(&new_id().unwrap()));
+        assert!(!is_generated_id("project-name"));
+    }
 
     fn store(dir: &Path) -> Environments {
         Environments::load(dir.join("environments.json"))

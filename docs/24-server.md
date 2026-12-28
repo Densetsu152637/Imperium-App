@@ -51,6 +51,11 @@ The base file publishes no port. A one-shot `prepare` service hands the volumes 
 no capabilities. Its configuration, data, cache, workspaces, models and home folder are named
 volumes, so back those up.
 
+Keep each project in a folder of its own under `/workspaces` (`/workspaces/my-project`). The daemon
+keeps its environments' working folders there too, each named by the environment's id and holding its
+memory: a session or environment on one of those, or on `/workspaces` itself, is refused, as is one on
+the configuration or data folder.
+
 ## Secrets
 
 Secrets are files that Docker mounts read-only under `/run/secrets`, never environment variables:
