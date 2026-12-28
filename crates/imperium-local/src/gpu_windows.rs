@@ -10,13 +10,15 @@
 //!   4 GiB, so the real size comes from the registry (matched by the adapter's name); a saturated
 //!   `AdapterRAM` with no registry size means the adapter is not listed rather than listed with a
 //!   wrong size. Run once per process and kept: adapters do not change while the daemon runs.
-//! - [`COUNTER_SCRIPT`]: the `Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory` and
-//!   `..._GPUProcessMemory` WMI classes (the counters behind Task Manager's GPU columns), whose
+//! - [`COUNTER_SCRIPT`]: the `Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory`,
+//!   `..._GPUProcessMemory` and `..._GPUEngine` WMI classes (the counters behind Task Manager's GPU
+//!   columns), whose
 //!   class and property names do not depend on the language of Windows the way `Get-Counter`
 //!   paths do. Those names are written from documentation and not yet verified on hardware: when
-//!   both lists come back empty the script falls back to `Get-Counter` (English counter names
-//!   only) and prints whichever returned data in the same shape. An empty result on a real
-//!   machine with a GPU means the WMI names need correcting. Run at most every [`MIN_INTERVAL`].
+//!   both memory lists come back empty, or the engine list does, the script falls back to
+//!   `Get-Counter` (English counter names only) for them and prints whichever returned data in the
+//!   same shape. An empty result on a real machine with a GPU means the WMI names need
+//!   correcting. Run at most every [`MIN_INTERVAL`].
 //!
 //! Cost: a machine with no AMD or Intel PCI display adapter (NVIDIA-only, or none) runs the
 //! adapter script once and never spawns PowerShell for the GPU list again. With one, the counter
@@ -33,7 +35,11 @@
 //!   when it would exceed the adapter's size.
 //! - A process's figure is its dedicated memory on every adapter together, not one vendor's; it
 //!   is used only for a process `nvidia-smi` has no figure for (it gives none under WDDM).
-//! - Utilisation and temperature are not read.
+//! - Utilisation is the busiest engine's, an engine's being the sum over its processes (at most
+//!   100), and is filled in only when the machine has one PCI display adapter and the counters
+//!   name one adapter LUID; otherwise, or without engine counters, it is unknown, never zero.
+//! - Temperature is not read: Windows exposes it only through vendor libraries, which need
+//!   `unsafe` code.
 //! - An Intel adapter is listed only when its name is a discrete one ([`intel_has_own_memory`]);
 //!   an integrated one, including the Core Ultra "Arc Graphics", shares system memory and, as on
 //!   Linux, is not listed.
@@ -43,7 +49,7 @@
 //! Parsing ([`parse_adapters`], [`parse_counters`]) and the run schedule ([`Probe`]) are separate
 //! from running PowerShell so tests run on sample output and a fake runner.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -77,8 +83,10 @@ if ($v -is [byte[]]) { $v=[BitConverter]::ToUInt64([byte[]]($v + @(0,0,0,0,0,0,0
 [pscustomobject]@{Desc=$_.DriverDesc;Bytes=[uint64]$v} }); \
 ConvertTo-Json -Compress -Depth 4 -InputObject @{adapters=$a;memory=$m}";
 
-/// Memory counters: one compact JSON object with `adapter_memory` and `process_memory`, each a
-/// list of `{Name, DedicatedUsage}`.
+/// Memory and engine counters: one compact JSON object with `adapter_memory` and
+/// `process_memory`, each a list of `{Name, DedicatedUsage}`, and `engines`, a list of
+/// `{Name, UtilizationPercentage}`, busiest first and cut at 4000 so that the idle ones cannot
+/// push the document past the tool's output cap.
 pub const COUNTER_SCRIPT: &str = "$ErrorActionPreference='SilentlyContinue'; \
 $a=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory | Select-Object Name,DedicatedUsage); \
 $p=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory | Select-Object Name,DedicatedUsage); \
@@ -86,7 +94,11 @@ if ($a.Count -eq 0 -and $p.Count -eq 0) { \
 $s=@((Get-Counter -Counter '\\GPU Adapter Memory(*)\\Dedicated Usage','\\GPU Process Memory(*)\\Dedicated Usage').CounterSamples); \
 $a=@($s | Where-Object { $_.Path -like '*gpu adapter memory(*' } | ForEach-Object { [pscustomobject]@{Name=$_.InstanceName;DedicatedUsage=[uint64]$_.CookedValue} }); \
 $p=@($s | Where-Object { $_.Path -like '*gpu process memory(*' } | ForEach-Object { [pscustomobject]@{Name=$_.InstanceName;DedicatedUsage=[uint64]$_.CookedValue} }) }; \
-ConvertTo-Json -Compress -Depth 3 -InputObject @{adapter_memory=$a;process_memory=$p}";
+$e=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine | Select-Object Name,UtilizationPercentage); \
+if ($e.Count -eq 0) { \
+$e=@((Get-Counter -Counter '\\GPU Engine(*)\\Utilization Percentage').CounterSamples | ForEach-Object { [pscustomobject]@{Name=$_.InstanceName;UtilizationPercentage=$_.CookedValue} }) }; \
+$e=@($e | Sort-Object -Property UtilizationPercentage -Descending | Select-Object -First 4000); \
+ConvertTo-Json -Compress -Depth 3 -InputObject @{adapter_memory=$a;process_memory=$p;engines=$e}";
 
 /// The AMD and Intel adapters, as the adapter script says.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -100,13 +112,16 @@ pub struct Adapters {
     pub vendor_present: bool,
 }
 
-/// Dedicated memory in use, as the counter script says.
+/// Dedicated memory in use and engine load, as the counter script says.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Counters {
     /// Per adapter (LUID), in bytes.
     pub adapters: Vec<u64>,
     /// `(pid, bytes)` per process, on every adapter together.
     pub processes: Vec<(u32, u64)>,
+    /// The busiest engine's load in percent; `None` without engine counters, or when the adapter
+    /// and engine counters name more than one adapter (LUID).
+    pub utilization_percent: Option<f32>,
 }
 
 /// A JSON value that is a finite number or a string holding one.
@@ -296,6 +311,7 @@ pub fn parse_counters(json: &str) -> Option<Counters> {
         let total = processes.entry(pid).or_insert(0);
         *total = total.saturating_add(value);
     }
+    let utilization_percent = engine_load(&root, adapters.keys());
     let mut adapters: Vec<u64> = adapters.into_values().collect();
     adapters.sort_unstable();
     let mut processes: Vec<(u32, u64)> = processes.into_iter().collect();
@@ -303,20 +319,61 @@ pub fn parse_counters(json: &str) -> Option<Counters> {
     Some(Counters {
         adapters,
         processes,
+        utilization_percent,
     })
 }
 
-/// The listed GPUs with their memory in use where it is known: with one PCI display adapter and
-/// one adapter counter, the counter is that adapter's (unless it exceeds the adapter's size).
+/// The busiest engine's load: each engine is the sum over its processes, capped at 100. Instances
+/// are named `pid_P_luid_H_L_phys_N_eng_N_engtype_T`. `None` when no engine has a figure, or when
+/// the engines and `memory_luids` together name more than one adapter.
+fn engine_load<'a>(root: &Value, memory_luids: impl Iterator<Item = &'a String>) -> Option<f32> {
+    let mut luids: HashSet<String> = memory_luids.cloned().collect();
+    let mut engines: HashMap<String, f64> = HashMap::new();
+    for entry in entries(root.get("engines"), MAX_COUNTERS) {
+        let Some(name) = entry.get("Name").and_then(Value::as_str) else {
+            continue;
+        };
+        let name = name.to_ascii_lowercase();
+        let Some(engine) = name.find("luid_").map(|at| &name[at..]) else {
+            continue;
+        };
+        let Some((luid, _)) = engine.split_once("_phys_") else {
+            continue;
+        };
+        luids.insert(luid.to_string());
+        if let Some(load) = entry
+            .get("UtilizationPercentage")
+            .and_then(number)
+            .filter(|load| *load >= 0.0)
+        {
+            *engines.entry(engine.to_string()).or_insert(0.0) += load;
+        }
+    }
+    if luids.len() != 1 {
+        return None;
+    }
+    engines
+        .into_values()
+        .reduce(f64::max)
+        .map(|load| load.min(100.0) as f32)
+}
+
+/// The listed GPUs with their memory in use and load where they are known: with one PCI display
+/// adapter and one adapter counter, the counter is that adapter's (unless it exceeds the
+/// adapter's size); with one PCI display adapter, the engine load is that adapter's.
 pub fn combine(adapters: &Adapters, counters: Option<&Counters>) -> Vec<Reading> {
     let sole = counters
         .filter(|counters| adapters.pci_adapters == 1 && counters.adapters.len() == 1)
         .map(|counters| counters.adapters[0]);
+    let load = counters
+        .filter(|_| adapters.pci_adapters == 1)
+        .and_then(|counters| counters.utilization_percent);
     adapters
         .gpus
         .iter()
         .map(|gpu| Reading {
             vram_used_bytes: sole.filter(|used| *used <= gpu.vram_total_bytes),
+            utilization_percent: load,
             ..gpu.clone()
         })
         .collect()
@@ -533,6 +590,7 @@ mod tests {
     const IGPU_AND_NVIDIA: &str =
         include_str!("../tests/fixtures/gpu/windows-gpu-igpu-and-nvidia.json");
     const INTEL_ARC: &str = include_str!("../tests/fixtures/gpu/windows-gpu-intel-arc.json");
+    const ENGINES: &str = include_str!("../tests/fixtures/gpu/windows-engines.json");
 
     /// The adapters and counters of one sample file (which holds both, as one document).
     fn read(sample: &str) -> (Adapters, Counters) {
@@ -708,9 +766,90 @@ mod tests {
     }
 
     #[test]
+    fn the_load_is_the_busiest_engine_summed_over_processes_and_capped() {
+        // 3D: 30 + 25 over two processes, above Compute's single 40 and Copy's 5.
+        let (adapters, counters) = read(ENGINES);
+        assert_eq!(counters.utilization_percent, Some(55.0));
+        let gpus = combine(&adapters, Some(&counters));
+        assert_eq!(gpus[0].utilization_percent, Some(55.0));
+        assert_eq!(gpus[0].temperature_c, None);
+        let over = ENGINES.replace(
+            "\"UtilizationPercentage\":30",
+            "\"UtilizationPercentage\":90",
+        );
+        assert_eq!(read(&over).1.utilization_percent, Some(100.0));
+        // Idle engines are a load of zero, which is a figure.
+        let idle = r#"{"adapter_memory":[],"process_memory":[],
+            "engines":{"Name":"pid_1_luid_0x0_0x1_phys_0_eng_0_engtype_3d","UtilizationPercentage":0}}"#;
+        let counters = parse_counters(idle).expect("counters");
+        assert_eq!(counters.utilization_percent, Some(0.0));
+    }
+
+    #[test]
+    fn two_adapters_leave_the_load_unknown() {
+        let (_, counters) = read(ENGINES);
+        let (two_pci, _) = read(IGPU_AND_NVIDIA);
+        assert_eq!(two_pci.pci_adapters, 2);
+        assert_eq!(
+            combine(&two_pci, Some(&counters))[0].utilization_percent,
+            None
+        );
+        // A second adapter id, among the engines or between the engines and the memory.
+        for other in [
+            ENGINES.replace(
+                "luid_0x00000000_0x0000D2B3_phys_0_eng_3",
+                "luid_0x00000000_0x0000FFFF_phys_0_eng_3",
+            ),
+            ENGINES.replace(
+                "{\"Name\":\"luid_0x00000000_0x0000D2B3_phys_0\"",
+                "{\"Name\":\"luid_0x00000000_0x0000FFFF_phys_0\"",
+            ),
+        ] {
+            assert_ne!(other, ENGINES);
+            let (adapters, counters) = read(&other);
+            assert_eq!(counters.utilization_percent, None, "{other}");
+            assert_eq!(
+                combine(&adapters, Some(&counters))[0].utilization_percent,
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn missing_or_non_numeric_engine_counters_leave_the_load_unknown_and_keep_the_memory() {
+        let memory = r#""adapter_memory":[{"Name":"luid_0x0_0x1_phys_0","DedicatedUsage":4096}],
+            "process_memory":[{"Name":"pid_5_luid_0x0_0x1_phys_0","DedicatedUsage":1024}]"#;
+        let name = "pid_5_luid_0x0_0x1_phys_0_eng_0_engtype_3d";
+        for engines in [
+            String::new(),
+            r#","engines":[]"#.to_string(),
+            r#","engines":null"#.to_string(),
+            r#","engines":7"#.to_string(),
+            format!(r#","engines":[{{"Name":"{name}"}}]"#),
+            format!(r#","engines":[{{"Name":"{name}","UtilizationPercentage":"busy"}}]"#),
+            format!(r#","engines":[{{"Name":"{name}","UtilizationPercentage":null}}]"#),
+            format!(r#","engines":[{{"Name":"{name}","UtilizationPercentage":-4}}]"#),
+            r#","engines":[{"Name":"odd","UtilizationPercentage":9}]"#.to_string(),
+        ] {
+            let json = format!("{{{memory}{engines}}}");
+            let counters = parse_counters(&json).expect("counters");
+            assert_eq!(counters.utilization_percent, None, "{json}");
+            assert_eq!(counters.adapters, vec![4096], "{json}");
+            assert_eq!(counters.processes, vec![(5, 1024)], "{json}");
+        }
+    }
+
+    #[test]
     fn the_counter_script_falls_back_to_get_counter_in_the_same_shape() {
         assert!(COUNTER_SCRIPT.contains("GPUAdapterMemory"));
         assert!(COUNTER_SCRIPT.contains("GPUProcessMemory"));
+        assert!(COUNTER_SCRIPT.contains("GPUPerformanceCounters_GPUEngine"));
+        // The engines have their own guard, before their own Get-Counter.
+        let guard = COUNTER_SCRIPT.find("$e.Count -eq 0").expect("engine guard");
+        let fallback = COUNTER_SCRIPT
+            .find("GPU Engine(*)")
+            .expect("engine fallback");
+        assert!(guard < fallback);
         // Only when both WMI lists are empty.
         let fallback = COUNTER_SCRIPT.find("Get-Counter").expect("fallback");
         let guard = COUNTER_SCRIPT
@@ -724,6 +863,11 @@ mod tests {
         let counters = parse_counters(json).expect("counters");
         assert_eq!(counters.adapters, vec![2 * GIB]);
         assert_eq!(counters.processes, vec![(4120, 1_610_612_736)]);
+        // Get-Counter's percentages are not whole numbers.
+        let json = r#"{"adapter_memory":[],"process_memory":[],"engines":[
+            {"Name":"pid_4120_luid_0x00000000_0x0000d2b3_phys_0_eng_0_engtype_3d","UtilizationPercentage":12.5}]}"#;
+        let counters = parse_counters(json).expect("counters");
+        assert_eq!(counters.utilization_percent, Some(12.5));
     }
 
     #[test]
@@ -764,7 +908,7 @@ mod tests {
         }
     }
 
-    const NVIDIA_ONLY: &str = r#"{"adapters":[{"Name":"NVIDIA GeForce RTX 4090","PNPDeviceID":"PCI\\VEN_10DE&DEV_2684","AdapterRAM":4293918720}],"memory":[],"adapter_memory":[],"process_memory":[{"Name":"pid_9_luid_0x0_0x1_phys_0","DedicatedUsage":4096}]}"#;
+    const NVIDIA_ONLY: &str = r#"{"adapters":[{"Name":"NVIDIA GeForce RTX 4090","PNPDeviceID":"PCI\\VEN_10DE&DEV_2684","AdapterRAM":4293918720}],"memory":[],"adapter_memory":[],"process_memory":[{"Name":"pid_9_luid_0x0_0x1_phys_0","DedicatedUsage":4096}],"engines":[{"Name":"pid_9_luid_0x0_0x1_phys_0_eng_0_engtype_3d","UtilizationPercentage":50}]}"#;
 
     #[test]
     fn a_machine_without_amd_or_intel_never_spawns_again() {
@@ -802,11 +946,13 @@ mod tests {
     #[test]
     fn with_an_amd_card_the_adapters_are_read_once_and_the_counters_every_interval() {
         let mut probe = Probe::new();
-        let mut fake = Fake::new(SINGLE_AMD);
+        let mut fake = Fake::new(ENGINES);
         let t0 = Instant::now();
         let first = probe.gpus(t0, &mut |s| fake.run(s));
         assert_eq!(first[0].vram_used_bytes, Some(2 * GIB));
-        probe.gpus(t0 + Duration::from_secs(2), &mut |s| fake.run(s));
+        assert_eq!(first[0].utilization_percent, Some(55.0));
+        let cached = probe.gpus(t0 + Duration::from_secs(2), &mut |s| fake.run(s));
+        assert_eq!(cached[0].utilization_percent, Some(55.0));
         assert_eq!((fake.adapter_runs, fake.counter_runs), (1, 1));
         probe.gpus(t0 + Duration::from_secs(30), &mut |s| fake.run(s));
         assert_eq!((fake.adapter_runs, fake.counter_runs), (1, 2));
