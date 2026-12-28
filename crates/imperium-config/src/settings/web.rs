@@ -11,6 +11,9 @@ pub struct PetSettings {
     pub folders: Vec<PathBuf>,
     pub sleep_after_minutes: u64,
     pub fidget: bool,
+    /// Run the selected pet package's WebAssembly behaviour (`imperium.behaviour`). Off by
+    /// default, and only the user turns it on: it is code from the package.
+    pub behaviours: bool,
 }
 
 impl Default for PetSettings {
@@ -21,6 +24,7 @@ impl Default for PetSettings {
             folders: Vec::new(),
             sleep_after_minutes: 5,
             fidget: true,
+            behaviours: false,
         }
     }
 }

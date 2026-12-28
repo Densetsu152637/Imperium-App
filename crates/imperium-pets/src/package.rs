@@ -252,6 +252,9 @@ pub struct Pet {
     pub animations: BTreeMap<String, Animation>,
     /// Animations whose strips are present and well-formed.
     pub drawn: Vec<String>,
+    /// The file `imperium.behaviour` names, not yet checked (see [`crate::behaviour`]); empty
+    /// when the field is not a string.
+    pub behaviour: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -280,6 +283,9 @@ struct Manifest {
     cell: Cell,
     #[serde(default)]
     animations: BTreeMap<String, Value>,
+    /// Imperium's extensions; other fields are not read.
+    #[serde(default)]
+    imperium: Value,
 }
 
 #[derive(Deserialize)]
@@ -358,6 +364,11 @@ impl Pet {
             dir: dir.to_path_buf(),
             animations,
             drawn,
+            behaviour: manifest
+                .imperium
+                .get("behaviour")
+                .filter(|value| !value.is_null())
+                .map(|value| value.as_str().unwrap_or_default().to_string()),
         })
     }
 

@@ -104,6 +104,7 @@ const UNCLASSIFIED_KEYS: &[&str] = &[
     "permissions.mode",
     "permissions.read_only_commands",
     "permissions.subagent_push",
+    "pets.behaviours",
     "plan.approval",
     "policy.voice_strength",
     "pool.counts_as_local",
