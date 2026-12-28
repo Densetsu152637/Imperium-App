@@ -1,9 +1,9 @@
-# SET-06: Runtime settings: llama.cpp, vLLM and NCM
+# SET-06: Runtime settings: llama.cpp, vLLM and Cursus
 
 Persona: user tuning the local inference runtimes; mouse and keyboard.
-Goal: set backend, custom path, update policy, parallel slots, KV cache type, idle unload, GPU rebalance, RAM headroom and extra arguments for llama.cpp, and the vLLM and NCM options.
+Goal: set backend, custom path, update policy, parallel slots, KV cache type, idle unload, GPU rebalance, RAM headroom and extra arguments for llama.cpp, and the vLLM and Cursus options.
 Entry state: Settings -> "Models" pane open on a connected app with default values (fixture F-DEV).
-Preconditions: llama.cpp installed (MOD-03). vLLM and NCM are optional (Linux/WSL2; NCM has no public build): record "not walked" when absent. Desktop dev build: every key not marked "user or agent" below is user-only and is saved through the app's own connection, so it fails in the browser preview (README S-01).
+Preconditions: llama.cpp installed (MOD-03). vLLM and Cursus are optional (Linux/WSL2; Cursus has no public build): record "not walked" when absent. Desktop dev build: every key not marked "user or agent" below is user-only and is saved through the app's own connection, so it fails in the browser preview (README S-01).
 Replaces: none.
 
 Steps (apply the Settings row protocol, README SRP, to every row in the table)
@@ -24,13 +24,22 @@ vLLM card (Models -> Local models; needs Linux, or Windows with WSL2, and local 
 | V4 | Apply | "Restart now" (desktop app) | imperium-core restarts; if the window then says it is not connected, "Retry" reconnects; the card says set up |
 | V5 | Remove | "Remove...", then "Remove vLLM" | First a sentence names what is deleted, with Cancel; then the card says not set up and offers the restart |
 
+Cursus runtime (terminal and Local models; needs a `cursus-server` built from Imperium-Models `models/cursus` and a Cursus model file; record "not walked" when either is absent)
+
+| # | Intent | Action | Expected visible result |
+| --- | --- | --- | --- |
+| C1 | Refusal before approval | With nothing approved, open Local models and load (Test) a `cursus:` model | The row's problem and the failed load say that `cursus-server` is not installed, how to build it, and to approve it with `imperium runtime cursus use <path to cursus-server>`; nothing is started |
+| C2 | Approve | In an interactive terminal, `imperium runtime cursus use <path>` and confirm | Path, size and SHA-256 are shown before anything runs; after the confirmation the command prints the SHA-256 and whether the build has CUDA; `imperium runtime cursus status` shows the approved copy it runs from |
+| C3 | Start | Restart imperium-core, then load (Test) the `cursus:` model | The model answers; the server runs from the approved copy; its log is `<data>/logs/cursus-<id>.log` |
+| C4 | Refusal of an unapproved build | Change the approved copy in `<data>/runtimes/cursus-server/user/<sha256>/` (a test data folder only), then load again | The load fails, names the mismatch, says the copy is not run and to approve a build again with `imperium runtime cursus use`; a pipe or an agent running `use` is refused and nothing is written |
+
 Effects to confirm
 
 - `runtime.llamacpp.backend`/`custom_path`/`find_existing`/`auto_install`/`update_external`/`check_updates`/`prefer_user_build`: see MOD-03 for the card they drive; change here and re-check the card.
 - `runtime.llamacpp.context`, `initial_pool`, `parallel`, `cache_type`, `idle_unload_s`, `gpu_rebalance`, `ram_headroom_mb`, `extra_args`: change, restart the daemon, load a model (MOD-02 Test) and read the effective values in the model configuration dialog (MOD-04) and `imperium models config`.
 - `runtime.llamacpp.max_thinking_tokens`: set it to 200, restart the daemon and ask a local thinking model something hard. Expected: the reasoning stops, a notice names the effort, the limit used and what to raise, and the answer follows in the same turn. At Max effort the same question may think for 800 tokens. Set it to 0: the model thinks until its reply limit, at every effort.
 - `runtime.vllm.*`: `command`, `version`, `docker_image`, `wsl_distro`, `max_gpu_memory_utilization`, `extra_args` take effect at the next `imperium runtime vllm setup` or serve.
-- `runtime.cursus.*`: `custom_path` is set with `imperium runtime ncm use <path>`, `device`, `context`, `extra_args`.
+- `runtime.cursus.*`: `custom_path` is set with `imperium runtime cursus use <path>`, `device`, `context`, `extra_args`.
 
 Settings in this journey
 
@@ -58,10 +67,10 @@ Settings in this journey
 | `runtime.vllm.version` | vLLM version | text | The vLLM release the managed environment installs (imperium runtime vllm setup); empty is the one Imperium pins. | user only |
 | `runtime.vllm.docker_image` | vLLM Docker image | text | The Docker image the managed environment pulls (imperium runtime vllm setup --docker); empty is the one Imperium pins. | user only |
 | `runtime.vllm.wsl_distro` | vLLM WSL distribution | text | On Windows, the WSL2 distribution vLLM runs in (imperium runtime vllm setup --wsl); empty is WSL's default distribution. | user only |
-| `runtime.cursus.custom_path` | ncm-server | text (typed path, no picker) | The ncm-server you built (cargo build --release -p ncm-server --features cuda in Imperium-Models models/ncm), for Princeps (cursus:) models. Set it with imperium runtime ncm use <path> at a terminal, which shows its SHA-256 without running it and, once you confirm, copies it into Imperium's data folder and records whether it has CUDA; that copy is what runs. There are no ncm-server releases yet, and none is looked for on PATH. | user only |
+| `runtime.cursus.custom_path` | cursus-server | text (typed path, no picker) | The cursus-server you built (cargo build --release -p cursus-server --features cuda in Imperium-Models models/cursus), for Princeps (cursus:) models. Set it with imperium runtime cursus use <path> at a terminal, which shows its SHA-256 without running it and, once you confirm, copies it into Imperium's data folder and records whether it has CUDA; that copy is what runs. There are no cursus-server releases yet, and none is looked for on PATH. | user only |
 | `runtime.cursus.device` | Cursus device | select | auto, cuda, cpu | user only |
 | `runtime.cursus.context` | Cursus context per call | text | Most tokens one call to a Cursus model may use: auto (the model's ceiling, capped to what fits) or a number of tokens. Default 32768: prefill, not memory, is what a long context costs. | user only |
-| `runtime.cursus.extra_args` | Extra ncm-server arguments | list, one per line | Arguments added to every ncm-server. --host and --port are refused: it always listens on 127.0.0.1. | user only |
+| `runtime.cursus.extra_args` | Extra cursus-server arguments | list, one per line | Arguments added to every cursus-server. --host and --port are refused: it always listens on 127.0.0.1. | user only |
 
 Success criteria
 
@@ -89,3 +98,4 @@ What changed
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/settings-1: step 1: descriptions no longer end in the key (S-20) and rows that apply after a restart carry a "Needs restart" badge (F-03); step 2 notice is "Restart to apply" and Esc saves a typed value; step 4 button reads "Reset"; the config file row is "Config file". Rows now sit under sub-headings (S-19). Not walked.
 - 2026-12-28 FU-b: the vLLM card sets up and removes vLLM (steps V1-V5). Not walked.
+- 2026-12-28 CURSUS-APP/c: the runtime and its command are named Cursus; steps C1-C4 walk approval, start and the refusal of an unapproved build. Not walked.
