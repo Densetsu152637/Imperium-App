@@ -348,7 +348,7 @@ fn runtime_name(format: imperium_local::scan::Format) -> &'static str {
     match format {
         imperium_local::scan::Format::Gguf => "llama.cpp",
         imperium_local::scan::Format::Safetensors => "vLLM",
-        imperium_local::scan::Format::NcmSafetensors => "Cursus",
+        imperium_local::scan::Format::CursusSafetensors => "Cursus",
     }
 }
 

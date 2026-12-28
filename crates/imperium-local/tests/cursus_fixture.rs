@@ -1,6 +1,6 @@
-//! The checked-in CPU fixture is compiled and supplied by the NCM fixture workflow.
+//! The checked-in CPU fixture is compiled and supplied by the Cursus fixture workflow.
 
-#[path = "fixtures/ncm_server/contract.rs"]
+#[path = "fixtures/cursus_server/contract.rs"]
 mod contract;
 
 use std::error::Error;
@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use imperium_local::backend::Ncm;
+use imperium_local::backend::Cursus;
 use imperium_local::caller::Verdict;
-use imperium_local::ncm_runtime::{self, approve, copy_dir, exe_name, inspect};
+use imperium_local::cursus_runtime::{self, approve, copy_dir, exe_name, inspect};
 use imperium_local::process::ProcessLauncher;
 use imperium_local::scan::Format;
 use imperium_local::supervisor::{LaunchSpec, Launcher, Server};
@@ -20,10 +20,11 @@ use serde_json::Value;
 const DEADLINE: Duration = Duration::from_secs(20);
 
 #[tokio::test]
-#[ignore = "requires the standalone ncm-server fixture built by NCM fixture CI"]
+#[ignore = "requires the standalone cursus-server fixture built by Cursus fixture CI"]
 async fn an_approved_cpu_fixture_runs_one_chat_from_the_verified_copy() {
-    let fixture =
-        PathBuf::from(std::env::var_os("IMPERIUM_TEST_NCM_FIXTURE").expect("fixture path from CI"));
+    let fixture = PathBuf::from(
+        std::env::var_os("IMPERIUM_TEST_CURSUS_FIXTURE").expect("fixture path from CI"),
+    );
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
     fs::create_dir(&data).unwrap();
@@ -33,7 +34,7 @@ async fn an_approved_cpu_fixture_runs_one_chat_from_the_verified_copy() {
     fs::copy(&fixture, &source).unwrap();
     let logs = root.path().join("logs");
     let launcher = ProcessLauncher::new(PathBuf::new(), PathBuf::new(), logs.clone())
-        .with_ncm_data_dir(data.clone());
+        .with_cursus_data_dir(data.clone());
     let spec = launch_spec(root.path());
 
     let candidate = inspect(&source, &[]).unwrap();
@@ -43,7 +44,7 @@ async fn an_approved_cpu_fixture_runs_one_chat_from_the_verified_copy() {
     );
     let no_approval = launch_error(&launcher, &spec).await;
     assert!(
-        no_approval.contains(ncm_runtime::HOW_TO_INSTALL),
+        no_approval.contains(cursus_runtime::HOW_TO_INSTALL),
         "{no_approval}"
     );
     assert!(!logs.exists(), "an unapproved server reached process setup");
@@ -55,7 +56,7 @@ async fn an_approved_cpu_fixture_runs_one_chat_from_the_verified_copy() {
         &candidate,
         1,
         Verdict::User,
-        ncm_runtime::probe,
+        cursus_runtime::probe,
         |_| panic!("the fixture must report its CPU-only version"),
     )
     .unwrap();
@@ -78,7 +79,7 @@ async fn an_approved_cpu_fixture_runs_one_chat_from_the_verified_copy() {
 
     assert_live_server(&launcher, &spec, &copy).await;
 
-    let log = logs.join("ncm-fixture.log");
+    let log = logs.join("cursus-fixture.log");
     let before = fs::read(&log).unwrap();
     fs::write(&copy, b"changed copy").unwrap();
     let refused = launch_error(&launcher, &spec).await;
@@ -97,8 +98,8 @@ fn launch_spec(root: &Path) -> LaunchSpec {
     let model_path = root.join(contract::MODEL_FILE);
     fs::write(&model_path, contract::MODEL_CONTENTS).unwrap();
     LaunchSpec {
-        backend: Arc::new(Ncm::default()),
-        format: Format::NcmSafetensors,
+        backend: Arc::new(Cursus::default()),
+        format: Format::CursusSafetensors,
         model_id: "fixture".into(),
         model_path,
         mmproj: None,

@@ -3159,7 +3159,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ncm_settings_are_refused_to_a_mod_frame_and_a_phone_with_config_scope() {
+    async fn cursus_settings_are_refused_to_a_mod_frame_and_a_phone_with_config_scope() {
         let mut user = handshaken().as_desktop_app_for_tests();
         let state = Arc::clone(&user.state);
         let mut callers = [
@@ -3192,7 +3192,7 @@ mod tests {
             for (key, value) in [
                 (key, json!("auto")),
                 (key, Value::Null),
-                ("runtime.cursus.custom_path", json!("/opt/ncm-server")),
+                ("runtime.cursus.custom_path", json!("/opt/cursus-server")),
                 ("runtime.cursus.custom_path", Value::Null),
             ] {
                 let handled = settle(caller.handle_text(&call(2, key, value))).await;
@@ -3230,7 +3230,7 @@ mod tests {
             ),
             (3, "runtime.llamacpp.extra_args", json!(["--x"])),
             (4, "runtime.vllm.command", json!("/opt/evil/vllm")),
-            (5, "runtime.cursus.custom_path", json!("/opt/evil/ncm")),
+            (5, "runtime.cursus.custom_path", json!("/opt/evil/cursus")),
             (6, "runtime.cursus.extra_args", json!(["--x"])),
             (7, "runtime.llamacpp.update_external", json!("auto")),
             (9, "mcp.trusted_projects", json!(["/tmp/x"])),
@@ -3512,15 +3512,15 @@ mod tests {
         }
         let text = std::fs::read_to_string(paths.user_config_file()).unwrap();
         assert!(text.contains("backend = \"cpu\""));
-        let fixture = home.path().join("ncm-fixture");
+        let fixture = home.path().join("cursus-fixture");
         std::fs::write(&fixture, b"synthetic fixture").unwrap();
-        refused_ncm_edits_leave_the_original_file_untouched(user, &fixture).await;
+        refused_cursus_edits_leave_the_original_file_untouched(user, &fixture).await;
         // This process is the daemon: the same peer is its child, an agent's shell, and is refused.
         for (key, value) in [
             ("runtime.llamacpp.backend", json!("cpu")),
             ("runtime.cursus.device", json!("cpu")),
             ("runtime.cursus.device", Value::Null),
-            ("runtime.cursus.custom_path", json!("/opt/ncm-server")),
+            ("runtime.cursus.custom_path", json!("/opt/cursus-server")),
             ("runtime.cursus.custom_path", Value::Null),
         ] {
             let (_home, paths, _connection, handled) = call(std::process::id(), key, value);
@@ -3536,7 +3536,7 @@ mod tests {
         let _ = person.wait();
     }
 
-    async fn refused_ncm_edits_leave_the_original_file_untouched(
+    async fn refused_cursus_edits_leave_the_original_file_untouched(
         mut user: Connection,
         source: &std::path::Path,
     ) {

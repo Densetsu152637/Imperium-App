@@ -1740,6 +1740,31 @@ restore_profile = 2
     }
 
     #[test]
+    fn the_earlier_cursus_endpoint_id_stays_reserved() {
+        let name = old_runtime::NAME;
+        let text = format!("[endpoints.{name}]\nbase_url = \"http://x/v1\"");
+        let error =
+            Config::from_layers([Layer::defaults(), layer(Source::User("u".into()), &text)])
+                .settings()
+                .unwrap_err();
+        assert!(error.to_string().contains("reserved"), "{error}");
+        assert!(!crate::valid_endpoint_id(name));
+    }
+
+    #[test]
+    fn specs_on_cursus_under_either_name_are_local_and_held_back_by_the_switch() {
+        let off = "[models.local]\nenabled = false";
+        let settings =
+            Config::from_layers([Layer::defaults(), layer(Source::User("u".into()), off)])
+                .settings()
+                .unwrap();
+        for spec in ["cursus:x".to_string(), format!("{}x", old_runtime::PREFIX)] {
+            assert!(crate::is_local_spec(&spec), "{spec}");
+            assert!(settings.models.local_off_for(&spec), "{spec}");
+        }
+    }
+
+    #[test]
     fn the_earlier_names_are_read_as_cursus_and_the_new_key_wins() {
         let old = old_runtime::TABLE;
         let prefix = old_runtime::PREFIX;

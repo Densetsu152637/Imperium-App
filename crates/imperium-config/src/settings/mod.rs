@@ -347,7 +347,11 @@ impl Settings {
                  pointed at another source"
             ));
         }
-        for reserved in LOCAL_ENDPOINTS {
+        // The id Cursus had before stays reserved: specs on it are read as `cursus:`.
+        for reserved in LOCAL_ENDPOINTS
+            .into_iter()
+            .chain([imperium_policy::old_runtime::NAME])
+        {
             if self.endpoints.contains_key(reserved) {
                 return Err(format!(
                     "endpoints.{reserved} is reserved for local models in models.folders"

@@ -3,7 +3,7 @@
 //!
 //! The supervisor holds a list of [`RuntimeBackend`]s and serves a model with the first one that
 //! accepts the model's [`Format`] and is available here. [`builtin`] gives llama.cpp, vLLM, then
-//! `ncm-server`; a new runtime implements the trait and is passed to
+//! `cursus-server`; a new runtime implements the trait and is passed to
 //! [`Supervisor::with_backends`].
 //!
 //! [`Supervisor::with_backends`]: crate::supervisor::Supervisor::with_backends
@@ -22,8 +22,8 @@ use crate::supervisor::{LaunchSpec, Runtimes};
 pub const LLAMA_CPP: &str = "llamacpp";
 /// The id of the vLLM runtime ([`Vllm`]).
 pub const VLLM: &str = "vllm";
-/// The id of the NCM runtime ([`Ncm`]), `ncm-server`.
-pub const NCM: &str = imperium_config::CURSUS_ENDPOINT;
+/// The id of the Cursus runtime ([`Cursus`]), `cursus-server`.
+pub const CURSUS: &str = imperium_config::CURSUS_ENDPOINT;
 
 /// Why a llama.cpp model cannot load when `program` (the `llama-server` looked for) is missing,
 /// with what to do in the app and on the command line.
@@ -133,7 +133,7 @@ pub trait RuntimeBackend: Send + Sync + fmt::Debug {
     }
 
     /// Whether every request must carry `max_tokens`, because the server would otherwise
-    /// generate to the end of its context (`ncm-server`). Leases then always carry one.
+    /// generate to the end of its context (`cursus-server`). Leases then always carry one.
     fn requires_max_tokens(&self) -> bool {
         false
     }
@@ -146,7 +146,7 @@ pub trait RuntimeBackend: Send + Sync + fmt::Debug {
     }
 }
 
-/// llama.cpp, vLLM, then `ncm-server`, configured from the settings. Each takes its own
+/// llama.cpp, vLLM, then `cursus-server`, configured from the settings. Each takes its own
 /// format, so the order decides nothing between them.
 pub fn builtin(settings: &LlamaCppSettings, runtimes: Runtimes) -> Vec<Arc<dyn RuntimeBackend>> {
     vec![
@@ -157,9 +157,9 @@ pub fn builtin(settings: &LlamaCppSettings, runtimes: Runtimes) -> Vec<Arc<dyn R
             settings: runtimes.vllm,
             available: runtimes.vllm_available,
         }),
-        Arc::new(Ncm {
-            settings: runtimes.ncm,
-            cuda: runtimes.ncm_cuda,
+        Arc::new(Cursus {
+            settings: runtimes.cursus,
+            cuda: runtimes.cursus_cuda,
         }),
     ]
 }
@@ -367,16 +367,16 @@ impl RuntimeBackend for Vllm {
     }
 }
 
-/// The environment an `ncm-server` starts with ([`Ncm::env_allowlist`]): what a process needs to
+/// The environment a `cursus-server` starts with ([`Cursus::env_allowlist`]): what a process needs to
 /// run and find temporary and home folders, and `CUDA_PATH`, where CubeCL finds NVRTC's headers
 /// (and NVRTC itself) for a CUDA build. `CUDA_VISIBLE_DEVICES` is kept so a GPU the user hid stays
 /// hidden. On Unix `LD_LIBRARY_PATH`, `CUDA_HOME` and `CUDA_ROOT` are kept too, where a CUDA
 /// toolkit outside the system's library path is found. Every other variable, `CUBECL_*` and
 /// secrets included, is dropped.
-pub const NCM_ENV: &[&str] = ncm_env(cfg!(unix));
+pub const CURSUS_ENV: &[&str] = cursus_env(cfg!(unix));
 
-/// [`NCM_ENV`] for a Unix (`unix`) or a Windows machine.
-pub const fn ncm_env(unix: bool) -> &'static [&'static str] {
+/// [`CURSUS_ENV`] for a Unix (`unix`) or a Windows machine.
+pub const fn cursus_env(unix: bool) -> &'static [&'static str] {
     if unix {
         &[
             "PATH",
@@ -444,7 +444,7 @@ pub fn without_listener_args(args: &[String]) -> Vec<String> {
             }
             tracing::warn!(
                 arg,
-                "dropped from the ncm-server arguments: it always listens on 127.0.0.1"
+                "dropped from the cursus-server arguments: it always listens on 127.0.0.1"
             );
             continue;
         }
@@ -453,30 +453,52 @@ pub fn without_listener_args(args: &[String]) -> Vec<String> {
     kept
 }
 
-/// `ncm-server` (Imperium-Models `models/ncm/runtime`), for NCM weight files (Princeps). It takes
+/// `args` without `--quant` (and its value) and `--speculate`, which `cursus-server` refuses for
+/// a looped model.
+fn without_refused_args(args: &[String]) -> Vec<String> {
+    let mut kept = Vec::with_capacity(args.len());
+    let mut args = args.iter().peekable();
+    while let Some(arg) = args.next() {
+        let flag = arg.split_once('=').map_or(arg.as_str(), |(flag, _)| flag);
+        if !matches!(flag, "--quant" | "--speculate") {
+            kept.push(arg.clone());
+            continue;
+        }
+        if flag == "--quant" && !arg.contains('=') {
+            args.next_if(|value| !value.starts_with('-'));
+        }
+        tracing::warn!(
+            arg,
+            "dropped from the cursus-server arguments: a looped model refuses it"
+        );
+    }
+    kept
+}
+
+/// `cursus-server` (Imperium-Models `models/cursus/server`), for Cursus weight files (Princeps). It takes
 /// llama-server's launch line, answers `/health` with 503 while loading and 200 when ready, and
 /// serves one request at a time (`--parallel` only divides the context), so it runs with one
 /// slot and calls queue in Imperium. A model goes wholly on the GPU or wholly on the CPU.
 #[derive(Debug, Clone, Default)]
-pub struct Ncm {
+pub struct Cursus {
     /// `runtime.cursus.*`.
     pub settings: CursusSettings,
-    /// Whether the approved `ncm-server` has CUDA ([`crate::ncm_runtime::Approval::cuda`]).
+    /// Whether the approved `cursus-server` has CUDA ([`crate::cursus_runtime::Approval::cuda`]).
     /// Without it `device = "auto"` places every model on the CPU.
     pub cuda: bool,
 }
 
-impl RuntimeBackend for Ncm {
+impl RuntimeBackend for Cursus {
     fn id(&self) -> &str {
-        NCM
+        CURSUS
     }
 
     fn accepts(&self, format: Format) -> bool {
-        format == Format::NcmSafetensors
+        format == Format::CursusSafetensors
     }
 
-    /// Always: without an approved `ncm-server` the load fails with what to do
-    /// ([`crate::ncm_runtime::HOW_TO_INSTALL`]) rather than the model having no runtime.
+    /// Always: without an approved `cursus-server` the load fails with what to do
+    /// ([`crate::cursus_runtime::HOW_TO_INSTALL`]) rather than the model having no runtime.
     fn available(&self) -> bool {
         true
     }
@@ -499,7 +521,7 @@ impl RuntimeBackend for Ncm {
         place_on_cpu(footprint, budget)
     }
 
-    /// Unused: ncm-server allocates what its context needs at launch.
+    /// Unused: cursus-server allocates what its context needs at launch.
     fn gpu_memory_utilization(&self, _placement: &Placement, _budget: Budget) -> f64 {
         0.0
     }
@@ -531,7 +553,7 @@ impl RuntimeBackend for Ncm {
     }
 
     fn env_allowlist(&self) -> Option<&'static [&'static str]> {
-        Some(NCM_ENV)
+        Some(CURSUS_ENV)
     }
 
     /// The model is served under its id, on `127.0.0.1` whatever the arguments say.
@@ -549,14 +571,14 @@ impl RuntimeBackend for Ncm {
             spec.pool_tokens.max(1).to_string(),
             "--parallel".into(),
             "1".into(),
-            "--n-gpu-layers".into(),
-            if on_cpu { "0" } else { "999" }.into(),
             "--device".into(),
             if on_cpu { "cpu" } else { "cuda" }.into(),
             "--alias".into(),
             spec.model_id.clone(),
         ];
-        args.extend(without_listener_args(&spec.extra_args));
+        args.extend(without_refused_args(&without_listener_args(
+            &spec.extra_args,
+        )));
         args
     }
 
@@ -564,7 +586,7 @@ impl RuntimeBackend for Ncm {
         if program.is_file() {
             return Ok(());
         }
-        Err(crate::ncm_runtime::HOW_TO_INSTALL.to_string())
+        Err(crate::cursus_runtime::HOW_TO_INSTALL.to_string())
     }
 }
 
@@ -573,14 +595,14 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn spec(ncm: &Ncm, gpu_layers: u32, cpu_only: bool) -> LaunchSpec {
+    fn spec(cursus: &Cursus, gpu_layers: u32, cpu_only: bool) -> LaunchSpec {
         LaunchSpec {
             estimate_bytes: 0,
             cpu_moe_layers: 0,
-            backend: Arc::new(ncm.clone()),
-            format: Format::NcmSafetensors,
-            model_id: "princeps-ncm-250m".into(),
-            model_path: PathBuf::from("/models/princeps/princeps-ncm-250m.safetensors"),
+            backend: Arc::new(cursus.clone()),
+            format: Format::CursusSafetensors,
+            model_id: "princeps-cursus-250m".into(),
+            model_path: PathBuf::from("/models/princeps/princeps-cursus-250m.safetensors"),
             mmproj: None,
             context: 32768,
             pool_tokens: 32768,
@@ -594,7 +616,7 @@ mod tests {
             slot_save_path: None,
             gpu_memory_utilization: 0.0,
             draft: None,
-            extra_args: ncm.extra_args(),
+            extra_args: cursus.extra_args(),
         }
     }
 
@@ -606,7 +628,7 @@ mod tests {
             backend: Arc::clone(&llama),
             format: Format::Gguf,
             cpu_moe_layers: 24,
-            ..spec(&Ncm::default(), 999, false)
+            ..spec(&Cursus::default(), 999, false)
         };
         launch.extra_args = Vec::new();
         let args = launch.args();
@@ -658,10 +680,10 @@ mod tests {
     }
 
     #[test]
-    fn ncm_is_built_in_and_serves_only_ncm_files() {
+    fn cursus_is_built_in_and_serves_only_cursus_files() {
         let backends = builtin(&defaults(), Runtimes::default());
         let ids: Vec<_> = backends.iter().map(|b| b.id().to_string()).collect();
-        assert_eq!(ids, [LLAMA_CPP, VLLM, NCM]);
+        assert_eq!(ids, [LLAMA_CPP, VLLM, CURSUS]);
         let serving = |format| {
             backends
                 .iter()
@@ -671,22 +693,22 @@ mod tests {
         };
         assert_eq!(serving(Format::Gguf), [LLAMA_CPP]);
         assert_eq!(serving(Format::Safetensors), [VLLM]);
-        assert_eq!(serving(Format::NcmSafetensors), [NCM]);
+        assert_eq!(serving(Format::CursusSafetensors), [CURSUS]);
     }
 
     #[test]
-    fn the_launch_line_matches_the_ncm_server_contract() {
-        let ncm = Ncm::default();
+    fn the_launch_line_matches_the_cursus_server_contract() {
+        let cursus = Cursus::default();
         // Built the way the backend builds it, so the separator matches on Windows too.
-        let tokenizer = PathBuf::from("/models/princeps/princeps-ncm-250m.safetensors")
+        let tokenizer = PathBuf::from("/models/princeps/princeps-cursus-250m.safetensors")
             .with_file_name("tokenizer.json")
             .display()
             .to_string();
-        let model = PathBuf::from("/models/princeps/princeps-ncm-250m.safetensors")
+        let model = PathBuf::from("/models/princeps/princeps-cursus-250m.safetensors")
             .display()
             .to_string();
         assert_eq!(
-            ncm.launch_args(&spec(&ncm, u32::MAX, false)),
+            cursus.launch_args(&spec(&cursus, u32::MAX, false)),
             strings(&[
                 "--model",
                 &model,
@@ -698,17 +720,15 @@ mod tests {
                 "32768",
                 "--parallel",
                 "1",
-                "--n-gpu-layers",
-                "999",
                 "--device",
                 "cuda",
                 "--alias",
-                "princeps-ncm-250m",
+                "princeps-cursus-250m",
             ])
         );
-        let cpu = ncm.launch_args(&spec(&ncm, 0, true));
+        let cpu = cursus.launch_args(&spec(&cursus, 0, true));
         assert!(cpu.windows(2).any(|w| w == ["--device", "cpu"]));
-        assert!(cpu.windows(2).any(|w| w == ["--n-gpu-layers", "0"]));
+        assert_eq!(cpu.len(), 14, "{cpu:?}");
         // Nothing of llama.cpp's own: cache types, flash attention, drafts, slots.
         for flag in [
             "--cache-type-k",
@@ -721,7 +741,7 @@ mod tests {
             assert!(!cpu.iter().any(|arg| arg == flag), "{flag}");
         }
 
-        let tuned = Ncm {
+        let tuned = Cursus {
             settings: CursusSettings {
                 extra_args: strings(&["--prefill-chunk", "512"]),
                 ..CursusSettings::default()
@@ -729,7 +749,7 @@ mod tests {
             cuda: true,
         };
         let args = tuned.launch_args(&spec(&tuned, u32::MAX, false));
-        // `--quant` and `--speculate` are not in the published ncm-server, so no setting can
+        // `--quant` and `--speculate` are not in the published cursus-server, so no setting can
         // add them.
         assert!(
             !args
@@ -757,16 +777,16 @@ mod tests {
             without_listener_args(&sneaky),
             strings(&["--prefill-chunk", "512"])
         );
-        let ncm = Ncm {
+        let cursus = Cursus {
             settings: CursusSettings {
                 extra_args: sneaky.clone(),
                 ..CursusSettings::default()
             },
             cuda: true,
         };
-        let mut launch = spec(&ncm, u32::MAX, false);
+        let mut launch = spec(&cursus, u32::MAX, false);
         launch.extra_args.extend(sneaky);
-        let args = ncm.launch_args(&launch);
+        let args = cursus.launch_args(&launch);
         let hosts: Vec<_> = args
             .iter()
             .enumerate()
@@ -795,15 +815,15 @@ mod tests {
         ]
         .map(|(name, value)| (name.to_string(), std::ffi::OsString::from(value)));
         let names = |windows| {
-            allowed_env(NCM_ENV, present.clone(), windows)
+            allowed_env(CURSUS_ENV, present.clone(), windows)
                 .into_iter()
                 .map(|(name, _)| name)
                 .collect::<Vec<_>>()
         };
         assert_eq!(names(true), ["Path", "CUDA_PATH", "TEMP"]);
         assert_eq!(names(false), ["CUDA_PATH", "TEMP"]);
-        assert_eq!(Ncm::default().env_allowlist(), Some(NCM_ENV));
-        assert!(!NCM_ENV.iter().any(|name| name.starts_with("CUBECL")));
+        assert_eq!(Cursus::default().env_allowlist(), Some(CURSUS_ENV));
+        assert!(!CURSUS_ENV.iter().any(|name| name.starts_with("CUBECL")));
     }
 
     #[test]
@@ -816,12 +836,12 @@ mod tests {
             ("CUBECL_DEBUG_LOG", "1"),
         ]
         .map(|(name, value)| (name.to_string(), std::ffi::OsString::from(value)));
-        let kept: Vec<_> = allowed_env(ncm_env(true), present.clone(), false)
+        let kept: Vec<_> = allowed_env(cursus_env(true), present.clone(), false)
             .into_iter()
             .map(|(name, _)| name)
             .collect();
         assert_eq!(kept, ["LD_LIBRARY_PATH", "CUDA_HOME", "CUDA_ROOT"]);
-        assert!(allowed_env(ncm_env(false), present, true).is_empty());
+        assert!(allowed_env(cursus_env(false), present, true).is_empty());
     }
 
     #[test]
@@ -845,16 +865,16 @@ mod tests {
             vram_bytes: 1 << 30,
             ..roomy
         };
-        let auto = Ncm {
+        let auto = Cursus {
             cuda: true,
-            ..Ncm::default()
+            ..Cursus::default()
         };
         let on_gpu = auto.place(footprint, roomy).unwrap();
         assert!(on_gpu.all_layers_on_gpu && on_gpu.ram_bytes == 0);
         // Too little VRAM: all of it on the CPU, not some layers of each.
         let on_cpu = auto.place(footprint, tight).unwrap();
         assert_eq!((on_cpu.gpu_layers, on_cpu.vram_bytes), (0, 0));
-        let cuda_only = Ncm {
+        let cuda_only = Cursus {
             settings: CursusSettings {
                 device: "cuda".into(),
                 ..CursusSettings::default()
@@ -862,7 +882,7 @@ mod tests {
             cuda: true,
         };
         assert!(cuda_only.place(footprint, tight).is_none());
-        let cpu_only = Ncm {
+        let cpu_only = Cursus {
             settings: CursusSettings {
                 device: "cpu".into(),
                 ..CursusSettings::default()
@@ -872,15 +892,35 @@ mod tests {
         assert_eq!(cpu_only.place(footprint, roomy).unwrap().gpu_layers, 0);
         assert!(auto.place_on_cpu(footprint, roomy).is_some());
         // A build without CUDA runs on the CPU under `auto`, whatever the GPU has free.
-        let cpu_build = Ncm::default();
+        let cpu_build = Cursus::default();
         assert_eq!(cpu_build.place(footprint, roomy).unwrap().gpu_layers, 0);
     }
 
     #[test]
-    fn launches_get_one_slot_and_the_ncm_context() {
-        let ncm = Ncm::default();
+    fn extra_args_keep_arch_and_never_carry_quant_or_speculate() {
+        let cursus = Cursus {
+            settings: CursusSettings {
+                extra_args: strings(&[
+                    "--quant",
+                    "q4",
+                    "--speculate",
+                    "--arch",
+                    "legacy-ncm",
+                    "--quant=q8",
+                ]),
+                ..CursusSettings::default()
+            },
+            cuda: false,
+        };
+        let args = cursus.launch_args(&spec(&cursus, 0, true));
+        assert_eq!(args[14..], strings(&["--arch", "legacy-ncm"]));
+    }
+
+    #[test]
+    fn launches_get_one_slot_and_the_cursus_context() {
+        let cursus = Cursus::default();
         let launch = defaults().default_launch();
-        let adjusted = ncm.adjust_launch(launch.clone());
+        let adjusted = cursus.adjust_launch(launch.clone());
         assert_eq!(adjusted.slots, 1);
         assert_eq!(adjusted.context, imperium_config::CURSUS_DEFAULT_CONTEXT);
         assert_eq!(
@@ -894,20 +934,21 @@ mod tests {
             context_auto: false,
             ..launch
         };
-        assert_eq!(ncm.adjust_launch(own).context, 8192);
-        assert!(ncm.requires_max_tokens());
+        assert_eq!(cursus.adjust_launch(own).context, 8192);
+        assert!(cursus.requires_max_tokens());
         assert!(!LlamaCpp::default().requires_max_tokens());
     }
 
     #[test]
     fn a_missing_server_says_how_to_build_and_approve_it() {
-        let error = Ncm::default()
-            .check_program(Path::new("/nowhere/ncm-server"))
+        let error = Cursus::default()
+            .check_program(Path::new("/nowhere/cursus-server"))
             .unwrap_err();
         assert!(
-            error.contains("cargo build --release -p ncm-server"),
+            error.contains("cargo build --release -p cursus-server"),
             "{error}"
         );
-        assert!(error.contains("imperium runtime ncm use"), "{error}");
+        let command = format!("{} use", crate::cursus_runtime::RUNTIME_COMMAND);
+        assert!(error.contains(&command), "{error}");
     }
 }

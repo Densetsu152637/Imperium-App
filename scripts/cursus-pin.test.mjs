@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { buildPin } from "./ncm-pin.mjs";
+import { buildPin } from "./cursus-pin.mjs";
 
 const bytes = Buffer.from("fixture archive");
 const sha256 = createHash("sha256").update(bytes).digest("hex");
