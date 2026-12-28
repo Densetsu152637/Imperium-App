@@ -34,6 +34,11 @@ const LOOKS = [
   ...Object.keys(DARK_PALETTES).map((palette) => ({ theme: "dark", palette })),
   ...Object.keys(LIGHT_PALETTES).map((palette) => ({ theme: "light", palette })),
 ] as const;
+/**
+ * The looks in runs of at most seven, each a test of its own: every look costs two screenshots and
+ * their comparison, and all of them in one test outgrow its timeout.
+ */
+const RUNS = Array.from({ length: Math.ceil(LOOKS.length / 7) }, (_, run) => LOOKS.slice(run * 7, run * 7 + 7));
 
 /** Only the backdrop: everything the window draws over it is hidden. */
 const BARE = ".app > * { visibility: hidden !important; }";
@@ -131,15 +136,17 @@ for (const kind of ["full", "small"] as const) {
     test.describe(`the ${kind} picture at ${deviceScaleFactor} device pixels per pixel`, () => {
       test.use({ deviceScaleFactor });
 
-      test("matches the gradients in every palette of both themes", async ({ page }, testInfo) => {
-        await openFor(page, kind, testInfo);
-        await page.addStyleTag({ content: BARE });
-        for (const { theme, palette } of LOOKS) {
-          await wear(page, theme, palette);
-          await pictured(page, kind);
-          await expectParity(page, testInfo, `${kind} @${deviceScaleFactor} ${theme} ${palette}`, LIMITS[kind].opaque);
-        }
-      });
+      for (const [run, looks] of RUNS.entries()) {
+        test(`matches the gradients in every palette of both themes, part ${run + 1} of ${RUNS.length}`, async ({ page }, testInfo) => {
+          await openFor(page, kind, testInfo);
+          await page.addStyleTag({ content: BARE });
+          for (const { theme, palette } of looks) {
+            await wear(page, theme, palette);
+            await pictured(page, kind);
+            await expectParity(page, testInfo, `${kind} @${deviceScaleFactor} ${theme} ${palette}`, LIMITS[kind].opaque);
+          }
+        });
+      }
 
       for (const through of ["0.5", "1"]) {
         test(`matches the gradients over native glass with the ground thinned by ${through}`, async ({ page }, testInfo) => {
