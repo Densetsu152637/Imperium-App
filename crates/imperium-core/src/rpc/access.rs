@@ -766,9 +766,10 @@ mod tests {
         }
     }
 
-    /// A paired phone holding every scope there is a list of here, and `method` besides.
-    fn phone(state: &Arc<DaemonState>, method: &'static str) -> Connection {
-        let mut allowed = vec![Handshake::NAME, method];
+    /// A paired phone holding every read and approval scope, and `more` besides.
+    fn phone(state: &Arc<DaemonState>, more: Option<&'static str>) -> Connection {
+        let mut allowed = vec![Handshake::NAME];
+        allowed.extend(more);
         allowed.extend_from_slice(crate::phone::READ_METHODS);
         allowed.extend_from_slice(crate::phone::APPROVE_METHODS);
         greeted(Connection::restricted(Arc::clone(state), allowed))
@@ -808,7 +809,7 @@ mod tests {
                 // A mod's frame reaches the daemon over loopback TCP with the token, naming
                 // itself anything.
                 ("a mod frame", greeted(Connection::new(Arc::clone(&state)))),
-                ("a paired phone", phone(&state, method)),
+                ("a paired phone", phone(&state, Some(method))),
                 ("a TCP caller", greeted(Connection::new(Arc::clone(&state)))),
             ];
             for (who, mut caller) in callers {
@@ -836,7 +837,7 @@ mod tests {
             let mut local = greeted(Connection::new(Arc::clone(&state)));
             let error = error_of(&mut local, method, params.clone()).await;
             assert_eq!(error.code, codes::METHOD_NOT_FOUND, "{method}");
-            let error = error_of(&mut phone(&state, method), method, params).await;
+            let error = error_of(&mut phone(&state, None), method, params).await;
             assert_eq!(error.code, codes::FORBIDDEN, "{method}: {}", error.message);
         }
     }
