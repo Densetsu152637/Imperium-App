@@ -256,6 +256,9 @@ export const cutNotice = (cut: { shown: number; total: number }): string =>
 
 // ---- reading ------------------------------------------------------------------------------------
 
+/** JSON-RPC's code for a request the daemon will not serve as asked. */
+const INVALID_PARAMS = -32602;
+
 export type ReadResult =
   /** The etag is the one the caller already has: nothing else was read. */
   | { status: "unchanged"; etag: string }
@@ -268,6 +271,10 @@ export type ReadResult =
  * text file from an older daemon), and text is then read up to [`TEXT_CAP_BYTES`] in pages that
  * follow each `next_offset`. A read whose etag is `known` stops at the first read. A file that changes between pages is read again from the
  * start, once; the second attempt is kept whatever happens.
+ *
+ * The editable read is judged more strictly than a page: it refuses, among others, a file mounted
+ * by itself and a Windows short name. A file whose whole read is refused this way but whose first
+ * page is not is shown from its pages, read-only, with the refusal as the reason.
  */
 export async function readFile(
   caller: FileCaller,
@@ -281,7 +288,15 @@ export async function readFile(
     return caller.call<FileContent>("files.read", params);
   };
   for (let attempt = 0; ; attempt += 1) {
-    const first = await read();
+    let refused: string | null = null;
+    let first = await read().catch(async (failure: unknown) => {
+      if ((failure as { code?: unknown }).code !== INVALID_PARAMS) throw failure;
+      // A file no page shows either keeps the first answer.
+      const page = await read(0).catch(() => Promise.reject(failure));
+      refused = (failure as Error).message;
+      return page;
+    });
+    if (refused !== null) first = { ...first, writable: false, write_refusal: refused };
     if (known !== null && first.etag === known) return { status: "unchanged", etag: known };
     if (first.kind !== "text") return { status: "read", etag: first.etag, view: viewOf(first), modifiedMs: first.modified_ms };
     let text = first.text ?? "";

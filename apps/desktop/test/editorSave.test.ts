@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { bufferKey, dropBuffer, isDirty, syncBuffer } from "../src/editor/buffers.ts";
 import { changedBlock, mustAsk, normalise, readOnlyReason, SAVE_MAX_BYTES, tooLargeToSave, withEndings, writeParams, type Disk } from "../src/editor/save.ts";
-import { viewOf } from "../src/files/content.ts";
+import { readFile, viewOf, type FileCaller } from "../src/files/content.ts";
 
 const disk: Disk = { hash: "h1", fileId: "f1", eol: "lf", writable: true };
 const file = { sessionId: "s", root: 0, path: "a.txt" };
@@ -84,4 +84,22 @@ test("a save names the encoding the way files.write takes it, not the way it is 
   const unknown = viewOf(editable("koi8-r"));
   assert.ok(unknown.kind === "text");
   assert.deepEqual([unknown.disk.writable, unknown.disk.refusal], [false, "A KOI8-R file cannot be saved here."]);
+});
+
+test("a file the whole read refuses is shown from its pages, read-only with that reason", async () => {
+  const reason = "the file is on another volume than its folder (a mount point); it is not shown";
+  const caller = (pages: boolean, code = -32602): FileCaller => ({
+    call: <Result>(_method: string, params?: unknown) => {
+      const paged = (params as { offset?: number }).offset !== undefined;
+      if (paged && pages) return Promise.resolve({ ...editable("utf-8"), writable: false, write_refusal: "a paged read" } as Result);
+      return Promise.reject(Object.assign(new Error(paged ? "no such file" : reason), { code }));
+    },
+  });
+  const result = await readFile(caller(true), "s", 0, "a");
+  assert.ok(result.status === "read" && result.view.kind === "text");
+  assert.equal(result.view.text, "hi");
+  assert.equal(readOnlyReason(result.view.disk, { onServer: false, cut: false }), reason);
+  // Refused both ways, or for another kind of failure: the whole read's answer stands.
+  await assert.rejects(readFile(caller(false), "s", 0, "a"), { message: reason });
+  await assert.rejects(readFile(caller(true, -32005), "s", 0, "a"), { message: reason });
 });
