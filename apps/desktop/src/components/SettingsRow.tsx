@@ -81,8 +81,8 @@ export function Row({
           </button>
         )}
       </div>
+      {/* Always wrapped: a wrapper that came and went with the text would remount the control and drop its focus. */}
       {children !== undefined && (
-        // Always wrapped: the control must not remount (and lose focus) when the tooltip goes.
         <Tooltip text={tooltip}>
           <div ref={control} className="settings-row-control">
             {children}

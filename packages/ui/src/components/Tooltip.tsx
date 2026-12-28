@@ -53,8 +53,8 @@ export function Tooltip({
 }) {
   const id = useId();
   const [wanted, setOpen] = useState(false);
-  // With nothing to say there is no tooltip, so a caller need not add and remove the wrapper (which would remount its element).
-  const open = wanted && Boolean(text);
+  // With no text there is nothing to show, and nothing may close another tooltip.
+  const open = wanted && text !== undefined && text !== null && text !== false && text !== "";
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const anchor = useRef<HTMLSpanElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
@@ -146,7 +146,7 @@ export function Tooltip({
         className="tooltip-anchor"
         onPointerEnter={(event) => event.pointerType !== "touch" && showAfter(HOVER_DELAY_MS)}
         onPointerLeave={() => hideAfter(LEAVE_DELAY_MS)}
-        onPointerDown={(event) => (tapToShow && event.pointerType === "touch" ? (clear(), setOpen(!open)) : hide())}
+        onPointerDown={(event) => (tapToShow && event.pointerType === "touch" ? (clear(), setOpen(!wanted)) : hide())}
         // Focus from the keyboard shows it at once; focus from a click does not.
         // An element inside with a tooltip of its own keeps the focus to itself.
         onFocus={(event) => event.target instanceof Element && event.target.closest(".tooltip-anchor") === event.currentTarget && event.target.matches(":focus-visible") && (clear(), setOpen(true))}

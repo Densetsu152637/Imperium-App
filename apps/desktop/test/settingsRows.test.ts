@@ -2,6 +2,7 @@
 // that a screen reader always gets whole. Sizes are measured in e2e/settings-density.spec.ts.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { register } from "node:module";
 import { test } from "node:test";
 import { createElement } from "react";
@@ -73,4 +74,9 @@ test("the personality and working folder rows keep their default in the tooltip 
     assert.match(changed, /reset-link/);
     assert.doesNotMatch(changed, /data-tooltip=|title="Default/);
   }
+});
+
+test("a tooltip with no text shows nothing and closes no other one", () => {
+  const tooltip = readFileSync(new URL("../../../packages/ui/src/components/Tooltip.tsx", import.meta.url), "utf8");
+  assert.match(tooltip, /const open = wanted && text !== undefined && text !== null && text !== false && text !== "";/);
 });

@@ -725,6 +725,7 @@
     grid-row: 1;
   }
 
+  /* Not a child selector: the tooltip wrapper (display: contents) stands between the two. */
   .settings-row.inline:not(:has(textarea)) .settings-row-control {
     grid-column: 2;
     grid-row: 1;
