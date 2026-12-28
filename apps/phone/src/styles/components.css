@@ -219,6 +219,7 @@
 }
 
 .tool > summary,
+.tool > .tool-line,
 .tool.plain,
 .thinking-toggle {
   display: flex;
@@ -235,6 +236,29 @@
 
 .tool > summary::-webkit-details-marker {
   display: none;
+}
+
+/* The group and work lines are buttons: one row, a finger's height, across the screen. */
+.tool > .tool-line {
+  width: 100%;
+  min-height: var(--touch-min);
+  padding: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: left;
+  font: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.tool-chevron,
+.tool-failure {
+  flex: none;
+}
+
+.tool > .tool-line[aria-expanded="true"] .tool-chevron {
+  transform: rotate(90deg);
 }
 
 .thinking-toggle {

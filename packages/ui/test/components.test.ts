@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { groupToolRuns, transcriptItems } from "@imperium/client";
 
 import * as ui from "../src/index.ts";
 import { cases } from "./fixtures.tsx";
@@ -163,6 +164,54 @@ test("markdown shows an <img onerror> as escaped text", () => {
 test("markdown keeps javascript: out of links and drops HTML when asked", () => {
   assert.ok(!/href="javascript:/i.test(markdown("[x](javascript:alert(1))")));
   assert.ok(!markdown("a <b>b</b>", true).includes("&lt;b&gt;"));
+});
+
+test("the group and work lines are buttons that say their count and whether they are open", () => {
+  const call = (callId: string, ok: boolean) => ({ kind: "tool", callId, tool: "run_command", summary: "git status", arguments: "", ok, output: "", durationMs: 1000 });
+  const html = render(ui.ToolGroup, { calls: [call("a", true), call("b", false)] });
+  assert.match(html, /<button type="button" class="tool-line" aria-expanded="false">/);
+  assert.match(html, /Ran 2 commands<\/span><span class="tool-failure">1 failed<\/span><\/button>/);
+  const work = { running: false, durationMs: 2000, calls: 2, failed: 1, files: null, added: null, removed: null, newest: null };
+  const line = render(ui.WorkLine, { work, children: () => null });
+  assert.match(line, /<button type="button" class="tool-line" aria-expanded="false">/);
+  assert.match(line, /Worked for 2\.0 s, 2 calls<\/span><span class="tool-failure">1 failed<\/span><\/button>/);
+});
+
+test("a transcript of 5,000 entries renders at Normal within 10 % of the time it took before the levels", (t) => {
+  const entries = Array.from({ length: 5000 }, (_, i) => {
+    switch (i % 5) {
+      case 0:
+        return { kind: "user", text: `Question ${i}` };
+      case 1:
+        return { kind: "thinking", text: "Considering.", durationMs: 1000, ended: true, startedAt: 0, lastAt: 1000 };
+      case 4:
+        return { kind: "assistant", text: `Answer ${i}` };
+      default:
+        return { kind: "tool", callId: `c${i}`, tool: "run_command", summary: `step ${i}`, arguments: "{}", ok: true, output: "ok", durationMs: 10 };
+    }
+  }) as never[];
+  type Item = { kind: string; index: number; calls?: unknown[]; entry?: { kind: string; text?: string } };
+  const row = (item: Item) => {
+    if (item.kind === "tools") return createElement(ui.ToolGroup as never, { key: item.index, calls: item.calls } as never);
+    if (item.entry!.kind === "thinking") return createElement(ui.ThinkingBlock as never, { key: item.index, entry: item.entry } as never);
+    return createElement("div", { key: item.index }, item.entry!.text);
+  };
+  const timed = (items: () => unknown[]) => {
+    const start = performance.now();
+    renderToStaticMarkup(createElement("div", null, (items() as Item[]).map(row)));
+    return performance.now() - start;
+  };
+  // What the transcript did before the levels: `groupToolRuns` over every entry. The two are
+  // measured in turn, so a busy machine slows both alike.
+  const before: number[] = [];
+  const now: number[] = [];
+  for (let run = 0; run < 7; run++) {
+    before.push(timed(() => groupToolRuns(entries)));
+    now.push(timed(() => transcriptItems(entries, "normal")));
+  }
+  const median = (times: number[]) => [...times].sort((a, b) => a - b)[3]!;
+  t.diagnostic(`5,000 entries: before ${median(before).toFixed(1)} ms, normal ${median(now).toFixed(1)} ms`);
+  assert.ok(median(now) <= median(before) * 1.1, `${median(now)} ms against ${median(before)} ms`);
 });
 
 test.after(() => {

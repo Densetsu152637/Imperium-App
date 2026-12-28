@@ -6,9 +6,11 @@ import { useState } from "react";
 import { type ToolEntry, clipText, formatToolDuration, prettyArguments } from "@imperium/client";
 import { ToolState } from "./ToolState.tsx";
 
-export function ToolCall({ entry }: { entry: ToolEntry }) {
-  // The body renders only while open, so a long transcript keeps one summary line per call.
-  const [open, setOpen] = useState(false);
+export function ToolCall({ entry, open: opened = false }: { entry: ToolEntry; /** Open from the start (the Verbose level). */ open?: boolean }) {
+  // The body renders only while open, so a long transcript keeps one summary line per call. A click
+  // decides for this row; until then it follows `opened`, so a change of level reaches it.
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const open = chosen ?? opened;
   const args = prettyArguments(entry.arguments);
   const row = (
     <>
@@ -31,7 +33,12 @@ export function ToolCall({ entry }: { entry: ToolEntry }) {
     return <div className={`tool plain${failed}`}>{row}</div>;
   }
   return (
-    <details className={`tool${failed}`} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details
+      className={`tool${failed}`}
+      open={open}
+      // The toggle also fires when `opened` itself changes, which is no choice of the reader's.
+      onToggle={(event) => setChosen(event.currentTarget.open === opened ? null : event.currentTarget.open)}
+    >
       <summary>{row}</summary>
       {open && (
         <div className="tool-body">
