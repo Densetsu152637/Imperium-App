@@ -42,7 +42,7 @@ if [[ "$train" == true || ( "${BASE_REF:-}" == experimental && "${HEAD_REF:-}" =
   # Match the checked-out merge result against the base, including deletions and both sides of
   # renames. Only code that decides or enforces authority is sensitive.
   # Build, CI, pins and deny configuration.
-  sensitive='^(\.github/(workflows|actions)/|\.cargo/|policy/|scripts/ci/|scripts/(check-rust|limited)\.sh$'
+  sensitive='^(\.github/(workflows|actions)/|\.cargo/|\.config/nextest\.toml$|policy/|scripts/ci/|scripts/(check-rust|limited)\.sh$'
   sensitive+='|deny\.toml$|rust-toolchain\.toml$|harnesses/RATIO_REV$|packs/lookup\.lock$'
   sensitive+='|runtimes/([^/]+\.env|searxng/requirements\.lock)$|sidecars/cas/'
   sensitive+='|sidecars/cas\.lock\.json$|scripts/sync-cas(\.test)?\.mjs$'
