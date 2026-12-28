@@ -55,7 +55,7 @@ mod watch;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use chrono::{Local, TimeZone};
 use imperium_protocol::agents::NoteProposal;
