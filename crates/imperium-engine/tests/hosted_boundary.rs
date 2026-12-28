@@ -79,6 +79,8 @@ const SIGNS: &[&str] = &[
     "LlamaCpp::new",
     "ImperiumClient::new",
     ".post(",
+    // Text prepared for a model elsewhere by itself has only its secrets masked.
+    "mask_hosted(",
 ];
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -92,15 +94,37 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The code of a file: without its comment lines and its tests at the end.
+/// The code of a file: without its comment lines and its test modules, wherever they stand. A
+/// `mod tests;` is a file of its own and hides nothing after it.
 fn code(text: &str) -> String {
     let text = text.replace("\r\n", "\n");
-    let end = text.find("#[cfg(test)]\nmod ").unwrap_or(text.len());
-    text[..end]
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .collect::<Vec<_>>()
-        .join("\n")
+    let lines: Vec<&str> = text.lines().collect();
+    let mut code = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        let line = lines[at];
+        if line.trim() == "#[cfg(test)]" {
+            let item = (at + 1..lines.len()).find(|n| !lines[*n].trim_start().starts_with("#["));
+            if let Some(item) = item
+                && lines[item].split_whitespace().any(|word| word == "mod")
+                && lines[item].trim_end().ends_with('{')
+            {
+                // rustfmt closes a module at the indentation of its first line.
+                let indent = lines[item].len() - lines[item].trim_start().len();
+                let close = format!("{}}}", " ".repeat(indent));
+                at = (item..lines.len())
+                    .find(|n| lines[*n] == close)
+                    .expect("a test module that ends")
+                    + 1;
+                continue;
+            }
+        }
+        if !line.trim_start().starts_with("//") {
+            code.push(line);
+        }
+        at += 1;
+    }
+    code.join("\n")
 }
 
 fn crates() -> PathBuf {
@@ -162,4 +186,13 @@ fn the_engine_builds_a_client_in_one_place() {
         .map(|file| file.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
     assert_eq!(builds, ["hosted.rs"]);
+}
+
+#[test]
+fn a_test_module_hides_no_code_after_it() {
+    let text = "a();\n#[cfg(test)]\nmod tests;\n\nfn b() { http.post(url) }\n\
+                #[cfg(test)]\nmod more {\n    fn c() { hidden() }\n}\nd();\n";
+    let code = code(text);
+    assert!(code.contains(".post(") && code.contains("d();"), "{code}");
+    assert!(!code.contains("hidden"), "{code}");
 }
