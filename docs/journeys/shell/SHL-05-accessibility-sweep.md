@@ -62,9 +62,9 @@ Each was walked once on 2026-12-28 against the build records and the sources, no
 | q127 | BASE-1, RUN-1 | Built. Open: the Princeps card shows no installed version |
 | q128 | none in UX1 | Local web search, fixed in 0.2.562 |
 | q129 | WEB-1 | Built |
-| q130 | DEV-1, DEV-2 | Built. Open: check 6 of DEV-2 (no address, port or listener on Devices) is not met |
-| q131 | ACC-1 to ACC-3 | Built. Open: a text still sends people to a command line or to Connectors |
-| q132 | ACC-1, DEV-2 | Built, with the two open points of q130 and q131 |
+| q130 | DEV-1, DEV-2 | Built; the phone's network settings are under Self-hosting |
+| q131 | ACC-1 to ACC-3 | Built |
+| q132 | ACC-1, DEV-2 | Built |
 | q135 | COL-3 | Built |
 | q136 | MOD-1 | Built |
 | q137 | ENV-1, ENV-2 | Built. Open: Sessions is a heading under General in the environment window; the button from a refused Ratio profile and the CLI help snapshot are missing |

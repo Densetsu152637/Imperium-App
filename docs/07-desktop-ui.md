@@ -1834,14 +1834,14 @@ scrolled to it (`SETTINGS_PAGES` in `src/settings/sections.ts`):
 
 - **App:** General (General, Chat), Appearance, Panels, Notifications, Keyboard, Editor, Speech,
   Pets, Mods.
-- **Account:** Imperium Cloud, Devices (Phone, Away from home, Machine pool), Team.
+- **Account:** Imperium Cloud, Devices (Away from home, Machine pool), Team.
 - **Agents:** Agents and workflow (Agents, Workflow), Personality, Knowledge and memory, Permissions
   (with Isolation), Budgets, Images and video.
 - **Models:** Models, llama.cpp, vLLM, Princeps. A runtime has its page only while it is installed or
   one of its keys is set; Models lists the others with a button that sets them up.
 - **Connections:** Connectors, Web and search, GitHub.
 - **System:** Sessions, Worktrees, Data and changes (Data and storage, Changes by agents), Daemon,
-  Self-hosting (Servers, API), Updates and about (Updates, About).
+  Self-hosting (Servers, Phone, API), Updates and about (Updates, About).
 
 A row at its default says "Default: <value>"; a changed row has a labelled **Reset**. The sections:
 
