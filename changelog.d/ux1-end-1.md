@@ -1,0 +1,1 @@
+- Messages that pointed to "Settings → Local models", which Settings does not have, now name the Local models page, where the switch is.
