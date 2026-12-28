@@ -104,8 +104,8 @@ fn sentence(error: &PairingError) -> String {
             "The address in {PUBLIC_URL} is not one the phone app can use: write it as \
              wss://<host> or wss://<host>:<port>, or empty it."
         ),
-        PairingError::ListenerOff => "The phone listener is off: set phone.bind, restart \
-             Imperium Core, then try again."
+        PairingError::ListenerOff => "Turn on 'Use my devices away from home' on Devices, or, to \
+             pair over your own network, set phone.bind, restart Imperium Core, then try again."
             .into(),
         PairingError::ListenerNoTls | PairingError::NoKey => "The phone listener does not serve \
              TLS, so the phone app cannot use it: turn on phone.allow_lan, restart Imperium \

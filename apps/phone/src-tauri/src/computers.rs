@@ -98,6 +98,27 @@ impl ComputerStore {
         }
     }
 
+    /// The record of a pairing through the relay alone. Such a computer has no address and no
+    /// TLS key, so it is known by its Noise key `daemon_key`, else it is a new one. Nothing is
+    /// saved.
+    pub fn record_for_relay(&self, name: &str, daemon_key: &str) -> Computer {
+        let known = self
+            .all()
+            .iter()
+            .find(|computer| computer.daemon_key.as_deref() == Some(daemon_key));
+        Computer {
+            id: known.map_or_else(
+                || format!("computer-{}", self.contents.next),
+                |computer| computer.id.clone(),
+            ),
+            name: name.into(),
+            url: String::new(),
+            pin: String::new(),
+            daemon_key: Some(daemon_key.into()),
+            relay_addr: None,
+        }
+    }
+
     /// Adds `computer`, or replaces the one with its id. On an error the list is unchanged.
     pub fn save(&mut self, computer: Computer) -> Result<(), String> {
         let mut next = self.contents.clone();
@@ -137,6 +158,22 @@ impl ComputerStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn computers_without_an_address_are_told_apart_by_their_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ComputerStore::open(dir.path()).unwrap();
+        let first = store.record_for_relay("a", "k1");
+        store.save(first.clone()).unwrap();
+        let second = store.record_for_relay("b", "k2");
+        assert_ne!(
+            second.id, first.id,
+            "two computers must not overwrite each other"
+        );
+        store.save(second).unwrap();
+        assert_eq!(store.record_for_relay("a", "k1").id, first.id);
+        assert_eq!(store.all().len(), 2);
+    }
 
     #[test]
     fn a_new_key_or_a_new_address_keeps_the_computer_and_ids_are_never_reused() {

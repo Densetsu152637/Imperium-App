@@ -181,8 +181,8 @@ fn say(error: PairingError) -> anyhow::Error {
              obtains. For any other address leave it out, so the phone pins this computer's key"
         ),
         PairingError::ListenerOff => anyhow!(
-            "the phone listener is off: set phone.bind and restart the daemon, or give the \
-             address with --url"
+            "the phone listener is off: turn on remote access (`imperium phone away on`), or \
+             set phone.bind and restart the daemon, or give the address with --url"
         ),
         PairingError::ListenerNoTls => anyhow!(
             "the phone listener does not serve TLS, so the phone app cannot use it directly. \

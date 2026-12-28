@@ -8,6 +8,11 @@
 //! - `t=system`: a certificate the phone's platform trusts, checked by [`SystemTls`]. Accepted
 //!   only for a `*.ts.net` address.
 //!
+//! Version 3 names only the relay, for a computer with no address of its own (no phone listener):
+//! `imperium-pair:3?n=<key>&s=<secret>&a=<relay address>&h=<relay host>&tk=<ticket>&e=<expiry>`.
+//! The computer's Noise key `n` is pinned by the handshake, and an app that knows only versions 1
+//! and 2 answers it with "update the app".
+//!
 //! The parser fails closed. It decides what the phone trusts, so a URI with no trust, with both,
 //! with a repeated or unknown parameter, or of another version is refused, never read as
 //! something weaker. Errors name the parameter and never repeat its value, since one of them is
@@ -26,6 +31,11 @@ const SCHEME: &str = "imperium-pair:";
 const VERSION: &str = "1";
 /// The version that pairs by Noise keys.
 const NOISE_VERSION: &str = "2";
+/// The version that names only the relay.
+const RELAY_VERSION: &str = "3";
+/// What [`PairUri::address`] holds for a relay-only link: a reserved name that resolves nowhere,
+/// so a caller that dials it by mistake reaches nothing.
+const NO_ADDRESS_HOST: &str = "relay-only.invalid";
 const ADDRESS_SCHEME: &str = "wss://";
 /// The path the phone listener serves its WebSocket on.
 const ADDRESS_PATH: &str = "rpc";
@@ -274,6 +284,8 @@ pub struct PairUri {
     trust: PairTrust,
     code: String,
     expires_at: u64,
+    /// Version 3: `address` and `trust` are placeholders that nothing may use.
+    relay_only: bool,
 }
 
 impl fmt::Debug for PairUri {
@@ -328,6 +340,7 @@ impl PairUri {
             trust,
             code: code.to_string(),
             expires_at,
+            relay_only: false,
         })
     }
 
@@ -348,7 +361,31 @@ impl PairUri {
             trust,
             code: String::new(),
             expires_at,
+            relay_only: false,
         })
+    }
+
+    /// A version 3 link: the computer's Noise key, the pairing secret and the relay, and no
+    /// address. [`Self::address`] and [`Self::trust`] of it are placeholders.
+    pub fn new_relay_only(offer: NoiseOffer, relay: RelayOffer, expires_at: u64) -> Self {
+        PairUri {
+            noise: Some(offer),
+            relay: Some(relay),
+            address: PairAddress {
+                host: NO_ADDRESS_HOST.to_string(),
+                port: DEFAULT_PORT,
+            },
+            trust: PairTrust::System,
+            code: String::new(),
+            expires_at,
+            relay_only: true,
+        }
+    }
+
+    /// Whether the link names only the relay: there is no address to dial and no key to pin over
+    /// TLS.
+    pub fn is_relay_only(&self) -> bool {
+        self.relay_only
     }
 
     /// Adds the relay to a version 2 link; a version 1 link has no place for it.
@@ -368,7 +405,7 @@ impl PairUri {
         self.noise.as_ref()
     }
 
-    /// Reads a version 1 or 2 URI at Unix time `now`. Whitespace around it (from a scan or a paste)
+    /// Reads a version 1, 2 or 3 URI at Unix time `now`. Whitespace around it (from a scan or a paste)
     /// is ignored.
     pub fn parse(text: &str, now: u64) -> Result<Self, PairUriError> {
         let text = text.trim();
@@ -379,7 +416,8 @@ impl PairUri {
             .strip_prefix(SCHEME)
             .and_then(|rest| rest.split_once('?'))
             .ok_or(PairUriError::NotAPairUri)?;
-        let noise = version == NOISE_VERSION;
+        let relay_only = version == RELAY_VERSION;
+        let noise = version == NOISE_VERSION || relay_only;
         if version != VERSION && !noise {
             return Err(PairUriError::UnknownVersion);
         }
@@ -390,9 +428,9 @@ impl PairUri {
         for pair in query.split('&') {
             let (key, value) = pair.split_once('=').ok_or(PairUriError::UnknownParameter)?;
             match key {
-                "u" => take(&mut address, value, "address", MAX_ADDRESS_BYTES)?,
-                "k" => take(&mut pin, value, "key", MAX_PIN_BYTES)?,
-                "t" => take(&mut marker, value, "trust marker", MAX_TRUST_BYTES)?,
+                "u" if !relay_only => take(&mut address, value, "address", MAX_ADDRESS_BYTES)?,
+                "k" if !relay_only => take(&mut pin, value, "key", MAX_PIN_BYTES)?,
+                "t" if !relay_only => take(&mut marker, value, "trust marker", MAX_TRUST_BYTES)?,
                 "c" if !noise => take(&mut code, value, "code", MAX_CODE_BYTES)?,
                 "n" if noise => take(&mut daemon, value, "computer key", MAX_PIN_BYTES)?,
                 "s" if noise => take(&mut secret, value, "secret", MAX_PIN_BYTES)?,
@@ -402,6 +440,28 @@ impl PairUri {
                 "e" => take(&mut expiry, value, "expiry", MAX_EXPIRY_BYTES)?,
                 _ => return Err(PairUriError::UnknownParameter),
             }
+        }
+        if relay_only {
+            let expires_at = expiry
+                .ok_or(PairUriError::Missing("expiry"))
+                .and_then(|expiry| digits(expiry).ok_or(PairUriError::Invalid("expiry")))?;
+            let key = |text: Option<&str>, name| {
+                let text = text.ok_or(PairUriError::Missing(name))?;
+                hex_key(text).ok_or(PairUriError::Invalid(name))
+            };
+            let offer = NoiseOffer {
+                daemon_key: key(daemon, "computer key")?,
+                secret: key(secret, "secret")?,
+            };
+            let (Some(at), Some(host), Some(ticket)) = (at, host, ticket) else {
+                return Err(PairUriError::Missing("relay"));
+            };
+            let relay =
+                RelayOffer::from_text(at, host, ticket).ok_or(PairUriError::Invalid("relay"))?;
+            if now >= expires_at {
+                return Err(PairUriError::Expired);
+            }
+            return Ok(PairUri::new_relay_only(offer, relay, expires_at));
         }
         let address = PairAddress::parse(address.ok_or(PairUriError::Missing("address"))?)?;
         let trust = match (pin, marker) {
@@ -446,6 +506,17 @@ impl PairUri {
 
     /// The URI's text. It holds the one-time code: show it to the user, do not log it.
     pub fn to_uri(&self) -> String {
+        if let (true, Some(offer), Some(relay)) = (self.relay_only, &self.noise, &self.relay) {
+            return format!(
+                "{SCHEME}{RELAY_VERSION}?n={}&s={}&a={}&h={}&tk={}&e={}",
+                to_hex(&offer.daemon_key),
+                to_hex(&offer.secret),
+                to_hex(&relay.addr),
+                relay.host,
+                to_hex(&relay.ticket),
+                self.expires_at
+            );
+        }
         let trust = match &self.trust {
             PairTrust::Pinned(pin) => format!("k={}", pin.to_hex()),
             PairTrust::System => "t=system".to_string(),
@@ -491,6 +562,11 @@ impl PairUri {
 
     /// The transport that recognises the computer the way this URI says.
     pub fn transport(&self) -> Result<PairTransport, LinkError> {
+        if self.relay_only {
+            return Err(LinkError::InvalidUrl(
+                "this link names only the relay: there is no address to connect to".into(),
+            ));
+        }
         let url = self.address.url();
         match self.trust {
             PairTrust::Pinned(pin) => PinnedTls::new(&url, pin).map(PairTransport::Pinned),

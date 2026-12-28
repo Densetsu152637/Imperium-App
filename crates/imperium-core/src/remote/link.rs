@@ -68,9 +68,10 @@ pub(crate) struct Offer {
 }
 
 /// The relay part of a pairing link for the secret `secret_hex`; `None` while remote access is
-/// off.
+/// off or no account is signed in, since nothing then answers at the relay.
 pub(crate) fn pairing_offer(state: &DaemonState, secret_hex: &str) -> Option<Offer> {
     let key = ticket_key(state)?;
+    crate::cloud::device_key(state)?;
     let secret = PairingSecret::from_bytes(&super::unhex32(secret_hex)?);
     let addr = Addr::of_daemon(&key.public());
     let (_, proof) = secret.derive(&addr);
