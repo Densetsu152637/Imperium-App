@@ -737,4 +737,39 @@ mod against_the_fake_relay {
         sender_pool.set_relay(false);
         assert!(!sender_pool.over_relay(&peer.id, PoolRight::Uses));
     }
+
+    #[tokio::test]
+    async fn a_relayed_channel_the_switch_drops_is_looked_for_on_the_local_network() {
+        let relay = FakeRelay::new("relay.test");
+        relay.add_account(DEVICE_KEY);
+        relay.set_now(crate::remote::now());
+        let server = Server::start(relay.clone()).await.unwrap();
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let worker = daemon(a.path(), &server.daemon_url());
+        let sender = daemon(b.path(), &server.daemon_url());
+        let store = worker.secrets().as_ref();
+        crate::remote::relay_key(store, true).unwrap();
+        crate::remote::write_state(worker.data_dir(), store, true, "relay.test").unwrap();
+        crate::remote::link::start(&worker);
+        let (worker_pool, sender_pool) = (
+            crate::pool::of(&worker).unwrap(),
+            crate::pool::of(&sender).unwrap(),
+        );
+        worker_pool.set_relay(true);
+        sender_pool.set_relay(true);
+        let code = code_from(&worker).await;
+        // The daemon registers on its own.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let id = crate::pool::accept(&sender, &code).await.unwrap().id;
+
+        // Reached through the relay, and the switch goes off before the channel is kept.
+        let peer = sender_pool.peers.with(&id, PoolRight::Uses).unwrap();
+        let link = reach(&sender_pool, &peer).await.unwrap();
+        sender_pool.set_relay(false);
+        assert!(!lock(&sender_pool.reaching).contains(&id));
+        keep_relayed(&sender_pool, peer, link);
+
+        assert!(!sender_pool.over_relay(&id, PoolRight::Uses));
+        assert!(lock(&sender_pool.reaching).contains(&id));
+    }
 }
