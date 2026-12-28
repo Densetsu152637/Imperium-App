@@ -316,13 +316,6 @@ impl PendingLogin {
         &self.authorization_url
     }
 
-    /// How long [`PendingLogin::finish`] waits for the browser.
-    #[must_use]
-    pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
-        self
-    }
-
     /// Waits for the browser to come back to the loopback listener, checks the response, trades
     /// the code for tokens, and stores them. A response with the wrong `state` is refused.
     pub async fn finish(self) -> Result<(), OAuthError> {
