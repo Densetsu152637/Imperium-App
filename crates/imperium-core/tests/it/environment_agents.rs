@@ -1237,7 +1237,7 @@ async fn sessions_an_agent_started_stay_restricted_after_the_agent_is_deleted_an
     }
     drop(connection);
     drop(state);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    daemon_gone(home.path()).await;
     let state = daemon_with(home.path(), &url, "");
     state.resume_sessions();
     // Deleting an agent stops the sessions it started, and a stopped session stays stopped
@@ -1287,7 +1287,7 @@ async fn a_restart_keeps_an_agents_title_and_pin() {
     let session = state.session(&session_id).unwrap();
     state.set_pinned(&session, true).unwrap();
     drop((session, connection, state));
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    daemon_gone(home.path()).await;
 
     let state = daemon_with(home.path(), &url, extra);
     // Only its agent brings the session back, never as an ordinary one.
@@ -1405,7 +1405,7 @@ async fn moving_the_working_folders_restarts_an_idle_agent_as_its_agent() {
         "the restarted session keeps the agent's instructions"
     );
     drop((connection, state));
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    daemon_gone(home.path()).await;
 
     let extra = format!("[workspaces]\nroot = '{}'\n", root.display());
     let state = daemon_with(home.path(), &url, &extra);
@@ -1524,7 +1524,7 @@ async fn an_agent_runs_on_its_chosen_model_and_a_change_applies_from_the_next_tu
     );
     on_model(&state, &session_id, "fake:other").await;
     drop((session, events, connection, state));
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    daemon_gone(home.path()).await;
     let state = daemon(home.path(), &url);
     state.resume_sessions();
     state.start_project_agents();
@@ -1834,6 +1834,28 @@ async fn until_what(what: &str, mut done: impl FnMut() -> bool) {
 /// Time for a request that should not happen to happen.
 async fn settle() {
     tokio::time::sleep(Duration::from_millis(500)).await;
+}
+
+/// Waits until nothing of a dropped daemon holds a session's journal any more. A daemon that
+/// ends takes its locks with it; one dropped inside a test goes on until its last task ends, and
+/// a session whose journal it still holds cannot be resumed.
+async fn daemon_gone(home: &std::path::Path) {
+    let sessions = imperium_config::Paths::under(home)
+        .data_dir()
+        .join("sessions");
+    until_what("the dropped daemon lets go of its journals", || {
+        std::fs::read_dir(&sessions)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.path().extension().is_some_and(|end| end == "lock"))
+            .all(|entry| {
+                std::fs::File::options()
+                    .write(true)
+                    .open(entry.path())
+                    .is_ok_and(|lock| lock.try_lock().is_ok())
+            })
+    })
+    .await;
 }
 
 fn one_agent(connection: &mut Connection, environment: &str) -> (Value, Value, String) {
@@ -2155,6 +2177,100 @@ fn a_restart_delivers_a_started_sessions_report_and_keeps_the_days_count() {
     });
 }
 
+/// The messages of role `user` the model was sent that are reports of a started session.
+fn reports_in(log: &Log) -> std::collections::BTreeSet<String> {
+    log.lock()
+        .unwrap()
+        .iter()
+        .flat_map(|body| body["messages"].as_array().cloned().unwrap_or_default())
+        .filter(|m| m["role"] == "user")
+        .filter_map(|m| m["content"].as_str().map(str::to_string))
+        .filter(|text| text.starts_with("Session "))
+        .collect()
+}
+
+/// A session's turn may end before the agent that started it is back: the agents start after the
+/// sessions, and one that cannot start is tried again later.
+#[test]
+fn a_report_that_comes_before_its_agent_is_back_is_delivered_when_it_starts() {
+    let runtime = || tokio::runtime::Runtime::new().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let server = runtime();
+    let log: Log = Arc::default();
+    let gate: Gate = Arc::new(tokio::sync::watch::channel(false).0);
+    let url = server.block_on(fake_model_gated(Arc::clone(&log), Arc::clone(&gate)));
+
+    let first = runtime();
+    let (agent_id, started) = first.block_on(async {
+        let state = daemon(home.path(), &url);
+        let mut connection = connect(&state);
+        let id = new_environment(&mut connection, folder.path());
+        let agent = call(
+            &mut connection,
+            "environments.agent_create",
+            json!({"environment_id": id, "name": "Planner"}),
+        );
+        let own = agent["session_id"].as_str().unwrap().to_string();
+        say(&state, &own, "please start a session one").await;
+        tools_offered_after(&log, "slow job one").await;
+        let started = state
+            .sessions()
+            .iter()
+            .map(|session| session.id().to_string())
+            .find(|session| *session != own)
+            .unwrap();
+        (agent["id"].as_str().unwrap().to_string(), started)
+    });
+    first.shutdown_timeout(Duration::from_secs(1));
+
+    // A store from a newer version stands for any cause that keeps the agent from starting.
+    let version = imperium_config::Paths::under(home.path())
+        .data_dir()
+        .join("agents")
+        .join(&agent_id)
+        .join("version");
+    std::fs::write(&version, "99").unwrap();
+    gate.send_replace(true);
+    runtime().block_on(async {
+        let state = daemon(home.path(), &url);
+        state.resume_sessions();
+        let agents = state.project_agents();
+        agents.set_start_retry(Duration::from_millis(20), Duration::from_millis(40));
+        state.start_project_agents();
+        let session = state.session(&started).expect("the session is back");
+        until_what("the session's turn ends", || {
+            session.turn_message().is_none()
+                && session.subscribe_with_history().0.iter().any(|event| {
+                    matches!(
+                        event.event,
+                        SessionEvent::TurnCompleted { .. } | SessionEvent::TurnFailed { .. }
+                    )
+                })
+        })
+        .await;
+        settle().await;
+        assert!(state.project_agents().agent(&agent_id).is_none());
+        assert!(reports_in(&log).is_empty());
+
+        std::fs::write(&version, "1").unwrap();
+        until_what("the agent runs", || {
+            state.project_agents().agent(&agent_id).is_some()
+        })
+        .await;
+        until_what("the report reaches the agent", || {
+            !reports_in(&log).is_empty()
+        })
+        .await;
+        settle().await;
+        assert_eq!(reports_in(&log).len(), 1, "it is told once");
+        let record = find_file(home.path(), &format!("{started}.meta.json"));
+        let record: Value =
+            serde_json::from_str(&std::fs::read_to_string(record).unwrap()).unwrap();
+        assert!(record["report_owed"].is_null(), "it is not owed any more");
+    });
+}
+
 /// How many not-started notices about `agent_id` there are, counting each time one was sent.
 fn not_started_notices(connection: &mut Connection, agent_id: &str) -> u64 {
     call(connection, "notices.list", json!({}))["notices"]
@@ -2181,7 +2297,7 @@ async fn a_failed_start_is_tried_again_and_the_user_is_told_once() {
     );
     let agent_id = agent["id"].as_str().unwrap().to_string();
     drop((connection, state));
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    daemon_gone(home.path()).await;
 
     // A store from a newer version stands for any cause that passes without a change of settings.
     let version = imperium_config::Paths::under(home.path())

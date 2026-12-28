@@ -80,28 +80,93 @@ pub(crate) const ENVIRONMENT_MAX_PER_DAY: u32 = 20;
 /// from a session started before the agent restarted still reaches it.
 #[derive(Debug, Default)]
 struct AgentSlot {
-    session: Mutex<Weak<Session>>,
+    seat: Mutex<Seat>,
     /// The environment agent this is, if it is one.
     agent_id: Option<String>,
+}
+
+/// The agent's session, and the reports that came while it had none (it had not started yet
+/// after a restart of the daemon, or was being started again). One lock for both, so no report
+/// comes between a look at the one and the other.
+#[derive(Debug, Default)]
+struct Seat {
+    session: Weak<Session>,
+    waiting: Vec<Report>,
+}
+
+/// What an agent is told about a session it started.
+#[derive(Debug)]
+struct Report {
+    /// The started session.
+    session_id: String,
+    text: String,
+    /// Started on the agent's own initiative: the turn on it is restricted.
+    initiative: bool,
 }
 
 impl AgentSlot {
     fn for_agent(agent_id: &str) -> Self {
         AgentSlot {
-            session: Mutex::default(),
+            seat: Mutex::default(),
             agent_id: Some(agent_id.to_string()),
         }
     }
 
-    fn set(&self, session: &Arc<Session>) {
-        *self.session.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(session);
+    fn seat(&self) -> std::sync::MutexGuard<'_, Seat> {
+        self.seat.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Makes `session` the agent's and hands it the reports that waited for one.
+    fn set(&self, daemon: &DaemonState, session: &Arc<Session>) {
+        let waiting = {
+            let mut seat = self.seat();
+            seat.session = Arc::downgrade(session);
+            std::mem::take(&mut seat.waiting)
+        };
+        for report in waiting {
+            self.hand_over(daemon, session, report);
+        }
     }
 
     fn get(&self) -> Option<Arc<Session>> {
-        self.session
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .upgrade()
+        self.seat().session.upgrade()
+    }
+
+    /// Gives the agent a report, now or once it has a session. Until it has it, the report stays
+    /// owed in the started session's record, for the next restart.
+    fn deliver(&self, daemon: &DaemonState, report: Report) {
+        let session = {
+            let mut seat = self.seat();
+            let Some(session) = seat.session.upgrade() else {
+                seat.waiting.push(report);
+                return;
+            };
+            session
+        };
+        self.hand_over(daemon, &session, report);
+    }
+
+    fn hand_over(&self, daemon: &DaemonState, agent: &Arc<Session>, report: Report) {
+        // A report is outside text: the conversation only proposes notes from here on.
+        if let Some(agent_id) = &self.agent_id {
+            crate::agent_store::notes::taint(daemon.data_dir(), agent_id, agent.id());
+        }
+        // The agent's turn on this report follows the initiative limits when the session
+        // was started on its own initiative. The restriction is tied to the report itself:
+        // its message id is noted before it is sent, and the turn that answers that id is
+        // the restricted one, however long the report waits behind the agent's other work
+        // and whatever else is queued before it.
+        let message_id = imperium_engine::daemon_turn_id(&agent.reserve_message_id());
+        if let Some(agent_id) = &self.agent_id
+            && report.initiative
+        {
+            daemon.initiative().register_report(agent_id, &message_id);
+        }
+        daemon.approvals().mark_unattended(agent.id(), &message_id);
+        // A session that ended takes nothing: the report stays owed for the next restart.
+        if agent.send_unattended_as(message_id, report.text).is_ok() {
+            daemon.set_report_owed(&report.session_id, None);
+        }
     }
 }
 
@@ -679,7 +744,7 @@ fn start_one(
         None => daemon.create_session_with(&path, model, options),
     }
     .map_err(|error| error.to_string())?;
-    launcher.agent.set(&session);
+    launcher.agent.set(daemon, &session);
     crate::keep_awake::watch(daemon, &session);
     let key = match environment_id {
         Some(id) => environment_key(id),
@@ -1185,7 +1250,7 @@ fn start_environment_agent(
     if crate::agent_store::is_paused(daemon.data_dir(), &agent.id) {
         session.stop();
     }
-    launcher.agent.set(&session);
+    launcher.agent.set(daemon, &session);
     if !resumed {
         crate::agent_store::status::session_started(daemon, &agent.id, session.id());
     }
@@ -1800,35 +1865,15 @@ fn dispatch(
             Ok(report) => finished_report(&id, &report),
             Err(error) => format!("Session {id} did not finish: {error}"),
         };
-        if let Some(slot) = agent
-            && let Some(agent) = slot.get()
-        {
-            // A report is outside text: the conversation only proposes notes from here on.
-            if let Some(agent_id) = &slot.agent_id {
-                crate::agent_store::notes::taint(daemon.data_dir(), agent_id, agent.id());
-            }
-            // The agent's turn on this report follows the initiative limits when the session
-            // was started on its own initiative. The restriction is tied to the report itself:
-            // its message id is noted before it is sent, and the turn that answers that id is
-            // the restricted one, however long the report waits behind the agent's other work
-            // and whatever else is queued before it.
+        if let Some(slot) = agent {
             let initiative = owed.as_ref().is_some_and(|owed| owed.initiative)
                 || daemon.initiative().is_initiative_session(&id);
-            match &slot.agent_id {
-                Some(agent_id) if initiative => {
-                    let message_id = imperium_engine::daemon_turn_id(&agent.reserve_message_id());
-                    daemon.initiative().register_report(agent_id, &message_id);
-                    daemon.approvals().mark_unattended(agent.id(), &message_id);
-                    let _ = agent.send_unattended_as(message_id, message);
-                }
-                _ => {
-                    let message_id = imperium_engine::daemon_turn_id(&agent.reserve_message_id());
-                    daemon.approvals().mark_unattended(agent.id(), &message_id);
-                    let _ = agent.send_unattended_as(message_id, message);
-                }
-            }
-            // Handed over. With no agent running it stays owed for the next restart.
-            daemon.set_report_owed(&id, None);
+            let report = Report {
+                session_id: id,
+                text: message,
+                initiative,
+            };
+            slot.deliver(&daemon, report);
         }
     });
 }
