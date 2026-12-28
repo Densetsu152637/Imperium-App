@@ -40,6 +40,7 @@ Edge and error branches
 | 12 | Motion triggered from script (palette, tour) | Respects `reduceMotion` and the OS preference |
 | 13 | Settings file holds an unknown frame value | The system frame |
 | 13 | Imperium frame on Windows: resize at each edge, drag-to-edge snap, Win+Arrow, Win+Z, Alt+F4; also with window transparency | Behaves as native; the snap flyout on the maximise button is not offered |
+| 13 | Imperium frame: open Settings, a confirm, the command palette or the model editor, then use the window buttons and drag the title bar; on Windows, also during the tour | The dialog's scrim starts below the title bar: minimise, maximise or restore and close work and the bar drags, its other buttons stay behind the dialog. During the tour the window buttons work |
 | 14 | Reset app settings | Keeps the tour and tips seen, mods turned on or off, and favourite and hidden models; shows the count of changed settings in its description |
 
 Accessibility per step
@@ -54,6 +55,7 @@ Variants
 What changed
 
 - 2026-12-28 UIX/9: new step 13, "Window frame" (not yet walked); Reset is step 14.
+- 2026-12-28 UIX/9 repair: with Imperium's frame the window buttons stay usable while a dialog or the tour is open; macOS keeps the traffic lights' room in a narrow window (not yet walked).
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/settings-1: step 13: the row button reads "Reset"; Reset app settings asks first and can be undone (S-08).
 - 2026-12-20 UX-REWORK/shell-1: new accent "Sky": sky blue with white ink on the light themes (#0273ae), a lighter sky with dark ink on dark (#38bdf8). The default stays White, which the light palettes draw as their own ink. Step 4 changed (owner request).

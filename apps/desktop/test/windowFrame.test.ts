@@ -19,7 +19,7 @@ register(
     }
   }`)}`,
 );
-const { dragRegion, frameInEffect, WindowButtons, WindowControls } = await import("../src/app/view/WindowControls.tsx");
+const { dragRegion, followTitlebar, frameInEffect, TitlebarRoom, WindowButtons, WindowControls } = await import("../src/app/view/WindowControls.tsx");
 const { Titlebar } = await import("../src/app/view/Titlebar.tsx");
 const { FieldRow } = await import("../src/settings/FieldRow.tsx");
 const { FIELDS, windowFrameField } = await import("../src/settings/fields.ts");
@@ -161,4 +161,85 @@ test("the window buttons come with the Windows frame alone", () => {
   assert.equal(buttons(system), 0);
   assert.equal(system[0].props["data-frame"], undefined);
   assert.deepEqual(dragged(system), []);
+});
+
+/** The declarations of the title bar stylesheet's rule that has `selector` in its selector list. */
+function declared(selector: string): string {
+  const css = readFileSync(new URL("../src/styles/shell/titlebar.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const [, list, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    // A comma inside :not() or :has() does not end a selector.
+    const selectors = list.split(/,(?![^()]*\))/).map((one) => one.trim());
+    if (selectors.includes(selector)) return body.replace(/\s+/g, " ").trim();
+  }
+  return "";
+}
+
+test("with Imperium's frame a dialog's scrim starts below the title bar", () => {
+  assert.equal(
+    declared(":root:has(.titlebar[data-frame]) .settings-backdrop"),
+    "top: var(--titlebar-bottom, calc(var(--pane-gap) + var(--panel-header-h)));",
+  );
+});
+
+test("behind a dialog only the window buttons and the drag region of the bar take the pointer", () => {
+  assert.equal(
+    declared(":root:has(.settings-backdrop) .titlebar[data-frame] > :not(.window-controls, [data-tauri-drag-region])"),
+    "pointer-events: none;",
+  );
+});
+
+test("the tour's scrim is cut open over the window buttons", () => {
+  const cut = declared(':root:has(.titlebar[data-frame="windows"]) .tour-backdrop');
+  assert.match(cut, /^clip-path: polygon\(/);
+  assert.match(cut, /calc\(100% - var\(--window-controls-room, 0px\)\) var\(--titlebar-bottom, 0px\)/);
+});
+
+test("the title bar's room is measured, follows its size and is taken back", () => {
+  const said = new Map<string, string>();
+  const root = {
+    style: {
+      setProperty: (name: string, value: string | null) => void said.set(name, value ?? ""),
+      removeProperty: (name: string) => (said.delete(name), ""),
+    },
+  };
+  let bottom = 44;
+  const bar = {
+    getBoundingClientRect: () => ({ bottom }),
+    querySelector: () => ({ getBoundingClientRect: () => ({ left: 900 }) }),
+  } as unknown as Element;
+  let changed = () => {};
+  let watched: unknown = null;
+  class Observer {
+    constructor(callback: () => void) {
+      changed = callback;
+    }
+    observe(target: Element) {
+      watched = target;
+    }
+    disconnect() {
+      watched = null;
+    }
+  }
+  const stop = followTitlebar(bar, root, () => 1000, Observer);
+  assert.equal(watched, bar);
+  assert.deepEqual([...said], [["--titlebar-bottom", "44px"], ["--window-controls-room", "100px"]]);
+  bottom = 76;
+  changed();
+  assert.equal(said.get("--titlebar-bottom"), "76px");
+  stop();
+  assert.equal(watched, null);
+  assert.equal(said.size, 0);
+});
+
+test("the title bar is measured with Imperium's frame alone", () => {
+  const measured = (bar: Element[]) => bar.filter((element) => element.type === TitlebarRoom).length;
+  assert.equal(measured(titlebar("windows")), 1);
+  assert.equal(measured(titlebar("mac")), 1);
+  assert.equal(measured(titlebar(undefined)), 0);
+});
+
+test("the room for the macOS traffic lights holds in a narrow window too", () => {
+  // .app[data-narrow] .titlebar sets padding-inline (sheets.css) and outranks the frame's rule alone.
+  assert.equal(declared('.app[data-narrow] .titlebar[data-frame="mac"]'), "padding-left: 76px;");
+  assert.equal(declared('.titlebar[data-frame="mac"]'), "padding-left: 76px;");
 });

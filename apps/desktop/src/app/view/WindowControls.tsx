@@ -1,10 +1,10 @@
 // Imperium's own window frame, seen from the page (src-tauri/src/window_frame.rs): which frame the
 // window was built with, the title bar's drag region, and on Windows the minimise, maximise or
-// restore, and close buttons.
+// restore, and close buttons. It also tells the stylesheet how much room the bar takes.
 
 import { getCurrentWindow, type Window } from "@tauri-apps/api/window";
 import { Copy, Minus, Square, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { IconButton } from "@imperium/ui";
 
@@ -22,6 +22,42 @@ export function frameInEffect(page: object = globalThis): FrameInEffect {
  * so only a press on the element itself counts, never one on what it holds.
  */
 export const dragRegion = (frame: FrameInEffect) => (frame === null ? {} : { "data-tauri-drag-region": "" });
+
+/** The page's element that carries the measures, and what tells of a change of size. */
+type Measured = { style: Pick<CSSStyleDeclaration, "setProperty" | "removeProperty"> };
+type Watcher = new (changed: () => void) => { observe(target: Element): void; disconnect(): void };
+
+/**
+ * Keeps `--titlebar-bottom` (the bar's lower edge) and `--window-controls-room` (from the window
+ * buttons' left edge to the window's right edge) on `root`, for the scrims of shell/titlebar.css.
+ * The bar changes size with the window, the interface scale and the density.
+ */
+export function followTitlebar(bar: Element, root: Measured, viewportWidth: () => number, Observer: Watcher): () => void {
+  const measure = () => {
+    root.style.setProperty("--titlebar-bottom", `${bar.getBoundingClientRect().bottom}px`);
+    const controls = bar.querySelector(".window-controls");
+    if (controls) root.style.setProperty("--window-controls-room", `${viewportWidth() - controls.getBoundingClientRect().left}px`);
+  };
+  measure();
+  const observer = new Observer(measure);
+  observer.observe(bar);
+  return () => {
+    observer.disconnect();
+    root.style.removeProperty("--titlebar-bottom");
+    root.style.removeProperty("--window-controls-room");
+  };
+}
+
+/** Measures the bar it is drawn in. */
+export function TitlebarRoom() {
+  const mark = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const bar = mark.current?.parentElement;
+    if (!bar) return undefined;
+    return followTitlebar(bar, document.documentElement, () => document.documentElement.clientWidth, ResizeObserver);
+  }, []);
+  return <span ref={mark} hidden />;
+}
 
 /** What the buttons use of the window. */
 export type FrameWindow = Pick<Window, "minimize" | "toggleMaximize" | "close" | "isMaximized" | "onResized">;

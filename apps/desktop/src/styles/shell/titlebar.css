@@ -40,8 +40,34 @@
 
 /* Imperium's frame on macOS: room for the system's traffic lights, which do not scale with the
    interface. */
-.titlebar[data-frame="mac"] {
+.titlebar[data-frame="mac"],
+.app[data-narrow] .titlebar[data-frame="mac"] {
   padding-left: 76px;
+}
+
+/* With Imperium's frame the title bar is the window's own: a dialog's scrim starts below it, so the
+   window buttons and the drag region stay live. --titlebar-bottom is measured (WindowControls.tsx),
+   as a narrow window wraps the bar; the fallback is the one-row bar. */
+:root:has(.titlebar[data-frame]) .settings-backdrop {
+  top: var(--titlebar-bottom, calc(var(--pane-gap) + var(--panel-header-h)));
+}
+
+/* The rest of the bar stays behind the dialog for the pointer: a press there goes to the bar. */
+:root:has(.settings-backdrop) .titlebar[data-frame] > :not(.window-controls, [data-tauri-drag-region]) {
+  pointer-events: none;
+}
+
+/* The tour spotlights the bar's own buttons, so its scrim keeps the bar and is cut open over the
+   window buttons alone. */
+:root:has(.titlebar[data-frame="windows"]) .tour-backdrop {
+  clip-path: polygon(
+    0 0,
+    calc(100% - var(--window-controls-room, 0px)) 0,
+    calc(100% - var(--window-controls-room, 0px)) var(--titlebar-bottom, 0px),
+    100% var(--titlebar-bottom, 0px),
+    100% 100%,
+    0 100%
+  );
 }
 
 /* Imperium's frame on Windows: minimise, maximise or restore, and close. */

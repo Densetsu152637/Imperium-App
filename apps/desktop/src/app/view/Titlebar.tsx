@@ -23,7 +23,7 @@ import { UpdateControl } from "../../shared/UpdateControl";
 import { HelpMenu } from "../../tour/HelpMenu";
 import type { WorkspaceView } from "../layout/workspaceView";
 import type { AppState } from "../useAppState";
-import { dragRegion, frameInEffect, WindowControls } from "./WindowControls.tsx";
+import { dragRegion, frameInEffect, TitlebarRoom, WindowControls } from "./WindowControls.tsx";
 
 /** What the title bar shows of the window. */
 export type TitlebarProps = {
@@ -165,6 +165,7 @@ export function Titlebar({ state, view, approvalsWaiting, environmentName, start
       )}
       <TitlebarTools state={state} startTour={startTour} />
       {frame === "windows" && <WindowControls />}
+      {frame !== null && <TitlebarRoom />}
     </header>
   );
 }
