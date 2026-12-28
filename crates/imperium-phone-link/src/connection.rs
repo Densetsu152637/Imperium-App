@@ -1,10 +1,10 @@
 use std::collections::VecDeque;
 
+use imperium_protocol::PROTOCOL_VERSION;
 use imperium_protocol::jsonrpc::{
     JsonRpcVersion, Notification, Outcome, Request, RequestId, Response, codes,
 };
 use imperium_protocol::methods::{HandshakeParams, HandshakeResult, Peer};
-use imperium_protocol::{PROTOCOL_VERSION, ProtocolVersion};
 use serde_json::Value;
 
 use crate::credential::Token;
@@ -93,10 +93,6 @@ impl Connection {
     /// What this phone may do there, if the computer said.
     pub fn scopes(&self) -> Option<&[String]> {
         self.scopes.as_deref()
-    }
-
-    pub fn daemon_protocol(&self) -> ProtocolVersion {
-        self.daemon.protocol
     }
 
     /// The computer's protocol minor version. An app hides a feature that needs a newer minor.
