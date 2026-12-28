@@ -11,6 +11,7 @@ Steps
 | 1 | Pair | Scan the QR code, or paste the pairing link | The computer is listed and connected |
 | 2 | Allow a request | Trigger a permission request on the computer (SES-04), then open Approvals | The request is shown; allowing it asks to unlock the phone (at most once in five minutes), then resolves it on the computer |
 | 3 | Read a session | Sessions -> a session | Its transcript, read-only; links open in the system browser |
+| 3c | Choose how much shows | Settings -> Session output: Summary, Normal (default), Thinking or Verbose | The transcript follows the choice, which the phone keeps; in Normal a run of commands is one line at least 44 px high, read by TalkBack as a button with its count and whether it is expanded |
 | 3a | Drive an agent (pairing with `interact`) | In a plain session send a message, answer a question, Stop or Resume; Sessions -> New session, pick an environment and, when the computer offers one, a Profile (starts on Native) | Each asks to unlock the phone and then happens on the computer; a permission request reads "Waiting for permission on the computer"; without `interact`, or in a session that reaches further, there is no composer |
 | 3b | Pat the pet (`pets.enabled` on) | Tap Pat on the card above the views | The pet of the shown computer is patted; offline the card holds still and Pat is disabled; a pairing that may not pat has no button |
 | 4 | Switch computers | Pick another computer in the switcher | That computer's requests, sessions and activity |
@@ -70,3 +71,4 @@ Entry: an agent on the computer with an open suggestion; a phone paired with `--
 | A2 | Pause | "Pause" (app lock on: unlock first) | Status turns to "Paused" |
 | A3 | Resume | "Resume" | Unlock prompt, then the agent runs again; a phone without `resume` shows no such button |
 | A4 | Suggestion | "Dismiss" or "Start" | The suggestion leaves the list |
+- 2026-12-28 UX1/VIEW-3: step 3c: session output levels. Not walked.

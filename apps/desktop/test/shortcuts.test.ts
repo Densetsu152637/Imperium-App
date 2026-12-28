@@ -211,3 +211,10 @@ test("every built-in panel has a shortcut, and Approvals' goes to it rather than
     assert.ok(!BROWSER_CHORDS.includes(chord), `${action} uses ${chord}, which browsers reserve`);
   }
 });
+
+test("Ctrl+O steps the session's output level, and can be rebound", () => {
+  assert.equal(bindingFor({}, "transcript.cycle"), "Mod+O");
+  assert.equal(triggers(key("o", { ctrlKey: true }), {}, "transcript.cycle"), true);
+  assert.equal(triggers(key("o", { ctrlKey: true }), { "transcript.cycle": "Mod+Shift+O" }, "transcript.cycle"), false);
+  assert.ok(SHORTCUT_ACTIONS.some((action) => action.id === "transcript.cycle" && action.label === "Session output level"));
+});

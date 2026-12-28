@@ -3,14 +3,15 @@
 Persona: developer following an agent's work; mouse and screen-reader passes.
 Goal: understand what the agent thought, which tools it ran with what result, its plan, and why a turn failed, without drowning in detail.
 Entry state: a session with a long turn that includes reasoning, 6+ tool calls (reads, a failed command, an edit), a plan, and one failed turn later.
-Preconditions: F-DEV or the fake daemon `live(sessionId)`. Settings -> General defaults.
+Preconditions: F-DEV or the fake daemon `live(sessionId)`. Settings -> General defaults, so "Session output" is Normal.
 Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | See reasoning | While the model thinks | One quiet collapsed row "Thinking..." with a small pulse and elapsed time; afterwards "Thought for N seconds" |
+| 1 | See reasoning | Ctrl+O once (Thinking level; Normal hides reasoning), then while the model thinks | One quiet collapsed row "Thinking..." with a small pulse and elapsed time; afterwards "Thought for N seconds" |
 | 2 | Read it | Click the row (or Enter/Space) | The reasoning text expands (`aria-expanded` true); click again collapses |
-| 3 | Tool groups | Consecutive tool calls | One summary line per group (for example "Read 3 files, ran 1 command") with the current call's summary while running; open the group with a click or Enter to list its calls |
+| 3 | Tool groups | Consecutive tool calls (in Normal, thinking between them does not split them) | One button line per group (for example "Read 3 files, ran 1 command") with the current call's summary while running and the number of failed calls; it stays one line as calls arrive; open it with a click or Enter (`aria-expanded`) to list its calls |
+| 3a | Change the level | Ctrl+O, or "Session options" -> "Session output" | Summary: per turn your messages, one work line (time, calls, files changed, lines added and removed when known; the newest text while running) and the final reply. Normal: full text, calls folded. Thinking: plus reasoning. Verbose: every call on its own, input and output open, long ones cut. The new level is announced once, the reading position and an open approval stay, and a subagent's view follows |
 | 4 | One call | Open a call | Icon states "running", "succeeded" or "failed" (accessible names); body shows "Arguments" and "Result"; long text is cut with "Show more" |
 | 5 | Failed tool | Open the failed command | Marked failed with its output; the agent's next message addresses it |
 | 6a | Tasks | With task scopes on, open "Tasks" under the plan | Each task shows its title, state and size; "Recall" shows the stored text as plain text to the user only, and "Pin" keeps it in the conversation. With task scopes off nothing is shown |
@@ -59,3 +60,4 @@ What changed
 - 2026-12-22 65/3b: program card added to the edge branches; not yet walked.
 - 2026-12-23 TOOLFAIL/3: failure chip and session counter; not yet walked.
 - 2026-12-23 LAND-547: step 12, file links. Not walked.
+- 2026-12-28 UX1/VIEW-2: steps 1, 3 and 3a: levels of detail; not yet walked.
