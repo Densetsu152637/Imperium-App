@@ -21,6 +21,12 @@ type Stored =
 
 const ROOT: FileRoot = { index: 0, label: "demo", path: "/work/demo", kind: "folder" };
 
+/** The daemon's limits and words (crates/imperium-core/src/files/read.rs). */
+const MAX_PAGE = 1_048_576;
+const MAX_EDITABLE = 4 * MAX_PAGE;
+const PAGED = "a paged read is not an editable one; read the whole file to edit it";
+const TOO_LARGE = "the file is over 4 MiB; larger files are shown read-only";
+
 export class FakeFiles {
   readonly roots: FileRoot[] = [ROOT];
   /** Every `files.read` the app made, in order. */
@@ -134,14 +140,19 @@ export class FakeFiles {
     if (stored.kind === "binary") return { kind: "binary", size: stored.size, ...base, ...(stored.note ? { note: stored.note } : {}) };
     if (stored.kind === "image") return { kind: "image", size: stored.size, ...base, image: { mime: stored.mime, data: stored.data } };
     // ASCII and BMP text: a character is a byte for the paging, as the tests that need exact sizes use ASCII.
-    const length = Math.min(params.length ?? 1_048_576, 1_048_576);
+    // As the daemon: only a read with neither `offset` nor `length` of a file of at most 4 MiB is
+    // the editable one, and it is whole. Any other is a page, never writable.
+    const paged = params.offset !== undefined || params.length !== undefined;
+    const tooLarge = stored.text.length > MAX_EDITABLE;
+    const whole = !paged && !tooLarge;
+    const length = whole ? stored.text.length : Math.min(params.length ?? MAX_PAGE, MAX_PAGE);
     const end = Math.min(base.offset + length, stored.text.length);
     return {
       kind: "text",
       size: stored.text.length,
       ...base,
       encoding: stored.encoding ?? "utf-8",
-      ...this.saveFields(params.path, stored.text, entry.version),
+      ...(whole ? this.saveFields(params.path, stored.text, entry.version) : { writable: false, write_refusal: paged ? PAGED : TOO_LARGE }),
       text: stored.text.slice(base.offset, end),
       ...(end < stored.text.length ? { next_offset: end } : {}),
       ...(stored.note ? { note: stored.note } : {}),
