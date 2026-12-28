@@ -1254,7 +1254,7 @@ impl Agent {
                 .collect::<Vec<_>>(),
             self.workspace
                 .shipped_pack()
-                .map(|pack| imperium_tools::plain_path(pack))
+                .map(imperium_tools::plain_path)
                 .as_deref(),
         );
         let limit =

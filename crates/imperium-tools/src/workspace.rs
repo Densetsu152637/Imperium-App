@@ -482,8 +482,9 @@ impl Workspace {
         // somewhere else is no longer the folder that was given.
         let unmoved = |path: &PathBuf| path.canonicalize().map_or(true, |real| real == *path);
         let mut found = vec![self.root.clone()];
-        let scratch = self.scratch.iter().cloned().filter(unmoved);
+        let scratch = self.scratch.clone().filter(unmoved);
         for folder in scratch
+            .into_iter()
             .chain(self.command_roots())
             .chain(granted.filter(unmoved))
         {
