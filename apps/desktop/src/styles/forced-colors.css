@@ -76,7 +76,7 @@
     border: 1px solid CanvasText;
   }
 
-  /* Menus, select lists and the palette keep their focus on the list, and the active item is the focus indicator. */
+  /* The active item of a menu, select list or the palette is the focus indicator. */
   .row-menu-item.active,
   .select-option.active,
   .command-palette-item.active {

@@ -206,6 +206,11 @@ for (const theme of THEMES) {
         const opener = page.getByRole("banner").getByRole("button", { name: button, exact: true });
         await tabTo(page, opener);
         await page.keyboard.press("Enter");
+        if (button === "Account") {
+          // Signed out, the button opens a menu; its first entry opens the dialog.
+          await expect(page.getByRole("menuitem", { name: "Create account", exact: true })).toBeFocused();
+          await page.keyboard.press("Enter");
+        }
         const dialog = page.getByRole("dialog");
         await expect(dialog).toBeVisible();
         await walkDialog(page, dialog, `sweep ${theme} ${name}`);

@@ -6,3 +6,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* A narrow window has the same entries in the Help menu. The button is hidden rather than removed,
+   so a dialog it opened can give it the focus back once the window is wide again. */
+.app[data-narrow] .titlebar .account-button {
+  display: none;
+}
