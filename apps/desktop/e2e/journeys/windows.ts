@@ -115,31 +115,24 @@ export const J10: Journey = {
   },
 };
 
-/** J12. Extensions: add a connector, sign in, turn it off; install a plugin and approve it. End: both listed as installed. */
+/**
+ * J12. Extensions: add a connector, sign in, turn it off; configure one stopped at its cap. J12b
+ * is the plugin's half: they are two tests so that each stays well inside one test's time limit
+ * on a slow WebKit runner.
+ */
 export const J12: Journey = {
   id: "J12",
-  title: "add a connector, sign in, turn it off; install and approve a plugin",
+  title: "add a connector, sign in, turn it off; configure a capped one",
   async run({ page, daemon, native }) {
     const connectors = fakeConnectors(daemon, (server) => (
       server.name === "capped"
         ? { state: "connected", tools: ["fixture"], error: null, checked_at: null, missing_secrets: [], sign_in: null }
         : server.status
     ));
-    const plugins = fakePlugins(daemon);
+    // The connectors view lists what plugins bring, too.
+    fakePlugins(daemon);
     const opened: unknown[] = [];
     native.on("open_external", ({ url }) => void opened.push(url));
-    // The app's own dialog asks the user; the shell then installs the plugin and the daemon
-    // records the approval.
-    native.on("plugin_approve", ({ name }) => {
-      plugins.install();
-      plugins.approve(String(name));
-      return { approved: true, kind: "counted", reason: null, cancelled: false, installed: true };
-    });
-    // Approvals do not count on Windows yet, and the app tells by the browser's name for itself:
-    // the journey runs as on Linux, wherever the test does.
-    await page.addInitScript(() => {
-      Object.defineProperty(navigator, "userAgent", { get: () => "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)" });
-    });
     await openApp(page);
     const header = page.getByRole("banner");
 
@@ -192,6 +185,31 @@ export const J12: Journey = {
     await connectorsWindow.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => connectors.servers.find((one) => one.name === "capped")?.config.limits).toBeNull();
     await connectorsWindow.getByRole("button", { name: "Close extensions" }).click();
+  },
+};
+
+/** J12b. Extensions: install a plugin from a marketplace and approve it. End: it is listed as installed. */
+export const J12b: Journey = {
+  id: "J12b",
+  title: "install and approve a plugin",
+  async run({ page, daemon, native }) {
+    // The window opens on Connectors, so that tab has an answer too.
+    fakeConnectors(daemon, (server) => server.status);
+    const plugins = fakePlugins(daemon);
+    // The app's own dialog asks the user; the shell then installs the plugin and the daemon
+    // records the approval.
+    native.on("plugin_approve", ({ name }) => {
+      plugins.install();
+      plugins.approve(String(name));
+      return { approved: true, kind: "counted", reason: null, cancelled: false, installed: true };
+    });
+    // Approvals do not count on Windows yet, and the app tells by the browser's name for itself:
+    // the journey runs as on Linux, wherever the test does.
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "userAgent", { get: () => "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)" });
+    });
+    await openApp(page);
+    const header = page.getByRole("banner");
 
     // A plugin from a marketplace: what it runs is shown before it is approved.
     await header.getByRole("button", { name: "Extensions" }).click();
