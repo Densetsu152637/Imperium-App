@@ -20,8 +20,17 @@ fn daemon_with_secrets(
     extra: &str,
     secrets: Arc<dyn imperium_config::SecretStore>,
 ) -> Arc<DaemonState> {
+    daemon_with_endpoint(home, "http://127.0.0.1:9/v1", extra, secrets)
+}
+
+fn daemon_with_endpoint(
+    home: &Path,
+    url: &str,
+    extra: &str,
+    secrets: Arc<dyn imperium_config::SecretStore>,
+) -> Arc<DaemonState> {
     let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"http://127.0.0.1:9/v1\"\n\
+        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
          [workflow]\nenabled = false\n[memory]\nenabled = false\n{extra}"
     );
     crate::common::config::configured_daemon(home, &config, secrets)
@@ -631,16 +640,24 @@ async fn a_harness_turn_reports_each_model_call() {
     assert!(calls[0].1.prompt_tokens > 0, "{calls:?}");
 }
 
+/// A model endpoint that refuses every request at once. A turn that does reach the model must not
+/// use a closed port: Windows takes about two seconds to refuse each connection, and Consul makes
+/// enough calls in one turn for that to use up the whole bound of `memory_notices`.
+async fn refusing_model() -> String {
+    let app = axum::Router::new().fallback(|| async { axum::http::StatusCode::BAD_REQUEST });
+    crate::common::http::serve_chat(app).await
+}
+
 /// The session's notices that say its Ratio state or tapes are kept in memory only.
 ///
 /// The notices are emitted by the session's own task, so one turn runs first (it may fail: the
-/// endpoint is unreachable) and the history is read after it ends.
+/// model cannot be used) and the history is read after it ends.
 async fn memory_notices(state: &Arc<DaemonState>, id: &str) -> Vec<String> {
     use imperium_protocol::session::SessionEvent;
     let session = state.session(id).unwrap();
     let mut events = session.subscribe();
     session.send("hi".into()).unwrap();
-    tokio::time::timeout(Duration::from_secs(60), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let event = events.recv().await.unwrap();
             if event.agent_id == "root"
@@ -695,9 +712,11 @@ async fn a_harness_session_without_a_secret_store_says_it_cannot_be_resumed() {
 async fn a_full_secret_store_is_told_once_and_not_after_each_restart() {
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
+    let url = refusing_model().await;
     let start = || {
-        daemon_with_secrets(
+        daemon_with_endpoint(
             home.path(),
+            &url,
             "[ratio]\nenabled = true",
             Arc::new(imperium_config::LimitedSecrets::new(0)),
         )
@@ -736,7 +755,12 @@ async fn a_full_secret_store_is_told_once_and_not_after_each_restart() {
 #[tokio::test]
 async fn a_harness_session_with_a_secret_store_has_no_memory_only_notice() {
     let home = tempfile::tempdir().unwrap();
-    let state = daemon(home.path(), "[ratio]\nenabled = true");
+    let state = daemon_with_endpoint(
+        home.path(),
+        &refusing_model().await,
+        "[ratio]\nenabled = true",
+        Arc::new(imperium_config::MemorySecrets::new()),
+    );
     let project = tempfile::tempdir().unwrap();
     let mut user = connect(&state);
     let created = rpc(
