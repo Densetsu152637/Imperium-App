@@ -1,7 +1,8 @@
 //! Which way the MCP server reaches the daemon, and the daemon's gate on choosing a session's
 //! Ratio profile: only a process of the user's own on the local socket may, so the server
 //! connects only over that socket, and a client on loopback TCP is still refused. Nothing here stands in for
-//! the user (`treat_every_caller_as_the_user_for_tests` is never set in this binary).
+//! the user (`treat_every_caller_as_the_user_for_tests` is set only in the process of its own that
+//! `http_delete_closes_the_bridge_of_its_session` starts, where no other test runs).
 //!
 //! And the HTTP transport (`mcp-serve --http`): who is let in, and what ends a session.
 
@@ -596,8 +597,27 @@ async fn http_tool_calls_return_what_stdio_returns_and_stream_progress() {
     }
 }
 
+/// Set in the process that runs one test of this binary alone, standing in for the user.
+const AS_THE_USER: &str = "IMPERIUM_TEST_AS_THE_USER";
+
 #[tokio::test]
 async fn http_delete_closes_the_bridge_of_its_session() {
+    // The bridge's tool call is the user's alone (`tool.run`), and this test process may run
+    // under an agent. The stand-in holds for a whole process and the other tests here need the
+    // gate, so this one runs again alone.
+    if std::env::var_os(AS_THE_USER).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "http_delete_closes_the_bridge_of_its_session"])
+            .env(AS_THE_USER, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}{stderr}");
+        assert!(stdout.contains("1 passed"), "{stdout}{stderr}");
+        return;
+    }
+    imperium_core::treat_every_caller_as_the_user_for_tests(true);
     let project = tempfile::tempdir().unwrap();
     std::fs::write(project.path().join("notes.txt"), "second line\n").unwrap();
     let options = BridgeOptions {
