@@ -10,6 +10,7 @@ import { Badge, Notice } from "@imperium/ui";
 import { callAsUser } from "../daemon/userCall.ts";
 import {
   ADD_SOURCE_COMMAND,
+  BASELINE_PATH,
   acceptShown,
   canAccept,
   changedCounts,
@@ -98,9 +99,6 @@ export function PackReview({
       <p>
         New version sha256:{shortHash(diff.hash)}. Running sessions keep the old version until they restart.
       </p>
-      {!row.pinned && (
-        <Notice tone="warn">Nothing is pinned yet, so there is nothing to compare with: read every file. Nothing can be flagged as loosening.</Notice>
-      )}
       {loosening.length > 0 && (
         <Notice tone="danger" title="These changes may loosen what agents must do">
           <ul>
@@ -123,14 +121,16 @@ export function PackReview({
           </ul>
         </Notice>
       )}
-      {diff.files.map((file) => {
+      {diff.files.filter((file) => file.path !== BASELINE_PATH).map((file) => {
         const counts = changedCounts(file.diff);
         return (
           <div key={file.path} className="pack-file">
             <h4>
               {file.path}{" "}
               <span className="muted">
-                {file.change}, +{counts.added} -{counts.removed}
+                {file.change}
+                {/* A shortened diff cannot be counted. */}
+                {!diff.truncated && `, +${counts.added} -${counts.removed}`}
               </span>
             </h4>
             {file.diff !== "" && (

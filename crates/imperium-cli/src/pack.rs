@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::bail;
 use imperium_config::Paths;
 use imperium_workflow::update::{
-    Diff, MIN_HASH_PREFIX, PackStore, Pending, PinnedSnapshot, Source, Sources, check_revision,
+    Diff, MIN_HASH_PREFIX, PackStore, Pending, Source, Sources, baseline, check_revision,
     check_url, fetch, valid_name,
 };
 
@@ -237,7 +237,7 @@ fn check_one(store: &PackStore, name: &str, source: &Source) -> anyhow::Result<(
         );
     }
     if let Some(note) = note {
-        println!("\n{note}");
+        println!("\n{}", note.text);
     }
     println!("{}", diff.render(false));
     println!("Nothing has been applied; sessions keep using the pinned version.");
@@ -251,33 +251,6 @@ fn check_one(store: &PackStore, name: &str, source: &Source) -> anyhow::Result<(
         }
     );
     Ok(())
-}
-
-/// The pinned version to compare with and, when there is none, what that means for the review.
-fn baseline(store: &PackStore, name: &str) -> (Option<PinnedSnapshot>, Option<String>) {
-    let bundled = if store.pins().map(|pins| pins.is_empty()).unwrap_or(true) {
-        " With no folders in workflow.packs, the bundled Imperium Doctrine snapshot also \
-         stops loading once this is the first pack pinned."
-    } else {
-        ""
-    };
-    match store.pinned_snapshot(name) {
-        Ok(Some(found)) => (Some(found), None),
-        Ok(None) => (
-            None,
-            Some(format!(
-                "NO COMPARISON: nothing is pinned for {name}, so this version is shown in full \
-                 and nothing can be flagged as loosening.{bundled}"
-            )),
-        ),
-        Err(error) => (
-            None,
-            Some(format!(
-                "NO COMPARISON: the pinned version of {name} could not be verified ({error}), so \
-                 this version is shown in full and nothing can be flagged as loosening.{bundled}"
-            )),
-        ),
-    }
 }
 
 fn print_update(url: &str, pending: &Pending, pinned: Option<&str>) {
@@ -304,7 +277,7 @@ pub fn diff(name: String, full: bool) -> anyhow::Result<()> {
         pinned.as_ref().map(|p| p.pin.hash.as_str()),
     );
     if let Some(note) = note {
-        println!("\n{note}");
+        println!("\n{}", note.text);
     }
     println!("{}", diff.render(full));
     Ok(())
@@ -319,7 +292,7 @@ pub fn accept(name: String, hash: Option<String>, allow_loosening: bool) -> anyh
     let id = short(&pending.hash).to_string();
     let (pinned, note) = baseline(&store, &name);
     if let Some(note) = &note {
-        println!("{note}");
+        println!("{}", note.text);
     }
     let (hash, allow) = match hash {
         Some(hash) => (hash, allow_loosening),

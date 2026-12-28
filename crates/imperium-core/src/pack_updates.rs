@@ -14,7 +14,7 @@ use imperium_protocol::methods::{
 };
 use imperium_workflow::update::{
     AcceptError, Area, Change, Diff, Finding, PackStore, PinnedSnapshot, Source, Sources,
-    UpdateError, fetch,
+    UpdateError, baseline, fetch,
 };
 
 use crate::DaemonState;
@@ -185,8 +185,10 @@ pub(crate) async fn diff(
             .pending(&name)
             .map_err(failed)?
             .ok_or_else(|| no_pending(&name))?;
-        let old = pinned(&store, &name);
-        let diff = Diff::between(old.as_ref().map(|found| &found.snapshot), &snapshot);
+        let (old, note) = baseline(&store, &name);
+        let mut diff = Diff::between(old.as_ref().map(|found| &found.snapshot), &snapshot);
+        // Without a comparison the review has to say so, as the command line does.
+        diff.findings.extend(note);
         Ok(wire(pending.hash, diff, params.full.unwrap_or(false)))
     })
     .await
@@ -292,9 +294,17 @@ fn wire(hash: String, diff: Diff, full: bool) -> PackDiffResult {
         .map(|file| {
             let total = file.removed.len() + file.added.len();
             truncated |= total > limit;
-            let removed = file.removed.iter().map(|line| format!("-{line}"));
-            let added = file.added.iter().map(|line| format!("+{line}"));
-            let lines: Vec<String> = removed.chain(added).take(limit).collect();
+            // Both sides are shown when a file is shortened: neither gets less than half of
+            // the limit while it has lines for it.
+            let added = file
+                .added
+                .len()
+                .min((limit / 2).max(limit.saturating_sub(file.removed.len())));
+            let removed = file.removed.iter().take(limit - added);
+            let lines: Vec<String> = removed
+                .map(|line| format!("-{line}"))
+                .chain(file.added.iter().take(added).map(|line| format!("+{line}")))
+                .collect();
             PackFileChange {
                 area: area_word(file.area).into(),
                 change: match file.change {

@@ -148,3 +148,21 @@ test("file headers are plain lines, not added or removed ones", () => {
   // A removed front-matter fence is a removed line, not a header.
   assert.deepEqual(changedCounts("----\n+x"), { added: 1, removed: 1 });
 });
+
+test("a shortened diff shows no added and removed counts", () => {
+  assert.match(review(diff(false)), /changed, \+1 -1</);
+  const markup = review({ ...diff(false), truncated: true });
+  assert.doesNotMatch(markup, /\+\d+ -\d+/);
+  assert.match(markup, /Show every line/);
+});
+
+test("a missing comparison is a finding to tick, not a changed file", () => {
+  const note = "NO COMPARISON: the pinned version of acw could not be verified";
+  const shown = diff(false);
+  shown.files.push({ path: "pinned version", area: "rules", change: "changed", findings: [{ text: note, loosening: true }], diff: "" });
+  const markup = review(shown);
+  assert.match(markup, new RegExp(note));
+  assert.match(markup, /type="checkbox"/);
+  assert.equal(canAccept(shown, false), false);
+  assert.doesNotMatch(markup, /<h4>pinned version|Nothing is pinned yet/);
+});

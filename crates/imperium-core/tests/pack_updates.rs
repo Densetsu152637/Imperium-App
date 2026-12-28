@@ -295,3 +295,64 @@ async fn list_shows_both_versions_and_reject_keeps_the_pinned_one() {
     let refused = f.call("packs.check", json!({"name": "other"})).await;
     assert!(refused.unwrap_err().contains("no pack source named other"));
 }
+
+/// The finding of a `packs.diff` answer whose text holds `part`, as (text, loosening).
+fn finding(got: &Value, part: &str) -> (String, bool) {
+    got["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|file| file["findings"].as_array().unwrap())
+        .find(|found| found["text"].as_str().unwrap().contains(part))
+        .map(|found| {
+            (
+                found["text"].as_str().unwrap().to_string(),
+                found["loosening"].as_bool().unwrap(),
+            )
+        })
+        .unwrap_or_else(|| panic!("no finding with {part:?}: {got}"))
+}
+
+#[tokio::test]
+async fn a_first_version_says_the_bundled_snapshot_stops_loading() {
+    let mut f = fixture();
+    f.ok("packs.check", json!({"name": "acw"})).await;
+    let got = f.ok("packs.diff", json!({"name": "acw"})).await;
+    let (text, loosening) = finding(&got, "bundled Imperium Doctrine snapshot");
+    assert!(text.contains("nothing is pinned for acw"), "{text}");
+    assert!(loosening, "{got}");
+}
+
+#[tokio::test]
+async fn a_pin_that_no_longer_verifies_is_said_to_be_unverified() {
+    let mut f = fixture();
+    let (first, _) = f.loosened().await;
+    let packs = imperium_config::Paths::under(f.home.path())
+        .data_dir()
+        .join("packs");
+    let rule = packs.join("acw").join(&first).join("guides/git.md");
+    std::fs::write(rule, "edited").unwrap();
+    let got = f.ok("packs.diff", json!({"name": "acw"})).await;
+    let (_, loosening) = finding(&got, "could not be verified");
+    assert!(loosening, "{got}");
+}
+
+#[tokio::test]
+async fn a_shortened_rewrite_shows_removed_and_added_lines() {
+    let mut f = fixture();
+    let text = |word: &str| -> String { (0..250).map(|n| format!("{word} {n}\n")).collect() };
+    commit(f.repo.path(), &[("long.md", &text("old"))], "long");
+    let row = f.ok("packs.check", json!({"name": "acw"})).await;
+    let hash = row["pending"]["hash"].as_str().unwrap().to_string();
+    f.ok("packs.accept", json!({"name": "acw", "hash": hash}))
+        .await;
+    commit(f.repo.path(), &[("long.md", &text("new"))], "rewrite");
+    f.ok("packs.check", json!({"name": "acw"})).await;
+    let got = f.ok("packs.diff", json!({"name": "acw"})).await;
+    let files = got["files"].as_array().unwrap();
+    let file = files.iter().find(|file| file["path"] == "long.md").unwrap();
+    let diff = file["diff"].as_str().unwrap();
+    let count = |sign: char| diff.lines().filter(|line| line.starts_with(sign)).count();
+    assert_eq!((count('-'), count('+')), (100, 100), "{diff}");
+    assert_eq!(got["truncated"], json!(true));
+}

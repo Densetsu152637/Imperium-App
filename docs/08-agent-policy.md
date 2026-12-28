@@ -83,7 +83,9 @@ starts. Adding and removing sources stays in the command line.
   compare with, so it is shown as a full listing to read before accepting. When no
   comparison was possible (nothing pinned yet, or the pinned files failed their check),
   `check`, `diff` and `accept` say so in capitals, say that nothing can be flagged as
-  loosening, and, for the first pack pinned, say that the bundled snapshot stops loading.
+  loosening, and, for the first pack pinned, say that the bundled snapshot stops loading. The
+  app's review shows the same note; for the first pack pinned and for a pin that could not be
+  verified it needs the tick that loosening changes need.
 - **An update cannot loosen quietly.** Changes that may reduce what agents are required or
   allowed to do are listed first, marked `!`, and accepting an update that has any needs
   `--allow-loosening` (or the longer phrase typed at a terminal) on top of the usual

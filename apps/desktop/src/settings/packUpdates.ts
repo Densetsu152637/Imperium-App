@@ -8,6 +8,9 @@ import { lineKind, type LineKind } from "../review/review.ts";
 /** The command line that adds a source; the app has no way to add one. */
 export const ADD_SOURCE_COMMAND = "imperium pack add-source <name> <git-url>";
 
+/** The path of the finding that says there is nothing to compare with; it is about no file. */
+export const BASELINE_PATH = "pinned version";
+
 export const shortHash = (hash: string): string => hash.slice(0, 12);
 
 export interface ShownFinding {

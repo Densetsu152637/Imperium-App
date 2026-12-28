@@ -35,6 +35,51 @@ pub const MAX_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
 /// Shortest hash prefix that accepts an update.
 pub const MIN_HASH_PREFIX: usize = 12;
 
+/// The path of the [`Finding`] that [`baseline`] returns: it is about no file of the pack.
+pub const BASELINE: &str = "pinned version";
+
+/// The pinned version of `name` to compare a pending one with and, when there is none, what that
+/// means for the review. That finding may loosen what agents must do when the pin cannot be
+/// verified, or when this would be the first pack pinned.
+pub fn baseline(store: &PackStore, name: &str) -> (Option<PinnedSnapshot>, Option<Finding>) {
+    let first = store.pins().map(|pins| pins.is_empty()).unwrap_or(true);
+    let bundled = if first {
+        " With no folders in workflow.packs, the bundled Imperium Doctrine snapshot also \
+         stops loading once this is the first pack pinned."
+    } else {
+        ""
+    };
+    let note = |loosening: bool, text: String| Finding {
+        loosening,
+        path: BASELINE.into(),
+        text,
+    };
+    match store.pinned_snapshot(name) {
+        Ok(Some(found)) => (Some(found), None),
+        Ok(None) => (
+            None,
+            Some(note(
+                first,
+                format!(
+                    "NO COMPARISON: nothing is pinned for {name}, so this version is shown in \
+                     full and nothing can be flagged as loosening.{bundled}"
+                ),
+            )),
+        ),
+        Err(error) => (
+            None,
+            Some(note(
+                true,
+                format!(
+                    "NO COMPARISON: the pinned version of {name} could not be verified \
+                     ({error}), so this version is shown in full and nothing can be flagged as \
+                     loosening.{bundled}"
+                ),
+            )),
+        ),
+    }
+}
+
 /// Why a pack could not be read, staged or pinned.
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
