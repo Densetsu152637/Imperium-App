@@ -193,3 +193,7 @@ Hold the machine's GPU lease for the run. The report names the build commit, the
 
 `crates/imperium-core/tests/shipped_harness_parity.rs` runs every package here on Ratio's scripted host
 with one fixed task per entry kind. A new package is covered without changing the test.
+
+## Frozen-harness manifest
+
+`node scripts/harness-freeze.mjs --write` makes `harnesses/FROZEN.md`: `RATIO_REV`, the SHA-256 (CRLF read as LF) of every `.ratio` file of the five packages and of each file under `crates/imperium-protocol/schemas/prompts` (`.md`) and `schemas/tools` (`.json`), and the sampling settings the packages state. `--check` names each changed, added or missing file and exits non-zero; without a `FROZEN.md` it passes and says so. The harnesses are not frozen yet, so no manifest is committed.
