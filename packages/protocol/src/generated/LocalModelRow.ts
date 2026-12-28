@@ -21,7 +21,7 @@ alias: string | null,
  */
 reasoning: boolean, 
 /**
- * `llamacpp` for GGUF files, `vllm` for Hugging Face folders, `cursus` for NCM safetensors.
+ * `llamacpp` for GGUF files, `vllm` for Hugging Face folders, `cursus` for Cursus safetensors.
  */
 runtime: "llamacpp" | "vllm" | "cursus", path: string, 
 /**

@@ -905,7 +905,7 @@ mod tests {
                     "q4",
                     "--speculate",
                     "--arch",
-                    "legacy-ncm",
+                    "legacy",
                     "--quant=q8",
                 ]),
                 ..CursusSettings::default()
@@ -913,7 +913,7 @@ mod tests {
             cuda: false,
         };
         let args = cursus.launch_args(&spec(&cursus, 0, true));
-        assert_eq!(args[14..], strings(&["--arch", "legacy-ncm"]));
+        assert_eq!(args[14..], strings(&["--arch", "legacy"]));
     }
 
     #[test]

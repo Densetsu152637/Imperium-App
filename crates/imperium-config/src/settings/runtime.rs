@@ -10,26 +10,26 @@ pub struct RuntimeSettings {
     pub cursus: CursusSettings,
 }
 
-/// `[runtime.cursus]`: `ncm-server` serves Cursus weight files (Princeps). There are no release builds yet: it runs
-/// only from a binary the user built and approved (`imperium runtime ncm use <path>`), which is
+/// `[runtime.cursus]`: `cursus-server` serves Cursus weight files (Princeps). There are no release builds yet: it runs
+/// only from a binary the user built and approved (`imperium runtime cursus use <path>`), which is
 /// copied into the data folder and re-hashed at every launch.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct CursusSettings {
-    /// The `ncm-server` the user built and approved, as they named it; what runs is the approved
-    /// copy in `<data>/runtimes/ncm-server/user/<sha256>/`. Unset, Cursus models cannot load. Never
+    /// The `cursus-server` the user built and approved, as they named it; what runs is the approved
+    /// copy in `<data>/runtimes/cursus-server/user/<sha256>/`. Unset, Cursus models cannot load. Never
     /// searched for on `PATH`.
     pub custom_path: Option<PathBuf>,
     /// `auto` (CUDA when the model fits on the GPU, else the CPU), `cuda`, or `cpu`.
     pub device: String,
     // TODO: `quant` (`--quant`) and `speculate` (`--speculate`) return when the published
-    // ncm-server (Imperium-Models main) takes those flags.
+    // cursus-server (Imperium-Models main) takes those flags.
     /// Most tokens one call may use: `auto` (the model's ceiling, capped to what fits) or a
     /// number. Prefill, not memory, is the cost of a long context.
     pub context: ContextLimit,
-    /// Extra arguments passed to every `ncm-server`; `--host` and `--port` are refused.
+    /// Extra arguments passed to every `cursus-server`; `--host` and `--port` are refused.
     pub extra_args: Vec<String>,
-    /// `ask` (say that a newer release is pinned, and wait for `runtime ncm update`) or `off`.
+    /// `ask` (say that a newer release is pinned, and wait for `runtime cursus update`) or `off`.
     /// Neither installs anything by itself.
     pub update: String,
 }
@@ -78,7 +78,7 @@ impl CursusSettings {
         }
         if let Some(arg) = self.extra_args.iter().find(|arg| moves_listener(arg)) {
             return Err(format!(
-                "runtime.cursus.extra_args cannot set {arg:?}: ncm-server always listens on 127.0.0.1 \
+                "runtime.cursus.extra_args cannot set {arg:?}: cursus-server always listens on 127.0.0.1 \
                  at a port Imperium picks"
             ));
         }

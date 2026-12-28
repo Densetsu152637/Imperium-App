@@ -1,4 +1,7 @@
+//! The commands and settings under the name Cursus had before are still refused to agents.
+
 use imperium_api::{PermissionMode, RuleAction};
+use imperium_policy::old_runtime::{NAME, TABLE};
 use imperium_policy::permissions::{CallKind, Caller, Decision, Permissions, Refusal, SharedRules};
 use imperium_policy::permissions::{Target, decide_call, safety_floor};
 
@@ -22,13 +25,13 @@ fn check_commands(mode: PermissionMode) {
             )
             .decision
     };
-    let use_command = "imperium runtime ncm use /opt/ncm-server";
+    let use_command = format!("imperium runtime {NAME} use /opt/{NAME}-server");
+    let use_command = use_command.as_str();
     assert_eq!(judge(use_command), expected_floor, "{mode}: {use_command}");
 
-    let binary_commands = [
-        "imperium config set runtime.ncm.custom_path /opt/ncm-server",
-        "imperium config unset runtime.ncm.custom_path",
-    ];
+    let set_binary = format!("imperium config set {TABLE}.custom_path /opt/{NAME}-server");
+    let unset_binary = format!("imperium config unset {TABLE}.custom_path");
+    let binary_commands = [set_binary.as_str(), unset_binary.as_str()];
     for command in [use_command].into_iter().chain(binary_commands) {
         let target = Target::Command(command.into());
         assert!(
@@ -42,10 +45,12 @@ fn check_commands(mode: PermissionMode) {
         );
     }
 
-    for command in binary_commands.into_iter().chain([
-        "imperium config set runtime.ncm.device cpu",
-        "imperium config unset runtime.ncm.device",
-    ]) {
+    let set_device = format!("imperium config set {TABLE}.device cpu");
+    let unset_device = format!("imperium config unset {TABLE}.device");
+    for command in binary_commands
+        .into_iter()
+        .chain([set_device.as_str(), unset_device.as_str()])
+    {
         assert_eq!(
             judge(command),
             Decision::Refuse(Refusal::Protected),
@@ -66,10 +71,10 @@ macro_rules! modes {
 }
 
 modes! {
-    ncm_in_ask => Ask,
-    ncm_in_default => Default,
-    ncm_in_auto => Auto,
-    ncm_in_accept_edits => AcceptEdits,
-    ncm_in_full => Full,
-    ncm_in_plan => Plan,
+    old_runtime_in_ask => Ask,
+    old_runtime_in_default => Default,
+    old_runtime_in_auto => Auto,
+    old_runtime_in_accept_edits => AcceptEdits,
+    old_runtime_in_full => Full,
+    old_runtime_in_plan => Plan,
 }

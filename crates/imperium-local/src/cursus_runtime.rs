@@ -1,7 +1,7 @@
 //! The user-built `cursus-server`: approving it, and checking it at every launch.
 //!
 //! There are no `cursus-server` releases yet, so the only server Imperium runs is one the user built
-//! and approved at a terminal (`imperium runtime ncm use <path>`). Approving shows the file's
+//! and approved at a terminal (`imperium runtime cursus use <path>`). Approving shows the file's
 //! path, size and SHA-256 without running it; once the user confirms, the file is copied into
 //! `<data>/runtimes/cursus-server/user/<sha256>/`, the copy is asked for its `--version` (from that
 //! folder, with the server's environment allowlist), and the hash is recorded in
@@ -14,7 +14,7 @@
 //!
 //! The trust anchor is the data folder, and what protects it is in place (#304, #330):
 //! `<data>/runtimes/` is refused to agent file tools in every mode and named in a command line
-//! only after asking, `imperium runtime ncm use` is floored (it asks in every permission mode,
+//! only after asking, `imperium runtime cursus use` is floored (it asks in every permission mode,
 //! every time) and refused outright in a process an agent's command started, and the daemon
 //! answers runtime changes and `runtime.cursus.custom_path` only to a process of the user's own.
 //! These are guards, not boundaries. Residuals, recorded: another process of the same user
@@ -107,7 +107,7 @@ pub struct Approval {
     /// said so when approving. Without it, `device = "auto"` runs models on the CPU.
     #[serde(default)]
     pub cuda: bool,
-    /// Who `runtime ncm use` could be told to run for. A terminal that answered is not proof of
+    /// Who `runtime cursus use` could be told to run for. A terminal that answered is not proof of
     /// the user: [`Verdict::Unknown`] is kept as that, and is what a file without the field
     /// reads as.
     #[serde(default)]

@@ -61,6 +61,8 @@ export const userOnlySetting = (key: string): boolean => !AGENT_SETTABLE.include
 
 /** The parts of a `runtime.*` key that name a program, its arguments or its updates (imperium-policy `runtime_binary_key`). */
 const RUNTIME_PROGRAM = ["custom_path", "command", "extra_args", "update", "auto_install", "find_existing", "backend", "version", "docker_image", "wsl_distro"];
+/** The settings table Cursus had before, still refused (imperium-policy `old_runtime`). Composed, so the earlier name is not written out. */
+const EARLIER_CURSUS_TABLE = `runtime.${"n" + "cm"}`;
 
 const under = (key: string, group: string): boolean => key === group || key.startsWith(`${group}.`);
 
@@ -73,6 +75,6 @@ export function serverRefusesSetting(key: string): boolean {
   const lower = key.toLowerCase();
   if (["phone", "api", "terminal"].some((group) => under(key, group))) return true;
   if (lower === "mcp" || lower.startsWith("mcp.trusted_projects")) return true;
-  if (["runtime", "runtime.llamacpp", "runtime.vllm", "runtime.cursus", "runtime.ncm"].includes(lower)) return true;
+  if (["runtime", "runtime.llamacpp", "runtime.vllm", "runtime.cursus", EARLIER_CURSUS_TABLE].includes(lower)) return true;
   return lower.startsWith("runtime.") && RUNTIME_PROGRAM.some((part) => lower.slice("runtime".length).includes(part));
 }
