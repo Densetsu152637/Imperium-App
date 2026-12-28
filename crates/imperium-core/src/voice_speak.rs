@@ -490,7 +490,8 @@ pub(crate) fn speak(
 }
 
 /// The text a hosted speech service may be sent: never that of a conversation holding labels
-/// (one the user declassified holds none), and with every stored secret masked, as a hosted model's request is. Refused when the secrets cannot be read.
+/// (one the user declassified holds none), and without what a hosted model's request is kept free
+/// of: stored secrets, and memory that stays on this computer. Refused when those cannot be read.
 fn for_hosted(state: &DaemonState, params: &VoiceSpeakParams) -> Result<String, ErrorObject> {
     let session = params.session_id.as_deref();
     // Listening is the user's own act, so their declassification counts here.
@@ -504,11 +505,12 @@ fn for_hosted(state: &DaemonState, params: &VoiceSpeakParams) -> Result<String, 
             "this conversation holds labelled (secret) text, which is not sent to hosted speech",
         ));
     }
-    let spans = crate::export::redaction::hosted_spans(state, session.unwrap_or_default())
-        .map_err(|error| refused(&error.to_string()))?;
-    Ok(imperium_api::secrets::mask_hosted(&params.text, &*spans)
-        .0
-        .into_owned())
+    let secrets = Arc::new(crate::export::redaction::SessionSecrets {
+        state: state.me.clone(),
+        session_id: session.unwrap_or_default().to_owned(),
+    });
+    imperium_engine::text_for_hosted(&params.text, "the hosted speech service", secrets)
+        .map_err(|error| refused(&error))
 }
 
 /// `voice.stop`: only the caller's own job; aborting it drops the engine and any request in
@@ -747,5 +749,38 @@ mod hosted_tests {
         };
         let sent = for_hosted(&state, &params).unwrap();
         assert!(!sent.contains("plainlookingvalue1"), "{sent}");
+    }
+
+    #[test]
+    fn hosted_speech_is_sent_no_memory_that_stays_on_this_computer() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        let paths = Paths::under(home.path());
+        let store = imperium_memory::Store::new(paths.data_dir());
+        let saved = store
+            .save(imperium_memory::NewEntry {
+                name: "archive".into(),
+                description: "The archive".into(),
+                kind: "project".into(),
+                scope: imperium_memory::Scope::Global,
+                body: "The archive in Ravenna opens with the blue key.".into(),
+                source: "test".into(),
+            })
+            .unwrap();
+        let text = std::fs::read_to_string(&saved.path).unwrap();
+        let text = text.replacen("---\n", "---\nshare: local-only\n", 1);
+        std::fs::write(&saved.path, text).unwrap();
+        let secrets = Arc::new(MemorySecrets::new());
+        let state = DaemonState::with_secrets(paths, settings, None, secrets);
+        let params = VoiceSpeakParams {
+            message_id: "m".into(),
+            text: "As noted: the archive in Ravenna opens with the blue key. Goodbye.".into(),
+            os_voices: false,
+            personality: None,
+            session_id: None,
+        };
+        let sent = for_hosted(&state, &params).unwrap();
+        assert!(!sent.contains("Ravenna"), "{sent}");
+        assert!(sent.contains("Goodbye"), "{sent}");
     }
 }

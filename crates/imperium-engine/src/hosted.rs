@@ -189,6 +189,20 @@ pub async fn embed(
         .await
 }
 
+/// `text` as `service`, which is not on this computer, may be sent it: what a hosted model is
+/// sent of it.
+pub fn text_for_hosted(
+    text: &str,
+    service: &str,
+    secrets: Arc<dyn HostedSecrets>,
+) -> Result<String, String> {
+    let hosted = Hosted::with(secrets, None);
+    let check = hosted.check().map_err(|error| error.to_string())?;
+    let text = check.text(text);
+    hosted.tell(&check, service);
+    Ok(text)
+}
+
 /// The client `model` is called with at `endpoint`; `None` when no client is registered for its
 /// kind. The one place a client is made for a call, so a model that is not on this computer has
 /// the filter whoever calls it.
