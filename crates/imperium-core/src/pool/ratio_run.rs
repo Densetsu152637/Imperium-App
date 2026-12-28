@@ -9,10 +9,17 @@
 //! (before a model call, before a tool call and at the end), unless the sender asked for none,
 //! the task was granted secrets or secrecy labels are on here.
 
+//!
+//! A run whose worker was lost goes on at another worker from that tape (feature
+//! `pool-ratio-resume`): the start's `transcript` is `{"resume": ...}`, what the tape answers is
+//! not asked or run again, a call with an unknown outcome is answered as failed, and the answers
+//! this computer had signed are signed again for the new worker.
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use imperium_api::ToolSpec;
 use imperium_config::Settings;
@@ -22,13 +29,14 @@ use imperium_engine::ratio::lang::{CancelToken, Limits};
 use imperium_engine::ratio::{
     CallOutcome, DispatchCall, DispatchFuture, Dispatched, Dispatcher, EntryInput, HostConfig,
     ModelEntry, RatioHost, SessionFacts, TaskStart, TurnExtras, TurnInput, run_entry,
-    run_entry_durable,
+    run_entry_durable, run_entry_resumed,
 };
 use imperium_engine::{ModelRuntime, ResolvedModel};
 use imperium_models::{
     ChatClient, ChatClients, ChatFuture, ChatRequest, Completion, Endpoint, ModelError, RemoteEvent,
 };
 use imperium_protocol::methods::{PoolInfer, PoolSessionStart};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
@@ -43,6 +51,9 @@ use crate::harnesses::{self, Resolved};
 const MAX_TAPE: usize = 16 * 1024 * 1024;
 /// Most bytes of tape lines in one event, but for a single longer line.
 const TAPE_EVENT: usize = 256 * 1024;
+/// The key of a resumed run's part of the start's `transcript`.
+const GOING: &str = "resume";
+
 /// The name the worker's model has in the profile's host.
 const MODEL: &str = "root";
 /// The endpoint kind of the client that asks the worker's own model.
@@ -134,7 +145,7 @@ pub(super) fn check(
     if !settings.ratio.enabled {
         return Err("`ratio.enabled` is off on this computer, so it runs no profile".into());
     }
-    if start.transcript.is_some() {
+    if start.transcript.is_some() && going(start.transcript.as_ref())?.is_none() {
         return Err("a profile starts from its brief, not from a conversation".into());
     }
     let found = find(name, start.profile_hash.as_deref().unwrap_or_default())?;
@@ -148,6 +159,136 @@ pub(super) fn check(
         start.tape_key = None;
     }
     Ok(())
+}
+
+/// What the start of a run that goes on from a tape carries.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Going {
+    /// The tape as far as the computer that sent the task holds it.
+    lines: Vec<String>,
+    /// The time since the run first started, the time its worker was away included.
+    since_start_ms: u64,
+}
+
+/// Whether the start's `transcript` asks to go on from a tape.
+pub(super) fn is_resume(transcript: Option<&Value>) -> bool {
+    transcript.is_some_and(|transcript| transcript.get(GOING).is_some())
+}
+
+/// The tape the start's `transcript` goes on from; `None` for none or a conversation.
+fn going(transcript: Option<&Value>) -> Result<Option<Going>, String> {
+    let Some(going) = transcript.and_then(|transcript| transcript.get(GOING)) else {
+        return Ok(None);
+    };
+    let refused = || "the tape to resume cannot be taken".to_string();
+    let going = Going::deserialize(going).map_err(|_| refused())?;
+    let size: usize = going.lines.iter().map(String::len).sum();
+    let torn = |line: &String| line.contains('\n');
+    if going.lines.is_empty() || size > MAX_TAPE || going.lines.iter().any(torn) {
+        return Err(refused());
+    }
+    Ok(Some(going))
+}
+
+/// Why this Ratio does not go on from a tape that starts with `first`.
+fn other_version(first: Option<&String>) -> Option<&'static str> {
+    let Some(header) = first.and_then(|line| serde_json::from_str::<Value>(line).ok()) else {
+        return Some("its tape has no header");
+    };
+    let same = header["tape"].as_u64()
+        == Some(u64::from(imperium_engine::ratio::lang::tape::TAPE_VERSION))
+        && header["ratio"].as_str() == Some(imperium_engine::ratio::lang::VERSION);
+    (!same).then_some("it was recorded by another version of Ratio")
+}
+
+/// What a lost worker left of one task.
+#[cfg(feature = "pool-ratio-resume")]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) struct Left<'a> {
+    pub(super) task_id: &'a str,
+    /// The kept tape, checked against its chain: the worker's lines, and beside the calls they
+    /// answer the answers this computer signed, each with the request it answered.
+    pub(super) kept: &'a [String],
+    /// The lost worker's key, which the answers were signed for.
+    pub(super) worker: &'a [u8],
+    /// When the run first started, in milliseconds since 1970.
+    pub(super) started_ms: u64,
+}
+
+/// What another worker is sent so that the run goes on there.
+#[cfg(feature = "pool-ratio-resume")]
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug)]
+pub(super) struct Onward {
+    pub(super) epoch: u64,
+    /// The start's `transcript`.
+    pub(super) transcript: Value,
+    /// The answers signed again for the new worker, to be sent as answers once it has started.
+    pub(super) answers: Vec<approvals::Decision>,
+}
+
+/// Moves the task `left` describes to the computer `to`, whose key is `worker`: only once the old
+/// worker has surely stopped ([`Handoffs::move_to`], the one lease check). Its answers are signed
+/// again only where this computer's own signature holds; one that does not is left out. Nothing
+/// is read but `left`: no audit file has a say.
+///
+/// # Errors
+///
+/// A pool that resumes no run, or a task that may still run on the old worker.
+#[cfg(feature = "pool-ratio-resume")]
+#[cfg_attr(not(test), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn onward(
+    handoffs: &mut super::handoff::Handoffs,
+    on: bool,
+    left: &Left<'_>,
+    to: &str,
+    worker: &[u8],
+    lease_s: u32,
+    key: &imperium_remote_proto::keys::RelaySigningKey,
+    now: tokio::time::Instant,
+    now_ms: u64,
+) -> Result<Onward, String> {
+    if !on {
+        return Err("this pool resumes no run".into());
+    }
+    let epoch = handoffs.move_to(left.task_id, to, lease_s, now)?;
+    let mut lines = Vec::new();
+    let mut answers = Vec::new();
+    for line in left.kept {
+        let value: Value = serde_json::from_str(line).unwrap_or_default();
+        let Some(decision) = value.get("pool_decision") else {
+            lines.push(line.clone());
+            continue;
+        };
+        let request = &value["request"];
+        let (Ok(decision), Some(tool)) = (
+            approvals::Decision::deserialize(decision),
+            request["tool"].as_str(),
+        ) else {
+            continue;
+        };
+        let asked = super::resign::TapeRequest {
+            task_id: left.task_id,
+            call_id: &decision.call_id,
+            tool,
+            arguments: &request["arguments"],
+        };
+        match super::resign::resign(&decision, &asked, key, left.worker, worker, epoch) {
+            Ok(again) => answers.push(again),
+            Err(why) => tracing::warn!(%why, "an answer is not carried over"),
+        }
+    }
+    let since_start_ms = now_ms.saturating_sub(left.started_ms);
+    Ok(Onward {
+        epoch,
+        transcript: json!({GOING: Going {
+            lines,
+            since_start_ms,
+        }}),
+        answers,
+    })
 }
 
 /// The tape lines not yet sent.
@@ -185,6 +326,14 @@ impl TapeSink for Tape {
 }
 
 impl Tape {
+    /// The other computer holds `lines` lines of the tape already: the next is numbered after
+    /// them.
+    fn go_on(&self, lines: &[String]) {
+        let mut held = lock(&self.0);
+        held.sent = lines.len() as u64;
+        held.bytes = lines.iter().map(String::len).sum();
+    }
+
     fn flush(&self, task: &Task) {
         let mut lines = lock(&self.0);
         if lines.over {
@@ -364,6 +513,12 @@ impl Drop for Stop {
     }
 }
 
+/// Says why the run starts from its brief again in place of going on.
+fn not_resumed(task: &Task, why: &str) {
+    let text = format!("The tape was not resumed ({why}); the brief is run again.");
+    task.emit(json!({"kind": "text", "text": text}));
+}
+
 /// The tools of the session, as the profile's model is offered them.
 fn specs() -> Vec<ToolSpec> {
     session::tools()
@@ -404,6 +559,7 @@ pub(super) async fn run(
         .as_deref()
         .and_then(approvals::hex_bytes::<32>)
         .filter(|_| start.grants.is_empty());
+    let going = going(start.transcript.as_ref())?;
     let tape = Arc::new(Tape::default());
     let client = Arc::new(Model {
         runner: Arc::clone(runner),
@@ -486,18 +642,52 @@ pub(super) async fn run(
         match key {
             Some(key) => {
                 let sink = Arc::clone(&tape) as Arc<dyn TapeSink>;
-                run_entry_durable(
-                    &host,
-                    program,
-                    &input,
-                    Limits::default(),
-                    cancel.clone(),
-                    key,
-                    sink,
-                )
-                .await
+                let resumed = going.as_ref().filter(|going| {
+                    let why = other_version(going.lines.first());
+                    if let Some(why) = why {
+                        not_resumed(task, why);
+                    }
+                    why.is_none()
+                });
+                match resumed {
+                    Some(going) => {
+                        tape.go_on(&going.lines);
+                        let recorded: String = going
+                            .lines
+                            .iter()
+                            .flat_map(|line| [line.as_str(), "\n"])
+                            .collect();
+                        run_entry_resumed(
+                            &host,
+                            program,
+                            &input,
+                            Limits::default(),
+                            cancel.clone(),
+                            key,
+                            &recorded,
+                            Duration::from_millis(going.since_start_ms),
+                            sink,
+                        )
+                        .await
+                    }
+                    None => {
+                        run_entry_durable(
+                            &host,
+                            program,
+                            &input,
+                            Limits::default(),
+                            cancel.clone(),
+                            key,
+                            sink,
+                        )
+                        .await
+                    }
+                }
             }
             None => {
+                if going.is_some() {
+                    not_resumed(task, "no tape is kept for this task here");
+                }
                 run_entry(
                     &host,
                     program,
