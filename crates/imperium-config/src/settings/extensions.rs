@@ -149,6 +149,39 @@ pub struct McpServerSettings {
     /// The connector catalogue entry it was added from, if any.
     #[serde(default)]
     pub catalog: Option<String>,
+    /// `[mcp.servers.<name>.oauth]`: the client the user registered with the server's
+    /// authorization server. From the user's own config only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<McpOAuthSettings>,
+}
+
+/// A client registered by hand, for a server whose authorization server offers no automatic
+/// registration.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct McpOAuthSettings {
+    pub client_id: String,
+    /// The keychain secret holding the client secret, for a confidential client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<SecretRef>,
+    /// The loopback port the redirect address was registered with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callback_port: Option<u16>,
+}
+
+impl McpServerSettings {
+    /// Sets the client the user registered (`[mcp.servers.<name>.oauth]`).
+    pub fn set_oauth(
+        &mut self,
+        client_id: impl Into<String>,
+        client_secret: Option<SecretRef>,
+        callback_port: Option<u16>,
+    ) {
+        self.oauth = Some(McpOAuthSettings {
+            client_id: client_id.into(),
+            client_secret,
+            callback_port,
+        });
+    }
 }
 
 impl Default for McpServerSettings {
@@ -168,6 +201,7 @@ impl Default for McpServerSettings {
             read_only_tools: Vec::new(),
             limits: None,
             catalog: None,
+            oauth: None,
         }
     }
 }

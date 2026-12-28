@@ -1,5 +1,7 @@
 //! Starts, completes and cancels a connector's OAuth sign-in.
 
+use imperium_config::{SecretUser, foreign_reference};
+use imperium_mcp::oauth::{LoginOptions, OwnClient};
 use imperium_protocol::methods::{
     McpLoginParams, McpLoginResult, McpLogoutParams, McpLogoutResult,
 };
@@ -38,6 +40,52 @@ fn sign_in_url(state: &DaemonState, name: &str) -> Result<String, ErrorObject> {
     Ok(url)
 }
 
+/// The client the user registered for `name`. Read from the user's own config alone, so no
+/// project's, environment's or process variable's value names the client or the port of a
+/// sign-in.
+fn own_client(state: &DaemonState, name: &str) -> Result<Option<OwnClient>, ErrorObject> {
+    let settings = imperium_config::load(state.paths(), None, Vec::<(String, String)>::new())
+        .and_then(|config| config.settings())
+        .map_err(|error| ErrorObject::new(codes::INTERNAL_ERROR, error.to_string()))?;
+    let Some(oauth) = settings
+        .mcp
+        .servers
+        .get(name)
+        .and_then(|server| server.oauth.as_ref())
+    else {
+        return Ok(None);
+    };
+    let client_secret = match &oauth.client_secret {
+        Some(reference) => {
+            // Never another owner's secret: it would be sent to this server's sign-in.
+            if let Some(why) = foreign_reference(SecretUser::Connector(name), &reference.secret) {
+                return Err(invalid(why));
+            }
+            match state.secrets().load(&reference.secret) {
+                Ok(Some(secret)) => Some(secret),
+                Ok(None) => {
+                    return Err(invalid(format!(
+                        "secret {} is not in the keychain; run: imperium secret set {}",
+                        reference.secret, reference.secret
+                    )));
+                }
+                Err(error) => {
+                    return Err(crate::rpc::errors::secret_failure(
+                        &error,
+                        "could not read the client secret",
+                    ));
+                }
+            }
+        }
+        None => None,
+    };
+    Ok(Some(OwnClient {
+        client_id: oauth.client_id.clone(),
+        client_secret,
+        callback_port: oauth.callback_port,
+    }))
+}
+
 /// `mcp.login`: discovers the server's authorization server, registers Imperium, listens on
 /// `127.0.0.1` for the redirect, and returns the URL for the user to open in their own browser.
 /// The sign-in then finishes in the background; it shows as `signing_in` until it ends.
@@ -55,7 +103,15 @@ pub(crate) async fn login(
     let url = sign_in_url(&state, &params.name)?;
     let store: Arc<dyn CredentialStore> =
         Arc::new(crate::mcp::KeychainCredentials(Arc::clone(state.secrets())));
-    let pending = imperium_mcp::oauth::begin(&params.name, &url, store)
+    let options = LoginOptions {
+        client: own_client(&state, &params.name)?,
+        // Asked for on top of what is granted, when the server refused a call for lacking it.
+        add_scope: state
+            .connector_status()
+            .oauth_source(&params.name, state.secrets())
+            .needed_scope(),
+    };
+    let pending = imperium_mcp::oauth::begin_with(&params.name, &url, store, options)
         .await
         .map_err(|error| ErrorObject::new(codes::INTERNAL_ERROR, error.to_string()))?;
     let authorization_url = pending.authorization_url().to_string();

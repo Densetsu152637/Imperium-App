@@ -15,7 +15,7 @@ import { ConnectorIcon } from "./connectorIcons";
 import { ConnectorsOnServer } from "./ConnectorsOnServer";
 import { isLookupRow } from "./lookup";
 import { openExternal } from "../shared/openExternal";
-import { matches, count } from "./common";
+import { matches, count, missingAccess } from "./common";
 
 function relative(at: number | null): string {
   if (!at) return "";
@@ -39,6 +39,13 @@ function StatusPill({ status, busy }: { status: McpStatus; busy: boolean }) {
     return (
       <Badge tone="warn" icon={LogIn} title={title}>
         Needs sign-in
+      </Badge>
+    );
+  }
+  if (missingAccess(status)) {
+    return (
+      <Badge tone="warn" icon={KeyRound} title={title}>
+        Needs more access
       </Badge>
     );
   }
@@ -162,6 +169,11 @@ export function InstalledView({
                         <LogIn aria-hidden="true" /> Sign in
                       </button>
                     )}
+                    {!serverMode && missingAccess(server.status) && (
+                      <button className="small primary" onClick={() => onSignIn(server.name)}>
+                        <LogIn aria-hidden="true" /> Sign in again
+                      </button>
+                    )}
                     {!serverMode && <Menu
                       label={`More for ${server.name}`}
                       items={[
@@ -215,6 +227,11 @@ export function InstalledView({
                         {server.status.error}
                       </Notice>
                     )}
+                    {missingAccess(server.status) && (
+                      <Notice tone="warn" className="connector-row-notice">
+                        {missingAccess(server.status)}
+                      </Notice>
+                    )}
                     {!serverMode && server.status.sign_in === "signing_in" && signInAddress?.name === server.name && (
                       <Notice
                         tone="info"
@@ -259,7 +276,7 @@ export function InstalledView({
                     {confirming === server.name && (
                       <div className="connector-confirm" role="alertdialog" aria-label={`Remove ${server.name}`}>
                         <span>Remove {server.name} from your config?</span>
-                        {!serverMode && (server.config.bearer_secret || Object.keys(server.config.secret_env).length > 0) && (
+                        {!serverMode && (server.config.bearer_secret || server.config.oauth?.client_secret_set || Object.keys(server.config.secret_env).length > 0) && (
                           <label>
                             <input type="checkbox" checked={forget} onChange={(event) => setForget(event.target.checked)} /> Also
                             delete its saved secrets
