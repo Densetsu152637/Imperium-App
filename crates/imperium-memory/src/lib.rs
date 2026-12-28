@@ -7,14 +7,22 @@
 
 #![warn(unreachable_pub)]
 
+pub mod cache;
+pub mod change;
+pub mod consolidate;
 pub mod environment;
+pub mod fused;
+pub mod graph;
 pub mod lessons;
 pub mod migrate;
 pub mod models;
+pub mod overlay;
 pub mod policy;
 pub mod retrieval;
+pub mod rules;
 mod search;
 pub mod sessions;
+pub mod stale;
 
 use std::path::{Path, PathBuf};
 
@@ -81,7 +89,16 @@ pub struct Entry {
     pub share: Share,
     /// The `confidence` field.
     pub confidence: Confidence,
+    /// Links, validity dates and keywords, all optional ([`graph`]).
+    pub meta: graph::Meta,
     pub path: PathBuf,
+}
+
+impl Entry {
+    /// Whether the user keeps the entry on this computer: no model elsewhere is sent it.
+    pub fn stays_here(&self) -> bool {
+        self.private || self.share == Share::LocalOnly
+    }
 }
 
 /// An entry's file as it is written: front matter in blocks, one per key with the lines that
@@ -219,6 +236,56 @@ impl Document {
         (share, confidence)
     }
 
+    /// The optional fields. `links` may be a list, one item a line, under its key.
+    fn meta(&self) -> graph::Meta {
+        let mut meta = graph::Meta::default();
+        for block in &self.blocks {
+            let Some(key) = block.key.as_deref() else {
+                continue;
+            };
+            if meta.set(key, block.value()) && matches!(key, "links" | "keywords") {
+                let items = block
+                    .raw
+                    .lines()
+                    .skip(1)
+                    .filter_map(|line| line.trim().strip_prefix("- "));
+                for item in items {
+                    if key == "links" {
+                        meta.links.extend(graph::Link::parse(item));
+                    } else {
+                        meta.keywords.push(item.trim().to_string());
+                    }
+                }
+            }
+        }
+        meta
+    }
+
+    /// Writes the fields of `new` that say something; the others keep their lines.
+    fn set_meta(&mut self, new: &graph::Meta) {
+        let old = self.meta();
+        if !new.links.is_empty() && new.links != old.links {
+            let items: String = new
+                .links
+                .iter()
+                .map(|link| {
+                    let target = link.target.replace(['\r', '\n'], " ");
+                    format!("{}  - {}: {target}", self.newline, link.kind.as_str())
+                })
+                .collect();
+            self.put("links", format!("links:{items}{}", self.newline));
+        }
+        if let Some(until) = &new.valid_until {
+            self.set("valid-until", until);
+        }
+        if !new.keywords.is_empty() && new.keywords != old.keywords {
+            self.set(
+                "keywords",
+                &new.keywords.join(", ").replace(['\r', '\n'], " "),
+            );
+        }
+    }
+
     fn entry(&self, path: &Path, scope: Scope) -> Option<Entry> {
         let owned = |key: &str| self.field(key).map(str::to_string);
         let (share, confidence) = self.policy();
@@ -236,6 +303,7 @@ impl Document {
             private: self.field("private").is_some_and(is_private),
             share,
             confidence,
+            meta: self.meta(),
             path: path.to_path_buf(),
         })
     }
@@ -270,9 +338,14 @@ impl Document {
         if self.field(key).unwrap_or_default() == value {
             return;
         }
+        self.put(key, format!("{key}: {value}{}", self.newline));
+    }
+
+    /// Puts the lines `raw` where the key `key` is, or after the last known one.
+    fn put(&mut self, key: &str, raw: String) {
         let block = Block {
             key: Some(key.to_string()),
-            raw: format!("{key}: {value}{}", self.newline),
+            raw,
         };
         let is = |block: &Block, keys: &[&str]| {
             block.key.as_deref().is_some_and(|key| keys.contains(&key))
@@ -382,6 +455,11 @@ pub enum MemoryError {
 #[derive(Debug, Clone)]
 pub struct Store {
     global: PathBuf,
+    recorder: change::Recorder,
+    /// Set for a branch's store (MG/6).
+    branch: Option<std::sync::Arc<overlay::Branch>>,
+    /// The FTS5 cache [`search`](Self::search) ranks with, when turned on.
+    cache: Option<cache::Cache>,
 }
 
 impl Store {
@@ -389,7 +467,59 @@ impl Store {
     pub fn new(data_dir: &Path) -> Self {
         Store {
             global: data_dir.join("memory").join("global"),
+            recorder: change::Recorder::default(),
+            branch: None,
+            cache: None,
         }
+    }
+
+    /// This store ranking [`search`](Self::search) with the cache under `data_dir`
+    /// (`memory.search_cache`).
+    pub fn with_search_cache(mut self, data_dir: &Path) -> Self {
+        self.cache = Some(cache::Cache::global(data_dir));
+        self
+    }
+
+    /// The store with its writes told to `sink`.
+    /// Brings a branch's files up to the shared memory; nothing for any other store.
+    pub fn refresh(&self) {
+        if let Some(branch) = &self.branch {
+            branch.refresh();
+        }
+    }
+
+    pub fn with_sink(mut self, sink: std::sync::Arc<dyn change::ChangeSink>) -> Self {
+        self.recorder.sink = Some(sink);
+        self
+    }
+
+    /// This store writing as `by`.
+    pub fn by(&self, by: change::By) -> Self {
+        let mut store = self.clone();
+        store.recorder.by = by;
+        store
+    }
+
+    /// Writes back the text the entry `name` had at an earlier time, as a new write: the same
+    /// checks of the name and against secrets hold as for any other.
+    pub fn restore(&self, name: &str, text: &str) -> Result<(), MemoryError> {
+        let invalid = |why: &str| MemoryError::Edit(why.to_string());
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+        {
+            return Err(invalid("not a memory name"));
+        }
+        if let Some(reason) = looks_secret(text) {
+            return Err(MemoryError::LooksSecret(reason));
+        }
+        std::fs::create_dir_all(&self.global).map_err(|error| io(&self.global, error))?;
+        let path = self.global.join(format!("{name}.md"));
+        let before = self.recorder.before(&path);
+        std::fs::write(&path, text).map_err(|error| io(&path, error))?;
+        self.recorder.record(Scope::Global, name, &path, before);
+        self.write_index(Scope::Global)
     }
 
     pub fn dir(&self, scope: Scope) -> Option<&Path> {
@@ -430,18 +560,29 @@ impl Store {
 
     /// Entries matching `query`, best first.
     pub fn search(&self, query: &str, limit: usize) -> Vec<Entry> {
-        let entries = self.list();
-        let mut scored: Vec<(f64, Entry)> = score(&entries, query)
+        let entries = self.current();
+        let scores = self
+            .cache
+            .as_ref()
+            .and_then(|cache| cache.score(&entries, query))
+            .unwrap_or_else(|| score(&entries, query));
+        let mut scored: Vec<(f64, Entry)> = scores
             .into_iter()
-            .zip(entries)
+            .zip(entries.iter().cloned())
             .filter(|(score, _)| *score > 0.0)
             .collect();
         scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-        scored
+        let chosen = scored
             .into_iter()
             .take(limit)
             .map(|(_, entry)| entry)
-            .collect()
+            .collect();
+        graph::with_contradictions(chosen, &entries)
+    }
+
+    /// The global entries that hold today: not superseded and not expired.
+    pub fn current(&self) -> Vec<Entry> {
+        graph::current(self.list(), &today())
     }
 
     /// [`save_as`](Self::save_as) for text nobody approved: the entry is marked
@@ -455,7 +596,21 @@ impl Store {
     /// approved this text. Of an entry it replaces, the creation date, the `private` and `share`
     /// marks, and every front matter key Imperium does not know stay as they were.
     pub fn save_as(&self, new: NewEntry, confidence: Confidence) -> Result<Entry, MemoryError> {
+        self.save_with(new, confidence, &graph::Meta::default())
+    }
+
+    /// [`save_as`](Self::save_as) with links, a last valid day and keywords; a field of `meta`
+    /// left empty keeps what the entry had.
+    pub fn save_with(
+        &self,
+        new: NewEntry,
+        confidence: Confidence,
+        meta: &graph::Meta,
+    ) -> Result<Entry, MemoryError> {
         validate(&new)?;
+        if let Some(reason) = looks_secret(&meta.to_line()) {
+            return Err(MemoryError::LooksSecret(reason));
+        }
         let dir = self
             .dir(new.scope)
             .ok_or(MemoryError::NoScope(new.scope.as_str()))?;
@@ -473,6 +628,11 @@ impl Store {
             private: old.as_ref().is_some_and(|old| old.private),
             share: old.as_ref().map_or(Share::Default, |old| old.share),
             confidence,
+            meta: old
+                .as_ref()
+                .map(|old| old.meta.clone())
+                .unwrap_or_default()
+                .merged(meta),
             created: old.map_or_else(today, |old| old.created),
             source: new.source,
             body: new.body,
@@ -480,8 +640,12 @@ impl Store {
         };
         let mut document = found.unwrap_or_else(Document::empty);
         document.set_fields(&entry);
+        document.set_meta(meta);
         document.set_body(&entry.body);
+        let before = self.recorder.before(&path);
         std::fs::write(&path, document.to_text()).map_err(|error| io(&path, error))?;
+        self.recorder
+            .record(entry.scope, &entry.name, &path, before);
         self.write_index(entry.scope)?;
         Ok(entry)
     }
@@ -492,8 +656,10 @@ impl Store {
             return Ok(false);
         };
         let path = dir.join(format!("{name}.md"));
+        let before = self.recorder.before(&path);
         match std::fs::remove_file(&path) {
             Ok(()) => {
+                self.recorder.record(scope, name, &path, before);
                 self.write_index(scope)?;
                 Ok(true)
             }
@@ -535,7 +701,10 @@ impl Store {
             entry.confidence = Confidence::Inferred;
         }
         document.set_fields(&entry);
+        let before = self.recorder.before(&entry.path);
         std::fs::write(&entry.path, document.to_text()).map_err(|error| io(&entry.path, error))?;
+        self.recorder
+            .record(entry.scope, &entry.name, &entry.path, before);
         self.write_index(entry.scope)?;
         Ok(entry)
     }
@@ -584,7 +753,9 @@ impl Store {
             target = trash.join(format!("{stem}.{date}-{n}.md"));
             n += 1;
         }
+        let before = self.recorder.before(&entry.path);
         std::fs::rename(&entry.path, &target).map_err(|error| io(&entry.path, error))?;
+        self.recorder.record(scope, name, &entry.path, before);
         self.write_index(scope)?;
         Ok(Some(target))
     }
@@ -592,7 +763,7 @@ impl Store {
     /// The index lines agents always see, cut at `max_chars`. Private entries are left out.
     pub fn index(&self, max_chars: usize) -> String {
         let mut text = String::new();
-        for entry in self.list().into_iter().filter(|entry| !entry.private) {
+        for entry in self.current().into_iter().filter(|entry| !entry.private) {
             let line = format!(
                 "- {} ({}, {}): {}\n",
                 entry.name,
@@ -723,7 +894,8 @@ pub fn project_id(dir: &Path) -> String {
 }
 
 /// Today's date (UTC) as `YYYY-MM-DD`.
-fn today() -> String {
+/// Today, `YYYY-MM-DD`, in UTC.
+pub fn today() -> String {
     let days = imperium_api::time::unix_secs() / 86_400;
     // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
     let z = days as i64 + 719_468;

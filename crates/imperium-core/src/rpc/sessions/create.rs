@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use imperium_protocol::methods::{SessionBranchParams, SessionBranchResult};
+
 use imperium_protocol::methods::{EnvironmentInfo, SessionPrepareEnvelopeResult};
 
 use super::*;
@@ -47,6 +49,11 @@ impl Connection {
         })?;
         let (result, events) = self.create_session(params)?;
         self.created_sessions.insert(result.session_id.clone());
+        // Only the user's own connection may lead to the question: never a phone, a token
+        // holder, an agent's command or a server's client.
+        if self.user_only("set up the maths tool").is_ok() {
+            self.state.offer_cas_setup(&result.session_id);
+        }
         *c.subscription = Some(Subscription {
             session_id: result.session_id.clone(),
             events,
@@ -110,6 +117,10 @@ impl Connection {
             self.state.claim_release(session.id(), self.release_id);
         }
         let summary = self.state.summary(&session);
+        if let Some(environment) = &summary.environment_id {
+            self.state
+                .record_session_worktrees(environment, &summary.worktrees);
+        }
         let (warnings, caller_key) = self.session_create_warnings_and_key(&params, session.id());
         Ok((
             SessionCreateResult {
@@ -272,7 +283,7 @@ impl Connection {
         Err(create_error(CreateError::Worktree(why)))
     }
 
-    fn launch_session(
+    pub(in crate::rpc) fn launch_session(
         &self,
         params: &SessionCreateParams,
         options: SessionOptions,
@@ -359,7 +370,7 @@ impl Connection {
     }
 }
 
-fn invalid_params(message: impl Into<String>) -> ErrorObject {
+pub(super) fn invalid_params(message: impl Into<String>) -> ErrorObject {
     ErrorObject::new(codes::INVALID_PARAMS, message)
 }
 
@@ -387,4 +398,42 @@ fn create_error(error: CreateError) -> ErrorObject {
         CreateError::Start(_) => codes::INTERNAL_ERROR,
     };
     ErrorObject::new(code, error.to_string())
+}
+
+impl Connection {
+    /// `session.branch` of an imported session: the user's own call. The new session takes its
+    /// folders, permission mode, model and harness from the named environment and the user's
+    /// settings, as any new session there does; only the conversation comes from the bundle.
+    pub(super) fn fork_imported(
+        &self,
+        params: &SessionBranchParams,
+        picks: &[Option<String>],
+    ) -> Result<SessionBranchResult, ErrorObject> {
+        self.user_only("fork an imported session")?;
+        let environment_id = params.environment_id.clone().ok_or_else(|| {
+            invalid_params("name the environment to fork the imported session into")
+        })?;
+        let fork = self
+            .state
+            .plan_import_fork(&params.session_id, params.at, params.title.as_deref())
+            .map_err(invalid_params)?;
+        let (created, events) = self.create_session(SessionCreateParams {
+            environment_id: Some(environment_id),
+            worktree: params.worktree.then_some(true),
+            ..SessionCreateParams::default()
+        })?;
+        drop(events);
+        if let Err(error) = self
+            .state
+            .seed_import_fork(&created.session_id, &fork, picks)
+        {
+            let _ = self.state.delete_session(&created.session_id, true);
+            return Err(invalid_params(error));
+        }
+        Ok(SessionBranchResult {
+            session_id: created.session_id,
+            prompt: fork.prompt,
+            worktree: !created.worktrees.is_empty(),
+        })
+    }
 }

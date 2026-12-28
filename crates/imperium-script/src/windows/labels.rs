@@ -149,6 +149,12 @@ pub fn begin() -> Pending {
     Pending(())
 }
 
+/// Whether a labelling call is under way, so a starting program should wait for it.
+#[must_use]
+pub fn pending() -> bool {
+    PENDING.load(Ordering::SeqCst) != 0
+}
+
 /// Whether the daemon's folders carry their labels, so a worker may start. An error is the reason
 /// code mode is unavailable; it names the path that could not be labelled.
 pub fn status() -> Result<(), String> {
@@ -161,6 +167,10 @@ pub fn status() -> Result<(), String> {
 /// Labels each folder (made first if it does not exist) and records the outcome for
 /// [`status`]. A failure stays recorded until the daemon restarts, even if a later call
 /// succeeds for other folders.
+///
+/// A folder that kept changing while it was checked is left unmarked. It counts as passed for
+/// this start and is checked again at the next one. The closed access list, not the label, is
+/// what stops the worker.
 pub fn apply(folders: &[PathBuf]) -> Result<Vec<(PathBuf, Labelled)>, String> {
     let result = appcontainer::Closing::current().and_then(|closing| {
         folders
@@ -211,11 +221,13 @@ fn label_folder(folder: &Path, closing: &appcontainer::Closing) -> Result<Labell
     let set = set_label(folder, NO_READ_UP_LABEL)
         .map_err(|err| format!("cannot label {}: {err}", folder.display()));
     // Whatever the calls said, find the first path that is not covered: that is the one to name.
-    verify(folder, closing)?;
+    let settled = verify(folder, closing)?;
     set?;
     close?;
-    let access = access_of(folder).map_err(|err| format!("{}: {err}", folder.display()))?;
-    appcontainer::finish_closing(folder, &access, closing)?;
+    if settled {
+        let access = access_of(folder).map_err(|err| format!("{}: {err}", folder.display()))?;
+        appcontainer::finish_closing(folder, &access, closing)?;
+    }
     Ok(Labelled::Set)
 }
 
@@ -231,11 +243,54 @@ fn resolved(folder: &Path) -> io::Result<PathBuf> {
 
 /// Checks every file and folder under `root` (links in it are not followed) carries the label and
 /// is closed to the worker's container.
-fn verify(root: &Path, closing: &appcontainer::Closing) -> Result<(), String> {
+///
+/// The daemon goes on writing while it labels. A file written before the folder had its label and
+/// renamed while the label was passed down is missed by that and keeps no label, so one found
+/// with none is labelled here; it is reported when it still does not carry the label. An entry
+/// that is gone by the time it is read was renamed or removed: after such a walk, or one that had
+/// to label something, the folder is walked again for the new names, at most [`WALKS`] times.
+///
+/// Returns whether a walk met no change. When none did, what was read is covered but the folder
+/// must not be marked finished, so the next run checks it again.
+fn verify(root: &Path, closing: &appcontainer::Closing) -> Result<bool, String> {
+    for _ in 0..WALKS {
+        if !walk(root, closing)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// How often [`verify`] walks a folder that changes under it.
+const WALKS: usize = 3;
+
+/// One walk of [`verify`]; whether it met something that calls for another.
+fn walk(root: &Path, closing: &appcontainer::Closing) -> Result<bool, String> {
+    let mut changed = false;
     let mut pending = vec![root.to_path_buf()];
     while let Some(path) = pending.pop() {
-        let label = label_of(&path)
-            .map_err(|err| format!("cannot read the label of {}: {err}", path.display()))?;
+        // Only what the folder holds may vanish; the folder itself must be there.
+        let gone = |err: &io::Error| path != root && err.kind() == io::ErrorKind::NotFound;
+        let unread = |err: io::Error| format!("cannot read the label of {}: {err}", path.display());
+        let mut label = match label_of(&path) {
+            Ok(label) => label,
+            Err(err) if gone(&err) => {
+                changed = true;
+                continue;
+            }
+            Err(err) => return Err(unread(err)),
+        };
+        // No label at all, not one of its own that is too weak or closed to inheritance.
+        if label.is_empty() && path != root {
+            // A failure shows in the label read back.
+            let _ = set_label(&path, NO_READ_UP_LABEL);
+            changed = true;
+            label = match label_of(&path) {
+                Ok(label) => label,
+                Err(err) if gone(&err) => continue,
+                Err(err) => return Err(unread(err)),
+            };
+        }
         if !carries(&label, path == root) {
             return Err(format!(
                 "{} does not take the daemon's NO_READ_UP label ({label}); code mode needs \
@@ -244,8 +299,19 @@ fn verify(root: &Path, closing: &appcontainer::Closing) -> Result<(), String> {
                 path.display()
             ));
         }
-        let access = access_of(&path)
-            .map_err(|err| format!("cannot read the access list of {}: {err}", path.display()))?;
+        let access = match access_of(&path) {
+            Ok(access) => access,
+            Err(err) if gone(&err) => {
+                changed = true;
+                continue;
+            }
+            Err(err) => {
+                return Err(format!(
+                    "cannot read the access list of {}: {err}",
+                    path.display()
+                ));
+            }
+        };
         if closing.opens(&access) || (path == root && !appcontainer::is_protected(&access)) {
             return Err(format!(
                 "{} lets the worker's AppContainer in ({access}); code mode needs every file in \
@@ -254,11 +320,23 @@ fn verify(root: &Path, closing: &appcontainer::Closing) -> Result<(), String> {
                 path.display()
             ));
         }
-        let meta =
-            std::fs::symlink_metadata(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(err) if gone(&err) => {
+                changed = true;
+                continue;
+            }
+            Err(err) => return Err(format!("{}: {err}", path.display())),
+        };
         if meta.is_dir() && !meta.file_type().is_symlink() {
-            let entries = std::fs::read_dir(&path)
-                .map_err(|err| format!("cannot list {}: {err}", path.display()))?;
+            let entries = match std::fs::read_dir(&path) {
+                Ok(entries) => entries,
+                Err(err) if gone(&err) => {
+                    changed = true;
+                    continue;
+                }
+                Err(err) => return Err(format!("cannot list {}: {err}", path.display())),
+            };
             for entry in entries {
                 let entry =
                     entry.map_err(|err| format!("cannot list {}: {err}", path.display()))?;
@@ -268,7 +346,7 @@ fn verify(root: &Path, closing: &appcontainer::Closing) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+    Ok(changed)
 }
 
 /// Whether the SDDL label part `sddl` holds a mandatory label of at least Medium, effective on the
@@ -403,7 +481,10 @@ pub fn set_label(path: &Path, sddl: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::{
+        path::PathBuf,
+        sync::atomic::{AtomicBool, Ordering},
+    };
 
     use super::{Labelled, Outcomes, appcontainer, carries, label_folder, label_of};
 
@@ -522,5 +603,74 @@ mod tests {
         std::fs::write(&held, "secret").unwrap();
         assert_eq!(label_folder(&link, &closing), Ok(Labelled::Set));
         assert!(carries(&label_of(&held).unwrap(), false));
+    }
+
+    /// A file written before its folder was labelled keeps no label when it is renamed, so the
+    /// walk can meet one that the label's propagation missed: it is labelled, not reported.
+    #[test]
+    fn a_file_the_propagation_missed_is_labelled() {
+        let closing = appcontainer::Closing::current().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let outside = root.path().join("record.tmp");
+        std::fs::write(&outside, "secret").unwrap();
+        assert_eq!(label_folder(&data, &closing), Ok(Labelled::Set));
+        let record = data.join("record.sent.json");
+        std::fs::rename(&outside, &record).unwrap();
+        assert!(!carries(&label_of(&record).unwrap(), false));
+
+        assert_eq!(super::verify(&data, &closing), Ok(true));
+        assert!(carries(&label_of(&record).unwrap(), false));
+    }
+
+    /// The daemon writes records (a temporary file, renamed over the record) while its folders
+    /// are labelled: labelling succeeds and every record carries the label.
+    #[test]
+    fn a_record_written_while_the_folder_is_labelled_carries_the_label() {
+        let closing = appcontainer::Closing::current().unwrap();
+        for round in 0..20 {
+            let root = tempfile::tempdir().unwrap();
+            let data = root.path().join("data");
+            let sessions = data.join("sessions");
+            std::fs::create_dir_all(&sessions).unwrap();
+            for held in 0..50 {
+                std::fs::write(sessions.join(format!("{held}.jsonl")), "secret").unwrap();
+            }
+            let stop = AtomicBool::new(false);
+            let started = AtomicBool::new(false);
+            let labelled = std::thread::scope(|scope| {
+                for writer in 0..4 {
+                    let (stop, started, sessions) = (&stop, &started, &sessions);
+                    scope.spawn(move || {
+                        for n in 0.. {
+                            if stop.load(Ordering::SeqCst) {
+                                break;
+                            }
+                            let name = format!("w{writer}-{}", n % 40);
+                            let temporary = sessions.join(format!("{name}.sent.tmp"));
+                            // A write or rename may meet the walk's open handle; the daemon's
+                            // next send writes again.
+                            if std::fs::write(&temporary, "secret").is_ok() {
+                                let record = sessions.join(format!("{name}.sent.json"));
+                                let _ = std::fs::rename(&temporary, record);
+                            }
+                            started.store(true, Ordering::SeqCst);
+                        }
+                    });
+                }
+                while !started.load(Ordering::SeqCst) {
+                    std::thread::yield_now();
+                }
+                let labelled = label_folder(&data, &closing);
+                stop.store(true, Ordering::SeqCst);
+                labelled
+            });
+            assert_eq!(labelled, Ok(Labelled::Set), "round {round}");
+            for entry in std::fs::read_dir(&sessions).unwrap() {
+                let path = entry.unwrap().path();
+                let label = label_of(&path).unwrap();
+                assert!(carries(&label, false), "{}: {label}", path.display());
+            }
+        }
     }
 }

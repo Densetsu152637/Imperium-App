@@ -87,10 +87,11 @@ function BrowseBody({ s, a }: { s: PluginsState; a: BodyActions }) {
 }
 
 /** Installed: the plugins, the skills awaiting approval, and the scope. */
-function InstalledBody({ s, a, environmentName, server }: { s: PluginsState; a: BodyActions; environmentName: string | null; server: boolean }) {
+function InstalledBody({ s, a, environmentName, server, only }: { s: PluginsState; a: BodyActions; environmentName: string | null; server: boolean; only?: "skills" | "trust" }) {
   const { installed, skills, query, scope, environment, busy, blocked, api } = s;
   return (
     <InstalledView
+      only={only}
       result={installed}
       skills={skills}
       query={query}
@@ -116,7 +117,7 @@ function InstalledBody({ s, a, environmentName, server }: { s: PluginsState; a: 
 }
 
 /** What the open tab shows (the trust view and a connection-less notice come first). */
-export function PluginsBody({ s, a, connected, environmentName, server }: { s: PluginsState; a: BodyActions; connected: boolean; environmentName: string | null; server: boolean }) {
+export function PluginsBody({ s, a, connected, environmentName, server, only }: { s: PluginsState; a: BodyActions; connected: boolean; environmentName: string | null; server: boolean; /** The Skills and Trust tabs: the installed view cut to them. */ only?: "skills" | "trust" }) {
   const { trust, tab, busy, marketplaces, draft } = s;
   if (!connected) return <EmptyState icon={Puzzle} title="Not connected" body="Connect to Imperium Core to manage plugins." />;
   if (trust && (!server || trust.action !== "approve")) return <TrustBody s={s} a={a} trust={trust} server={server} />;
@@ -136,5 +137,5 @@ export function PluginsBody({ s, a, connected, environmentName, server }: { s: P
       />
     );
   }
-  return <InstalledBody s={s} a={a} environmentName={environmentName} server={server} />;
+  return <InstalledBody s={s} a={a} environmentName={environmentName} server={server} only={only} />;
 }

@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    branches-ignore: ['release/**']
     # ready_for_review starts the full run of a draft (a draft runs detect, lint and docs only); a
     # label change re-runs it, so the `security` label (Windows and Linux both required) takes effect.
     # edited re-runs it on a base change, so a pull request moved out of a release train is gated for
@@ -36,6 +37,7 @@ jobs:
       rust: ${{ steps.detect.outputs.rust }}
       web: ${{ steps.train.outputs.full == 'true' || github.base_ref == 'main' || steps.detect.outputs.web == 'true' }}
       python: ${{ steps.detect.outputs.python }}
+      python_media_models: ${{ steps.train.outputs.full == 'true' || github.base_ref == 'main' || steps.detect.outputs.python_media_models == 'true' }}
       python_cas: ${{ steps.train.outputs.full == 'true' || github.base_ref == 'main' || steps.detect.outputs.python_cas == 'true' }}
       presence: ${{ steps.train.outputs.full == 'true' || github.base_ref == 'main' || steps.detect.outputs.presence == 'true' }}
       server: ${{ steps.train.outputs.full == 'true' || github.base_ref == 'main' || steps.detect.outputs.server == 'true' }}
@@ -67,7 +69,11 @@ jobs:
           bash scripts/ci/test-check-nsis-hooks.sh
           bash scripts/ci/test-failed-jobs.sh
           bash scripts/ci/test-build-matrix.sh
+          bash scripts/ci/test-check-glibc-baseline.sh
           bash scripts/ci/test-check-protocol.sh
+          bash scripts/ci/test-kani-guard.sh
+          bash scripts/ci/test-check-cloud-hosts.sh
+          python3 scripts/ci/check-cloud-hosts.py
       - id: detect
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -108,13 +114,19 @@ jobs:
       - uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
         with:
           globs: "**/*.md"
+      - name: Link check fixture tests
+        run: python3 scripts/ci/test-check-links.py
       # Offline, with nothing to download: GitHub's release downloads were failing on runners.
       - name: Check relative links
         run: python3 scripts/ci/check-links.py .
       # Lines of code per crate and kind, in the job summary. Steps of this job, which every pull
       # request runs, rather than a job of its own.
+      - name: No default relay host outside its one definition
+        run: bash scripts/ci/test-check-relay-host.sh && bash scripts/ci/check-relay-host.sh .
       - name: Lines-of-code report tests
-        run: node --test scripts/ci/loc-report.test.mjs
+        run: node --test scripts/ci/loc-report.test.mjs scripts/knob-prompt.test.mjs scripts/ncm-pin.test.mjs
+      - name: Lookup evaluation runner tests
+        run: node --test tools/lookup-eval/lookup-eval.test.mjs
       - name: Lines of code by crate and kind
         run: node scripts/ci/loc-report.mjs
 
@@ -142,6 +154,7 @@ jobs:
           bash scripts/ci/test-experimental-publish.sh
           bash scripts/ci/test-experimental-prepare.sh
           bash scripts/ci/test-experimental-report.sh
+          bash scripts/ci/test-publish-image.sh
 
   # Rust format and clippy fail fast before the test legs start.
   lint:
@@ -219,6 +232,15 @@ jobs:
       # seccomp profile must let its calls through (see scripts/ci/landlock-docker-probe.sh).
       - if: runner.os == 'Linux'
         run: bash scripts/ci/landlock-docker-probe.sh
+      # The container sandbox's tests use this image and never pull one themselves.
+      - if: runner.os == 'Linux'
+        run: docker pull debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+      # The headless code mode tests run real programs in the worker.
+      - name: Build the script worker
+        shell: bash
+        run: |
+          cargo build --locked -p imperium-script-worker
+          echo "IMPERIUM_SCRIPT_WORKER=$PWD/target/debug/imperium-script${{ runner.os == 'Windows' && '.exe' || '' }}" >> "$GITHUB_ENV"
       - shell: bash
         env:
           # The OS isolation tier's tests must run here (bubblewrap, Seatbelt), not skip.
@@ -229,20 +251,42 @@ jobs:
           # The throwaway sandbox's escape suite must run where it has a backend (bubblewrap,
           # Seatbelt), not skip.
           IMPERIUM_REQUIRE_THROWAWAY: ${{ runner.os == 'Windows' && '0' || '1' }}
+          # The container sandbox's tests must run where CI has Docker, not skip.
+          IMPERIUM_REQUIRE_CONTAINER: ${{ runner.os == 'Linux' && '1' || '0' }}
           # The real-browser tests (the proxy's, an `off` context's own proxy among them) use the
           # Chrome the hosted runners have installed, and fail rather than skip without it.
           IMPERIUM_REQUIRE_BROWSER: '1'
           # Hosted Windows runners have no Windows Hello, so its presence check raises no prompt.
           IMPERIUM_TEST_WINDOWS_HELLO: ${{ runner.os == 'Windows' && '1' || '0' }}
         run: bash scripts/check-rust.sh
-      # The headless tests read the same flag, and a headless run has no backend on Windows yet, so
-      # there the suite is required on its own. It opens the runner's Python to the AppContainer.
+      # The maths tool over a real environment inside the real confinement. Until uv's digests are
+      # in runtimes/cas.env there is nothing to set up, and the step says so.
+      - name: Cache of the CAS environment
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cas-data
+          key: cas-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtimes/cas.env', 'sidecars/cas.lock.json') }}
+      - name: Maths tool under confinement
+        shell: bash
+        env:
+          IMPERIUM_CAS_DATA: ${{ runner.temp }}/cas-data
+        run: |
+          if grep -Eq '^UV_SHA256_[a-z0-9_]+=$' runtimes/cas.env; then
+            echo "::warning::runtimes/cas.env lacks uv digests; the maths tool was not tested"
+          else
+            IMPERIUM_REQUIRE_CAS=1 cargo test --locked -p imperium-core --test cas_tool -- --nocapture
+          fi
+      # The workspace's tests do not require the sandbox on Windows, so the escape suite (which
+      # opens the runner's Python to the AppContainer) and the headless tests are required here.
       - name: Throwaway sandbox escape suite (AppContainer)
         if: runner.os == 'Windows'
         shell: bash
         env:
           IMPERIUM_REQUIRE_THROWAWAY: '1'
-        run: cargo test --locked -p imperium-sandbox --test escape -- --nocapture --test-threads=1
+        run: |
+          cargo test --locked -p imperium-sandbox --test escape -- --nocapture --test-threads=1
+          cargo test --locked -p imperium-cli --test headless_eval -- --test-threads=1
+          cargo test --locked -p imperium-cli --test sandbox_exec_windows
 
   # A pull request into a release train runs lint and typechecking only.
   web:
@@ -333,6 +377,34 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: bash scripts/check-python.sh
 
+  # The real Kokoro speech pipeline on CPU: the pinned weights and English voices are cached, and
+  # synthesis runs with the network blocked.
+  python-media-models:
+    needs: detect
+    if: needs.detect.outputs.python_media_models == 'true' && needs.detect.outputs.code == 'true' && needs.detect.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMPERIUM_MEDIA_MODELS: ${{ github.workspace }}/.hf-kokoro
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .hf-kokoro
+          key: kokoro-${{ hashFiles('sidecars/media/src/imperium_media/pipelines/kokoro.py') }}
+      - run: uv sync --locked --extra torch-cpu
+        working-directory: sidecars/media
+      - run: uv run --no-sync python -m imperium_media.download
+        working-directory: sidecars/media
+      - run: uv run --no-sync pytest tests/models
+        working-directory: sidecars/media
+        env:
+          HF_HUB_OFFLINE: "1"
+
   # The CAS sidecar's limits and sandbox are per OS, so its checks run on all three.
   python-cas:
     needs: detect
@@ -351,6 +423,16 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - shell: bash
         run: bash scripts/check-python.sh cas
+      # The worker eval scorer spawns processes and checks paths, so its tests run on each OS too.
+      - shell: bash
+        run: uv run --no-project python -I harnesses/scripts/test_worker_eval.py
+      # The tool's schema table is the pinned package's own listing.
+      - name: CAS function table matches the package
+        shell: bash
+        run: >-
+          uv run --no-project python -c "import sys; sys.path.insert(0, 'sidecars/cas/src');
+          from imperium_cas.cli import listing;
+          sys.exit(listing(True) != open('crates/imperium-tools/src/cas_functions.json', encoding='utf-8').read())"
 
   # The server image (deploy/server): each architecture builds its release binaries natively, builds
   # the image from them, checks the image and the compose files, and starts the compose stack with
@@ -363,8 +445,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The release's own builders (build-matrix.sh), never `ubuntu-latest`: that label moves to
+          # a new Ubuntu whose glibc is newer than the image's (check-glibc-baseline.sh).
           - arch: amd64
-            runner: ubuntu-latest
+            runner: ubuntu-22.04
             platform: linux-x64
             rust_target: x86_64-unknown-linux-gnu
           - arch: arm64
@@ -402,6 +486,8 @@ jobs:
       - run: bash scripts/ci/install-linux-deps.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # Objects compiled on one Ubuntu are never linked on another.
+          key: ${{ matrix.runner }}
           # Only experimental and main write the cache; a pull request restores it (the repository's
           # cache quota is shared, and a pull request's own caches evict the ones every run reads).
           save-if: ${{ github.ref == 'refs/heads/experimental' || github.ref == 'refs/heads/main' }}
@@ -436,51 +522,13 @@ jobs:
           # Compose interpolates every file on each command, `down` included: export it for both.
           export LLAMACPP_MODEL=model.gguf
           docker compose -f docker-compose.yml -f docker-compose.llamacpp.yml \
-            run --rm --no-deps imperium imperium config explain endpoints.llamacpp.base_url | tee /tmp/explain
+            run --rm --no-deps imperium imperium config explain endpoints.llama_server.base_url | tee /tmp/explain
           grep -q 'http://llamacpp:8080/v1' /tmp/explain
           docker compose -f docker-compose.yml -f docker-compose.llamacpp.yml down --volumes --remove-orphans
-      # The image built above, started as an operator starts it, with a token made for this run.
-      - name: Start the server stack
-        working-directory: deploy/server
-        env:
-          IMPERIUM_IMAGE_TAG: ci
-          COMPOSE_FILE: docker-compose.yml:docker-compose.tls.yml:docker-compose.ci.yml
-        run: |
-          set -euo pipefail
-          (umask 077 && head -c 32 /dev/urandom | base64 | tr -d '\n' > secrets/imperium-remote-token)
-          echo "::add-mask::$(cat secrets/imperium-remote-token)"
-          # The daemon runs as this account, so it can read the token and owns its socket folder.
-          IMPERIUM_UID="$(id -u)"
-          IMPERIUM_GID="$(id -g)"
-          export IMPERIUM_UID IMPERIUM_GID
-          docker compose up --detach --wait --wait-timeout 180
-          container="$(docker compose ps --quiet imperium)"
-          health="$(docker inspect --format '{{.State.Health.Status}}' "$container")"
-          if [ "$health" != healthy ]; then
-            echo "::error::the server is $health, not healthy"
-            exit 1
-          fi
-          if docker compose exec -T imperium touch /usr/x; then
-            echo "::error::/usr is writable in the running server"
-            exit 1
-          fi
-      - name: Server logs
-        if: failure()
-        working-directory: deploy/server
-        env:
-          IMPERIUM_IMAGE_TAG: ci
-          COMPOSE_FILE: docker-compose.yml:docker-compose.tls.yml:docker-compose.ci.yml
-        run: |
-          # Without the token file the stack was never started.
-          if [ -f secrets/imperium-remote-token ]; then docker compose logs --tail 200; fi
-      - name: Stop the server stack
-        if: always()
-        working-directory: deploy/server
-        env:
-          IMPERIUM_IMAGE_TAG: ci
-          COMPOSE_FILE: docker-compose.yml:docker-compose.tls.yml:docker-compose.ci.yml
-        run: |
-          if [ -f secrets/imperium-remote-token ]; then docker compose down --volumes --remove-orphans; fi
+      # The image built above, started as an operator starts it: the same smoke test a release runs
+      # before it pushes (image.yml).
+      - name: Smoke test the server stack
+        run: bash scripts/ci/smoke-server.sh ci dist
 
   # Plugin approval end to end for merge-train pushes and changes touching the presence check.
   presence-e2e:
@@ -639,6 +687,18 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         run: cargo test --locked -p imperium-limits -- --nocapture --test-threads=1 2>&1 | tee limits.log
+      # What a unit adds to starting a process and a hook: printed, never a pass or fail bound
+      # (docs/05 'Resource caps').
+      - name: Spawn time with and without a unit (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          IMPERIUM_REQUIRE_CGROUP: "1"
+        run: bash scripts/ci/limits-cgroup.sh cargo test --locked -p imperium-limits --test spawn_time -- --ignored --nocapture
+      - name: Spawn time with and without a unit
+        if: runner.os != 'Linux'
+        shell: bash
+        run: cargo test --locked -p imperium-limits --test spawn_time -- --ignored --nocapture
 
   # The CAS confinement profile on a second Linux kernel and userland. Ubuntu 24.04 restricts
   # unprivileged user namespaces through AppArmor, so bubblewrap may not run there: the test then
@@ -732,14 +792,35 @@ jobs:
           # cache quota is shared, and a pull request's own caches evict the ones every run reads).
           save-if: ${{ github.ref == 'refs/heads/experimental' || github.ref == 'refs/heads/main' }}
       - run: cargo build --locked -p imperium-core
+      # That daemon has default features, so not the `pool` one, which every test build has.
+      - run: python3 scripts/ci/default-build-pool.py
       - run: bash scripts/ci/limits-dbus.sh
 
   # Work lands on experimental; main only takes experimental, once it has been released there.
   source:
     name: source branch
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
+      # The pull request's merge commit and its first parent, the base branch as merged.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # The base branch's copy of the guard runs, so a pull request cannot edit its own check.
+      - name: Kani bounds, assumptions and stubs
+        if: github.event_name == 'pull_request'
+        env:
+          KANI_REVIEW: ${{ contains(github.event.pull_request.labels.*.name, 'kani-review') }}
+        run: |
+          if ! git cat-file -e HEAD^1:scripts/ci/kani-guard.sh 2>/dev/null; then
+            git rev-parse --verify --quiet HEAD^1 >/dev/null
+            echo "::notice::The base branch has no Kani guard yet."
+            exit 0
+          fi
+          git show HEAD^1:scripts/ci/kani-guard.sh > "$RUNNER_TEMP/kani-guard.sh"
+          bash "$RUNNER_TEMP/kani-guard.sh" HEAD^1 HEAD
       - name: Only experimental merges into main
         env:
           BASE: ${{ github.base_ref }}
@@ -806,7 +887,7 @@ jobs:
   gate:
     name: CI gate${{ (github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) && ' (staging)' || startsWith(github.base_ref, 'release/') && ' (release train)' || '' }}
     if: ${{ always() && !(github.event_name == 'pull_request' && github.base_ref == 'experimental') }}
-    needs: [detect, docs, workflows, lint, rust, deny, remote-proto-fuzz, script-worker, limits, limits-dbus, confine-24, sandbox-noble, web, web-e2e, python, python-cas, presence-e2e, harnesses, server, source]
+    needs: [detect, docs, workflows, lint, rust, deny, remote-proto-fuzz, script-worker, limits, limits-dbus, confine-24, sandbox-noble, web, web-e2e, python, python-media-models, python-cas, presence-e2e, harnesses, server, source]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -831,7 +912,7 @@ jobs:
   gate-any-os:
     name: CI gate (experimental)
     if: ${{ always() && github.event_name == 'pull_request' && github.base_ref == 'experimental' }}
-    needs: [detect, lint, docs, workflows, web, python, harnesses, source]
+    needs: [detect, lint, docs, workflows, web, python, python-media-models, harnesses, source]
     runs-on: ubuntu-latest
     timeout-minutes: 130
     permissions:

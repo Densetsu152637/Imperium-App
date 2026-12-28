@@ -12,7 +12,7 @@ Fixes #
 
 <!--
 Tick one box and delete the other.
-Node PR into the current release/<version> train: before merge into the train, the fast checks must be green (in this repository: the Docs workflow's Ubuntu jobs and its gate), security changes included.
+Node PR into the current release/<version> train: before merge into the train, the fast checks must be green (in this repository: the Docs workflow's Ubuntu jobs and its gate), security changes included; under local-proof merge evidence an ordinary PR instead carries its local-proof receipt and does not wait.
 Train PR into <integration branch>: the full suite must be green on the train head (in this repository: every test and trace step of the Docs workflow in .github/workflows/docs.yml).
 -->
 
@@ -26,7 +26,7 @@ Train PR into <integration branch>: the full suite must be green on the train he
 ## Validation
 
 <!--
-Node PR: the fast checks must be green before merge into the train (in this repository: node scripts/check-docs.mjs and node --test tests/check-docs). List each one and its result.
+Node PR: the fast checks must be green before merge into the train (in this repository: node scripts/check-docs.mjs and node --test tests/check-docs); under local-proof merge evidence an ordinary PR instead carries its local-proof receipt. List each one and its result.
 Train PR: the full suite must be green on the train head (in this repository: every test and trace step of the Docs workflow in .github/workflows/docs.yml). List each one and its result.
 -->
 

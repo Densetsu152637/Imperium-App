@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use imperium_api::ChatMessage;
 use imperium_api::{AcquireError, Availability, LocalModels, LocalRequest, Priority};
-use imperium_engine::{ChatClients, ChatRequest, Endpoint, ResolvedModel, Session};
+use imperium_engine::{ChatRequest, Endpoint, ResolvedModel, Session};
 use imperium_protocol::methods::SESSION_UPDATED;
 use imperium_protocol::session::{AgentEvent, ROOT_AGENT, SessionEvent};
 use tokio::sync::broadcast;
@@ -181,7 +181,7 @@ impl DaemonState {
     }
 
     /// The local runtime, as models are asked through it.
-    fn local_models_handle(&self) -> Option<Arc<dyn LocalModels>> {
+    pub(crate) fn local_models_handle(&self) -> Option<Arc<dyn LocalModels>> {
         self.local.get().map(|local| {
             let supervisor: Arc<dyn LocalModels> = local.supervisor.clone();
             supervisor
@@ -262,6 +262,15 @@ pub(super) fn watch(
         let Some(state) = daemon.upgrade() else {
             return;
         };
+        // A workflow run is listed by its workflow and its first message is its arguments: a
+        // title model call would be one outside the run's caps.
+        let run = state.session(&session_id).is_some_and(|session| {
+            state.summary(&session).kind.as_deref()
+                == Some(imperium_protocol::methods::WORKFLOW_SESSION_KIND)
+        });
+        if run {
+            return;
+        }
         let message = message.unwrap_or_default();
         let title = match generate(&state, &session_id, &message, &reply).await {
             Some(title) => title,
@@ -337,6 +346,7 @@ async fn generate(
                         prompt_tokens: Some(512),
                         uncapped: false,
                         extra_reply: 0,
+                        expected_prompt: None,
                     },
                 )
                 .await;
@@ -359,8 +369,13 @@ async fn generate(
         } else {
             (model.endpoint.clone(), None)
         };
-        let client =
-            ChatClients::default().build(&model.kind, &reqwest::Client::new(), endpoint)?;
+        // A title written by a hosted model is filtered and recorded as the session's turns are.
+        let secrets = Arc::new(crate::export::redaction::SessionSecrets {
+            state: state.me.clone(),
+            session_id: session_id.to_string(),
+        });
+        let journal = Some(state.journal_path(session_id));
+        let client = imperium_engine::model_client(&model, endpoint, secrets, journal)?;
         let max_tokens = lease
             .as_ref()
             .and_then(|lease| lease.max_tokens)
@@ -378,10 +393,27 @@ async fn generate(
             thinking_off: model.local,
             ..imperium_models::RequestSeam::default()
         };
+        // A title on an Imperium Cloud model is held against the caps like any other call.
+        let held = crate::cloud::caps::reserve(
+            state,
+            session_id,
+            &model.spec,
+            serde_json::to_vec(&messages).map_or(0, |body| body.len() as u64 / 2),
+            request.max_tokens,
+        )
+        .map_err(|stop| tracing::info!(session = %session_id, %stop, "no generated title"))
+        .ok()?;
         let completion = client
             .stream_seam(request, &seam, &mut |_| {})
             .await
             .map(|sent| sent.completion);
+        if let Some(hold) = held.hold {
+            let charged = match &completion {
+                Ok(done) => done.usage.and_then(|usage| usage.charged),
+                Err(error) => error.charged(),
+            };
+            crate::cloud::caps::release(state, hold, charged.map(|charged| charged.micro));
+        }
         drop(lease);
         // A title on an Imperium Cloud model is a charged call: it is booked like the
         // session's own calls, and a used-up budget stops it before it is made (above).
@@ -404,8 +436,9 @@ async fn generate(
                         source: state.budgets().source_of(session_id),
                         spec: model.spec.clone(),
                         tokens: usage.prompt_tokens.saturating_add(usage.completion_tokens),
-                        cost_usd: usage.cost(None),
+                        cost_usd: usage.cost(model.pricing.as_ref()),
                         currency: usage.charged.map(|c| c.currency.code().to_string()),
+                        ..Default::default()
                     },
                     Some(session_id),
                 );

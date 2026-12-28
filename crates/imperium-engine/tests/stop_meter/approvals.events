@@ -1,0 +1,45 @@
+finish-reserve/3 finish-reserve vectors-3 approvals
+node root - 100,-,-,-,- 4 40
+node review root -,-,-,-,- - -
+required final review 30,0,0,1,0 0 0
+subject suppressed review final approval - - -
+subject alternate review final approval - - -
+subject initial review - open - - -
+subject parallel review - approval - - -
+subject delayed review - approval - - -
+
+event approvals/01 0 grant denied suppressed 30,0,0,1,0 6,6,6,6 guarded | granted 0
+event approvals/02 0 queue denied | pending 0
+event approvals/03 0 send denied | wrong-phase 0
+event approvals/04 1 approval denied deny | approval-denied 1
+event approvals/05 1 grant fresh suppressed 31,0,0,1,0 5,5,5,5 guarded | approval-denied 1
+event approvals/06 1 send fresh | bad-binding 1
+event approvals/07 1 grant source initial 10,0,0,1,0 6,6,6,6 guarded | granted 1
+event approvals/08 1 queue source | ready 1
+event approvals/09 2 send source | sent 1
+event approvals/10 3 transfer source review approvals/09 3 10,0,0,1,0 blocked suppressed 30,0,0,1,0 | settled/approval-denied 2
+event approvals/11 3 send blocked | bad-binding 2
+event approvals/12 3 approval denied allow | approval-denied 2
+event approvals/13 3 finish | incomplete 2
+event approvals/14 3 grant parallel-a parallel 5,0,0,1,0 6,6,6,6 guarded | granted 2
+event approvals/15 3 grant parallel-b parallel 5,0,0,1,0 6,6,6,6 guarded | granted 2
+event approvals/16 3 queue parallel-a | pending 2
+event approvals/17 3 queue parallel-b | pending 2
+event approvals/18 4 approval parallel-b allow | ready 2
+event approvals/19 4 approval parallel-a deny | approval-denied 3
+event approvals/20 4 send parallel-b | approval-denied 3
+event approvals/21 4 grant next-source initial 10,0,0,1,0 6,6,6,6 guarded | granted 3
+event approvals/22 4 queue next-source | ready 3
+event approvals/23 5 send next-source | sent 3
+event approvals/24 6 transfer next-source review approvals/23 6 10,0,0,1,0 distinct alternate 30,0,0,1,0 | transferred 4
+event approvals/25 6 queue distinct | pending 4
+event approvals/26 6 send distinct | wrong-phase 4
+event approvals/27 7 approval distinct allow | ready 4
+event approvals/28 7 send distinct | sent 4
+event approvals/29 8 receipt distinct review approvals/28 8 30,0,0,1,0 success | settled 5
+event approvals/30 8 finish | complete 5
+event approvals/31 8 grant late delayed 10,0,0,1,0 1,1,1,1 guarded | granted 5
+event approvals/32 8 queue late | pending 5
+event approvals/33 11 approval late deny | approval-denied 6
+event approvals/34 11 grant newer delayed 10,0,0,1,0 1,1,1,1 guarded | approval-denied 6
+event approvals/35 11 finish | complete 6

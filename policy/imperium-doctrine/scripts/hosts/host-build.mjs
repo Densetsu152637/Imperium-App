@@ -8,12 +8,12 @@
 //   --root <dir>  repository root (defaults to this checkout), used by the tests
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { tierProblemsFor } from './adapters/index.mjs';
 import { lintPackages } from './lib/lint.mjs';
 import { MANIFEST_NAME, verifyInstall } from './lib/install.mjs';
 import { LOCK_NAME, buildPackage, verifyLock } from './lib/pack.mjs';
 import { DEFAULT_ROOT, loadRegistry } from './lib/registry.mjs';
+import { isMain } from '../hooks/lib/hook-io.mjs';
 
 const flag = (argv, name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
 
@@ -69,7 +69,7 @@ export function run(argv) {
   return { code: 2, out: 'usage: host-build.mjs --list | --check | --lint [--pack-dir <dir>] | --build [--host <id>] [--out <dir>] [--tiers <file>] | --verify <dir> [--root <dir>]\n' };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const { code, out } = run(process.argv.slice(2));
   process.stdout.write(out);
   process.exitCode = code;

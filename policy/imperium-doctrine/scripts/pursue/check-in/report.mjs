@@ -44,7 +44,7 @@ function formatImperium(rows, at) {
 
 function formatPool({ revision, host, free, offers, followUps }) {
   return [
-    host + ' | free slots ' + free + ' | plan revision ' + revision,
+    host + (free === null ? ' | no task cap reported' : ' | free slots ' + free) + ' | plan revision ' + revision,
     ...offers.map(({ kind, node, profile, model, reason }) => kind === 'dispatch'
       ? 'dispatch ' + node + ' as ' + profile + ', ' + model + ' (advisory)'
       : 'propose ' + node + ': ' + POOL_PROPOSALS[reason]),

@@ -1,0 +1,22 @@
+finish-reserve/3 finish-reserve vectors-3 producer-peer-first
+node root - 100,-,-,-,- 4 45
+node tool root -,-,-,-,- - -
+node review root -,-,-,-,- - -
+node peer root -,-,-,-,- - -
+required final review 30,0,0,1,0 0 0
+subject review review final open - - -
+subject lookup tool - open final 65,0,0,1,0 12
+subject sibling peer - open - - -
+
+event producer-peer-first/01 0 grant peer sibling 50,0,0,1,0 4,4,4,4 guarded | granted 0
+event producer-peer-first/02 0 queue peer | ready 0
+event producer-peer-first/03 1 send peer | sent 0
+event producer-peer-first/04 2 receipt peer peer producer-peer-first/03 2 50,0,0,1,0 success | settled 1
+event producer-peer-first/05 2 grant lookup lookup 0,0,0,0,1 4,4,4,4 guarded | denied-cap:root:tokens 1
+event producer-peer-first/06 2 send lookup | bad-binding 1
+event producer-peer-first/07 2 ledger root | ledger:50,0,0,1,0/0,0,0,0,0/30,0,0,1,0/0/1/0 1
+event producer-peer-first/08 2 grant completion review 30,0,0,1,0 4,4,4,4 guarded | granted 1
+event producer-peer-first/09 2 queue completion | ready 1
+event producer-peer-first/10 3 send completion | sent 1
+event producer-peer-first/11 4 receipt completion review producer-peer-first/10 4 30,0,0,1,0 success | settled 2
+event producer-peer-first/12 4 finish | complete 2

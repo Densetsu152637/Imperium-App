@@ -17,12 +17,14 @@ use imperium_protocol::methods::BrowserAction;
 use serde_json::{Value, json};
 
 use super::conn::{Conn, LiveGuard};
+use super::fetch_guard::{self, Judge};
 use super::find::{self, FindModel};
 use super::host::{ProcessHost, refuse_downloads_in};
 use super::page_model::{
     self, DEFAULT_DEPTH, Filter, MAX_DEPTH, MAX_OUTPUT, Page, RefMap, STYLES, TreeRequest, Viewport,
 };
 use super::proxy::{Proxy, ProxyConfig};
+use super::screencast::Screencast;
 use super::{
     DOWNLOAD_POLL, LOAD_TIMEOUT, MAX_PENDING_DOWNLOADS, MAX_TABS, PendingDownload, REQUEST_TIMEOUT,
     TabInfo, View,
@@ -59,6 +61,12 @@ pub struct Browser {
     runtime_on: Vec<String>,
     /// The proxy of a context of its own, which ends with it.
     _proxy: Option<Proxy>,
+    /// This session's place in the process's site guards, once it has one.
+    guard: Option<u64>,
+    /// The console and request log, with `browser.diagnostics`.
+    pub(super) diagnostics: Option<super::diagnostics::Log>,
+    /// A page read in this context held a credential field: `browser_eval` stays refused.
+    pub(super) saw_credential: bool,
     /// When a tool last used this browser, for closing it when idle.
     last_used: Instant,
     /// The tabs and context are already closed.
@@ -148,6 +156,9 @@ impl Browser {
             world: None,
             runtime_on: Vec::new(),
             _proxy: None,
+            guard: None,
+            diagnostics: None,
+            saw_credential: false,
             last_used: Instant::now(),
             closed: false,
             _live: live,
@@ -168,6 +179,9 @@ impl Browser {
                 .is_some_and(|frame| targets.contains(&frame))
         });
         self.conn.forget_attached(&self.session);
+        if let Some(owner) = self.guard.take() {
+            self.guards().remove(owner);
+        }
         if self.conn.closed() {
             return;
         }
@@ -184,6 +198,86 @@ impl Browser {
             }
         }
         self.tabs.clear();
+    }
+
+    fn guards(&self) -> std::sync::MutexGuard<'_, fetch_guard::State> {
+        self.conn
+            .guards()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether this session's requests are judged by `judge` already.
+    pub(crate) fn guarded(&self) -> bool {
+        self.guard.is_some()
+    }
+
+    /// Judges every document request of this session's tabs, popups, frames and workers by
+    /// `judge`. Fails rather than leave the active tab unjudged.
+    pub(crate) async fn guard(&mut self, judge: Judge) -> Result<(), String> {
+        let context = self.isolated.then(|| self.context.clone());
+        let owner = self.guards().add(judge, context.as_deref());
+        for tab in &self.tabs {
+            self.guards().tab(owner, &tab.target, tab.label);
+        }
+        self.guard = Some(owner);
+        let done = self.begin_guarding().await;
+        self.note_active_session();
+        if done.is_err() {
+            self.guard = None;
+            self.guards().remove(owner);
+        }
+        done
+    }
+
+    /// Tells the guard which tab the active session is.
+    fn note_active_session(&self) {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.label == self.active) {
+            self.guards().attached(&self.session, &tab.target);
+        }
+    }
+
+    async fn begin_guarding(&mut self) -> Result<(), String> {
+        if self.conn.start_guarding() {
+            // Targets of the whole process: popups, workers, and the tabs already open.
+            self.conn
+                .call(
+                    REQUEST_TIMEOUT,
+                    None,
+                    "Target.setAutoAttach",
+                    fetch_guard::auto_attach(),
+                )
+                .await?;
+        }
+        self.guard_session(REQUEST_TIMEOUT).await
+    }
+
+    /// Turns the pauses on for the active tab's session and waits for that, so nothing the
+    /// agent does in it goes unjudged.
+    async fn guard_session(&mut self, limit: Duration) -> Result<(), String> {
+        self.call_within(limit, "Fetch.enable", fetch_guard::patterns())
+            .await?;
+        self.call_within(limit, "Target.setAutoAttach", fetch_guard::auto_attach())
+            .await?;
+        Ok(())
+    }
+
+    /// The requests refused since the last look: each URL and why.
+    pub(crate) fn take_refused(&mut self) -> Vec<(String, String)> {
+        match self.guard {
+            Some(owner) => self.guards().take_refused(owner),
+            None => Vec::new(),
+        }
+    }
+
+    /// The context's id, for a browser-wide call about a context of the session's own.
+    pub(super) fn isolated_context(&self) -> Option<&str> {
+        self.isolated.then_some(self.context.as_str())
+    }
+
+    /// A call to the browser itself rather than to a tab.
+    pub(super) async fn browser_call(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.conn.call(LOAD_TIMEOUT, None, method, params).await
     }
 
     /// Whether the start-up warm-up ran: the browser opened its throwaway page.
@@ -233,7 +327,7 @@ impl Browser {
     }
 
     /// `call`, giving up when the browser is silent for `limit`.
-    async fn call_within(
+    pub(super) async fn call_within(
         &mut self,
         limit: Duration,
         method: &str,
@@ -372,6 +466,17 @@ impl Browser {
             info["url"].as_str().unwrap_or_default().to_string(),
             info["title"].as_str().unwrap_or_default().to_string(),
         ))
+    }
+
+    /// A live picture of the active tab; it streams until dropped. Only for the user's own
+    /// pane: the frames are not blacked out.
+    pub async fn screencast(&mut self) -> Result<Screencast, String> {
+        Screencast::open(
+            Arc::clone(&self.conn),
+            self.session.clone(),
+            super::REQUEST_TIMEOUT,
+        )
+        .await
     }
 
     /// The current URL, title, and a screenshot.
@@ -515,6 +620,9 @@ impl Browser {
             self.close_target(target).await;
         }
         for (label, target) in &changes.opened {
+            if let Some(owner) = self.guard {
+                self.guards().tab(owner, target, *label);
+            }
             let url = listed
                 .iter()
                 .find(|tab| tab.id == *target)
@@ -615,6 +723,9 @@ impl Browser {
             .to_string();
         let label = self.next_tab;
         self.next_tab += 1;
+        if let Some(owner) = self.guard {
+            self.guards().tab(owner, &id, label);
+        }
         self.tabs.push(TabRec { label, target: id });
         self.attach(label).await?;
         Ok(label)
@@ -655,6 +766,9 @@ impl Browser {
             .to_string();
         let previous = std::mem::replace(&mut self.session, session);
         self.active = label;
+        if self.guard.is_some() {
+            self.note_active_session();
+        }
         if !previous.is_empty() && previous != self.session {
             self.conn.forget_attached(&previous);
             // Its events are of no use any more; a tab already closed has no session to end.
@@ -669,10 +783,23 @@ impl Browser {
                 .await;
         }
         self.call_within(limit, "Page.enable", json!({})).await?;
+        if let Err(error) = self
+            .call_within(
+                limit,
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({"source": super::blob::KEEP_BLOBS}),
+            )
+            .await
+        {
+            tracing::debug!(%error, "blob files may be revoked before they can be saved");
+        }
         self.conn.watch(&self.session);
+        self.watch_diagnostics().await?;
         // Frames in other processes (cross-site iframes) attach to this session and are named
         // by it, so a download of one is known to be this session's.
-        if let Err(error) = self
+        if self.guard.is_some() {
+            self.guard_session(limit).await?;
+        } else if let Err(error) = self
             .call_within(
                 limit,
                 "Target.setAutoAttach",
@@ -686,6 +813,26 @@ impl Browser {
             // A tab in the background draws no frames, so a screenshot of it would wait forever.
             self.bring_to_front(Duration::from_secs(5)).await?;
         }
+        Ok(())
+    }
+
+    /// Turns the console and request log on, for this browser's tabs from now on. Only the
+    /// active tab is listened to: a background tab has no debugger session.
+    pub(super) async fn enable_diagnostics(&mut self) -> Result<(), String> {
+        if self.diagnostics.is_none() {
+            self.diagnostics = Some(Default::default());
+            self.watch_diagnostics().await?;
+        }
+        Ok(())
+    }
+
+    async fn watch_diagnostics(&mut self) -> Result<(), String> {
+        let Some(log) = self.diagnostics.clone() else {
+            return Ok(());
+        };
+        self.conn.watch_diagnostics(&self.session, self.active, log);
+        self.call("Runtime.enable", json!({})).await?;
+        self.call("Network.enable", json!({})).await?;
         Ok(())
     }
 
@@ -873,6 +1020,12 @@ impl Browser {
         self.conn.closed()
     }
 
+    /// The active tab's label and the URL it shows now.
+    pub async fn active_page(&mut self) -> Result<(String, String), String> {
+        let (url, _) = self.target_info().await?;
+        Ok((self.active.to_string(), url))
+    }
+
     /// The last URL the browser listed for tab `id`, if that tab is known.
     pub fn tab_url(&self, id: &str) -> Option<String> {
         let label = id.trim().parse::<u32>().ok()?;
@@ -910,6 +1063,13 @@ impl Browser {
     pub fn forget_download(&mut self, url: &str) {
         self.pending_downloads
             .retain(|download| download.url != url);
+    }
+
+    /// Whether a refused download of `url` is waiting to be saved.
+    pub(super) fn has_pending(&self, url: &str) -> bool {
+        self.pending_downloads
+            .iter()
+            .any(|download| download.url == url)
     }
 
     /// The name the page suggested for a download of `url`, if it started one.
@@ -989,6 +1149,7 @@ impl Browser {
             }
             let nodes = tree["nodes"].as_array().cloned().unwrap_or_default();
             let view = Viewport::from_metrics(&metrics);
+            self.saw_credential |= super::diagnostics::has_credential_field(&nodes, &snapshot);
             if !shadow {
                 return Page::build(&nodes, &snapshot, view, before, None);
             }
@@ -1393,6 +1554,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_first_tab_is_judged_as_its_tab_although_attached_before_the_guard() {
+        let (mut browser, _dir, _) = mock_browser("", false, answering);
+        let only_first: crate::browser::fetch_guard::Judge =
+            Arc::new(|tab, _| (tab != Some(1)).then(|| "not this tab".to_string()));
+        browser.guard(only_first).await.unwrap();
+        assert!(!browser.guards().refuses("S0", "https://a.test/"));
+    }
+
+    /// A turn nobody typed, in a session whose browser keeps no profile.
+    #[derive(Debug)]
+    struct Unattended;
+
+    impl crate::browser::cookies::BrowserPolicy for Unattended {
+        fn mode(&self) -> ProfileMode {
+            ProfileMode::Off
+        }
+        fn unattended_turn(&self) -> bool {
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_made_in_an_open_browser_is_refused_whatever_its_mode() {
+        let root = std::env::temp_dir().join("imperium-signed-in-test");
+        let service = BrowserService::new(BrowserConfig::new("no-browser".into(), root, true));
+        let setup = service
+            .session("s1", ProfileMode::Off)
+            .with_policy(Arc::new(Unattended));
+        setup.mark_signed_in();
+        // Nothing is open yet, so there is no sign-in to protect.
+        assert_eq!(setup.unattended_refusal().await, None);
+        let (browser, _dir, _) = mock_browser("", false, answering);
+        *setup.instance.lock().await = Some(browser);
+        assert_eq!(
+            setup.unattended_refusal().await,
+            Some(crate::browser::SIGNED_IN_REFUSED)
+        );
+    }
+
+    #[tokio::test]
     async fn a_call_the_browser_never_answers_times_out_with_its_output_but_not_its_endpoint() {
         let log = format!("{LISTENING}\nboom happened\n");
         let (mut browser, _dir, _) = mock_browser(&log, false, |_| Reply::Silent);
@@ -1425,12 +1626,74 @@ mod tests {
                 // The old tab's session is let go once the new one is attached.
                 "Target.detachFromTarget browser",
                 "Page.enable S1",
+                "Page.addScriptToEvaluateOnNewDocument S1",
                 "Target.setAutoAttach S1",
                 "Page.bringToFront S1",
                 "Page.reload S1",
             ]
         );
         assert_eq!(browser.active, 2);
+    }
+
+    #[tokio::test]
+    async fn only_a_reported_blob_of_the_current_page_is_read_within_the_limit() {
+        let (mut browser, _dir, _) = mock_browser("", false, |command| {
+            let expression = command["params"]["expression"].as_str().unwrap_or_default();
+            match command["method"].as_str().unwrap_or_default() {
+                "Target.getTargetInfo" => Reply::Answer(json!({"targetInfo": {
+                    "url": "https://a.example/p", "title": ""
+                }})),
+                "Runtime.evaluate" if expression.contains("fetch(") => {
+                    if expression.contains("/gone") {
+                        Reply::Refuse("revoked")
+                    } else {
+                        Reply::Answer(json!({"result": {"value": {"size": 3, "type": "a/b"}}}))
+                    }
+                }
+                "Runtime.evaluate" => Reply::Answer(json!({"result": {"value": "ab\u{ff}"}})),
+                _ => answering(command),
+            }
+        });
+        let ok = "blob:https://a.example/1";
+        let gone = "blob:https://a.example/gone";
+        let other = "blob:https://b.example/1";
+        for url in [ok, gone, other] {
+            browser.pending_downloads.push(PendingDownload {
+                url: url.into(),
+                filename: "f.txt".into(),
+            });
+        }
+        let error = browser.read_blob("blob:https://a.example/2", 10).await;
+        assert!(error.unwrap_err().contains("reported"));
+        let error = browser.read_blob(other, 10).await;
+        assert!(error.unwrap_err().contains("another page"));
+        let error = browser.read_blob(gone, 10).await;
+        assert!(error.unwrap_err().contains("no longer has"));
+        let error = browser.read_blob(ok, 2).await;
+        assert!(error.unwrap_err().contains("larger than"));
+        let (kind, bytes) = browser.read_blob(ok, 10).await.unwrap();
+        assert_eq!((kind.as_str(), bytes), ("a/b", vec![b'a', b'b', 0xff]));
+    }
+
+    #[tokio::test]
+    async fn cookies_are_asked_of_the_sessions_own_page() {
+        let (mut browser, _dir, seen) = mock_browser("", false, |command| {
+            if command["method"] == "Network.getCookies" {
+                Reply::Answer(json!({"cookies": [{"name": "sid", "value": "v"}]}))
+            } else {
+                answering(command)
+            }
+        });
+        let url = "https://example.com/f";
+        let cookies = browser.site_cookies(url).await.unwrap();
+        assert!(cookies.for_url(&url::Url::parse(url).unwrap()).is_some());
+        let asked = seen.lock().unwrap().clone();
+        assert!(
+            asked
+                .iter()
+                .any(|line| line.starts_with("Network.getCookies S0")),
+            "{asked:?}"
+        );
     }
 
     #[tokio::test]

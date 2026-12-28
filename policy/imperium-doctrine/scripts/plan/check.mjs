@@ -1,6 +1,7 @@
 // plan check: schema, unknown dependencies, cycles, duplicate IDs, alias completeness and size sanity.
 // Findings are { level: 'error' | 'warning', code, id?, message }; errors make the command exit 1.
 import { findCycle, findGateCycle } from './graph.mjs';
+import { unknownRepos } from './repos.mjs';
 import { idCompare } from './result.mjs';
 
 /** How many acceptance items a minor set may carry before it reads as a larger node. */
@@ -57,6 +58,10 @@ export function checkPlan({ plan, nodes, problems }) {
   if (cycle) add('error', 'cycle', `dependency cycle: ${cycle.join(' -> ')}`);
   const gateCycle = !cycle && findGateCycle(byId, gates);
   if (gateCycle) add('error', 'gate-cycle', `gate dependency cycle: ${gateCycle.join(' -> ')}`);
+  for (const name of unknownRepos(plan, nodes)) {
+    const ids = nodes.filter((n) => n.repos.includes(name)).map((n) => n.id).sort(idCompare);
+    add('warning', 'unknown-repo', `repository ${name} is not in the alias map (used by ${ids.slice(0, 3).join(', ')}${ids.length > 3 ? ` and ${ids.length - 3} more` : ''})`);
+  }
   return out.sort((a, b) => (a.level === b.level ? idCompare(a.id ?? '', b.id ?? '') || (a.message < b.message ? -1 : a.message > b.message ? 1 : 0) : a.level === 'error' ? -1 : 1));
 }
 

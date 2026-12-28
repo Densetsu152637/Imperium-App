@@ -145,7 +145,7 @@ const CHECKS: Check[] = [
       let picked = false;
       // The control: two entries in the same state are painted alike, so the signature tells states
       // apart and nothing else.
-      const control = await apart("control", "two closed sections", sections.getByRole("button", { name: "Chat" }), sections.getByRole("button", { name: "Notifications" }));
+      const control = await apart("control", "two closed sections", sections.getByRole("button", { name: "General" }), sections.getByRole("button", { name: "Keyboard" }));
       expect(control.alike, "two closed section entries are painted alike").toBe(true);
       return [
         await changes("J10-switch", "a switch on and off", motion, () => motion.click()),
@@ -153,7 +153,7 @@ const CHECKS: Check[] = [
           await (picked ? violet : cyan).click();
           picked = !picked;
         }),
-        await apart("J10-selected-section", "the open section's entry and the entry beside it", sections.getByRole("button", { name: "Appearance" }), sections.getByRole("button", { name: "Chat" })),
+        await apart("J10-selected-section", "the open section's entry and the entry beside it", sections.getByRole("button", { name: "Appearance" }), sections.getByRole("button", { name: "General" })),
         await focusRing("J10-focus-ring", page, settings.getByRole("combobox", { name: "Theme" })),
       ];
     },

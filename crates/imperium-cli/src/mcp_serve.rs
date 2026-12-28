@@ -51,6 +51,8 @@ mod access;
 mod envelope;
 mod models;
 mod profile;
+mod schedules;
+mod workflows;
 mod workspace;
 mod worktree;
 
@@ -451,6 +453,8 @@ fn repeatable(method: &str) -> bool {
             | "session.export"
             | "session.tools"
             | "environments.list"
+            | "workflows.list"
+            | "workflows.get"
     )
 }
 
@@ -946,11 +950,27 @@ async fn run_tool(
         "answer_questions" => answer_questions(hub, args).await,
         "stop_session" => stop_session(hub, args).await,
         "end_session" => end_session(hub, args).await,
+        // List and revert only: promoting is the user's act in the app.
+        "list_harness_promotions" => hub.call("harnesses.promotions", json!({})).await,
+        "revert_harness_version" => {
+            let package = required(args, "package")?;
+            hub.call("harnesses.revert", json!({"package": package}))
+                .await
+        }
         other => {
             if let Some(result) = models::run(hub, other, args).await {
                 return result;
             }
+            if let Some(result) = workflows::run(hub, other, args).await {
+                return result;
+            }
             if let Some(result) = access::run(hub, other, args).await {
+                return result;
+            }
+            if let Some(result) = worktree::run(hub, other, args).await {
+                return result;
+            }
+            if let Some(result) = schedules::run(hub, other, args).await {
                 return result;
             }
             match workspace::run(hub, other, args).await {
@@ -1623,14 +1643,15 @@ async fn get_transcript(hub: &Hub, args: &Value) -> Result<Value, String> {
             json!({"session_id": session_id, "format": format}),
         )
         .await?;
-    let content = exported["content"].as_str().unwrap_or_default();
+    let content =
+        imperium_engine::text_for_others(exported["content"].as_str().unwrap_or_default());
     let total = content.chars().count();
     // The end is what a caller reading a long run wants, so a long transcript loses its start.
     let (shown, omitted) = if total > limit {
         let tail: String = content.chars().skip(total - limit).collect();
         (tail, total - limit)
     } else {
-        (content.to_string(), 0)
+        (content, 0)
     };
     let mut result = json!({
         "format": format,
@@ -2015,10 +2036,13 @@ fn analyze(
                 if counting {
                     let mut finished =
                         entry("tool_finished", agent, body, &["call_id", "tool", "ok"]);
-                    finished["output"] = json!(clip(
+                    // The caller is most likely a hosted model's harness: it reads what such a
+                    // model of the session's own would.
+                    let output = imperium_engine::result_for_others(
+                        body["tool"].as_str().unwrap_or_default(),
                         body["output"].as_str().unwrap_or_default(),
-                        OUTPUT_LIMIT
-                    ));
+                    );
+                    finished["output"] = json!(clip(&output, OUTPUT_LIMIT));
                     log.push(finished);
                 }
             }
@@ -2080,10 +2104,9 @@ fn analyze(
                 questions.retain(|(waiting, _)| *waiting != request_id);
             }
             "notice" if counting => {
-                notices.push(json!(clip(
-                    body["message"].as_str().unwrap_or_default(),
-                    OUTPUT_LIMIT
-                )));
+                let notice = body["message"].as_str().unwrap_or_default();
+                let notice = imperium_engine::text_for_others(notice);
+                notices.push(json!(clip(&notice, OUTPUT_LIMIT)));
             }
             "turn_completed" if root && started && outcome.is_none() => {
                 outcome = Some("completed");
@@ -2288,17 +2311,43 @@ fn tools() -> Vec<Value> {
             json!({"session_id": session}),
             &["session_id"],
         ),
+        tool(
+            "list_harness_promotions",
+            "List promoted harness versions, standing ranges and every canaried change. Read only; nothing here promotes.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "revert_harness_version",
+            "Put a harness package back to its previous promoted version. Promoting is done by the user in the Imperium app.",
+            json!({"package": {"type": "string", "description": "The package, such as user:consul."}}),
+            &["package"],
+        ),
     ]
     .into_iter()
     .chain(models::tools())
     .chain(access::tools())
+    .chain(worktree::tools())
     .chain(workspace::tools())
+    .chain(schedules::tools())
+    .chain(workflows::tools())
     .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn harness_tools_list_and_revert_and_never_promote() {
+        let names: Vec<String> = tools()
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .filter(|name| name.contains("harness"))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(names, ["list_harness_promotions", "revert_harness_version"]);
+    }
 
     /// A session started without a caller key is refused here, before the daemon is asked,
     /// unless the daemon is a server (which answers every token holder); one with a key goes on.
@@ -2314,6 +2363,67 @@ mod tests {
         assert!(!refused.contains("  "), "{refused}");
         assert_eq!(keyless_refusal("s1", true, false), Ok(()));
         assert_eq!(keyless_refusal("s1", false, true), Ok(()));
+    }
+
+    /// The whole list, so that a tool that approves, runs, enables, stops, pauses or resumes a
+    /// scheduled task cannot appear unnoticed.
+    #[test]
+    fn the_tool_list_is_pinned() {
+        let names: Vec<String> = tools()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_string())
+            .collect();
+        let pinned = [
+            "list_environments",
+            "list_sessions",
+            "start_session",
+            "send_message",
+            "wait_for_turn",
+            "get_session",
+            "get_tool_log",
+            "get_transcript",
+            "respond_permission",
+            "answer_questions",
+            "stop_session",
+            "end_session",
+            "hardware_info",
+            "list_models",
+            "list_local_models",
+            "search_models",
+            "recommend_models",
+            "model_files",
+            "model_card",
+            "download_model",
+            "wait_for_download",
+            "cancel_download",
+            "remove_model",
+            "set_default_model",
+            "runtime_status",
+            "add_environment_folder",
+            "add_environment_memory",
+            "create_worktree",
+            "create_environment",
+            "list_session_files",
+            "read_session_file",
+            "schedule_list",
+            "schedule_runs",
+            "schedule_create",
+            "schedule_update",
+            "schedule_delete",
+            "list_harness_promotions",
+            "revert_harness_version",
+            "list_workflows",
+            "run_workflow",
+            "get_workflow_run",
+            "wait_for_workflow",
+            "stop_workflow",
+            "resume_workflow",
+        ];
+        let mut sorted = names.clone();
+        sorted.sort();
+        let mut expected = pinned.map(str::to_string).to_vec();
+        expected.sort();
+        assert_eq!(sorted, expected);
     }
 
     fn event(agent: &str, body: Value) -> Value {

@@ -46,7 +46,7 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(300);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
 mod folders;
-mod probe;
+pub(crate) mod probe;
 mod server;
 #[cfg(test)]
 mod tests;

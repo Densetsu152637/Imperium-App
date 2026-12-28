@@ -113,7 +113,21 @@ fn cases() -> Vec<(&'static str, &'static str, String, &'static str, Certainty)>
             "",
             Heuristic,
         ),
-        ("loose ghp", "", join(&["ghp_", LOWER, "."]), "", Heuristic),
+        ("loose ghp", "", join(&["ghp_", LOWER, "!"]), "", Heuristic),
+        (
+            "ghp at a sentence's end",
+            "",
+            join(&["ghp_", LOWER]),
+            ".",
+            Certain,
+        ),
+        (
+            "ghp as a file's name",
+            "",
+            join(&["ghp_", LOWER]),
+            ".txt",
+            Certain,
+        ),
         ("loose slack", "", join(&["xox", "-", LOWER]), "", Heuristic),
         ("loose aws", "", join(&["AKIA", "_", LOWER]), "", Heuristic),
         (
@@ -154,6 +168,16 @@ fn every_shape_the_old_matchers_knew_is_found_and_redacted() {
             certainty == Certainty::Certain,
             "{label}: certainty"
         );
+    }
+}
+
+#[test]
+fn a_dotted_tail_after_a_token_is_masked_with_it() {
+    let token = join(&["sk-", "abcdefghijklmnop1234", ".S3cretTail98765"]);
+    let text = format!("key {token}. done");
+    for masked in [redact(&text), mask_hosted(&text, &|_| Vec::new()).0] {
+        assert!(!masked.contains("S3cretTail"), "{masked}");
+        assert!(masked.ends_with(". done"), "{masked}");
     }
 }
 

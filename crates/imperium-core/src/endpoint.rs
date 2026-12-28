@@ -26,7 +26,7 @@ impl EndpointFile {
 }
 
 #[cfg(unix)]
-fn write_private(path: &Path, json: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, json: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let name = path.file_name().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "no file name in the path")
@@ -58,7 +58,7 @@ fn write_private(path: &Path, json: &[u8]) -> std::io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn write_private(path: &Path, json: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, json: &[u8]) -> std::io::Result<()> {
     // The per-user data directory's ACL applies.
     let mut file = OpenOptions::new()
         .write(true)

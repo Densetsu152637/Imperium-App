@@ -15,6 +15,7 @@
 //!   reported prompt size.
 //! - **estimated**: no usage was reported, so nothing anchors the total.
 
+use crate::scope_store::{CULLED_OPEN, SUMMARY_OPEN};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -77,13 +78,17 @@ pub(crate) enum Category {
     Assistant,
     ToolResults,
     Overhead,
+    /// The summary blocks that stand for finished task scopes.
+    ScopeSummaries,
+    /// The lines left where culled results were.
+    Culled,
     /// The text of a message the app or another agent sent in the user's place: a review wake, a
     /// schedule, a report. Counted with the user's messages ([`Category::counted_as`]).
     App,
 }
 
 impl Category {
-    const ALL: [Category; 18] = [
+    const ALL: [Category; 20] = [
         Category::SystemBase,
         Category::SystemSkills,
         Category::SkillsLoaded,
@@ -102,6 +107,8 @@ impl Category {
         Category::Assistant,
         Category::ToolResults,
         Category::Overhead,
+        Category::ScopeSummaries,
+        Category::Culled,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -124,6 +131,8 @@ impl Category {
             Category::Assistant => "assistant",
             Category::ToolResults => "tool_results",
             Category::Overhead => "overhead",
+            Category::ScopeSummaries => "scope_summaries",
+            Category::Culled => "culled",
         }
     }
 
@@ -147,6 +156,8 @@ impl Category {
             Category::Assistant => "Assistant messages",
             Category::ToolResults => "Tool results",
             Category::Overhead => "Chat template and formatting",
+            Category::ScopeSummaries => "Finished task summaries",
+            Category::Culled => "Culled results",
         }
     }
 
@@ -404,6 +415,10 @@ impl<'a> Request<'a> {
                         None => {
                             let category = if skill_loads.contains(tool_call_id.as_str()) {
                                 Category::SkillsLoaded
+                            } else if content.starts_with(SUMMARY_OPEN) {
+                                Category::ScopeSummaries
+                            } else if content.starts_with(CULLED_OPEN) {
+                                Category::Culled
                             } else {
                                 Category::ToolResults
                             };

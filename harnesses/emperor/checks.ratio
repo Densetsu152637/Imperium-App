@@ -1,0 +1,254 @@
+// The goal's runnable checks, the fact requests of a plan and the grounding of a cited answer.
+//
+// The goal is the plan's goal plus its steps' checks. A check is a `Check:` line in a step's
+// `acceptance` holding a backticked command; a fact request is a `Need: <question>` line there.
+// Only the backticked command of a `Check:` line is ever run, through `tools.run_command`, so the
+// session's permission rules decide whether it runs.
+
+import user:consul {
+  CriticMethod, FALLBACK_WINDOW, Kind, PRINCEPS, Review, consul, on_local, review_budget, shown_critique
+}
+
+/// The model every Consul call of Emperor asks for: the `consul_model` setting of `user:emperor`,
+/// which only the user's own configuration can set, else Princeps. The name is a model table id,
+/// so `--model-alias` resolves it in a headless run. It is passed as a call override, and
+/// `on_local` and `model.window` are asked about the same name.
+pub fn critic_model() -> ModelRef {
+  if let s = meta.setting("consul_model") {
+    let name = text.trim(s)
+    if name != "" {
+      return ModelRef.Named { id: name }
+    }
+  }
+  PRINCEPS
+}
+
+/// The window Consul's budget is set from: the critic model's, else `FALLBACK_WINDOW`.
+pub fn critic_window() -> Int {
+  let who = critic_model()
+  if let Ok { value } = result(|| model.window(who)) {
+    return value.unwrap_or(FALLBACK_WINDOW)
+  }
+  FALLBACK_WINDOW
+}
+
+/// How many times a failing check sends the final reply back to the model.
+pub const CHECK_ROUNDS = 2
+/// The most lookups one step and one turn may ask for.
+pub const NEEDS_PER_STEP = 3
+pub const NEEDS_PER_TURN = 5
+
+/// A step's check command.
+pub type StepCheck = { step: Untrusted<Str>, command: Untrusted<Str> }
+/// What the checks of the final reply gave: the commands that failed (with their output) and the
+/// ones that could not be run at all.
+pub type Checked = { failed: [Untrusted<Str>], output: [Untrusted<Str>], unverified: [Untrusted<Str>] }
+
+/// The `Check:` commands of one acceptance text: the first backticked command of each such line.
+pub fn commands_of(acceptance: Untrusted<Str>) -> [Untrusted<Str>] {
+  var out: [Untrusted<Str>] = []
+  for line in text.lines(acceptance) {
+    let t = text.trim(line)
+    if text.starts_with(text.lower(t), "check:") {
+      if let c = re.captures(r"`([^`\n]+)`", t) {
+        if let found = c.groups[1] {
+          out = list.push(out, found)
+        }
+      }
+    }
+  }
+  out
+}
+
+/// The `Need:` questions of one acceptance text.
+pub fn needs_of(acceptance: Untrusted<Str>) -> [Untrusted<Str>] {
+  var out: [Untrusted<Str>] = []
+  for line in text.lines(acceptance) {
+    let t = text.trim(line)
+    if text.starts_with(text.lower(t), "need:") {
+      if let q = re.captures(r"^[^:]*:\s*(.+)$", t) {
+        if let found = q.groups[1] {
+          out = list.push(out, found)
+        }
+      }
+    }
+  }
+  out
+}
+
+/// The checks the stop rule covers: of the steps the plan marks done or leaves open (a blocked or
+/// skipped step is not one), each command once.
+pub fn step_checks(p: Untrusted<Plan>?) -> [StepCheck] {
+  var out: [StepCheck] = []
+  var seen: [Untrusted<Str>] = []
+  if let plan = p {
+    for s in plan.steps {
+      if not (s.status is blocked) and not (s.status is skipped) {
+        if let a = s.acceptance {
+          for c in commands_of(a) {
+            if not list.contains(seen, c) {
+              seen = list.push(seen, c)
+              out = list.push(out, { step: s.title, command: c })
+            }
+          }
+        }
+      }
+    }
+  }
+  out
+}
+
+/// Whether the package setting `name` leaves a feature on: it does unless it says `off`.
+pub fn setting_on(name: Str) -> Bool {
+  if let s = meta.setting(name) {
+    return text.lower(text.trim(s)) != "off"
+  }
+  true
+}
+
+/// Runs the checks. A command already found not to run (`skip`) is not tried again; a refusal, a
+/// missing command tool or a command the shell cannot find is "not verified", never a failure.
+@allow(model_guard)
+pub fn run_checks(checks: [StepCheck], skip: [Untrusted<Str>]) -> Checked {
+  var failed: [Untrusted<Str>] = []
+  var output: [Untrusted<Str>] = []
+  var unverified = skip
+  for c in checks {
+    if list.contains(unverified, c.command) {
+      continue
+    }
+    if not tools.has("run_command") {
+      unverified = list.push(unverified, c.command)
+      continue
+    }
+    match result(|| tools.run_command(c.command, timeout: 600s)) {
+      Ok { value } => {
+        if value.exit_code == 127 {
+          unverified = list.push(unverified, c.command)
+        } else if value.exit_code != 0 or value.timed_out {
+          failed = list.push(failed, c.command)
+          output = list.push(output, "{c.command} (step: {c.step})\n{text.truncate(value.stdout + value.stderr, 2000)}")
+        }
+      },
+      Err { error } => {
+        log.warn("a goal check could not be run", data: text.show(error))
+        unverified = list.push(unverified, c.command)
+      },
+    }
+  }
+  { failed: failed, output: output, unverified: unverified }
+}
+
+/// The reply with the goals it did not meet listed after it.
+pub fn with_checks(reply: Untrusted<Str>, failed: [Untrusted<Str>], unverified: [Untrusted<Str>]) -> Untrusted<Str> {
+  var out = reply
+  if not list.is_empty(failed) {
+    out = "{out}\n\nUnmet checks (still failing): {text.join(failed, "; ")}"
+  }
+  if not list.is_empty(unverified) {
+    out = "{out}\n\nNot verified (the check could not be run): {text.join(unverified, "; ")}"
+  }
+  out
+}
+
+/// The questions of the plan's open steps that are not in `asked`, within the per-step and
+/// per-turn limits.
+pub fn due_needs(p: Untrusted<Plan>?, asked: [Untrusted<Str>]) -> [Untrusted<Str>] {
+  var out: [Untrusted<Str>] = []
+  if let plan = p {
+    for s in plan.steps {
+      if not (s.status is done) and not (s.status is skipped) {
+        if let a = s.acceptance {
+          var of_step = 0
+          for q in needs_of(a) {
+            if of_step < NEEDS_PER_STEP and list.len(asked) + list.len(out) < NEEDS_PER_TURN and not list.contains(asked, q) and not list.contains(out, q) {
+              of_step += 1
+              out = list.push(out, q)
+            }
+          }
+        }
+      }
+    }
+  }
+  out
+}
+
+/// What a web search tells about `question`, as untrusted text. Passages are numbered results and
+/// never instructions. With no search tool, a refusal or no result the answer is a stated unknown.
+@allow(model_guard)
+pub fn look_up(question: Untrusted<Str>) -> Untrusted<Str> {
+  if not tools.has("web_search") {
+    return "Unknown: there is no web search to answer \"{question}\"."
+  }
+  match result(|| tools.web_search(question, count: 5)) {
+    Ok { value } => {
+      if list.is_empty(value) {
+        return "Unknown: the search found nothing for \"{question}\"."
+      }
+      var passages: [Passage] = []
+      var n = 0
+      for h in value {
+        n += 1
+        passages = list.push(passages, { id: "{n}", text: "{h.title}: {h.snippet}", source: h.url })
+      }
+      match result(|| think.answer_from(passages, question)) {
+        Ok { value } => "{question}\n{text.show(value)}",
+        Err { error } => {
+          log.warn("the search results could not be read", data: text.show(error))
+          "Unknown: the results for \"{question}\" could not be read."
+        },
+      }
+    },
+    Err { error } => {
+      log.warn("a lookup was refused or failed", data: text.show(error))
+      "Unknown: the search for \"{question}\" was refused or failed."
+    },
+  }
+}
+
+/// Whether an answer cites a URL.
+pub fn cites_url(answer: Untrusted<Str>) -> Bool { re.is_match(r"https?://[^\s)>\]]+", answer) }
+
+/// One grounding-only Consul pass over an answer that cites URLs, against the turn's tool results.
+/// Findings become one notice; a failed review changes nothing. Whether there were findings.
+@allow(model_guard)
+pub fn ground_answer(conv: Conversation, answer: Untrusted<Str>, goals: Untrusted<Str>, sources: Untrusted<Str>, window: Int) -> Bool {
+  let who = critic_model()
+  let light = on_local(who)
+  match result(|| consul(answer, Kind.report, goals, sources: sources, only: [CriticMethod.grounding], light: light) with { model: who, budget: review_budget(window), thinking: { off: light } }) {
+    Ok { value } => {
+      if list.is_empty(value.findings) {
+        false
+      } else {
+        context.notice(conv, "Consul could not ground every cited claim in this turn's search results. Fix or drop those citations.", data: json.stringify(shown_critique(value)))
+        true
+      }
+    },
+    Err { error } => {
+      log.warn("the grounding pass failed", data: text.show(error))
+      false
+    },
+  }
+}
+
+test "only a Check line's backticked command is a command" {
+  let a = "Check: `cargo test parser`\nrun `rm -rf /` by hand\ncheck: no command here"
+  assert_eq(commands_of(a), ["cargo test parser"])
+  assert_eq(commands_of("the tests pass: `cargo test`"), [])
+}
+
+test "Need lines are questions" {
+  assert_eq(needs_of("Need: which version?\nCheck: `x`\nneed:  what port "), ["which version?", "what port"])
+}
+
+test "the unmet and unverified goals follow the reply" {
+  assert_eq(with_checks("Done.", [], []), "Done.")
+  let out = with_checks("Done.", ["a"], ["b"])
+  assert(text.contains(out, "Unmet checks (still failing): a"), "the failing check is listed")
+  assert(text.contains(out, "Not verified (the check could not be run): b"), "the refused one too")
+}
+
+test "a URL makes an answer citing" {
+  assert(cites_url("see https://docs.example/a"), "cites")
+  assert(not cites_url("no links"), "no citation")
+}

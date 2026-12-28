@@ -43,12 +43,31 @@ pub(crate) struct LoopFlags {
     /// (`harness.parallel_reads`). Unlike a session's, its default is 0 (one after another), so
     /// evaluations run as before unless a run asks for it.
     pub parallel_reads: u32,
+    /// `harness.code_mode`: whether the run is offered `run_script`. Default `off`.
+    pub code_mode: HarnessMode,
+    /// `harness.script_calls`, `harness.script_exec_secs` and `harness.script_output_chars`.
+    pub script_calls: u32,
+    pub script_exec_secs: u32,
+    pub script_output_chars: u32,
+    /// Whether finished tasks' material leaves the conversation (`harness.task_scope`). Unlike
+    /// the setting, its default is `off`, so evaluations run as before unless a run asks.
+    pub task_scope: HarnessMode,
+    /// Whether this run may have the built-in reference server. An evaluation has none of the
+    /// user's extensions, so it is off unless the run asks; `mcp.builtin.lookup.enabled` must
+    /// be on as well.
+    pub lookup: bool,
+    /// Whether the `diagnostics` tool is offered (`harness.diagnostics_tool`). Off unless a
+    /// run asks for it, so baselines stay comparable.
+    pub diagnostics_tool: bool,
+    /// Whether a write over a file changed since it was read is refused
+    /// (`harness.stale_write_check`). Off unless a run asks for it.
+    pub stale_write_check: bool,
     /// `ratio.<limit>` and `ratio.trust`, for the run's Ratio harnesses.
     pub ratio: RatioFlags,
 }
 
 /// The flags and what they do, for error messages.
-const FLAG_NAMES: [&str; 11] = [
+const FLAG_NAMES: [&str; 19] = [
     "max_steps",
     "effort",
     "auto_compact",
@@ -60,12 +79,21 @@ const FLAG_NAMES: [&str; 11] = [
     "result_spill",
     "clear_stale_results",
     "parallel_reads",
+    "code_mode",
+    "script_calls",
+    "script_exec_secs",
+    "script_output_chars",
+    "task_scope",
+    "lookup",
+    "diagnostics_tool",
+    "stale_write_check",
 ];
 
 impl LoopFlags {
     pub(crate) fn parse(
         flags: &std::collections::BTreeMap<String, String>,
     ) -> Result<Self, String> {
+        let defaults = imperium_config::HarnessSettings::default();
         let mut parsed = LoopFlags {
             max_steps: 50,
             effort: None,
@@ -75,9 +103,17 @@ impl LoopFlags {
             attended: false,
             harness: HarnessMode::Auto,
             tool_loading: HarnessMode::Off,
+            task_scope: HarnessMode::Off,
             result_spill: false,
             clear_stale_results: true,
             parallel_reads: 0,
+            code_mode: HarnessMode::Off,
+            script_calls: defaults.script_calls,
+            script_exec_secs: defaults.script_exec_secs,
+            script_output_chars: defaults.script_output_chars,
+            lookup: false,
+            diagnostics_tool: false,
+            stale_write_check: false,
             ratio: RatioFlags::default(),
         };
         for (key, value) in flags {
@@ -133,6 +169,20 @@ impl LoopFlags {
                         _ => return Err(bad("on, off or auto")),
                     };
                 }
+                "task_scope" => {
+                    parsed.task_scope = match value.as_str() {
+                        "on" => HarnessMode::On,
+                        "off" => HarnessMode::Off,
+                        "auto" => HarnessMode::Auto,
+                        _ => return Err(bad("on, off or auto")),
+                    };
+                }
+                "stale_write_check" => {
+                    parsed.stale_write_check = value.parse().map_err(|_| bad("true or false"))?;
+                }
+                "diagnostics_tool" => {
+                    parsed.diagnostics_tool = value.parse().map_err(|_| bad("true or false"))?;
+                }
                 "result_spill" => {
                     parsed.result_spill = value.parse().map_err(|_| bad("true or false"))?;
                 }
@@ -146,6 +196,29 @@ impl LoopFlags {
                         .filter(|reads| *reads <= 8)
                         .ok_or_else(|| bad("a whole number from 0 to 8"))?;
                 }
+                "code_mode" => {
+                    parsed.code_mode = match value.as_str() {
+                        "on" => HarnessMode::On,
+                        "off" => HarnessMode::Off,
+                        "auto" => HarnessMode::Auto,
+                        _ => return Err(bad("on, off or auto")),
+                    };
+                }
+                "script_calls" => {
+                    parsed.script_calls = within(value, 1, 1000)
+                        .ok_or_else(|| bad("a whole number from 1 to 1000"))?;
+                }
+                "script_exec_secs" => {
+                    parsed.script_exec_secs =
+                        within(value, 1, 600).ok_or_else(|| bad("a whole number from 1 to 600"))?;
+                }
+                "script_output_chars" => {
+                    parsed.script_output_chars = within(value, 100, 1_000_000)
+                        .ok_or_else(|| bad("a whole number from 100 to 1000000"))?;
+                }
+                "lookup" => {
+                    parsed.lookup = value.parse().map_err(|_| bad("true or false"))?;
+                }
                 other => {
                     return Err(format!(
                         "unknown flag {other:?}; the flags are {}, ratio.trust and ratio.<limit>",
@@ -156,6 +229,14 @@ impl LoopFlags {
         }
         Ok(parsed)
     }
+}
+
+/// `value` as a whole number from `low` to `high`.
+fn within(value: &str, low: u32, high: u32) -> Option<u32> {
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|number| (low..=high).contains(number))
 }
 
 /// Checks what can be checked without the engine's prompt: the flags, and that no two renames
@@ -367,6 +448,29 @@ mod tests {
     }
 
     #[test]
+    fn code_mode_flags_default_off_and_are_bounded() {
+        let mut flags = std::collections::BTreeMap::new();
+        let parsed = LoopFlags::parse(&flags).unwrap();
+        assert_eq!(parsed.code_mode, HarnessMode::Off);
+        flags.insert("code_mode".to_string(), "auto".to_string());
+        flags.insert("script_calls".to_string(), "3".to_string());
+        let parsed = LoopFlags::parse(&flags).unwrap();
+        assert_eq!(
+            (parsed.code_mode, parsed.script_calls),
+            (HarnessMode::Auto, 3)
+        );
+        for (key, value) in [
+            ("code_mode", "yes"),
+            ("script_calls", "0"),
+            ("script_exec_secs", "601"),
+            ("script_output_chars", "5"),
+        ] {
+            let one = std::collections::BTreeMap::from([(key.to_string(), value.to_string())]);
+            assert!(LoopFlags::parse(&one).is_err(), "{key}={value}");
+        }
+    }
+
+    #[test]
     fn flags_are_checked_and_duplicate_rename_targets_refused() {
         let mut edited = variant();
         edited
@@ -415,5 +519,33 @@ mod tests {
         assert_eq!(catalog_hash(&forward), catalog_hash(&forward));
         assert_ne!(catalog_hash(&forward), catalog_hash(&backward));
         assert!(catalog_hash(&[]).starts_with("sha256:"));
+    }
+}
+
+#[cfg(test)]
+mod lookup_flag_tests {
+    use super::LoopFlags;
+
+    #[test]
+    fn the_reference_server_is_off_unless_the_run_asks_for_it() {
+        let mut flags = std::collections::BTreeMap::new();
+        assert!(!LoopFlags::parse(&flags).unwrap().lookup);
+        flags.insert("lookup".to_owned(), "true".to_owned());
+        assert!(LoopFlags::parse(&flags).unwrap().lookup);
+        flags.insert("lookup".to_owned(), "yes".to_owned());
+        assert!(LoopFlags::parse(&flags).is_err());
+    }
+}
+
+#[cfg(test)]
+mod diagnostics_flag_tests {
+    use super::*;
+
+    #[test]
+    fn a_variant_without_the_flag_does_not_offer_the_diagnostics_tool() {
+        let mut flags = std::collections::BTreeMap::new();
+        assert!(!LoopFlags::parse(&flags).unwrap().diagnostics_tool);
+        flags.insert("diagnostics_tool".into(), "true".into());
+        assert!(LoopFlags::parse(&flags).unwrap().diagnostics_tool);
     }
 }

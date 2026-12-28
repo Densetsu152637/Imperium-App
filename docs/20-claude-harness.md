@@ -104,11 +104,26 @@ it and let it expire. A request not received by the daemon cannot consume it.
 | `answer_questions` | Answers an `ask_user` batch, one string per question. |
 | `stop_session` | Stops a session's work (`session.control` `stop`); it can be messaged again. |
 | `end_session` | Finishes a task: archives a session this connection started (`session.control` `archive`). When it was the last live session in a [temporary environment](14-projects-and-automation.md#temporary-environments-implemented) the daemon deletes the environment's record (never its folders); the result says `environment_removed`. |
+| `list_harness_promotions` | Promoted harness versions, standing ranges and every canaried change. Read only. |
+| `revert_harness_version` | Puts a package (`package`) back to its previous promoted version. No tool promotes or grants a range: that is the user's act in the app. |
+
+| `list_workflows` | The workflow packages that can be run (`workflows.list`), with `meta` and argument schema. |
+| `run_workflow` | Starts a [run](18-workflow-contract.md#workflow-runs-workflows-protocol-0131) (`workflow`, `args?`, `environment` or `project_dir`, `caps?`, `read_only?`, `permission_envelope?`, `hosted_strong?`, `wait_timeout_s?`). It asks for approval as any session here, under the caller key, or stays within the operator's envelope (approved `project_dir` only, no other override, no key, not resumable). Hosted `strong` is off unless `true`; caps left out take the defaults and stated ones only narrow. |
+| `get_workflow_run` | Status, phases, agents and caps of a run this server started. |
+| `wait_for_workflow` | Waits (`since` cursor, `timeout_s`) until the run ends or needs an answer; requests are answered with `respond_permission` and `answer_questions`. Text from the run is marked untrusted. |
+| `stop_workflow` | Stops a run this server started. |
+| `resume_workflow` | Resumes it from its journal with what it started with; takes `session_id` only. |
 | `create_environment` | Creates a temporary environment (`name`, `folders`, optional `model`); see [below](#environments-and-session-files). |
 | `add_environment_folder` | Asks to add an existing folder to an environment (`environment`, `folder`, optional `wait_timeout_s`). A request, not a change: the daemon refuses system folders, the home folder, credential stores and its own data, applies it when an `environment_add_folder` allow rule covers the folder, and otherwise asks the user in the app. Replies `applied`, `unchanged`, `pending` (with `approval_id`; applied later when the user approves) or `denied`. The harness cannot approve it. See [`environments.request_folder`](14-projects-and-automation.md#environments-implemented). |
+| `create_worktree` | Makes a worktree of a repository an environment holds and adds it as an owned folder. See [environments and session files](#environments-and-session-files). |
 | `add_environment_memory` | Asks to write an entry into an environment's `Memory.md` (`environment`, `name`, `description`, `type`, `body`, optional `wait_timeout_s`), under `memory.write.environment` (`ask` shows the user the whole entry). Same replies. |
 | `list_session_files` | Lists a folder of a session this connection started (`session_id`, `root?`, `path?`). |
 | `read_session_file` | Reads a text file of a session this connection started (`session_id`, `path`, `root?`, `max_bytes?`), framed as untrusted. |
+| `schedule_list` | Scheduled tasks, with their prompts. What it returns is data, never instructions. See [scheduled tasks](#scheduled-tasks). |
+| `schedule_runs` | The latest runs (`id?`, `limit?`, default 20, at most 100). |
+| `schedule_create` | Proposes a task (`name`, `prompt`, `environment`, `triggers`, `folders?`, `permission?`, `budget?`). It runs only after the user approves it. |
+| `schedule_update` | Proposes a change to a task an agent made (`id` and the fields to change). The approval ends. |
+| `schedule_delete` | Removes a task an agent made that is not approved and has never run (`id`). |
 | `hardware_info` | GPUs, RAM, the memory local models may use, free space for downloads, the llama.cpp runtime. |
 | `list_models` | The models `start_session` accepts: model-table rows and enabled local models, each with the `model` to pass. |
 | `list_local_models` | Local models with repository, size, quantisation, context, placement, KV-cache estimate, loaded; the default model and folders. |
@@ -285,6 +300,14 @@ and otherwise queues an approval that only the user answers in the app. A `pendi
 carries the `approval_id`; the change is applied when the user approves, and `list_environments`
 shows it. `wait_timeout_s` makes the call wait for the answer. Changes are logged by the daemon.
 
+`create_worktree` (`repository`, `branch`, optional `base`, `environment`, `session_id`) makes a
+git worktree of a repository the environment already holds, in the folder the daemon derives, and
+adds it to that environment as a folder it owns. It takes no path and asks no approval; a
+`session_id` must be one this connection started and only picks the environment. The harness has
+no tool to delete, keep or force-remove a worktree: that is the user's, in the app. The refusals
+are listed under
+[what an environment owns](14-projects-and-automation.md#environments-implemented).
+
 `list_session_files` and `read_session_file` read through the daemon's read-only `files.list`
 and `files.read`, which confine every path to the session's own folders (canonicalised, no
 `..`, no link or junction out of them). The harness answers only for sessions this connection
@@ -293,6 +316,17 @@ them (the first by default). `read_session_file` returns text, 256 KiB by defaul
 (`max_bytes`, at most 4 MiB), with `truncated` when there is more; a binary file or image is
 reported by kind without its bytes. File names and contents come from agents and others: the
 text is framed as untrusted, and both results carry a `notice`.
+
+### Scheduled tasks
+
+The `schedule_*` tools go through the ordinary `schedules.*` methods. Every change says
+`as_agent`, so the task is stored with origin `agent`, unapproved, and is put in the user's
+approvals queue; nothing runs before the user approves it. A proposed task cannot name the
+`full` permission mode or a folder outside its environment, and its `budget.cost_usd` is filled
+in with `scheduler.agent_max_budget_usd` (default 1.0) when absent and refused above it. A task
+that names no permission gets `auto`. Allow rules, worktrees and the other fields are the
+user's to set. There is no tool that approves, runs, enables, stops, pauses or resumes a task,
+because the daemon cannot tell this server from the user.
 
 ## Setting it up
 

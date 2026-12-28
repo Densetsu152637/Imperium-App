@@ -34,19 +34,17 @@ impl Agent {
         uncapped: bool,
         extra_reply: u32,
     ) -> Result<CallTicket, String> {
-        self.open_call(
-            &self.model,
-            holder,
-            Some(prompt_tokens),
+        self.open_call(CallSpec {
             uncapped,
             extra_reply,
-        )
+            ..self.call_spec(&self.model, holder, Some(prompt_tokens))
+        })
         .await
     }
 
     /// A client for one call to `model`, with the slot held on a local model until the lease
     /// is dropped. `prompt_tokens` is the call's estimated prompt; `None` reserves the whole
-    /// context (a summary or a measurement outside the turn loop). Waits for a slot when every
+    /// context. Waits for a slot when every
     /// one is busy, and loads the model first if it is not loaded.
     pub(in crate::agent) async fn client_for(
         &self,
@@ -55,33 +53,62 @@ impl Agent {
         prompt_tokens: Option<u32>,
         uncapped: bool,
     ) -> Result<CallTicket, String> {
-        self.open_call(model, holder, prompt_tokens, uncapped, 0)
-            .await
+        self.open_call(CallSpec {
+            uncapped,
+            ..self.call_spec(model, holder, prompt_tokens)
+        })
+        .await
     }
 
-    async fn open_call(
+    /// A client for a call that reserves the whole context (a summary, a measurement, a sampling
+    /// reply), whose prompt is expected to take `expected` tokens: a model that keeps its pool
+    /// below its window reserves that much instead, and grows the pool when it does not fit.
+    pub(in crate::agent) async fn client_expecting(
         &self,
         model: &ResolvedModel,
         holder: &str,
-        prompt_tokens: Option<u32>,
-        uncapped: bool,
-        extra_reply: u32,
+        expected: u32,
     ) -> Result<CallTicket, String> {
-        let priority = self.call_priority();
+        self.open_call(CallSpec {
+            expected_prompt: Some(expected),
+            ..self.call_spec(model, holder, None)
+        })
+        .await
+    }
+
+    /// A call of this agent to `model`, with nothing beyond the model's reply cap.
+    fn call_spec<'a>(
+        &'a self,
+        model: &'a ResolvedModel,
+        holder: &'a str,
+        prompt_tokens: Option<u32>,
+    ) -> CallSpec<'a> {
+        CallSpec {
+            model,
+            holder,
+            prompt_tokens,
+            uncapped: false,
+            extra_reply: 0,
+            expected_prompt: None,
+            priority: self.call_priority(),
+            agent: &self.id,
+        }
+    }
+
+    async fn open_call(&self, spec: CallSpec<'_>) -> Result<CallTicket, String> {
+        /// Counts the call as waiting until it has its slot, or is given up.
+        struct Waiting<'a>(&'a std::sync::atomic::AtomicUsize);
+        impl Drop for Waiting<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let waits = &self.shared.controls.model_waits;
+        waits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let _waiting = Waiting(waits);
         self.shared
             .runtime
-            .open(
-                CallSpec {
-                    model,
-                    holder,
-                    prompt_tokens,
-                    uncapped,
-                    extra_reply,
-                    priority,
-                    agent: &self.id,
-                },
-                &|event| self.emit(event),
-            )
+            .open(spec, &|event| self.emit(event))
             .await
             .map_err(String::from)
     }
@@ -89,11 +116,21 @@ impl Agent {
     /// Where this agent's calls rank in a local model's queue. A session a person ran now, or
     /// that waited out its deferral, ranks as the user's.
     pub(in crate::agent) fn call_priority(&self) -> Priority {
-        if self.shared.background.is_some() && !self.shared.controls.run_now().released() {
+        let gives_way =
+            self.shared.background.is_some() || !self.shared.controls.turn_priority().is_user();
+        if gives_way && !self.shared.controls.run_now().released() {
             Priority::Background
         } else {
             Priority::Interactive
         }
+    }
+
+    /// This agent's model and its slot count, when it is a local one.
+    pub(crate) fn local_slots(&self) -> Option<(String, u32)> {
+        let local = self.local_models()?;
+        let model = self.model.model.clone();
+        let slots = local.slots(&model).unwrap_or(1);
+        Some((model, slots))
     }
 
     /// Why the next call to this agent's model must not happen.
@@ -106,6 +143,16 @@ impl Agent {
     /// the rest of the session's window; agents running in parallel raise one prompt, not one
     /// each (the check is repeated once the prompt lock is held).
     pub(in crate::agent) async fn budget_stop_for(&self, spec: &str) -> Option<String> {
+        // A stopped workflow run makes no further call, on any budget.
+        if self
+            .shared
+            .controls
+            .workflow
+            .get()
+            .is_some_and(|run| run.halted())
+        {
+            return Some("the workflow run was stopped".into());
+        }
         let gate = self.shared.budget_gate.as_ref()?;
         let mut turn = None;
         loop {

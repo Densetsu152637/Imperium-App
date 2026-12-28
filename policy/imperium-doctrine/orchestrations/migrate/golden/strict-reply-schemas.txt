@@ -1,0 +1,1 @@
+{"Inventory":{"type":"object","properties":{"report":{"type":"string"},"sets":{"type":"array","items":{"type":"array","items":{"type":"string"}}}},"required":["report","sets"],"additionalProperties":false},"Verdict":{"type":"object","properties":{"passed":{"type":"boolean"},"report":{"type":"string"}},"required":["passed","report"],"additionalProperties":false}}

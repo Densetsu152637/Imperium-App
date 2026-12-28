@@ -266,6 +266,12 @@ pub(super) async fn owner_turn(
         announce_session(state, session);
         return Owned::NotStarted(stop.message);
     }
+    // A pull request wake-up adds to the session like any message.
+    if let Some(why) = state.handover_refusal(session.id()) {
+        drop(hold);
+        announce_session(state, session);
+        return Owned::NotStarted(why);
+    }
     // The id marks the message as one that needs the cap: should it still wait in the queue when
     // the daemon stops, the session does not restore it.
     let id = imperium_engine::turn_capped_id(&session.reserve_message_id());

@@ -1,12 +1,29 @@
+use super::scope_events;
+use crate::attachments::uploads::{
+    UploadCancel, UploadChunk, UploadFinish, UploadLimit, UploadStart,
+};
 use imperium_protocol::jsonrpc::server_features;
+use imperium_protocol::methods::{
+    BrowserClearData, BrowserCookiesOptOut, BrowserSitesList, BrowserSitesListResult,
+    BrowserSitesRevoke,
+};
+use imperium_protocol::methods::{SessionImport, SessionImportParams};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
-use imperium_protocol::session::{PermissionDecision, PermissionOption, SessionEvent};
+use imperium_protocol::methods::{
+    SigningPin, SigningPinEntry, SigningPins, SigningPinsParams, SigningPinsResult,
+};
+use imperium_protocol::session::{
+    BrowserSiteChoice, PermissionDecision, PermissionOption, SessionDeclassify,
+    SessionDeclassifyChallenge, SessionDeclassifyChallengeResult, SessionEvent,
+};
 
 use super::pull_requests::forbidden;
+use crate::browser_control::SessionBrowserPane;
 
 use super::*;
 
 mod create;
+use create::invalid_params;
 
 impl Connection {
     /// The `sessions` methods: `None` for a method of another group.
@@ -15,17 +32,67 @@ impl Connection {
         c: &mut Dispatch<'_>,
     ) -> Option<Result<Value, ErrorObject>> {
         Some(match c.method {
+            // Synchronous: a challenge belongs to this connection. The desktop app only, so no
+            // command line, paired device, agent's process or unattended work can lift labels.
+            SessionDeclassifyChallenge::NAME => {
+                call::<SessionDeclassifyChallenge>(c.params.take(), |params| {
+                    self.require_desktop_app_for(
+                        "declassify a conversation",
+                        "declassify a conversation",
+                    )?;
+                    self.session(&params.session_id)?;
+                    let (challenge, expires_ms) = self
+                        .declassify_challenges
+                        .issue(&params.session_id, imperium_api::time::unix_ms());
+                    Ok(SessionDeclassifyChallengeResult {
+                        challenge,
+                        expires_ms,
+                    })
+                })
+            }
+            SessionDeclassify::NAME => {
+                call_later::<SessionDeclassify, _>(c.params.take(), c.later, |params| {
+                    let admitted = self
+                        .require_desktop_app_for(
+                            "declassify a conversation",
+                            "declassify a conversation",
+                        )
+                        .and_then(|()| {
+                            self.declassify_challenges
+                                .redeem(
+                                    &params.challenge,
+                                    &params.session_id,
+                                    imperium_api::time::unix_ms(),
+                                )
+                                .map_err(forbidden)
+                        })
+                        .and_then(|()| self.session(&params.session_id));
+                    async move {
+                        admitted?.declassify().await.map_err(forbidden)?;
+                        Ok(Accepted::default())
+                    }
+                })
+            }
             SessionCreate::NAME => self.dispatch_create_session(c),
             SessionPrepareEnvelope::NAME => self.dispatch_prepare_envelope(c),
-            SessionEvalCreate::NAME => call::<SessionEvalCreate>(c.params.take(), |params| {
-                let (result, events) = self.create_eval_session(params)?;
-                self.eval_sessions.add(&self.state, &result.session_id);
-                *c.subscription = Some(Subscription {
-                    session_id: result.session_id.clone(),
-                    events,
-                });
-                Ok(result)
-            }),
+            SessionEvalCreate::NAME => {
+                // `--escalation` travels beside the typed params (`EvalOptions` has no field).
+                let escalation = c
+                    .params
+                    .as_ref()
+                    .and_then(|params| params.get("escalation"))
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                call::<SessionEvalCreate>(c.params.take(), |params| {
+                    let (result, events) = self.create_eval_session(params, escalation)?;
+                    self.eval_sessions.add(&self.state, &result.session_id);
+                    *c.subscription = Some(Subscription {
+                        session_id: result.session_id.clone(),
+                        events,
+                    });
+                    Ok(result)
+                })
+            }
             SessionEvalResult::NAME => {
                 // Refusals answer at once; only the read-back below waits.
                 let found = decode::<SessionEvalResult>(c.params.take()).and_then(|params| {
@@ -57,6 +124,7 @@ impl Connection {
                     let forbidden = self
                         .eval_forbidden()
                         .and_then(|()| self.eval_gate(&params))
+                        .and_then(|()| preview_suite_refusal(&params))
                         .err();
                     let guarded = !self.is_the_user();
                     async move {
@@ -87,6 +155,8 @@ impl Connection {
                             self.user_only_widening(false, "change a session's permission mode")
                         }
                         "set_harness" => self.user_only("change a session's harness"),
+                        // It widens what the file tools reach.
+                        "add_directory" => self.user_only("add a folder to a session"),
                         "set_mode" => self.user_only("change a session's mode"),
                         // Archiving stops the session and takes it off the list: the user's own
                         // call, except for a session this connection created (a harness ending
@@ -125,6 +195,10 @@ impl Connection {
                     .map(|session| self.state.summary(session))
                     .collect();
                 sessions.extend(self.state.archived_sessions());
+                // Sessions that could not be loaded stay listed, with the reason.
+                sessions.extend(self.state.unloadable_sessions());
+                // Review sessions are the daemon's own work.
+                sessions.retain(|s| !self.state.initiative().is_review_session(&s.session_id));
                 Ok(SessionListResult { sessions })
             }),
             SessionExport::NAME => call_later::<SessionExport, _>(
@@ -133,6 +207,85 @@ impl Connection {
                 |params: SessionExportParams| {
                     let state = Arc::clone(&self.state);
                     async move { blocking(move || crate::export::export(&state, &params)).await }
+                },
+            ),
+            SessionBundle::NAME => call_later::<SessionBundle, _>(
+                c.params.take(),
+                c.later,
+                |params: SessionBundleParams| {
+                    let admitted = self.bundle_gate("make a session bundle");
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        admitted?;
+                        blocking(move || Ok(state.bundle_session(&params)))
+                            .await?
+                            .map_err(|error| errors::bundle_failure(&error))
+                    }
+                },
+            ),
+            // Gated by name before dispatch: only the user's own process gets here.
+            SessionImport::NAME => call_later::<SessionImport, _>(
+                c.params.take(),
+                c.later,
+                |params: SessionImportParams| {
+                    let state = Arc::clone(&self.state);
+                    async move { blocking(move || state.import_session(&params)).await }
+                },
+            ),
+            // Both gated by name before dispatch, like `session.import`.
+            SigningPin::NAME => {
+                call_later::<SigningPin, _>(c.params.take(), c.later, |params: SigningPinEntry| {
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        blocking(move || state.pin_signer(&params).map(|()| Accepted::default()))
+                            .await
+                    }
+                })
+            }
+            SigningPins::NAME => {
+                call_later::<SigningPins, _>(c.params.take(), c.later, |_: SigningPinsParams| {
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        blocking(move || {
+                            state.signing_pins().map(|pins| SigningPinsResult { pins })
+                        })
+                        .await
+                    }
+                })
+            }
+            SessionBundleRead::NAME => call_later::<SessionBundleRead, _>(
+                c.params.take(),
+                c.later,
+                |params: SessionBundleReadParams| {
+                    let admitted = self.bundle_gate("read a session bundle");
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        admitted?;
+                        blocking(move || {
+                            state
+                                .read_bundle(&params)
+                                .map_err(|error| error.to_string())
+                        })
+                        .await
+                    }
+                },
+            ),
+            SessionBundleRemove::NAME => call_later::<SessionBundleRemove, _>(
+                c.params.take(),
+                c.later,
+                |params: SessionBundleRemoveParams| {
+                    let admitted = self.bundle_gate("delete a session bundle");
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        admitted?;
+                        blocking(move || {
+                            state
+                                .remove_bundle(&params.name)
+                                .map_err(|error| error.to_string())
+                        })
+                        .await?;
+                        Ok(Accepted {})
+                    }
                 },
             ),
             SessionSearch::NAME => call_later::<SessionSearch, _>(
@@ -153,7 +306,10 @@ impl Connection {
                     // An archived session's history comes from its journal; nothing follows.
                     if let Some(history) = self.state.archived_history(&params.session_id) {
                         return Ok(SessionSubscribeResult {
-                            history: history_after(history, params.after),
+                            history: history_after(
+                                scope_events::for_client(history, self.client_protocol),
+                                params.after,
+                            ),
                         });
                     }
                     let (history, events) =
@@ -163,7 +319,10 @@ impl Connection {
                         events,
                     });
                     Ok(SessionSubscribeResult {
-                        history: history_after(history, params.after),
+                        history: history_after(
+                            scope_events::for_client(history, self.client_protocol),
+                            params.after,
+                        ),
                     })
                 })
             }
@@ -188,6 +347,40 @@ impl Connection {
                     }
                 })
             }
+            UploadLimit::NAME => call::<UploadLimit>(c.params.take(), |_| {
+                Ok(crate::attachments::uploads::limit(&self.state))
+            }),
+            UploadStart::NAME => call::<UploadStart>(c.params.take(), |params| {
+                let session = self.session(&params.session_id)?;
+                self.uploads.start(&self.state, session.id(), &params)
+            }),
+            UploadChunk::NAME => call::<UploadChunk>(c.params.take(), |params| {
+                // A session deleted meanwhile takes no more bytes.
+                let id = self.uploads.session_of(&params.upload_id)?;
+                if let Err(error) = self.session(&id) {
+                    self.uploads.cancel(&params.upload_id);
+                    return Err(error);
+                }
+                let limit = crate::attachments::uploads::limit(&self.state).max_bytes;
+                self.uploads.chunk(&params, limit)
+            }),
+            UploadFinish::NAME => {
+                call_later::<UploadFinish, _>(c.params.take(), c.later, |params| {
+                    let state = Arc::clone(&self.state);
+                    let taken = self.uploads.take(&params.upload_id).and_then(|upload| {
+                        let session = self.session(&upload.session_id)?;
+                        Ok((session, upload))
+                    });
+                    async move {
+                        let (session, upload) = taken?;
+                        crate::attachments::uploads::finish(&state, &session, upload)
+                    }
+                })
+            }
+            UploadCancel::NAME => call::<UploadCancel>(c.params.take(), |params| {
+                self.uploads.cancel(&params.upload_id);
+                Ok(crate::attachments::uploads::Empty {})
+            }),
             SessionFiles::NAME => {
                 call_later::<SessionFiles, _>(c.params.take(), c.later, |params| {
                     let session = self.session(&params.session_id);
@@ -219,6 +412,42 @@ impl Connection {
                     params.args.as_deref().unwrap_or_default(),
                     params.confirm_budget,
                 )
+            }),
+            VoiceTarget::NAME => call::<VoiceTarget>(c.params.take(), |params| {
+                Ok(crate::voice_consent::target(&self.state, params.kind))
+            }),
+            VoiceStatus::NAME => {
+                call::<VoiceStatus>(c.params.take(), |_| Ok(crate::voice::status(&self.state)))
+            }
+            VoiceVoices::NAME => call::<VoiceVoices>(c.params.take(), |_| {
+                Ok(crate::voice_speak::voices(&self.state))
+            }),
+            VoiceConsentList::NAME => call::<VoiceConsentList>(c.params.take(), |_| {
+                Ok(VoiceConsentListResult {
+                    consents: crate::voice_consent::list(self.state.data_dir()),
+                })
+            }),
+            VoiceConsentGrant::NAME => call::<VoiceConsentGrant>(c.params.take(), |params| {
+                self.user_only("allow speech to be sent to a hosted service")?;
+                crate::voice_consent::grant(self.state.data_dir(), &params)?;
+                Ok(Accepted {})
+            }),
+            VoiceConsentRevoke::NAME => call::<VoiceConsentRevoke>(c.params.take(), |params| {
+                self.user_only("change where speech may be sent")?;
+                crate::voice_consent::revoke(self.state.data_dir(), &params)?;
+                Ok(Accepted {})
+            }),
+            VoiceSpeak::NAME => call::<VoiceSpeak>(c.params.take(), |params| {
+                crate::voice_speak::speak(
+                    &self.state,
+                    self.release_id,
+                    self.terminal.outbox(),
+                    &params,
+                )
+            }),
+            VoiceStop::NAME => call::<VoiceStop>(c.params.take(), |params| {
+                crate::voice_speak::stop(self.release_id, params.speak_id.as_deref());
+                Ok(Accepted {})
             }),
             VoiceTranscribe::NAME => {
                 call_later::<VoiceTranscribe, _>(c.params.take(), c.later, |params| {
@@ -280,14 +509,48 @@ impl Connection {
                     }
                 },
             ),
-            SessionBranch::NAME => call_later::<SessionBranch, _>(
-                c.params.take(),
-                c.later,
-                |params: SessionBranchParams| {
-                    let state = Arc::clone(&self.state);
-                    async move { blocking(move || state.branch(&params)).await }
-                },
-            ),
+            SessionBranch::NAME => {
+                // Not a field of the typed params: the folder picked for each repository of an
+                // imported bundle's checkpoint packs. Anything unreadable is refused.
+                let picks = c
+                    .params
+                    .as_ref()
+                    .and_then(|params| params.get("checkpoint_repositories"))
+                    .map(|picks| serde_json::from_value::<Vec<Option<String>>>(picks.clone()))
+                    .transpose();
+                call_later::<SessionBranch, _>(
+                    c.params.take(),
+                    c.later,
+                    |params: SessionBranchParams| {
+                        let imported = self
+                            .state
+                            .session_marks(&params.session_id)
+                            .imported_from
+                            .is_some();
+                        let forked = imported.then(|| match picks {
+                            Ok(picks) => self.fork_imported(&params, &picks.unwrap_or_default()),
+                            Err(error) => Err(invalid_params(format!(
+                                "checkpoint_repositories is not a list of folders: {error}"
+                            ))),
+                        });
+                        let refused = (!imported && params.environment_id.is_some()).then(|| {
+                            invalid_params(
+                                "only a fork of an imported session takes an environment",
+                            )
+                        });
+                        let state = Arc::clone(&self.state);
+                        async move {
+                            if let Some(forked) = forked {
+                                return forked;
+                            }
+                            if let Some(error) = refused {
+                                return Err(error);
+                            }
+                            blocking(move || state.branch(&params)).await
+                        }
+                    },
+                )
+            }
             SessionCompare::NAME => call_later::<SessionCompare, _>(
                 c.params.take(),
                 c.later,
@@ -471,6 +734,41 @@ impl Connection {
                     }
                 })
             }
+            BrowserCookiesOptOut::NAME => {
+                call_later::<BrowserCookiesOptOut, _>(c.params.take(), c.later, |params| {
+                    let gate = self.browser_takeover_gate();
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        gate?;
+                        crate::browser_policy::opt_out(state, params).await
+                    }
+                })
+            }
+            BrowserClearData::NAME => {
+                call_later::<BrowserClearData, _>(c.params.take(), c.later, |params| {
+                    let gate = self.browser_takeover_gate();
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        gate?;
+                        crate::browser_policy::clear_data(state, params).await
+                    }
+                })
+            }
+            BrowserSitesList::NAME => call::<BrowserSitesList>(c.params.take(), |_| {
+                let grants = self
+                    .state
+                    .browser_sites()
+                    .list()
+                    .map_err(|error| forbidden(&error))?;
+                Ok(BrowserSitesListResult { grants })
+            }),
+            BrowserSitesRevoke::NAME => call::<BrowserSitesRevoke>(c.params.take(), |params| {
+                self.state
+                    .browser_sites()
+                    .revoke(&params.pattern)
+                    .map_err(|error| forbidden(&error))?;
+                Ok(Accepted {})
+            }),
             SessionBrowserAct::NAME => {
                 call_later::<SessionBrowserAct, _>(c.params.take(), c.later, |params| {
                     let gate = self.browser_takeover_gate();
@@ -478,6 +776,16 @@ impl Connection {
                     async move {
                         gate?;
                         crate::browser_control::act(state, params).await
+                    }
+                })
+            }
+            SessionBrowserPane::NAME => {
+                call_later::<SessionBrowserPane, _>(c.params.take(), c.later, |params| {
+                    let gate = self.browser_takeover_gate();
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        gate?;
+                        crate::browser_control::pane(state, params).await
                     }
                 })
             }
@@ -546,7 +854,13 @@ impl Connection {
                     // An agent's questions are answered by the user: a token holder answering
                     // them (an agent's own command polling for them) could tell an agent "yes" to
                     // anything it asked, a floor question included.
-                    self.user_only_widening(false, "answer an agent's questions")?;
+                    // A phone with `interact` (the method list admits no other) answers in
+                    // a plain session only.
+                    let phone = self.allowed.is_some();
+                    if phone {
+                        self.steering_gate(&params.session_id, "answer in this session")?;
+                    }
+                    self.user_only_widening(phone, "answer an agent's questions")?;
                     let session = self.session(&params.session_id)?;
                     refuse_earlier_run(&session, params.request_id)?;
                     session
@@ -555,6 +869,27 @@ impl Connection {
                     Ok(Accepted {})
                 })
             }
+            SessionPlanReviewRespond::NAME => call::<SessionPlanReviewRespond>(
+                c.params.take(),
+                |params: SessionPlanReviewRespondParams| {
+                    // Approving a plan lifts plan mode: the user's own call, never an agent's.
+                    self.user_only_widening(false, "answer a plan review")?;
+                    let session = self.session(&params.session_id)?;
+                    refuse_earlier_run(&session, params.request_id)?;
+                    if !session.respond_plan_review(
+                        params.request_id,
+                        params.approved,
+                        params.plan,
+                        params.comment,
+                    ) {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            "no plan review with this request id is waiting",
+                        ));
+                    }
+                    Ok(Accepted {})
+                },
+            ),
             SessionTools::NAME => call::<SessionTools>(c.params.take(), |_: SessionToolsParams| {
                 Ok(SessionToolsResult {
                     tools: imperium_engine::bridge::tools()
@@ -732,7 +1067,21 @@ impl Connection {
             request_id,
             decision,
             caller_key,
+            site_choice,
+            ..
         } = params;
+        // Not even a decline, and not with the session's own caller key.
+        if self.state.is_scheduled_session(&session_id) {
+            self.user_only_widening(false, "answer a scheduled run's request")?;
+        }
+        // A lasting site choice is the user's own: a phone or a program answers once only.
+        let site_choice = site_choice.map(|choice| {
+            let own = caller_key.is_none()
+                && self
+                    .user_only_widening(false, "save a browser site grant")
+                    .is_ok();
+            answered_by(choice, own)
+        });
         let lasting = matches!(
             decision,
             PermissionDecision::AllowAlways { .. } | PermissionDecision::AllowAndSwitchMode
@@ -797,8 +1146,18 @@ impl Connection {
             {
                 PermissionDecision::deny_with(DECLINED_BY_CREATOR)
             }
+            // A persistent or project agent goes on after a No instead of stopping its turn:
+            // nobody may be there to say what to do next.
+            PermissionDecision::Deny
+                if self.state.project_agents().identity(&session_id).is_some() =>
+            {
+                PermissionDecision::deny_with("declined")
+            }
             decision => decision,
         };
+        if let Some(choice) = site_choice {
+            session.note_site_choice(request_id, choice);
+        }
         let answered = if caller_key.is_some() {
             session.respond_for_program(request_id, decision)
         } else {
@@ -918,6 +1277,14 @@ impl Connection {
             return Err(forbidden(reason));
         }
         let options = &params.options;
+        if let Some(mode) = options.permission_mode.as_deref()
+            && let Ok(mode) = mode.parse::<imperium_api::PermissionMode>()
+            && let Some(setting) = self.state.settings().permissions.disabled_by(mode)
+        {
+            return Err(forbidden(format!(
+                "the {mode} permission mode is turned off by {setting}"
+            )));
+        }
         let widening_mode = options.permission_mode.as_deref().is_some_and(|mode| {
             !matches!(
                 mode.parse::<imperium_api::PermissionMode>(),
@@ -927,6 +1294,7 @@ impl Connection {
             )
         });
         if widening_mode
+            || !options.allow.is_empty()
             || options.harness.is_some()
             || options.subagent_harness.is_some()
             || options.variant.flags.contains_key("ratio.trust")
@@ -961,9 +1329,16 @@ impl Connection {
     pub(super) fn create_eval_session(
         &self,
         params: SessionEvalCreateParams,
+        escalation: bool,
     ) -> Result<(SessionCreateResult, broadcast::Receiver<AgentEvent>), ErrorObject> {
         self.eval_forbidden()?;
         self.eval_gate(&params)?;
+        // As binding it in the config: the user's own process, never an agent's or a harness's.
+        if escalation && !self.eval_is_the_users() {
+            self.user_only_setting_gate("let a run escalate to Consul")?;
+        }
+        let mut params = params;
+        let suite = self.suite_files(&mut params)?;
         // `--sandbox require` with no throwaway sandbox: refused before a session (and so a
         // model call) exists.
         if let Some(refusal) =
@@ -971,14 +1346,16 @@ impl Connection {
         {
             return Err(refusal);
         }
-        let prepared = crate::eval::Prepared::new(&params.options, false)
+        let mut prepared = crate::eval::Prepared::new(&params.options, false)
             .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))?;
+        prepared.escalation = escalation;
+        let prepared = Arc::new(prepared);
         let (session, events) = self
             .state
             .create_eval(
                 params.environment_id.as_deref(),
                 params.project_dir.as_deref(),
-                Arc::new(prepared),
+                Arc::clone(&prepared),
                 !self.eval_is_the_users(),
             )
             .map_err(|error| {
@@ -1017,6 +1394,9 @@ impl Connection {
             let _ = self.state.delete_session(&id, false);
             return Err(error);
         }
+        if let Some(files) = suite {
+            self.state.start_suite(prepared, files);
+        }
         Ok((
             SessionCreateResult {
                 session_id: session.id().to_string(),
@@ -1032,6 +1412,40 @@ impl Connection {
             },
             events,
         ))
+    }
+
+    /// The suite a request asks to run, its files read; the harness under test leaves the
+    /// session's options, so no turn of the session runs it. The files are read and written as
+    /// the daemon, so only the user may ask.
+    fn suite_files(
+        &self,
+        params: &mut SessionEvalCreateParams,
+    ) -> Result<Option<crate::eval::scored_suite::Files>, ErrorObject> {
+        if suite_fields_unset(params) {
+            return Ok(None);
+        }
+        if !self.eval_is_the_users() {
+            return Err(ErrorObject::new(
+                codes::FORBIDDEN,
+                "only the user may run a suite: it reads and writes the files it names",
+            ));
+        }
+        let invalid = |message: String| ErrorObject::new(codes::INVALID_PARAMS, message);
+        let (Some(suite), Some(harness)) = (&params.suite, params.options.harness.take()) else {
+            return Err(invalid("a suite run needs a suite and a harness".into()));
+        };
+        if params.options.replay.is_some() || params.options.ratio_tape.is_some() {
+            return Err(invalid("a suite run takes no replay or tape option".into()));
+        }
+        crate::eval::scored_suite::Files::load(
+            suite,
+            params.baseline.as_deref(),
+            params.keep_tapes.as_deref(),
+            params.no_wall,
+            &harness,
+        )
+        .map(Some)
+        .map_err(invalid)
     }
 
     pub(super) fn agent_of(
@@ -1057,7 +1471,13 @@ impl Connection {
         let release_id = self.release_id;
         let created_here = self.created_sessions.contains(&params.session_id);
         let is_user = self.is_the_user();
+        let scheduled = if self.state.is_scheduled_session(&params.session_id) {
+            self.user_only_widening(false, "control a scheduled run's session")
+        } else {
+            Ok(())
+        };
         async move {
+            scheduled?;
             // Archiving works on archived sessions too (which are not running).
             match params.action.as_str() {
                 "release_on_idle" => {
@@ -1084,6 +1504,25 @@ impl Connection {
                 }
                 "unarchive" => {
                     state.unarchive(&params.session_id).map_err(archive_error)?;
+                    return Ok(SessionControlResult::default());
+                }
+                // A session whose saved conversation cannot be read is not running: the user
+                // says what becomes of it, and nobody else.
+                action @ ("recover_previous" | "recover_empty") => {
+                    if !is_user {
+                        return Err(forbidden(
+                            "only the user decides what becomes of a conversation that cannot \
+                             be read",
+                        ));
+                    }
+                    let recovery = if action == "recover_previous" {
+                        imperium_engine::Recovery::PreviousCopy
+                    } else {
+                        imperium_engine::Recovery::Empty
+                    };
+                    state
+                        .recover_session(&params.session_id, recovery)
+                        .map_err(|error| ErrorObject::new(codes::INVALID_PARAMS, error))?;
                     return Ok(SessionControlResult::default());
                 }
                 // Archived sessions can be renamed too.
@@ -1122,7 +1561,27 @@ impl Connection {
                     session.stop();
                     None
                 }
+                // Ends the running turn; the session stays as it is and takes its next message.
+                // It narrows what runs, as `stop` does, so any caller that reaches the session
+                // may ask; only the user's own call is told as theirs.
+                "cancel_turn" => {
+                    let cause = if is_user {
+                        imperium_protocol::session::StopCause::User
+                    } else {
+                        imperium_protocol::session::StopCause::Other
+                    };
+                    session.cancel_turn(cause).await.map_err(|_| {
+                        ErrorObject::new(codes::SESSION_NOT_FOUND, "the session has ended")
+                    })?;
+                    None
+                }
                 "resume" => {
+                    if crate::project_agent::held_by_pause(&state, session.id()) {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            "its agent is paused; resume the agent (environments.agent_resume)",
+                        ));
+                    }
                     session.resume_work();
                     None
                 }
@@ -1159,7 +1618,41 @@ impl Connection {
                     state
                         .check_selectable(&model)
                         .map_err(|error| ErrorObject::new(codes::MODEL_UNAVAILABLE, error))?;
-                    Some(session.set_model(model).await.map_err(switch_error)?)
+                    let spec = model.spec.clone();
+                    // A hosted model picked for a session that is local now is first shown
+                    // what would leave, and the pick carries that preview's token.
+                    let preview = state
+                        .hosted_pick(&session, &model)
+                        .map_err(|error| ErrorObject::new(codes::INTERNAL_ERROR, error))?;
+                    if params.dry_run {
+                        return Ok(SessionControlResult {
+                            hosted_preview: preview,
+                            sent: state.hosted_sent(session.id()),
+                            ..SessionControlResult::default()
+                        });
+                    }
+                    if let Some(preview) = preview
+                        && params.preview_token.as_deref() != Some(preview.token.as_str())
+                    {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            format!(
+                                "switching this local session to the hosted model {spec} needs \
+                                 its preview first (again, if the conversation changed since): \
+                                 pick it in the desktop app or with /model in the CLI"
+                            ),
+                        ));
+                    }
+                    let switched = if params.summarize_with_previous {
+                        session.set_model_summarizing(model).await
+                    } else {
+                        session.set_model(model).await
+                    };
+                    let switched = switched.map_err(switch_error)?;
+                    if is_user {
+                        state.note_agent_choice(session.id(), Some(spec), None, None);
+                    }
+                    Some(switched)
                 }
                 "compact" => Some(session.compact().await.map_err(switch_error)?),
                 "set_harness" => {
@@ -1206,6 +1699,10 @@ impl Connection {
                             ErrorObject::new(codes::INVALID_PARAMS, error.to_string())
                         })?;
                     state.set_effort(&session, effort);
+                    if is_user {
+                        let chosen = effort.as_str().to_string();
+                        state.note_agent_choice(session.id(), None, None, Some(chosen));
+                    }
                     return Ok(SessionControlResult {
                         effort: Some(session.effort().as_str().to_string()),
                         effort_sent: state.effort_sent(&session),
@@ -1216,6 +1713,15 @@ impl Connection {
                         ),
                         ..SessionControlResult::default()
                     });
+                }
+                "add_directory" => {
+                    if !is_user {
+                        return Err(forbidden("only the user adds a folder to a session"));
+                    }
+                    let folder = added_folder(params.directory.as_deref())
+                        .map_err(|error| ErrorObject::new(codes::INVALID_PARAMS, error))?;
+                    session.add_folder(folder);
+                    None
                 }
                 "set_permission_mode" => {
                     let mode = params
@@ -1231,7 +1737,25 @@ impl Connection {
                         .map_err(|error| {
                             ErrorObject::new(codes::INVALID_PARAMS, error.to_string())
                         })?;
+                    if mode == imperium_api::PermissionMode::Full
+                        && state.is_scheduled_session(&params.session_id)
+                    {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            "a scheduled run never runs in the full permission mode",
+                        ));
+                    }
+                    if let Some(setting) = state.settings().permissions.disabled_by(mode) {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            format!("the {mode} permission mode is turned off by {setting}"),
+                        ));
+                    }
                     state.set_permission_mode(&session, mode);
+                    if is_user {
+                        let chosen = session.permission_mode().as_str().to_string();
+                        state.note_agent_choice(session.id(), None, Some(chosen), None);
+                    }
                     return Ok(SessionControlResult {
                         permission_mode: Some(session.permission_mode().as_str().to_string()),
                         ..SessionControlResult::default()
@@ -1262,6 +1786,7 @@ impl Connection {
                     effort_sent: state.effort_sent(&session),
                     model: session.model(),
                     context: Some(context),
+                    sent: state.hosted_sent(session.id()),
                     ..SessionControlResult::default()
                 },
                 None => SessionControlResult::default(),
@@ -1361,6 +1886,20 @@ impl Connection {
         // whose own permissions allow more is the user's own to start or steer.
         self.steering_gate(&params.session_id, "send a message to this session")?;
         let session = self.session(&params.session_id)?;
+        // A workflow run that is over takes no message: nothing would hold what it started to
+        // the run's caps.
+        if self.state.summary(&session).kind.as_deref()
+            == Some(imperium_protocol::methods::WORKFLOW_SESSION_KIND)
+            && !self.state.workflow_is_live(&params.session_id)
+        {
+            return Err(invalid_params(
+                "this workflow run is over and takes no further message; resume it or start a new run",
+            ));
+        }
+        // What the user writes into a session an agent started makes its work the user's.
+        if self.is_the_user() {
+            self.state.budgets().user_took(&params.session_id);
+        }
         // Anyone but the harness that made the session writing to it takes it over.
         self.state
             .release_taken_over(&params.session_id, self.release_id);
@@ -1380,12 +1919,42 @@ impl Connection {
                 params.confirm_budget == Some(true),
             )?;
         }
+        // A turn the user steers is one the user is waiting for.
+        if steering {
+            self.state
+                .approvals()
+                .user_steered(session.id(), session.turn_message());
+        }
         // A person writing to background work wants an answer now: it stops giving
         // way to the load.
         if session.is_background() {
             self.state.release_run_now(&session);
         }
+        // A persistent or project agent takes only so many waiting messages.
+        if !steering
+            && params
+                .agent_id
+                .as_deref()
+                .is_none_or(|agent| agent == imperium_protocol::session::ROOT_AGENT)
+            && self
+                .state
+                .project_agents()
+                .identity(&params.session_id)
+                .is_some()
+            && crate::state::queue_full(&session, None)
+        {
+            return Err(queue_full_error());
+        }
         let attachments = crate::attachments::verify(&self.state, &session, &params.attachments)?;
+        if !steering
+            && self.may_trigger_workflow(&params)
+            && let Some(offer) = self.state.workflow_offer(&params.session_id, &params.text)
+        {
+            let id = session
+                .send_with_offer(params.text, attachments, offer)
+                .map_err(|_| queue_error(QueueError::Closed))?;
+            return Ok(SessionSendResult { id });
+        }
         let id = session
             .send_with_attachments(
                 params.text,
@@ -1401,6 +1970,19 @@ impl Connection {
         Ok(SessionSendResult { id })
     }
 
+    /// Whether this message's words may offer a workflow run: a person typed it, to the root
+    /// agent, and the caller is that person (their own client or a paired device). An agent's
+    /// process fails the second test whatever it claims; `mcp-serve`, a mod, a schedule and an
+    /// agent's message never set `typed`.
+    pub(super) fn may_trigger_workflow(&self, params: &SessionSendParams) -> bool {
+        params.typed
+            && params
+                .agent_id
+                .as_deref()
+                .is_none_or(|id| id == imperium_protocol::session::ROOT_AGENT)
+            && self.user_or_phone(true, "start a workflow run").is_ok()
+    }
+
     pub(super) fn session(&self, id: &str) -> Result<Arc<Session>, ErrorObject> {
         // What is sent to a session on its way to another project would run under the old one.
         if self.state.is_moving(id) {
@@ -1413,6 +1995,18 @@ impl Connection {
             .session(id)
             .ok_or_else(|| ErrorObject::new(codes::SESSION_NOT_FOUND, format!("no session {id:?}")))
     }
+}
+
+/// The refusal of a message to an agent whose queue is full.
+pub(super) fn queue_full_error() -> ErrorObject {
+    ErrorObject::new(
+        codes::SESSION_BUSY,
+        format!(
+            "not sent: {} messages already wait for this agent; let it work through them or \
+             remove some",
+            crate::state::AGENT_QUEUE_LIMIT
+        ),
+    )
 }
 
 /// The built-in prompt a command sends as the user's message.
@@ -1487,6 +2081,117 @@ fn history_after<T>(mut history: Vec<T>, after: Option<u64>) -> Vec<T> {
         history.drain(..skip);
     }
     history
+}
+
+/// The folder `add_directory` names: an existing folder by absolute path (`~` allowed), never a
+/// whole disk.
+fn added_folder(directory: Option<&str>) -> Result<std::path::PathBuf, String> {
+    let text = directory
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .ok_or("add_directory needs directory")?;
+    let path = std::path::PathBuf::from(imperium_policy::permissions::expand_home(text));
+    if !path.is_absolute() {
+        return Err("the folder needs an absolute path".into());
+    }
+    let folder = path
+        .canonicalize()
+        .ok()
+        .filter(|folder| folder.is_dir())
+        .ok_or("there is no folder at that path")?;
+    if folder.parent().is_none() {
+        return Err("a whole disk cannot be added".into());
+    }
+    Ok(folder)
+}
+
+/// A site answer as its giver may make it: only the user's own call saves one.
+fn answered_by(choice: BrowserSiteChoice, own: bool) -> BrowserSiteChoice {
+    match choice {
+        BrowserSiteChoice::Always if !own => BrowserSiteChoice::AllowOnce,
+        BrowserSiteChoice::Never if !own => BrowserSiteChoice::DenyOnce,
+        choice => choice,
+    }
+}
+
+/// A prompt preview runs nothing, so it refuses the suite fields rather than drop them unread.
+fn preview_suite_refusal(params: &SessionEvalCreateParams) -> Result<(), ErrorObject> {
+    if suite_fields_unset(params) {
+        return Ok(());
+    }
+    Err(ErrorObject::new(
+        codes::INVALID_PARAMS,
+        "a prompt preview takes no suite, baseline, keep_tapes or no_wall",
+    ))
+}
+
+/// Whether a request asks for no suite evaluation.
+fn suite_fields_unset(params: &SessionEvalCreateParams) -> bool {
+    params.suite.is_none()
+        && params.baseline.is_none()
+        && params.keep_tapes.is_none()
+        && !params.no_wall
+}
+
+#[cfg(test)]
+mod suite_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn any_suite_field_makes_a_suite_request_and_a_plain_one_is_not() {
+        let request = |field: Option<(&str, serde_json::Value)>| {
+            let mut value = json!({"options": {
+                "model": {"base_url": "http://127.0.0.1:1/v1", "model_id": "m"},
+            }});
+            if let Some((name, set)) = field {
+                value[name] = set;
+            }
+            serde_json::from_value::<SessionEvalCreateParams>(value).unwrap()
+        };
+        assert!(suite_fields_unset(&request(None)));
+        for field in [
+            ("suite", json!("s.toml")),
+            ("baseline", json!("r.json")),
+            ("keep_tapes", json!("tapes")),
+            ("no_wall", json!(true)),
+        ] {
+            let name = field.0;
+            let asked = request(Some(field));
+            assert!(!suite_fields_unset(&asked), "{name}");
+            assert!(preview_suite_refusal(&asked).is_err(), "{name}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod added_folder_tests {
+    use super::added_folder;
+
+    #[test]
+    fn only_an_existing_folder_below_a_disk_root_is_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = dir.path().display().to_string();
+        assert!(added_folder(Some(&text)).is_ok());
+        for refused in [None, Some(""), Some("relative/folder"), Some("/")] {
+            assert!(added_folder(refused).is_err(), "{refused:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod site_choice_tests {
+    use super::*;
+
+    #[test]
+    fn a_phone_or_program_saves_no_site_grant() {
+        use BrowserSiteChoice::{AllowOnce, Always, DenyOnce, Never};
+        assert_eq!(answered_by(Always, false), AllowOnce);
+        assert_eq!(answered_by(Never, false), DenyOnce);
+        assert_eq!(answered_by(Always, true), Always);
+        assert_eq!(answered_by(Never, true), Never);
+    }
 }
 
 #[cfg(test)]

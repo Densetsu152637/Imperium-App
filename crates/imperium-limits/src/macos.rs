@@ -131,8 +131,9 @@ impl Prepared {
             .id()
             .and_then(|pid| i32::try_from(pid).ok())
             .unwrap_or_default();
+        crate::lower_priority(self.spec.class, pgid);
         let interval = match self.spec.class {
-            Class::Cas | Class::Script | Class::Hook => FAST_POLL,
+            Class::Cas | Class::Script | Class::Hook | Class::Lookup | Class::Lsp => FAST_POLL,
             _ => POLL,
         };
         Ok((
@@ -157,6 +158,62 @@ pub(crate) struct UnitOs {
 }
 
 impl UnitOs {
+    /// Stops the process group (the kernel signals all of it at once, a forking child included)
+    /// and every descendant that left it, and waits until each shows stopped. A stopped process
+    /// cannot fork, so a walk that finds nothing running has seen them all.
+    pub(crate) fn freeze(&self, within: Duration) -> bool {
+        let deadline = std::time::Instant::now() + within;
+        loop {
+            self.signal_group(Signal::STOP);
+            let mut all = true;
+            for pid in self.tree() {
+                if gone(pid) || bsd_info(pid).is_some_and(|info| info.pbi_status == STOPPED) {
+                    continue;
+                }
+                all = false;
+                if let Some(start) = started(pid) {
+                    signal_checked(pid, start, Signal::STOP);
+                }
+            }
+            if all && bsd_info(self.pgid).is_some_and(|info| info.pbi_status == STOPPED) {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    pub(crate) fn thaw(&self) {
+        for pid in self.tree() {
+            if let Some(start) = started(pid) {
+                signal_checked(pid, start, Signal::CONT);
+            }
+        }
+        self.signal_group(Signal::CONT);
+    }
+
+    /// The group and the descendants of its members.
+    fn tree(&self) -> BTreeSet<i32> {
+        let mut queue = group_pids(self.pgid);
+        let mut set: BTreeSet<i32> = queue.iter().copied().collect();
+        while let Some(parent) = queue.pop() {
+            for child in child_pids(parent) {
+                if set.len() <= MAX_PIDS && set.insert(child) {
+                    queue.push(child);
+                }
+            }
+        }
+        set
+    }
+
+    fn signal_group(&self, signal: Signal) {
+        if let Some(pgid) = Pid::from_raw(self.pgid) {
+            let _ = rustix::process::kill_process_group(pgid, signal);
+        }
+    }
+
     pub(crate) fn caps(&self) -> Caps {
         *self
             .caps
@@ -410,6 +467,9 @@ struct TreeSample {
     members: Vec<(i32, Option<u64>)>,
     unresolved: bool,
 }
+
+/// `SSTOP` of `sys/proc.h`.
+const STOPPED: u32 = 4;
 
 fn signal_checked(pid: i32, start: u64, signal: Signal) {
     if started(pid) == Some(start)

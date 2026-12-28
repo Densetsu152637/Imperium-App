@@ -112,6 +112,7 @@ impl RootProfile {
             prompt: self.prompt.clone(),
             harness: None,
             harness_settings: BTreeMap::new(),
+            machine: None,
             origin: self.origin.clone(),
             path: std::path::PathBuf::new(),
         })
@@ -350,6 +351,19 @@ impl DaemonState {
         if let Some(project) = project {
             sources = sources.with_project(project, &user.ratio.trusted_projects);
         }
+        if settings.workflow.enabled {
+            let inputs = self.pack_inputs(&settings.workflow);
+            let dir = project.unwrap_or_else(|| self.paths.config_dir());
+            if let Some(index) = imperium_policy::packs::resolve(&inputs, dir).index {
+                sources = sources.with_packs(
+                    index
+                        .packs()
+                        .iter()
+                        .map(crate::harnesses::pack::PackSource::from),
+                    crate::harnesses::pack::approvals(self.paths.data_dir()),
+                );
+            }
+        }
         sources
     }
 
@@ -367,7 +381,7 @@ impl DaemonState {
         project: Option<&Path>,
         environment_id: Option<&str>,
     ) -> Result<Choice, String> {
-        let choice = crate::harnesses::select(
+        let mut choice = crate::harnesses::select(
             spec,
             &self.harness_profiles(),
             &self.settings().harness.settings,
@@ -383,6 +397,9 @@ impl DaemonState {
                  run a Ratio harness"
             };
             return Err(format!("the harness {spec} was refused: {why}"));
+        }
+        if let Choice::Ratio(selection) = &mut choice {
+            crate::eval::promote::apply(&self.paths, selection);
         }
         Ok(choice)
     }
@@ -483,6 +500,10 @@ impl DaemonState {
                 ),
                 hash: resolved.program.hash.clone(),
                 closure_hash: resolved.program.closure_hash.clone(),
+                resume: settings
+                    .ratio
+                    .resume
+                    .then(|| crate::ratio_tapes::resume_file(journal)),
             }) as Arc<dyn HarnessWatch>
         });
         let (keys, store_journal): (_, Arc<dyn StoreJournal>) = match remembered {
@@ -496,6 +517,14 @@ impl DaemonState {
         // The model the shipped packages name: the session's own.
         aliases.insert("princeps".to_owned(), None);
         aliases.insert(ROOT_MODEL.to_owned(), None);
+        // `model.embed` with no model named: the embedding model memory search uses, only when
+        // it can be called (`embedder` refuses a local or Imperium Cloud one).
+        if self.embedder().is_some() {
+            aliases.insert(
+                imperium_engine::ratio::EMBEDDING_ALIAS.to_owned(),
+                Some(self.settings().memory.embedding_model.trim().to_owned()),
+            );
+        }
         Ok(Harness {
             program: selection.resolved.program.clone(),
             source: selection.resolved.source.clone(),
@@ -673,7 +702,13 @@ impl DaemonState {
                 },
                 Vec::new(),
             ),
-            Choice::Ratio(selection) => {
+            Choice::Ratio(mut selection) => {
+                crate::eval::promote::apply_canaried(
+                    &self.paths,
+                    &id,
+                    &mut selection,
+                    imperium_api::time::unix_ms(),
+                );
                 let mut notices = selection.notices.clone();
                 let built = self
                     .session_harness(
@@ -706,6 +741,57 @@ impl DaemonState {
             self.summary(session),
         );
         Ok((now, previous, notices))
+    }
+
+    /// Has the live sessions `which` picks select their harness again, each at its next turn
+    /// boundary: a promotion, a revert or a range change reaches them there.
+    pub(crate) fn reselect_harness(
+        self: &std::sync::Arc<Self>,
+        which: impl Fn(&str, &HarnessInfo) -> bool,
+    ) {
+        let found: Vec<(String, String)> = self
+            .harness_infos
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(id, info)| which(id, info))
+            .map(|(id, info)| {
+                let spec = info.profile.clone().unwrap_or_else(|| info.name.clone());
+                (id.clone(), spec)
+            })
+            .collect();
+        for (id, spec) in found {
+            let state = std::sync::Arc::clone(self);
+            tokio::spawn(async move {
+                // A running turn keeps what it started with; wait for it to end.
+                for _ in 0..1800 {
+                    let Some(session) = state.session(&id) else {
+                        return;
+                    };
+                    match state.set_harness(&session, &spec).await {
+                        Err((code, _))
+                            if code == imperium_protocol::jsonrpc::codes::SESSION_BUSY =>
+                        {
+                            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                        }
+                        Err((_, error)) => {
+                            tracing::warn!(session = %id, %error, "the harness was not selected again");
+                            return;
+                        }
+                        Ok(_) => return,
+                    }
+                }
+            });
+        }
+    }
+
+    /// Whether a person reads this live session's turns. An unknown session is not attended.
+    pub(crate) fn session_is_attended(&self, id: &str) -> bool {
+        self.session(id)
+            .is_some_and(|session| !session.is_background())
+            && !self
+                .session_record(id)
+                .is_some_and(|record| super::helpers::recorded_unattended(&record))
     }
 
     /// The settings session `id` runs with: the user's, narrowed by its environment's own.

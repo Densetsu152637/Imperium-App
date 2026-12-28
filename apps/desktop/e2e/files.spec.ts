@@ -327,7 +327,7 @@ test("Files: opens from Settings → Panels, and the journey is the end state of
   await openApp(page);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Panels" }).click();
+  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Appearance" }).click();
   const toggle = settings.getByRole("switch", { name: "Files" });
   await expect(toggle).not.toBeChecked();
   await toggle.click();

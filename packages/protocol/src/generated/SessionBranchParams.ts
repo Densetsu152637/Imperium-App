@@ -13,4 +13,8 @@ title?: string,
 /**
  * Give the branch its own git worktree, with the files as they were at that point.
  */
-worktree: boolean, };
+worktree: boolean, 
+/**
+ * Required to fork an imported session, refused otherwise.
+ */
+environment_id?: string, };

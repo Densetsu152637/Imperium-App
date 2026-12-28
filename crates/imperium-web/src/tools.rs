@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 
 use imperium_api::{
-    ContainedCall, ToolCheck, ToolContext, ToolFuture, ToolProvider, ToolSpec, parse_arguments,
+    ContainedCall, LiveCheck, SiteAnswer, SiteCheck, ToolCheck, ToolContext, ToolFuture,
+    ToolProvider, ToolSpec, parse_arguments,
 };
 use imperium_tools::Workspace;
 use serde::Deserialize;
@@ -55,6 +56,8 @@ struct WebArgs {
     #[serde(default)]
     limit: usize,
     #[serde(default)]
+    fresh: bool,
+    #[serde(default)]
     count: Option<usize>,
 }
 
@@ -82,7 +85,7 @@ impl WebTools {
             // A page that blocks plain HTTP is tried as an archived copy when the user allowed
             // that (the browser is not used: it has its own permission decision).
             self.web
-                .fetch_with(&args.url, args.offset, args.limit, &follow)
+                .fetch_opts(&args.url, args.offset, args.limit, args.fresh, &follow)
                 .await
         } else {
             self.web
@@ -146,6 +149,74 @@ impl ToolProvider for WebTools {
                 .is_none_or(|browser| browser.always_asks(name))
     }
 
+    fn site_gated(&self, name: &str) -> bool {
+        name.starts_with("browser_")
+            && self
+                .browser_tools()
+                .is_some_and(|browser| browser.site_gated(name))
+    }
+
+    fn check_live<'a>(&'a self, name: &'a str, arguments: &'a str) -> ToolFuture<'a, LiveCheck> {
+        Box::pin(async move {
+            match self.browser_tools() {
+                Some(browser) if name.starts_with("browser_") => {
+                    browser.check_live(name, arguments).await
+                }
+                _ => self.check(name, arguments).map(|check| LiveCheck {
+                    check,
+                    site: None,
+                    fresh: false,
+                }),
+            }
+        })
+    }
+
+    fn check_site<'a>(
+        &'a self,
+        name: &'a str,
+        arguments: &'a str,
+    ) -> ToolFuture<'a, Option<SiteCheck>> {
+        Box::pin(async move {
+            match self.browser_tools() {
+                Some(browser) if name.starts_with("browser_") => {
+                    browser.check_site(name, arguments).await
+                }
+                _ => Ok(None),
+            }
+        })
+    }
+
+    fn site_unasked(&self, unasked: bool) {
+        if let Some(browser) = self.browser_tools() {
+            browser.site_unasked(unasked);
+        }
+    }
+
+    fn write_input<'a>(
+        &'a self,
+        name: &'a str,
+        arguments: &'a str,
+    ) -> ToolFuture<'a, Option<String>> {
+        Box::pin(async move {
+            match self.browser_tools() {
+                Some(browser) if name.starts_with("browser_") => {
+                    browser.write_input(name, arguments).await
+                }
+                _ => Ok(None),
+            }
+        })
+    }
+
+    fn site_answered(&self, pattern: &str, answer: SiteAnswer) {
+        if let Some(browser) = self.browser_tools() {
+            browser.site_answered(pattern, answer);
+        }
+    }
+
+    fn batch_calls(&self, name: &str, arguments: &str) -> Option<Vec<(String, String)>> {
+        self.browser_tools()?.batch_calls(name, arguments)
+    }
+
     /// The browser's own answer (a batch's actions).
     fn contained_calls(&self, name: &str, arguments: &str) -> Result<Vec<ContainedCall>, String> {
         match self.browser_tools() {
@@ -194,7 +265,7 @@ impl ToolProvider for WebTools {
                 .is_some_and(|browser| browser.handles(name))
     }
 
-    /// `web_fetch` and `browser_open` ask unless the domain is allowed; clicking and typing
+    /// `web_fetch` and `browser_navigate` ask unless the domain is allowed; clicking and typing
     /// always ask; searching and reading never do.
     fn check(&self, name: &str, arguments: &str) -> Result<ToolCheck, String> {
         if name.starts_with("browser_") {
@@ -322,8 +393,6 @@ mod tests {
                 "browser_get_text",
                 "browser_screenshot",
                 "browser_zoom",
-                "browser_open",
-                "browser_read",
                 "browser_navigate",
                 "browser_click",
                 "browser_hover",
@@ -338,11 +407,12 @@ mod tests {
                 "browser_batch",
                 "browser_tabs",
                 "browser_switch",
-                "browser_close"
+                "browser_close",
+                "browser_handoff"
             ]
         );
-        assert!(!tools(false).handles("browser_open"));
-        assert!(tools(true).handles("browser_open"));
+        assert!(!tools(false).handles("browser_navigate"));
+        assert!(tools(true).handles("browser_navigate"));
         assert!(tools(true).handles("browser_tabs"));
         // Downloads are offered only where the session has a folder for them.
         assert!(!tools(true).handles("browser_download"));
@@ -369,8 +439,7 @@ mod tests {
         assert!(check("browser_click", r#"{"ref":"ref_1"}"#).ask);
         // A selector is refused, before anything is asked.
         assert!(tools.check("browser_click", r#"{"selector":"a"}"#).is_err());
-        assert!(!check("browser_read", "").ask);
-        assert_eq!(check("browser_read", "").summary, "read the browser page");
+        assert!(!check("browser_get_text", "").ask);
         assert!(tools.check("web_fetch", "{").is_err());
     }
 
@@ -423,10 +492,10 @@ mod tests {
         // Giving back restores the agent's tools (they get as far as starting the browser).
         assert!(setup.give_back());
         assert!(!setup.give_back());
-        let error = agent_call(&tools, "browser_open").await.unwrap_err();
+        let error = agent_call(&tools, "browser_navigate").await.unwrap_err();
         assert_ne!(error, USER_DRIVING);
         assert!(error.contains("could not start"), "{error}");
-        assert!(tools.check("browser_read", "").is_ok());
+        assert!(tools.check("browser_get_text", "").is_ok());
     }
 
     #[tokio::test]
@@ -437,7 +506,7 @@ mod tests {
         let slot = setup.instance.lock().await;
         let waiting = {
             let tools = tools.clone();
-            tokio::spawn(async move { agent_call(&tools, "browser_read").await })
+            tokio::spawn(async move { agent_call(&tools, "browser_get_text").await })
         };
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         setup.takeover.set_user(true);
@@ -500,7 +569,10 @@ mod tests {
         let folder = plain_path(&dir.path().join("downloads"));
         assert_eq!(
             check.summary,
-            format!("download https://docs.rs/f.zip into {folder} (at most 1 KB)")
+            format!(
+                "download https://docs.rs/f.zip into {folder} (at most 1 KB), sending the \
+                 browser's sign-in cookies for docs.rs if it has any"
+            )
         );
         // Approved afresh every time, whatever the session allowed.
         assert!(tools.always_asks("browser_download"));
@@ -510,7 +582,7 @@ mod tests {
         assert!(tools.check("browser_download", "{}").is_err());
         assert!(
             tools
-                .check("browser_download", r#"{"url":"blob:http://x/1"}"#)
+                .check("browser_download", r#"{"url":"blob:null/1"}"#)
                 .is_err()
         );
         assert!(
@@ -542,26 +614,25 @@ mod tests {
         ] {
             assert!(!tools.check(name, arguments).unwrap().ask, "{name}");
         }
-        let open = tools
-            .check(
-                "browser_open",
-                r#"{"url":"https://other.org/","new_tab":true}"#,
-            )
-            .unwrap();
-        assert!(open.ask, "a new tab follows the same domain rule");
-        assert_eq!(
-            open.summary,
-            "open https://other.org/ in a new tab in the browser"
-        );
+        let open = |url: &str| {
+            let arguments = format!(r#"{{"url":"{url}"}}"#);
+            tools.check("browser_tab_new", &arguments).unwrap().ask
+        };
         assert!(
-            !tools
-                .check(
-                    "browser_open",
-                    r#"{"url":"https://docs.rs/x","new_tab":true}"#
-                )
-                .unwrap()
-                .ask
+            open("https://other.org/"),
+            "a new tab follows the same domain rule"
         );
+        assert!(!open("https://docs.rs/x"));
+        // The removed names are answered with what to call instead.
+        for (name, replacement) in [
+            ("browser_open", "browser_navigate"),
+            ("browser_read", "browser_get_text"),
+        ] {
+            assert!(tools.handles(name));
+            assert!(!tools.specs().iter().any(|spec| spec.name == name));
+            let error = tools.check(name, "{}").unwrap_err();
+            assert!(error.contains(replacement), "{error}");
+        }
     }
 
     #[tokio::test]
@@ -626,10 +697,20 @@ mod tests {
         let tools = with_downloads(dir.path(), 1000);
         let error = download(&tools, json!({})).await.unwrap_err();
         assert!(error.contains("name the file's URL"), "{error}");
-        for url in ["blob:http://x/1", "data:text/plain,hi"] {
+        for url in ["blob:null/1", "data:text/plain,hi"] {
             let error = download(&tools, json!({"url": url})).await.unwrap_err();
             assert!(error.contains("script"), "{url}: {error}");
         }
+        // A page's blob: file is read in that page: without a browser there is none.
+        let error = download(&tools, json!({"url": "blob:http://x/1"}))
+            .await
+            .unwrap_err();
+        assert!(error.contains("no browser is open"), "{error}");
+        let summary = tools
+            .check("browser_download", r#"{"url":"blob:http://x/1"}"#)
+            .unwrap()
+            .summary;
+        assert!(summary.contains("the page at http://x"), "{summary}");
         let error = download(&tools, json!({"url": "file:///etc/passwd"}))
             .await
             .unwrap_err();

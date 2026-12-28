@@ -233,7 +233,6 @@ export function BudgetsSection({ client, saveOn }: { client: DaemonClient; /** T
                   type="button"
                   className="ghost icon-only"
                   aria-label={`Remove budget ${budget.name || index + 1}`}
-                  title="Remove this budget"
                   disabled={busy}
                   onClick={() => setDraft({ ...draft, limits: draft.limits.filter((_, i) => i !== index) })}
                 >

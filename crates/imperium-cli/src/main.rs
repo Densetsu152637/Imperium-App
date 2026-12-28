@@ -23,6 +23,7 @@ mod limits;
 mod local;
 mod mcp_login;
 mod memory;
+mod model_check;
 mod mods;
 mod ncm;
 mod pack;
@@ -44,7 +45,9 @@ mod session;
 mod settings;
 mod thinking;
 mod vllm;
+mod whisper;
 mod workflow;
+mod workflow_cli;
 mod workspaces;
 
 use std::process::ExitCode;
@@ -60,6 +63,10 @@ fn main() -> ExitCode {
             args.collect(),
             &[std::ffi::OsString::from("limit")],
         ));
+    }
+    // The hidden child that draws a PDF's pages, started from this program.
+    if let Some(code) = imperium_media::pdf_draw::serve_page_drawing() {
+        std::process::exit(code);
     }
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
@@ -143,6 +150,8 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Daemon { command } => commands::daemon::run(command),
         Command::Limits { command } => commands::limits::run(command),
         Command::Permissions { command } => commands::permissions::run(command),
+        Command::Hooks { command } => commands::hooks::run(command),
+        Command::AutoMode { command } => commands::auto_mode::run(command),
         Command::Sandbox { command } => commands::sandbox::run(command),
         Command::Project { command } => commands::project::run(command),
         Command::Approvals { command } => commands::approvals::run(command),
@@ -151,5 +160,11 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Workflow { command } => commands::workflow::run(command),
         Command::Pack { command } => commands::pack::run(command),
         Command::Memory { command } => commands::memory::run(command),
+        Command::Lookup { command } => commands::lookup::run(command),
+        Command::Cas { command } => commands::cas::run(command),
+        Command::Media { command } => commands::media::run(command),
+        Command::Signing { command } => commands::signing::run(command),
+        Command::Team { command } => commands::team::run(command),
+        Command::Update(args) => commands::update::run(args),
     }
 }

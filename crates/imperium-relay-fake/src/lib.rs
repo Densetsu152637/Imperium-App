@@ -15,14 +15,18 @@
 //! - signed revocations and push requests from the daemon.
 //!
 //! Every refusal answers [`Control::Refused`] and closes the link, with no reason, as the real
-//! relay does. Credit flow control, timeouts and rate limits are not modelled; credit frames are
-//! forwarded unchanged.
+//! relay does. Credit frames are forwarded unchanged; data beyond the granted credit closes the
+//! peer only after [`FakeRelay::enforce_credit`]. Timeouts and rate limits are not modelled.
 //!
 //! [`FakeRelay::set_tamper`] turns it into a tampering relay that flips, drops, replays or swaps
 //! `data` frames, and [`FakeRelay::recorded`] returns every byte it forwarded, for tests that
 //! the relay sees no content.
 
 #![warn(unreachable_pub)]
+
+mod server;
+
+pub use server::Server;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -40,6 +44,8 @@ pub enum Endpoint {
     Daemon,
     /// `/v1/connect`.
     Phone,
+    /// Another computer of the account, connecting for the machine pool.
+    Computer,
 }
 
 /// The direction of a forwarded `data` frame.
@@ -98,9 +104,13 @@ struct Peer {
     phone_link: u64,
     addr: Addr,
     phone_key: Option<[u8; KEY_LEN]>,
+    /// Bytes that may still go to the daemon and to the phone.
+    credit: [u64; 2],
 }
 
 struct State {
+    pool_capped: bool,
+    credit_enforced: bool,
     host: RelayHost,
     now: u64,
     accounts: HashMap<String, u64>,
@@ -117,6 +127,8 @@ struct State {
     held: Option<(Direction, u64, Vec<u8>)>,
     recorded: Vec<Vec<u8>>,
     pushes: Vec<PushRequest>,
+    /// Push handles a phone registered, with the computer they are for.
+    push_handles: HashMap<[u8; 16], Addr>,
 }
 
 /// The fake relay. Cloning shares the same relay.
@@ -147,9 +159,12 @@ impl FakeRelay {
             revoked: HashSet::new(),
             tamper: Tamper::None,
             data_seen: [0; 2],
+            pool_capped: false,
+            credit_enforced: false,
             held: None,
             recorded: Vec::new(),
             pushes: Vec::new(),
+            push_handles: HashMap::new(),
         };
         Self {
             state: Arc::new(Mutex::new(state)),
@@ -203,8 +218,25 @@ impl FakeRelay {
         self.lock().pushes.clone()
     }
 
+    /// The push handles phones have registered and not removed.
+    #[must_use]
+    pub fn push_handles(&self) -> Vec<[u8; 16]> {
+        self.lock().push_handles.keys().copied().collect()
+    }
+
     /// Opens a link to `endpoint` as the account `token` authenticates. The relay's challenge
     /// is waiting in the link's inbox.
+    /// Makes every later pool connect answer that the monthly cap is used up.
+    /// Refuses data beyond the granted credit, as the relay does.
+    pub fn enforce_credit(&self) {
+        self.lock().credit_enforced = true;
+    }
+
+    pub fn set_pool_capped(&self, capped: bool) {
+        self.lock().pool_capped = capped;
+    }
+
+    /// Opens a link as `endpoint` for the account of `token`.
     pub fn open(&self, endpoint: Endpoint, token: &str) -> Result<Link, UnknownAccount> {
         let mut state = self.lock();
         let account = *state.accounts.get(token).ok_or(UnknownAccount)?;
@@ -348,7 +380,7 @@ impl State {
             }
             (
                 Phase::Challenged(challenge),
-                Endpoint::Phone,
+                Endpoint::Phone | Endpoint::Computer,
                 Some(Control::Connect(connect)),
                 None,
             ) => {
@@ -376,6 +408,24 @@ impl State {
             (Phase::Daemon { key, .. }, _, None, Some(frame)) => {
                 let key = *key;
                 self.on_daemon_frame(link, &key, &frame);
+            }
+            (Phase::Phone { peer_id }, _, Some(control), None) => {
+                let peer = self.peers.get(peer_id);
+                // Only a paired phone, which a bound ticket names, may register.
+                let addr = peer.filter(|p| p.phone_key.is_some()).map(|p| p.addr);
+                match (addr, control) {
+                    (Some(addr), Control::PushRegister { .. }) => {
+                        let handle: [u8; 16] = random_bytes();
+                        self.push_handles.insert(handle, addr);
+                        self.deliver(link, Control::PushRegistered { handle }.encode());
+                    }
+                    (Some(addr), Control::PushUnregister { handle }) => {
+                        if self.push_handles.get(&handle) == Some(&addr) {
+                            self.push_handles.remove(&handle);
+                        }
+                    }
+                    _ => self.refuse(link),
+                }
             }
             (Phase::Phone { peer_id }, _, None, Some(frame)) => {
                 let peer_id = *peer_id;
@@ -423,6 +473,10 @@ impl State {
         challenge: &[u8; 32],
     ) {
         let account = self.links[&link].account;
+        // Pool tickets open only the computer endpoint, and no other ticket does.
+        if connect.is_pool() != (self.links[&link].endpoint == Endpoint::Computer) {
+            return self.refuse(link);
+        }
         let Some((daemon_link, daemon_account)) =
             self.daemons.get(&connect.addr).map(|d| (d.link, d.account))
         else {
@@ -438,14 +492,18 @@ impl State {
         let Ok(kind) = connect.verify(&key, challenge, &self.host, self.now) else {
             return self.refuse(link);
         };
+        if self.pool_capped && self.links[&link].endpoint == Endpoint::Computer {
+            self.deliver(link, Control::PoolCapped.encode());
+            return self.close_link(link);
+        }
         let phone_key = match &connect.ticket.body {
-            TicketBody::Pairing { .. } => {
+            TicketBody::Pairing { .. } | TicketBody::PoolPairing { .. } => {
                 if !self.used_pairing.insert(connect.ticket.ticket_id) {
                     return self.refuse(link);
                 }
                 None
             }
-            TicketBody::Bound { phone } => {
+            TicketBody::Bound { phone } | TicketBody::Pool { computer: phone } => {
                 if self.revoked.contains(&(connect.addr, phone.to_bytes())) {
                     return self.refuse(link);
                 }
@@ -461,6 +519,7 @@ impl State {
                 phone_link: link,
                 addr: connect.addr,
                 phone_key,
+                credit: [0; 2],
             },
         );
         if let Some(state) = self.links.get_mut(&link) {
@@ -495,9 +554,36 @@ impl State {
                 if let RelayMessage::Close { reason, .. } = message {
                     return self.close_peer(peer_id, reason);
                 }
+                if !self.spend(peer_id, Direction::DaemonToPhone, &message) {
+                    return self.close_peer(peer_id, CloseReason::Error);
+                }
                 self.forward(Direction::DaemonToPhone, phone_link, frame.encode());
             }
         }
+    }
+
+    /// Counts a frame going `direction`: a grant adds to the other direction, and data beyond
+    /// what was granted is refused when credit is enforced.
+    fn spend(&mut self, peer_id: u32, direction: Direction, message: &RelayMessage) -> bool {
+        let enforced = self.credit_enforced;
+        let Some(peer) = self.peers.get_mut(&peer_id) else {
+            return true;
+        };
+        let (own, other) = match direction {
+            Direction::PhoneToDaemon => (0, 1),
+            Direction::DaemonToPhone => (1, 0),
+        };
+        match message {
+            RelayMessage::Credit { bytes, .. } => peer.credit[other] += u64::from(*bytes),
+            RelayMessage::Data { message, .. } if enforced => {
+                let Some(left) = peer.credit[own].checked_sub(message.len() as u64) else {
+                    return false;
+                };
+                peer.credit[own] = left;
+            }
+            _ => {}
+        }
+        true
     }
 
     fn on_phone_frame(&mut self, link: u64, peer_id: u32, frame: Frame) {
@@ -510,6 +596,9 @@ impl State {
         };
         match message {
             RelayMessage::Data { .. } | RelayMessage::Credit { .. } | RelayMessage::Ping { .. } => {
+                if !self.spend(peer_id, Direction::PhoneToDaemon, &message) {
+                    return self.close_peer(peer_id, CloseReason::Error);
+                }
                 self.forward(Direction::PhoneToDaemon, daemon_link, frame.encode());
             }
             RelayMessage::Close { reason, .. } => self.close_peer(peer_id, reason),

@@ -46,7 +46,7 @@ read_only?: boolean,
  * at creation (`SessionSummary.harness`). Needs `ratio.enabled` in the user's own
  * configuration, and only the user selects one (`-32005` to anyone else). Added in 0.103.
  */
-harness?: string, 
+profile?: string, 
 /**
  * Ask for the session's caller key (`SessionCreateResult.caller_key`): the right to allow
  * this session's permission requests, and only this session's, from any later connection
@@ -95,4 +95,9 @@ mode?: SessionMode,
  * folder is in a git repository), refuse the request before a session, an environment or a
  * folder is created, instead of sharing the folders. Ignored without `worktree: true`.
  */
-worktree_strict?: boolean, };
+worktree_strict?: boolean, 
+/**
+ * Allow this run to escalate to Consul (`--escalation`); absent is off. A client sends it only
+ * to a daemon of [`ESCALATION_FLAG_PROTOCOL`] or later.
+ */
+escalation?: boolean, };

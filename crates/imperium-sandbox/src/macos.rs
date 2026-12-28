@@ -114,7 +114,7 @@ const NETWORK_SERVICES: [&str; 2] = [
 
 /// The kernel values a command may read by name: the machine's shape and the system's version.
 /// `kern.proc*` is left out, which holds the host's process list and, in `kern.procargs2`, every
-/// process's arguments and environment.
+/// process's arguments and environment; [`profile`] denies it by name as well.
 const SYSCTL_NAMES: [&str; 16] = [
     "kern.argmax",
     "kern.bootargs",
@@ -134,6 +134,17 @@ const SYSCTL_NAMES: [&str; 16] = [
     "kern.version",
 ];
 const SYSCTL_PREFIXES: [&str; 4] = ["hw.", "machdep.cpu.", "sysctl.proc_", "vm.loadavg"];
+
+/// The Seatbelt rule every profile of Imperium's holds, after each rule that allows a value: the
+/// arguments and environments of other processes (`kern.procargs`, `kern.procargs2`) are not read.
+/// The kernel names a request with the process id after it, so this is a prefix.
+pub const SEATBELT_PROCESS_ARGUMENTS: &str =
+    "(deny sysctl-read (sysctl-name-prefix \"kern.procargs\"))";
+
+/// The rule for the profiles that deny by default: nor is the process list (`kern.proc.all`,
+/// `kern.proc.pid` and the like). The profile of ordinary commands leaves it out, since `ps`,
+/// `pgrep` and build tools read that list, which holds no arguments or environments.
+pub const SEATBELT_PROCESS_LIST: &str = "(deny sysctl-read (sysctl-name-prefix \"kern.proc.\"))";
 
 /// The Seatbelt backend.
 #[derive(Clone, Debug)]
@@ -232,6 +243,10 @@ fn profile(opened: &Opened) -> Result<String, SandboxError> {
             names("sysctl-name", &SYSCTL_NAMES),
             names("sysctl-name-prefix", &SYSCTL_PREFIXES)
         ),
+        // By name too, after every rule that allows a value: the imported rules are the system's and
+        // differ between versions.
+        SEATBELT_PROCESS_ARGUMENTS.to_owned(),
+        SEATBELT_PROCESS_LIST.to_owned(),
         format!("(allow mach-lookup{})", names("global-name", &SERVICES)),
     ];
     if opened.network {
@@ -650,7 +665,18 @@ mod tests {
         ] {
             assert!(!text.contains(closed), "{closed}");
         }
-        assert!(!text.contains("kern.proc"), "{text}");
+        let processes: Vec<&str> = text
+            .lines()
+            .filter(|rule| rule.contains("kern.proc"))
+            .collect();
+        let denied = SEATBELT_PROCESS_ARGUMENTS;
+        assert_eq!(processes, [denied, SEATBELT_PROCESS_LIST], "{text}");
+        // The last rule that matches decides.
+        assert!(
+            text.rfind("(allow sysctl-read") < text.find(denied),
+            "{text}"
+        );
+        assert!(text.find("(import ") < text.find(denied), "{text}");
         assert!(!text.contains("(allow sysctl-read)"), "{text}");
         assert!(text.contains("(allow process-info* (target same-sandbox))"));
         assert!(text.contains("(allow signal (target same-sandbox))"));

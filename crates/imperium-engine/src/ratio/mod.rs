@@ -36,6 +36,11 @@
 //! is counted and ended at its cap (`resend.rs` says what follows), so the cap is enforced there
 //! and advisory on a hosted model.
 //!
+//! `model.generate_watched` is answered for a local model (`call.rs`): its reasoning is fed, in
+//! memory only, to Ratio's loop detector, which ends the request or has it answered with
+//! thinking off. A hosted model's card says it does not stream reasoning, so Ratio reports the
+//! call `Unsupported`.
+//!
 //! Stage 8 answers the typed tool built-ins, each with its own record, and `eval.run_tests`
 //! (`typed/mod.rs`), and the pins and artefacts of `context.*` (`ops.rs`). Every one is decided as
 //! the tool it stands for; a program's install of an extension is asked every time and refused
@@ -45,34 +50,56 @@
 //! one ([`HostConfig::commitments`]), within the keys Imperium's own record of the frame allows.
 //! Imperium's harnesses grant no commitment keys yet: no session shares a store between its agents.
 //!
+//! Stage 10, in part: a model writes harness packages into the session's authored area
+//! (`authored.rs`) and runs one of their harnesses, or an offered package's (`harness/called.rs`).
+//! Contained, it has no tool, no main conversation, no secret, the caller's own model and a small
+//! budget. At the caller tier it has the caller's own tools, once the user approved that version
+//! at that authority (`authored/approval.rs`). `meta.harness` loads only the packages declared
+//! when the turn was prepared, and an untrusted one runs contained (`declared.rs`). The host
+//! offers no scoped context
+//! (`Host::offers_scoped_context` keeps its default), so Ratio refuses `context.scope_open`,
+//! `scope_close`, `recall`, `cull_candidates` and `cull` without asking it.
+//!
 //! **Executors.** Ratio polls host futures from its own scheduler, with no tokio context, so
 //! every asynchronous call runs as a task on Imperium's runtime and the returned future only
 //! awaits it.
 
 // The host this module is written for (Ratio chapter 10, "Versions").
-const _: () = assert!(::ratio::HOST_API_VERSION == 12);
+const _: () = assert!(::ratio::HOST_API_VERSION == 13);
 
 mod accounting;
 mod approvals;
+mod authored;
 mod call;
+mod candidates;
 mod chat;
 mod conv;
+mod declared;
 mod fit;
 mod frames;
 mod gate;
 mod harness;
+mod hooks;
 mod host_impl;
+mod journal;
+pub use declared::Declarable;
+pub use host_impl::EMBEDDING_ALIAS;
 mod models;
 mod observe;
 mod ops;
 mod program;
+mod program_scopes;
 mod replay;
 mod requests;
 mod resend;
+mod resume;
 mod store;
+mod subagents;
 mod thinking;
+mod thought;
 mod turn;
 mod typed;
+mod variants;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -99,35 +126,58 @@ pub use ::ratio as lang;
 
 pub(crate) use accounting::ContextAccounting;
 pub use approvals::{Answer, ApprovalDesk, ApprovalInfo};
+pub use authored::{AuthoredConfig, CLOSURE_LEADS, harnesses_dir};
+pub(crate) use authored::{
+    AuthoredStore, Authority, Callee, RUN_HARNESS, Started, WRITE_HARNESS, Written, callee,
+};
+pub(crate) use authored::{CLOSURE_IN_QUESTION, CLOSURE_IN_REPLY, CLOSURE_IN_RESULT};
+pub(crate) use candidates::{BARRED_TOOLS, CANDIDATE_TOOLS};
+pub use candidates::{
+    CandidateDisk, CandidateTargets, Candidates, Evidence, Record, Trial, builtin_canary_pin,
+    range_allows, trial,
+};
 pub use conv::{ConvCall, ConvMessage, ConvView, Conversations, MAIN_CONVERSATION, chain};
 pub(crate) use gate::{AgentDispatch, DispatchJob, PSEUDO_TOOLS, Questions, holds_less};
 pub use gate::{
     BROWSER_BOUND, CallGate, CallOutcome, ClassTable, DispatchCall, DispatchFuture, Dispatched,
-    Dispatcher, HostTool, HostToolKind, call_scope, check_secrecy, check_tools, is_sink,
+    Dispatcher, HostTool, HostToolKind, KeptImages, call_scope, check_secrecy, check_tools,
+    is_sink,
 };
 pub(crate) use harness::{AgentSide, ROOT as HARNESS_ROOT, authority, run as run_harness_turn};
+pub(crate) use harness::{
+    CalledRun, CallerSide, Tier, caller_scope, contained_scope, provider_tools_off, run_called,
+};
 pub(crate) use harness::{CancelEntry, HarnessRun, RunEntries, TurnCarve};
 pub use harness::{
-    Carve, FrameLedger, Harness, HarnessNamer, HarnessTape, HarnessTurn, HarnessWatch, ROOT_MODEL,
-    RunChoice, RunFrame, SubagentHarness, SubagentHarnesses, scope_meet, subagent_scope,
-    within_caller,
+    CandidateAnswer, Carve, FrameLedger, Harness, HarnessNamer, HarnessTape, HarnessTurn,
+    HarnessWatch, ROOT_MODEL, RunChoice, RunFrame, SubagentHarness, SubagentHarnesses, scope_meet,
+    subagent_scope, within_caller,
+};
+pub use hooks::{
+    CompactChoice, EngineDefaults, HOOKS_VERSION, HookKind, HookLimits, Hooked, Hooks, PinnedHooks,
+    ProfileHook, ReviewChoice, ReviewDecision, SpawnBounds, SpawnChoice, SpawnRequest, ToolVerdict,
 };
 pub use models::{LastUsage, ModelEntry, UsageSink, chat_messages, estimate_tokens};
 pub use observe::{CallDone, Observer, SafePoints, TextSink};
 pub use ops::{MAX_SETTING_BYTES, MainMessage, RunRecord};
 pub use program::{MainSystemText, Program, ProgramError, compile};
+pub(crate) use program_scopes::ProgramScopeState;
+pub use program_scopes::ProgramScopes;
 pub use replay::{ReplayedTurn, SetupModel, TapeReport, TurnSetup, replay_turn};
+pub(crate) use resume::{Claimed, claim as claim_resume};
 pub use store::{
     AgentCommitments, AgentStore, Batch, BriefSlice, Commitment, CommitmentEntry, CommitmentKind,
     CommitmentRecord, CommitmentStatus, CommitmentStore, DISCARDED, Head, Keys, MAX_BASIS,
     MAX_STATEMENT_CHARS, MemoryJournal, Proposal, StoreJournal, purpose_key,
 };
 pub(crate) use thinking::EffortNow;
+pub use thought::thought_gate;
 pub use turn::{
     EntryInput, Reply, TapeMode, TaskStart, TurnExtras, TurnInput, TurnOutcome, run_entry,
     run_turn, run_turn_with,
 };
 pub use typed::{PluginFact, SessionReads, SkillFact};
+pub use variants::{VERIFIER_TOOL, verifier_records};
 
 use approvals::Pending;
 use frames::FrameRecords;
@@ -142,6 +192,16 @@ const MAX_EVENT_BYTES: usize = 16 * 1024;
 
 /// Reads the session's permission mode, which the user may change during a turn.
 pub(crate) type ModeNow = Arc<dyn Fn() -> imperium_api::PermissionMode + Send + Sync>;
+
+/// Evaluates one of the session's candidates for `meta.evaluate`, given its handle.
+#[derive(Clone)]
+pub(crate) struct CandidateEvaluation(pub(crate) Arc<dyn Fn(u64) -> CandidateAnswer + Send + Sync>);
+
+impl std::fmt::Debug for CandidateEvaluation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CandidateEvaluation")
+    }
+}
 
 /// How a session's `RatioHost` is built.
 pub struct HostConfig {
@@ -188,12 +248,18 @@ pub struct HostConfig {
     pub observer: Option<Arc<dyn Observer>>,
     /// What waits for the next safe point (steering, background notices).
     pub safe_points: Option<Arc<dyn SafePoints>>,
+    /// The pinned package's hooks, asked when to compact ahead of the fit budget. `None` when
+    /// early compaction is off (`context.auto_compact_at = 0`) or nothing is pinned.
+    pub compact_hook: Option<PinnedHooks>,
     /// The effort the calls of a local model, and of the agent's own model wherever it runs,
     /// have when the program sets none.
     pub(crate) effort: Option<thinking::EffortNow>,
     /// Runs the program's tool calls through the engine's dispatch (the agent whose turn the
     /// harness runs). Without one, a tool call is checked and then answered `Unsupported`.
     pub dispatcher: Option<Arc<dyn Dispatcher>>,
+    /// Whether `scope` has fewer tools than the agent `dispatcher` calls: a tool that runs other
+    /// tools is then refused in every frame, as in one that has fewer tools than the session.
+    pub tools_narrowed: bool,
     /// The class table's entries from the user's configuration (read-only MCP tools, MCP
     /// timeouts).
     pub classes: ClassTable,
@@ -221,6 +287,8 @@ pub struct HostConfig {
     pub recorded_subagents: bool,
     /// The user's global memory and the environment's `Memory.md` (`memory.*`).
     pub memory: Option<crate::SessionMemory>,
+    /// The task scopes of a program, with `harness.task_scope` on.
+    pub scopes: Option<ProgramScopes>,
     /// The session's commitments (`commitments.*`); `None` answers them `Unsupported`.
     pub commitments: Option<AgentCommitments>,
     /// The user's secret paths while `ratio.secrets.enabled`; `None` labels nothing.
@@ -237,8 +305,15 @@ pub struct HostConfig {
     /// Whether the session's commands run in a throwaway sandbox: a headless run's
     /// `eval.run_tests` runs nowhere else.
     pub throwaway_commands: bool,
+    /// Set in a workflow run: where `session.emit("workflow", ...)` goes.
+    pub workflow: Option<Arc<crate::workflow_run::WorkflowGuard>>,
     /// Whether the session has hooks, which may rewrite a call after the host classed it.
     pub hooked: bool,
+    /// The testing host that answers a suite run's `eval.task` and `eval.fixture`: a task's
+    /// `raw` is a `Json` value, which only Ratio's own host can build. `None` outside a suite.
+    pub suite_task: Option<Arc<::ratio::interp::testing::TestingHost>>,
+    /// What answers `meta.evaluate`; without it the call is refused.
+    pub(crate) evaluation: Option<CandidateEvaluation>,
 }
 
 /// What `session.info` answers about the session the harness runs in.
@@ -280,8 +355,10 @@ impl HostConfig {
             text: None,
             observer: None,
             safe_points: None,
+            compact_hook: None,
             effort: None,
             dispatcher: None,
+            tools_narrowed: false,
             classes: ClassTable::default(),
             redact_key: None,
             tool_specs: Vec::new(),
@@ -292,6 +369,7 @@ impl HostConfig {
             watch: None,
             recorded_subagents: false,
             memory: None,
+            scopes: None,
             commitments: None,
             secrecy: None,
             checkpoints: None,
@@ -299,7 +377,10 @@ impl HostConfig {
             queued: None,
             session: None,
             throwaway_commands: false,
+            workflow: None,
             hooked: false,
+            suite_task: None,
+            evaluation: None,
         }
     }
 }
@@ -325,6 +406,7 @@ pub struct RatioHost {
     record: Mutex<RunRecord>,
     convs: Conversations,
     fits: fit::Fits,
+    compact_hook: Option<PinnedHooks>,
     system_default: (String, crate::breakdown::Spans),
     entry_package: String,
     entry_may_replace: bool,
@@ -344,11 +426,14 @@ pub struct RatioHost {
     prepared: Mutex<Option<Arc<Prepared>>>,
     changes: Option<Arc<dyn crate::turn_changes::ChangeSource>>,
     dispatcher: Option<Arc<dyn Dispatcher>>,
+    tools_narrowed: bool,
     classes: ClassTable,
     /// Set by `session.control stop`: every call in flight then drains.
     stopped: Arc<AtomicBool>,
     /// Numbers a program's own calls (`ratio-<n>`).
     calls: AtomicU64,
+    /// The subagents the program started, by task id.
+    subagents: Mutex<std::collections::BTreeMap<String, subagents::SubagentTask>>,
     redact_key: [u8; 32],
     tool_specs: Vec<imperium_api::ToolSpec>,
     context_accounting: Option<ContextAccounting>,
@@ -361,6 +446,7 @@ pub struct RatioHost {
     /// The keys of the effects this host was asked for, while a replay watches
     /// ([`replay`]): those its tape did not answer.
     asked: Mutex<Option<std::collections::BTreeSet<String>>>,
+    scopes: Option<ProgramScopes>,
     memory: Option<crate::SessionMemory>,
     commitments: Option<AgentCommitments>,
     secrecy: Option<Arc<imperium_policy::permissions::Secrecy>>,
@@ -375,6 +461,9 @@ pub struct RatioHost {
     session: Option<Arc<dyn SessionReads>>,
     throwaway_commands: bool,
     hooked: bool,
+    suite_task: Option<Arc<::ratio::interp::testing::TestingHost>>,
+    workflow: Option<Arc<crate::workflow_run::WorkflowGuard>>,
+    evaluation: Option<CandidateEvaluation>,
     /// The artefacts this turn stored: how many, and their characters.
     stored: Mutex<(usize, usize)>,
 }
@@ -395,6 +484,13 @@ pub(crate) const ROOT_TURN: &str = "@turn";
 /// Cancels every harness run of a session: the root's turn and each subagent's.
 pub(crate) fn cancel_runs(runs: &RunEntries) {
     for run in lock(runs).values() {
+        run.token.cancel();
+    }
+}
+
+/// Cancels the root's harness turn, if one runs, and no subagent's run.
+pub(crate) fn cancel_root_turn(runs: &RunEntries) {
+    if let Some(run) = lock(runs).get(ROOT_TURN) {
         run.token.cancel();
     }
 }
@@ -504,6 +600,7 @@ impl RatioHost {
             record: Mutex::new(RunRecord::default()),
             convs,
             fits: fit::Fits::default(),
+            compact_hook: config.compact_hook,
             system_default: (config.system_default, config.system_default_spans),
             entry_package: config.entry_package,
             entry_may_replace: config.entry_may_replace,
@@ -518,9 +615,11 @@ impl RatioHost {
             prepared: Mutex::new(None),
             changes: config.changes,
             dispatcher: config.dispatcher,
+            tools_narrowed: config.tools_narrowed,
             classes: config.classes,
             stopped: Arc::new(AtomicBool::new(false)),
             calls: AtomicU64::new(0),
+            subagents: Mutex::default(),
             redact_key: config.redact_key.unwrap_or_else(fresh_seed),
             tool_specs: config.tool_specs,
             context_accounting: config.context_accounting,
@@ -531,6 +630,7 @@ impl RatioHost {
             watch: config.watch,
             recorded_subagents: config.recorded_subagents,
             asked: Mutex::new(None),
+            scopes: config.scopes,
             memory: config.memory,
             commitments: config.commitments,
             secrecy: config.secrecy,
@@ -542,7 +642,10 @@ impl RatioHost {
             turn_input: Mutex::new(None),
             session: config.session,
             throwaway_commands: config.throwaway_commands,
+            workflow: config.workflow,
             hooked: config.hooked,
+            suite_task: config.suite_task,
+            evaluation: config.evaluation,
             stored: Mutex::new((0, 0)),
         })
     }
@@ -597,6 +700,17 @@ impl RatioHost {
         self.frames.start_entry(origin);
     }
 
+    /// Whether a model call of this turn was not sent because its conversation does not fit the
+    /// context window.
+    pub(crate) fn context_blocked(&self) -> bool {
+        self.requests.blocked()
+    }
+
+    /// The `model.chat` requests of this turn.
+    pub(crate) fn model_calls(&self) -> u32 {
+        self.requests.made()
+    }
+
     /// A new turn: a fresh seed from the operating system's generator.
     pub fn new_turn(&self) {
         *lock(&self.seed) = fresh_seed();
@@ -608,6 +722,12 @@ impl RatioHost {
         *lock(&self.stored) = (0, 0);
         self.approvals.new_turn();
         self.convs.new_turn();
+    }
+
+    /// Seeds this turn's random draws, for a suite run seeded by Ratio's `run_seed`. Call it
+    /// after [`new_turn`](Self::new_turn), which draws a fresh seed.
+    pub fn seed_turn(&self, seed: [u8; 32]) {
+        *lock(&self.seed) = seed;
     }
 
     /// What the turn's `@turn` entry is started with, for `session.turn`.

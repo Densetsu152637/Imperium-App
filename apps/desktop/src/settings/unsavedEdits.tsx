@@ -9,7 +9,7 @@ import { Notice } from "@imperium/ui";
 
 import { closeAction } from "../environments/environmentSections";
 import { registerSettingsCloser } from "./closeGuard";
-import { saveAll, withEdit, pendingNames, type PendingEdit, type PendingEdits } from "./pendingEdits";
+import { saveAll, sectionOf, withEdit, pendingNames, type PendingEdit, type PendingEdits } from "./pendingEdits";
 
 export type { PendingEdit, PendingEdits };
 
@@ -43,7 +43,9 @@ export function useUnsavedEdit(pane: string, label: string, dirty: boolean, save
  * title-bar gear (through `closeGuard.ts`). `onClose` closes Settings; `onShow` opens a pane (one
  * whose save failed, which shows why).
  */
-export function useSettingsGuard(section: string, onClose: () => void, onShow: (pane: string) => void) {
+export function useSettingsGuard(
+  /** The sections on show, comma-separated. */
+  shown: string, onClose: () => void, onShow: (pane: string) => void) {
   const [edits, setEdits] = useState<PendingEdits>({});
   const [asking, setAsking] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -54,8 +56,9 @@ export function useSettingsGuard(section: string, onClose: () => void, onShow: (
   const opener = useRef<HTMLElement | null>(null);
   const report = useCallback<ReportEdit>((pane, edit) => setEdits((current) => withEdit(current, pane, edit)), []);
   useEffect(() => {
-    if (DRAFT_PANES.has(section)) setVisited((current) => (current.has(section) ? current : new Set([...current, section])));
-  }, [section]);
+    const drafts = shown.split(",").filter((id) => DRAFT_PANES.has(id));
+    setVisited((current) => (drafts.every((id) => current.has(id)) ? current : new Set([...current, ...drafts])));
+  }, [shown]);
   const dirty = Object.keys(edits).length > 0;
   useEffect(() => {
     if (!dirty) setAsking(false);
@@ -91,7 +94,7 @@ export function useSettingsGuard(section: string, onClose: () => void, onShow: (
     setSaving(false);
     if (failed.length === 0) return discard();
     setAsking(false);
-    onShow(failed[0]);
+    onShow(sectionOf(failed[0]));
   };
   // The shortcut and the gear close through here (closeGuard.ts).
   const latest = useRef(requestClose);

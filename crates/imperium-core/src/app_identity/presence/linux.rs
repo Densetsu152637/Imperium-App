@@ -25,8 +25,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use imperium_api::encoding::hex;
-use zbus::blocking::Connection;
-use zbus::zvariant::Value;
+use zbus::Variant;
+use zbus::{Connection, block_on};
 
 use super::Presence;
 
@@ -71,12 +71,12 @@ pub(super) fn check_trust(what: &str, timeout: Duration) -> Presence {
 }
 
 fn check_action(action: &str, timeout: Duration) -> Presence {
-    let bus = match Connection::system() {
+    let bus = match block_on(Connection::system()) {
         Ok(bus) => bus,
         Err(error) => return Presence::Unavailable(format!("no system bus: {error}")),
     };
-    let present = polkit_present(&bus).map_err(|error| error.to_string());
-    let listed = || registered(&bus, action).map_err(|error| error.to_string());
+    let present = block_on(polkit_present(&bus)).map_err(|error| error.to_string());
+    let listed = || block_on(registered(&bus, action)).map_err(|error| error.to_string());
     if let Some(answer) = before_asking(present, listed, action) {
         return answer;
     }
@@ -98,28 +98,27 @@ fn check_action(action: &str, timeout: Duration) -> Presence {
         cancellation.clone(),
     );
     std::thread::spawn(move || {
-        let reply = asking
-            .call_method(
-                Some(POLKIT),
-                AUTHORITY_PATH,
-                Some(AUTHORITY),
-                "CheckAuthorization",
-                &body,
-            )
-            .and_then(|message| message.body().deserialize::<AuthorizationResult>());
+        let reply = block_on(asking.call_method(
+            Some(POLKIT),
+            AUTHORITY_PATH,
+            Some(AUTHORITY),
+            "CheckAuthorization",
+            &body,
+        ))
+        .and_then(|message| message.body().deserialize::<AuthorizationResult>());
         let _ = sender.send(reply);
     });
     match answer.recv_timeout(timeout) {
         Ok(Ok(result)) => verdict(result),
         Ok(Err(error)) => Presence::Refused(format!("polkit refused: {error}")),
         Err(_) => {
-            let _ = bus.call_method(
+            let _ = block_on(bus.call_method(
                 Some(POLKIT),
                 AUTHORITY_PATH,
                 Some(AUTHORITY),
                 "CancelCheckAuthorization",
                 &(cancellation,),
-            );
+            ));
             Presence::Refused("nobody answered in time, so the prompt was cancelled".into())
         }
     }
@@ -152,16 +151,7 @@ fn before_asking(
 }
 
 /// Whether polkit is on the system bus: its name has an owner now, or the bus can start it.
-fn polkit_present(bus: &Connection) -> zbus::Result<bool> {
-    let call = |method: &str| {
-        bus.call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            method,
-            &(),
-        )
-    };
+async fn polkit_present(bus: &Connection) -> zbus::Result<bool> {
     let owned: bool = bus
         .call_method(
             Some("org.freedesktop.DBus"),
@@ -169,18 +159,29 @@ fn polkit_present(bus: &Connection) -> zbus::Result<bool> {
             Some("org.freedesktop.DBus"),
             "NameHasOwner",
             &(POLKIT,),
-        )?
+        )
+        .await?
         .body()
         .deserialize()?;
     if owned {
         return Ok(true);
     }
-    let activatable: Vec<String> = call("ListActivatableNames")?.body().deserialize()?;
+    let activatable: Vec<String> = bus
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "ListActivatableNames",
+            &(),
+        )
+        .await?
+        .body()
+        .deserialize()?;
     Ok(activatable.iter().any(|name| name == POLKIT))
 }
 
 /// Whether polkit knows `action` (its action file is installed).
-fn registered(bus: &Connection, action: &str) -> zbus::Result<bool> {
+async fn registered(bus: &Connection, action: &str) -> zbus::Result<bool> {
     let actions: Vec<ActionDescription> = bus
         .call_method(
             Some(POLKIT),
@@ -188,7 +189,8 @@ fn registered(bus: &Connection, action: &str) -> zbus::Result<bool> {
             Some(AUTHORITY),
             "EnumerateActions",
             &("",),
-        )?
+        )
+        .await?
         .body()
         .deserialize()?;
     Ok(actions.iter().any(|description| description.0 == action))
@@ -210,7 +212,7 @@ fn verdict((authorized, challenge, details): AuthorizationResult) -> Presence {
 
 /// This process as a polkit `unix-process` subject: its pid, its start time (`/proc/self/stat`
 /// field 22, which with the pid names one process) and its user.
-fn own_subject() -> Result<(&'static str, HashMap<&'static str, Value<'static>>), String> {
+fn own_subject() -> Result<(&'static str, HashMap<&'static str, Variant<'static>>), String> {
     let stat = std::fs::read("/proc/self/stat").map_err(|error| error.to_string())?;
     let start = super::super::linux::start_ticks(&stat)
         .ok_or("this process's start time could not be read")?;
@@ -219,9 +221,9 @@ fn own_subject() -> Result<(&'static str, HashMap<&'static str, Value<'static>>)
     Ok((
         "unix-process",
         HashMap::from([
-            ("pid", Value::from(std::process::id())),
-            ("start-time", Value::from(start)),
-            ("uid", Value::from(uid)),
+            ("pid", Variant::from(std::process::id())),
+            ("start-time", Variant::from(start)),
+            ("uid", Variant::from(uid)),
         ]),
     ))
 }
@@ -293,7 +295,7 @@ mod tests {
     fn the_subject_is_this_process() {
         let (kind, subject) = own_subject().unwrap();
         assert_eq!(kind, "unix-process");
-        assert_eq!(subject["pid"], Value::from(std::process::id()));
-        assert!(matches!(subject["start-time"], Value::U64(ticks) if ticks > 0));
+        assert_eq!(subject["pid"], Variant::from(std::process::id()));
+        assert!(matches!(subject["start-time"], Variant::U64(ticks) if ticks > 0));
     }
 }

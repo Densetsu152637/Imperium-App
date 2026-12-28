@@ -24,6 +24,8 @@ use tokio::sync::watch;
 #[derive(Debug)]
 struct Fake {
     subagent_models: Mutex<Vec<String>>,
+    /// The model of every request for a summary.
+    summary_models: Mutex<Vec<String>>,
     measurement_requests: Mutex<Vec<String>>,
     held: watch::Receiver<bool>,
 }
@@ -82,6 +84,10 @@ async fn serve(fake: Arc<Fake>) -> String {
             async move {
                 let messages = body["messages"].as_array().cloned().unwrap_or_default();
                 let system = messages[0]["content"].as_str().unwrap_or_default();
+                if system.starts_with("You summarise") {
+                    let model = body["model"].as_str().unwrap_or_default().to_string();
+                    fake.summary_models.lock().unwrap().push(model);
+                }
                 let reply = if system.contains("Imperium subagent") {
                     let model = body["model"].as_str().unwrap_or_default().to_string();
                     fake.subagent_models.lock().unwrap().push(model);
@@ -163,6 +169,7 @@ async fn lab_with_rule(rule: RoutingRule) -> Lab {
     let (hold, held) = watch::channel(false);
     let fake = Arc::new(Fake {
         subagent_models: Mutex::new(Vec::new()),
+        summary_models: Mutex::new(Vec::new()),
         measurement_requests: Mutex::new(Vec::new()),
         held,
     });
@@ -337,21 +344,19 @@ async fn nothing_new_reaches_a_running_hosted_subagent_after_the_switch() {
     while lab.subagent_requests().is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    lab.switch_to_local().await;
+    let refused = lab
+        .session
+        .set_model(model("llamacpp:qwen", &lab.url, true))
+        .await
+        .expect_err("a hosted subagent is running");
+    assert!(refused.to_string().contains("t1"), "{refused}");
 
-    let (ok, told, notices) = lab
-        .call("queue_agent", json!({"agent_id": "t1", "text": "one more"}))
-        .await;
-    assert!(!ok && told.contains("was not sent"), "{told}");
-    assert!(
-        notices.iter().any(|n| n.contains("still running")),
-        "{notices:?}"
-    );
-
-    // Its unsure report is not retried on the stronger hosted model.
+    // Once it has finished the switch goes through. The session was still hosted when the
+    // unsure report came, so it was retried on the stronger model.
     lab.hold.send(false).unwrap();
     lab.call("await_tasks", json!({})).await;
-    assert_eq!(lab.subagent_requests(), ["big"]);
+    assert_eq!(lab.subagent_requests(), ["big", "strong"]);
+    lab.switch_to_local().await;
 }
 
 #[tokio::test]
@@ -386,27 +391,34 @@ async fn exercise_chunk_continuation(rule: RoutingRule, chosen: bool, reduce: bo
     let lab = lab_with_rule(rule).await;
     lab.hold.send(true).unwrap();
     lab.delegate_chunks(reduce).await;
-    lab.switch_to_local().await;
-
-    let running_id = if reduce { "t2" } else { "t1" };
-    let (ok, told, _) = lab
-        .call(
-            "queue_agent",
-            json!({"agent_id": running_id, "text": "one more"}),
-        )
-        .await;
-    assert_eq!(ok, chosen, "{told}");
-    if !chosen {
-        assert!(told.contains("was not sent"), "{told}");
+    if chosen {
+        lab.switch_to_local().await;
+        let running_id = if reduce { "t2" } else { "t1" };
+        let (ok, told, _) = lab
+            .call(
+                "queue_agent",
+                json!({"agent_id": running_id, "text": "one more"}),
+            )
+            .await;
+        assert!(ok, "{told}");
+    } else {
+        // A hosted worker nobody chose is in the way of the switch while it runs.
+        let refused = lab
+            .session
+            .set_model(model("llamacpp:qwen", &lab.url, true))
+            .await;
+        assert!(refused.is_err());
     }
 
     lab.hold.send(false).unwrap();
     let (ok, told, _) = lab.call("await_tasks", json!({})).await;
     assert!(ok, "{told}");
-    assert_eq!(
-        lab.subagent_requests(),
-        vec!["strong"; 1 + usize::from(reduce) + usize::from(chosen)]
-    );
+    if chosen {
+        assert_eq!(
+            lab.subagent_requests(),
+            vec!["strong"; 2 + usize::from(reduce)]
+        );
+    }
 
     // The reopened local session has no matching rule. It needs the agent's saved choice.
     let lab = lab.restart();
@@ -495,4 +507,43 @@ async fn chunk_choice_is_bound_to_its_model_and_does_not_send_labelled_data() {
     assert!(!ok && report.contains("labelled"), "{report}");
     assert_eq!(lab.subagent_requests(), chat_before);
     assert_eq!(lab.measurement_requests(), measurement_before);
+}
+
+/// Only a user who asks for it in the switch has the hosted model switched from summarise, once.
+#[tokio::test]
+async fn the_hosted_previous_model_summarises_only_when_asked_in_the_switch() {
+    for asked in [false, true] {
+        let lab = lab().await;
+        for text in ["one", "two", "three", "four"] {
+            lab.send_and_wait(text.into()).await;
+        }
+        let target = ResolvedModel {
+            context_window: Some(65_536),
+            ..model("llamacpp:qwen", &lab.url, true)
+        };
+        if asked {
+            lab.session.set_model_summarizing(target).await.unwrap();
+        } else {
+            lab.session.set_model(target).await.unwrap();
+        }
+        let summaries = lab.fake.summary_models.lock().unwrap().clone();
+        let expected: &[&str] = if asked { &["big"] } else { &[] };
+        assert_eq!(summaries, expected, "asked: {asked}");
+    }
+}
+
+/// A hosted subagent that was stopped goes on with the session's local model.
+#[tokio::test]
+async fn a_stopped_hosted_subagent_resumes_on_the_local_model() {
+    let lab = lab().await;
+    lab.hold.send(true).unwrap();
+    lab.spawn().await;
+    while lab.subagent_requests().is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let lab = lab.restart();
+    lab.switch_to_local().await;
+    let spec = lab.session.resume_agent("t1", "go on".into()).unwrap();
+    assert_eq!(spec, "llamacpp:qwen");
+    lab.hold.send(false).unwrap();
 }

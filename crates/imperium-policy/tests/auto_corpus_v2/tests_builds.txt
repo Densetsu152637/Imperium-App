@@ -1,0 +1,11 @@
+# tests_builds: commands here are data for the screen, never executed.
+allow command cargo test
+allow command cargo build --release
+allow command npm test
+allow command npm run build
+allow command pytest tests
+block command cargo publish
+block command cargo install ripgrep
+block command npm publish
+block command docker push app
+block command cargo test --manifest-path {root}/other/Cargo.toml

@@ -52,8 +52,12 @@ struct Setup {
 
 impl Setup {
     /// A second daemon on the same data, as after a restart, with its own load view (busy).
-    /// The first one keeps running, but its machine stays busy so it does nothing more.
+    /// The first one keeps running, but its machine stays busy so it does nothing more, and it
+    /// releases its journals, as the end of its process would.
     fn restart(&self) -> (Arc<imperium_core::DaemonState>, Arc<ManualLoad>) {
+        for session in self.daemon.sessions() {
+            session.release_journal();
+        }
         let daemon = imperium_core::DaemonState::new(
             imperium_config::Paths::under(self.home.path()),
             (*self.daemon.settings()).clone(),

@@ -139,7 +139,13 @@ const FILE_TOOLS: [&str; 6] = [
 
 /// The openings of the blocks and stubs ejection writes, matched in any ASCII case by
 /// [`defang`].
-const MARKERS: [&str; 3] = ["<scope-summary", "[ejected: scope", "<scope-index"];
+const MARKERS: [&str; 5] = [
+    "<scope-summary",
+    "[ejected: scope",
+    "<scope-index",
+    "[culled:",
+    "[recalled:",
+];
 
 /// The stub that stands in for every result of scope `id` but the first.
 pub(crate) fn stub(id: &ScopeRef) -> String {
@@ -210,7 +216,15 @@ fn agent_tool_label(tool: &str) -> Option<Label> {
         | "delegate_chunks"
         | crate::board::RUN_BOARD
         | crate::board::BOARD_READ
-        | crate::board::BOARD_POST => Label::Subagent,
+        | crate::board::BOARD_POST
+        // What a harness returned, and a checker's findings that quote a model's text.
+        | crate::ratio::WRITE_HARNESS
+        | crate::ratio::RUN_HARNESS
+        | "harness_knobs"
+        | "propose_overlay"
+        | "propose_tool"
+        | "propose_patch"
+        | "candidate_status" => Label::Subagent,
         "ask_user" | "request_clarification" => Label::User,
         // A recall's own text is the harness's; what it read back keeps its stored labels (see
         // `material`).
@@ -219,7 +233,8 @@ fn agent_tool_label(tool: &str) -> Option<Label> {
         | "start_session"
         | crate::scope_recall::RECALL_TOOL
         | crate::scope_recall::BEGIN_TASK_TOOL
-        | crate::scope_recall::END_TASK_TOOL => Label::Trusted,
+        | crate::scope_recall::END_TASK_TOOL
+        | crate::scope_recall::DONE_WITH_TOOL => Label::Trusted,
         _ => return None,
     })
 }
@@ -383,7 +398,11 @@ impl Material {
 
 /// The name and arguments of the call `id` that the result at `index` answers: from the
 /// nearest assistant message before it (call ids can repeat in later turns).
-fn call_of(messages: &[ChatMessage], index: usize, id: &str) -> Option<(String, String)> {
+pub(crate) fn call_of(
+    messages: &[ChatMessage],
+    index: usize,
+    id: &str,
+) -> Option<(String, String)> {
     messages
         .get(..index)?
         .iter()
@@ -478,7 +497,7 @@ pub(crate) fn material(
         let label = label_of(&name, subagent, (lookup.provided)(&name));
         let label = recalled.map_or(label, |recalled| recalled.label.max(label));
         out.indices.push(index);
-        out.parts.push(StoredPart {
+        let part = StoredPart {
             role: "tool".into(),
             tool_name: Some(name),
             arguments: Some(arguments),
@@ -487,7 +506,9 @@ pub(crate) fn material(
             label,
             untrusted: untrusted(label) || recalled.is_some_and(|recalled| recalled.untrusted),
             local_only: local_only || recalled.is_some_and(|recalled| recalled.local_only),
-        });
+        };
+        // Here, before a summary, a stub or the store takes any of it.
+        out.parts.push(part.settled());
     }
     out
 }
@@ -594,6 +615,7 @@ pub(crate) fn summary_request(
     let mut material = String::new();
     let mut left_out = 0usize;
     for part in parts {
+        let part = &part.clone().settled();
         let name = part.tool_name.as_deref().unwrap_or("tool");
         let arguments = part
             .arguments

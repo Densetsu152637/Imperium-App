@@ -7,7 +7,7 @@ description: "Application containers and Compose services: discovery, lifecycle,
 
 Role: shared. Lane: core. Load when: running or changing application containers or Compose services.
 
-This guide owns Compose discovery, project identity, command semantics, and container lifecycle. Configuration/secrets belong to [environment configuration](${CLAUDE_PLUGIN_ROOT}/skills/environment-configuration/SKILL.md); common validation evidence belongs to [validation](${CLAUDE_PLUGIN_ROOT}/guides/validation.md).
+This guide owns Compose discovery, project identity, command semantics, and container lifecycle. Configuration/secrets belong to [environment configuration](../environment-configuration/SKILL.md); common validation evidence belongs to [validation](../../guides/validation.md).
 
 ## Discovery and project identity
 
@@ -15,7 +15,7 @@ This guide owns Compose discovery, project identity, command semantics, and cont
 - Resolve actual services with `docker compose ... config --services`; never present guessed names as executable defaults.
 - Use the modern `docker compose` CLI. Keep the same ordered `-f` files, `--env-file`, profiles, project name, and project directory throughout related operations; do not silently switch project identity or configuration.
 - `...`, `SERVICE`, and `COMMAND` here are placeholders; replace them with resolved options, names, and commands.
-- Handle configuration output under [environment configuration](${CLAUDE_PLUGIN_ROOT}/skills/environment-configuration/SKILL.md#configuration-output).
+- Handle configuration output under [environment configuration](../environment-configuration/SKILL.md#configuration-output).
 
 ## Lifecycle commands
 
@@ -29,7 +29,7 @@ This guide owns Compose discovery, project identity, command semantics, and cont
 
 - `docker compose ... exec -T SERVICE COMMAND` runs in an existing service (omit `-T` for interactive use); it does not create a fresh environment.
 - `docker compose ... run --rm SERVICE COMMAND` gives a fresh one-off environment; verify it has the files, dependencies, and environment the check needs. `run` does not publish service ports by default; `--rm` removes only the one-off container, while volumes/databases may remain shared.
-- Apply [shared resource isolation](${CLAUDE_PLUGIN_ROOT}/guides/git-worktrees.md#parallel-work-and-worktrees) before concurrent container checks.
+- Apply [shared resource isolation](../worktrees/SKILL.md#parallel-work-and-worktrees) before concurrent container checks.
 
 ## Cleanup
 
@@ -42,7 +42,7 @@ References: [Compose CLI](https://docs.docker.com/reference/cli/docker/compose/)
 ## Readiness
 
 - Compose `up --wait` waits for running/healthy services; health depends on a configured healthcheck and does not by itself prove the application-level condition a check needs.
-- Apply [shared readiness and evidence rules](${CLAUDE_PLUGIN_ROOT}/guides/validation.md#shared-validation-rules) before dependent checks.
+- Apply [shared readiness and evidence rules](../../guides/validation.md#shared-validation-rules) before dependent checks.
 
 ## Compose validation sequence
 
@@ -51,7 +51,7 @@ References: [Compose CLI](https://docs.docker.com/reference/cli/docker/compose/)
 3. Start/update only required services and dependencies, incorporating changed build inputs.
 4. Confirm [readiness](#readiness).
 5. Choose existing-service or one-off execution under [check execution](#check-execution), applying its isolation rules before parallel checks.
-6. Capture outcomes under [shared validation rules](${CLAUDE_PLUGIN_ROOT}/guides/validation.md#shared-validation-rules); on failure, use status/log diagnostics and [configuration-output handling](${CLAUDE_PLUGIN_ROOT}/skills/environment-configuration/SKILL.md#configuration-output).
+6. Capture outcomes under [shared validation rules](../../guides/validation.md#shared-validation-rules); on failure, use status/log diagnostics and [configuration-output handling](../environment-configuration/SKILL.md#configuration-output).
 7. Clean up only authorized task-created resources under [cleanup](#cleanup).
 
 Readiness reference: [Docker startup order](https://docs.docker.com/compose/how-tos/startup-order/).

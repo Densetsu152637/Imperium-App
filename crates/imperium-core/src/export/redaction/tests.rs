@@ -5,7 +5,9 @@ use imperium_cloud_client::oauth::percent_encode;
 use imperium_config::{Config, Layer, MemorySecrets, Paths, SecretStore};
 use serde_json::json;
 
+use super::known::FIXED_NAMES;
 use super::*;
+use imperium_config::CLOUD_KEY_SECRET;
 
 /// What the passes of these tests look for: a folder and names that are nobody's, and `secret`
 /// stored under `github.token`.
@@ -60,17 +62,13 @@ impl World {
     }
 
     fn pass(&self) -> Pass<'_> {
-        Pass {
-            finder: Finder {
-                known: &self.known,
-                places: &self.places,
-                keep_personal: false,
-                keep_memories: false,
-            },
-            dry_run: true,
-            counts: BTreeMap::new(),
-            spans: Vec::new(),
-        }
+        let finder = Finder {
+            known: &self.known,
+            places: &self.places,
+            keep_personal: false,
+            keep_memories: false,
+        };
+        Pass::new(finder, true, Revision([7; 32]), &[])
     }
 
     /// `text` redacted, and the classes found in it.
@@ -380,7 +378,7 @@ fn artefacts_are_redacted_renamed_or_left_out() {
     let mut pass = world.pass();
     let binary = |held: &str| [&b"\0\x01"[..], held.as_bytes(), &b"\0"[..]].concat();
     let wide: Vec<u8> = token().bytes().flat_map(|byte| [byte, 0]).collect();
-    let artefacts = vec![
+    let artefacts = [
         ("notes.txt".into(), format!("a {SECRET}").into_bytes()),
         (format!("{}.txt", token()), b"plain".to_vec()),
         ("left.bin".into(), binary("fine")),
@@ -388,14 +386,19 @@ fn artefacts_are_redacted_renamed_or_left_out() {
         ("known.bin".into(), binary(SECRET)),
         ("shaped.bin".into(), binary(&token())),
         ("wide.bin".into(), wide),
-    ];
+    ]
+    .map(|(name, bytes): (String, Vec<u8>)| (name, ArtefactContent::Whole(bytes)))
+    .into_iter()
+    .chain([("gone.txt".to_string(), ArtefactContent::Unreadable)])
+    .collect();
     let chosen = ["chosen.bin", "known.bin", "shaped.bin", "wide.bin"].map(str::to_string);
     let (shared, listed) = pass.artefacts(artefacts, &chosen);
     assert_eq!(
         shared,
         [
             ("notes.txt".to_string(), b"a [redacted]".to_vec()),
-            ("artefact-1".to_string(), b"plain".to_vec()),
+            // The name's token ends at the `.`, so the made name keeps the extension.
+            ("artefact-1.txt".to_string(), b"plain".to_vec()),
             ("chosen.bin".to_string(), binary("fine")),
         ]
     );
@@ -413,9 +416,30 @@ fn artefacts_are_redacted_renamed_or_left_out() {
             (true, false),
             (true, false),
             (true, false),
+            (false, false),
         ]
     );
+    assert_eq!(pass.refused, ["known.bin", "shaped.bin", "wide.bin"]);
     assert!(!serde_json::to_string(&listed).unwrap().contains(&token()));
+    assert!(shared.iter().all(|(name, _)| !name.contains(&token())));
+}
+
+#[test]
+fn a_binary_artefact_that_was_not_read_in_full_is_never_shared() {
+    let world = World::new();
+    let artefacts = vec![("photo.bin".to_string(), ArtefactContent::BinaryNotRead)];
+    let (shared, listed) = world
+        .pass()
+        .artefacts(artefacts, &["photo.bin".to_string()]);
+    assert!(shared.is_empty());
+    assert!(listed[0].binary && !listed[0].included, "{listed:?}");
+}
+
+#[test]
+fn an_artefact_is_chosen_by_its_own_name_or_the_one_shown_for_it() {
+    let chosen = |name: &str| is_chosen(&[name.to_string()], 1, "photo.png");
+    assert!(chosen("photo.png") && chosen("artefact-1.png") && chosen("artefact-1"));
+    assert!(!chosen("artefact-0.png") && !chosen("artefact-10.png") && !chosen("photo"));
 }
 
 /// The constants whose names end in `_SECRET` in the `.rs` files under `dir`, as `(name, value)`;
@@ -516,4 +540,207 @@ fn a_new_secret_constant_that_is_no_source_is_noticed() {
     std::fs::write(source.join("lib.rs"), fixture).unwrap();
     std::fs::write(tests.join("it.rs"), "const TEST_SECRET: &str = \"x\";").unwrap();
     assert_eq!(missed(workspace.path()), ["NEW_SECRET", "MADE_SECRET"]);
+}
+
+/// A short secret in a brief must not be confirmed by hashing guesses: no digest of the
+/// unredacted text leaves with the session, and one task's events still match up.
+#[test]
+fn no_digest_of_redacted_text_is_exported() {
+    use imperium_protocol::escalation::RejectionKind;
+    let world = World::new();
+    let brief = format!("log in with {SECRET} and report");
+    // As the engine makes a lineage, and as anybody with a guess would.
+    let lineage =
+        imperium_api::encoding::hex(&Sha256::digest(format!("\n{brief}")))[..32].to_string();
+    let closure = imperium_api::encoding::hex(&Sha256::digest(&brief));
+    // In a sentence only: no field holds it.
+    let imported = imperium_api::encoding::hex(&Sha256::digest(&lineage));
+    let fingerprint = lineage[..16].to_string();
+    let rejected = |count| {
+        event(SessionEvent::AgentRejected {
+            task_id: "t1".into(),
+            kind: RejectionKind::ToolFailed,
+            count,
+            threshold: 2,
+            lineage: lineage.clone(),
+            turn: 1,
+        })
+    };
+    let events = vec![
+        event(SessionEvent::TaskSpawned {
+            task_id: "t1".into(),
+            brief: brief.clone(),
+            model: "m".into(),
+            title: String::new(),
+            at_ms: None,
+            profile: None,
+            effort: None,
+            parent_id: None,
+        }),
+        rejected(1),
+        rejected(2),
+        event(SessionEvent::Notice {
+            message: format!("Its closure is {closure}."),
+        }),
+        event(SessionEvent::Notice {
+            message: format!("authored:session/a ran contained (closure {imported})."),
+        }),
+        event(SessionEvent::ScopeEjected {
+            scope: "7".into(),
+            fingerprint: fingerprint.clone(),
+        }),
+        // Cut between two pieces of a streamed reply.
+        delta(&format!("closure {}", &closure[..20])),
+        delta(&closure[20..]),
+        event(SessionEvent::HarnessApproved {
+            name: "authored:session/a".into(),
+            version: Some(1),
+            closure_hash: closure.clone(),
+            authority: imperium_protocol::session::HarnessAuthority {
+                tools: Vec::new(),
+                mode: "auto".into(),
+                folders: Vec::new(),
+                tokens: None,
+                cost_usd: None,
+            },
+            decision: imperium_protocol::session::HarnessDecision::Once,
+        }),
+    ];
+    let export = |events: &[AgentEvent]| {
+        let mut pass = world.pass();
+        pass.stand_ins = digests::stand_ins(&events).unwrap();
+        serde_json::to_value(pass.events(events.to_vec()).unwrap()).unwrap()
+    };
+    let text = export(&events).to_string();
+    assert!(!text.contains(SECRET), "{text}");
+    for digest in [&lineage, &closure, &imported] {
+        assert!(!text.contains(digest.as_str()), "{text}");
+    }
+    assert!(!text.contains(&closure[..20]), "{text}");
+    let plain = format!(r#""fingerprint":"{fingerprint}""#);
+    assert!(!text.contains(&plain), "{text}");
+    let lineages: Vec<&str> = text
+        .match_indices(r#""lineage":""#)
+        .map(|(at, key)| &text[at + key.len()..][..32])
+        .collect();
+    assert_eq!(lineages.len(), 2, "{text}");
+    assert_eq!(lineages[0], lineages[1]);
+    // Another export salts them anew.
+    assert!(!export(&events).to_string().contains(lineages[0]));
+}
+
+/// A fingerprint that starts a lineage must not take the lineage's first half and leave the rest.
+#[test]
+fn a_digest_that_starts_another_is_not_replaced_inside_it() {
+    let long = "0123456789abcdeffedcba9876543210";
+    let events = vec![
+        event(SessionEvent::ScopeEjected {
+            scope: "7".into(),
+            fingerprint: long[..16].into(),
+        }),
+        event(SessionEvent::AgentRejected {
+            task_id: "t1".into(),
+            kind: imperium_protocol::escalation::RejectionKind::ToolFailed,
+            count: 1,
+            threshold: 2,
+            lineage: long.into(),
+            turn: 1,
+        }),
+    ];
+    let mut text = format!("task {long}");
+    digests::stand_ins(&events).unwrap().apply(&mut text);
+    assert_eq!(text.len(), "task ".len() + long.len(), "{text}");
+    assert!(!text.contains(&long[16..]), "{text}");
+}
+
+/// A name that neither parses nor is reserved would be dropped without a word, its value never
+/// searched for.
+#[test]
+fn every_fixed_secret_name_is_one_that_is_loaded() {
+    for name in known::FIXED_NAMES {
+        assert!(
+            name.parse::<imperium_config::SecretName>().is_ok()
+                || imperium_config::reserved_secret(name),
+            "{name}"
+        );
+    }
+}
+
+/// The keychain cannot list what it holds, so every name of Imperium's own must be asked for.
+#[test]
+fn every_reserved_secret_is_loaded_from_a_store_that_cannot_list() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let device = state.devices().pair_for_tests(&"ab".repeat(32));
+    let reserved: Vec<String> = FIXED_NAMES
+        .iter()
+        .filter(|name| imperium_config::reserved_secret(name))
+        // The cloud's are loaded by their own reader.
+        .filter(|name| **name != CLOUD_KEY_SECRET)
+        .map(|name| name.to_string())
+        .chain([format!("imperium.remote.push.{device}")])
+        .collect();
+    let value = |index: usize| format!("reserved-value-number-{index}");
+    for (index, name) in reserved.iter().enumerate() {
+        let name = imperium_config::SecretName::internal_owned(name.clone()).unwrap();
+        state.secrets().store(&name, &value(index)).unwrap();
+    }
+    let known = Known::collect(&state, "s1", &BTreeSet::new()).unwrap();
+    for (index, name) in reserved.iter().enumerate() {
+        assert!(known.is_in(&value(index)), "{name} is not searched for");
+    }
+}
+
+#[test]
+fn the_token_of_a_server_saved_in_the_desktop_app_is_known() {
+    let home = tempfile::tempdir().unwrap();
+    let (url, pin) = (
+        "wss://server.example/rpc",
+        "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    );
+    let name = imperium_config::desktop_server_secret("box", url, pin).unwrap();
+    let secrets = MemorySecrets::new();
+    secrets.store(&name, "lanternquietferry").unwrap();
+    let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+    let state =
+        DaemonState::with_secrets(Paths::under(home.path()), settings, None, Arc::new(secrets));
+    let folder = state.config_dir().join("desktop").join("servers");
+    std::fs::create_dir_all(&folder).unwrap();
+    let profile = serde_json::json!({
+        "name": "box",
+        "target": { "kind": "tls", "url": url, "pin": pin },
+    });
+    std::fs::write(folder.join("server-box.json"), profile.to_string()).unwrap();
+    let known = Known::collect(&state, "s1", &BTreeSet::new()).unwrap();
+    assert!(known.is_in("the token is lanternquietferry here"));
+}
+
+/// A folder of `workspaces.root` that is no environment's says nothing about memory, so one that
+/// cannot be read stops no request; an environment's does, and the error names it.
+#[test]
+fn only_an_environments_unreadable_memory_refuses_a_hosted_request() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let root = state.workspaces_root();
+    // A folder in the file's place cannot be read as one.
+    std::fs::create_dir_all(root.join("lost+found").join("Memory.md")).unwrap();
+    let ask = || {
+        let secrets = SessionSecrets {
+            state: Arc::downgrade(&state),
+            session_id: String::new(),
+        };
+        imperium_engine::text_for_hosted("hello", "cloudy:big", Arc::new(secrets))
+    };
+    assert_eq!(ask().unwrap(), "hello");
+
+    let environment = state
+        .environments()
+        .create(serde_json::from_value(serde_json::json!({"name": "Harbour"})).unwrap())
+        .unwrap();
+    assert_eq!(ask().unwrap(), "hello", "it has no memory yet");
+    let folder = root.join(&environment.id);
+    std::fs::create_dir_all(folder.join("Memory.md")).unwrap();
+    let error = ask().unwrap_err();
+    assert!(error.contains("Harbour"), "{error}");
+    assert!(error.contains(&environment.id), "{error}");
 }

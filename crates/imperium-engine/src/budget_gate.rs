@@ -14,12 +14,38 @@ pub enum BudgetVerdict {
     Ask { message: String, key: String },
 }
 
+/// What [`BudgetGate::reserve`] set aside for one call.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reservation {
+    /// The hold to [`BudgetGate::release`] when the call's charge is known; `None` when nothing
+    /// was held.
+    pub hold: Option<u64>,
+    /// The `max_tokens` the request must be sent with; `None` leaves the request as it is.
+    pub max_tokens: Option<u32>,
+}
+
 /// Asked before every model call an agent makes and before a subagent is spawned.
 pub trait BudgetGate: std::fmt::Debug + Send + Sync {
     /// Whether a call to the model `spec` may go ahead now. Cheap and synchronous.
     fn check(&self, spec: &str) -> BudgetVerdict;
     /// The person approved a [`BudgetVerdict::Ask`]: later calls under `key` go ahead.
     fn confirm(&self, key: &str);
+    /// Holds the worst case a call to `spec` may cost before it is sent, or says why it must not
+    /// be (a budget stop). A gate with no hard caps holds nothing.
+    fn reserve(
+        &self,
+        _spec: &str,
+        _prompt_tokens: u64,
+        _max_tokens: Option<u32>,
+    ) -> Result<Reservation, String> {
+        Ok(Reservation::default())
+    }
+    /// Settles a hold at what the gateway charged, in micro units of the account currency.
+    /// `None` (no usage came back) keeps the worst case booked.
+    fn release(&self, _hold: u64, _charged_micro: Option<i64>) {}
+    /// What a completed call used, told before the agent goes on, so that a limit it reached is
+    /// there for the very next [`BudgetGate::check`].
+    fn used(&self, _tokens: u64, _cost_usd: f64) {}
     /// The most a call to the model `spec` can still cost before a budget that blocks is used
     /// up, in US dollars: the smallest room left in the blocking cost limits that apply. A
     /// budget that asks is not counted (the person may approve going past it). `None` when no

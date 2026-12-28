@@ -1,27 +1,30 @@
 import { Badge, LoadingState, Notice, Select, Tabs, tabPanelProps, type TabItem } from "@imperium/ui";
-import { Activity as ActivityIcon, MessagesSquare, Settings as SettingsIcon, ShieldCheck } from "lucide-react";
+import { Activity as ActivityIcon, Bot, MessagesSquare, Settings as SettingsIcon, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { describe } from "./bridge/errors.ts";
 import type { Native } from "./bridge/native.ts";
 import { OpenLink } from "./content.tsx";
 import { reportReady } from "./ready.ts";
-import { selectedComputer, waiting, type ComputerState } from "./state/phone.ts";
+import { runsOn, selectedComputer, waiting, type ComputerState } from "./state/phone.ts";
 import { usePhone, type Phone } from "./state/usePhone.ts";
 import { Activity } from "./views/Activity.tsx";
+import { Agents } from "./views/PersistentAgents.tsx";
 import { Approvals } from "./views/Approvals.tsx";
 import { LinkNotice } from "./views/LinkNotice.tsx";
 import { Sessions } from "./views/Sessions.tsx";
+import { PetCard } from "./views/PetCard.tsx";
 import { Settings } from "./views/Settings.tsx";
 import { LINK_STATUS } from "./views/status.ts";
 
-type View = "approvals" | "sessions" | "activity" | "settings";
+type View = "approvals" | "agents" | "sessions" | "activity" | "settings";
 
 const TABS = "phone";
 
 const tabs = (computer: ComputerState): TabItem[] => [
   { id: "approvals", label: "Approvals", icon: ShieldCheck, badge: waiting(computer).length || undefined },
   { id: "sessions", label: "Sessions", icon: MessagesSquare },
+  { id: "agents", label: "Agents", icon: Bot },
   { id: "activity", label: "Activity", icon: ActivityIcon },
   { id: "settings", label: "Settings", icon: SettingsIcon },
 ];
@@ -59,8 +62,14 @@ function ShownView({ view, computer, phone }: { view: View; computer: ComputerSt
           onDismiss={(approval) => phone.dismiss(id, approval)}
         />
       );
+    case "agents":
+      return <Agents client={client} scopes={computer.view.scopes ?? []} />;
     case "sessions":
-      return <Sessions sessions={computer.sessions} failed={computer.failure !== null} client={client} onRefresh={() => phone.refresh(id)} />;
+      return <Sessions sessions={computer.sessions} failed={computer.failure !== null} client={client} interact={computer.view.scopes?.includes("interact") ?? false} onRefresh={() => phone.refresh(id)} elsewhere={(session) => {
+        const host = runsOn(phone.state.computers ?? [], id, session);
+        const found = host?.sessions?.find((other) => other.session_id === session.session_id);
+        return host && found ? { session: found, client: phone.client(host.view.id), interact: host.view.scopes?.includes("interact") ?? false } : null;
+      }} />;
     case "activity":
       return <Activity activity={computer.activity} sessions={computer.sessions} client={client} />;
     case "settings":
@@ -68,7 +77,7 @@ function ShownView({ view, computer, phone }: { view: View; computer: ComputerSt
   }
 }
 
-function Paired({ computer, phone }: { computer: ComputerState; phone: Phone }) {
+function Paired({ computer, phone, native }: { computer: ComputerState; phone: Phone; native: Native }) {
   const [view, setView] = useState<View>("approvals");
   const { id } = computer.view;
   const show = (next: string) => {
@@ -79,6 +88,7 @@ function Paired({ computer, phone }: { computer: ComputerState; phone: Phone }) 
   return (
     <>
       <ComputerSwitcher computers={phone.state.computers ?? []} computer={computer} onSelect={phone.select} />
+      <PetCard key={computer.view.id} computer={computer.view.id} connected={computer.view.status === "connected"} native={native} />
       <main key={`${id}-${view}`} {...tabPanelProps(TABS, view)}>
         <LinkNotice view={computer.view} onRetry={() => phone.reconnect(id)} onPairAgain={() => setView("settings")} />
         {computer.failure !== null && (
@@ -133,7 +143,7 @@ export function App({ native }: { native: Native }) {
     <OpenLink value={openLink}>
       <div className="app">
         {failure !== null && <Notice tone="danger">{failure}</Notice>}
-        {computer ? <Paired computer={computer} phone={phone} /> : phone.state.computers === null ? failure === null && <LoadingState /> : <Unpaired phone={phone} />}
+        {computer ? <Paired computer={computer} phone={phone} native={native} /> : phone.state.computers === null ? failure === null && <LoadingState /> : <Unpaired phone={phone} />}
       </div>
     </OpenLink>
   );

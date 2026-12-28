@@ -709,6 +709,8 @@ impl Processes {
             }
             _ => None,
         };
+        // Language servers are told, so the project's build files are watched while it lives.
+        let hooked = crate::project_hooks::background(&workspace.command_roots());
         let mut capped =
             caps::Capped::spawn(process, spec, false, container_run.map(|run| run.guard))?;
         let killer = match capped.handle() {
@@ -737,6 +739,8 @@ impl Processes {
         let ran = Arc::new(OnceLock::new());
         let waiter_ran = Arc::clone(&ran);
         tokio::spawn(async move {
+            // Dropped when this task ends: after the whole unit is empty.
+            let _hooked = hooked;
             let mut killed = killed;
             // Whether `killed` has resolved. A oneshot receiver panics if it is polled again
             // after it resolved, so the second wait below must not poll it once this is set.

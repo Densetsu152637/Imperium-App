@@ -6,8 +6,11 @@ import type { HandshakeParams, HandshakeResult, Notification } from "@imperium/p
 import type { DaemonConnection, RpcTransport } from "./transport.ts";
 import { WebSocketTransport, type SocketFactory } from "./webSocketTransport.ts";
 
-/** The protocol version this client speaks. */
-export const PROTOCOL_VERSION = { major: 0, minor: 65 } as const;
+/**
+ * The protocol version this client speaks: `PROTOCOL_VERSION` of crates/imperium-protocol, which a
+ * test holds it to. The daemon withholds notifications newer than the version it is told.
+ */
+export const PROTOCOL_VERSION = { major: 0, minor: 131 } as const;
 
 export type ClientOptions = {
   /** Named to the daemon in the handshake, such as `imperium-desktop`. */
@@ -15,6 +18,19 @@ export type ClientOptions = {
   /** Opens the socket; defaults to the platform's `WebSocket`. */
   createSocket?: SocketFactory;
 };
+
+/** The first protocol minor whose daemon knows `profile`. */
+const PROFILE_PROTOCOL_MINOR = 131;
+
+/** An older daemon drops `profile` and runs its default, so it is sent the old name, `harness`. */
+function forDaemon(method: string, params: unknown, daemon: HandshakeResult | null): unknown {
+  const protocol = daemon?.protocol;
+  if (!protocol || protocol.major > 0 || protocol.minor >= PROFILE_PROTOCOL_MINOR) return params;
+  if (method !== "session.create" && method !== "session.control") return params;
+  if (typeof params !== "object" || params === null || !("profile" in params)) return params;
+  const { profile, ...rest } = params;
+  return { ...rest, harness: profile };
+}
 
 export class DaemonClient {
   private readonly transport: RpcTransport;
@@ -39,7 +55,7 @@ export class DaemonClient {
   }
 
   call<Result>(method: string, params: unknown = {}): Promise<Result> {
-    return this.transport.call<Result>(method, params);
+    return this.transport.call<Result>(method, forDaemon(method, params, this.daemon));
   }
 
   notify(method: string, params: unknown = {}): void {

@@ -34,7 +34,8 @@ impl Supervisor {
     /// `launch` sized for `model` (see [`crate::context`]): the context becomes the most one
     /// agent may use (what the model was trained for, the configured limit, and the largest
     /// pool that fits on an empty machine without pushing layers off the GPU), and a pool no
-    /// setting fixes becomes the one the model's calls have asked for so far.
+    /// setting fixes becomes the one the model's calls have asked for so far. A balanced pool stays
+    /// below the context ([`Supervisor::balanced_start`]).
     pub fn sized(&self, model: &LocalModel, launch: &ModelLaunch) -> ModelLaunch {
         let Some(backend) = self.backend(model.format) else {
             return launch.clone();
@@ -42,7 +43,14 @@ impl Supervisor {
         let trained = model.info.context_length;
         let fit = self.fit_tokens(model, launch, backend.as_ref(), trained);
         let grown = lock(&self.grown).get(&model.id).copied().unwrap_or(0);
-        context::size(launch, trained, fit, grown, backend.slot_aware())
+        let sized = context::size(launch, trained, fit, grown, backend.slot_aware());
+        match self.balance_of(model, &sized) {
+            Some(balance) => ModelLaunch {
+                pool_tokens: self.balanced_start(&balance),
+                ..sized
+            },
+            None => sized,
+        }
     }
 
     /// The largest KV pool `model` started with `launch` fits with on an empty machine: while
@@ -132,7 +140,8 @@ impl Supervisor {
             .model(id)
             .and_then(|model| self.backend(model.format).map(|b| b.slot_aware()))
             .unwrap_or(false);
-        if launch.pool_fixed || !slot_aware {
+        // A balanced pool is sized with loads held off ([`Supervisor::size_balanced`]).
+        if launch.pool_fixed || !slot_aware || self.balance(id).is_some() {
             return;
         }
         let remembered = lock(&self.memory).remembered(id);
@@ -208,7 +217,10 @@ impl Supervisor {
     /// model running with some layers' experts in RAM is planned with what was measured for that
     /// split when there is a measurement of it; and the GPU memory a load of it ran out of.
     pub(super) fn memory_factor(&self, id: &str, cpu: bool) -> Correction {
-        let experts_in_ram = !cpu && lock(&self.experts_split).contains(id);
+        // A balanced model always has experts in RAM: were it judged by the split of the moment,
+        // its launch would change as it loads.
+        let experts_in_ram =
+            !cpu && (lock(&self.experts_split).contains(id) || self.is_balance_asked(id));
         // The oldest estimate a factor may have been measured against to be right for the model.
         let since = self.model(id).map_or(0, |model| {
             let experts = !model.info.expert_layer_bytes.is_empty();

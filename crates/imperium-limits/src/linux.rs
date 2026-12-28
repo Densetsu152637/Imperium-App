@@ -305,6 +305,7 @@ impl Prepared {
             .id()
             .and_then(|pid| i32::try_from(pid).ok())
             .unwrap_or_default();
+        crate::lower_priority(self.spec.class, pid);
         let kind = match self.cgroup {
             Some(cgroup) => Kind::Cgroup(cgroup),
             None => Kind::Fallback { pgid: pid },
@@ -344,6 +345,43 @@ pub(crate) struct UnitOs {
 }
 
 impl UnitOs {
+    pub(crate) fn freeze(&self, within: Duration) -> bool {
+        let deadline = std::time::Instant::now() + within;
+        loop {
+            let frozen = match &self.kind {
+                Kind::Cgroup(cgroup) => {
+                    cgroup.set_frozen(true).is_ok()
+                        && cgroup
+                            .read("cgroup.events")
+                            .is_ok_and(|events| field(&events, "frozen") == Some(1))
+                }
+                // No cgroup: stop the group and every descendant, and look again until one
+                // pass finds nothing running, so a child forked meanwhile is stopped too.
+                Kind::Fallback { pgid } => stop_tree(*pgid),
+            };
+            if frozen {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    pub(crate) fn thaw(&self) {
+        match &self.kind {
+            Kind::Cgroup(cgroup) => {
+                let _ = cgroup.set_frozen(false);
+            }
+            Kind::Fallback { pgid } => {
+                for pid in tree_of(*pgid, &proc_table()) {
+                    signal(pid, rustix::process::Signal::CONT);
+                }
+            }
+        }
+    }
+
     pub(crate) fn caps(&self) -> Caps {
         *self
             .caps
@@ -450,7 +488,50 @@ impl UnitOs {
     }
 }
 
+/// The processes of the group `pgid` and their descendants.
+fn tree_of(pgid: i32, table: &HashMap<i32, Stat>) -> HashSet<i32> {
+    let mut tree: HashSet<i32> = table
+        .iter()
+        .filter(|(_, stat)| stat.pgrp == pgid)
+        .map(|(&pid, _)| pid)
+        .collect();
+    loop {
+        let before = tree.len();
+        for (&pid, stat) in table {
+            if tree.contains(&stat.ppid) {
+                tree.insert(pid);
+            }
+        }
+        if tree.len() == before {
+            return tree;
+        }
+    }
+}
+
+fn signal(pid: i32, signal: rustix::process::Signal) {
+    if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+        let _ = rustix::process::kill_process(pid, signal);
+    }
+}
+
+/// Sends `SIGSTOP` to the tree of `pgid`; whether every live member was already stopped.
+fn stop_tree(pgid: i32) -> bool {
+    let table = proc_table();
+    let mut all = true;
+    for pid in tree_of(pgid, &table) {
+        if table
+            .get(&pid)
+            .is_some_and(|stat| !stat.stopped && !stat.exited)
+        {
+            all = false;
+            signal(pid, rustix::process::Signal::STOP);
+        }
+    }
+    all
+}
+
 struct Stat {
+    stopped: bool,
     exited: bool,
     ppid: i32,
     pgrp: i32,
@@ -468,6 +549,7 @@ fn proc_stat(pid: i32) -> Option<Stat> {
     Some(Stat {
         // A process whose main thread ended shows as a zombie while its other threads still run.
         exited: matches!(*fields.first()?, "Z" | "X") && threads <= 1,
+        stopped: matches!(*fields.first()?, "T" | "t"),
         ppid: fields.get(1)?.parse().ok()?,
         pgrp: fields.get(2)?.parse().ok()?,
         threads,
@@ -642,6 +724,30 @@ fn memory_of(pid: i32) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The freeze used without a cgroup: a child of the group is stopped with its parent.
+    #[test]
+    fn the_stop_and_list_pass_stops_the_group_and_its_children() {
+        use std::os::unix::process::CommandExt;
+        let mut leader = std::process::Command::new("sh")
+            .args(["-c", "sleep 30 & sleep 30"])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pgid = i32::try_from(leader.id()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while tree_of(pgid, &proc_table()).len() < 2 || !stop_tree(pgid) {
+            assert!(std::time::Instant::now() < deadline, "not stopped");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let table = proc_table();
+        let tree = tree_of(pgid, &table);
+        assert!(tree.iter().all(|pid| table[pid].stopped));
+        for pid in tree {
+            signal(pid, rustix::process::Signal::KILL);
+        }
+        let _ = leader.wait();
+    }
 
     /// A tree three levels deep takes three passes to move and a fourth to see it is done.
     #[test]

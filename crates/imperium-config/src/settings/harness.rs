@@ -90,6 +90,10 @@ pub struct HarnessSettings {
     /// How many of the latest user turns keep their tool results when stale ones are cleared
     /// (at least 1).
     pub clear_after_turns: u32,
+    /// Seconds one call that summarises a conversation may take before it is ended and the
+    /// conversation is fitted without a summary (older tool results give way, then the oldest
+    /// messages). At least 1 and at most 3600.
+    pub summary_timeout_s: u64,
     /// Most read-only file calls (`read_file`, `list_dir`, `glob`, `grep`) of one model step that
     /// run at the same time; 0 or 1 runs every call one after another. Results always go back
     /// in call order. Capped at 8.
@@ -134,6 +138,14 @@ pub struct HarnessSettings {
     pub select: Option<String>,
     /// The packages a model may name (patterns such as `std:*`), the user's own to set.
     pub offered: Vec<String>,
+    /// Refuse an agent's write over a file that changed since it read it.
+    pub stale_write_check: bool,
+    /// Tell the next turn which files the user saved.
+    pub user_edit_notes: bool,
+    /// Offer agents the language servers' diagnostics tool.
+    pub diagnostics_tool: bool,
+    /// Offer agents the tool that queries the code index.
+    pub code_query: bool,
 }
 
 impl Default for HarnessSettings {
@@ -151,7 +163,7 @@ impl Default for HarnessSettings {
             clarify_below: 0.7,
             tool_loading: HarnessMode::Auto,
             workflow_core: HarnessMode::Auto,
-            task_scope: HarnessMode::Off,
+            task_scope: HarnessMode::On,
             task_scope_summary_tokens: 300,
             task_scope_min_tokens: 1_500,
             task_scope_store_mib: 512,
@@ -161,6 +173,7 @@ impl Default for HarnessSettings {
             adaptive_effort: false,
             clear_stale_results: true,
             clear_after_turns: 2,
+            summary_timeout_s: 300,
             parallel_reads: 4,
             peer_board: 0,
             code_mode: HarnessMode::Off,
@@ -176,6 +189,10 @@ impl Default for HarnessSettings {
             settings: BTreeMap::new(),
             select: None,
             offered: vec!["std:*".into()],
+            stale_write_check: true,
+            user_edit_notes: true,
+            diagnostics_tool: true,
+            code_query: true,
         }
     }
 }

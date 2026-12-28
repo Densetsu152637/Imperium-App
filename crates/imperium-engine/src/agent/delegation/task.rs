@@ -1,5 +1,7 @@
 use crate::agent::*;
 
+use crate::agent_slots::{Seat, WAITING};
+
 use super::retry::transcript_digest;
 use super::{LOW_CONFIDENCE, report};
 
@@ -25,20 +27,29 @@ impl Abandonment {
 
     /// Runs `work`, or drops it once the subagent is abandoned. Nothing is emitted then: the
     /// journal shows the subagent as working, so it can be resumed when the session is.
-    pub(super) async fn or(self, work: impl Future<Output = TaskReport>) -> TaskReport {
-        tokio::select! {
-            biased;
-            () = self.shared.controls.abandoned(&self.id) => TaskReport {
-                task_id: self.id.clone(),
-                model: self.model.clone(),
-                ok: false,
-                paused: true,
-                report: "The session ended while this subagent was stopped.".into(),
-                unfinished: false,
-                transcript: String::new(),
-                budget_stopped: false,
-            },
-            report = work => report,
+    ///
+    /// `work` is boxed before the future is built: held by value it would be there twice, on a
+    /// stack that is small in a spawned task (see `Agent::run_turn`).
+    pub(super) fn or(
+        self,
+        work: impl Future<Output = TaskReport>,
+    ) -> impl Future<Output = TaskReport> {
+        let work = Box::pin(work);
+        async move {
+            tokio::select! {
+                biased;
+                () = self.shared.controls.abandoned(&self.id) => TaskReport {
+                    task_id: self.id.clone(),
+                    model: self.model.clone(),
+                    ok: false,
+                    paused: true,
+                    report: "The session ended while this subagent was stopped.".into(),
+                    unfinished: false,
+                    transcript: String::new(),
+                    budget_stopped: false,
+                },
+                report = work => report,
+            }
         }
     }
 }
@@ -119,6 +130,51 @@ pub(super) async fn run_subagent(
             )
         });
     agent.ratio_cancel = cancel;
+    // `agents.max_concurrent`: a subagent over the cap waits here, before its hooks and its
+    // first model call. Time waiting is not its own: its budgets start with its turn.
+    let seat = match agent.kind {
+        AgentKind::Chunk => Seat::Run(None),
+        _ => {
+            let lineage = lineage(&shared, &id);
+            let steered = steered(agent.pause.clone());
+            let notice = || {
+                shared.emitter.emit(
+                    &id,
+                    SessionEvent::Notice {
+                        message: WAITING.into(),
+                    },
+                );
+            };
+            shared
+                .controls
+                .slots
+                .acquire(&lineage, notice, steered)
+                .await
+        }
+    };
+    let _place = match seat {
+        Seat::Run(place) => place,
+        Seat::Cancelled => return cancelled_while_queued(&shared, id, spec),
+    };
+    // A workflow run's agent on a local model waits its turn for the model and the hardware.
+    // An agent's own subagent runs on its parent's place: waiting for one while holding one
+    // could never end.
+    let admit = shared.controls.workflow.get().is_some()
+        && shared
+            .agents
+            .summary(&id)
+            .is_some_and(|summary| summary.parent.as_deref() == Some(ROOT_AGENT));
+    let _seat = match (
+        admit,
+        agent.local_slots(),
+        shared.controls.unattended_turns(),
+    ) {
+        (true, Some((model, slots)), Some(host)) => {
+            host.admit_agent(&id, imperium_api::Lane::local(model), slots)
+                .await
+        }
+        _ => None,
+    };
     if let Some(payload) = spawned {
         shared
             .hook_in(
@@ -130,7 +186,10 @@ pub(super) async fn run_subagent(
             .await;
     }
     // Fit the conversation only on a model allowed to read it. The turn reports the refusal.
-    if resumed && (agent.model.local || (agent.labelled | shared.labels_of(&id)) == 0) {
+    if resumed
+        && !agent.pause_requested()
+        && (agent.model.local || (agent.labelled | shared.labels_of(&id)) == 0)
+    {
         match agent.fit_current().await {
             Ok(fit) if fit.compaction.is_some() => agent.checkpoint(),
             Ok(_) => {}
@@ -140,6 +199,10 @@ pub(super) async fn run_subagent(
         }
     }
     let wants_result = result::requested(&text);
+    let _hand_back = rejections::HandBackOnDrop {
+        shared: Arc::clone(&shared),
+        task: id.clone(),
+    };
     let mut text = text;
     if wants_result && let Some(guidance) = result::inbox_guidance(&agent) {
         text.push_str("\n\n");
@@ -151,7 +214,59 @@ pub(super) async fn run_subagent(
     }
     let outcome = agent.run_turn(text, None).await;
     let outcome = run_followups(&mut agent, outcome).await;
-    finish_subagent(agent, outcome, wants_result, noted, spec).await
+    Box::pin(finish_subagent(agent, outcome, wants_result, noted, spec)).await
+}
+
+/// `id` and the agents above it, nearest first, without the root.
+pub(super) fn lineage(shared: &Shared, id: &str) -> Vec<String> {
+    let mut lineage = Vec::new();
+    let mut next = Some(id.to_string());
+    while let Some(id) = next.filter(|id| id != ROOT_AGENT && !lineage.contains(id)) {
+        next = shared
+            .agents
+            .summary(&id)
+            .and_then(|summary| summary.parent);
+        lineage.push(id);
+    }
+    lineage
+}
+
+/// Resolves when the user steers the root agent, for a subagent that pauses on it.
+async fn steered<T>(pause: Option<tokio::sync::watch::Receiver<T>>) {
+    if let Some(mut pause) = pause
+        && pause.changed().await.is_ok()
+    {
+        return;
+    }
+    std::future::pending().await
+}
+
+/// The end of a subagent cancelled before it got a place: no model was called.
+fn cancelled_while_queued(shared: &Arc<Shared>, id: String, spec: String) -> TaskReport {
+    let report = "Cancelled while it waited for an agent slot; it did not run.";
+    shared.inboxes.close(&id);
+    shared.emitter.emit(
+        &id,
+        SessionEvent::TaskFinished {
+            task_id: id.clone(),
+            ok: false,
+            report: report.into(),
+            usage: TokenUsage::default(),
+            cost_usd: None,
+            result: None,
+            at_ms: Some(imperium_api::time::unix_ms()),
+        },
+    );
+    TaskReport {
+        task_id: id,
+        model: spec,
+        ok: false,
+        paused: false,
+        report: report.into(),
+        unfinished: false,
+        transcript: String::new(),
+        budget_stopped: false,
+    }
 }
 
 /// Runs work queued for the subagent before it reports.
@@ -183,10 +298,19 @@ async fn run_followups(agent: &mut Agent, mut outcome: TurnOutcome) -> TurnOutco
     while !outcome.paused
         && let Some((takeover, profile)) = agent.shared.escalation.take_pending(&agent.id)
     {
-        agent.apply_takeover(&profile);
+        if agent.apply_takeover(&profile)
+            && let Err(error) = agent.fit_current().await
+        {
+            agent.emit(SessionEvent::Notice {
+                message: format!("the conversation could not be compacted: {error}"),
+            });
+        }
         let next = agent
             .run_turn(rejections::takeover_text(&takeover, &profile), None)
             .await;
+        if let Some(run) = &mut agent.takeover {
+            run.cost_usd = next.cost_usd;
+        }
         outcome = TurnOutcome {
             text: next.text,
             ok: next.ok,
@@ -226,6 +350,7 @@ async fn finish_subagent(
     // A structured result the final message ends with is read, and asked for again while broken.
     let result = result::settle(&mut agent, &mut outcome, wants_result).await;
     report::conclude(&agent, &mut outcome);
+    Box::pin(agent.end_takeover(&mut outcome)).await;
     if outcome.paused {
         return pause_task(&agent, outcome, spec);
     }

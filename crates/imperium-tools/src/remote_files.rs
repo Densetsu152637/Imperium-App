@@ -79,6 +79,23 @@ pub(crate) async fn read_text(workspace: &Workspace, path: &str) -> Result<Strin
         .map_err(|_| ToolError::Invalid(format!("{path} is not UTF-8 text")))
 }
 
+/// Whether two paths reach one file there: symlinks followed, hard links by their inode. An
+/// answer that cannot be had is an error.
+pub(crate) async fn same_file(workspace: &Workspace, a: &str, b: &str) -> Result<bool, ToolError> {
+    let remote = remote(workspace)?;
+    let script = format!(
+        "if [ {} -ef {} ]; then echo same; else echo distinct; fi",
+        sh_quote(&workspace.resolve_remote(a, false)?),
+        sh_quote(&workspace.resolve_remote(b, false)?)
+    );
+    let output = run(workspace, remote, &script, None, FILE_TIMEOUT).await?;
+    match String::from_utf8_lossy(&output.stdout).trim() {
+        "same" if output.success() => Ok(true),
+        "distinct" if output.success() => Ok(false),
+        _ => Err(failed(b, &output)),
+    }
+}
+
 /// Writes `content` to `path` (making its folder), returning the path as shown to the model.
 pub(crate) async fn write(
     workspace: &Workspace,
@@ -130,6 +147,100 @@ pub(crate) async fn list(
         &entries,
         offset,
     ))
+}
+
+/// The paths under the folder `path`, relative to it; `None` when it is not a folder.
+pub(crate) async fn entries(
+    workspace: &Workspace,
+    path: &str,
+    limit: usize,
+) -> Result<Option<Vec<String>>, ToolError> {
+    let remote = remote(workspace)?;
+    let full = workspace.resolve_remote(path, false)?;
+    let quoted = sh_quote(&full);
+    let script = format!(
+        "if [ -d {quoted} ] && [ ! -L {quoted} ]; then cd -- {quoted} && find . -mindepth 1 -print0 && printf '/end\\0'; else exit 3; fi"
+    );
+    let output = run(workspace, remote, &script, None, FILE_TIMEOUT).await?;
+    if output.code == Some(3) {
+        return Ok(None);
+    }
+    // The mark says the listing is whole.
+    if !output.success() || !output.stdout.ends_with(b"/end\0") {
+        return Err(ToolError::Io(format!(
+            "{path}: its contents could not be listed; not moved"
+        )));
+    }
+    let found: Vec<String> = output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty() && *entry != b"/end")
+        .map(|entry| {
+            String::from_utf8_lossy(entry)
+                .trim_start_matches("./")
+                .to_string()
+        })
+        .collect();
+    if found.len() > limit {
+        return Err(ToolError::Invalid(format!(
+            "{path}: holds too many entries to check; not moved"
+        )));
+    }
+    Ok(Some(found))
+}
+
+/// The script of a move inside the runtime. Across file systems it copies beside the
+/// destination, compares, and removes the source only when they match.
+fn move_script(from: &str, to: &str, overwrite: bool) -> String {
+    let (f, t) = (sh_quote(from), sh_quote(to));
+    let parent = to.rsplit_once('/').map_or("/", |(parent, _)| parent);
+    let parent = sh_quote(if parent.is_empty() { "/" } else { parent });
+    let partial = sh_quote(&format!("{to}.imperium-moving"));
+    let exists = if overwrite {
+        // A folder is never replaced, nor anything by a folder.
+        format!(
+            "if [ -e {t} ] || [ -L {t} ]; then if [ -d {t} ] || [ -d {f} ]; then echo 'a folder is never replaced' >&2; exit 1; fi; fi"
+        )
+    } else {
+        format!(
+            "if [ -e {t} ] || [ -L {t} ]; then echo 'the destination already exists' >&2; exit 1; fi"
+        )
+    };
+    format!(
+        "[ -e {f} ] || [ -L {f} ] || {{ echo 'the source does not exist' >&2; exit 1; }}; \
+         {exists}; mkdir -p -- {parent} || exit 1; \
+         if [ \"$(stat -c %d -- {f})\" = \"$(stat -c %d -- {parent})\" ]; then mv -f -- {f} {t}; else \
+         [ ! -e {partial} ] || exit 1; \
+         if cp -a -- {f} {partial} && diff -r --no-dereference -- {f} {partial} >/dev/null && mv -f -- {partial} {t}; \
+         then rm -rf -- {f}; else rm -rf -- {partial}; echo 'the copy failed; the source is unchanged' >&2; exit 1; fi; fi"
+    )
+}
+
+pub(crate) async fn move_path(
+    workspace: &Workspace,
+    source: &str,
+    destination: &str,
+    overwrite: bool,
+) -> Result<String, ToolError> {
+    let remote = remote(workspace)?;
+    let from = workspace.resolve_remote(source, true)?;
+    let to = workspace.resolve_remote(destination, true)?;
+    if from == to || to.starts_with(&format!("{from}/")) {
+        return Err(ToolError::Invalid(format!(
+            "{destination}: is {source} or inside it"
+        )));
+    }
+    if workspace.root_display().starts_with(&from) {
+        return Err(ToolError::Invalid(format!(
+            "{source}: is the workspace folder; not moved"
+        )));
+    }
+    let script = move_script(&from, &to, overwrite);
+    let output = run(workspace, remote, &script, None, FILE_TIMEOUT).await?;
+    if !output.success() {
+        return Err(failed(source, &output));
+    }
+    Ok(format!("moved {source} to {destination}"))
 }
 
 /// Runs a command line in the root folder inside the runtime.

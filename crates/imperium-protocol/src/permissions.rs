@@ -137,3 +137,144 @@ pub struct PermissionAddRuleResult {
     /// The environment the rule was added to; `None` for a global rule.
     pub environment_id: Option<String>,
 }
+
+/// `permissions.scoped_get`: the rules as written, by where they come from (protocol 0.131).
+#[derive(Debug)]
+pub struct PermissionsScopedGet;
+
+impl Method for PermissionsScopedGet {
+    const NAME: &'static str = "permissions.scoped_get";
+    type Params = PermissionsScopedGetParams;
+    type Result = PermissionsScopedResult;
+}
+
+/// `permissions.scoped_set`: replace one scope's rules, keeping legacy rules it did not change.
+/// The user's own call.
+#[derive(Debug)]
+pub struct PermissionsScopedSet;
+
+impl Method for PermissionsScopedSet {
+    const NAME: &'static str = "permissions.scoped_set";
+    type Params = PermissionsScopedSetParams;
+    type Result = PermissionsScopedResult;
+}
+
+/// `permissions.blocks`: the calls auto mode blocked in a session.
+#[derive(Debug)]
+pub struct PermissionsBlocks;
+
+impl Method for PermissionsBlocks {
+    const NAME: &'static str = "permissions.blocks";
+    type Params = PermissionsBlocksParams;
+    type Result = PermissionsBlocksResult;
+}
+
+/// `permissions.approve_block`: let exactly that call (same tool and arguments) run once, still
+/// bound by deny rules, the floor and plan mode. The user's own call.
+#[derive(Debug)]
+pub struct PermissionsApproveBlock;
+
+impl Method for PermissionsApproveBlock {
+    const NAME: &'static str = "permissions.approve_block";
+    type Params = PermissionsApproveBlockParams;
+    type Result = PermissionsApproveBlockResult;
+}
+
+/// Where a written rule comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum RuleScope {
+    User,
+    Environment,
+    Repository,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PermissionsScopedGetParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub environment_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PermissionsScopedSetParams {
+    pub scope: RuleScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub environment_id: Option<String>,
+    #[serde(default)]
+    pub allow: Vec<String>,
+    #[serde(default)]
+    pub ask: Vec<String>,
+    #[serde(default)]
+    pub deny: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PermissionsScopedResult {
+    pub scopes: Vec<ScopedRules>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ScopedRules {
+    pub scope: RuleScope,
+    #[serde(default)]
+    pub allow: Vec<String>,
+    #[serde(default)]
+    pub ask: Vec<String>,
+    #[serde(default)]
+    pub deny: Vec<String>,
+    /// Rules of this scope that are held back and do nothing.
+    #[serde(default)]
+    pub held: Vec<String>,
+    /// Rules the user has to review.
+    #[serde(default)]
+    pub needs_review: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PermissionsBlocksParams {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PermissionsBlocksResult {
+    pub blocks: Vec<BlockedCall>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BlockedCall {
+    pub id: String,
+    pub tool: String,
+    /// With secrets redacted.
+    pub arguments: String,
+    pub reason: String,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub at_ms: u64,
+    /// Whether `arguments` is the whole call, neither cut nor redacted. Only such a call can be
+    /// approved: the yes covers every byte of it.
+    #[serde(default)]
+    pub complete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PermissionsApproveBlockParams {
+    pub session_id: String,
+    pub block_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PermissionsApproveBlockResult {
+    pub approved: bool,
+}

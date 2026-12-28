@@ -1,7 +1,8 @@
 //! Model clients behind one trait, so the agent loop streams completions without knowing which
 //! API an endpoint speaks. Clients are built by an endpoint's `kind` from [`ChatClients`]; the
-//! built-in kinds speak the OpenAI-compatible Chat Completions API, and a client for another API
-//! (such as Anthropic Messages or OpenAI Responses) is registered under a new kind.
+//! built-in kinds speak the OpenAI-compatible Chat Completions API or, under `anthropic`,
+//! Anthropic Messages, and a client for another API (such as OpenAI Responses) is registered
+//! under a new kind.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -13,9 +14,10 @@ use std::sync::Mutex;
 
 use serde_json::Value;
 
+use crate::anthropic::AnthropicMessages;
 use crate::chat::{
-    ChatRequest, Completion, Endpoint, ModelError, RawRequest, SeamWire, StreamDelta,
-    stream_chat_deltas, stream_chat_seam, stream_chat_with, stream_completion,
+    ChatRequest, Completion, Endpoint, ModelError, RawRequest, ReasoningStyle, SeamWire,
+    StreamDelta, stream_chat_deltas, stream_chat_seam, stream_chat_with, stream_completion,
 };
 use crate::imperium::ImperiumClient;
 use crate::llamacpp;
@@ -50,6 +52,12 @@ pub trait ChatClient: Send + Sync + fmt::Debug {
             let mut on_text = |text: &str| on_delta(StreamDelta::Text(text));
             self.stream(request, &mut on_text).await
         })
+    }
+
+    /// A notice to show the user before the first call through this client, such as where it
+    /// sends the conversation; `None` when there is nothing to say (any more).
+    fn first_use_notice(&self) -> Option<String> {
+        None
     }
 
     /// The model's own tokenizer, when its server offers one; context breakdowns then count
@@ -113,6 +121,17 @@ pub trait Tokenizer: Send + Sync {
         messages: &'a Value,
         tools: &'a [Value],
     ) -> TokenFuture<'a, u64>;
+
+    /// The tokens the model reads for `messages` (OpenAI wire shapes), images included, as its
+    /// server counts them for the model it serves. A server that cannot say is an error: this
+    /// count is never an estimate.
+    fn input_tokens<'a>(&'a self, _messages: &'a Value) -> TokenFuture<'a, u64> {
+        Box::pin(async {
+            Err(ModelError::Decode(
+                "this server counts no image input".to_owned(),
+            ))
+        })
+    }
 
     /// The context window one request gets, if the server reports it.
     fn context_window(&self) -> TokenFuture<'_, Option<u64>>;
@@ -357,12 +376,47 @@ impl Tokenizer for LlamaCpp {
         ))
     }
 
+    fn input_tokens<'a>(&'a self, messages: &'a Value) -> TokenFuture<'a, u64> {
+        Box::pin(llamacpp::input_tokens(
+            &self.chat.http,
+            &self.chat.endpoint,
+            messages,
+        ))
+    }
+
     fn context_window(&self) -> TokenFuture<'_, Option<u64>> {
         Box::pin(llamacpp::context_window(
             &self.chat.http,
             &self.chat.endpoint,
         ))
     }
+}
+
+/// Whether an endpoint is called over Anthropic's Messages API: every endpoint of kind
+/// `anthropic`, and one of the default kind on `anthropic.com`.
+pub fn uses_messages_api(kind: &str, base_url: &str) -> bool {
+    kind == "anthropic"
+        || (kind == DEFAULT_KIND
+            && ReasoningStyle::for_base_url(base_url) == ReasoningStyle::AnthropicThinking)
+}
+
+/// Whether `base_url` names this machine (a literal loopback address or `localhost`).
+pub fn is_this_machine(base_url: &str) -> bool {
+    local_client(base_url).is_some()
+}
+
+/// A client for `base_url` that follows no redirect: pinned to this machine when it is this one.
+pub(crate) fn client_without_redirects(base_url: &str) -> reqwest::Client {
+    local_client(base_url).unwrap_or_else(no_redirect_client)
+}
+
+/// vLLM's token count of `text`, over a client that follows no redirect; `None` when the server
+/// does not answer it within the tokenizer's timeout.
+pub async fn vllm_token_count(endpoint: &Endpoint, model: &str, text: &str) -> Option<u64> {
+    let http = local_client(&endpoint.base_url).unwrap_or_else(no_redirect_client);
+    llamacpp::vllm_count_tokens(&http, endpoint, model, text)
+        .await
+        .ok()
 }
 
 /// Builds a client for an endpoint, sharing the session's HTTP client.
@@ -375,8 +429,142 @@ pub type ChatClientBuilder =
 ///   built as [`LlamaCpp`]; a server that refuses the tokenizer is not asked again.
 /// - `llamacpp`: a llama.cpp server, always asked for its tokenizer.
 /// - `imperium`: the Imperium Cloud gateway ([`ImperiumClient`]).
+/// - `anthropic`: Anthropic's Messages API ([`AnthropicMessages`]). An `openai` endpoint on
+///   `anthropic.com` gets it too (see [`uses_messages_api`]).
 pub struct ChatClients {
     builders: Vec<(String, ChatClientBuilder)>,
+    placer: Option<Arc<dyn PoolPlacer>>,
+}
+
+/// A subagent's local model calls, asking the pool where they may run.
+#[derive(Debug, Clone, Copy)]
+pub struct PlaceAsk<'a> {
+    /// The local model's id.
+    pub model: &'a str,
+    /// The computer the call or the agent file named.
+    pub machine: Option<&'a str>,
+    /// The subagent writes files.
+    pub writes: bool,
+    /// The task may use only local models.
+    pub confined_local: bool,
+}
+
+/// The worker chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    pub id: String,
+    pub name: String,
+    /// Whether it counts as local (`pool.counts_as_local`).
+    pub counts_as_local: bool,
+}
+
+/// Chooses the pool worker for a subagent's model calls.
+pub trait PoolPlacer: Send + Sync {
+    /// `None`: no computer was named and nothing is placed automatically. `Err` says why the
+    /// calls stay here.
+    fn place(&self, ask: &PlaceAsk<'_>) -> Option<Result<Placed, String>>;
+
+    /// What a subagent that runs as a whole on a worker would take with it. Nothing is sent
+    /// before [`RemoteOffer::start`].
+    fn offer(&self, ask: RemoteAsk) -> RemoteFuture<'_, Result<Box<dyn RemoteOffer>, String>> {
+        let _ = ask;
+        Box::pin(async { Err("this pool runs no subagents on its workers".to_string()) })
+    }
+
+    /// How long until a lost worker has surely stopped `task`; zero when it has.
+    fn free_in(&self, task: &LostTask) -> std::time::Duration {
+        let _ = task;
+        std::time::Duration::ZERO
+    }
+
+    /// Takes a lost worker's task back to this computer. Refused while the worker may still be
+    /// running it; the worker is told to forget it when next connected.
+    fn take_back(&self, task: &LostTask) -> Result<(), String> {
+        let _ = task;
+        Ok(())
+    }
+
+    /// Ends a lost worker's task; the worker is told to stop when next connected.
+    fn drop_task(&self, task: &LostTask) {
+        let _ = task;
+    }
+
+    /// Whether `task` is to resume by itself once [`PoolPlacer::free_in`] has passed.
+    fn resumes_by_itself(&self, task: &LostTask) -> bool {
+        let _ = task;
+        false
+    }
+}
+
+/// A task on a worker that is gone, as it was saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LostTask {
+    pub peer: String,
+    pub task_id: String,
+    pub epoch: u64,
+    /// The lease the worker reported for this task.
+    pub lease_s: u32,
+    pub writer: bool,
+}
+
+pub type RemoteFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// A read-only subagent to run on a worker.
+pub struct RemoteAsk {
+    /// The worker's id, as [`Placed::id`].
+    pub worker: String,
+    /// The worker's local model.
+    pub model: String,
+    /// The asking session's id.
+    pub session: String,
+    pub project: std::path::PathBuf,
+    /// Whether the user's rules call a project path secret; such a file is not sent.
+    pub guarded: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+}
+
+/// A snapshot made and not yet sent.
+pub trait RemoteOffer: Send {
+    fn sent(&self) -> &[String];
+    /// Each path left out, and why.
+    fn left_out(&self) -> Vec<(String, String)>;
+    /// Whether the user already allowed this project to be sent to this worker.
+    fn approved(&self) -> bool;
+    /// Records the user's yes, sends the snapshot and starts the task.
+    fn start(
+        self: Box<Self>,
+        prompt: String,
+    ) -> RemoteFuture<'static, Result<Box<dyn RemoteTask>, String>>;
+}
+
+/// What a running task says.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RemoteEvent {
+    /// A call the worker made or asks to make, for the record.
+    Ran {
+        tool: String,
+        arguments: serde_json::Value,
+    },
+    /// A call that waits for [`RemoteTask::decide`]. With `refused` it may only be denied.
+    Permission {
+        call_id: String,
+        tool: String,
+        arguments: serde_json::Value,
+        refused: Option<String>,
+    },
+    Done(String),
+    Failed(String),
+    /// The worker is gone: the task is interrupted and is not retried.
+    Lost,
+}
+
+/// A task running on a worker; dropping it cancels the task there.
+pub trait RemoteTask: Send {
+    /// The id the worker knows the task by and the lease it reported.
+    fn sent_as(&self) -> (String, u32) {
+        (String::new(), 0)
+    }
+    fn next(&mut self) -> RemoteFuture<'_, RemoteEvent>;
+    fn decide<'a>(&'a mut self, call_id: &'a str, allow: bool) -> RemoteFuture<'a, ()>;
 }
 
 /// The kind endpoints have unless configured otherwise.
@@ -386,8 +574,14 @@ impl Default for ChatClients {
     fn default() -> Self {
         let mut clients = ChatClients {
             builders: Vec::new(),
+            placer: None,
         };
         clients.register(DEFAULT_KIND, |http, endpoint| {
+            // Anthropic's own host is called over its Messages API, where the effort takes
+            // effect, so no config or saved data has to change. It follows no redirect.
+            if uses_messages_api(DEFAULT_KIND, &endpoint.base_url) {
+                return Arc::new(AnthropicMessages::new(endpoint));
+            }
             // A tokenizer is asked only of an endpoint that is this machine, over a client that
             // connects to exactly the addresses checked and follows no redirect.
             if let Some(local) = local_client(&endpoint.base_url) {
@@ -406,12 +600,25 @@ impl Default for ChatClients {
         clients.register("imperium", |_http, endpoint| {
             Arc::new(ImperiumClient::new(endpoint))
         });
+        // It makes its own HTTP client, which never follows a redirect.
+        clients.register("anthropic", |_http, endpoint| {
+            Arc::new(AnthropicMessages::new(endpoint))
+        });
         clients
     }
 }
 
 impl ChatClients {
     /// Adds a client under `kind`, replacing any client already registered for it.
+    pub fn set_placer(&mut self, placer: Arc<dyn PoolPlacer>) {
+        self.placer = Some(placer);
+    }
+
+    /// Set where this build and daemon have a pool.
+    pub fn placer(&self) -> Option<&Arc<dyn PoolPlacer>> {
+        self.placer.as_ref()
+    }
+
     pub fn register(
         &mut self,
         kind: &str,
@@ -617,6 +824,32 @@ mod tests {
         ] {
             assert!(!is_loopback(bad, &lo), "{bad}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_vllm_count_is_the_servers_and_a_404_is_none() {
+        let app = axum::Router::new().route(
+            "/tokenize",
+            axum::routing::post(
+                |axum::Json(body): axum::Json<serde_json::Value>| async move {
+                    assert_eq!(body["add_special_tokens"], false);
+                    axum::Json(serde_json::json!({"count": 5, "tokens": [1, 2, 3, 4, 5]}))
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let endpoint = Endpoint {
+            base_url: base.clone(),
+            api_key: None,
+        };
+        assert_eq!(vllm_token_count(&endpoint, "m", "text").await, Some(5));
+        let missing = Endpoint {
+            base_url: format!("{base}/nowhere/v1"),
+            api_key: None,
+        };
+        assert_eq!(vllm_token_count(&missing, "m", "text").await, None);
     }
 
     #[test]
@@ -864,12 +1097,51 @@ mod tests {
         );
         assert!(
             clients
-                .build("anthropic", &http, endpoint("https://x"))
+                .build("unheard-of", &http, endpoint("https://x"))
                 .is_none()
         );
         assert_eq!(
             format!("{clients:?}"),
-            r#"["openai", "llamacpp", "imperium"]"#
+            r#"["openai", "llamacpp", "imperium", "anthropic"]"#
         );
+    }
+}
+
+#[cfg(test)]
+mod routing_tests {
+    use super::*;
+
+    #[test]
+    fn only_anthropics_own_host_and_the_anthropic_kind_use_the_messages_api() {
+        assert!(uses_messages_api("openai", "https://api.anthropic.com/v1"));
+        assert!(uses_messages_api("openai", "https://API.Anthropic.com/v1/"));
+        assert!(uses_messages_api("anthropic", "http://127.0.0.1:8/v1"));
+        assert!(!uses_messages_api(
+            "openai",
+            "https://anthropic.com.example/v1"
+        ));
+        assert!(!uses_messages_api("openai", "https://openrouter.ai/api/v1"));
+        assert!(!uses_messages_api(
+            "llamacpp",
+            "https://api.anthropic.com/v1"
+        ));
+    }
+
+    #[test]
+    fn the_default_kind_builds_the_messages_client_for_an_anthropic_host() {
+        let clients = ChatClients::default();
+        let support = |base_url: &str| {
+            let endpoint = Endpoint {
+                base_url: base_url.into(),
+                api_key: None,
+            };
+            clients
+                .build(DEFAULT_KIND, &reqwest::Client::new(), endpoint)
+                .expect("registered")
+                .seam_support()
+        };
+        // The Messages client sends no temperature; the Chat Completions one does.
+        assert!(!support("https://api.anthropic.com/v1").temperature);
+        assert!(support("https://api.openai.com/v1").temperature);
     }
 }

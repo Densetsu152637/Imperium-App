@@ -3,10 +3,10 @@
 //   post  PostToolUse Read|Grep: when root reads workflows/root-delegation.md, write the per-session marker
 //         ${CLAUDE_PLUGIN_DATA}/state/<session>/intake-done.
 //   pre   PreToolUse Edit|Write|NotebookEdit: root without the marker is denied (DOCTRINE-DENY:intake:).
-// Subagents are never gated. Unparseable input, a missing session id or a missing plugin data dir fail open
+// Subagents are never gated by intake; in mode pre they get the plan check (plan-guard.mjs). Unparseable input, a missing session id or a missing plugin data dir fail open
 // (allow) and are logged to hook-errors.jsonl when a data dir exists.
 import {
-  isMain, isSubagent, parseInput, preToolDecision, readStdin, str, trace,
+  isMain, isSubagent, planDecision, parseInput, preToolDecision, readStdin, str, trace,
 } from './lib/hook-io.mjs';
 import {
   denyMessage, intakeState, isDelegationFile, logFailOpen, markIntake, unknownReason,
@@ -64,7 +64,8 @@ async function main() {
       logFailOpen('intake-gate', null, 'unparseable input');
       return;
     }
-    const out = handle(input, process.env, mode);
+    const out = handle(input, process.env, mode)
+      ?? (mode === 'pre' ? await planDecision(input, process.env, () => import('./plan-guard.mjs')) : null);
     trace('intake-gate', input, { mode, out: out ? 'deny' : 'none' });
     if (out) process.stdout.write(JSON.stringify(out) + '\n');
   } catch (error) {

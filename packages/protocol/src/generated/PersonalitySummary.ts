@@ -23,4 +23,8 @@ pack?: string,
 /**
  * A local personality that hides a pack or built-in one with the same id.
  */
-overrides: boolean, };
+overrides: boolean, 
+/**
+ * It has a voice profile (`<id>.voice.toml`).
+ */
+has_voice?: boolean, };

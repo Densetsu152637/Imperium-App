@@ -8,11 +8,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 
-import { insideTauri } from "../daemon/connection";
+import { insideTauri } from "../daemon/connection.ts";
 
-export type DocName = "settings" | "layout" | "cache" | "mods";
+export type DocName = "settings" | "layout" | "cache" | "mods" | "editor" | "editor-themes";
 
-const NAMES: DocName[] = ["settings", "layout", "cache", "mods"];
+const NAMES: DocName[] = ["settings", "layout", "cache", "mods", "editor", "editor-themes"];
 const WRITE_DELAY_MS = 300;
 
 const DOC_EVENT = "imperium://doc";
@@ -20,18 +20,22 @@ const DOC_EVENT = "imperium://doc";
 const docs = new Map<DocName, unknown>();
 const pending = new Map<DocName, number>();
 const listeners = new Map<DocName, Set<() => void>>();
+const watchers = new Map<DocName, Set<() => void>>();
 
 type DocMessage = { name: DocName; value: unknown; source: string };
 
 /** Tells this window's own broadcasts from other windows' (Tauri delivers events to the sender too). */
 const SOURCE = Math.random().toString(36).slice(2);
 const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("imperium-doc");
+// Node (the tests) keeps a process alive for an open channel; a window has no `unref` to call.
+(channel as { unref?: () => void } | null)?.unref?.();
 
 /** A change another window made: take it into memory without writing it back. */
 function receive(message: DocMessage): void {
   if (message.source === SOURCE || !NAMES.includes(message.name)) return;
   docs.set(message.name, message.value);
   listeners.get(message.name)?.forEach((listener) => listener());
+  watchers.get(message.name)?.forEach((watcher) => watcher());
 }
 
 function broadcast(name: DocName, value: unknown): void {
@@ -86,9 +90,21 @@ export function subscribeDoc(name: DocName, listener: () => void): () => void {
   return () => void set.delete(listener);
 }
 
+/**
+ * Runs `watcher` on every change of the document, this window's own `setDoc` included: what a view that
+ * renders the document subscribes to. Returns how to stop.
+ */
+export function watchDoc(name: DocName, watcher: () => void): () => void {
+  const set = watchers.get(name) ?? new Set();
+  watchers.set(name, set);
+  set.add(watcher);
+  return () => void set.delete(watcher);
+}
+
 /** Replaces a document, tells the other windows, and saves it shortly after (quick changes save once). */
 export function setDoc<T>(name: DocName, value: T): void {
   docs.set(name, value);
+  watchers.get(name)?.forEach((watcher) => watcher());
   broadcast(name, value);
   window.clearTimeout(pending.get(name));
   pending.set(

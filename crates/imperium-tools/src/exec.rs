@@ -112,6 +112,8 @@ pub(crate) async fn run_command(
             tail(&String::from_utf8_lossy(&output.stderr)),
         ));
     }
+    // Language servers that could run what the command changes are stopped until it ends.
+    let _hooked = crate::project_hooks::command(&workspace.command_roots());
     let scope = workspace.cap_scope();
     // The container tier's memory is the container's own, not the unit's: its caps become
     // `run` flags and are counted against the session while it runs, and the run's ID file
@@ -148,6 +150,15 @@ pub(crate) async fn run_command(
     .await?;
     drop(foreground);
     if let Some(lingering) = output.lingering {
+        // What is left may still change the project: watched as a background command is.
+        let watched = crate::project_hooks::background(&workspace.command_roots());
+        let left = lingering.clone();
+        tokio::spawn(async move {
+            while left.alive() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            drop(watched);
+        });
         workspace.processes().keep(lingering);
     }
     let status = match (&output.limited, output.code) {

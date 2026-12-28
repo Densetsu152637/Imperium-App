@@ -13,6 +13,10 @@ pub(super) struct EarlyHarness {
     pub notice: Option<String>,
 }
 
+/// Why a run with the `code_mode` flag has no `run_script`.
+const MISSING_WORKER: &str = "code mode is unavailable: the worker imperium-script is not \
+                              installed beside the daemon (IMPERIUM_SCRIPT_WORKER names it)";
+
 impl EarlyHarness {
     pub(super) fn new(
         spec: String,
@@ -25,6 +29,36 @@ impl EarlyHarness {
             notice: None,
         }
     }
+}
+
+/// The allow rules that decide while a session is in `auto` mode: all of them with version 1 of
+/// the classifier, without the broad ones with version 2.
+fn auto_allows(
+    settings: &imperium_config::AutoPermissionSettings,
+) -> imperium_policy::permissions::AutoAllowRules {
+    use imperium_policy::permissions::AutoAllowRules;
+    match settings.classifier {
+        imperium_config::AutoClassifier::V1 => AutoAllowRules::All,
+        imperium_config::AutoClassifier::V2 if settings.classify_all_shell => {
+            AutoAllowRules::NoCommands
+        }
+        imperium_config::AutoClassifier::V2 => AutoAllowRules::Narrow,
+    }
+}
+
+/// What a question nobody answered is answered with.
+const NO_ANSWER: &str = "no answer; take no irreversible step";
+/// Told once to a chat session whose user bound escalation.
+pub(crate) const CHAT_ESCALATION_NOTICE: &str =
+    "escalation to Consul applies in work mode only: this chat session does not escalate";
+
+/// Escalation in work mode; in chat nothing is bound and a bound user is told once.
+fn work_mode_only<T>(bound: Option<T>, work: bool, notices: &mut Vec<String>) -> Option<T> {
+    if bound.is_some() && !work {
+        notices.push(CHAT_ESCALATION_NOTICE.into());
+        return None;
+    }
+    bound
 }
 
 impl DaemonState {
@@ -58,6 +92,8 @@ impl DaemonState {
                 read_only_commands: settings.permissions.read_only_commands,
                 check_redirect_targets: settings.permissions.check_redirect_targets,
             })
+            .with_accept_edits_commands(settings.permissions.accept_edits_commands)
+            .with_auto_allows(auto_allows(&settings.permissions.auto))
             .with_config_dir(&self.paths.config_dir().to_string_lossy())
             .with_subagent_push(settings.permissions.subagent_push);
         let mut grants: Vec<imperium_api::PathGrant> = env
@@ -202,19 +238,51 @@ impl DaemonState {
             ImageGenerators::default().build(&image.backend, &config)
         });
         let speech = settings.speech.as_ref().and_then(|speech| {
-            Some((
-                service(&speech.endpoint, &speech.model)?,
-                speech.voice.clone().unwrap_or_else(|| "alloy".into()),
-            ))
+            if speech.backend == "sidecar" {
+                // Off until [media.sidecar] enables it.
+                if !settings
+                    .sidecar
+                    .as_ref()
+                    .is_some_and(|sidecar| sidecar.enabled)
+                {
+                    tracing::warn!("media.speech is left out: media.sidecar.enabled is false");
+                    return None;
+                }
+                return Some(Arc::new(crate::media_sidecar::SidecarSpeech {
+                    sidecar: self.media_sidecar(),
+                    pipeline: speech.model.clone(),
+                    voice: (speech.voice.clone())
+                        .filter(|voice| !voice.is_empty())
+                        .unwrap_or_else(|| imperium_local::media_sidecar::KOKORO_VOICE.into()),
+                }) as Arc<dyn SpeechGenerator>);
+            }
+            Some(Arc::new(OpenAiSpeech {
+                service: service(&speech.endpoint, &speech.model)?,
+                voice: speech.voice.clone().unwrap_or_else(|| "alloy".into()),
+            }) as Arc<dyn SpeechGenerator>)
         });
         let transcription = settings
             .transcription
             .as_ref()
             .and_then(|transcription| service(&transcription.endpoint, &transcription.model));
+        // A video setting that cannot be used leaves the tool out; the daemon carries on.
+        let video = settings.video.as_ref().and_then(|video| {
+            imperium_media::Video::load(
+                video.comfyui_url.as_deref(),
+                video.workflow.as_deref(),
+                video.image_workflow.as_deref(),
+                video.timeout_minutes,
+            )
+            .unwrap_or_else(|warning| {
+                tracing::warn!("media.video is left out: {warning}");
+                None
+            })
+        });
         let media = Media {
             image,
             speech,
             transcription,
+            video,
         };
         (!media.is_empty()).then(|| Arc::new(media))
     }
@@ -224,10 +292,31 @@ impl DaemonState {
     /// one, or `None` where the session cannot take downloads (a remote or read-only one).
     /// The folder is judged as a write by the session's workspace only when it is the default
     /// one (a folder the user named in `web.download_dir` is theirs to choose).
+    /// The browser's site grants; the first time, the user's own `web.allow_domains` become
+    /// read-only ones.
+    pub(crate) fn browser_sites(&self) -> imperium_web::SiteStore {
+        let sites =
+            imperium_web::SiteStore::new(self.paths.data_dir().join(imperium_web::SITES_FILE_NAME));
+        if let Some(layers) = self.config_layers() {
+            let allowed: Vec<String> = layers
+                .iter()
+                .filter(|layer| matches!(layer.source(), imperium_config::Source::User(_)))
+                .filter_map(|layer| layer.table().get("web")?.get("allow_domains")?.as_array())
+                .flatten()
+                .filter_map(|value| value.as_str().map(str::to_string))
+                .collect();
+            if let Err(error) = sites.migrate(&allowed) {
+                tracing::warn!(%error, "web.allow_domains was not turned into browser site grants");
+            }
+        }
+        sites
+    }
+
     pub(super) fn web_tools(
         &self,
         session_id: &str,
         downloads: Option<(PathBuf, Workspace)>,
+        unattended: bool,
     ) -> Option<WebTools> {
         let web = &self.settings().web;
         if !web.enabled {
@@ -275,9 +364,21 @@ impl DaemonState {
             })
             .flatten()
             .map(|program| {
-                // Shared cookies until the cookie modes have a setting (browser stage 8).
-                self.browser_service(program, web.headless)
-                    .session(session_id, ProfileMode::Shared)
+                // `web.headless` is read and ignored: the browser is always headless, and
+                // the user watches it in the Browser panel.
+                let policy = Arc::new(crate::browser_policy::SessionCookiePolicy {
+                    state: self.me.clone(),
+                    session_id: session_id.to_string(),
+                    unattended,
+                });
+                self.browser_service(program, true)
+                    .session(session_id, ProfileMode::Off)
+                    .with_policy(policy)
+                    .with_diagnostics(self.settings().browser.diagnostics)
+                    .with_sites(
+                        Arc::new(self.browser_sites()),
+                        self.settings().browser.blocked_sites.clone(),
+                    )
             });
         Some(WebTools {
             web: Web::with_chain(
@@ -315,6 +416,26 @@ impl DaemonState {
     /// tools) starts in with `settings` (an environment's narrowed ones): `default`, never the
     /// user's own `permissions.mode` (plan would stall it), but a stricter mode the
     /// environment's own file asked for.
+    /// The permission mode and effort a session's record holds.
+    pub(crate) fn recorded_run_settings(
+        &self,
+        session_id: &str,
+    ) -> (
+        Option<imperium_api::PermissionMode>,
+        Option<imperium_api::Effort>,
+    ) {
+        let meta: serde_json::Value = std::fs::read_to_string(self.meta_path(session_id))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        (
+            meta["permission_mode"]
+                .as_str()
+                .and_then(|m| m.parse().ok()),
+            meta["effort"].as_str().and_then(|e| e.parse().ok()),
+        )
+    }
+
     pub(crate) fn unattended_mode(&self, settings: &Settings) -> imperium_api::PermissionMode {
         let strictness = |mode: imperium_api::PermissionMode| {
             imperium_api::PermissionMode::ALL
@@ -385,14 +506,17 @@ impl DaemonState {
         if let Err(stop) = crate::budgets::check(self, session.id(), false) {
             return (false, stop.message, session_id);
         }
-        if session.send(prompt).is_err() {
+        if session.send(prompt.clone()).is_err() {
             return (
                 false,
                 "the session closed before it started".into(),
                 session_id,
             );
         }
-        match self.wait_for_turn(&session, events, timeout).await {
+        match self
+            .wait_for_sent(&session, events, timeout, Some(&prompt), false)
+            .await
+        {
             Ok(reply) => (true, reply, session_id),
             Err(message) => (false, message, session_id),
         }
@@ -404,20 +528,95 @@ impl DaemonState {
     pub async fn wait_for_turn(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        mut events: broadcast::Receiver<AgentEvent>,
+        events: broadcast::Receiver<AgentEvent>,
         timeout: std::time::Duration,
     ) -> Result<String, String> {
+        self.wait_for_turn_watched(session, events, timeout, true, |_, _| {})
+            .await
+    }
+
+    /// [`DaemonState::wait_for_turn`], showing every event to `watch` (with whether it is the
+    /// root agent's). Unless `answer_questions`, a question is left for the user to answer.
+    pub(crate) async fn wait_for_turn_watched(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        events: broadcast::Receiver<AgentEvent>,
+        timeout: std::time::Duration,
+        answer_questions: bool,
+        watch: impl FnMut(bool, &SessionEvent) + Send,
+    ) -> Result<String, String> {
+        self.wait_watching(
+            session,
+            events,
+            timeout,
+            None,
+            false,
+            answer_questions,
+            watch,
+        )
+        .await
+    }
+
+    /// [`Self::wait_for_turn`] for the turn answering `sent`, which is read back from the
+    /// history when events were lost. With `last_only` the reply is only what was written after
+    /// the turn's last tool call.
+    pub(crate) async fn wait_for_sent(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        events: broadcast::Receiver<AgentEvent>,
+        timeout: std::time::Duration,
+        sent: Option<&str>,
+        last_only: bool,
+    ) -> Result<String, String> {
+        self.wait_watching(session, events, timeout, sent, last_only, true, |_, _| {})
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn wait_watching(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        mut events: broadcast::Receiver<AgentEvent>,
+        timeout: std::time::Duration,
+        sent: Option<&str>,
+        last_only: bool,
+        answer_questions: bool,
+        mut watch: impl FnMut(bool, &SessionEvent) + Send,
+    ) -> Result<String, String> {
         let mut reply = String::new();
+        let every = crate::turn_watch::RECONCILE_EVERY;
+        let mut look = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         let turn = async {
             loop {
-                let event = match events.recv().await {
+                let received = tokio::select! {
+                    received = events.recv() => received,
+                    _ = look.tick() => Err(broadcast::error::RecvError::Lagged(0)),
+                };
+                let event = match received {
                     Ok(event) => event,
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let Some(sent) = sent else { continue };
+                        let (history, fresh) = session.subscribe_with_history();
+                        let Some(found) = crate::turn_watch::read_turn(&history, |t| t == sent)
+                        else {
+                            continue;
+                        };
+                        events = fresh;
+                        reply = if last_only { found.last } else { found.reply };
+                        if let Some(end) = found.end {
+                            return end;
+                        }
+                        for ask in found.asks {
+                            self.answer_missed(session, ask);
+                        }
+                        continue;
+                    }
                     Err(broadcast::error::RecvError::Closed) => {
                         return Err("the session ended".to_string());
                     }
                 };
                 let root = event.agent_id == ROOT_AGENT;
+                watch(root, &event.event);
                 match event.event {
                     SessionEvent::PermissionRequested {
                         request_id,
@@ -430,8 +629,11 @@ impl DaemonState {
                     SessionEvent::QuestionsAsked {
                         request_id,
                         questions,
-                    } => answer_with_recommendations(session, request_id, &questions),
+                    } if answer_questions => {
+                        answer_with_recommendations(session, request_id, &questions)
+                    }
                     SessionEvent::TextDelta { text } if root => reply.push_str(&text),
+                    SessionEvent::ToolStarted { .. } if root && last_only => reply.clear(),
                     SessionEvent::TurnCompleted { .. } if root => return Ok(()),
                     SessionEvent::TurnFailed { message, .. } if root => return Err(message),
                     _ => {}
@@ -455,6 +657,26 @@ impl DaemonState {
                 "timed out after {} s (an approval may be waiting)",
                 timeout.as_secs()
             )),
+        }
+    }
+
+    /// Handles a permission request or question found in the history, when it still waits.
+    pub(crate) fn answer_missed(self: &Arc<Self>, session: &Arc<Session>, ask: AgentEvent) {
+        match ask.event {
+            SessionEvent::PermissionRequested {
+                request_id,
+                tool,
+                summary,
+                ..
+            } if session.request_pending(request_id) => {
+                self.bridge_permission(session, &ask.agent_id, request_id, &tool, summary)
+            }
+            // An answered question refuses a second answer by itself.
+            SessionEvent::QuestionsAsked {
+                request_id,
+                questions,
+            } => answer_with_recommendations(session, request_id, &questions),
+            _ => {}
         }
     }
 
@@ -500,6 +722,9 @@ impl DaemonState {
         tool: &str,
         summary: String,
     ) {
+        if !crate::turn_watch::first_bridge(session, request_id) {
+            return;
+        }
         // The approvals list can be answered from more places than a session can, and this yes is
         // the user's own, given in the session (`session.respond`).
         if tool == imperium_engine::FLAGGED_CLASSIFIER_REQUEST {
@@ -509,6 +734,8 @@ impl DaemonState {
             );
             return;
         }
+        // Read before the lock below: it takes the agents' own locks.
+        let agent = self.agent_card(session, request_id, Vec::new());
         // Held while the card is queued: archiving and deleting take the session out of this map
         // and then take its cards back, so a card is either taken back there or not queued at all.
         let live = self
@@ -523,36 +750,267 @@ impl DaemonState {
             let _ = session.respond(request_id, PermissionDecision::Deny);
             return;
         }
-        let (card, answer) = self.approvals.request_for_session(
-            self,
-            "tool",
-            session.id(),
-            agent_id,
-            format!("{tool} in session {}: {summary}", session.id()),
-        );
+        let summary = format!("{tool} in session {}: {summary}", session.id());
+        let (card, answer) = match agent {
+            Some(card) => {
+                let expires_in = card.expires_in;
+                let queued = self.approvals.request_for_agent(
+                    self,
+                    "tool",
+                    session.id(),
+                    agent_id,
+                    summary,
+                    card,
+                );
+                ((queued.0, expires_in, true), queued.1)
+            }
+            None => {
+                let queued = self.approvals.request_for_session(
+                    self,
+                    "tool",
+                    session.id(),
+                    agent_id,
+                    summary,
+                );
+                ((queued.0, None, false), queued.1)
+            }
+        };
         drop(live);
+        let (card, expires_in, of_agent) = card;
+        let expired_note = format!("permission to use {tool} was not answered and was denied");
         // Subscribed before the task starts, so a withdrawal from here on is not missed; the task
         // looks for an earlier one itself.
-        let mut events = session.subscribe();
+        let (history, mut events) = session.subscribe_with_history();
+        let answered_already = history.iter().any(|event| {
+            matches!(
+                event.event,
+                SessionEvent::PermissionResolved { request_id: id } if id == request_id
+            )
+        });
         let session = Arc::clone(session);
         let daemon = Arc::clone(self);
         tokio::spawn(async move {
-            tokio::select! {
-                reason = request_withdrawn(&session, &mut events, request_id) => {
-                    // The session no longer waits (a program's time for approvals ran out,
-                    // say): the card goes, and nothing is answered.
-                    daemon.approvals.withdraw(&daemon, card, &reason);
+            if answered_already {
+                daemon
+                    .approvals
+                    .withdraw(&daemon, card, "answered in the session");
+                return;
+            }
+            let mut answer = answer;
+            let mut may_expire = expires_in.is_some();
+            let deadline = tokio::time::sleep(expires_in.unwrap_or_default());
+            tokio::pin!(deadline);
+            let reason = request_withdrawn(&session, &mut events, request_id);
+            tokio::pin!(reason);
+            loop {
+                tokio::select! {
+                    reason = &mut reason => {
+                        // The session no longer waits (answered there, or a program's time for
+                        // approvals ran out): the card goes, and nothing is answered.
+                        daemon.approvals.withdraw(&daemon, card, &reason);
+                    }
+                    answer = &mut answer => {
+                        let comment = daemon.approvals.take_comment(card);
+                        let decision = if matches!(answer, Ok(true)) {
+                            PermissionDecision::Allow
+                        } else {
+                            PermissionDecision::deny_with(comment.unwrap_or_else(|| {
+                                if of_agent && answer.is_ok() {
+                                    "declined".into()
+                                } else {
+                                    "declined in the approvals list, or not answered".into()
+                                }
+                            }))
+                        };
+                        let _ = session.respond(request_id, decision);
+                    }
+                    () = &mut deadline, if may_expire => {
+                        may_expire = false;
+                        // The user steered the turn meanwhile: it waits as an attended one.
+                        if !daemon.approvals.expire(&daemon, card) {
+                            continue;
+                        }
+                        if let Some(owner) = daemon.bound_agent(session.id()) {
+                            crate::agent_store::status::request_expired(
+                                &daemon,
+                                &owner,
+                                &expired_note,
+                            );
+                        }
+                        let _ = session
+                            .respond(request_id, PermissionDecision::deny_with("not answered"));
+                    }
                 }
-                answer = answer => {
-                    let decision = if answer.unwrap_or(false) {
-                        PermissionDecision::Allow
-                    } else {
-                        PermissionDecision::deny_with(
-                            "declined in the approvals list, or not answered",
-                        )
-                    };
-                    let _ = session.respond(request_id, decision);
+                return;
+            }
+        });
+    }
+
+    /// The card details for a request of a persistent or project agent's session; `None` for
+    /// any other session. Only a turn nobody waits for gets a time to expire at.
+    fn agent_card(
+        &self,
+        session: &Session,
+        request_id: u64,
+        questions: Vec<imperium_protocol::session::Question>,
+    ) -> Option<crate::approvals::AgentCard> {
+        // A review runs in a session of its own, which is not the agent's own session: what it
+        // asks is still the agent's, and expires as the agent's requests do.
+        let identity = self.project_agents.identity(session.id()).or_else(|| {
+            let agent_id = self.initiative().reviewing_in(session.id())?;
+            let environment_id = self
+                .environments
+                .list()
+                .into_iter()
+                .find(|env| env.agents.iter().any(|agent| agent.id == agent_id))
+                .map(|env| env.id);
+            Some(crate::project_agent::AgentIdentity {
+                environment_id,
+                agent_id: Some(agent_id),
+                project: None,
+            })
+        })?;
+        let agent_name = match (&identity.environment_id, &identity.agent_id) {
+            (Some(environment), Some(agent)) => self
+                .environments
+                .get(environment)
+                .and_then(|env| {
+                    env.agents
+                        .iter()
+                        .find(|candidate| &candidate.id == agent)
+                        .map(|found| found.name.clone())
+                })
+                .unwrap_or_else(|| agent.clone()),
+            _ => identity
+                .project
+                .as_deref()
+                .and_then(Path::file_name)
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "project agent".into()),
+        };
+        let review = identity
+            .agent_id
+            .as_deref()
+            .is_some_and(|agent| crate::initiative::initiative_turn(self, agent));
+        let unattended = self
+            .approvals
+            .is_unattended(session.id(), session.turn_message(), review);
+        // The agent's own time, else the global setting.
+        let own = identity.environment_id.as_ref().and_then(|environment| {
+            let env = self.environments.get(environment)?;
+            env.agents
+                .iter()
+                .find(|agent| identity.agent_id.as_ref() == Some(&agent.id))?
+                .request_expiry_minutes
+        });
+        let minutes = own.map_or_else(|| self.settings().initiative.request_expiry_min, u64::from);
+        Some(crate::approvals::AgentCard {
+            environment_id: identity.environment_id,
+            persistent_agent_id: identity.agent_id,
+            agent_name,
+            request_id,
+            expires_in: (unattended && minutes > 0)
+                .then(|| std::time::Duration::from_secs(minutes.saturating_mul(60))),
+            questions,
+        })
+    }
+
+    /// Queues an agent's questions as a `question` card. The list can only decline it; the
+    /// answers are given in the session, which takes the card back. A session that is no agent's
+    /// gets the recommended answers.
+    pub(crate) fn bridge_questions(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        agent_id: &str,
+        request_id: u64,
+        questions: Vec<imperium_protocol::session::Question>,
+    ) {
+        let Some(card) = self.agent_card(session, request_id, questions.clone()) else {
+            answer_with_recommendations(session, request_id, &questions);
+            return;
+        };
+        let expires_in = card.expires_in;
+        // Shown as plain text by every client; the model wrote it.
+        let summary = format!(
+            "question in session {}: {}",
+            session.id(),
+            questions
+                .first()
+                .map(|question| question.question.as_str())
+                .unwrap_or_default()
+        );
+        let (card, answer) = self.approvals.request_for_agent(
+            self,
+            "question",
+            session.id(),
+            agent_id,
+            summary,
+            card,
+        );
+        let (history, mut events) = session.subscribe_with_history();
+        let answered_already = history.iter().any(|event| {
+            matches!(
+                event.event,
+                SessionEvent::QuestionsAnswered { request_id: id } if id == request_id
+            )
+        });
+        let session = Arc::clone(session);
+        let daemon = Arc::clone(self);
+        let count = questions.len();
+        tokio::spawn(async move {
+            let in_session = async {
+                loop {
+                    match events.recv().await {
+                        Ok(AgentEvent {
+                            event: SessionEvent::QuestionsAnswered { request_id: id },
+                            ..
+                        }) if id == request_id => return,
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    }
                 }
+            };
+            let no_answer = || {
+                let _ = session.answer(request_id, vec![NO_ANSWER.to_string(); count]);
+            };
+            if answered_already {
+                daemon
+                    .approvals
+                    .withdraw(&daemon, card, "answered in the session");
+                return;
+            }
+            let mut answer = answer;
+            let mut may_expire = expires_in.is_some();
+            let deadline = tokio::time::sleep(expires_in.unwrap_or_default());
+            tokio::pin!(deadline);
+            tokio::pin!(in_session);
+            loop {
+                tokio::select! {
+                    () = &mut in_session => {
+                        daemon.approvals.withdraw(&daemon, card, "answered in the session");
+                    }
+                    // Declined (approving a question is refused), or taken back.
+                    answer = &mut answer => {
+                        if answer.is_ok() {
+                            no_answer();
+                        }
+                    }
+                    () = &mut deadline, if may_expire => {
+                        may_expire = false;
+                        if !daemon.approvals.expire(&daemon, card) {
+                            continue;
+                        }
+                        if let Some(owner) = daemon.bound_agent(session.id()) {
+                            crate::agent_store::status::request_expired(
+                                &daemon,
+                                &owner,
+                                "a question was not answered in time",
+                            );
+                        }
+                        no_answer();
+                    }
+                }
+                return;
             }
         });
     }
@@ -657,6 +1115,44 @@ impl DaemonState {
             repository_rules,
         )?;
         envelopes::check_envelope_workspace(&options, &workspace)?;
+        // The repository's allow rules, which decide only while the user's signed record holds
+        // their hash. Read from the environment's first folder; never for an evaluation run.
+        if eval.is_none()
+            && let Some(environment) = options
+                .environment_id
+                .as_deref()
+                .and_then(|id| self.environments.get(id))
+            && !environment.runtime.is_remote()
+            && let Some(folder) = environment.folders.first()
+        {
+            let allows = imperium_config::repository_trust::session_allows(
+                self.paths.data_dir().to_path_buf(),
+                Arc::clone(self.secrets()),
+                std::path::PathBuf::from(folder),
+                environment.id.clone(),
+            );
+            let held = &env_config.repository_permissions.held_allow;
+            if let Some(hash) =
+                imperium_config::repository_trust::rules_hash(std::path::Path::new(folder), held)
+                && !imperium_config::repository_trust::is_trusted(
+                    self.paths.data_dir(),
+                    self.secrets().as_ref(),
+                    std::path::Path::new(folder),
+                    &hash,
+                )
+            {
+                notices.push(
+                    "This repository's allow rules are not trusted, so they decide nothing. To \
+                     review and trust them, run `imperium permissions trust` in its folder."
+                        .to_string(),
+                );
+            }
+            let permissions = workspace
+                .permissions()
+                .clone()
+                .with_repository_allows(allows);
+            workspace = workspace.with_permissions(permissions);
+        }
         // An evaluation session (a headless run) never starts a process on this machine, in any
         // permission mode and any tier: its commands run only in a throwaway sandbox, and none
         // exists yet. The flag is on the workspace, so every
@@ -669,7 +1165,11 @@ impl DaemonState {
             if let Some(tier) = eval.run.sandbox_tier() {
                 // Rules naming the original's paths (`Read(/abs/orig/secrets/**)`) cover the
                 // copy too: the session's folder is the copy.
-                let mut permissions = workspace.permissions().clone();
+                // `--allow` decides here alone: what it allows runs in the throwaway sandbox.
+                let mut permissions = workspace
+                    .permissions()
+                    .clone()
+                    .with_run_allows(Arc::clone(&eval.allows));
                 if let Some(original) = eval.run.sandbox_original() {
                     let mut from = vec![original.display().to_string()];
                     if let Ok(real) = original.canonicalize() {
@@ -781,7 +1281,17 @@ impl DaemonState {
         } else {
             settings.permissions.mode
         });
+        // A mode the user turned off since (a resumed session, a saved default) is `default`.
+        let mut permission_mode = self.settings().permissions.allowed_mode(permission_mode);
         workspace.permissions().set_mode(permission_mode);
+        // `plan.approval = "review"`: writes are refused until the user approves a plan. A
+        // session nobody watches has nobody to ask, and is left as it was.
+        if settings.plan.approval == imperium_config::PlanApproval::Review
+            && !unattended
+            && eval.is_none()
+        {
+            workspace.permissions().plan_gate().require_plan_review();
+        }
         if options.capped {
             workspace.permissions().cap_for_life();
         }
@@ -800,6 +1310,12 @@ impl DaemonState {
             comparison_id: None,
             read_only: options.read_only,
             started_by: options.started_by.clone(),
+            marks: super::SessionMarks {
+                schedule: options.schedule.clone(),
+                kind: options.kind.clone(),
+                imported_from: options.imported_from.clone(),
+                ..Default::default()
+            },
         };
         // A remote runtime's folders are not on this machine: project files (instructions,
         // skills, project memory) are not read from them.
@@ -865,6 +1381,37 @@ impl DaemonState {
         } else {
             self.session_catalog()
         };
+        // `auto` as the default: a new session that qualifies, or a resumed one still marked.
+        let new_default_auto = self.starts_in_default_auto(&default_auto::DefaultAutoFacts {
+            options: &options,
+            settings,
+            workspace: &workspace,
+            model: model.as_ref(),
+            catalog: &catalog,
+        });
+        if new_default_auto {
+            permission_mode = imperium_api::PermissionMode::Auto;
+        }
+        let default_auto = new_default_auto
+            || (permission_mode == imperium_api::PermissionMode::Auto
+                && options
+                    .resume_id
+                    .as_deref()
+                    .is_some_and(|id| self.recorded_default_auto(id)));
+        // A default `auto` is judged by classifier v2, whatever the version setting says.
+        let mut auto_permissions = self.settings().permissions.auto.clone();
+        if default_auto {
+            auto_permissions.classifier = imperium_config::AutoClassifier::V2;
+            let rules = workspace
+                .permissions()
+                .clone()
+                .with_auto_allows(auto_allows(&auto_permissions));
+            workspace = workspace.with_permissions(rules);
+            workspace.permissions().set_mode(permission_mode);
+        }
+        if new_default_auto {
+            notices.extend(self.default_auto_notice());
+        }
         // Connectors added or changed in the app since the daemon started apply to new sessions.
         let fresh = crate::connectors::saved_settings(&self.paths);
         // The servers the environment's own file adds (it needs the user's trust for that) start
@@ -885,11 +1432,14 @@ impl DaemonState {
         let (mut mcp, mcp_notices) = if eval.is_some() {
             (Vec::new(), Vec::new())
         } else {
-            crate::mcp::session_servers(&mcp_settings, project_dir_path, |name| {
-                self.secrets.load(name)
-            })
+            let held = crate::project_trust::verified(&self.paths, &mcp_settings, project_dir_path);
+            crate::mcp::session_servers(&held, project_dir_path, |name| self.secrets.load(name))
         };
         notices.extend(mcp_notices);
+        // An evaluation gets the reference server only when its own `lookup` flag asks.
+        if eval.as_ref().is_none_or(|eval| eval.flags.lookup) {
+            crate::lookup_server::add(self.paths.data_dir(), &mcp_settings, &mut mcp, &mut notices);
+        }
         // Plugins' servers are not among `mcp`: they start when an agent activates the plugin.
         // An evaluation has none of the user's extensions, only the skills of its
         // `--plugin-dir` folders (none when it names no folder).
@@ -931,10 +1481,15 @@ impl DaemonState {
         };
         if let Some(index) = &context {
             super::extensions::with_pack_agents(&mut extensions, index);
+            if settings.ratio.enabled {
+                notices.extend(crate::harnesses::pack::problems(index.packs()));
+            }
         }
         // A named eval root with a workflow pack resolves from the same pack as delegation.
         // Keep the existing explicit agent lookup for evaluations without a workflow pack.
+        let tool_less = eval.as_ref().is_some_and(|eval| eval.tool_less);
         let root_agent = match eval.as_ref().and_then(|eval| eval.agent.as_deref()) {
+            _ if tool_less => Some(crate::eval::tool_less_agent()),
             Some(name) => {
                 let agent = if context.is_some() {
                     extensions.agent(name).cloned()
@@ -971,6 +1526,15 @@ impl DaemonState {
         // The session's commands count against its aggregate cap, and its environment's own
         // command cap applies to them.
         let workspace = workspace.with_cap_scope(Some(id.clone()), options.environment_id.clone());
+        // A headless eval keeps the old behaviour unless its variant asks for the check.
+        let harness = self.settings().harness.clone();
+        let workspace = match eval.as_ref() {
+            None => {
+                workspace.with_edit_tracking(harness.stale_write_check, harness.user_edit_notes)
+            }
+            Some(eval) if eval.flags.stale_write_check => workspace.with_edit_tracking(true, false),
+            Some(_) => workspace,
+        };
         // Files attached from outside the session's folders are copied into its attachments
         // folder, which its tools may read. A remote runtime cannot reach this machine's
         // folders, so it gets no grant (attached text is inlined either way).
@@ -1031,6 +1595,14 @@ impl DaemonState {
                 serde_json::from_value(meta["base"].clone()).unwrap_or_default();
             placement.comparison_id = meta["comparison_id"].as_str().map(str::to_string);
             placement.started_by = serde_json::from_value(meta["started_by"].clone()).ok();
+            let recorded = super::SessionMarks::read(&meta);
+            let given = placement.marks;
+            placement.marks = super::SessionMarks {
+                schedule: given.schedule.or(recorded.schedule),
+                kind: given.kind.or(recorded.kind),
+                imported_from: given.imported_from.or(recorded.imported_from),
+                ..recorded
+            };
         }
         // Older project memory of the environment's folder is in its Memory.md before the
         // session reads it (a no-op once merged).
@@ -1044,7 +1616,25 @@ impl DaemonState {
             tools.push(Arc::new(McpTools::new(mcp).with_auth(auths)));
         }
         if let Some(media) = self.media() {
-            tools.push(Arc::new(MediaTools::new(media)));
+            let mut media_tools = MediaTools::new(media);
+            let settings = self.settings();
+            if (settings.media.speech.as_ref()).is_some_and(|speech| speech.backend == "sidecar") {
+                media_tools =
+                    media_tools.with_setup(Arc::new(crate::media_sidecar::SetupConsent {
+                        state: self.me.clone(),
+                        session_id: id.clone(),
+                    }));
+            }
+            let local_speech =
+                (settings.media.speech.as_ref()).is_some_and(|speech| speech.backend == "sidecar");
+            media_tools = media_tools.with_scheduler(
+                Arc::new(crate::media_schedule::SessionScheduler {
+                    state: self.me.clone(),
+                    session_id: id.clone(),
+                }),
+                local_speech,
+            );
+            tools.push(Arc::new(media_tools));
         }
         // Files a page offers are saved in the session's scratch folder (which its agents may
         // read), or its working folder when it has none; never on a remote machine's behalf.
@@ -1057,8 +1647,25 @@ impl DaemonState {
                 workspace.clone(),
             )
         });
-        if let Some(web) = self.web_tools(&id, downloads).filter(|_| eval.is_none()) {
+        // What the record of a resumed session says about its browser.
+        let saved: serde_json::Value = if resume {
+            std::fs::read_to_string(self.meta_path(&id))
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default()
+        } else {
+            serde_json::Value::Null
+        };
+        let browser_off = saved[crate::browser_policy::RECORD_KEY].as_bool() == Some(true);
+        let no_cookies = unattended || saved["background"].as_bool() == Some(true);
+        if let Some(web) = self
+            .web_tools(&id, downloads, no_cookies)
+            .filter(|_| eval.is_none())
+        {
             if let Some(browser) = &web.browser {
+                if browser_off {
+                    browser.set_opted_out();
+                }
                 self.browsers
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1079,13 +1686,30 @@ impl DaemonState {
             tools.push(Arc::new(crate::initiative::InitiativeTools {
                 daemon: self.me.clone(),
                 agent_id: agent_id.clone(),
+                session_id: id.clone(),
             }));
+            tools.push(Arc::new(crate::agent_store::notes::NotesTool::new(
+                self.me.clone(),
+                agent_id.clone(),
+            )));
         }
         if self.suggestions.enabled() {
             tools.push(Arc::new(SuggestTool {
                 daemon: self.me.clone(),
                 session_id: id.clone(),
             }));
+        }
+        crate::lang::diagnostics::register(&self.me);
+        // Questions about code structure; read-only, and on this machine's files only.
+        if !remote && self.settings().harness.code_query {
+            tools.push(Arc::new(imperium_tools::codeq::CodeqTool::new(
+                workspace.clone(),
+                // A language server that is already running proves answers; none is started.
+                Some(Arc::new(crate::lang::query::ServerBackend {
+                    daemon: self.me.clone(),
+                    root: workspace.root().to_path_buf(),
+                })),
+            )));
         }
         if self.settings().memory.session_search {
             tools.push(Arc::new(session_search::SessionSearchTool {
@@ -1102,6 +1726,17 @@ impl DaemonState {
                 session_id: id.clone(),
             }));
         }
+        // The maths tool runs a fixed program in its own confinement, on this machine only.
+        let cas_here = !remote && self.settings().tools.cas.enabled && eval.is_none();
+        if cas_here && let Some(tool) = crate::cas_tool::for_session(self.paths.data_dir(), &id) {
+            tools.push(Arc::new(tool));
+        }
+        // Whether this session may lead to the setup question or a rebuild: someone watches it
+        // and no rule takes the tool from it (its profile is looked at below).
+        let cas_watched = cas_here
+            && options.schedule.is_none()
+            && session_attended(&options)
+            && !workspace.permissions().removes_tool("cas");
         // Every session may change the app config through the daemon, wherever it runs; the
         // permission rules decide whether each change asks.
         tools.push(Arc::new(agent_config::AgentConfigTools {
@@ -1131,6 +1766,25 @@ impl DaemonState {
             .data_dir()
             .join("sessions")
             .join(format!("{id}.jsonl"));
+        // A scheduled run's turn that the daemon stopped under does not go on: the budget and
+        // the stop that held it were in that daemon. A run that ended leaves the user's own
+        // later turns as any session's.
+        let run_cut_off = options.schedule.is_none()
+            && placement.marks.schedule_over != Some(true)
+            && placement.marks.schedule.as_ref().is_some_and(|run| {
+                crate::scheduler::run_was_cut_off(self.paths().data_dir(), &run.run_id)
+            });
+        // Recorded with the session, so a later change of the default does not reach it.
+        // An evaluation runs unchanged (off) unless its `task_scope` flag says otherwise.
+        let marked = std::fs::read_dir(imperium_engine::scopes_dir(&journal_path))
+            .is_ok_and(|mut entries| entries.next().is_some());
+        let task_scope = placement.marks.task_scope_mode(
+            resume,
+            marked,
+            eval.as_ref()
+                .map_or(settings.harness.task_scope, |eval| eval.flags.task_scope),
+        );
+        placement.marks.task_scope = Some(task_scope);
         // Writer subagents started with `access: "write"` get worktrees of their own (local
         // folders only, and not for a read-only mount). Not in an evaluation session: making one
         // runs `git worktree add` (and later `git add -A`) in the host repository, whose filter
@@ -1175,6 +1829,33 @@ impl DaemonState {
         let attended = eval
             .as_ref()
             .map_or_else(|| session_attended(&options), |eval| eval.flags.attended);
+        // For both kinds, a runner exists only when code mode is on or `auto` and the worker
+        // is installed beside the daemon.
+        let script = match &eval {
+            // A run takes code mode from its own flag, never the user's setting.
+            Some(eval) => {
+                let harness = imperium_config::HarnessSettings {
+                    code_mode: eval.flags.code_mode,
+                    script_workers: self.settings().harness.script_workers,
+                    ..imperium_config::HarnessSettings::default()
+                };
+                let runner =
+                    crate::code_mode::runner(&self.paths, &self.workspaces_root(), &harness);
+                if runner.is_none() && harness.code_mode != imperium_config::HarnessMode::Off {
+                    // Never run elsewhere: `on` is refused, `auto` goes without.
+                    if harness.code_mode == imperium_config::HarnessMode::On {
+                        return Err(CreateError::Start(MISSING_WORKER.to_string()));
+                    }
+                    eval.run.warn(MISSING_WORKER);
+                }
+                runner
+            }
+            None => crate::code_mode::runner(
+                &self.paths,
+                &self.workspaces_root(),
+                &self.settings().harness,
+            ),
+        };
         let eval_flags = eval.as_ref().map(|eval| eval.flags.clone());
         // A run's Ratio harness: only when the user's own
         // configuration turns `ratio.enabled` on and the environment's does not turn it off.
@@ -1323,7 +2004,34 @@ impl DaemonState {
                 agent.tools.is_some() || agent.no_tools || !agent.prompt.trim().is_empty()
             }),
         });
+        let cas_denied = root_agent.as_ref().is_some_and(|agent| {
+            agent.no_tools
+                || agent
+                    .tools
+                    .as_ref()
+                    .is_some_and(|tools| !tools.iter().any(|tool| tool == "cas"))
+        });
+        if cas_watched && !cas_denied {
+            notices.extend(self.note_cas_session(&id));
+        }
         envelopes::check_envelope_workspace(&options, &workspace)?;
+        // Off unless the user turns it on: only a persistent agent's journal grows without end.
+        let rotate = options.persistent
+            && std::env::var("IMPERIUM_JOURNAL_ROTATION").is_ok_and(|value| value == "1");
+        let scheduled = options.schedule.is_some();
+        // Escalation: the user's own config for a session (schedules and environment agents
+        // included); a headless run only by its `--escalation` flag, never by config. Only work
+        // mode (a Ratio harness) escalates: chat gets no takeover and one notice.
+        let escalation = match &eval {
+            Some(eval) => eval
+                .escalation
+                .then(|| crate::harnesses::flag_escalation(self.paths.config_dir()))
+                .flatten(),
+            None => {
+                crate::harnesses::escalation(&self.settings().escalation, self.paths.config_dir())
+            }
+        };
+        let escalation = work_mode_only(escalation, ratio_harness.is_some(), &mut notices);
         let session = Session::spawn_with(
             SessionConfig {
                 attended,
@@ -1346,9 +2054,19 @@ impl DaemonState {
                 workspace,
                 model,
                 catalog,
-                clients: eval
-                    .as_ref()
-                    .map_or_else(ChatClients::default, |eval| eval.clients()),
+                clients: eval.as_ref().map_or_else(
+                    || {
+                        #[allow(unused_mut)]
+                        let mut clients = ChatClients::default();
+                        // The daemon itself: what `pool/...` models are called through.
+                        #[cfg(feature = "pool")]
+                        if let Some(daemon) = self.me.upgrade() {
+                            crate::pool::register_models(&mut clients, &daemon);
+                        }
+                        clients
+                    },
+                    |eval| eval.clients(),
+                ),
                 routing: {
                     let mut routing = settings.routing.clone();
                     // As a spec, a local `knowledge_model` reads as local even while its row
@@ -1396,11 +2114,15 @@ impl DaemonState {
                     load: self.load_view(),
                 }),
                 memory: (self.settings().memory.enabled && eval.is_none()).then(|| {
-                    SessionMemory {
+                    let mut memory = SessionMemory {
                         // The global store only; an environment's Memory.md lives in its working folder,
                         // outside the project, so a read-only session may write it (under the policy).
-                        store: Store::new(self.paths.data_dir()),
+                        store: Store::new(self.paths.data_dir())
+                            .with_sink(crate::memory_history::sink(self.paths.data_dir())),
                         settings: self.settings().memory.clone(),
+                        embedder: self.embedder().map(|embedder| {
+                            embedder as std::sync::Arc<dyn imperium_memory::retrieval::Embedder>
+                        }),
                         // Looked up on each use, so it follows the working folders when they move.
                         environment: placement
                             .environment_id
@@ -1409,6 +2131,8 @@ impl DaemonState {
                             // Sessions outside every project share no memory.
                             .filter(|environment| environment != UNSORTED_ENVIRONMENT)
                             .map(|environment| {
+                                let place = environment.clone();
+                                let history = crate::memory_history::sink(self.paths.data_dir());
                                 let me = self.me.clone();
                                 let fallback = self.workspaces_root();
                                 imperium_memory::environment::EnvironmentMemory::live(move || {
@@ -1416,11 +2140,31 @@ impl DaemonState {
                                         || fallback.clone(),
                                         |state| state.workspaces_root(),
                                     );
-                                    crate::workspaces::memory_file(&root, &environment)
+                                    crate::workspaces::memory_file(&root, &place)
                                         .unwrap_or_default()
                                 })
+                                .with_sink(environment, history)
                             }),
+                    };
+                    // A branch's writes wait in its overlay until it is merged (MG/6).
+                    // Not without a source that can take a merge: an imported session never
+                    // runs, and one with no record is gone.
+                    if placement
+                        .branched_from
+                        .as_ref()
+                        .is_some_and(|origin| !self.never_mergeable(&origin.session_id))
+                        && self.settings().memory.branch_writes
+                            == imperium_config::MemoryBranchWrites::Overlay
+                    {
+                        let (store, environment) = imperium_memory::overlay::branch(
+                            self.paths.data_dir(),
+                            &id,
+                            memory.environment.take(),
+                        );
+                        memory.store = store;
+                        memory.environment = environment;
                     }
+                    memory
                 }),
                 max_steps: eval_flags
                     .as_ref()
@@ -1453,14 +2197,23 @@ impl DaemonState {
                         // A run is judged with the workflow it names, whole.
                         workflow_core: imperium_config::HarnessMode::Off,
                         result_spill: flags.result_spill,
+                        diagnostics_tool: flags.diagnostics_tool,
                         clear_stale_results: flags.clear_stale_results,
                         parallel_reads: flags.parallel_reads,
+                        code_mode: flags.code_mode,
+                        script_calls: flags.script_calls,
+                        script_exec_secs: flags.script_exec_secs,
+                        script_output_chars: flags.script_output_chars,
+                        task_scope,
                         ..imperium_config::HarnessSettings::default()
                     },
-                    None => self.settings().harness.clone(),
+                    None => imperium_config::HarnessSettings {
+                        task_scope,
+                        ..self.settings().harness.clone()
+                    },
                 },
                 attachments: self.settings().attachments.clone(),
-                auto_permissions: self.settings().permissions.auto.clone(),
+                auto_permissions,
                 keep_agent_state: remember && self.settings().sessions.agent_state_keep,
                 knowledge: imperium_engine::KnowledgeConfig {
                     settings: match &eval_flags {
@@ -1486,8 +2239,11 @@ impl DaemonState {
                 },
             },
             imperium_engine::SessionOptions {
+                // A cut-off run's session opened again: its budget and time limit are over.
+                end_cut_off: run_cut_off,
                 replay: eval.as_ref().and_then(|eval| eval.subagent_replay.clone()),
                 report_inbox,
+                queue_store: options.queue_store,
                 permission_envelope: options.permission_envelope,
                 permission_envelope_root: options.permission_envelope_root,
                 root_agent,
@@ -1499,43 +2255,59 @@ impl DaemonState {
                 // An evaluation answers every permission request with a deny (nobody is there).
                 headless: eval.is_some(),
                 ratio_harness,
-                // Escalation, bound only by the user's own config (nothing by default); an
-                // evaluation run is unbound.
-                escalation: match &eval {
-                    Some(_) => None,
-                    None => crate::harnesses::escalation(
-                        &self.settings().escalation,
-                        self.paths.config_dir(),
-                    ),
-                },
+                escalation,
                 // The harnesses subagents may run (RatioHost stage 6): `ratio.enabled` and
                 // `harness.offered` as the session has them, the user's own harness settings.
                 subagent_harnesses: Some(Arc::new(crate::harnesses::SubagentRegistry {
                     config_dir: self.paths.config_dir().to_path_buf(),
+                    paths: self.paths.clone(),
                     enabled: settings.ratio.enabled,
                     offered: settings.harness.offered.clone(),
                     settings: self.settings().harness.settings.clone(),
                     base: subagent_base,
                     run: run_subagents,
                     trust: eval.as_ref().map(|eval| eval.trust(settings)),
+                    evaluator: eval
+                        .is_none()
+                        .then(|| (self.me.clone(), options.environment_id.clone(), id.clone())),
                 })
                     as Arc<dyn imperium_engine::ratio::SubagentHarnesses>),
-                // An evaluation session is given no runner (code mode there waits for the
-                // throwaway sandbox); for the rest, a runner exists only when code mode is on or
-                // `auto` and the worker is installed beside the daemon.
-                script: match &eval {
-                    Some(_) => None,
-                    None => crate::code_mode::runner(
-                        &self.paths,
-                        &self.workspaces_root(),
-                        &self.settings().harness,
-                    ),
-                },
+                // Harnesses the model writes (`ratio.authored`, off by default): the user's own
+                // switch, which an environment cannot turn on. An evaluation has none.
+                authored: (eval.is_none()
+                    && settings.ratio.enabled
+                    && self.settings().ratio.authored.enabled)
+                    .then(|| imperium_engine::ratio::AuthoredConfig {
+                        budget: self.settings().ratio.authored.contained_budget.clone(),
+                        limits: crate::harnesses::limits(&settings.ratio.limits),
+                        provider_tools: imperium_config::ProviderTools::of(
+                            &self.settings().models.catalog,
+                            &self.settings().endpoints,
+                        ),
+                    }),
+                script,
+                // The worker is OS-confined and each of its calls goes through dispatch, so a
+                // run's programs start although its workspace starts no process here.
+                script_confined: eval.is_some(),
+                // Harness candidates, per environment, in the daemon's data folder; only where
+                // the model may write harnesses.
+                candidate_dir: (eval.is_none()
+                    && settings.ratio.enabled
+                    && self.settings().ratio.authored.enabled)
+                    .then(|| {
+                        crate::state::protect::candidates_dir(
+                            &self.paths,
+                            options.environment_id.as_deref(),
+                        )
+                    }),
                 // `read_gate` exists only with the engine's `testing` feature.
                 ..imperium_engine::SessionOptions::default()
             },
         )
         .map_err(|error| CreateError::Start(error.to_string()))?;
+        if rotate {
+            session.rotate_journal(imperium_engine::SEGMENT_BYTES);
+        }
         // The folders' identities are recorded now (a resumed session keeps the ones it had).
         let root_ids = if eval.is_none() {
             self.files()
@@ -1546,12 +2318,13 @@ impl DaemonState {
         // Ordinary and persistent agent sessions are remembered so they continue after a
         // restart; project agents start afresh with the daemon.
         if remember {
-            let meta = serde_json::json!({
+            let mut meta = serde_json::json!({
                 "project_dir": project_dir,
                 "model": model_spec,
                 "background": options.background,
                 "unattended": !attended,
                 "capped": options.capped,
+                "browser_off": browser_off,
                 "run_now": options.run_now,
                 "environment_id": placement.environment_id,
                 "folders": placement.folders,
@@ -1571,11 +2344,15 @@ impl DaemonState {
                 "persistent": placement.persistent,
                 "effort": effort.as_str(),
                 "permission_mode": permission_mode.as_str(),
+                "auto_by_default": default_auto,
                 "agent_id": options.agent_id,
                 "agent_permissions": bound.as_ref().map(|(_, permissions)| permissions),
                 // `super::harness::ROOT_PROFILE_KEY`.
                 "root_profile": start_profile,
             });
+            if let Some(record) = meta.as_object_mut() {
+                placement.marks.write_into(record);
+            }
             let path = self.meta_path(&id);
             if let Err(error) = write_meta(&path, &meta.to_string()) {
                 tracing::warn!(path = %path.display(), %error, "could not record the session");
@@ -1608,6 +2385,35 @@ impl DaemonState {
                 placement.environment_id.clone(),
                 session.subscribe(),
             );
+        }
+        session.set_hosted_secrets(Arc::new(crate::export::redaction::SessionSecrets {
+            state: self.me.clone(),
+            session_id: id.clone(),
+        }));
+        session.set_agent_cap(settings.agents.max_concurrent);
+        session.set_unattended_turns(Arc::new(crate::unattended::SessionTurns {
+            load: self.load_view(),
+            gate: Arc::clone(&self.load_monitor().unattended),
+            session_id: id.clone(),
+            schedule: options.schedule.as_ref().map(|run| run.task_id.clone()),
+            run_now: options.run_now,
+            workflow: (options.kind.as_deref()
+                == Some(imperium_protocol::methods::WORKFLOW_SESSION_KIND))
+            .then(|| self.me.clone()),
+        }));
+        if scheduled {
+            session.set_always_unattended();
+        } else if placement.marks.schedule.is_some() {
+            // A run's session opened again, as after a restart: its run and the gate that held
+            // it are over. No saved allow rule starts to apply to it, and nothing judges for
+            // the person.
+            session.restrict_allows(&[]);
+            if session.permission_mode() == imperium_api::PermissionMode::Auto {
+                session.set_permission_mode(imperium_api::PermissionMode::Default);
+            }
+        }
+        if default_auto {
+            session.set_default_auto(self.default_auto_mark(&id));
         }
         let session = Arc::new(session);
         if let Some(eval) = &eval {
@@ -1768,9 +2574,7 @@ impl DaemonState {
         if !options.worktrees.is_empty() {
             // A resumed session goes back to its worktrees.
             folders = crate::worktrees::apply(&folders, &options.worktrees);
-        } else if options.worktree
-            && self.worktree_settings().worktrees.mode == imperium_config::WorktreeMode::Off
-        {
+        } else if options.worktree && self.worktrees_off() {
             // `worktrees.mode = "off"`: the session shares the environment's folders, as it
             // does outside git.
             tracing::info!(
@@ -1850,6 +2654,10 @@ async fn request_withdrawn(
                     },
                 ..
             }) if withdrawn == request_id => return reason,
+            Ok(AgentEvent {
+                event: SessionEvent::PermissionResolved { request_id: id },
+                ..
+            }) if id == request_id => return "answered in the session".to_string(),
             Ok(_) => {}
             Err(broadcast::error::RecvError::Lagged(_)) => {
                 if session.request_expired(request_id) {
@@ -2257,5 +3065,20 @@ model = \"tts\"
             );
             assert!(state.media().is_none(), "{endpoint}");
         }
+    }
+}
+
+#[cfg(test)]
+mod escalation_mode_tests {
+    use super::*;
+
+    #[test]
+    fn chat_gets_no_takeover_and_one_notice_and_work_mode_gets_it() {
+        let mut notices = Vec::new();
+        assert_eq!(work_mode_only(Some(1), false, &mut notices), None);
+        assert_eq!(notices, [CHAT_ESCALATION_NOTICE]);
+        assert_eq!(work_mode_only(Some(1), true, &mut notices), Some(1));
+        assert_eq!(work_mode_only(None::<u8>, false, &mut notices), None);
+        assert_eq!(notices.len(), 1);
     }
 }

@@ -17,8 +17,11 @@ export type WorkspaceActions = ReturnType<typeof workspaceActions>;
 const respondToApproval = ({ client, data, failures }: WorkspaceCtx) => (id: number, approve: boolean) => {
   if (!client) return;
   wideningCaller(client)
-    .call("approvals.respond", { id, approve })
+    .call<{ found: boolean }>("approvals.respond", { id, approve })
     // Another daemon's list may hold a request with the same number.
+    .then((result) => {
+      if (result?.found === false) failures.fail("Could not answer the approval")(new Error("It was already answered or has expired."));
+    })
     .then(() => data.setApprovals((all) => (isAttachedDaemon(client) ? all.filter((a) => a.id !== id) : all)), failures.fail("Could not answer the approval"));
 };
 

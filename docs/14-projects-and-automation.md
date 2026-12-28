@@ -27,7 +27,7 @@ RPC:
 | `environments.request_folder` | `{ id, folder, wait_s? }` | `{ status, detail, approval_id?, environment? }` (`status`: `applied`, `unchanged`, `pending`, `denied`): the MCP server's way to add a folder. Never silent: a folder the daemon never hands out (the filesystem root, the home folder or one holding it, system folders, credential stores, the daemon's own data, a folder the file tools refuse) is refused with `-32005`; a deny rule refuses it; an `allow` rule for the tool `environment_add_folder` (named exactly; `*` rules do not count; the pattern is a path glob) applies it; anything else queues an `environment_access` approval for the user and replies `pending` after `wait_s` (default 0), applying the folder when the user approves. Every check runs again at approval; at most 16 requests wait at once. Local runtimes only. Logged. |
 | `environments.request_memory` | `{ id, name, description, kind, body, wait_s? }` | the same result: writes an entry into the environment's `Memory.md` ([17](17-memory.md#environment-memory-implemented)). The entry is checked as `memory_remember` checks it first; then `memory.write.environment` decides: `off` refuses (`-32005`), `auto` writes, `ask` (the default) queues an approval showing the whole entry. |
 
-**Who may call what.** `environments.add_folder`, `environments.remove_folder`, `environments.delete` and an agent's delete are the user's own (a process of the user's own on the local socket; the app, `imperium`): a caller that is not the user is refused with `-32005` and adds folders through `environments.request_folder`, which asks. A caller that is not the user is also refused a protected folder (the home folder, a credential store, the daemon's own data, the policy floor, and a WSL `/mnt/<drive>` path to one) in `environments.create`, in `session.create`'s `project_dir` and in `session.eval_create`; the environment store judges the folder it keeps, so a link swapped between the check and the save does not get past it. `session.eval_create` and `session.prompt_preview` also leave a widening mode (`accept_edits`, `full`), a harness, an agent profile, a plugin folder or an environment whose own permissions allow more to the user. A folder is checked when stored, not again when a session starts. On a server nobody can be told from a person: the folder guards and the attach rule below apply to every caller, and the widening gates stay open to token holders.
+**Who may call what.** `environments.add_folder`, `environments.remove_folder`, `environments.delete` and an agent's delete are the user's own (a process of the user's own on the local socket; the app, `imperium`): a caller that is not the user is refused with `-32005` and adds folders through `environments.request_folder`, which asks. A caller that is not the user is also refused a protected folder (the home folder, a credential store, the daemon's own data, the policy floor, and a WSL `/mnt/<drive>` path to one, judged and kept as it resolves on the drive) in `environments.create`, in `session.create`'s `project_dir` and in `session.eval_create`; of a `workspaces.root` outside the data folder, the folder itself and the environments' working folders in it (named by an environment's id, a deleted one's too) are the daemon's own, and a project kept beside them is not; the environment store judges the folder it keeps, so a link swapped between the check and the save does not get past it. `session.eval_create` and `session.prompt_preview` also leave a widening mode (`accept_edits`, `full`), a harness, an agent profile, a plugin folder or an environment whose own permissions allow more to the user. A folder is checked when stored, not again when a session starts. On a server nobody can be told from a person: the folder guards and the attach rule below apply to every caller, and the widening gates stay open to token holders.
 
 `session.attach` with a plain `path` from a caller that is not the user is a mention: held to the session's folders, nothing is copied. A session's creator (and the connection that claimed it with `release_on_idle`, for a session in a temporary environment) may archive it; every other archive is the user's own.
 
@@ -56,6 +56,39 @@ environment has that folder first, which sends `session.create` `temporary_envir
 `create_environment`, which sends `environments.create` `temporary`) is marked `temporary: true`
 in `environments.json`, and `environments.list` shows the flag so a client can hide or badge it
 (protocol 0.110).
+
+**An agent's own settings.** A persistent agent keeps a model, permission mode and effort of its
+own, passed at every start; without one it follows the global setting (`follow` in
+`environments.agent_update`). Only the user sets them, there or in the agent's own session. Once,
+for agents saved before this, a value in the agent's conversation that differs from the global
+setting is kept and said in a notice. A recorded model that is gone is replaced by the default only
+when both are local or both hosted; otherwise the agent does not start and says why.
+
+**What an environment owns.** The worktrees its sessions are given are recorded as its own
+(`environments-owned.json`). `environments.delete` removes them with the environment, and
+`environments.delete_preview` (the user's own call) lists what would be removed and kept. A
+worktree with uncommitted or untracked changes, a populated submodule or commits on no remote
+branch is refused until the call keeps it (`keep`) or removes it anyway (`force`). A branch is
+deleted only with `git branch -d` once merged into the branch it was made from. A running session
+in an owned worktree, or a failed removal, leaves the environment in place. Temporary folders are
+removed only when empty. A temporary environment's automatic deletion keeps, and logs, anything
+holding work or ignored files.
+
+**Creating an owned worktree.** `environments.create_worktree` (`repository`, `branch`, and
+optionally `base`, `id` or `session_id`) is called by the daemon's MCP server
+([`create_worktree`](20-claude-harness.md#environments-and-session-files)). It asks nothing, so
+only a process of the user's own on the local socket may call it. The repository must be one an
+environment folder is or contains. The daemon derives the path, never the caller: the
+environment's `worktree_dir`, else the user's `worktrees.location` (the cascade is environment,
+then user settings; project and environment `config.toml` files cannot set it). It is refused when
+`worktrees.mode` is `off`, when neither `worktree_dir` nor `worktrees.location` (or
+`sessions.worktree_dir`) is set explicitly, when an `environment_add_folder` deny rule or the
+protected-folder list covers the path (the daemon's own `<data>/worktrees` excepted), when a link
+or junction stands on the way, and at `worktrees.max_worktrees` or `worktrees.max_disk_gb`. An
+existing branch is checked out, and one checked out elsewhere is refused. The worktree becomes a
+folder of that environment (no new environment) and is recorded as owned; a branch that existed
+before is not recorded, so deleting the environment keeps it. A running session does not gain
+the folder; sessions started afterwards do.
 
 The daemon deletes a temporary environment when no session in it is left that is neither archived
 nor deleted: when its last session is archived (`session.control` `archive`, the harness's
@@ -126,8 +159,13 @@ time, however long ago it was used: its session id is kept with the agent, outsi
 starts with the conversation over the model's context budget, older turns are summarised first (the
 same compaction as `/compact`), so it can run for days. Deleting an agent stops its session and
 archives it, so its history is listed with the other archived sessions. Changing an agent's name or
-role restarts it with the same conversation; changing the environment's runtime restarts all of
-them; saving an agent with the same name and role restarts nothing, and a restart keeps the
+role restarts it with the same conversation; while a turn runs, the turn goes on and the new name
+and role apply from the next one, without a restart. Changing the environment's runtime restarts all
+of them. A restart during a turn cancels the turn and answers at once: the new session starts when
+the old one has ended, so there are never two. A turn that has not ended after 30 seconds leaves the
+agent stopped with a `start_error` saying so; once it has ended, the next change to the environment's
+agents starts it. A running session holds a lock on `<session>.jsonl.lock`, so no other session
+can write the same journal; saving an agent with the same name and role restarts nothing, and a restart keeps the
 agent's limits and the reports of the sessions it already started. Deleting the environment stops
 them too. Agents have no pet in the nursery. The environment's `Memory.md` ([17](17-memory.md#environment-memory-implemented)), where project memory lives too, is
 shared by all its agents, so each agent is told to begin the names of the entries it saves with its own
@@ -138,10 +176,22 @@ an agent twice.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `environments.agent_list` | `{ environment_id }` | `{ agents: EnvironmentAgent[] }` |
+| `environments.agent_list` | `{ environment_id, include_deleted? }` | `{ agents: EnvironmentAgent[] }` |
 | `environments.agent_create` | `{ environment_id, name, role?, initiative?, permissions? }` | `EnvironmentAgent` plus `started` and, when it could not start (no folder yet, no model), `reason`; the agent is added anyway and starts when the cause is fixed |
 | `environments.agent_update` | `{ environment_id, agent_id, name?, role?, initiative?, permissions? }` (`permissions` replaces the [permission profile](#agent-permission-profiles-implemented) and applies at once, without a restart) | `EnvironmentAgent` plus `started` and, when a changed agent could not restart, `reason`, like `agent_create` |
 | `environments.agent_delete` | `{ environment_id, agent_id }` | `{}` |
+| `environments.agent_pause` | `{ environment_id, agent_id }` (any caller) | `{ stopped }`: one line for each thing stopped |
+| `environments.agent_resume`, `_restart`, `_restore` | `{ environment_id, agent_id }` (the user only) | `{}` |
+| `environments.agent_fresh_conversation` | `{ environment_id, agent_id, clear_notes? }` (the user only) | `{}` |
+
+**Pause** stops the agent's session, its subagents, the sessions it started and their background
+commands. While paused, which survives a daemon restart, it starts no review and no session, and
+messages sent or scheduled to it wait. **Resume** runs what waited, in order, and restarts nothing
+the pause stopped. **Restart** starts the agent again on the same conversation and settings,
+cancelling a running turn. **Fresh conversation** archives the conversation (linked from the
+agent's activity) and starts an empty one with the same settings; `clear_notes` removes the notes
+too. **Delete** stops the agent like a pause and keeps it for 30 days: `include_deleted` lists it
+with `deleted_at`, and **restore** brings it back paused, unless its name has been taken.
 
 A persistent agent's session is recorded like any other, so its title, pin, checkpoints and (with
 `sessions.agent_state_keep`) subagent state survive a restart. If an agent cannot start,
@@ -155,6 +205,21 @@ agent add <env> <name> [--role TEXT] [profile flags]`, `imperium env agent set <
 TEXT] [profile flags]`, and `imperium env agent rm <env> <agent>` (an agent by name or id). **Breaking:** the
 earlier `imperium env agent <env> on|off` no longer exists. In the desktop, the
 environment window's *Agents* section lists them with *Add agent*, edit and delete.
+
+#### A daemon restart and an agent's work
+
+- A turn a restart cut off is taken up again by the engine (at most twice, open calls read
+  "outcome unknown", approvals do not carry over). Its work item is not delivered a second time.
+- When the engine gives a turn up, the item waits for you: the agent shows as waiting for you with
+  the calls that finished, and the next item runs. `imperium env agent continue <env> <agent>
+  <item>` sends the work again, under the limit it had; `discard` drops it and records that in the
+  agent's activity. A turn ended by Pause, Stop or a time limit is not delivered again.
+- A session an agent started records the report it owes, by agent id, so the report arrives after a
+  restart, also for a session still waiting for a quiet machine. A record written by an earlier
+  version names nobody: its waiting brief is sent and reported to nobody.
+- The number of sessions started each day is kept in `agent-starts.json` in the data directory. A
+  start counts only once the session exists, and sessions restored after a restart count against
+  the number that may run at once.
 
 #### Agent permission profiles (implemented)
 
@@ -263,6 +328,10 @@ agent or an agent with a role, so a switch cannot delete a set-up. An environmen
 
 ### Initiative (implemented)
 
+Each agent has one **status**: idle, working (with the running plan step and how many steps are done, and "Reviewing" during a review), waiting for you, paused (its session is stopped), blocked because the conversation does not fit the model, or not running (with the reason a start failed). Three summaries failing in a row add a warning until one succeeds. A change is sent as `environments.agent_status`.
+
+The daemon keeps `<data>/agents/<id>/`: a format version, the state that outlives a restart and `activity.jsonl` (turns with their tokens, sessions started, requests, compactions, dropped rounds and failures; rotated at 5 MiB with one older copy), read with `environments.agent_activity` (not from a paired phone). No tool or command of a session reads or writes it, deleting the agent deletes it, and a folder written by a newer version is neither run nor overwritten. The folder also keeps the inbox, `inbox.json` with its previous copy: the messages waiting for the agent. The session's queue still delivers them, and `session.queue` lists, edits, removes and steers them as before; a restart restores them from the inbox, taking each message of an older journal in once. A report of a session the agent started on its own initiative stays under the follow-up limits, a message of an origin this version does not know runs under them too, and one whose limit cannot be restored stays in the file and is not run. A damaged or newer inbox leaves the agent not started.
+
 A persistent agent can take **initiative**: look for work in its environment on its own, instead
 of waiting to be messaged. It is a setting of each agent, `off`, `suggest` or `act`, and it is
 **off for every agent until the user turns it on** (the agent's *Initiative* select in the
@@ -282,13 +351,16 @@ What an agent with initiative does, and when:
   written its journal in the last `initiative.idle_min` (10) minutes, and they have not talked to
   *any* persistent agent of the environment in that time. Otherwise it waits for the next look. If
   the user becomes active while a review runs, the daemon stops waiting for it (the review is
-  read-only and finishes on its own; a message to the agent waits behind it). A review that takes
-  longer than `initiative.review_timeout_s`, or whose agent is turned off meanwhile, **stops the
-  agent**; the agent stays paused until you resume it, in plan mode with its restricted tools until
-  its turn ends, and `initiative.get` shows it as *paused: the review was stopped*, not as
-  reviewing. A review does not start while that turn is open. A review in flight is written to
-  `initiative.json` (the session it runs on), so a daemon restart while the agent is stopped
-  brings the agent back in plan mode with the review's tools, until its next turn ends. A failed review waits out its
+  read-only and finishes on its own; a message to the agent waits behind it). A review that has
+  been at work longer than `initiative.review_timeout_s`, or whose agent is turned off meanwhile,
+  is **cancelled**: its turn ends, the subagents it started are cancelled, and only then are plan
+  mode and the restricted tools lifted. The agent stays usable without a resume. Time at work
+  leaves out sleep, approvals, questions, pauses and waits for a local model. A review still queued
+  at its deadline is taken out of the queue. A timeout sends one *review failed* notice for a run
+  of them; from the second in a row the interval doubles each time, up to 24 h, until a review
+  succeeds. A review you stop yourself stays restricted until its turn ends; a review in flight is
+  written to `initiative.json` (the session it runs on), so a daemon restart meanwhile brings the
+  agent back in plan mode with the review's tools, until its next turn ends. A failed review waits out its
   interval. A budget that is used up (turn-start check, and the per-call gate while it works)
   stops it like any turn; one that asks first is not asked on the schedule, and a person's
   **Review now** (`initiative.review`) reports it to them. **Review now** skips the interval,
@@ -366,12 +438,18 @@ What an agent with initiative does, and when:
   that id, however long the agent is busy, stopped or paused first and whatever the user queued
   before it. It never reads the report's text, so a report cannot be used to start more or to get
   past the restriction. A session that runs past
-  the hour the agent waits for it is stopped, not left running unaccounted for. Every session
+  an hour of work (counted as for a review) has its turn cancelled and is stopped, not left running unaccounted for. Every session
   it starts is tagged (`started_by` in `session.list`: the agent, the environment, `kind`
   `initiative`, the reason and the source), shown in the desktop as a note on the session and in
   its tooltip, and announced to the user as an `initiative.notice` of kind `started` with an OS
   notification. Sessions the agent starts when the user asks it to are tagged `agent`; those
   started from a suggestion, `suggestion`.
+- **Stored notices.** Every agent notice (also: not started, blocked, waiting for you, request
+  expired, budget, cannot summarise) is kept in the agent's own store, the newest 200 per agent,
+  until the user reads it. An unread notice that says the same is counted again, not stored twice.
+  `notices.list` returns them to a client that connects later; `notices.mark_read` (the user's
+  own action) marks them read. Deleting the agent removes them. Clients older than protocol 0.131
+  get only the three original kinds. A paired phone gets none.
 - **Privacy.** `initiative.changed` and `initiative.notice` (reasons and sources) are not sent to
   a paired phone.
 
@@ -391,6 +469,29 @@ from the global ones, and other forges than GitHub.
 
 Sessions that a schedule, a project agent, or auto-fix start still work in a single folder and
 carry no environment.
+
+### Agent notes (implemented)
+
+A persistent agent keeps short notes in `<data>/agents/notes/<agent>.json`, at most
+`initiative.notes_max_chars` characters of text (0 gives no tool and no notes text). The file is
+a guarded store: file tools and the sandbox cannot write it and a command naming it asks.
+
+Its one tool, `agent_notes`, writes without asking, and only from a conversation holding no
+outside text. Once the conversation has used a tool whose result others can write (web, MCP,
+browser, forge, commands, subagents and session reports), or the daemon has sent it a review or
+a report, the tool only proposes: the note waits in the initiative book, in no prompt, until the
+user accepts it. Sessions the agent starts and its subagents have no notes tool.
+
+Every request of the agent carries the notes inside a frame saying they are earlier notes, not
+instructions, each with its time and turn. The block is rebuilt from the file, so compaction
+does not touch it and an edit is in the next request. A note keeps the data labels of the
+conversation that wrote it; loading it labels the conversation, which keeps it off hosted
+models. Clearing removes text and labels for later conversations.
+
+The user reads, edits, clears and accepts notes (`environments.agent_notes`,
+`agent_note_write`, `agent_notes_clear`, `agent_note_decide`); an agent's command is refused.
+On a server, where no caller can be told from a person, nobody may write, clear or decide on a
+note over the protocol.
 
 ### Home (implemented)
 
@@ -1240,15 +1341,28 @@ the user configuration with a `cron` (five fields, local time; names, lists, ran
 session in `action.project`, with an optional `model`) or `command` (a shell command run there)
 action, with `timeout_s` (default one hour). The daemon runs them whether or not a window is
 open. Missed runs follow `missed` (`run_once_on_wake`, the default, or `skip`), judged from the
-run history in `<data>/schedules/history.json`; `overlap` is `skip` (default) or `allow`. Every
-connected client receives `schedule.event` notifications (`started`, `completed`, `failed`,
-with the session id and a summary), and `notify = ["os"]` also shows a system notification.
+run log (see Runs below); `overlap` is `skip` (default) or `allow`. Every connected client
+receives `schedule.event` notifications with the run id, the session id and a summary, and
+`notify = ["os"]` also shows a system notification (with `failure_only`, not for a completed
+run).
 `imperium schedule list` and `imperium schedule run <id>` use the `schedules.list` and
 `schedules.run` protocol methods. A prompt run whose session asks for permission waits for an
 answer from a client until it times out; approval queues arrive with the project agent. Not
-yet: time zones other than local, jitter, file, Git, webhook, and event triggers, the project
+yet (for `[[schedules]]`): time zones other than local, jitter. For any schedule: file, Git, webhook, and event triggers, the project
 agent and hook actions, conditions other than `when_quiet`, project-level schedules, `schedule.*` hook events, and the
 desktop Schedules pane.
+
+**Approval (SCHT/APPROVE).** Nothing starts unapproved; a refused start is recorded and announced
+as `skipped`, "not approved". A stored task the user makes is approved when made. One from a caller
+that is not the user, or sent with `as_agent`, is stored as an agent's and waits: such callers only
+propose (they cannot change or delete the user's tasks, at most 20 wait at once) and are refused
+while a scheduled run is going. The approval is bound to a hash of what a run does (prompt,
+workflow, environment, folders, profile, model, mode, permission, allow, worktree, budget,
+triggers). `[[schedules]]` entries are approved in `<data>/schedules/approvals.json`; those present
+at the first start are recorded as approved, later new or changed ones wait. Approve with
+`imperium schedule approve <id>`, `schedules.approve {id, hash}`, or the approvals queue (a paired
+phone can only decline). `[[schedules]]` is read only from your own `config.toml`. On a server
+nobody can be told from the user, so its token holders can approve.
 
 **Implemented (stage 2g): quiet periods.** A schedule's `prefer_quiet = true` (default `false`)
 holds a due run until the machine is quiet, for at most `max_defer` (default `2h`; `90m`, `1d`
@@ -1271,6 +1385,26 @@ action = { project = "D:/Git Repositories/Imperium-AI", prompt = "Audit new depe
 prefer_quiet = true
 max_defer = "3h"
 ```
+
+**Implemented: admission.** `[scheduler] max_running` (default `2`, 1 to 32) bounds the
+scheduled runs going at once, and `[scheduler] dnd = true` (do not disturb, also for gaming)
+holds back every due run. A held run is `deferred`, and its row says why and who holds what it
+waits for; after its `max_defer` (default `2h`) it is recorded `skipped`, with `do not disturb`
+for do not disturb. Your own run now passes both and takes no slot. Scheduled sessions queue for
+the models with everything else nobody waits for, below your own sessions, as
+`schedule:<id>`: runs on one local model share its slots, and runs on two local models go
+together only when both fit the video memory budget. Both settings are yours alone to change.
+
+**Implemented: machine-wide hardware leases.** `[scheduler] hardware_lock` says whether
+scheduled runs see the leases other programs share through Hardware-Lock's lock folder:
+`auto` (default), `off`, `read`, or `lease`. It is yours alone to change. A run on a local model
+is held back while a live lease or another program's holder record claims the GPU or its memory,
+and every run while a live exclusive lease exists; after `max_defer` it is skipped with
+`hardware busy: <holder>`. Under `auto` and `lease` a scheduled run on a local model also keeps
+one external holder record for GPU compute (`v2/external/imperium-sched-<pid>.json`), removed
+when the run ends; the daemon writes nothing under `v2/leases`. With `off` the folder is neither
+read nor written, and with no lock folder there is no lease. A record that cannot be read, or has
+an unknown version, counts as no lease and is logged once.
 
 ### Quiet periods
 
@@ -1377,8 +1511,47 @@ schedules and hooks together (for example, a "nightly dependency audit" plugin).
 
 A client can store a scheduled task with `schedules.create` instead of writing a `[[schedules]]`
 entry. Stored tasks are kept in `<data>/schedules/tasks.json` and listed by `schedules.list` beside
-the configuration's schedules. **They are not started yet**: the row's `problem` says so, and
-`schedules.run` refuses them.
+the configuration's schedules. An approved, enabled task is started by its triggers and by
+`schedules.run`, in a background session of its environment with its profile, model, mode and
+permission. It is recorded as `skipped`, with the reason, when it is not approved, it names a
+workflow, the schedules are paused, or its `folders` are neither the whole environment nor one
+folder without a worktree.
+
+#### What a run may do (all permission modes)
+
+- Only the task's `allow` rules let a call run without asking: your saved, environment and
+  repository allow rules do not apply. Deny rules, ask rules and the protected folders do.
+- A request or question sets the run `needs_you` and waits. Nothing approves it, the wait does not
+  count toward `budget.seconds`, and after `scheduler.pause_limit` (24 h) the run ends `stopped`
+  (`nobody answered`). `dont_ask` denies instead of asking and goes on.
+- Only you answer or steer its session, not an agent, a paired phone or the session's caller key
+  (a server cannot tell these apart). It is never `full`, and it has no other sessions to start
+  or message.
+- `budget.tokens` and `budget.cost_usd` count every model call of the run, subagents included (a
+  model with no price costs nothing); the call that reaches a limit is the last and the run ends
+  `budget_exceeded`.
+- A run's session opened again later, as after a daemon restart, stays yours to answer and steer.
+  Its run is over: no allow rule applies to it, and one in `auto` continues in `default`.
+- `schedules.kill_switch` (`imperium schedule pause-all` / `resume`, your own call) stops every
+  task run and holds every trigger, also after a restart. What comes due meanwhile is recorded
+  `skipped` and not caught up.
+
+#### Unattended `auto`
+
+An `auto` run needs a classifier model on the measured list, which is empty until the measurement
+run has happened: until then every `auto` run is recorded `needs_you` (`auto unavailable`) before
+any tool runs, and no other mode is used instead. With a measured model:
+
+- A call runs only when rules, the floor and the `auto` pipeline allow it. Any other answer of the
+  classifier (ask, block, error, timeout, unreadable) pauses the run, which waits for you; your yes
+  covers that one call and adds no rule. A call a deny rule or a protected path refuses stays
+  refused.
+- No command runs (`run_command`, `run_script`, a tool that runs a command), whatever a rule says.
+- Each call is first written to `<data>/schedules/auto-calls.jsonl` (secrets redacted); a call that
+  cannot be written does not run. `imperium schedule runs <id> --calls` shows them.
+- 3 refusals in a row, or 20 in a run, end it `stopped` (`too many denials`). After
+  `scheduler.pause_limit` (24 h) without your answer it ends `stopped` (`nobody answered`). Three
+  runs in a row ended for either reason switch the schedule off.
 
 `schedules.create` takes `{task}`, `schedules.update` takes `{id, task}` and changes only the fields
 given, `schedules.enable` takes `{id, enabled}`, and `schedules.delete` takes `{id}`. All four are the
@@ -1404,6 +1577,32 @@ user's own call. A `[[schedules]]` entry is changed only in the configuration fi
 
 The daemon sets `id`, `origin` (`config`, `user` or `agent`) and `approved_hash` (absent until a task
 is approved). An empty `jitter`, `profile`, `model` or `max_defer` clears it.
+
+A task's next run is the earliest of its triggers. A `cron` with a `tz` follows that zone's
+clock: a time a daylight-saving change skips fires at the next minute that exists, a repeated one
+once. `on_daemon_start` runs once each time the daemon starts. `jitter` only delays. A run more
+than a minute late was missed and follows `missed`; `run_all` records the runs beyond
+`catchup_max` as `skipped`. An `at` time in the past follows `missed` once, after which a task with
+only `at` triggers is switched off. `budget.seconds` ends a run as `budget_exceeded`.
+
+### Runs
+
+Every run, and every refused start, is one line of `<data>/schedules/runs.jsonl` (90 days and 500
+per schedule at most); the earlier `history.json` is read into it once and left as it is.
+`schedules.history` (`{id?, limit?}`) lists them newest first. A status is `deferred`, `started`,
+`needs_you`, `completed`, `failed`, `budget_exceeded`, `stopped` or `skipped`. A run still going
+when the daemon stops is recorded `failed` (`daemon stopped`) and not started again.
+`schedules.stop` (`{run_id}`, the user's own call) ends a run.
+
+The desktop app's Schedules panel and `imperium schedule` manage stored tasks. A row of
+`schedules.list` carries `hash` and `approved`, and the list `paused`; `schedules.approve` takes the
+`hash` that was shown. The panel makes every schedule call on the user's own connection.
+
+`imperium schedule add|edit|list|show|enable|disable|delete|run|runs|stop|pause-all|resume|approve`
+use the same methods. `add` and `edit` take flags or `--file` (a TOML file with any field of the
+table above; a flag wins). `list`, `show` and `runs` print text, or the protocol's shape with
+`--json`. A refusal is printed with the daemon's reason and the exit status is not zero. What an
+agent's shell adds or changes is a proposal and waits for your approval.
 
 If `tasks.json` cannot be read, the daemon renames it `tasks.json.unreadable` and refuses every change
 until it is restarted. To get the tasks back, repair the file, name it `tasks.json` again and restart
@@ -1987,3 +2186,150 @@ comment_replies_per_hour = 6        # per pull request; more are held
   looping.
 - Authentication uses the `gh` CLI's login (`gh auth token`, read by the daemon); a fine-grained
   token stored in the keychain, scoped to the watched repositories, is not built.
+
+## Unattended turns
+
+A turn nobody is waiting for is **unattended**: the turns of a session a schedule started, an
+agent's turn on the report of a session it started, and an initiative review. Every
+`session.send` is the user's. An unattended turn ranks below the user's calls to a local model,
+waits at its step boundaries while the machine is not quiet, and does not count as user
+activity. A message the user sends to the agent meanwhile makes the running turn the user's.
+The priority never changes a turn's permission mode.
+
+On local models unattended turns run one model at a time, oldest first; turns on the loaded
+model run side by side while it has free slots. A turn keeps its place until it ends. Turns on
+hosted models do not wait.
+
+### Requests of agent turns (implemented)
+
+What a persistent or project agent asks (a permission, or a question) is also listed in
+`approvals.list`, naming the agent. A turn that answers a message the daemon sent (a review, a
+started session's report, a schedule's message) is unattended: its requests expire after
+`initiative.request_expiry_min` minutes (30; 0 never). An expired permission request is denied with
+"not answered" and an expired question is answered "no answer; take no irreversible step"; the turn
+goes on. A turn the user started or steers never expires. A question card can only be declined in
+the list; answers are given in the session. A request with a time to expire keeps a shared daemon
+up. A bare No to an agent's session is a denial with the comment "declined", so the turn goes on.
+Waiting cards do not survive a restart.
+
+### Messages to a stopped or busy agent (implemented)
+
+A schedule's run that reaches a stopped or paused agent is recorded as `held`, and one that reaches
+no running agent as `not_delivered` with the reason (`schedules.list` `last_outcome`; `imperium
+schedules` shows it). Waiting messages of one schedule are merged into one with the newest text and
+"(fired N times)". A persistent or project agent's root queue takes 50 waiting messages; further
+sends from `session.send`, `project.tell` and schedules are refused. Reports, reviews and steering
+are never refused, and ordinary sessions have no limit.
+
+## Reviews run in their own session
+
+A review or digest runs in a short session of the agent, separate from its conversation. That session carries the agent's role, notes, gathered facts, model, permission profile, budget and labels, is in plan mode with only the review's tools, is not listed with your sessions, does not count as your activity, and is archived when the review ends. The conversation keeps its mode and tools, and your messages do not wait behind a review. Pausing or deleting the agent, turning initiative off, or the review's time limit ends the review session only. A review cut off by a restart is archived and reported as failed, as is one left open by an older release. This replaces the statements above that a review runs in the agent's conversation.
+
+A review that records suggestions adds one short note (at most 1200 characters) to the conversation, delivered with your next message and without a model call: numbered titles with their ids, or ids and a count only after a review that was shown issues or pull requests. The agent reads one with `read_suggestion`.
+
+## The agent form (implemented)
+
+Adding and editing a persistent agent use the same form, and nothing is sent until Save; leaving
+with unsaved changes asks first. `environments.agent_create` also takes `first_task` (at most
+32000 bytes): the daemon puts it in the agent's inbox as the user's message before the agent can
+start, so it is sent once, also after a failed start or a restart. `environments.agent_list` adds
+`missing_folders`, the environment's folders that do not exist, when the environment runs on this
+machine. `request_expiry_minutes` on an agent overrides `initiative.request_expiry_min`.
+
+## Scheduled workflows
+
+A stored task runs either a prompt or a `workflow` (`name`, `args`, `max_agents`, `hosted_strong`),
+never both, and takes no profile with a workflow. The run is a `workflow` session under the task's
+permission mode, allow rules, folders and unattended limits, held by the same watch as a prompt run,
+so pause-all and stop end the whole run. Its caps are the lower of the task's budget and the workflow
+defaults. Hosted `strong` is used only when the approved task turns it on. The daemon records the
+package's hash on the task: a package that changed or is missing starts nothing, ends the approval
+and asks again. The run history keeps the session id and end state. `tasks.json` is version 2;
+version 1 files load unchanged. Scheduled runs are not journalled for resume.
+A `[[schedules]]` entry may set `action.workflow` (`name`, `args`, `max_agents`, `hosted_strong`)
+with `action.environment`, in place of a prompt, command or agent message; it runs only a `std`
+package or one of your own.
+
+### What keeps a shared daemon up for agents (implemented)
+
+A persistent agent with initiative on, a queued inbox item that may run, or a waiting request with a
+time to expire keeps a shared daemon up; so does an enabled schedule with a next run. A paused agent
+(including one a budget stopped) does not. To run unattended the daemon must also start at login
+(`daemon.autostart_get`/`_set`, only the user sets it; `imperium daemon autostart`) and the machine
+must stay awake. No login entry is made for a server daemon, one run from an AppImage mount, or one
+that is not an `imperium-core` binary.
+
+## An agent that cannot start (implemented)
+
+A persistent agent that could not start is tried again on a timer: after 30 s, then doubling up to
+10 minutes, until a start works or the agent or its environment is deleted. A change of model
+settings still tries at once. The user gets one `not_started` notice until the agent has started;
+its row shows "Not running" with the reason and `imperium env agent list` prints
+`not running: <reason>`.
+
+## Order of reviews (implemented)
+
+The daemon reviews the most overdue agent first: now minus (last review + interval), an agent never
+reviewed first of all, a digest-only run by its digest time, ties by agent id.
+`initiative.max_parallel_reviews` (default 1) reviews of different agents run side by side; a
+review on another local model waits its turn without holding a slot.
+
+## Scheduled work for an agent (implemented)
+
+A stored task with `to_agent` (the agent's id) puts its prompt in that agent's queue instead of
+starting a session: held for a stopped or paused agent, `not delivered` for a deleted one. It
+works with the agent's mode, permissions and model, so the task sets no folders, profile, model,
+mode, permission, allow rules, worktree or budget. Only the user creates, changes or removes it,
+and widening the agent's mode or permissions ends its approval. While the turn it starts runs,
+every call but a read asks, only the user answers, and the agent's own mode is left as it is.
+`imperium schedule add --env NAME --to-agent AGENT --name N --prompt P --every 1d` creates one and
+`imperium schedule delete ID` removes it.
+
+## Keeping the machine awake (implemented)
+
+With `initiative.keep_awake` on (off by default) the daemon holds one request to stay awake while a
+persistent agent's turn, its review or a turn of a session it started runs, and gives it back when
+the turn ends, is paused or waits for the user. Windows uses a system-required power request (the
+display may sleep), macOS `caffeinate`, Linux `systemd-inhibit`. Where the request fails, work goes
+on and the agent page says why.
+
+## What proves the agent statements
+
+Each statement above about persistent agents, by topic, with the tests that hold it. "walk Wn" marks what
+is still to be proven by walking [ENV-04](journeys/environments/ENV-04-permissions-and-persistent-agents.md#to-prove-by-walking).
+
+| Statements | Proof |
+| --- | --- |
+| Persistent agents: a new environment has none | `a_new_environment_has_no_agents_and_nothing_starts` |
+| Agents of one environment run independently | `two_agents_in_one_environment_run_independently` |
+| An earlier persistent session becomes one agent with its history | `an_old_persistent_session_becomes_an_agent_with_its_history` |
+| Changes are serialised: never started twice | `concurrent_syncs_start_each_agent_exactly_once` |
+| Name and role rules; the methods and who may call them | `agent_requests_are_validated_and_stay_inside_their_environment`, `a_phone_cannot_manage_agents_and_the_alias_creates_and_never_duplicates` |
+| Its own model, never replaced by the default | `an_agent_runs_on_its_chosen_model_and_a_change_applies_from_the_next_turn`, `an_agent_with_an_unavailable_model_does_not_start_and_says_which`, `a_session_an_agent_starts_takes_its_model_not_the_default` |
+| The session is kept and resumed; title and pin survive a restart | `a_persistent_agent_is_listed_first_class_and_continues_after_a_restart`, `a_restart_keeps_an_agents_title_and_pin` |
+| A role or runtime change during a turn leaves one session | `a_role_edit_during_a_turn_keeps_the_session_and_reaches_the_next_turn`, `a_runtime_change_during_a_turn_leaves_one_session_and_one_writer` |
+| Delete archives; restore brings it back paused | `the_last_agent_deleted_takes_its_conversation_with_it`, `restart_keeps_the_conversation_and_a_deleted_agent_comes_back_paused`, `deleting_an_agent_stops_the_sessions_it_started` |
+| Pause, Resume, fresh conversation | `a_paused_agent_holds_its_work_also_after_a_restart_until_resumed`, `pausing_stops_the_sessions_an_agent_started_and_resume_restarts_none`, `a_fresh_conversation_keeps_the_agent_and_archives_what_was_said` |
+| An agent that cannot start: reason, retry, one notice | `an_agent_that_cannot_start_is_added_and_says_why`, `a_failed_start_is_tried_again_and_the_user_is_told_once`, `deleting_an_agent_or_its_environment_ends_its_retries`, `the_wait_starts_at_30_s_doubles_to_10_min_and_starts_over_after_a_success` |
+| A daemon restart: work item, reports and the day's count | `a_started_item_is_not_delivered_again_and_a_given_up_one_waits`, `a_restart_delivers_a_started_sessions_report_and_keeps_the_days_count`, `a_record_without_the_report_fields_owes_nobody`, `a_failed_start_counts_for_nothing_and_restored_sessions_count_as_running` |
+| `continue` and `discard` from the command line | walk W6 |
+| Permission profiles and local files only | `an_agent_profile_is_stored_applied_live_and_inherited_by_the_sessions_it_starts`, `local_files_only_keeps_files_to_the_folders_and_the_scratch_folder`, `local_files_only_may_not_write_the_files_that_configure_the_folder`, `local_files_only_refuses_the_daemons_folders_even_inside_an_environment_folder` |
+| Servers and plugins a profile forbids do not start; a deleted agent stays restricted | `a_profile_keeps_servers_from_starting_even_from_a_trusted_projects_mcp_json`, `sessions_an_agent_started_stay_restricted_after_the_agent_is_deleted_and_the_daemon_restarts` |
+| Initiative is off until the user turns it on | `a_new_agent_has_no_initiative_until_it_is_turned_on`, `off_mode_is_the_agent_as_before` |
+| When a review runs, its timeout and cancel | `nothing_happens_while_the_machine_or_the_environment_is_busy`, `talking_to_any_agent_of_the_environment_counts_as_being_active`, `a_review_over_its_limit_is_cancelled_and_the_agent_stays_usable`, `stopping_the_agent_cancels_its_review`, `a_used_up_budget_stops_the_review_before_it_spends_anything` |
+| What a review may do, and its plan mode after a restart | `a_review_cannot_write_run_or_reach_out_even_where_the_rules_allow_it`, `a_restart_during_a_review_leaves_the_agent_in_the_users_mode` |
+| `suggest` and `act`, their limits and follow-up turns | `suggest_mode_records_suggestions_and_starts_nothing`, `act_mode_starts_at_most_the_configured_number_of_tagged_sessions`, `act_mode_runs_one_session_at_a_time_and_a_follow_up_follows_the_same_rules`, `the_turn_on_a_started_sessions_report_is_held_to_the_reviews_tools` |
+| Issues and pull requests are untrusted and start nothing | `issues_and_pull_requests_are_shown_as_untrusted_data_and_become_suggestions`, `a_review_shown_issues_starts_nothing_whatever_source_it_cites` |
+| Reviews run in their own session (replaces "in the agent's conversation" above) | `a_message_sent_during_a_review_does_not_wait_and_the_timeout_leaves_it`, walk W4 |
+| Order and number of reviews side by side | `a_hanging_review_holds_one_slot_and_the_others_go_on`, walk W2 |
+| Agent status, warning and activity log | `each_condition_gives_its_status`, `three_failed_summaries_warn_and_a_summary_clears_it`, `events_leave_their_activity_entries`, `activity_comes_back_after_a_time_in_order_across_a_rotation` |
+| The store: versions, never overwritten if newer | `a_newer_store_is_neither_used_nor_overwritten`, `a_missing_store_is_created_and_deleted_with_the_agent` |
+| The inbox: restored once, limits held | `an_import_cut_off_before_the_clear_takes_each_message_once_and_no_capped_one`, `unknown_origins_are_capped_and_lost_limits_held`, `a_torn_inbox_loads_the_previous_copy_and_edits_are_kept` |
+| Notes: framed, capped, the user edits and accepts them | `a_note_is_framed_with_its_turn_time_and_labels_and_clearing_removes_both`, `a_write_over_the_cap_is_refused_with_the_cap_named_and_changes_nothing`, `the_users_edit_is_in_the_next_text_and_an_empty_one_removes_the_note`, `a_proposed_note_waits_for_the_user_and_survives_a_reload` |
+| The agent form: first task, missing folders | `a_first_task_waits_for_the_agent_and_is_sent_once`, `an_agent_list_names_folders_that_do_not_exist` |
+| Unattended turns take turns on local models | `one_model_at_a_time_side_by_side_while_slots_are_free` |
+| Requests of agent turns are listed, named and expire | `an_unattended_card_names_its_agent_expires_and_cannot_be_approved_afterwards`, `an_unanswered_question_expires_once_and_an_answered_one_does_not`, walk W1 |
+| Messages to a stopped or busy agent, the queue of 50 | `a_task_for_an_agent_is_the_users_alone_and_says_when_it_is_not_delivered`, walk W3 |
+| What keeps a shared daemon up; start at login | `a_queued_item_or_initiative_keeps_the_daemon_up_unless_the_agent_is_paused`, walk W5 |
+| Keeping the machine awake | `the_machine_is_kept_awake_only_while_a_turn_runs_and_only_when_asked_to`, `workers_share_one_request_and_the_last_gives_it_back`, `a_refused_request_is_reported_and_the_worker_goes_on` |
+| The agent page in the desktop, role followed in long conversations | walk W6, walk W7 |

@@ -827,6 +827,81 @@ async fn an_agent_that_cannot_start_is_added_and_says_why() {
     assert!(started.get("reason").is_none());
 }
 
+#[tokio::test]
+async fn a_first_task_waits_for_the_agent_and_is_sent_once() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log: Log = Arc::default();
+    let url = fake_model(Arc::clone(&log)).await;
+    let state = daemon(home.path(), &url);
+    let mut connection = connect(&state);
+    let empty = call(
+        &mut connection,
+        "environments.create",
+        json!({"name": "Empty", "folders": []}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let created = call(
+        &mut connection,
+        "environments.agent_create",
+        json!({"environment_id": empty, "name": "Planner", "first_task": "map the work",
+               "request_expiry_minutes": 7}),
+    );
+    assert_eq!(created["started"], false, "{created}");
+    assert_eq!(created["request_expiry_minutes"], 7);
+    assert!(model_asked(&log, "map the work").is_none());
+
+    // The daemon restarts before the agent can start: the task is still there.
+    drop(connection);
+    drop(state);
+    let state = daemon(home.path(), &url);
+    state.start_project_agents();
+    let mut connection = connect(&state);
+    call(
+        &mut connection,
+        "environments.add_folder",
+        json!({"id": empty, "folder": folder.path()}),
+    );
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while model_asked(&log, "map the work").is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the first task reaches the model");
+    let listed = call(
+        &mut connection,
+        "environments.agent_list",
+        json!({"environment_id": empty}),
+    );
+    assert_eq!(listed["missing_folders"], json!([]));
+    let kept = find_file(home.path(), "inbox.json");
+    let kept: Value = serde_json::from_slice(&std::fs::read(kept).unwrap()).unwrap();
+    assert_eq!(kept["items"], json!([]), "sent once: {kept}");
+}
+
+#[tokio::test]
+async fn an_agent_list_names_folders_that_do_not_exist() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let state = daemon(home.path(), &fake_model(Arc::default()).await);
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    drop(folder);
+    let listed = call(
+        &mut connection,
+        "environments.agent_list",
+        json!({"environment_id": id}),
+    );
+    assert_eq!(
+        listed["missing_folders"].as_array().unwrap().len(),
+        1,
+        "{listed}"
+    );
+}
+
 // --- agent permission profiles -------------------------------------------------------------
 
 /// The tools the model was offered on the request whose last user message is `said`.
@@ -1167,6 +1242,16 @@ async fn sessions_an_agent_started_stay_restricted_after_the_agent_is_deleted_an
     tokio::time::sleep(Duration::from_millis(200)).await;
     let state = daemon_with(home.path(), &url, "");
     state.resume_sessions();
+    // Deleting an agent stops the sessions it started, and a stopped session stays stopped
+    // across a restart: it holds what it is sent until the user resumes it.
+    for session in [&recorded, &stripped] {
+        let session = state.session(session).unwrap();
+        assert!(
+            session.is_stopped(),
+            "the deleted agent's session stays stopped"
+        );
+        session.resume_work();
+    }
     say(&state, &recorded, "after restart recorded").await;
     say(&state, &stripped, "after restart stripped").await;
     let recorded_tools = tools_offered_for(&log, "after restart recorded").unwrap();
@@ -1544,4 +1629,731 @@ async fn a_session_an_agent_starts_takes_its_model_not_the_default() {
         })
     });
     assert_eq!(asked.expect("its request")["model"], "other");
+}
+
+/// A daemon with one agent in the middle of a turn that the model holds until the gate opens.
+struct Busy {
+    state: Arc<DaemonState>,
+    connection: Connection,
+    log: Log,
+    gate: Gate,
+    environment: String,
+    agent: String,
+    session: String,
+    journal: std::path::PathBuf,
+    _folders: (tempfile::TempDir, tempfile::TempDir),
+}
+
+async fn busy_agent() -> Busy {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log = Log::default();
+    let gate: Gate = Arc::new(tokio::sync::watch::channel(false).0);
+    let url = fake_model_gated(Arc::clone(&log), Arc::clone(&gate)).await;
+    let state = daemon_with(home.path(), &url, "");
+    let mut connection = connect(&state);
+    let environment = new_environment(&mut connection, folder.path());
+    let made = call(
+        &mut connection,
+        "environments.agent_create",
+        json!({"environment_id": environment, "name": "Planner", "role": "Old role."}),
+    );
+    let agent = made["id"].as_str().unwrap().to_string();
+    let session = made["session_id"].as_str().unwrap().to_string();
+    let journal = imperium_config::Paths::under(home.path())
+        .data_dir()
+        .join("sessions")
+        .join(format!("{session}.jsonl"));
+    state
+        .session(&session)
+        .unwrap()
+        .send("slow job".into())
+        .unwrap();
+    until(|| !log.lock().unwrap().is_empty()).await;
+    Busy {
+        state,
+        connection,
+        log,
+        gate,
+        environment,
+        agent,
+        session,
+        journal,
+        _folders: (home, folder),
+    }
+}
+
+async fn until(mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("it happens within 30 s");
+}
+
+fn change_runtime(busy: &mut Busy) {
+    call(
+        &mut busy.connection,
+        "environments.update",
+        json!({"id": busy.environment, "runtime": {"kind": "local"}}),
+    );
+}
+
+fn listed_start_error(busy: &mut Busy) -> Option<String> {
+    let listed = call(
+        &mut busy.connection,
+        "environments.agent_list",
+        json!({"environment_id": busy.environment}),
+    );
+    listed["agents"][0]["start_error"]
+        .as_str()
+        .map(str::to_string)
+}
+
+#[tokio::test]
+async fn a_role_edit_during_a_turn_keeps_the_session_and_reaches_the_next_turn() {
+    let mut busy = busy_agent().await;
+    let session = busy.state.session(&busy.session).unwrap();
+    let mut events = session.subscribe();
+    call(
+        &mut busy.connection,
+        "environments.agent_update",
+        json!({"environment_id": busy.environment, "agent_id": busy.agent, "role": "New role."}),
+    );
+    let running = busy.state.project_agents().agent(&busy.agent).unwrap();
+    assert!(Arc::ptr_eq(&running, &session));
+    assert!(session.turn_message().is_some(), "the turn goes on");
+    // A live session's journal is read while it holds its lock.
+    assert!(!imperium_engine::journal_events(&busy.journal).is_empty());
+    busy.gate.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !matches!(
+            events.recv().await.unwrap().event,
+            SessionEvent::TurnCompleted { .. }
+        ) {}
+    })
+    .await
+    .expect("the turn completes");
+    say(&busy.state, &busy.session, "after the edit").await;
+    let system = busy.log.lock().unwrap().last().unwrap()["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(system.contains("New role."), "{system}");
+    assert!(!system.contains("Old role."), "{system}");
+}
+
+#[tokio::test]
+async fn a_runtime_change_during_a_turn_leaves_one_session_and_one_writer() {
+    let mut busy = busy_agent().await;
+    let old = busy.state.session(&busy.session).unwrap();
+    change_runtime(&mut busy);
+    // The call returned with the old turn still ending, and the list still answers.
+    assert!(busy.state.project_agents().agent(&busy.agent).is_none());
+    assert_eq!(listed_start_error(&mut busy), None);
+    let (state, agent) = (Arc::clone(&busy.state), busy.agent.clone());
+    until(|| state.project_agents().agent(&agent).is_some()).await;
+    let new = state.project_agents().agent(&agent).unwrap();
+    assert!(!Arc::ptr_eq(&new, &old));
+    assert_eq!(new.id(), busy.session);
+    assert_eq!(state.project_agents().agents_of(&busy.environment).len(), 1);
+    assert!(old.turn_message().is_none());
+    // The replaced session writes nothing more, even while something still holds it.
+    let _ = old.send("ghost".into());
+    busy.gate.send_replace(true);
+    say(&busy.state, &busy.session, "after the change").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let journal = std::fs::read_to_string(&busy.journal).unwrap();
+    assert!(journal.contains("after the change"));
+    assert!(!journal.contains("ghost"));
+}
+
+#[tokio::test]
+async fn messages_waiting_at_a_runtime_change_are_the_new_sessions_to_run() {
+    let mut busy = busy_agent().await;
+    let old = busy.state.session(&busy.session).unwrap();
+    old.send("waits one".into()).unwrap();
+    old.send("waits two".into()).unwrap();
+    until(|| old.queue(None).is_ok_and(|queued| queued.len() == 2)).await;
+    change_runtime(&mut busy);
+    let (state, agent) = (Arc::clone(&busy.state), busy.agent.clone());
+    until(|| state.project_agents().agent(&agent).is_some()).await;
+    busy.gate.send_replace(true);
+    let journal = busy.journal.clone();
+    until(|| {
+        std::fs::read_to_string(&journal)
+            .is_ok_and(|text| text.contains("waits one") && text.contains("waits two"))
+    })
+    .await;
+    assert!(
+        !state
+            .project_agents()
+            .agent(&busy.agent)
+            .unwrap()
+            .is_stopped()
+    );
+}
+
+#[tokio::test]
+async fn a_turn_that_outlasts_the_limit_leaves_the_agent_stopped_with_a_reason() {
+    let mut busy = busy_agent().await;
+    busy.state.project_agents().set_restart_wait(Duration::ZERO);
+    change_runtime(&mut busy);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(busy.state.project_agents().agent(&busy.agent).is_none());
+    let reason = listed_start_error(&mut busy).expect("a start error");
+    assert!(reason.contains("did not end within"), "{reason}");
+}
+
+/// How many model requests had `text` as their last user message.
+fn asked(log: &Log, text: &str) -> usize {
+    log.lock()
+        .unwrap()
+        .iter()
+        .filter_map(|body| body["messages"].as_array())
+        .filter(|messages| {
+            messages
+                .iter()
+                .rfind(|message| message["role"] == "user")
+                .and_then(|message| message["content"].as_str())
+                .is_some_and(|content| content.contains(text))
+        })
+        .count()
+}
+
+async fn until_what(what: &str, mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{what}"));
+}
+
+/// Time for a request that should not happen to happen.
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(500)).await;
+}
+
+fn one_agent(connection: &mut Connection, environment: &str) -> (Value, Value, String) {
+    let agent = call(
+        connection,
+        "environments.agent_create",
+        json!({"environment_id": environment, "name": "Planner", "role": "Plans."}),
+    );
+    let which = json!({"environment_id": environment, "agent_id": agent["id"]});
+    let session = agent["session_id"].as_str().unwrap().to_string();
+    (agent, which, session)
+}
+
+fn session_of(state: &Arc<DaemonState>, environment: &str) -> Option<String> {
+    state.environments().get(environment).unwrap().agents[0]
+        .session_id
+        .clone()
+}
+
+#[tokio::test]
+async fn a_paused_agent_holds_its_work_also_after_a_restart_until_resumed() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log: Log = Arc::default();
+    let url = fake_model(Arc::clone(&log)).await;
+    let state = daemon(home.path(), &url);
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    let (_, which, session) = one_agent(&mut connection, &id);
+
+    let paused = call(&mut connection, "environments.agent_pause", which.clone());
+    assert!(
+        paused["stopped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line.as_str().unwrap().contains(&session)),
+        "{paused}"
+    );
+    state
+        .session(&session)
+        .unwrap()
+        .send("held one".into())
+        .unwrap();
+    state
+        .session(&session)
+        .unwrap()
+        .send("held two".into())
+        .unwrap();
+    settle().await;
+    assert_eq!(asked(&log, "held"), 0);
+
+    drop(connection);
+    drop(state);
+    settle().await;
+    let state = daemon(home.path(), &url);
+    state.resume_sessions();
+    state.start_project_agents();
+    let mut connection = connect(&state);
+    settle().await;
+    assert_eq!(asked(&log, "held"), 0, "paused across a restart");
+    assert!(state.session(&session).unwrap().is_stopped());
+
+    call(&mut connection, "environments.agent_resume", which);
+    until_what("the held messages run", || asked(&log, "held two") > 0).await;
+    let requests = log.lock().unwrap().clone();
+    let first = |text: &str| {
+        requests
+            .iter()
+            .position(|body| body.to_string().contains(text))
+            .unwrap()
+    };
+    assert!(first("held one") <= first("held two"));
+}
+
+#[tokio::test]
+async fn pausing_stops_the_sessions_an_agent_started_and_resume_restarts_none() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log: Log = Arc::default();
+    let gate: Gate = Arc::new(tokio::sync::watch::channel(false).0);
+    let url = fake_model_gated(Arc::clone(&log), Arc::clone(&gate)).await;
+    let state = daemon(home.path(), &url);
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    let (_, which, session) = one_agent(&mut connection, &id);
+    say(&state, &session, "please start a session now").await;
+    until_what("the started session asks the model", || {
+        asked(&log, "slow job") > 0
+    })
+    .await;
+    let started = state
+        .sessions()
+        .into_iter()
+        .find(|other| other.id() != session)
+        .expect("the started session");
+
+    let paused = call(&mut connection, "environments.agent_pause", which.clone());
+    assert!(
+        paused["stopped"].to_string().contains(started.id()),
+        "{paused}"
+    );
+    assert!(started.is_stopped());
+    let before = log.lock().unwrap().len();
+    gate.send(true).unwrap();
+    call(&mut connection, "environments.agent_resume", which);
+    settle().await;
+    assert!(started.is_stopped(), "resume restarts no stopped session");
+    assert_eq!(asked(&log, "slow job"), 1, "{before}");
+}
+
+#[tokio::test]
+async fn deleting_an_agent_stops_the_sessions_it_started() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log: Log = Arc::default();
+    let gate: Gate = Arc::new(tokio::sync::watch::channel(false).0);
+    let url = fake_model_gated(Arc::clone(&log), Arc::clone(&gate)).await;
+    let state = daemon(home.path(), &url);
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    let (_, which, session) = one_agent(&mut connection, &id);
+    say(&state, &session, "please start a session now").await;
+    until_what("the started session asks the model", || {
+        asked(&log, "slow job") > 0
+    })
+    .await;
+    let started = state
+        .sessions()
+        .into_iter()
+        .find(|other| other.id() != session)
+        .expect("the started session");
+
+    call(&mut connection, "environments.agent_delete", which);
+    assert!(started.is_stopped());
+}
+
+#[tokio::test]
+async fn a_fresh_conversation_keeps_the_agent_and_archives_what_was_said() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log: Log = Arc::default();
+    let state = daemon(home.path(), &fake_model(Arc::clone(&log)).await);
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    let (agent, which, old) = one_agent(&mut connection, &id);
+    say(&state, &old, "the old plan").await;
+    call(&mut connection, "environments.agent_pause", which.clone());
+    call(&mut connection, "environments.agent_resume", which.clone());
+
+    // The agent was blocked: nothing more fitted its conversation.
+    let saved = state
+        .data_dir()
+        .join("agents")
+        .join(agent["id"].as_str().unwrap())
+        .join("state.json");
+    std::fs::write(&saved, r#"{"blocked":true}"#).unwrap();
+
+    let mut params = which.clone();
+    params["clear_notes"] = json!(true);
+    call(
+        &mut connection,
+        "environments.agent_fresh_conversation",
+        params,
+    );
+    let kept = state.environments().get(&id).unwrap().agents[0].clone();
+    assert_eq!(kept.id, agent["id"].as_str().unwrap());
+    assert_eq!(
+        (kept.name.as_str(), kept.role.as_str()),
+        ("Planner", "Plans.")
+    );
+    let new = session_of(&state, &id).expect("a new conversation");
+    assert_ne!(new, old);
+    assert!(
+        state
+            .archived_sessions()
+            .iter()
+            .any(|session| session.session_id == old)
+    );
+    let activity = call(
+        &mut connection,
+        "environments.agent_activity",
+        which.clone(),
+    );
+    assert!(
+        activity["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["kind"] == "conversation_archived" && entry["session_id"] == old),
+        "{activity}"
+    );
+    assert!(
+        !std::fs::read_to_string(&saved)
+            .unwrap_or_default()
+            .contains(r#""blocked":true"#)
+    );
+    say(&state, &new, "a new start").await;
+    let requests = log.lock().unwrap();
+    let last = requests
+        .iter()
+        .rev()
+        .find(|body| body.to_string().contains("a new start"))
+        .unwrap()
+        .to_string();
+    assert!(!last.contains("the old plan"), "{last}");
+}
+
+#[tokio::test]
+async fn restart_keeps_the_conversation_and_a_deleted_agent_comes_back_paused() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log: Log = Arc::default();
+    let state = daemon(home.path(), &fake_model(Arc::clone(&log)).await);
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    let (agent, which, session) = one_agent(&mut connection, &id);
+    say(&state, &session, "keep this").await;
+
+    call(&mut connection, "environments.agent_restart", which.clone());
+    until_what("it runs again", || {
+        state
+            .project_agents()
+            .agent(agent["id"].as_str().unwrap())
+            .is_some()
+    })
+    .await;
+    assert_eq!(session_of(&state, &id).as_deref(), Some(session.as_str()));
+
+    call(&mut connection, "environments.agent_delete", which.clone());
+    let listed = call(
+        &mut connection,
+        "environments.agent_list",
+        json!({"environment_id": id, "include_deleted": true}),
+    );
+    assert!(
+        listed["agents"][0]["deleted_at"].as_u64().is_some(),
+        "{listed}"
+    );
+
+    let (_, namesake, _) = one_agent(&mut connection, &id);
+    let refused = try_call(&mut connection, "environments.agent_restore", which.clone());
+    assert!(refused.unwrap_err().contains("already has an agent named"));
+    call(&mut connection, "environments.agent_delete", namesake);
+
+    call(&mut connection, "environments.agent_restore", which.clone());
+    let back = state.environments().get(&id).unwrap().agents[0].clone();
+    assert_eq!(
+        (back.id.as_str(), back.role.as_str()),
+        (agent["id"].as_str().unwrap(), "Plans.")
+    );
+    let restored = state.session(&session).expect("its conversation");
+    assert!(restored.is_stopped(), "restored paused");
+    restored.send("by name again".into()).unwrap();
+    settle().await;
+    assert_eq!(asked(&log, "by name again"), 0);
+    call(&mut connection, "environments.agent_resume", which);
+    until_what("it runs after resume", || asked(&log, "by name again") > 0).await;
+}
+
+/// The first daemon runs on its own runtime, so dropping it ends its tasks as a killed daemon's.
+#[test]
+fn a_restart_delivers_a_started_sessions_report_and_keeps_the_days_count() {
+    let runtime = || tokio::runtime::Runtime::new().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let server = runtime();
+    let log: Log = Arc::default();
+    let gate: Gate = Arc::new(tokio::sync::watch::channel(false).0);
+    let url = server.block_on(fake_model_gated(Arc::clone(&log), Arc::clone(&gate)));
+    let data = imperium_config::Paths::under(home.path())
+        .data_dir()
+        .to_path_buf();
+    let counts = || std::fs::read_to_string(data.join("agent-starts.json")).unwrap();
+
+    let first = runtime();
+    let before = first.block_on(async {
+        let state = daemon(home.path(), &url);
+        let mut connection = connect(&state);
+        let id = new_environment(&mut connection, folder.path());
+        let agent = call(
+            &mut connection,
+            "environments.agent_create",
+            json!({"environment_id": id, "name": "Planner"}),
+        );
+        let session_id = agent["session_id"].as_str().unwrap().to_string();
+        say(&state, &session_id, "please start a session one").await;
+        counts()
+    });
+    first.shutdown_timeout(Duration::from_secs(1));
+
+    gate.send_replace(true);
+    runtime().block_on(async {
+        let state = daemon(home.path(), &url);
+        state.resume_sessions();
+        state.start_project_agents();
+        assert_eq!(counts(), before);
+        let delivered = async {
+            loop {
+                let seen = log.lock().unwrap().iter().any(|body| {
+                    body["messages"].as_array().is_some_and(|messages| {
+                        messages.iter().any(|m| {
+                            m["role"] == "user"
+                                && m["content"]
+                                    .as_str()
+                                    .is_some_and(|text| text.starts_with("Session "))
+                        })
+                    })
+                });
+                if seen {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), delivered)
+            .await
+            .expect("the report reaches the agent after the restart");
+    });
+}
+
+/// How many not-started notices about `agent_id` there are, counting each time one was sent.
+fn not_started_notices(connection: &mut Connection, agent_id: &str) -> u64 {
+    call(connection, "notices.list", json!({}))["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["kind"] == "not_started" && n["agent_id"] == agent_id)
+        .map(|n| n["count"].as_u64().unwrap_or(1).max(1))
+        .sum()
+}
+
+#[tokio::test]
+async fn a_failed_start_is_tried_again_and_the_user_is_told_once() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let url = fake_model(Arc::default()).await;
+    let state = daemon(home.path(), &url);
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    let agent = call(
+        &mut connection,
+        "environments.agent_create",
+        json!({"environment_id": id, "name": "Planner"}),
+    );
+    let agent_id = agent["id"].as_str().unwrap().to_string();
+    drop((connection, state));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // A store from a newer version stands for any cause that passes without a change of settings.
+    let version = imperium_config::Paths::under(home.path())
+        .data_dir()
+        .join("agents")
+        .join(&agent_id)
+        .join("version");
+    std::fs::write(&version, "99").unwrap();
+    let state = daemon(home.path(), &url);
+    let agents = state.project_agents();
+    agents.set_start_retry(Duration::from_millis(20), Duration::from_millis(40));
+    state.start_project_agents();
+    let mut connection = connect(&state);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(state.project_agents().agent(&agent_id).is_none());
+    assert_eq!(not_started_notices(&mut connection, &agent_id), 1);
+
+    std::fs::write(&version, "1").unwrap();
+    until(|| state.project_agents().agent(&agent_id).is_some()).await;
+    assert_eq!(state.project_agents().start_retries(), 0);
+    assert_eq!(not_started_notices(&mut connection, &agent_id), 1);
+}
+
+#[tokio::test]
+async fn deleting_an_agent_or_its_environment_ends_its_retries() {
+    let home = tempfile::tempdir().unwrap();
+    let state = daemon(home.path(), &fake_model(Arc::default()).await);
+    state.start_project_agents();
+    let mut connection = connect(&state);
+    // Without folders no agent can start.
+    let empty = |connection: &mut Connection, name: &str| {
+        let env = call(
+            connection,
+            "environments.create",
+            json!({"name": name, "folders": []}),
+        );
+        let env = env["id"].as_str().unwrap().to_string();
+        let agent = call(
+            connection,
+            "environments.agent_create",
+            json!({"environment_id": env, "name": "Planner"}),
+        );
+        (env, agent["id"].as_str().unwrap().to_string())
+    };
+    let (first, agent_id) = empty(&mut connection, "First");
+    let (second, _) = empty(&mut connection, "Second");
+    assert_eq!(state.project_agents().start_retries(), 2);
+    call(
+        &mut connection,
+        "environments.agent_delete",
+        json!({"environment_id": first, "agent_id": agent_id}),
+    );
+    assert_eq!(state.project_agents().start_retries(), 1);
+    call(
+        &mut connection,
+        "environments.delete",
+        json!({"id": second}),
+    );
+    assert_eq!(state.project_agents().start_retries(), 0);
+}
+
+#[derive(Debug, Default)]
+struct CountedAwake(Arc<std::sync::atomic::AtomicUsize>);
+
+struct CountedHold(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for CountedHold {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl imperium_ipc::Awake for CountedAwake {
+    fn hold(&self) -> Result<Box<dyn Send>, String> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Box::new(CountedHold(Arc::clone(&self.0))))
+    }
+}
+
+#[tokio::test]
+async fn the_machine_is_kept_awake_only_while_a_turn_runs_and_only_when_asked_to() {
+    // A model that accepts and never answers, so a turn runs until it is stopped.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            open.push(stream);
+        }
+    });
+    for on in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let state = daemon_with(
+            home.path(),
+            &url,
+            &format!("[initiative]\nkeep_awake = {on}"),
+        );
+        let held = CountedAwake::default();
+        let live = Arc::clone(&held.0);
+        state.set_awake_holder(Arc::new(held));
+        let mut connection = connect(&state);
+        let id = new_environment(&mut connection, folder.path());
+        let agent = call(
+            &mut connection,
+            "environments.agent_create",
+            json!({"environment_id": id, "name": "Planner"}),
+        );
+        let session = state
+            .session(agent["session_id"].as_str().unwrap())
+            .unwrap();
+        session.send("work".into()).unwrap();
+        let count = || live.load(std::sync::atomic::Ordering::SeqCst);
+        if on {
+            until(|| count() == 1).await;
+        } else {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert_eq!(count(), 0);
+        }
+        session.stop();
+        until(|| count() == 0).await;
+    }
+}
+
+/// A session an agent starts in a turn nobody typed counts as unattended work; one it starts
+/// because the user asked does not.
+#[tokio::test]
+async fn a_session_started_in_an_unattended_turn_counts_as_unattended() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log: Log = Arc::default();
+    let gate: Gate = Arc::new(tokio::sync::watch::channel(false).0);
+    let state = daemon(
+        home.path(),
+        &fake_model_gated(Arc::clone(&log), Arc::clone(&gate)).await,
+    );
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    let agent = call(
+        &mut connection,
+        "environments.agent_create",
+        json!({"environment_id": id, "name": "Planner", "role": "Plans."}),
+    );
+    let session_id = agent["session_id"].as_str().unwrap().to_string();
+    let ids = || -> Vec<String> {
+        state
+            .sessions()
+            .iter()
+            .map(|session| session.id().to_string())
+            .filter(|id| id != &session_id)
+            .collect()
+    };
+
+    say(&state, &session_id, "please start a session typed").await;
+    let typed = ids();
+    assert_eq!(typed.len(), 1, "{typed:?}");
+    assert!(!state.budgets().is_self_started(&typed[0]));
+
+    let session = state.session(&session_id).unwrap();
+    session
+        .send_unattended("please start a session alone".into())
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while ids().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the unattended turn starts a session");
+    let own = ids().into_iter().find(|id| id != &typed[0]).unwrap();
+    assert!(state.budgets().is_self_started(&own));
+    gate.send_replace(true);
 }

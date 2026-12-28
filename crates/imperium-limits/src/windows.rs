@@ -60,9 +60,10 @@ use windows_sys::Win32::{
         },
         SystemServices::{JOB_OBJECT_MSG_ACTIVE_PROCESS_LIMIT, JOB_OBJECT_MSG_JOB_MEMORY_LIMIT},
         Threading::{
-            CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess, OpenProcess, OpenThread,
-            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE, ResumeThread,
-            THREAD_SUSPEND_RESUME, TerminateProcess,
+            BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess,
+            OpenProcess, OpenThread, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+            PROCESS_TERMINATE, ResumeThread, SetPriorityClass, THREAD_SUSPEND_RESUME,
+            TerminateProcess,
         },
     },
 };
@@ -585,6 +586,12 @@ impl Prepared {
                 .map_err(|err| LimitError::new("assign", err))?;
             if fail_at == Some(FailAt::Resume) {
                 return Err(LimitError::new("resume", "forced to fail by the test hook"));
+            }
+            if spec.class == Class::Lookup {
+                // Set while suspended, so whatever it starts inherits it. A refusal is ignored:
+                // priority is not a cap.
+                // SAFETY: our duplicate of the process handle, open while `os` lives.
+                unsafe { SetPriorityClass(process, BELOW_NORMAL_PRIORITY_CLASS) };
             }
             resume(pid)
         })();

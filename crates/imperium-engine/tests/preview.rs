@@ -116,6 +116,16 @@ async fn session_with(
         resume: setup.resume,
         tools,
         max_steps: 8,
+        // The tight required-context window has no room for the four task-scope tools, on by
+        // default since c62ee2707.
+        harness: imperium_config::HarnessSettings {
+            task_scope: if setup.required_context {
+                imperium_config::HarnessMode::Off
+            } else {
+                imperium_config::HarnessMode::On
+            },
+            ..Default::default()
+        },
         ..common::session_config(
             "preview".into(),
             setup
@@ -317,10 +327,10 @@ async fn browser_tools_are_refused_while_the_user_drives_and_return_when_given_b
         dir.path(),
         vec![tools],
         vec![
-            ("browser_open", json!({"url": "http://127.0.0.1:1/"})),
-            ("browser_read", json!({})),
+            ("browser_navigate", json!({"url": "http://127.0.0.1:1/"})),
+            ("browser_get_text", json!({})),
             ("", json!(null)),
-            ("browser_open", json!({"url": "http://127.0.0.1:1/"})),
+            ("browser_navigate", json!({"url": "http://127.0.0.1:1/"})),
         ],
     )
     .await;
@@ -404,13 +414,15 @@ async fn a_preview_command_is_refused_until_the_required_context_is_loaded() {
 #[tokio::test]
 async fn a_small_window_is_not_made_to_load_required_context_that_cannot_fit() {
     let dir = tempfile::tempdir().unwrap();
-    // About 3,500 tokens of project instructions against an 8,000-token window: a quarter of
-    // the window is 2,000 tokens, so the instructions are offered, not required.
+    // About 7,500 tokens of project instructions against a 14,000-token window: a quarter of
+    // the window is 3,500 tokens, so the instructions are offered, not required. The prompt and
+    // the tools take about 6,800, more or less with the length of the folder's path, and have
+    // room to spare.
     std::fs::write(
         dir.path().join("AGENTS.md"),
         "Project rules.
 "
-        .repeat(1_000),
+        .repeat(2_000),
     )
     .unwrap();
     let (port, command) = stand_in(dir.path());
@@ -426,7 +438,7 @@ async fn a_small_window_is_not_made_to_load_required_context_that_cannot_fit() {
                 dir.path(),
             ))),
             required_context: true,
-            window: Some(8_000),
+            window: Some(14_000),
             ..Setup::default()
         },
     )
@@ -476,6 +488,8 @@ async fn preview_commands_follow_run_command_rules_and_suggestions() {
     assert!(!listening(port).await);
 
     // A deny rule refuses it outright.
+    // The first session ends before the next takes its journal.
+    drop(session);
     let deny = PermissionRule {
         tool: "run_command".into(),
         pattern: String::new(),
@@ -530,6 +544,8 @@ async fn preview_commands_meet_the_safety_floor_and_permission_modes() {
     assert!(turn.results[1].1.contains("denied"), "{turn:?}");
 
     // Plan mode only reads: a preview command is refused without asking.
+    // The first session ends before the next takes its journal.
+    drop(session);
     let (port, command) = stand_in(dir.path());
     let workspace = Workspace::new(dir.path())
         .unwrap()

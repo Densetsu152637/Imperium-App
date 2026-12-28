@@ -4,7 +4,7 @@ use clap::Subcommand;
 
 use std::path::PathBuf;
 
-use crate::{local, ncm, vllm};
+use crate::{local, ncm, vllm, whisper};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum RuntimeCommand {
@@ -62,19 +62,44 @@ pub(crate) enum RuntimeCommand {
         #[arg(long, conflicts_with = "path")]
         build: Option<String>,
     },
+    /// The managed `whisper-server` for dictation on this computer, from
+    /// github.com/ggml-org/whisper.cpp. Nothing is downloaded unless you confirm.
+    Whisper {
+        #[command(subcommand)]
+        command: WhisperCommand,
+    },
     /// The managed vLLM environment for Hugging Face model folders (`vllm:<id>`). Nothing is
     /// downloaded unless you run `setup` and confirm.
     Vllm {
         #[command(subcommand)]
         command: VllmCommand,
     },
-    /// The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet:
-    /// build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models
-    /// models/ncm) and approve it with `use`. Nothing is searched for on PATH or downloaded.
+    /// The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet
+    /// (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models
+    /// models/ncm) and approve it with `use`. Nothing is searched for on PATH.
     Ncm {
         #[command(subcommand)]
         command: NcmCommand,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum WhisperCommand {
+    /// Install the pinned release, verified against its SHA-256 digest. Shows the source and
+    /// size and asks first.
+    Install {
+        /// Approve the download without asking.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Update to the newest release that has a build for this computer.
+    Update {
+        /// Approve the download without asking.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Show the installed release and the binary in use.
+    Status,
 }
 
 #[derive(Debug, Subcommand)]
@@ -84,6 +109,13 @@ pub(crate) enum NcmCommand {
     /// is what runs, re-checked at every launch), records whether it has CUDA, and sets
     /// runtime.ncm.custom_path.
     Use { path: PathBuf },
+    /// Download and install the ncm-server release Imperium pins, at a terminal (there is no
+    /// --yes). With no release pinned it refuses.
+    Install,
+    /// Replace the installed release with the pinned one, at a terminal.
+    Update,
+    /// Remove the installed release, at a terminal. A build you approved with `use` stays.
+    Remove,
     /// Show the approved ncm-server and whether its copy is intact.
     Status,
 }
@@ -131,6 +163,11 @@ pub(crate) fn run(command: RuntimeCommand) -> anyhow::Result<()> {
         RuntimeCommand::Candidates => local::runtime_candidates(),
         RuntimeCommand::Use { path, build } => local::use_server(path, build),
         RuntimeCommand::Vllm { command } => vllm_run(command),
+        RuntimeCommand::Whisper { command } => match command {
+            WhisperCommand::Install { yes } => whisper::install(false, yes),
+            WhisperCommand::Update { yes } => whisper::install(true, yes),
+            WhisperCommand::Status => whisper::status(),
+        },
         RuntimeCommand::Ncm { command } => ncm_run(command),
     }
 }
@@ -153,6 +190,9 @@ fn vllm_run(command: VllmCommand) -> anyhow::Result<()> {
 fn ncm_run(command: NcmCommand) -> anyhow::Result<()> {
     match command {
         NcmCommand::Use { path } => ncm::use_server(path),
+        NcmCommand::Install => ncm::install(false),
+        NcmCommand::Update => ncm::install(true),
+        NcmCommand::Remove => ncm::remove(),
         NcmCommand::Status => ncm::status(),
     }
 }

@@ -12,13 +12,15 @@ use ::ratio::host::{
     EffectCtx, Finish, HostError, Labelled, MAX_STREAM_BYTES, MAX_STREAM_DELTAS, StreamEnd,
     StreamItem, Usage,
 };
+use ::ratio::host::{LoopAction, LoopDetector, LoopSignal};
 use imperium_api::Effort;
 use imperium_models::{ChatRequest, ModelError, RawRequest, SeamCompletion, StreamDelta};
 use imperium_protocol::session::SessionEvent;
 use tokio::sync::mpsc;
 
-use super::models::{Extras, ModelEntry, StreamRequest, UsageSink, cost_of, sleep_until};
+use super::models::{Extras, ModelEntry, Overflow, StreamRequest, UsageSink, cost_of, sleep_until};
 use super::resend::{CallState, at_reply_limit};
+use crate::compact::ladder;
 use crate::runtime::{CallError, CallSpec, CallTicket, Held};
 use crate::thinking::{ThinkingWatch, most_tokens};
 use crate::{BudgetGate, BudgetVerdict};
@@ -28,6 +30,9 @@ use crate::{BudgetGate, BudgetVerdict};
 pub(super) struct TurnRequests {
     made: AtomicU32,
     asked_again: AtomicBool,
+    summaries: AtomicU32,
+    summaries_failed: AtomicU32,
+    blocked: AtomicBool,
 }
 
 impl TurnRequests {
@@ -36,8 +41,47 @@ impl TurnRequests {
         self.made.fetch_add(1, Ordering::SeqCst);
     }
 
+    /// How many requests the turn has sent.
+    pub(super) fn made(&self) -> u32 {
+        self.made.load(Ordering::SeqCst)
+    }
+
+    /// Whether the turn may ask for another summary.
+    pub(super) fn may_summarise(&self) -> bool {
+        ladder::may_summarise(
+            self.summaries.load(Ordering::SeqCst),
+            self.summaries_failed.load(Ordering::SeqCst),
+        )
+    }
+
+    /// How many summary calls the turn has left.
+    pub(super) fn summaries_left(&self) -> u32 {
+        ladder::MAX_SUMMARY_CALLS.saturating_sub(self.summaries.load(Ordering::SeqCst))
+    }
+
+    pub(super) fn summary_asked(&self) {
+        self.summaries.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A summary failed, or freed too little.
+    pub(super) fn summary_failed(&self) {
+        self.summaries_failed.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A call was not sent: its conversation does not fit the window.
+    pub(super) fn block(&self) {
+        self.blocked.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) fn blocked(&self) -> bool {
+        self.blocked.load(Ordering::SeqCst)
+    }
+
     /// A new turn.
     pub(super) fn clear(&self) {
+        self.summaries.store(0, Ordering::SeqCst);
+        self.summaries_failed.store(0, Ordering::SeqCst);
+        self.blocked.store(false, Ordering::SeqCst);
         self.made.store(0, Ordering::SeqCst);
         self.asked_again.store(false, Ordering::SeqCst);
     }
@@ -117,6 +161,8 @@ pub(super) enum Ended<T> {
     Done(T),
     /// A local model's thinking passed its allowance or repeated itself, and was ended.
     Thought,
+    /// The loop watch stopped the request; what the server had reported for it, if it had.
+    Looped(Option<imperium_api::Usage>),
     /// The runtime had no client for the call.
     Closed(CallError),
     Over,
@@ -137,6 +183,11 @@ pub(super) struct Counts {
     /// The text delivered.
     said: Mutex<String>,
     thinking: Mutex<ThinkingWatch>,
+    /// A watched call's detector for the current attempt. It holds hashes of words, never the
+    /// reasoning.
+    detector: Mutex<Option<(LoopAction, LoopDetector)>>,
+    /// The loop found, and what the watch said to do with it. It outlives the attempt.
+    looped: Mutex<Option<(LoopSignal, LoopAction)>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -153,7 +204,33 @@ impl Counts {
     /// Counts a fragment of reasoning; `false` once the thinking is to be ended.
     fn think(&self, text: &str) -> bool {
         lock(&self.first).get_or_insert_with(Instant::now);
-        lock(&self.thinking).take(text)
+        let found = lock(&self.detector)
+            .as_mut()
+            .and_then(|(action, detector)| detector.push(text).map(|signal| (signal, *action)));
+        let mut thinking = lock(&self.thinking);
+        let go_on = thinking.take(text);
+        let Some(found) = found else {
+            return go_on;
+        };
+        *lock(&self.looped) = Some(found);
+        // Ended as repeating, so that a resend carries none of the reasoning.
+        thinking.stop_repeating();
+        false
+    }
+
+    /// Watches the current attempt's reasoning for a loop, when `action` says what to do.
+    fn watch_loops(&self, action: Option<LoopAction>) {
+        *lock(&self.detector) = action.map(|action| (action, LoopDetector::new()));
+    }
+
+    /// The loop the watch reported, if it did.
+    fn signal(&self) -> Option<LoopSignal> {
+        lock(&self.looped).map(|(signal, _)| signal)
+    }
+
+    /// What the watch said to do with the loop it reported.
+    fn looped(&self) -> Option<LoopAction> {
+        lock(&self.looped).map(|(_, action)| action)
     }
 
     /// The current attempt's reasoning.
@@ -398,6 +475,7 @@ async fn open_ticket(
             .map(|tokens| tokens.saturating_add(state.extra_prompt)),
         uncapped: state.uncapped,
         extra_reply: state.extra_reply(req),
+        expected_prompt: None,
         priority: calls.priority,
         agent: &calls.agent,
     };
@@ -424,7 +502,12 @@ fn max_tokens_to_send(
     }
     let asked = req.max_tokens.map(|m| u32::try_from(m).unwrap_or(u32::MAX));
     if !req.entry.model.local {
-        return asked;
+        // For a model with no reply limit of its own, Ratio fills in the whole window when the
+        // program set none. The native loop sends no cap then, and a hosted server may refuse
+        // one that leaves the prompt no room.
+        let card = &req.entry.card;
+        let filled = !req.own_cap && card.max_output.is_none() && req.max_tokens == card.window;
+        return asked.filter(|_| !filled);
     }
     if state.uncapped {
         return asked.map(|asked| with_thinking(req, state, asked));
@@ -466,6 +549,8 @@ async fn attempt(
 ) -> Attempted {
     state.cut = false;
     counts.begin(ThinkingWatch::counting());
+    // An attempt with thinking off is not watched: it is the answer the watch forced.
+    counts.watch_loops(req.loop_watch.filter(|_| !state.quiet).map(|w| w.action));
     let (_held, ticket) = match open_for(cx, req, state).await {
         Ok(opened) => opened,
         Err(not_opened) => return not_opened.into_ended(),
@@ -484,7 +569,13 @@ async fn attempt(
                 .saturating_add(state.extra_prompt),
         );
         let allowance = req.thinking.allowance;
-        counts.begin(ThinkingWatch::local(allowance.map(|a| a.within(most))));
+        let watch = ThinkingWatch::local(allowance.map(|a| a.within(most)));
+        // A watched call's loops are the watch's to find; the token allowance still holds.
+        counts.begin(if req.loop_watch.is_some() {
+            watch.without_repeat_check()
+        } else {
+            watch
+        });
     }
     let request = ChatRequest {
         model: &req.entry.model_id,
@@ -553,6 +644,8 @@ async fn attempt(
         }
         () = over.notified() => if counts.over.load(Ordering::SeqCst) {
             Ended::Over
+        } else if counts.looped() == Some(LoopAction::Stop) {
+            Ended::Looped(None)
         } else {
             Ended::Thought
         },
@@ -577,10 +670,24 @@ pub(super) async fn run(cx: EffectCtx, req: StreamRequest, tx: mpsc::UnboundedSe
     let mut state = CallState::default();
     let mut spent = Usage::default();
     let mut second = None;
+    let mut overflow = None;
     let item = loop {
         // Charged once per attempt whatever happens next, a dropped request included.
         let mut charged = Charge::new(&req, &counts);
         let ended = attempt(&cx, &req, &counts, &tx, &mut charged, &mut state).await;
+        // A reply that came back whole before the request could be ended: stopped all the same,
+        // or, with no answer in it, sent again as the watch asks.
+        let ended = match (ended, counts.looped()) {
+            (Ended::Done(Ok(sent)), Some(LoopAction::Stop)) => Ended::Looped(sent.completion.usage),
+            (Ended::Done(Ok(sent)), Some(LoopAction::ForceAnswer))
+                if !state.quiet
+                    && sent.completion.text.is_empty()
+                    && sent.completion.tool_calls.is_empty() =>
+            {
+                Ended::Thought
+            }
+            (ended, _) => ended,
+        };
         if let Ended::Done(Err(error)) = &ended {
             // What the gateway charged for a call that failed anyway is booked.
             let calls = &req.entry.calls;
@@ -645,11 +752,29 @@ pub(super) async fn run(cx: EffectCtx, req: StreamRequest, tx: mpsc::UnboundedSe
                 message: crate::turn_message::NO_ANSWER_NOTICE.to_string(),
             });
         }
+        // A refused size is for the caller to fit to, while nothing of a reply was streamed.
+        if let Ended::Done(Err(error)) = &ended
+            && error.is_prompt_too_large()
+            && counts.deltas.load(Ordering::SeqCst) == 0
+        {
+            overflow = Some(Overflow {
+                limit: error.context_limit(),
+                prompt: error.refused_prompt_tokens(),
+                usage: Usage::default(),
+            });
+        }
         break settle(ended, charged, &req, &counts, &tx, &state);
     };
     // The program's own budget pays for every attempt, resends included: `spent` holds what the
     // earlier ones were charged.
     let item = with_spent(item, &spent);
+    lock(&req.extras).loop_signal = counts.signal();
+    if let Some(mut overflow) = overflow {
+        if let StreamItem::Failed(_, Some(usage)) = &item {
+            overflow.usage = *usage;
+        }
+        lock(&req.extras).overflow = Some(overflow);
+    }
     // Before the program reads the reply, so its ledger counts both requests by then.
     drop(second);
     tell(&item);
@@ -685,7 +810,8 @@ fn resend_uncapped(
         return false;
     }
     let wanted = match ended {
-        Ended::Done(Err(error)) => error.is_context_overflow(),
+        // A prompt too large fails the same way uncapped: it is refitted by the caller.
+        Ended::Done(Err(error)) => error.is_context_overflow() && !error.is_prompt_too_large(),
         // Only a cut the reservation made: the program's own cap ending a reply is its own.
         Ended::Done(Ok(sent)) => {
             state.cut
@@ -823,6 +949,18 @@ fn settle(
                 },
                 Some(usage),
             )
+        }
+        // The watch's Stop: the program reads the signal and the usage, not the text.
+        Ended::Looped(reported) => {
+            let usage = match reported {
+                Some(reported) => charged.reported_usage(reported),
+                None => charged.estimate(),
+            };
+            charged.charge(&usage);
+            StreamItem::End(StreamEnd {
+                usage,
+                finish: Finish::Done,
+            })
         }
         Ended::Over => {
             let usage = charged.estimate();

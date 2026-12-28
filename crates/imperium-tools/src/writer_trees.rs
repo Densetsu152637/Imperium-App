@@ -36,6 +36,12 @@ pub trait WriterTrees: fmt::Debug + Send + Sync {
     /// it has none or one is gone.
     fn resume(&self, task: &str) -> Option<WriterStart>;
 
+    /// Gives `task`, a writer that ran on a pool worker, worktrees of `folders` at the work
+    /// imported from that worker. `Ok(None)` when nothing was imported for it.
+    fn adopt_pool(&self, _task: &str, _folders: &[PathBuf]) -> Result<Option<WriterStart>, String> {
+        Ok(None)
+    }
+
     /// Called when writer `task` stops working: commits what it changed on its branch (unless
     /// `commit` is false, when a permission rule or plan mode forbids it, and the changes stay in
     /// the worktree) and says how that integrates with the delegator's checkout and the other

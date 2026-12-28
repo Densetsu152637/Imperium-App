@@ -1,7 +1,11 @@
 // The title bar: the sidebar toggle of a narrow window, the brand and what layout applies, the
 // connection, the update control, the folded panels' menu, and the tool buttons.
 
-import { Cpu, PackageSearch, PanelLeft, PanelRight, Plug, Puzzle, Settings } from "lucide-react";
+import { RecordingIndicator } from "../../components/RecordingIndicator";
+import { SpeakingAnnouncer } from "../../components/SpeakingAnnouncer";
+import { PoolBadge } from "../../pool/PoolBadge";
+import { RemoteIndicator } from "../../settings/RemoteIndicator";
+import { Cpu, PackageSearch, PanelLeft, PanelRight, Puzzle, Settings } from "lucide-react";
 
 import { Badge, COPY } from "@imperium/ui";
 
@@ -14,6 +18,7 @@ import { PANELS_ICON } from "../../settings/sections";
 import { bindingFor } from "../../settings/shortcuts";
 import { requestSettingsClose } from "../../settings/closeGuard";
 import type { Status } from "../../shared/ConnectionBanner";
+import { secretsNotice } from "../../shared/secretsNotice";
 import { UpdateControl } from "../../shared/UpdateControl";
 import { HelpMenu } from "../../tour/HelpMenu";
 import type { WorkspaceView } from "../layout/workspaceView";
@@ -46,7 +51,7 @@ function TitlebarTools({ state, startTour }: Pick<TitlebarProps, "state" | "star
   const { narrow } = state.fold;
   const { settings } = state.settingsModel;
   const { setSettingsRequest, setShowSettings, showSettings, showModelBrowser, setShowModelBrowser, localPageOpen, setModelDialog, openLocalModels } = state.overlays;
-  const { showConnectors, setShowConnectors, showPlugins, setShowPlugins, editingLayout, setEditingLayout } = state.overlays;
+  const { showExtensions, setShowExtensions, editingLayout, setEditingLayout } = state.overlays;
   const sayNarrow = () =>
     state.failures.setFailureToasts((all) => [
       ...all.filter((toast) => toast.id !== "layout:narrow").slice(-3),
@@ -72,18 +77,11 @@ function TitlebarTools({ state, startTour }: Pick<TitlebarProps, "state" | "star
         tooltip="Local models: folders, downloads, the runtime, and each model's settings"
       />
       <IconButton
-        icon={Plug}
-        onClick={() => setShowConnectors((open) => !open)}
-        aria-expanded={showConnectors}
-        label="Connectors"
-        tooltip="Connectors: MCP servers, plugins, and skills"
-      />
-      <IconButton
         icon={Puzzle}
-        onClick={() => setShowPlugins((open) => !open)}
-        aria-expanded={showPlugins}
-        label="Plugins"
-        tooltip="Plugins: marketplaces and what they list"
+        onClick={() => setShowExtensions((open) => !open)}
+        aria-expanded={showExtensions}
+        label="Extensions"
+        tooltip="Extensions: connectors, plugins, skills and marketplaces"
       />
       {/* Below 600 px the editor cannot open; the button stays focusable (aria-disabled) so its
           reason is reachable by keyboard, and pressing it says the reason in words (F-11). */}
@@ -131,6 +129,8 @@ export function Titlebar({ state, view, approvalsWaiting, environmentName, start
         />
       )}
       <strong className="brand">Imperium</strong>
+      <RecordingIndicator />
+      <SpeakingAnnouncer />
       {layout.projectLayout && (
         <Badge tone="accent" title={`${environmentName ?? "This environment"} uses its own layout; Settings → Panels switches back to the global one`}>
           Project layout
@@ -140,7 +140,14 @@ export function Titlebar({ state, view, approvalsWaiting, environmentName, start
       <span className="muted connection" data-state={status.kind}>
         {connectionText(status)}
         {status.kind === "connected" && status.client.daemon?.server === true && <Badge>Server</Badge>}
+        {secretsNotice(status) && (
+          <Badge tone="warn" title={secretsNotice(status) ?? undefined}>
+            Secrets in a file
+          </Badge>
+        )}
       </span>
+      <PoolBadge client={status.kind === "connected" ? status.client : null} />
+      {status.kind === "connected" && <RemoteIndicator client={status.client} />}
       <span className="spacer" />
       <UpdateControl updates={updates} onOpen={() => { setSettingsRequest({ section: "updates" }); setShowSettings(true); }} />
       {morePanels.length > 0 && (

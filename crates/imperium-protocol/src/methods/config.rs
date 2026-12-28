@@ -129,4 +129,8 @@ pub struct PersonalitySummary {
     pub pack: Option<String>,
     /// A local personality that hides a pack or built-in one with the same id.
     pub overrides: bool,
+    /// It has a voice profile (`<id>.voice.toml`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub has_voice: bool,
 }

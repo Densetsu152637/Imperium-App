@@ -10,16 +10,17 @@ import { expect, type NativeCommands } from "./fixtures.ts";
 export async function openServers(page: Page) {
   await page.getByRole("banner").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Servers", exact: true }).click();
+  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Phone, servers and API", exact: true }).click();
   return settings;
 }
 
 /** Answers the relay's commands from `daemon`. */
-export async function pretendServer(native: NativeCommands, daemon: FakeDaemon) {
+/** `minor` makes it an older daemon of that protocol minor. */
+export async function pretendServer(native: NativeCommands, daemon: FakeDaemon, minor?: number) {
   const handshake = await daemon.dispatch("system.handshake", {});
   if ("error" in handshake) throw new Error("The fixture did not supply a handshake.");
   native
-    .on("remote_open", ({ name }) => name ? { ...(handshake.result as HandshakeResult), server: true } : null)
+    .on("remote_open", ({ name }) => name ? { ...(handshake.result as HandshakeResult), server: true, ...(minor === undefined ? {} : { protocol: { major: 0, minor } }) } : null)
     .on("remote_call", async ({ method, params }) => {
       const answer = await daemon.dispatch(String(method), params);
       if ("error" in answer) throw new Error(answer.error.message);

@@ -979,6 +979,73 @@ model and the machine allow (`imperium-local/src/context.rs`):
   such a model until it is measured again. The Local models page shows the layers on the GPU (*36/36 layers on
   GPU*) and says when the rest run on the CPU.
 - **Mixture-of-experts: experts first, then context (MOE-PERF/S1a, `moe_context_policy`).** The rule above holds for a dense model, whose layers all stay on the GPU. For a MoE model "every layer on the GPU" is true even when `--n-cpu-moe N` leaves the experts of the first `N` layers in RAM, and every expert layer left there is CPU work on each token. Growing the pool therefore costs experts, not layers: on the owner's card the logged loads of Qwen3-Coder-30B-A3B (`loading local model`, 15-16 December) show `cpu_moe_layers=48` (every expert in RAM) at pools of 102k to 111k tokens and about 16 tokens per second decoding. Each expert layer is worth about 3,600 tokens of KV on that model. The per-model setting `moe_context_policy` chooses: `context` (the default, for a long memory) lets the ceiling grow as far as all layers stay on the GPU, spilling experts to make room; `speed`, for users who prefer decode speed, stops the ceiling where the next token of context would move another expert layer to RAM beyond the split at 65,536 tokens (`moe_fit::MOE_MIN_CONTEXT`, capped by the model's own context). On a card where 65,536 tokens do not fit with the layers whole, `speed` holds nothing back and gives what `context` gives. The context is one pool shared by every slot (agents share it), so the floor is the pool, not each agent's share. An explicit `context` or a fixed `pool_tokens` always wins over the policy and is never clamped by it. Planned, not measured, from planner fixtures (15 GiB free VRAM, 40 GB RAM): Qwen3-Coder-30B-A3B Q4_K_M ceiling 150,964 tokens with 48 expert layers in RAM under `context`, against 68,344 with 25 under `speed`; Qwen4-35B-A3B Q3_K_M 262,144 with 19, against 79,564 with 9 (see the `moe_fit` tests). The fixture is optimistic: the owner's logged Qwen3-Coder loads put all 48 layers' experts in RAM at 106k, where the fixture says 37. Measured on the owner's RTX 5080 (llama-bench b12180, `-ngl 99`, 64 generated tokens, empty context, 2 runs, high variance): Qwen3-Coder-30B-A3B Q4_K_XL decodes 30.5 +- 7.2 tokens per second with `--n-cpu-moe 48` (what the planner chose at a 106k pool) and 54.7 +- 13.5 with 25 (the `speed` split at 68k). This measures the expert split only, not the daemon with a loaded context; GPU and CPU utilisation and the end-to-end run under the daemon are not recorded yet. Planned, not measured, for the 35B hybrid model of #876 (Q3, 41 layers) on a 16 GB card with 13,110 MiB free, with every layer on the GPU either way: `context` gives a pool of 411,622 tokens with the experts of all 41 layers in RAM, `speed` one of 82,939 tokens with the experts of 18 of them on the GPU. The desktop model settings dialog has no row for it yet (set it in the config file or through `models.config`).
+- **Balanced: the whole window, and only the memory that is used
+  (`moe_context_policy = "balanced"`).** Agents plan with the window `context` gives, before a
+  load, after it and through every change of the pool; what moves is the pool the server
+  reserves. It starts at a working size, grows when one call needs more, and gives the memory
+  back to experts while nobody uses the model. The policy counts for a llama.cpp model with
+  `context`, `pool_tokens`, `initial_pool` and `cpu_moe_layers` left to Imperium, on a machine
+  with exactly one GPU of 2 GiB or more and memory of its own, whose layers all fit the GPU
+  beside the whole window while some experts do not. Everything else (a dense model, one that
+  fits whole, the CPU lane, unified memory, vLLM, a tuned profile or a tuning run) is launched
+  as under `context`.
+  - *Start.* The largest pool up to 131,072 tokens that keeps at least three quarters of the
+    expert layers a pool of 65,536 leaves on the GPU, then as many tokens as cost no further
+    expert layer (`moe_fit::balanced_pool`). Planned, not measured: the 35B model above starts
+    with 138,195 tokens and 15 of 41 expert layers on the GPU, for a window of 411,622. A model
+    loaded for a call that needs more starts with a quarter more than that call needs: a history
+    of 200,000 tokens loads it once, with about 266,000. Calls that arrive while it loads are
+    counted before the load is planned, and do not change it after.
+  - *One call larger than the pool* restarts the model with at least twice the pool. The running
+    calls finish first; everyone else waits outside the queue meanwhile, **also calls that would
+    fit**, because llama-server cannot resize its cache while it runs. The running calls get 30,
+    60, 120 and then 240 seconds; for 15 seconds between these every call is let through, since
+    a running call may be waiting for one that is held back. The call itself never runs on the
+    pool it does not fit. **Limit:** beside replies that run past all four attempts it waits its
+    `max_wait_s` (600 s by default) and fails with a message that says so; the conversation is
+    kept, and sending the message again starts over.
+  - *Several calls that fit one by one but not together* never restart it. They queue for tokens,
+    and a call that has waited 60 seconds gets its turn: nobody else takes tokens during the
+    same four attempts.
+  - *While the model is idle* (no call, nothing queued, no agent in a turn, and at least 3
+    minutes before its idle unload) its pool moves at most once in 30 minutes: up after 2
+    minutes, when a conversation of the last hour has filled more than 7/8 of it, so that its
+    next message does not wait for the growth (not when no pool that fits now would hold that
+    conversation); down after 5 minutes, when the pool is at least
+    10 minutes old and a smaller one puts at least a quarter and at least three more expert
+    layers on the GPU. A shrink keeps twice the largest call of the last hour whose session has
+    not ended, so it is not undone by the next message. **Limit:** a message sent during such a
+    reload waits for it (the session shows the model loading, or its memory growing).
+  - *Another model beside it gives way first.* A call that needs a larger pool counts the memory
+    of every loaded model nobody generates on, and what the local whisper holds: they are
+    swapped out (or asked to let go) before any window shrinks, under the usual
+    [residency rules](#residency-controller-implemented). The same holds when the model is loaded
+    for a waiting call: its pool is not cut below what that call needs while an idle model could
+    make the room. When the pool is cut to fit beside an idle model because the waiting call fits
+    there, the window stays whole: the idle model gives way at the call that needs more. A model
+    that is generating stays, and growing ahead of a call that has not
+    come swaps nothing out.
+  - *When a larger pool is not to be had*, because another program or a generating model holds the
+    GPU memory or a larger pool did not start, **the window really is smaller**: it is the pool
+    there is, the agents compact to it, and each is told once, in a turn run by a Ratio harness as
+    in any other: "The context window of X is now N tokens (was M), because of the memory free
+    now." The memory is looked at again after a minute, and the
+    same notice tells of the window coming back. A size that did not start is not tried again
+    for an hour or until the model's settings change; the model goes back to the last pool that
+    ran, the waiting call goes on, and the failure does not count towards calling the model
+    unusable. A larger pool whose start loses the GPU, or is the third crash within a minute,
+    pauses the model as any such start does. Nothing is started again by itself then, and the
+    user's test begins with the last pool that ran.
+  - *A call that is cancelled* while the model drains for it takes the growth with it: the model
+    keeps its pool and takes calls again at once.
+  - *A prompt the server refuses* at the size of the pool (the estimate was too low) is sent
+    again once with the size the server counted, which grows the pool; nothing is compacted. The
+    [local API](#openai-compatible-local-api-implemented), which only estimates its prompts, does
+    the same. A refusal at the window compacts as before. The context breakdown shows the window
+    (`context_window`) and the server's pool (`allocated_context`) as separate numbers.
+  - The log has a line at every sizing, growth, fallback and load (`sized the balanced KV pool`,
+    `loaded with a balanced KV pool`) with the pool, what it was sized for and the seconds;
+    `model.residency` events carry the reasons.
 - **Slots are not reservations.** With `--kv-unified` every sequence takes cells from the one
   pool as it needs them, so `--parallel` itself costs almost nothing (a little per-slot state).
   Models start with a high slot ceiling (`slots`, also written `max_slots`, default the larger of
@@ -1032,6 +1099,8 @@ model and the machine allow (`imperium-local/src/context.rs`):
     a minute (10 minutes after a growth that did not take). It restarts with the pool it would be
     loaded with now (swap reason `grow`): the queued call restarts it, or with none queued it is
     loaded again at once.
+  - A model under the `balanced` policy (above) follows that rule instead of its fill, which
+    counts the slots of sessions that have ended.
   - The thresholds are constants in `imperium_local::elastic`; no setting changes them. A pool
     fixed by `pool_tokens`, and vLLM's own cache, are never resized this way. A model that is
     unloaded or has its pool shrunk is remembered with the pool it needed ([idle unload](#idle-unload)).
@@ -1641,6 +1710,26 @@ baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
   (best effort: on Windows a folder a running server holds cannot be deleted and stays; on Linux
   a process running from it or with it as its working directory keeps it; on macOS none is
   removed). `imperium runtime ncm status` shows the approved build.
+- **A released build.** `imperium runtime ncm install` (and `update`, `remove`) work at a
+  terminal only, with no `--yes`. Imperium ships a pin (`ncm_pin.json`: the repository, the
+  release, each archive's SHA-256 and the releases withdrawn since). It pins no release yet, so
+  `install` refuses and nothing is fetched. An archive is used only when it hashes to the pin and
+  to the digest GitHub publishes, and it is unpacked by the llama.cpp installer's extractor. Every
+  file of the build is recorded with its hash; each launch opens them all through handles held
+  while the server runs and refuses a changed, missing or extra file, and a withdrawn release.
+  Nothing updates by itself: with `runtime.ncm.update = "ask"` `status` names a newer pinned
+  release. A build approved with `use` comes before an installed one. `scripts/ncm-pin.mjs`
+  writes a pin from archives and their attestations, and fails on a missing attestation or
+  another signer.
+- **The deployment package.** `house_models.json` holds the one approved package served as
+  `princeps`: its files with their addresses and SHA-256, the `ncm-server` release, the context
+  and the memory it needs. It holds none yet. `models.house` offers a package only when every
+  file has a source; `models.install_house` (the user's own call, like `models.download`)
+  downloads it into `<download folder>/house/princeps/`, deleting a file that does not hash.
+  A file in that folder loads only when every file still matches, on the
+  named release and within its context. Knowledge agents prefer a `princeps` row, then Emperor,
+  unless `routing.knowledge_model` or a rule says otherwise. A model of the user's own that is
+  called `princeps` loads as any of their models does.
 - **Trust anchor.** The design rests on the data folder, and its protection is in place
   (#304, #330): `<data>/runtimes/` (`ncm-server/user.json` and the copies included) is refused to
   agent file tools in every mode, and a command line naming it asks every time in modes that
@@ -1795,7 +1884,7 @@ scheduler decides it as part of its plan:
   `expert_first_layer`); `models.hf_files` and `models.recommend` give the fit
   `gpu_experts_in_ram` with `cpu_moe_layers` when the model fits only that way, ranked between
   `gpu` and `partial`.
-- **Setting `moe_context_policy`.** Per model, beside `cpu_moe_layers` (`"context"`, the default, or `"speed"`; `LocalLaunchSettings.moe_context_policy` in `models.set_config`, reported in effect by `models.config`): what gives way when the KV pool and the experts compete for VRAM; see "Mixture-of-experts: experts first, then context" above.
+- **Setting `moe_context_policy`.** Per model, beside `cpu_moe_layers` (`"context"`, the default, `"speed"` or `"balanced"`; `LocalLaunchSettings.moe_context_policy` in `models.set_config`, reported in effect by `models.config`): what gives way when the KV pool and the experts compete for VRAM; see "Mixture-of-experts: experts first, then context" above.
 
 ### Memory estimate calibration (implemented)
 
@@ -2065,7 +2154,8 @@ order:
 
 `models.list` and `models.local` rows carry `reasoning`, and session summaries carry `effort` and
 whether the session's model can reason. Each endpoint gets the effort in its own form, chosen by
-its host (every endpoint speaks Chat Completions):
+its host (every endpoint of the default kind speaks Chat Completions; for `kind = "anthropic"` see
+[below](#anthropics-messages-api-kind--anthropic)):
 
 | Backend | What is sent |
 |---|---|
@@ -2076,6 +2166,50 @@ its host (every endpoint speaks Chat Completions):
 | DeepSeek (`deepseek.com`), Mistral (`mistral.ai`) | nothing: no effort control is known |
 
 On Claude 4.7 and later, the 5 family and Mythos Preview, which decide how much to think themselves, the session summary names the effort as `default` (the selector reads *sent as the model's default*) and the request still carries the budget, which they ignore.
+
+### Anthropic's Messages API (`kind = "anthropic"`)
+
+An endpoint with `kind = "anthropic"` and a `base_url` ending in `/v1` is called over Anthropic's
+Messages API (`POST /v1/messages`, API version `2026-10-21`) instead of its OpenAI-compatible
+endpoint. An endpoint of the default kind on `anthropic.com` is called the same way, with no
+config change; other hosts are unchanged. An eval run that sets extra body fields stays on the
+OpenAI-compatible endpoint, whose fields those are.
+
+```toml
+[endpoints.claude]
+base_url = "https://api.anthropic.com/v1"
+kind = "anthropic"
+```
+
+- The effort goes as `output_config.effort`, from a table of what each model takes: `max` is sent as
+  `high` to Claude Opus 4.5, and Claude Sonnet and Haiku 4.5 and older get no effort.
+- Claude 4.6 and later, and models the table does not know, are asked for adaptive thinking with a
+  summarized display; 4.5 and older get the thinking budget of the table above, left out on a
+  forced tool call and in a tool loop whose earlier thinking is not at hand. Without an effort
+  nothing about thinking is sent.
+- Thinking blocks are sent back unchanged on later requests of the same conversation. They are
+  kept in the daemon's memory only, never in the journal, exports or logs, up to 512 replies and
+  16 MiB, so after a restart the earlier reasoning is gone. A text-only reply gets its blocks back
+  only while the history before it is unchanged. On models that check what came before a block
+  (Claude 5.1, 5.2, 5.5 and 5.6, and Haiku 5.5) the request asks for blocks that no longer fit to
+  be dropped (beta `thinking-binding-controls-2026-08-01`), since Imperium compacts history and
+  loads tools mid-session. A request whose blocks are refused is sent once more without them.
+- A forced tool choice becomes `auto` on the models that refuse one (Claude 5.1, 5.2, 5.5 and 5.6,
+  but not Haiku 5.5) and on models the table does not know.
+- A structured reply's schema goes as `output_config.format`. If the server refuses it (an older
+  model, or a schema outside what structured outputs take), the request is sent once more without
+  it and the reply is not reported as schema-enforced.
+- No temperature or other sampling field or log probability is sent: the API refuses or lacks
+  them.
+- `max_tokens` is required: the call's own, else the model's largest output, else 32,000; a refused
+  limit or effort is retried once lower or without, as above.
+- The key is sent in `Authorization` to the configured host only; redirects are not followed.
+- A request with tools asks for prompt caching: the whole request (`cache_control` at the top)
+  and the system prompt. A call without tools asks for none. Cache writes and reads count in the
+  prompt tokens. With `input` and `output` prices set, a write is priced at 1.25 times the input
+  price and a read at 0.1 times (0.05 on Claude Opus and Sonnet 5.5 and 5.6, 0.025 on Fable and
+  Mythos 5.1 and 5.2) unless `cache_write_usd_per_mtok` or `cached_input_usd_per_mtok` says
+  otherwise. Claude Haiku 5.5's higher price above 100,000 prompt tokens is not modelled.
 
 A Ratio profile's calls carry what its program asks: `opts.thinking` and `opts.effort` of the call,
 else the frame's `thinking` and `effort`. `thinking: { off: true }` and a `budget_tokens` of 0 turn
@@ -2089,13 +2223,14 @@ thinks as its provider has it by default:
 - a call to another model than the agent's own (an alias the program names);
 - a call whose reply the program caps (`max_tokens`), since the thinking would take the answer's
   room;
-- on OpenRouter, Imperium Cloud and Anthropic, a call with a schema, a tool choice or sampling
-  settings, which may be refused beside a thinking option; on Anthropic also any call with a reply
-  limit.
+- on OpenRouter and Imperium Cloud, a call with a schema, a tool choice or sampling settings,
+  which may be refused beside a thinking option. Over Anthropic's Messages API these calls get it:
+  no sampling setting is sent there and the schema goes beside the effort.
 
-A program that asks for what the endpoint does not take gets a notice once a session: Anthropic's
-form is a thinking budget, which refuses the temperature most programs set, so an effort a program
-asks for is not sent there.
+A program that asks for what the endpoint does not take gets a notice once a session. Over the
+Messages API the effort a program asks for is sent as `output_config.effort` (a thinking budget
+for 4.5 and older); `thinking: { off: true }` sends nothing to a model that thinks only when
+asked, and low effort to Claude 5 and later.
 
 A server that refuses a request because of its effort (HTTP 400, 404 or 422 with an error about
 reasoning or thinking: some models that reason take no effort, or not every level) is sent it once
@@ -2139,6 +2274,13 @@ when that is more.
   suffer, choose a higher effort first, then raise the setting.
 - **A model that thinks on** although thinking is off (its template has no switch) fails the call
   with a message that names the settings. There is no third request.
+- **A program's own loop watch** (`model.generate_watched`, local models only). Ratio's detector
+  reads the reasoning in memory as it streams. A repeating block stops the request, or ends it and
+  sends it once more with thinking off and none of the reasoning, as the program's policy says; a
+  resample adds its seed offset and temperature delta. A watched call is not ended by the repeat
+  check above, though the token limit still holds, and `agents.loop_detection` does not turn the
+  watch off. No reasoning text reaches a notice, the tape or the journal. On a hosted model the
+  call is `Unsupported`.
 - **A program's own cap** (`thinking.budget_tokens`) counts too: the lower of the two applies.
 - Only reasoning the server reports as such (`reasoning_content`) is counted. Thinking that a
   server leaves in the reply text is bounded by the reply limit.
@@ -2328,6 +2470,13 @@ permissions as before.
 
 Notices appear where the task starts, in the same place as other session notices (the desktop
 app's session view, `imperium chat`); there is no protocol change.
+
+## Resource caps of local model servers (implemented)
+
+A local server starts in a cap unit of the `model` class. The cap comes from the residency planner's
+estimate, and `limits.models.mode` is `warn` by default: nothing is stopped, a crossing is reported
+once. What it takes to move to `enforce` is in
+[resource caps](05-tools-and-isolation.md#moving-model-caps-to-enforce).
 
 ## Local models are off by default (implemented)
 
@@ -2682,6 +2831,20 @@ at most 30 minutes unless `--minutes` says otherwise, and can be cancelled. The 
 the model file, the runtime build or the hardware changes. `models.local.tuned_profiles = false`
 ([10](10-configuration.md)) loads every model as your own settings say and keeps the profiles.
 
+## Local model checks (implemented)
+
+`models.check` runs one step of a check on a llama.cpp GGUF model; vLLM and NCM models answer
+"not checked". `header` reads context, architecture, quantisation, the chat template, whether it
+mentions tools, its tool-call format and thinking tags. `preview` asks the planner where the model
+would go at its context; nothing loads. `smoke` runs only on the user's own ask, and only with
+`models.local.enabled` on: it loads the model as a background call, makes one scripted tool call
+(the tool is never run, the reply is only compared) within 60 s of the load, and records decode
+and prefill speed. When loading would unload another model it answers `needs_eviction` unless the
+call says `evict`. A failed step never changes whether the model is listed or usable. Results are
+saved in `<data>/model-checks.json` per model file and runtime build; a missing or unreadable file
+reads as not checked. A saved smoke failure also comes back with the other steps, its reason
+prefixed `smoke test:`. `imperium models check <id>` shows the three steps.
+
 ## Cost accounting
 
 Every call records prompt, cached, and completion tokens, latency, time-to-first-token,
@@ -2721,3 +2884,30 @@ reply, claimed only when the schema was written), so a caller never takes a drop
 applied one: a Ratio program that asked for a temperature, another sampling field or log probabilities a
 model's client does not apply is told so by a notice, once per session. A request that sets none of this is sent
 exactly as before.
+
+## Imperium Cloud hard caps
+
+Calls to `imperium:` models are held against local caps per session, per day and per month, in the
+account's currency. Confirming a sign-in writes 1, 5 and 25. Before each call is sent its worst
+case is held: the estimated prompt at the input price plus `max_tokens` (the model's largest reply
+when the caller gives none) at the dearer of the output and reasoning prices. When the gateway's
+charge arrives the hold becomes that charge; a call that ends with no usage keeps its worst case.
+A call that would pass a cap is a budget stop, never a reason to use another model. With a cap set,
+a model with no price in the cached catalogue is refused.
+
+The caps are in `<data>/cloud/limits.json`, signed with a key in the keychain
+(`imperium.cloud.limits_key`), and the spend in `<data>/cloud/spend.json`. A missing, unsigned or
+altered caps file blocks every Imperium Cloud call until the caps are set again with
+`cloud.set_limits`, which then takes the same approval as raising one. Restoring an older signed
+copy of the file is not detected; the account's caps in the cloud cover that.
+
+The local OpenAI-compatible API neither lists nor serves `imperium:` models until
+`allow_local_api` is set in the caps, which takes the gate; a program holding an API token cannot
+set it. An allowed call is numbered with `Imperium-Request-Id`, held at its worst case under the
+caps (each request counts as its own session for the per-session cap) and under the `api` source
+budgets, sent with `max_tokens`, never retried, and booked at the gateway's charge. A stream that
+ends, or a client that disconnects, with no usage keeps the worst case.
+
+The desktop signs in and out from Settings, Imperium Cloud: it shows the same disclosure as
+`imperium cloud login` and sends `accepted_disclosure` only after the user accepts it. A session on
+an `imperium:` model is marked **Cloud** in its header.

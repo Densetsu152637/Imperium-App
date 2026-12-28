@@ -64,6 +64,10 @@ pub struct RedactionOptions {
     /// refused when their bytes hold a known secret.
     #[serde(default)]
     pub include_binary: Vec<String>,
+    /// Findings to leave as they are, by the `id` of their span in a dry run. Naming a `certain`
+    /// one fails the call.
+    #[serde(default)]
+    pub keep: Vec<String>,
 }
 
 /// What kind of text the redaction pass replaced.
@@ -107,6 +111,11 @@ pub struct RedactionCount {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct RedactionSpan {
+    /// Names the finding in `keep`: the same for the same text anywhere in the session, and only
+    /// while the session is as it was. Empty from a daemon that does not name findings, and such
+    /// a finding cannot be kept.
+    #[serde(default)]
+    pub id: String,
     /// Where it was, such as `event 12` or `artefact notes.txt`.
     pub place: String,
     pub class: RedactionClass,
@@ -247,6 +256,12 @@ pub struct PermissionEnvelope {
     pub expires_at_ms: u64,
 }
 
+/// The first protocol whose daemon reads [`SessionCreateParams::escalation`].
+pub const ESCALATION_FLAG_PROTOCOL: crate::ProtocolVersion = crate::ProtocolVersion {
+    major: 0,
+    minor: 131,
+};
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SessionCreateParams {
@@ -296,6 +311,7 @@ pub struct SessionCreateParams {
     /// configuration, and only the user selects one (`-32005` to anyone else). Added in 0.103.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    #[serde(rename = "profile", alias = "harness")]
     pub harness: Option<String>,
     /// Ask for the session's caller key (`SessionCreateResult.caller_key`): the right to allow
     /// this session's permission requests, and only this session's, from any later connection
@@ -346,6 +362,11 @@ pub struct SessionCreateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub worktree_strict: Option<bool>,
+    /// Allow this run to escalate to Consul (`--escalation`); absent is off. A client sends it only
+    /// to a daemon of [`ESCALATION_FLAG_PROTOCOL`] or later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub escalation: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -505,5 +526,18 @@ impl EnvironmentRuntime {
             EnvironmentRuntime::Docker { container, .. } => container.is_some(),
             EnvironmentRuntime::Wsl { .. } | EnvironmentRuntime::Ssh { .. } => true,
         }
+    }
+}
+
+#[cfg(test)]
+mod redaction_span_tests {
+    #[test]
+    fn a_span_from_an_older_daemon_has_no_id() {
+        let span: super::RedactionSpan = serde_json::from_value(serde_json::json!({
+            "place": "event 1", "class": "secret", "strength": "certain",
+            "what": "a token", "before": "", "after": "",
+        }))
+        .unwrap();
+        assert!(span.id.is_empty());
     }
 }

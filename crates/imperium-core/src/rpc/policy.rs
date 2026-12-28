@@ -1,4 +1,6 @@
+use super::sessions::queue_full_error;
 use super::*;
+use crate::agent_store::status_list::AgentsStatusList;
 use crate::approvals::RespondError;
 
 impl Connection {
@@ -24,6 +26,33 @@ impl Connection {
                     crate::permissions::get(&self.state)
                 })
             }
+            PermissionsScopedGet::NAME => call::<PermissionsScopedGet>(c.params.take(), |params| {
+                crate::permissions::scoped_get(&self.state, params)
+            }),
+            PermissionsScopedSet::NAME => call::<PermissionsScopedSet>(c.params.take(), |params| {
+                self.user_only_widening(false, "change the permission rules")?;
+                crate::permissions::scoped_set(&self.state, params)
+            }),
+            PermissionsBlocks::NAME => call::<PermissionsBlocks>(c.params.take(), |params| {
+                let session = self.state.session(&params.session_id).ok_or_else(|| {
+                    ErrorObject::new(codes::INVALID_PARAMS, "no such session".to_string())
+                })?;
+                Ok(PermissionsBlocksResult {
+                    blocks: session.blocked_calls(),
+                })
+            }),
+            // A yes to a blocked call is an approval: the user's own.
+            PermissionsApproveBlock::NAME => {
+                call::<PermissionsApproveBlock>(c.params.take(), |params| {
+                    self.user_only_widening(false, "approve a blocked call")?;
+                    let session = self.state.session(&params.session_id).ok_or_else(|| {
+                        ErrorObject::new(codes::INVALID_PARAMS, "no such session".to_string())
+                    })?;
+                    Ok(PermissionsApproveBlockResult {
+                        approved: session.approve_block(&params.block_id),
+                    })
+                })
+            }
             // The permission rules say what agents may do without asking: changing them is the
             // user's own call, never an agent's command that holds the token.
             PermissionsSet::NAME => call::<PermissionsSet>(c.params.take(), |params| {
@@ -32,8 +61,11 @@ impl Connection {
             }),
             PermissionsAddRule::NAME => call::<PermissionsAddRule>(c.params.take(), |params| {
                 // Deny wins over ask and ask over allow, so a deny or ask rule only narrows and
-                // anyone may add one; an allow rule is the user's own.
-                if params.rule.action == imperium_protocol::permissions::RuleAction::Allow {
+                // anyone may add one. An allow rule is the user's own, and so is an ask rule that
+                // would replace a saved deny for the same tool and pattern.
+                if params.rule.action == imperium_protocol::permissions::RuleAction::Allow
+                    || crate::permissions::replaces_a_deny(&self.state, &params)?
+                {
                     self.user_only_widening(false, "add a permission rule")?;
                 }
                 crate::permissions::add_rule(&self.state, params)
@@ -43,7 +75,8 @@ impl Connection {
             }),
             // Starting an agent's suggested work runs that persistent agent: the user's own call.
             InitiativeStart::NAME => call::<InitiativeStart>(c.params.take(), |params| {
-                self.user_only_widening(false, "start an agent's suggested work")?;
+                // A phone reaches this only with the `resume` scope: the method list is the limit.
+                self.user_only_widening(true, "start an agent's suggested work")?;
                 crate::initiative::start_suggestion(&self.state, params)
             }),
             InitiativeDismiss::NAME => call::<InitiativeDismiss>(c.params.take(), |params| {
@@ -54,6 +87,32 @@ impl Connection {
                 self.user_only_widening(false, "start an agent's review")?;
                 crate::initiative::review_now(&self.state, params).map(|()| Accepted {})
             }),
+            // What a paired phone lists: no role text, permissions or folder paths.
+            AgentsStatusList::NAME => call::<AgentsStatusList>(c.params.take(), |_| {
+                Ok(crate::agent_store::status_list::list(&self.state))
+            }),
+            // As `initiative.notice`: the user's own business, not a phone's.
+            NoticesList::NAME => call::<NoticesList>(c.params.take(), |p: NoticesListParams| {
+                let agents: Vec<String> = (self.state.environments().list().into_iter())
+                    .flat_map(|env| env.agents.into_iter().map(|agent| agent.id))
+                    .collect();
+                Ok(NoticesListResult {
+                    notices: crate::agent_store::notices::list(
+                        self.state.data_dir(),
+                        &agents,
+                        p.unread_only,
+                    ),
+                })
+            }),
+            // Marking a notice read takes it out of the user's sight.
+            NoticesMarkRead::NAME => {
+                call::<NoticesMarkRead>(c.params.take(), |p: NoticesMarkReadParams| {
+                    self.user_only_widening(false, "mark notices read")?;
+                    crate::agent_store::notices::mark_read(self.state.data_dir(), &p.ids)
+                        .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
+                    Ok(Accepted {})
+                })
+            }
             ProjectList::NAME => call::<ProjectList>(c.params.take(), |_: ProjectListParams| {
                 Ok(ProjectListResult {
                     agents: self
@@ -72,6 +131,14 @@ impl Connection {
                 call::<ProjectMessage>(c.params.take(), |params: ProjectMessageParams| {
                     // A project agent runs on its own: telling it what to do is the user's call.
                     self.user_only_widening(false, "message a project agent")?;
+                    if self
+                        .state
+                        .project_agents()
+                        .get(std::path::Path::new(&params.project))
+                        .is_some_and(|agent| crate::state::queue_full(&agent, None))
+                    {
+                        return Err(queue_full_error());
+                    }
                     Ok(ProjectMessageResult {
                         delivered: self
                             .state
@@ -80,16 +147,78 @@ impl Connection {
                 })
             }
             ApprovalList::NAME => call::<ApprovalList>(c.params.take(), |_: ApprovalListParams| {
-                Ok(ApprovalListResult {
-                    approvals: self.state.approvals().list(),
-                })
+                let mut approvals = self.state.approvals().list();
+                for card in &mut approvals {
+                    // What `approvals.respond` below refuses a phone whatever it answers.
+                    card.computer_only = card.kind == crate::cas_setup::APPROVAL_KIND
+                        || card.kind == crate::media_sidecar::APPROVAL_KIND
+                        || card
+                            .session_id
+                            .as_deref()
+                            .is_some_and(|id| self.state.is_scheduled_session(id));
+                }
+                Ok(ApprovalListResult { approvals })
             }),
             ApprovalRespond::NAME => {
                 call::<ApprovalRespond>(c.params.take(), |params: ApprovalRespondParams| {
                     // Approving is the user's own call, or a paired phone's (its `approve`
                     // scope); declining narrows, so anyone may.
+                    let scheduled = self.state.approvals().list().iter().any(|card| {
+                        card.id == params.id
+                            && card
+                                .session_id
+                                .as_deref()
+                                .is_some_and(|id| self.state.is_scheduled_session(id))
+                    });
+                    if scheduled {
+                        self.user_only_widening(false, "answer a scheduled run's request")?;
+                    }
                     if params.approve {
                         self.user_only_widening(true, "approve a request")?;
+                        // A schedule is approved by the user, never by a paired phone.
+                        let schedule = self.state.approvals().list().iter().any(|card| {
+                            card.id == params.id && card.kind == crate::scheduler::APPROVAL_KIND
+                        });
+                        if schedule {
+                            self.user_only_widening(false, "approve a schedule")?;
+                        }
+                    }
+                    // A download the user consents to is answered by the user, not a phone.
+                    if self.state.approvals().list().iter().any(|approval| {
+                        approval.id == params.id && approval.kind == crate::cas_setup::APPROVAL_KIND
+                    }) {
+                        self.user_only("answer the maths tool's setup")?;
+                    }
+                    // Only the yes starts the download: a phone may still decline it.
+                    if params.approve
+                        && self.state.approvals().list().iter().any(|approval| {
+                            approval.id == params.id
+                                && approval.kind == crate::media_sidecar::APPROVAL_KIND
+                        })
+                    {
+                        self.user_only("answer the media sidecar's setup")?;
+                    }
+                    if params.approve
+                        && self
+                            .state
+                            .approvals()
+                            .list()
+                            .iter()
+                            .any(|approval| approval.id == params.id && approval.kind == "question")
+                    {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            "a question cannot be approved here; answer it in its session, or \
+                             decline it",
+                        ));
+                    }
+                    // What is said with a decline reaches the model: the user's own words.
+                    if let Some(comment) = params
+                        .comment
+                        .filter(|comment| !params.approve && !comment.trim().is_empty())
+                    {
+                        self.user_only_widening(true, "comment on a declined request")?;
+                        self.state.approvals().set_comment(params.id, comment);
                     }
                     // A paired phone may approve or decline a reply, not write its text.
                     if params.text.is_some() && self.allowed.is_some() {
@@ -113,6 +242,7 @@ impl Connection {
                     .map(|scheduler| scheduler.list())
                     .unwrap_or(ScheduleListResult {
                         schedules: Vec::new(),
+                        paused: None,
                     }))
             }),
             ScheduleRun::NAME => {

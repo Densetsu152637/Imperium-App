@@ -48,7 +48,7 @@ impl Cancel {
         self.0.load(Ordering::SeqCst)
     }
 
-    fn check(&self) -> Result<(), ToolError> {
+    pub(crate) fn check(&self) -> Result<(), ToolError> {
         if self.is_set() {
             return Err(ToolError::Io("the search was stopped".into()));
         }
@@ -346,6 +346,7 @@ pub(crate) fn glob_files(
         .take(scope.max_results)
         .map(|file| workspace.display(&file.full))
         .collect();
+    crate::hits::record(page.iter().cloned());
     Ok(glob_text(pattern, scope, total, &page, &walked.notes()))
 }
 
@@ -417,6 +418,7 @@ pub(crate) fn grep_files(
         cancel.check()?;
         if !hits.is_empty() {
             let shown_path = workspace.display(&file.full);
+            crate::hits::record([shown_path.clone()]);
             truncated = print_hits(&mut out, &shown_path, &lines, &hits, context);
             if truncated {
                 break;

@@ -416,7 +416,7 @@ class Driver:
         raise Failed(f"no element {selector!r} containing {text!r}: {self.page()}")
 
     def page(self) -> str:
-        """The visible text of the Plugins window, for a failure message."""
+        """The visible text of the open window, for a failure message."""
         return self.js(
             "const d = document.querySelector('[role=dialog]'); return d ? d.innerText.slice(0, 1500) : document.body.innerText.slice(0, 500);"
         )
@@ -873,7 +873,7 @@ def main() -> None:
             set_action_file(True)
 
         def plugins_window() -> None:
-            """The Plugins window's trust UI, end to end: install, approve (polkit), enable and
+            """The Extensions window's plugin trust UI, end to end: install, approve (polkit), enable and
             disable for one environment and for the user, update (withheld until approved
             again), uninstall and undo. Each step is checked through `imperium plugin list`."""
             nonlocal agent
@@ -884,8 +884,10 @@ def main() -> None:
                 driver.ui_click("button", "Skip tour", limit=20)
             except Failed:
                 log("no first-run tour was showing")
-            driver.ui_click('button[aria-label="Plugins"]')
-            driver.ui_wait("[role=dialog]", "Plugins")
+            # Plugins are a tab of the Extensions window, which opens on Connectors.
+            driver.ui_click('button[aria-label="Extensions"]')
+            driver.ui_click('[role=dialog][aria-label="Extensions"] [role=tab]', "Plugins")
+            driver.ui_wait('[role=tab][aria-selected="true"]', "Plugins")
 
             # Install: Browse, the plugin's detail, the trust view with what it runs.
             driver.ui_click('button[data-plugin-id="uix@' + MARKET_NAME + '"]')

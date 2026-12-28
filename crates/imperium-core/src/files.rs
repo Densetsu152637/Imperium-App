@@ -642,6 +642,7 @@ impl DaemonState {
     /// a page.
     pub async fn files_read(&self, params: FilesReadParams) -> Result<FileContent, FilesError> {
         let files = self.session_files(&params.session_id)?;
+        let root = params.root;
         // Spelling first: a refused path never reaches the file system.
         names::components(&params.path)?;
         self.record_daemon_folders();
@@ -680,6 +681,18 @@ impl DaemonState {
             content.write_refusal = Some(SAVES_OFF.to_owned());
             content.needs = None;
         }
+        // The editor asks while this is false: the folder the file is read from is not trusted,
+        // or was trusted by hand and not yet agreed to for language services.
+        content.project_trusted = (!files.remote)
+            .then(|| files.roots.get(root as usize))
+            .flatten()
+            .map(|found| {
+                crate::project_trust::lang_consent(
+                    self.paths(),
+                    &self.settings(),
+                    std::path::Path::new(&found.folder),
+                )
+            });
         Ok(content)
     }
 
@@ -837,6 +850,13 @@ pub mod testing {
     pub fn refuse_openat2(refused: bool) {
         super::open::testing::set(refused);
     }
+}
+
+/// What the folder at `path` is (links and junctions followed), in the form `open::identity`
+/// gives; `None` when it cannot be opened or the file system names no identity.
+pub(crate) fn folder_identity(path: &std::path::Path) -> Option<String> {
+    let dir = cap_std::fs::Dir::open_ambient_dir(path, cap_std::ambient_authority()).ok()?;
+    open::identity(&dir).ok()
 }
 
 #[cfg(all(test, target_os = "linux"))]

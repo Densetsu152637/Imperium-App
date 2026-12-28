@@ -177,3 +177,53 @@
 .worktree-reason + .worktree-reason {
   margin-top: var(--sp-1);
 }
+
+/* The Agents panel: totals, the main agent, cards and the collapsed strip. Nothing here moves. */
+.agents-totals,
+.agents-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+.agents-strip {
+  list-style: none;
+  padding: 0;
+}
+.agents-main {
+  margin: 0.5rem 0;
+  overflow-wrap: anywhere;
+}
+.agents-main dd {
+  margin: 0;
+}
+.agent-card .agent-row-main {
+  flex-wrap: wrap;
+}
+.agent-card-body {
+  display: flex;
+  flex-direction: column;
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.agent-bot {
+  flex: none;
+  border: 1px dashed currentcolor;
+  border-radius: var(--radius-xs);
+  padding: 0 0.25rem;
+  font-size: 0.75em;
+  text-transform: uppercase;
+}
+
+/* The cookie menu takes its own row, so its buttons are never cut. */
+.browser-cookies {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.browser-cookies button {
+  max-width: 100%;
+  white-space: normal;
+}

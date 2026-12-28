@@ -191,7 +191,7 @@ until clicked. A resumed session draws the same card.
 ### Free scroll while streaming (implemented)
 
 The session transcript and a subagent's log follow the newest output as the agent writes, while
-*Follow new output* (Settings → Chat) is on. Scrolling up by wheel, keyboard (Up, Page Up, Home,
+*Follow new output* (Settings → General) is on. Scrolling up by wheel, keyboard (Up, Page Up, Home,
 Shift+Space), touch, or the scroll bar stops following at once, even mid-stream, and from then
 on new text, tool groups opening or closing, and Markdown re-rendering leave the reader's place
 alone (the browser's scroll anchoring keeps what is on screen still). A drag of the scroll bar
@@ -277,6 +277,8 @@ session changed and puts it back or commits it:
   shared Notices; an empty review, a binary file and a session with nothing to review use the
   shared compact empty state, and the first read shows the delayed loading state. Rows wrap
   instead of scrolling sideways, diff lines included.
+
+  *Evidence for the pull request* lists the session's test, lint and build commands with their exit status (stale when files changed after, not run when denied or never run), a reading order of the changed files (permission, secret, auth, sandbox, migration and CI paths first, tests, docs and generated files last) and, for UI changes, the first and last browser screenshot. Its text is added to the pull request body unless switched off; screenshots are never attached. The daemon masks keys in the body.
 - **Rewind:** the history menu beside the picker rewinds to a checkpoint: the files, the files
   and the conversation, or only the conversation; a conversation rewind opens the new session it
   makes. Everything is disabled while a turn runs.
@@ -322,8 +324,10 @@ the others and follow the open session.
   page, and replaces the bar with Back, Forward, Reload, an address field, and *Give back to
   agent*. While the user drives, a click on the screenshot clicks that spot, typed characters
   and keys (Enter, Backspace, arrows, and the like) go to the focused element, and the wheel
-  scrolls the page, each through `session.browser_act`, which answers with a fresh screenshot
-  (no streaming; the page updates on interaction). Tab and Escape stay with the app so the
+  scrolls the page, each through `session.browser_act`, which answers with a fresh screenshot.
+  While the panel is on screen the active tab also streams to it: the app asks for one frame at
+  a time (`session.browser_pane`, JPEG up to 1280x900, about ten a second), so a slow window
+  drops frames, and a hidden or closed panel stops the stream. Tab and Escape stay with the app so the
   keyboard is never trapped. The agent's `browser_*` tools are refused with a message saying the
   user is driving until *Give back to agent*; `browser_control` events keep every client's
   panel in step. Open tabs show in the shared Tabs above the page (arrow keys, Home and End move
@@ -333,8 +337,8 @@ the others and follow the open session.
   tab on screen and the plus button opens a new one (`switch_tab`, `close_tab`, `new_tab` in
   `session.browser_act`). The strip wraps onto more rows and long titles end in an ellipsis, so
   the panel never scrolls sideways. Downloads are not shown here: the browser refuses them and the agent's
-  `browser_download` result tells the transcript what was saved. Both calls go through the app's
-  own `browser_control` and `browser_act` commands, not the webview's daemon connection: the
+  `browser_download` result tells the transcript what was saved. All these calls go through the app's
+  own `browser_control`, `browser_act` and `browser_pane` commands, not the webview's daemon connection: the
   daemon answers them only to the desktop app's process on its local socket, so a mod's page
   cannot drive the signed-in browser
   ([05](05-tools-and-isolation.md#the-browsers-debugger-pipe-and-profile-implemented)). Outside
@@ -347,7 +351,7 @@ the address field takes a row of its own. The preview frame keeps a white canvas
 
 ### Resources panel (implemented)
 
-The Resources panel (in Settings → Panels, closable and detachable like the others) shows what
+The Resources panel (in Settings → Appearance, closable and detachable like the others) shows what
 the machine and the sessions are using: CPU, RAM, and per GPU its utilisation and VRAM as bars
 with a two-minute sparkline each (hover a bar for per-core figures or swap), a table of the
 local models loaded, in use or idle, with placement (or the CPU lane), the most context one agent may use
@@ -381,7 +385,7 @@ Not yet: themes beyond light and dark.
 
 The **Files** panel reads one file of the open session at a time, read-only. It is closed by
 default (a layout saved before it existed has it closed once, then keeps the user's choice) and
-opens from Settings → Panels, the command palette (*Open Files*) and **Toggle files** (Ctrl+Shift+F,
+opens from Settings → Appearance, the command palette (*Open Files*) and **Toggle files** (Ctrl+Shift+F,
 rebindable). It follows the open session: switching away and back returns to the file that session
 had open. Nothing is read while it is closed or the daemon is away; the content on screen stays and
 is read again when the connection returns.
@@ -404,6 +408,29 @@ is read again when the connection returns.
   collapses or moves to the parent, Home and End, Enter opens a file and moves the keyboard to the
   viewer, Space opens it and stays in the tree; Escape in the viewer's text returns to the tree. A relist that removes the row the keyboard is on moves it to the nearest row before it. The
   open file's row is drawn selected.
+- **Editing and saving.** A file Imperium Core marks `writable` is edited in place (undo, find
+  and replace, Tab indents; F6, or Esc then Tab, leaves the editor). *Save file* (Ctrl+S,
+  rebindable) saves through the app's save relay with the hash that was loaded, keeping LF or CRLF
+  endings (a mixed file takes its majority); text over 4 MiB is not sent. A file that holds secrets
+  asks once while it stays open; a file that configures the agent asks on every save and shows the
+  change since the earlier version (`files.baseline`). A conflict says *Changed on disk* with
+  *Reload*; a refused save keeps the text and says why. A server's files, a capped view and a file
+  Core refuses are read-only, with the reason. Unsaved text lives in memory only.
+- **Tabs and editor settings.** Up to 20 tabs per session; over that the oldest saved one closes.
+  Only their places are kept (app-store document `editor`), never text. Closing an unsaved tab,
+  switching session or restarting asks *Save*, *Don't save* or *Cancel*; a window reload asks the
+  browser's own question. *New file* creates an empty file and refuses an existing name. Settings ->
+  Editor has auto save (off by default; a file that asks for a confirmation waits), line wrap and
+  tab width.
+- **Editor themes.** *Follow app*, or a VS Code theme imported from a file (at most 20, 1 MiB
+  each). Only hex colours for the background, text, four syntax groups and two diagnostics are
+  taken, set on the viewer alone; *Adjust for contrast* lifts failing colours to 4.5:1. No theme
+  ships yet.
+- **Changes from outside.** Tool results, window focus and a 2 s `files.stat` of the file on
+  screen (only while the window has focus) find them. Saved text is replaced, keeping the cursor,
+  with *Restore my save* when it overwrote one. Unsaved text is never touched: *Merge* (three-way by
+  lines), *Compare*, *Use file* or *Keep mine*. A busy file is retried once; a deleted one is
+  created again by *Save*.
 - **Reveal in folder.** In the ⋯ menu, for the open file, in the desktop app only. The webview
   names the session, the root index and the relative path; the app's own `reveal_file` command
   (`src-tauri/src/reveal.rs`, callable only from the app's own page in its own windows) refuses
@@ -430,7 +457,9 @@ is read again when the connection returns.
   and encoding (UTF-8, UTF-16 LE or BE) and the daemon's note (invalid bytes shown as U+FFFD). A
   binary file is a card with the daemon's reason. An image the daemon sniffs (PNG, JPEG, GIF, WebP,
   BMP, ICO) is drawn from a `data:` URL; one over 10 MiB, or in any other format, is a card.
-- **Caps.** Up to 4 MiB is loaded, in 1 MiB reads; a larger file shows its first 4 MiB and says so.
+- **Caps.** Up to 4 MiB is loaded: a text file of that size comes in one read, which names no offset or
+  length so that the daemon gives the editable one; a larger file is read in 1 MiB pages, shows its
+  first 4 MiB read-only and says so.
   Highlighting is off above 1 MiB or for a line over 10,000 characters.
 - **Markers.** Bidirectional controls, zero-width characters and control characters are drawn as
   visible `U+XXXX` markers named for assistive technology, and a notice counts the first two kinds
@@ -471,8 +500,7 @@ is read again when the connection returns.
   - Code blocks are highlighted into spans with the viewer's languages, up to 200,000 characters of code a file (the rest show plain). The preview is parsed again
     150 ms after the text changes; the source and preview scroll together, and a click on a block
     brings the source to its line.
-  - Not yet: the preview following typing, which waits for the editable buffer (plan 66 stage
-    E3a); today it follows the file when it is read again.
+  - The preview follows the editor's text as it is typed.
   - On Windows, a file or folder whose name ends in a dot or a space (possible on a WSL or Linux
     share such as `\\wsl.localhost\...`) is refused by the Files panel and the preview, because
     Windows would read the name as another one; names made only of dots and spaces are refused
@@ -487,7 +515,7 @@ is read again when the connection returns.
 
 ## Desktop server connections
 
-Open **Settings → Servers** to add, test, connect to, or remove a saved server profile. **Use local
+Open **Settings → Phone, servers and API** to add, test, connect to, or remove a saved server profile. **Use local
 daemon** returns the workspace to the daemon on this computer. The app remembers the selected
 profile name and opens a fresh authenticated connection after restart or Retry.
 
@@ -526,11 +554,20 @@ Worktrees panel, local search installs, the llama.cpp runtime, tuning, a model's
 Imperium Cloud models, and the phone, API, terminal, trusted project and runtime program settings.
 Change those on the server.
 
-What needs this computer is left out on a server too, with the reason: the Terminal panel,
-*Reveal in folder*, and attaching files with the paperclip or by dropping them. The app hands those
-files over as paths of this computer, which mean nothing on the server. Uploading them is a separate
-feature that is not built. A pasted image is uploaded and works, and so does `@` with a file of the
-project on the server.
+What needs this computer is left out on a server too, with the reason: the Terminal panel and
+*Reveal in folder*.
+
+Attaching works on a server. A pasted image, the paperclip and dropped files are uploaded in
+chunks of 512 KiB over the window's connection (`session.upload_start`, `upload_chunk`,
+`upload_finish`, `upload_cancel`), with a percentage on the chip; removing the chip cancels. For
+the paperclip and drops the app itself opens the dialog and records the paths from its own window
+event, reads only those regular files and sends each file's name, never its path. The server checks
+`sessions.attachment_max_mib` (asked first by the app, then at the start and on every chunk), finds
+the type from the content and treats the file as untrusted input. It keeps the copy under
+`attachments/<session>` in its data folder, readable by that session's agents, until the session is
+deleted. A cancelled or interrupted upload leaves nothing: partial files go when the connection
+ends and at daemon start. A server older than chunked uploads keeps the earlier refusal. The CLI
+and the phone app do not upload this way.
 
 Each draft belongs to the daemon it was written for. Switching to another drops an unsaved
 environment, model form, setting or mod lookup. An unsent first message is kept per daemon, and an
@@ -542,7 +579,7 @@ settings**.
 In the server package, an agent command in the default isolation tier cannot read
 `/run/secrets`, the daemon's data folder, `/run/imperium/endpoint.json` or the credential files
 `~/.ssh/id_*`, `~/.config/gh/hosts.yml` and `~/.git-credentials`. The operator mounts secrets
-read-only on the server. The Plugins window lists the required Docker secret paths and their
+read-only on the server. The Extensions window (Plugins tab) lists the required Docker secret paths and their
 availability.
 
 ## Shell
@@ -567,7 +604,7 @@ the queue, waits, tool calls, attachments, the transcript's follow-scroll and vo
 model configuration dialog and its forms, telemetry and budgets), `environments/` (the
 environment window, icons, the environments hook and the lookup by id), `settings/` (the
 Settings window, one file per section, the app settings and the shortcuts), `connectors/` (the
-Connectors window and its views and forms), `agentFiles/` (the Agents tab of Connectors: the custom agent files and `model.ts` with its rules and daemon calls), `plugins/` (the Plugins window and its views, with `model.ts` holding its rules and daemon calls), `tour/` (the first-run tour and its hook), `review/`,
+Extensions window (Connectors tab) and its views and forms), `agentFiles/` (the Agents tab of Connectors: the custom agent files and `model.ts` with its rules and daemon calls), `plugins/` (the Extensions window (Plugins tab) and its views, with `model.ts` holding its rules and daemon calls), `tour/` (the first-run tour and its hook), `review/`,
 and `shared/` (the connection banner, the daemon cache, the windows hook, notifications, the
 store, panel windows and the icon registry), beside `panels/`, `components/`, `layout/`, `mods/`,
 `commands/` and `daemon/`. Pure rules live in `.ts` files, tested under `apps/desktop/test/` (for example
@@ -692,7 +729,7 @@ has no code that names `plugins.approve` or `plugins.approval_challenge` (a test
 
 ### Terminal panel (implemented)
 
-**Terminal** (closed by default; Settings → Panels, the command palette, or Ctrl+Backquote). The open
+**Terminal** (closed by default; Settings → Appearance, the command palette, or Ctrl+Backquote). The open
 session's shells, one tab each, with *New terminal*, *Close terminal* and, for an exited shell, its
 exit code and *Restart*. Shells belong to Imperium Core: a reload re-attaches and replays their
 output, and they end about 10 seconds after the app closes unless Imperium Core is kept running.
@@ -738,6 +775,28 @@ socket with a token any mod's page could also open, so the app's native side
   and at most every 5 s otherwise; an answer that names such a mod is latched until the app restarts
   (turning the mod off or removing it does not lift it, since it may already have run), and every
   attachment is dropped.
+
+### File save relay
+
+`files.write` is answered only to the installed desktop app, so the webview saves through the
+`files_write` command (`src-tauri/src/file_write.rs`, used by `src/files/bridge.ts` alone). It
+refuses, sending nothing, unless the call comes from the app's own page in one of its own windows,
+the app's environment holds no loader, WebView2 or inspector override, and the daemon token the
+window names is the local socket daemon's (never a remote server's window). It asks `mods.list`
+before every save. A daemon refusal reaches the webview as `{code, message, data}`; the app's own
+refusals have `code: null`.
+
+Saving and terminals share one latch (`src-tauri/src/mod_latch.rs`): a trusted main-context mod
+seen by either refuses both until the app restarts. On Windows both are also refused while
+`HKCU\Software\Policies\Microsoft\Edge\WebView2` sets `AdditionalBrowserArguments`,
+`BrowserExecutableFolder`, `ReleaseChannelPreference` or `ChannelSearchKind` for
+`imperium-desktop.exe` or `*`. macOS and Linux have no such policy check.
+
+### Project trust
+
+`mcp.trusted_projects` lists trusted folders. A folder is trusted when it is one of them (not a folder inside one), compared by file system identity, or a git worktree the trusted repository itself records. `projects.trust` and `projects.untrust` are the user's own calls: the app sends them through `projects_trust` and `projects_untrust`, gated like the file save relay. `projects.trust` also records the folder's identity and the time in `<data>/project-trust.json`, so another folder put at that path later is not trusted. An entry written by hand is trusted by path until recorded, and gives no consent for language services.
+
+A text file of a project without that consent shows *Trust this project?* with *Trust project* and *Not now*. *Not now* lasts until the window closes.
 
 ## Panels
 
@@ -883,7 +942,7 @@ layout outside it. It also adds, on the same pure rules (`layout/placement.ts`,
   screen. A menu choice and the matching drag land the same way, since both go through
   `dropPanel`.
 - **Project layouts.** The layout is global until the user chooses *Save as project layout*
-  (Settings → Panels, or the editor bar) for the selected environment, which copies what it
+  (Settings → Appearance, or the editor bar) for the selected environment, which copies what it
   shows; from then on that environment's panel edits (arrangement, closed panels, modules) go to
   its own copy and other environments are untouched. While one is active the title bar shows a
   *Project layout* marker, and *Use global layout* removes it. Overrides are stored in the local
@@ -905,7 +964,7 @@ layout outside it. It also adds, on the same pure rules (`layout/placement.ts`,
   is not a valid preset is ignored, with a *Repo layout ignored* marker whose tooltip gives the reason. Panels
   of mods that are not installed stay out of sight, as for an import, and nothing is installed or
   run (`layout/projectFile.ts`, `layout/useRepoLayout.ts`, tested in `test/projectLayoutFile.test.ts`).
-- **Layout presets.** Settings → Panels has *Export…* (the layout that applies now, saved as
+- **Layout presets.** Settings → Appearance has *Export…* (the layout that applies now, saved as
   `imperium-layout-<name>.json` through the save dialog) and *Import…* (a file picker). A preset
   is data only:
   `{ format: "imperium-layout-preset", version: 1, name, arrangement, hidden, modules, mods }`,
@@ -1461,7 +1520,7 @@ click away, never removed.
 - **Decisions:** a permission request shows *Allow*, *Deny*, *Deny with a comment…* and *Always…*
   ([permissions](#permissions-implemented)). A paused subagent's view shows *Resume* with *Cancel*
   in a ⋯ menu. The environment window's delete is in its Danger zone section, and
-  Settings → Notifications plays its three sounds from one *Play* menu.
+  Settings → General plays its three sounds from one *Play* menu.
 - **Tokens:** control heights (`--control-h`, `--control-h-sm`), paddings, icon sizes (`--icon`,
   `--icon-sm`) and type steps (`--fs-xs`, `--fs-sm`, `--fs-md`) are shared custom properties in
   `packages/ui/src/styles/tokens.css`; `.icon-only`, `.small`, `.panel-tool`, and `.row-tool` buttons use them instead
@@ -1478,7 +1537,7 @@ windows; pressing it again closes it. It is the shared `Dialog` (one column, no 
 top of the window) with one search box over:
 
 - **Actions:** new session, new session in each environment, new environment, Open Settings,
-  Open Connectors, Open Plugins, Configure models (the model table), Open Local models, Open model browser,
+  Open Extensions, Open Extensions, Configure models (the model table), Open Local models, Open model browser,
   switch to the light or dark theme, check for updates, and
   for the open session: compact the conversation, archive or unarchive, pin or unpin. Mods'
   own commands are listed here too, titled `Mod <mod name>: <title>` (the name cleaned to one line of at most
@@ -1568,10 +1627,10 @@ title at `--fs-lg`; the highlight is a `--radius` ring in `--focus` and the dimm
   whose settings document predates the tour is marked `existing` when loaded, so people updating
   are not shown it (they can still start it). Resetting app settings keeps the setting.
 - **Help menu.** The title bar has a *Help* menu (the info icon, before Connectors) with *Take the
-  tour*, *Keyboard shortcuts* (Settings → Keyboard) and *About Imperium* (Settings → About); its
+  tour*, *Keyboard shortcuts* (Settings → Keyboard) and *About Imperium* (Settings → Updates and about); its
   entries are listed in `tour/helpMenuItems.ts`.
 - **Restartable.** *Take the tour* is a command in the palette (keywords: tutorial, help,
-  onboarding), an entry of the Help menu and a button in Settings → About; all close the windows
+  onboarding), an entry of the Help menu and a button in Settings → Updates and about; all close the windows
   over the workspace and start from the first step.
 - **Accessible.** The card is a modal dialog named and described by its title and text; focus moves
   to it on each step and stays inside it (Tab and Shift+Tab wrap), Right Arrow (or Enter on the card)
@@ -1590,7 +1649,7 @@ title at `--fs-lg`; the highlight is a `--radius` ring in `--focus` and the dimm
   tour hides and leaves keys to that dialog, then returns. If an approval arrives, the tour
   that started by itself hides the same way until none is waiting, then carries on from the same
   step, so the approval is never covered and a first-run user does not lose the tour. A tour the
-  user asked for (the palette, Settings → About) is not hidden by an approval.
+  user asked for (the palette, Settings → Updates and about) is not hidden by an approval.
 
 Sequencing, skipping missing targets, the persisted outcome, and card placement are pure functions
 tested in `test/tourSteps.test.ts`.
@@ -1633,15 +1692,17 @@ Esc in the composer or a menu keeps its own meaning. Tips are declarative (`FIRS
   border or inset outline; shapes drawn only by a background (dots, a bar's fill, a switch's knob,
   the check in a checkbox, panel-editor handles) take system colours; data colours (context
   categories, the accent and project colour pickers) keep their own. Text, icons and borders need
-  nothing. The rules were reviewed against the markup but not run: no tool used in this work
-  emulates forced colours, so they have not been seen in a contrast theme: after changing any of them,
-  check the switches, checkboxes, selected rows, meters, dots and the panel editor under a
-  Windows contrast theme (Settings → Accessibility → Contrast themes).
+  nothing. `e2e/forced-colours.spec.ts` (journey J18) runs these rules under Chromium's emulation
+  of forced colours and checks that each state differs from its neighbour. An emulation is not a
+  Windows contrast theme, so a look under one (Settings → Accessibility → Contrast themes) is still
+  worth having after a change to them.
 
 ## Connectors (implemented)
 
-**Connectors** (the plug icon in the title bar, the command palette, or Settings → Connectors) opens a window like Claude's and
-ChatGPT's connector directories. It is the shared `Dialog` (one column, a header, the scrolling body; below
+The Connectors and Plugins windows are now one **Extensions** window (title bar, the command **Open Extensions**, or Settings -> Connectors), with tabs Connectors, Plugins, Skills, Marketplaces and Trust. Opened from Settings it sits over it, and closing returns there with focus on the button.
+
+**Connectors** (the Extensions button in the title bar, the command palette, or Settings → Connectors) is a tab laid out like Claude's and
+ChatGPT's connector directories. The window is the shared `Dialog` (one column, a header, the scrolling body; below
 600 px wide it is the full-screen sheet, with no rule of its own for narrow windows), with `Tabs` (*Installed*
 with its count, *Browse* and *Agents*) and a search box between the header and the body. Escape steps back from a form,
 then closes the window. Failures show as a `Notice`; empty and loading states are the shared `EmptyState` and
@@ -1686,11 +1747,11 @@ Adding or saving a connector tests it straight away. The window talks to the dae
 methods and the directory comes from the daemon; see
 [managing MCP servers from the app](05-tools-and-isolation.md#connectors-managing-mcp-servers-from-the-app-implemented).
 The Installed view's *Plugins* heading has a *Manage plugins* button that closes Connectors and opens the
-Plugins window.
+Extensions window (Plugins tab).
 
-## Plugins window (implemented)
+## Extensions window: plugins (implemented)
 
-**Plugins** (the puzzle icon in the title bar, *Open Plugins* in the command palette, Settings → Connectors →
+**Plugins** (the puzzle icon in the title bar, *Open Extensions* in the command palette, Settings → Connectors →
 Plugins, or *Manage plugins* in Connectors) is a separate window from Connectors, whose own Installed and Browse
 are for MCP servers. It is the same shared `Dialog` with `Tabs` and a search box, the Connectors cards
 (`.card.interactive`), `--row-h` rows, `Badge`, `Notice`, `EmptyState` and `LoadingState`; its few own rules are
@@ -1758,7 +1819,20 @@ The rules and the daemon calls live in `plugins/model.ts` and `plugins/trust.ts`
 ## Settings and persistence (implemented)
 
 **Settings** (title bar, or Ctrl+,) opens a window with sections on the left and search across
-every setting:
+every setting. The sidebar has 16 pages in four groups; a page holding several sections shows
+each under its own sub-heading, and a section named by the command palette opens its page scrolled
+to it (`SETTINGS_PAGES` in `src/settings/sections.ts`):
+
+- **App:** General (General, Chat, Notifications), Appearance (Appearance, Panels, Mods, Pets),
+  Keyboard, Media and voice.
+- **Agents:** Agents and workflow, Personality, Models, Knowledge and memory, Permissions and
+  budgets (with Isolation).
+- **Connections:** Connectors, Web and GitHub, Phone, servers and API (with Away from home,
+  Imperium Cloud, Team and Machine pool).
+- **System:** Daemon, Sessions and worktrees, Data and changes (with Changes by agents), Updates
+  and about.
+
+A row at its default says "Default: <value>"; a changed row has a labelled **Reset**. The sections:
 
 - **Imperium:** General (reopen where you left off), Appearance
   (theme, accent colour, transparency, interface, message, and code scale, line length, density,
@@ -1798,7 +1872,7 @@ every setting:
   Daemon, `mcp.*` and `extensions.*` under Connectors, `permissions.*` under Permissions, `api.*`
   in the API section's own controls, and `workspaces.root` under Data and storage. Search matches
   a key's label, description, key and the label of the pane it shows in. The deprecated
-  `sessions.worktree_dir` shows in no pane (Settings → Worktrees offers to move it; see
+  `sessions.worktree_dir` shows in no pane (Settings → Sessions and worktrees offers to move it; see
   [worktrees](14-projects-and-automation.md#worktrees)). *Personality* is a select of the personalities `personalities.list`
   returns, by name, with the default marked, local ones labelled, and None. *Default profile*
   (`harness.select`) is a select of the Ratio profiles that can run a session, as the new-session
@@ -1809,8 +1883,8 @@ every setting:
   *Hardware* and *GPU profile*; Media and voice, GitHub, Sessions and Permissions likewise); a
   pane of one group has none. A row shows its label and description, never its key (search still
   finds it by key); enum values read as words (*Ask*, *CPU*, *On request*) and an unset select
-  reads *Default: value*. `permissions.accept_edits_commands` shows in no pane: nothing reads it
-  yet. Changes go to the user config file through `config.set`. A row whose key needs a restart
+  reads *Default: value*.
+  Changes go to the user config file through `config.set`. A row whose key needs a restart
   (`ConfigEntry.restart`) carries a *Needs restart* badge; after such a change the notice
   *Restart to apply* offers **Restart now** where this app runs imperium-core, and otherwise says
   to restart it from the desktop app or where it runs. A text, number or list field saves on
@@ -1820,7 +1894,7 @@ every setting:
   survives, and its sidebar entry shows an *Unsaved* badge. Every way of closing then asks
   **Save changes?** in the notice area, naming the panes: Esc, the ×, a click outside, the
   Settings shortcut and the title-bar gear (through `settings/closeGuard.ts`), and the panes'
-  buttons that open another window (Open connectors, Open plugins, Configure models, Take the
+  buttons that open another window (Open Extensions, Open Extensions, Configure models, Take the
   tour), which go on to that window once answered. Its buttons: *Keep editing* (focused; Esc does
   the same), *Discard* (closes), and *Save and close*, which saves each draft and closes, or, if a
   save fails, stays open on that pane with its error. A second click on × closes, as the
@@ -1858,7 +1932,7 @@ The draft stays in the composer and can be sent manually when the connection ret
 
 ### Installing a mod (implemented)
 
-Settings → Mods → **Install a mod…** is the desktop's `imperium mods install`
+Settings → Appearance → **Install a mod…** is the desktop's `imperium mods install`
 ([06](06-extensibility.md#installing-and-updating-mods-implemented)), shown in place in the
 section (not a second dialog over Settings, so Escape still closes Settings as a whole):
 
@@ -1889,7 +1963,17 @@ not run then, in the window or a frame). Every other mod keeps its sandboxed fra
 
 ## Permissions (implemented)
 
-**Settings → Permissions** edits the global [path grants and rules](05-tools-and-isolation.md#permissions)
+Settings → Permissions has two tabs. **Rules** holds the user's `allow`, `ask` and `deny` rules as
+Claude Code strings, one per line, saved with `permissions.scoped_set`; a line that cannot be a rule
+is refused with the reason, and rules an older config left for review are listed until added to
+Allow. **Auto mode** holds the `permissions.auto.*` settings (version and classifier model) and
+*Recently blocked*: a session's refused calls, each approvable to run once. The auto-mode lists
+(`permissions.auto.allow`, `soft_deny`, `hard_deny`, `environment`) are edited in the configuration
+file: no daemon method returns them yet. The environment window also shows that environment's rules
+as text (the same draft as the editor, saved with the window) and its repository's rules, read-only,
+each with whether it applies or waits for trust.
+
+**Settings → Permissions and budgets** edits the global [path grants and rules](05-tools-and-isolation.md#permissions)
 (`permissions.get` / `permissions.set`, saved to `[permissions]` in the user config), and the
 **environment window** has a *Permissions* section with the same editor for that environment
 (saved in the environment with *Create* or *Save*). The editor (`PermissionsEditor`) has two
@@ -1933,7 +2017,7 @@ Approvals panel card lose their buttons and show the reason; the panel card can 
 
 ## Notifications (implemented)
 
-Imperium gets your attention in three ways, each switched in Settings → Notifications:
+Imperium gets your attention in three ways, each switched in Settings → General:
 
 - **Sounds:** a short chime when an agent needs approval (on by default), and one when a session
   finishes (off by default); a failed turn uses the finish setting with a lower chime.
@@ -1965,7 +2049,7 @@ settings)` in `apps/desktop/src/shared/notify.ts`, which applies these settings;
 
 ## API settings (implemented)
 
-**Settings → API** manages the [OpenAI-compatible local API](04-models-and-routing.md#openai-compatible-local-api-implemented)
+**Settings → Phone, servers and API** manages the [OpenAI-compatible local API](04-models-and-routing.md#openai-compatible-local-api-implemented)
 that lets other tools use the local models (`api.get`, `api.set`, `api.token`; the settings are
 saved to `[api.openai_compatible]` in the user config and apply at once):
 
@@ -1984,7 +2068,7 @@ saved to `[api.openai_compatible]` in the user config and apply at once):
 - **Hosted models**: one switch per hosted row of the model table, all off, since each call
   spends the user's key and money; the list is `api.openai_compatible.expose`;
 - a note that the API's calls count toward budgets and that a budget with the scope *API calls*
-  (Settings → Budgets) caps them alone.
+  (Settings → Permissions and budgets) caps them alone.
 
 ## Local model benchmark (implemented)
 
@@ -2007,7 +2091,7 @@ The section needs the daemon; it follows runs started from the CLI or another wi
 
 ## Budgets and usage (implemented)
 
-**Settings → Budgets** edits the daemon's [budgets](10-configuration.md#budgets)
+**Settings → Permissions and budgets** edits the daemon's [budgets](10-configuration.md#budgets)
 (`budgets.get` / `budgets.set`, saved to `[budgets]` in the user config): when weekly budgets
 start, the day monthly ones reset, the default alert thresholds, and one card per budget with an
 optional name, its scope (*All usage*, an environment picked from the list, an endpoint, or a
@@ -2017,7 +2101,7 @@ a token limit, a cost limit in US dollars (either may be empty), what happens wh
 (*Warn only*, *Ask first*, *Block*), and its own alert thresholds (empty: the defaults). Each
 saved budget shows where it stands in its current window. *Save* applies the budgets at once.
 
-The **Usage** panel (in Settings → Panels, closable and detachable like the others) is the
+The **Usage** panel (in Settings → Appearance, closable and detachable like the others) is the
 dashboard: every budget's current window as a bar with its share, tokens and cost against the
 limits, when it resets, and its action; a bar chart of the last 30 days, by tokens or cost, for
 all usage or, after clicking a budget, that budget's scope; and the top five environments,
@@ -2118,7 +2202,7 @@ or *SSH* with that runtime's fields (the image and an optional running container
 distribution, or the host), *Test*, which calls `environments.test_runtime` for the saved
 runtime and shows its answer in green or red (for example *Docker is running but image rust:1
 is not present; get it with: docker pull rust:1*), and the *Use the repositories' existing worktrees* switch (on by default, disabled for a remote runtime), which opens the
-folders' existing [git worktrees](14-projects-and-automation.md#worktrees) to its sessions and makes none, and the *Worktree folder override* field beside it, where sessions of this environment started in a new worktree, and its writer subagents, put theirs instead of the location in Settings → Worktrees (its placeholder shows that inherited location, from `worktrees.location`; with a remote runtime a notice says the override applies to this machine only, rather than dropping a typed folder). They apply
+folders' existing [git worktrees](14-projects-and-automation.md#worktrees) to its sessions and makes none, and the *Worktree folder override* field beside it, where sessions of this environment started in a new worktree, and its writer subagents, put theirs instead of the location in Settings → Sessions and worktrees (its placeholder shows that inherited location, from `worktrees.location`; with a remote runtime a notice says the override applies to this machine only, rather than dropping a typed folder). They apply
 with *Create* or *Save*. For a remote runtime the folders are paths inside it
 ([runtimes](14-projects-and-automation.md#runtimes-implemented)), typed in with *Add path*
 instead of the folder picker.
@@ -2129,7 +2213,7 @@ waiting and why, the last review, the `act` allowance), the **suggestions** it m
 reason, source and prompt and **Start** (opens the new session) and **Dismiss**, the handled ones,
 and its latest *Work left* reminder, following `initiative.changed`. A session an agent started
 carries a note under its header (*Started by Planner in Work on its own initiative: …*) and in its
-tooltip in the list, and `initiative.notice` raises an OS notification (Settings → Notifications →
+tooltip in the list, and `initiative.notice` raises an OS notification (Settings → General →
 *Notify about agents' suggestions and sessions*; clicking one for a started session opens it).
 
 The window's *Agents* section (`EnvironmentAgents`) lists the environment's
@@ -2148,7 +2232,7 @@ session's options under it, in the same footer row an open session uses: the *En
 (the selected one, else the first, pinned ones leading), the *Model* (the model table and local
 models, as in the [session footer](#environments-and-sessions-implemented); it starts on
 `models.default`, read with `config.describe`, and offers *No model* when none is configured),
-the *Profile* (the Ratio profile the session runs, described below), and *Start in a new worktree* (it creates a new git worktree and branch for this session; `worktrees.mode` in Settings → Worktrees is the default for new sessions), shown only for a local environment with a folder inside a git
+the *Profile* (the Ratio profile the session runs, described below), and *Start in a new worktree* (it creates a new git worktree and branch for this session; `worktrees.mode` in Settings → Sessions and worktrees is the default for new sessions), shown only for a local environment with a folder inside a git
 repository (`environments.list` and `environments.changed` name those in `git`). Sending (Enter,
 or Ctrl+Enter, as set in Settings) creates the session with `session.create` (`environment_id`,
 `model`, `worktree`, `harness`) and sends the message to it; the send button alone starts it without one.
@@ -2179,12 +2263,12 @@ attached to another daemon), the session is created on *Native*, named explicitl
 titled *<Profile> was not used* gives the daemon's words; it never runs another profile. Any other
 refusal shows the daemon's error above the message box and creates nothing. With `ratio.enabled`
 off (the user's own setting, which `harnesses.list` reports) the select stays in place, disabled,
-showing *Native*, with *Off in your settings: Settings → Agents → Ratio profiles.* and an *Open
+showing *Native*, with *Off in your settings: Settings → Agents and workflow → Ratio profiles.* and an *Open
 Settings* button (Settings on the Agents pane) beside it, and no `harness` is sent; a daemon without `harnesses.list` (before protocol 0.103) shows no
 select. The shown profile is in the text colour, as the model is: it decides how the session runs.
 An open session's footer shows *<Profile> profile* beside the model, read from
 `SessionSummary.harness` (so it survives reopening and restarts); the native loop shows nothing.
-Settings → Agents edits the two settings: *Ratio profiles* (`ratio.enabled`) and *Default profile*
+Settings → Agents and workflow edits the two settings: *Ratio profiles* (`ratio.enabled`) and *Default profile*
 (`harness.select`, a select of the same list; *Native* removes the key). Both apply to new sessions
 at once. Code: `src/sessions/profiles.ts`, `src/sessions/createWithProfile.ts`,
 `src/panels/ProfileSelect.tsx`, `src/settings/DefaultProfileRow.tsx`.
@@ -2209,7 +2293,7 @@ across restarts, archived sessions included, and no generated title replaces it;
 announced as `session.updated`.
 
 Archived sessions (archived by hand, or on their own once
-their pull request closes or after the inactivity set in Settings → Sessions; see
+their pull request closes or after the inactivity set in Settings → Sessions and worktrees; see
 [archiving sessions](14-projects-and-automation.md#archiving-sessions)) leave the list and are
 kept in a collapsed *Archived* group pinned to the bottom of the panel, apart from active
 sessions, most recently archived first, with *Unarchive* in their menu. Opening one shows its
@@ -2314,6 +2398,8 @@ ceiling, not near the current reservation. The Local models page shows the layer
 (*36/36 layers on GPU*), says when the rest run on the CPU, and when a fixed KV pool was cut to
 fit the GPU. A local model that cannot run here (a vLLM folder off Linux, or on Windows before `imperium runtime vllm setup --wsl`) is
 listed but cannot be chosen. The new-session composer's model list is the same.
+
+**Imperium Cloud account (implemented):** Settings, Imperium Cloud signs in (after the disclosure, and storing the key only once the account is confirmed) and out, and shows the balance, spend and caps. The session header marks a session on an `imperium:` model **Cloud**.
 
 **Imperium Cloud model picker (implemented):** the Models panel's cloud button opens a picker over the catalogue of Imperium Cloud models. The daemon fetches the catalogue only while signed in (signed out the picker says so and nothing is asked of the cloud), each time the picker opens and otherwise at most once an hour, and keeps it in `<data>/cloud/catalogue.json`; if a refresh fails the last catalogue is shown with the reason. Each model shows its context window, its prices per million tokens in the account's currency with `A$` or `US$` (never a bare `$`; the daemon formats them, the app formats no amount), its capabilities and the data policy of every provider route (whether the provider trains on API data, how long it keeps it, zero data retention, regions). **Add to model table** writes a `[[models.catalog]]` row with `location = "cloud"`, the tier chosen in the picker (suggested from the model's output price), the tags `vision`, `reasoning` and `no-tools` from its capabilities, and its `context_window`; the add is the user's own call (`cloud.add_model`, through the app's own connection). A catalogue model is never routable, offered to agents or used by `prefer = "cloud"` until it has been added; added rows show in the table as *billed by Imperium Cloud*.
 
@@ -2434,7 +2520,7 @@ in a terminal, and `imperium pr automerge status|off SESSION` shows or turns off
   (`pull_requests.bind`); the daemon's refusal (another repository, no token) shows under the
   field. An archived session shows only *Pull request owner/repo#12*, with no polling.
 - **GitHub's text is data.** Titles, branch names, check names and the error are drawn as React
-  text only: no Markdown, no HTML, no `href`. They go through the Plugins window's `plain()` (control
+  text only: no Markdown, no HTML, no `href`. They go through the Extensions window (Plugins tab)'s `plain()` (control
   and direction characters removed) and onto one line. The one link, *Open*, is shown only when the
   daemon's address is exactly `https://github.com/<owner>/<repo>/pull/<n>` and opens in the user's
   own browser (`openExternal`).
@@ -2457,7 +2543,9 @@ subagent task tree with each subagent's own log under the task that started it, 
 notices, and the files attached to messages or created by agents. Subagents of an archived
 session open in the agent view like any other (read-only: no *Resume* or *Cancel*, no
 composer). The CLI does the same with `imperium session export <id> [--format md|json]
-[--no-subagents] [-o file]` ([02](02-architecture.md)).
+[--no-subagents] [-o file]` ([02](02-architecture.md)). A redacted copy to share is made with
+`imperium session bundle` or *Share as bundle* ([02](02-architecture.md#session-bundles),
+[below](#sharing-sessions)).
 
 ### Session search (implemented)
 
@@ -2475,6 +2563,18 @@ as `searchSessions` (`apps/desktop/src/sessions/sessionSearch.ts`) for the comma
 is built and ranked is in [17](17-memory.md#session-search-implemented).
 
 ### Attachments and voice input (implemented)
+
+The composer has a dictation language menu beside the mic button (`voice.language`). `voice.status` answers the language, the model, whether it is English-only and whether live text is on; with an English-only model and another language the composer refuses before it opens the microphone, and the daemon refuses the recording too.
+
+With `voice.partials = "on"` and local transcription, the composer sends the last 20 s of audio every 1.5 s, one request at a time (`voice.transcribe` with `partial`). The text appears labelled "Provisional" outside the draft and outside any live region; release or cancel drops late replies, and the final text of the whole recording is announced once. A provisional pass never downloads a model, asks for consent or restarts the server. The voice spike measured too much lag for `auto` to turn it on.
+
+Accessibility of the voice surfaces (`e2e/voice-a11y.spec.ts`: axe, a spy on every live region, keys, reduced motion, forced colours):
+
+- A polite live region says "Reading aloud" once each time reading starts; the voice previews in Settings have their own inside the dialog. Esc and the stop-speaking key stop.
+- The recording status is read once: its ticking clock is hidden from screen readers, and a failure is an alert. The recording state is written out, not only coloured, and its dot is still with reduced motion.
+- The consent card takes focus on Cancel, which sends nothing, as does Esc; focus then returns to the message.
+- The dictation language is the app's own select, in the tab order between the message and the mic button.
+- Each "Remove" of a hosted-speech consent names its service.
 
 **Attaching files.** The session composer takes files three ways: the paperclip button (a native
 file picker in the app, the browser's in a browser), pasting (a screenshot or copied files), and
@@ -2512,10 +2612,19 @@ name) and where it is:
   the message's notice.
 - **PDFs**: the text is extracted (the `pdf-extract` crate) and included, up to 100,000
   characters with a truncation marker; for a vision model the JPEG page images embedded in the
-  PDF (what scanned pages usually are) go along as images, up to eight. For a model without
-  vision, a PDF with no text layer has those page images described like an image. Pages that
-  are drawn rather than embedded are not rendered to images: there is no PDF renderer in the
-  build, so a scan whose pages are not embedded JPEGs is reported as unreadable.
+  PDF (what scanned pages usually are) go along as images. A page with neither extractable
+  text nor an embedded JPEG is drawn to a PNG (the `hayro` crate, no system library), so
+  scans in other encodings and drawn-only pages are seen too. Up to eight images per file,
+  JPEGs and drawn pages together, in page order. For a model without vision, a PDF with no
+  text layer has those images described like an image.
+- **Limits on reading.** A PDF is untrusted and its parser and renderer cannot be
+  interrupted, so its text is extracted, its JPEGs are taken out and its other pages are drawn
+  in a child process (the `imperium` program started again) held to 768 MiB of memory by a cap
+  unit and stopped after 10 seconds for each of these steps; what was finished by then is
+  kept. A drawn page's longest side is at most 1568 pixels (small pages are enlarged at most
+  three times) and its PNG under 5 MB; a page declaring a size no page has, or coming out
+  blank, is skipped. When drawing fails, the attachment keeps its text block and any JPEG
+  images.
 - **Text files** (UTF-8 without NUL bytes) are included up to 100 KiB, cut at a character
   boundary with a marker naming how much was left out and the path to read the rest from.
 - **Anything else** is a path the agent reads with its tools.
@@ -2660,19 +2769,58 @@ no text layer) is described by a model that has, and the model reads the descrip
   described and why and that it has not seen it, and the user gets a notice naming the
   attachment and the reason. An image is never left out without a word.
 
-**Push-to-talk.** Hold the push-to-talk key (Settings → Chat: Ctrl+Space by default, Alt+Space,
+**Push-to-talk.** Hold the push-to-talk key (Settings → General: Ctrl+Space by default, Alt+Space,
 Ctrl+Shift+Space, F8, or *Off*; on macOS Cmd counts as Ctrl, and where the system keeps a
 combination for itself, such as Spotlight's, pick another) while
-focus is in a session, or hold the mic button beside the message box, to record from the
-microphone; release to transcribe. A status line above the composer shows a pulsing dot and
+focus is in a session, to record from the microphone and release to transcribe, or press the mic button beside the message
+box to start and again to stop. A status line above the composer shows a pulsing dot and
 the time while recording, then *Transcribing…*. The words go into the message box at the caret
 (not sent), so they can be checked first. Esc cancels a recording; a tap shorter than 0.3 s is
-discarded. A keyboard press of the mic button (Enter or Space) toggles recording instead.
+discarded.
 
-Recording uses the browser's MediaRecorder (Opus in WebM where supported), the same in the app
-and a browser. The audio goes to the daemon (`voice.transcribe`), which sends it to the
+**Capture and the recording indicator.** An AudioWorklet (`public/pcm-worklet.js`, a same-origin
+file) feeds samples that become 16 kHz mono PCM16 in a WAV built in memory; nothing is written to
+disk or logged. `voice.input.mode = "toggle"` starts on one press and stops on the next, or after
+`voice.input.max_seconds` (default 120); the mic button toggles in both modes, and Esc cancels. Every
+microphone track stops on stop, cancel, error, window close and session switch. While one is live,
+"Recording" shows in the composer and the window title bar. Starting a recording stops speech
+playback. A window without `getUserMedia` or `AudioWorklet` says it cannot record. On macOS the app
+carries the audio-input entitlement; on Linux it enables WebKitGTK media streams and allows the
+microphone only to its main and panel windows.
+
+The audio goes to the daemon (`voice.transcribe`), which sends it to the
 OpenAI-compatible `/audio/transcriptions` endpoint configured as `[media.transcription]` (see
 [media](09-media-generation.md)); without one the status line says speech-to-text is not set up.
+
+**Consent before speech leaves this computer.** A hosted speech request to a host that is not this
+machine needs a consent for that endpoint, origin and kind (recorded audio or reply text), else the
+daemon refuses it (`VOICE_CONSENT_REQUIRED`) and sends nothing. After something you did in a visible
+window the app shows a card: Allow once, Always for this endpoint, or Cancel. Loopback endpoints and
+local engines never ask. "Always" is kept in `voice-consent.json` in the data folder (only your own
+process can change it; a missing or unreadable file means no consent) and listed, removable, under
+Settings, Media and voice. Speech requests follow no redirect and use no proxy. While a hosted
+transcription is in flight the status line reads *Transcribing on <host>*.
+
+**Reading replies aloud.** `voice.speak` strips markdown, leaves out code blocks unless
+`voice.speak.read_code` is on, and streams one `voice.audio` chunk per sentence to the requesting
+connection only; nothing is written to disk or the session log. `voice.stop`, a new `voice.speak` or
+closing the connection ends it. `voice.speak.engine = "auto"` uses a local engine, else the system
+voices, never the hosted one; `"hosted"` uses `[media.speech]` behind the consent gate. Settings,
+Media and voice says when the system has no voices.
+
+**Voice section (implemented).** Settings, Media and voice has a "Voice" sub-heading with the
+engine, voice, speed, auto-read, read code blocks, recording mode and key, language and live
+transcripts. The voice row (`VoiceRow`) lists the engine's voices (`voice.voices` for Kokoro, the
+webview's for the system) with licence and attribution, and "Preview" reads a fixed sentence.
+Changes apply to the next utterance.
+
+In the app every assistant message has a speaker button (stop while it plays). One reply plays per
+window: another speak, a new message, a recording, Esc (consumed only while something plays) or the
+rebindable stop key (Ctrl+Shift+.) ends it. Audio clips are scheduled back to back with Web Audio.
+`voice.speak.auto_read` (off by default) reads each reply of the focused session that the window saw
+start, never loaded history, a background session or a detached window. The app cannot detect a
+screen reader, so turning auto-read on is the explicit choice; with one running a reply is spoken
+twice. `voice.speak.rate` (0.5 to 2.0) sets the speed.
 
 **Local whisper (implemented).** With `[voice] transcription = "local"` (default `hosted`) the
 daemon transcribes on this machine instead: it runs whisper.cpp's `whisper-server` as a
@@ -2683,8 +2831,8 @@ supervised child process and sends the recording to its OpenAI-compatible
   `voice.local.model` a ggml model file such as `ggml-base.en.bin`. With no model, turning on
   `voice.local.download` fetches `voice.local.model_file` from `voice.local.model_repo` the first
   time, through the same Hugging Face path model downloads use, into the models download folder;
-  it is off by default so nothing downloads unasked. The app's WebM/Opus recordings are decoded
-  by ffmpeg (`voice.local.convert`, on by default), which must be installed.
+  it is off by default so nothing downloads unasked. The app sends WAV; ffmpeg is used only
+  when `voice.local.convert` is on (off by default).
 - **Lifecycle.** The server starts on the first recording (loading the model takes a few
   seconds, shown as *Transcribing…*), is checked until it answers (`/health`, else its start
   page) and abandoned after `voice.local.start_timeout_s`, stays up while recordings come, and
@@ -3141,3 +3289,78 @@ Resources panel's loaded models, the session list's hover, the context breakdown
 the Agents panel and task lines, and notices such as *Switched model from … to …*. The real id or
 spec is the secondary text or hover. Ids and specs sent to the daemon and stored in settings are
 unchanged. A notice already shown keeps the name it was written with.
+
+## Consul escalation
+
+Settings, Agents has a "Consul escalation" switch that asks before turning on and writes the
+user's own `escalation.*` keys. A takeover's question and hand-back show in the conversation as
+plain-text notices (the takeover and a skip have the daemon's own notices).
+
+### Waiting on you (implemented)
+
+The panel once called Approvals lists what every session of the connected daemon waits on:
+permission requests and questions, subagents included, pending plan reviews, and the approvals
+queue, each once. A card is answered in place (the transcript's own cards) and names its session,
+which its title opens. Plan reviews are read there and answered in the session. An answered,
+expired or withdrawn request leaves every client (`permission_resolved`, `permission_withdrawn`,
+`questions_answered`), and what was asked before a daemon restart is closed on restore. The phone
+keeps its approvals list.
+
+Save rule (environment window and model configuration): Save and Cancel; unsaved changes ask before being discarded; Ctrl+S (Cmd+S) saves and stays (a new environment closes once created); a disabled Save shows its reason beside it. There is no Apply button.
+
+## Machine pool (implemented)
+
+Settings -> Machine pool pairs the user's own computers on the local network (journey SET-16).
+Both fingerprints are shown at pairing; a finished pairing is noticed by reading `pool.peers` while
+`pairing_open`. All `pool.*` calls go on the app's own connection, so a remote daemon that refuses
+them, or a daemon without the `pool` feature, gets the reason and no controls. "Last seen" comes from
+`pool.status` and only for computers this one sends work to. While worker mode is on, the header and
+a tray icon say so; both follow the local daemon and no setting or dismissal removes them.
+
+## The pool in the session and the Resources panel (implemented in the app)
+
+- Resources has a Pool group (paired workers: state, load, GPU, free GPU memory, the reason it takes
+  no work). A subagent on another computer has a chip with that computer's name in the Agents panel,
+  and its permission request says "on <computer>". Without the pool or a paired worker none of this
+  appears and nothing is reported as an error.
+- A dispatch preview waiting in a working session lists what would be sent and left out, with a
+  checkbox per grantable secret (unticked). Send and Cancel call `pool.dispatch_decide` as the user's
+  own call; Cancel sends nothing. Nothing queues a preview yet: `pool.dispatch_preview` answers
+  an empty list and `pool.dispatch_decide` refuses every id, so the card does not appear.
+- Settings -> Machine pool -> Audit lists this computer's pool audit entries (`pool.audit`: user
+  only, read only, newest first, `before`/`limit`; names of secrets, never values) and exports them
+  to a file.
+- Names, paths and request texts from another computer are shown as plain text with hidden
+  characters made visible.
+
+The Browser panel's **Cookies** menu lists the domains with a cookie after the user's own takeover
+or action (names only), takes the session off the saved sign-ins for good, and clears browsing
+data after a confirmation. Both go through the app's own connection
+([05](05-tools-and-isolation.md#browser-cookies-sign-ins-and-unattended-turns-implemented)).
+
+## The Agents panel (implemented)
+
+Top to bottom: totals (cost, tokens, elapsed, running, done, failed), the main agent (model, effort,
+context, cost, model time of the current or latest turn), a card per running or paused subagent
+(title, profile, plan steps or context fill, its three most used tools, and why it waits), and one
+line per finished or failed one. Opening a log, resuming, cancelling, keeping as knowledge and
+retiring stay on each row. Collapsed it is a strip of marks, and the choice is remembered. A dash
+stands for an unknown value. The marks are placeholders with the profile's name until the helmet-bot
+art is approved.
+
+Checked against [the design principles](22-ui-design-principles.md): the existing row, menu, tooltip
+and status patterns; every control is a button reachable by keyboard; nothing animates; lines wrap in
+a narrow column.
+
+## Sharing sessions
+
+A session's row menu offers *Share as bundle* (a preview of every replacement, then the file),
+*Import session* and, on an imported session, *Fork into an environment*. All three are calls
+made as the user (`runtime_user_call`). Text from a session or a bundle is drawn as plain text.
+A file that is not text is listed unticked and ticking it warns that nothing in it is replaced;
+memory and personal names are left out unless ticked, and every changed choice asks for a new
+preview before the bundle can be made. On a server the made bundle is fetched with
+`session.bundle_read`, saved through the same save dialog as an export and then removed there, and
+*Import session* is not offered. *Sign with my key* signs the bundle. An imported signed session
+shows its signer's fingerprint, or the name pinned to it, and says that a signature identifies who
+produced it and does not make the content safe; *Pin name* names that key.

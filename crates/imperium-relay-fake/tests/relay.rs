@@ -598,3 +598,24 @@ fn a_tampering_relay_causes_an_integrity_failure() {
         }
     }
 }
+
+#[test]
+fn a_computer_connects_with_its_pool_ticket_and_the_relay_sees_no_content() {
+    let relay = FakeRelay::new("relay.example.test");
+    relay.add_account("alice");
+    let daemon = register(&relay, "alice");
+    let computer = RelaySigningKey::generate();
+    let ticket = Ticket::pool(&daemon.relay_key, computer.public(), relay.now());
+    let connect = |endpoint, account| {
+        let link = relay.open(endpoint, account).unwrap();
+        let c = challenge(&link);
+        let message = Connect::computer(&computer, daemon.addr, ticket.clone(), &c, &relay.host());
+        link.send(&Control::Connect(message).encode()).unwrap();
+        control(&link.recv().unwrap())
+    };
+    assert_eq!(connect(Endpoint::Phone, "alice"), Control::Refused);
+    assert_eq!(connect(Endpoint::Computer, "alice"), Control::Accepted);
+    expect_open(&daemon, PeerKind::Computer);
+    relay.set_pool_capped(true);
+    assert_eq!(connect(Endpoint::Computer, "alice"), Control::PoolCapped);
+}

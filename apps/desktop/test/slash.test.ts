@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import type { SessionSkill } from "@imperium/protocol";
 
-import { activeSlash, insertSlash, parseSlash, skillInvocation, slashOptions } from "../src/sessions/slash.ts";
+import { activeSlash, insertSlash, parseAddFolder, parseSlash, skillInvocation, slashOptions } from "../src/sessions/slash.ts";
 
 const skills: SessionSkill[] = [
   { name: "doctrine:debugging", description: "Investigate a failure", origin: "plugin:doctrine" },
@@ -112,4 +112,9 @@ test("an MCP prompt is invoked as a message, a skill or built-in of its name com
   assert.equal(skillInvocation("/mcp__docs__deploy", withPrompts)?.kind, undefined, "the skill wins");
   assert.equal(skillInvocation("/init", withPrompts), null);
   assert.equal(skillInvocation("/mcp__docs__missing", withPrompts), null);
+});
+
+test("/add-dir names a folder and nothing else does", () => {
+  assert.equal(parseAddFolder("/add-dir ~/other repo "), "~/other repo");
+  for (const text of ["/add-dir", "/add-directory x", "please /add-dir x"]) assert.equal(parseAddFolder(text), null, text);
 });

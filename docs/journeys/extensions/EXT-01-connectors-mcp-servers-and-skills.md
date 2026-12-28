@@ -1,5 +1,7 @@
 # EXT-01: Connectors: add, test, sign in to and remove MCP servers; skills; trusted projects
 
+The Connectors and Plugins windows are now one **Extensions** window (title bar, the command **Open Extensions**, or Settings -> Connectors), with tabs Connectors, Plugins, Skills, Marketplaces and Trust. Opened from Settings it sits over it, and closing returns there with focus on the button.
+
 Persona: user adding GitHub, a database or web search tools for agents.
 Goal: browse the directory, add a connector with secrets, add a custom server (command or URL), test it, sign in where needed, disable and remove it, and manage skills and trusted project folders.
 Entry state: no connectors; F-DEV; a local MCP server command available (for example `npx -y @modelcontextprotocol/server-filesystem <dir>`) or the fake daemon `fakeConnectors`.
@@ -8,7 +10,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open Connectors | Titlebar "Connectors" (or Settings -> Connectors -> "Open connectors") | Window "Connectors" with tabs "Installed", "Browse", "Agents" (aria "Connector views"), search box (aria "Search connectors"); Installed shows "MCP servers" with empty state "No MCP servers yet - Connectors give agents tools such as GitHub, a database, or a browser." and button "Browse connectors" |
+| 1 | Open Extensions | Titlebar "Connectors" (or Settings -> Connectors -> "Open Extensions") | Window "Connectors" with tabs "Installed", "Browse", "Agents" (aria "Connector views"), search box (aria "Search connectors"); Installed shows "MCP servers" with empty state "No MCP servers yet - Connectors give agents tools such as GitHub, a database, or a browser." and button "Browse connectors" |
 | 2 | Browse | Tab "Browse" | "Loading the directory..." then cards by category (list "Categories", with "All"); each has "Add <name>" (aria) and "Learn more"; installed ones show "Added" (title "Already installed"); search with no hit: "Try another word, or pick All." |
 | 3 | Add one | "Add <name>" | Form "Add <name>": field "Name" and the variables it needs (secret values go to the keychain); buttons Add and Cancel |
 | 4 | Custom server | "Custom connector - Any MCP server: Add a server by the command that starts it or the URL it serves on." | Form: "Name" (my-server), "Type" (Local command: "A process speaking MCP on stdin/stdout"; Remote URL: "A streamable-HTTP MCP endpoint"); for command: "Command" (npx), "Arguments" (one per line, e.g. -y / @scope/server), "Environment" (KEY=value lines), "Secret variables" (rows: "Variable name" API_TOKEN, "Value of <name>", "Remove <name>"); for URL: "URL" (<https://example.com/mcp>), "Bearer token", "Headers"; both: "Tools that run without asking", "Timeout (seconds)" |
@@ -20,6 +22,7 @@ Steps
 | 9 | Plugins and skills lists | Same Installed tab: sections "Plugins" ("Needs approval", enabled switch "<plugin> enabled") and "Skills" (SKILL.md files in the config folder's skills; "Withheld" until approved) and "Problems" | Items listed; hide button "Hide" for a notice |
 | 10 | Agents tab | Tab "Agents" | Agent files view (EXT-04) |
 | 11 | Trusted projects and extensions settings | Settings -> Connectors rows below the buttons | Rows from the table below |
+| 12 | Reference lookup (built in) | Installed tab, section "Reference lookup (built in)" | Badge and switch "Reference lookup enabled" (`mcp.builtin.lookup.enabled`), and each pack with version, state, size, licence and attribution. With no pack installed: "Reference packs are not installed." and "Install"; an optional pack first asks to accept its licence, showing address, size, digest and licence. No edit, remove or test of the server. On a server the packs are managed there |
 
 Settings in this journey
 
@@ -60,6 +63,7 @@ Variants
 
 What changed
 
+- 2026-12-27 69/L5c adds the built-in reference lookup entry, step 12.
 - 2026-12-27 #886 a server refuses connector and agent file changes from every connection, so they are shown without their buttons.
 - 2026-12-27 68/4b records that a late result cannot reach another daemon.
 - 2026-12-26 68/4b keeps manual test results separate from runtime errors in steps 5 and 8a.

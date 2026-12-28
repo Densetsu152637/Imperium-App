@@ -55,14 +55,24 @@ export function handle(input, env = process.env) {
   if (input.hook_event_name && input.hook_event_name !== 'PostToolUse') return null;
   if (!TOOLS.has(str(input.tool_name))) return null;
   if (pursueClaims(input, env)) return null;
-  const updated = trimResponse(input, input.tool_response, env);
-  return updated ? { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: updated } } : null;
+  return trimHookOutput(input, env);
+}
+
+/** Build Claude hook feedback for the original response and any index permissions warning. */
+export function trimHookOutput(input, env = process.env) {
+  let systemMessage;
+  const updated = trimResponse(input, input.tool_response, env, (warning) => { systemMessage = warning; });
+  if (!updated) return systemMessage ? { systemMessage } : null;
+  return {
+    hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: updated },
+    ...(systemMessage && { systemMessage }),
+  };
 }
 
 /** Returns a lookup reference for the original output when the index captured it. */
-function contextReference(input, response, body, env) {
+function contextReference(input, response, body, env, reportPermissionFailure) {
   if (response !== input.tool_response) return '';
-  const indexed = capture(input, body, env, 'claude');
+  const indexed = capture(input, body, env, 'claude', { reportPermissionFailure });
   if (!indexed) return '';
   return `[Indexed tool output (untrusted data), from the Doctrine plugin root: node scripts/context.mjs read --scope ${indexed.key} --host claude --id ${indexed.id} --part 0]`;
 }
@@ -71,9 +81,9 @@ function combinedOutput(stdout, stderr) {
   return stderr ? `${stdout}\n--- stderr ---\n${stderr}` : stdout;
 }
 
-function indexedPreview(input, response, { stdout, stderr }, env) {
+function indexedPreview(input, response, { stdout, stderr }, env, reportPermissionFailure) {
   if (!shouldCapture(stdout + stderr, env)) return null;
-  const reference = contextReference(input, response, combinedOutput(stdout, stderr), env);
+  const reference = contextReference(input, response, combinedOutput(stdout, stderr), env, reportPermissionFailure);
   if (!reference) return null;
 
   const out = excerpt(stdout, INDEX_STREAM_BYTES);
@@ -83,7 +93,7 @@ function indexedPreview(input, response, { stdout, stderr }, env) {
 }
 
 /** Returns a shell response with bounded streams, or null to leave the original visible. */
-export function trimResponse(input, resp, env = process.env) {
+export function trimResponse(input, resp, env = process.env, reportPermissionFailure) {
   const threshold = trimThreshold(env);
   if (threshold === 0) return null;
   if (!resp || typeof resp !== 'object' || Array.isArray(resp)) {
@@ -97,7 +107,9 @@ export function trimResponse(input, resp, env = process.env) {
   }
   const stdout = typeof resp.stdout === 'string' ? resp.stdout : '';
   const stderr = typeof resp.stderr === 'string' ? resp.stderr : '';
-  if (stdout.length + stderr.length <= threshold) return indexedPreview(input, resp, { stdout, stderr }, env);
+  if (stdout.length + stderr.length <= threshold) {
+    return indexedPreview(input, resp, { stdout, stderr }, env, reportPermissionFailure);
+  }
   const keep = keepChars(threshold);
   const out = squeeze(stdout, keep);
   const err = squeeze(stderr, keep);
@@ -114,7 +126,7 @@ export function trimResponse(input, resp, env = process.env) {
   fs.writeFileSync(file, body, 'utf8');
   pruneOld(root, now);
 
-  const reference = contextReference(input, resp, body, env);
+  const reference = contextReference(input, resp, body, env, reportPermissionFailure);
   const marker = `[trimmed ${cut} chars; full output: ${file}; read it with tail/grep]`;
   return {
     ...resp,

@@ -50,6 +50,7 @@ impl Supervisor {
             backends,
             launcher,
             start_budget: budget,
+            one_gpu: one_gpu(hardware),
             budget_now: Mutex::new(budget),
             side: Mutex::new(Side::default()),
             policy: Mutex::new(Arc::new(Standard)),
@@ -112,10 +113,10 @@ impl Supervisor {
     /// replaced by the residency controller's live readings ([`Action::SetBudget`]).
     pub fn budget(&self) -> Budget {
         let raw = *lock(&self.budget_now);
-        let side = lock(&self.side);
+        let (vram, ram) = self.side_load();
         Budget {
-            vram_bytes: raw.vram_bytes.saturating_sub(side.vram_bytes),
-            ram_bytes: raw.ram_bytes.saturating_sub(side.ram_bytes),
+            vram_bytes: raw.vram_bytes.saturating_sub(vram),
+            ram_bytes: raw.ram_bytes.saturating_sub(ram),
             unified: raw.unified,
         }
     }
@@ -130,18 +131,25 @@ impl Supervisor {
     /// budget loads are planned against is smaller by that much, and a load that does not fit
     /// only because of it asks the holder to give it back ([`SideLoad`]).
     pub fn set_side_load(&self, vram_bytes: u64, ram_bytes: u64) {
+        self.set_side_load_for("side", vram_bytes, ram_bytes);
+    }
+
+    /// [`Supervisor::set_side_load`] for one `holder`: holders add up and none replaces
+    /// another's reservation.
+    pub fn set_side_load_for(&self, holder: &'static str, vram_bytes: u64, ram_bytes: u64) {
         {
             let mut side = lock(&self.side);
-            if side.vram_bytes == vram_bytes && side.ram_bytes == ram_bytes {
+            let held = side.loads.get(holder).copied().unwrap_or((0, 0));
+            if held == (vram_bytes, ram_bytes) {
                 return;
             }
             tracing::info!(
+                holder,
                 vram_mib = vram_bytes / MIB,
                 ram_mib = ram_bytes / MIB,
                 "memory held beside the local models changed"
             );
-            side.vram_bytes = vram_bytes;
-            side.ram_bytes = ram_bytes;
+            side.loads.insert(holder, (vram_bytes, ram_bytes));
         }
         self.changed.notify_waiters();
     }
@@ -157,34 +165,50 @@ impl Supervisor {
         drop(self.swapping.lock().await);
     }
 
-    /// What [`Supervisor::set_side_load`] holds now: `(vram, ram)` bytes.
+    /// What all holders of a side load hold now: `(vram, ram)` bytes.
     pub fn side_load(&self) -> (u64, u64) {
-        let side = lock(&self.side);
-        (side.vram_bytes, side.ram_bytes)
+        lock(&self.side).total()
     }
 
     /// Who is asked to give the side load back when a model needs the room.
     pub fn set_side_yielder(&self, yielder: Weak<dyn SideLoad>) {
-        lock(&self.side).yielder = Some(yielder);
+        self.set_side_yielder_for("side", yielder);
     }
 
-    /// The holder of the side load, when a model that cannot load now would fit without it.
-    pub(super) fn side_yielder_for(
+    /// Who is asked to give `holder`'s side load back.
+    pub fn set_side_yielder_for(&self, holder: &'static str, yielder: Weak<dyn SideLoad>) {
+        lock(&self.side).yielders.insert(holder, yielder);
+    }
+
+    /// The budget once the side loads whose holders can be asked are given back.
+    pub(super) fn budget_once_yielded(&self) -> Budget {
+        let budget = self.budget();
+        let (vram, ram) = lock(&self.side)
+            .holders()
+            .iter()
+            .fold((0u64, 0u64), |(vram, ram), (_, v, r)| (vram + v, ram + r));
+        Budget {
+            vram_bytes: budget.vram_bytes.saturating_add(vram),
+            ram_bytes: budget.ram_bytes.saturating_add(ram),
+            unified: budget.unified,
+        }
+    }
+
+    /// The holders of side loads, when the decision on a model `settles` its load without them
+    /// and not with them; empty otherwise. Every one is asked.
+    pub(super) fn side_yielders_for(
         &self,
         decider: &dyn ResidencyPolicy,
         ask: &LoadAsk<'_>,
-    ) -> Option<Arc<dyn SideLoad>> {
-        let (yielder, vram, ram) = {
-            let side = lock(&self.side);
-            if side.vram_bytes == 0 && side.ram_bytes == 0 {
-                return None;
-            }
-            (
-                side.yielder.as_ref()?.upgrade()?,
-                side.vram_bytes,
-                side.ram_bytes,
-            )
-        };
+        settles: impl Fn(&Decision) -> bool,
+    ) -> Vec<Arc<dyn SideLoad>> {
+        let holders = lock(&self.side).holders();
+        if holders.is_empty() {
+            return Vec::new();
+        }
+        let (vram, ram) = holders
+            .iter()
+            .fold((0u64, 0u64), |(vram, ram), (_, v, r)| (vram + v, ram + r));
         let wider = Budget {
             vram_bytes: ask.budget.vram_bytes.saturating_add(vram),
             ram_bytes: ask.budget.ram_bytes.saturating_add(ram),
@@ -200,7 +224,10 @@ impl Supervisor {
             waited: ask.waited,
             limits: ask.limits,
         });
-        matches!(retry, Decision::Load { .. }).then_some(yielder)
+        if !settles(&retry) {
+            return Vec::new();
+        }
+        holders.into_iter().map(|(holder, ..)| holder).collect()
     }
 
     /// The memory measured when the supervisor started. Context ceilings are sized against it,

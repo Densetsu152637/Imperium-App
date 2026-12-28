@@ -18,6 +18,7 @@ use imperium_engine::escalation::{
     Binding, BoundHook, EscalationConfig, EscalationHook, Takeover, TaskState,
 };
 use imperium_engine::{Session, SessionConfig, SessionOptions};
+use imperium_protocol::escalation::EscalationSkipReason;
 use imperium_protocol::session::{
     AgentEvent, PermissionDecision, ROOT_AGENT, RejectionKind, SessionEvent,
 };
@@ -34,6 +35,8 @@ enum Work {
     OneFailingRead,
     /// Asks to write a file until two requests were declined, then gives up.
     DeclinedWrites,
+    /// As `DeclinedWrites`, and its takeover makes the first of those calls again.
+    RepeatsDeclined,
     /// Runs one program (`run_script`) that asks to write two files, then gives up.
     ScriptedWrites,
     /// Runs a command that exits with code 3 until two ran, then gives up.
@@ -127,6 +130,11 @@ impl Fake {
         if is_subagent(body) {
             let said = last_user(body);
             if said.contains("<escalation-takeover>") {
+                // The history it takes over holds the two declined calls; a third result is its own.
+                if matches!(self.work, Work::RepeatsDeclined) && tool_results(body) == 2 {
+                    let again = json!({"path": "out-0.txt", "content": "x"});
+                    return call("w2", "write_file", again);
+                }
                 return text("took over");
             }
             let done = tool_results(body);
@@ -139,7 +147,7 @@ impl Fake {
                 Work::OneFailingRead if done < 1 => {
                     call("r0", "read_file", json!({"path": "missing.txt"}))
                 }
-                Work::DeclinedWrites if done < 2 => call(
+                Work::DeclinedWrites | Work::RepeatsDeclined if done < 2 => call(
                     &format!("w{done}"),
                     "write_file",
                     json!({"path": format!("out-{done}.txt"), "content": "x"}),
@@ -298,6 +306,7 @@ fn rejections(seen: &[AgentEvent]) -> Vec<(String, RejectionKind, u32, u32)> {
                 kind,
                 count,
                 threshold,
+                ..
             } => {
                 assert_eq!(&event.agent_id, task_id);
                 Some((task_id.clone(), *kind, *count, *threshold))
@@ -359,6 +368,13 @@ async fn unbound_nothing_is_recorded_or_emitted() {
     let session = start(&url, dir.path(), None);
     let seen = run(&session, PermissionDecision::Allow, never_settled).await;
     assert!(rejections(&seen).is_empty());
+    assert!(!seen.iter().any(|event| matches!(
+        &event.event,
+        SessionEvent::CriticStarted { .. }
+            | SessionEvent::CriticVerdict { .. }
+            | SessionEvent::EscalationTakeover(_)
+            | SessionEvent::EscalationSkipped(_)
+    )));
     assert!(
         !notices(&seen)
             .iter()
@@ -477,6 +493,38 @@ async fn declined_approvals_count() {
     assert!(!dir.path().join("out-1.txt").exists());
     let takeover = fake.subagent_requests().pop().unwrap();
     assert!(last_user(&takeover).contains("stays denied"));
+}
+
+/// The takeover of a task makes the calls the user declined again: they are refused without
+/// asking a second time.
+#[tokio::test]
+async fn a_takeover_is_not_asked_again_for_what_was_declined() {
+    let fake = Fake::new(Work::RepeatsDeclined, delegate("work"));
+    let url = serve(Arc::clone(&fake)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (config, _hook) = bound(&[RejectionKind::ApprovalDeclined], 2);
+    let session = start(&url, dir.path(), Some(config));
+    let seen = run(&session, PermissionDecision::Deny, never_settled).await;
+    // The two requests of the task itself, and none from the takeover.
+    let asked = seen
+        .iter()
+        .filter(|event| matches!(event.event, SessionEvent::PermissionRequested { .. }))
+        .count();
+    assert_eq!(asked, 2);
+    // The takeover did repeat a declined call, and was told it stays refused.
+    let takeover = fake.subagent_requests().pop().unwrap();
+    let told = takeover["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|message| {
+            message["role"] == "tool"
+                && message["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("already denied"))
+        });
+    assert!(told, "{takeover}");
+    assert!(!dir.path().join("out-0.txt").exists());
 }
 
 /// A program of a task that waits for approvals only so long: the request nobody answered is
@@ -754,6 +802,9 @@ async fn a_profile_outside_the_users_own_is_refused() {
         "{:?}",
         notices(&seen)
     );
+    assert!(seen.iter().any(|event| matches!(&event.event,
+        SessionEvent::EscalationSkipped(skipped)
+            if skipped.task_id == "t1" && skipped.reason == EscalationSkipReason::Unavailable)));
     assert_eq!(reports(&seen, "t1"), ["gave up"]);
     assert_eq!(fake.subagent_requests().len(), 3);
 }

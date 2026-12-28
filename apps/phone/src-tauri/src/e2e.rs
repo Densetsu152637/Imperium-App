@@ -6,10 +6,10 @@
 
 use std::time::Duration;
 
-use imperium_phone_link::PairingUri;
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Manager, Wry};
 
+use crate::alerts::{self, Alerts};
 use crate::announce;
 use crate::bridge::{Bridge, ComputerView};
 use crate::pairing::PairingEntry;
@@ -24,8 +24,25 @@ const LOG_MARK: &str = "IMPERIUM_PHONE_E2E";
 const ATTEMPTS: u32 = 120;
 const PAUSE: Duration = Duration::from_millis(500);
 
+/// Lets the page call [`e2e_pet_shown`]: the app's own commands are refused without a permission.
+const CAPABILITY: &str =
+    r#"{"identifier":"e2e","windows":["main"],"permissions":["allow-e2e-pet-shown"]}"#;
+
+/// The page shows the celebrating pet: its pat button, in the web view's pixels, which the job
+/// offsets by the web view's place on screen.
+#[tauri::command]
+pub fn e2e_pet_shown(bounds: [i32; 4]) {
+    let [x, y, width, height] = bounds;
+    announce(&format!(
+        "{LOG_MARK} pet: celebrating bounds={x},{y},{width},{height}"
+    ));
+}
+
 /// Runs the flow beside the page, and logs how it ended.
-pub fn start<R: Runtime>(app: AppHandle<R>) {
+pub fn start(app: AppHandle<Wry>) {
+    if let Err(error) = app.add_capability(CAPABILITY) {
+        announce(&format!("{LOG_MARK} failed: {error}"));
+    }
     tauri::async_runtime::spawn(async move {
         match approve_one(&app).await {
             Ok(()) => announce(&format!("{LOG_MARK} approved")),
@@ -34,7 +51,7 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
     });
 }
 
-async fn approve_one<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+async fn approve_one(app: &AppHandle<Wry>) -> Result<(), String> {
     let path = app
         .path()
         .app_data_dir()
@@ -42,11 +59,8 @@ async fn approve_one<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         .join(URI_FILE);
     let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
     std::fs::remove_file(&path).map_err(|error| error.to_string())?;
-    let uri = PairingUri::parse(&text).map_err(|error| error.to_string())?;
-    let entry = PairingEntry::Manual {
-        address: uri.wss_url(),
-        key: uri.spki.to_hex(),
-        code: uri.code,
+    let entry = PairingEntry::Link {
+        uri: text.trim().to_string(),
     };
     let bridge = app.state::<Bridge>();
     let computer = bridge
@@ -54,6 +68,12 @@ async fn approve_one<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         .await
         .map_err(|error| error.message)?;
     let id = waiting_approval(&bridge, &computer).await?;
+    // One look before answering, so the job sees a notification for this request with the app
+    // in the foreground, and the background check is scheduled as after a pairing by hand.
+    if let Some(alerts) = app.try_state::<Alerts>() {
+        alerts.sync(bridge.computers().len());
+        alerts::look(app, &alerts.notifier, &mut Default::default()).await;
+    }
     let answer = bridge
         .call(
             &computer.id,

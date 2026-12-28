@@ -35,6 +35,15 @@ impl EnvironmentConfig {
         if let Some(budgets) = self.section(&mut table, "budgets") {
             self.read_budgets(budgets);
         }
+        if let Some(mut agents) = self.section(&mut table, "agents") {
+            if let Some(value) = agents.remove("max_concurrent") {
+                match value.as_integer().and_then(|cap| u32::try_from(cap).ok()) {
+                    Some(cap) => self.max_agents = Some(cap),
+                    None => self.refuse("agents.max_concurrent: expected a whole number"),
+                }
+            }
+            self.leftovers("agents", agents, "is not an environment setting");
+        }
         if let Some(limits) = self.section(&mut table, "limits") {
             self.limits = Some(limits);
         }
@@ -43,10 +52,23 @@ impl EnvironmentConfig {
         }
         // `harness.select`, `harness.offered` and `harness.settings` would choose or configure
         // the harness that runs the repository: one notice per key (D15).
-        if let Some(harness) = self.section(&mut table, "harness") {
+        if let Some(mut harness) = self.section(&mut table, "harness") {
+            // Turning task scopes off only narrows, so that one value is taken.
+            if harness.get("task_scope").and_then(Value::as_str) == Some("off") {
+                harness.remove("task_scope");
+                self.task_scope_off = true;
+            }
             self.leftovers(
                 "harness",
                 harness,
+                "ignored; harness settings come only from your own config",
+            );
+        }
+        // Their new names, `[profile]`, are the user's alone for the same reason.
+        if let Some(profile) = self.section(&mut table, "profile") {
+            self.leftovers(
+                "profile",
+                profile,
                 "ignored; harness settings come only from your own config",
             );
         }

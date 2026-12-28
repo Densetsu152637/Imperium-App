@@ -11,7 +11,7 @@ const LOGGED_POOL: u32 = 739_282;
 
 /// The model as its two files' headers describe it: 30.9 GB, of which 16.6 GB are experts and
 /// 11.5 GB the per-layer token embeddings.
-fn logged_model() -> LocalModel {
+pub(super) fn logged_model() -> LocalModel {
     LocalModel {
         size_bytes: 30_881_001_760,
         info: GgufInfo {
@@ -37,7 +37,7 @@ fn logged_model() -> LocalModel {
 }
 
 /// The card with `vram_mib` free and the RAM the log gives.
-fn logged_card(vram_mib: u64) -> Hardware {
+pub(super) fn logged_card(vram_mib: u64) -> Hardware {
     Hardware {
         gpus: vec![Gpu {
             name: "test".into(),
@@ -296,7 +296,7 @@ async fn a_window_cut_at_a_load_is_reported() {
     );
 }
 
-fn free_vram(supervisor: &Supervisor, vram_mib: u64) {
+pub(super) fn free_vram(supervisor: &Supervisor, vram_mib: u64) {
     supervisor.set_budget(
         Budget {
             vram_bytes: vram_mib * MIB,

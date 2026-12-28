@@ -92,12 +92,25 @@ impl DaemonState {
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .ok_or_else(|| format!("no session {source}, or it is not recorded"))?;
+        if !meta["imported_from"].is_null() {
+            return Err("an imported session is read-only: it cannot be branched".into());
+        }
         let journal = self.journal_path(source);
         let plan = match request.at {
             Some(at) => imperium_engine::plan_branch(&journal, at as usize)?,
             None => imperium_engine::plan_branch_at_end(&journal)?,
         };
-        let raw = std::fs::read_to_string(&journal)
+        // Every segment, with the label [`imperium_engine::journal_events`] counts first when
+        // a part is missing, so that the events count alike.
+        let (bytes, complete) = imperium_engine::journal_bytes(&journal)
+            .map_err(|error| format!("could not read the session's journal: {error}"))?;
+        let mut whole = if complete {
+            Vec::new()
+        } else {
+            imperium_engine::missing_part_line()
+        };
+        whole.extend(bytes);
+        let raw = String::from_utf8(whole)
             .map_err(|error| format!("could not read the session's journal: {error}"))?;
         let (prefix, ends) = journal_prefix(&raw, plan.events);
         if ends.len() != plan.events {
@@ -123,6 +136,7 @@ impl DaemonState {
             let _ = std::fs::remove_file(&new_journal);
             let _ = std::fs::remove_file(imperium_engine::messages_path(&new_journal));
             let _ = std::fs::remove_file(imperium_engine::turns_path(&new_journal));
+            let _ = std::fs::remove_file(imperium_engine::sent_file(&new_journal));
             let _ = std::fs::remove_file(state.meta_path(&new_id));
             state.forget_saved_results(&new_id);
         };
@@ -134,6 +148,9 @@ impl DaemonState {
             self.inherit_saved_results(source, &new_id, &[messages.as_str(), prefix.as_str()])?;
             // So are the ejected scopes it names, with the paths in them pointing at the copies.
             self.inherit_saved_scopes(source, &new_id, &[messages.as_str(), prefix.as_str()])?;
+            // What hosted models were sent of the parent stays true of the branch.
+            imperium_engine::inherit_sent(&journal, &new_journal)
+                .map_err(|error| error.to_string())?;
             let messages = rewrite_results_prefix(&messages, source, &new_id);
             std::fs::write(imperium_engine::messages_path(&new_journal), messages)
                 .map_err(|error| error.to_string())?;
@@ -197,6 +214,8 @@ impl DaemonState {
             };
             for key in [
                 "deferred_brief",
+                // The report is owed by the session branched from alone.
+                "report_owed",
                 "forked_from",
                 "archived",
                 "archived_at",
@@ -382,6 +401,19 @@ impl DaemonState {
                 .map_err(|error| format!("{spec}: {error}"))?;
             resolved.push(model);
         }
+        // A branch cannot carry a preview's token, so no comparison takes a local conversation
+        // to a hosted model: the user picks that model in the session first.
+        if let Some(session) = self.session(&params.session_id) {
+            for model in &resolved {
+                if self.hosted_pick(&session, model)?.is_some() {
+                    return Err(format!(
+                        "{} is hosted and this session is local: switch the session to it \
+                         first, which shows what would be sent",
+                        model.spec
+                    ));
+                }
+            }
+        }
         let comparison_id = imperium_engine::new_session_id().map_err(|error| error.to_string())?;
         let source_title = self
             .session(&params.session_id)
@@ -506,6 +538,14 @@ impl DaemonState {
                 "session {} is not part of comparison {}",
                 params.session_id, params.comparison_id
             ));
+        }
+        // All or nothing: one that runs on another computer cannot be archived.
+        if let Some(why) = members
+            .iter()
+            .filter(|id| **id != params.session_id && self.session(id).is_some())
+            .find_map(|id| self.handover_refusal(id))
+        {
+            return Err(why);
         }
         // The winner may have been archived by an earlier pick; keeping it runs it again.
         if self.session(&params.session_id).is_none() {

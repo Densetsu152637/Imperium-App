@@ -17,6 +17,8 @@ use ::ratio::Labels;
 use ::ratio::frame::{Card, Location};
 use ::ratio::host::{EffectCtx, HostError, Labelled, ModelStream, StreamItem, Usage};
 use ::ratio::interp::prompt::{Rendered, Role};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use imperium_api::{ChatMessage, Effort, Priority, ToolCall as ApiToolCall, ToolSpec};
 use imperium_models::{Enforced, RequestSeam, SeamCompletion, SeamSupport, TokenLogprob};
 use imperium_protocol::session::SessionEvent;
@@ -24,7 +26,7 @@ use tokio::sync::mpsc;
 
 use super::observe::{CallDone, Observer};
 use crate::ResolvedModel;
-use crate::runtime::{ModelRuntime, Route, TurnHolders};
+use crate::runtime::{CallSpec, Held, ModelRuntime, Route, TurnHolders};
 
 /// Where the session hears of what a model call did: the runtime's events (a local call's wait,
 /// a finished call's telemetry, the booking of a charged failure), as the agent's.
@@ -86,6 +88,8 @@ pub struct ModelEntry {
     /// It is the model of the agent whose turn runs, not another one the program names: its
     /// calls have the agent's effort when the program asks for none.
     pub(super) agents_own: bool,
+    /// Its model row is tagged `vision`: a request may carry images.
+    pub vision: bool,
     pub(super) calls: ModelCalls,
 }
 
@@ -106,6 +110,7 @@ impl ModelEntry {
             card,
             support,
             agents_own: false,
+            vision: false,
             calls: ModelCalls {
                 runtime,
                 holder: String::new(),
@@ -118,6 +123,13 @@ impl ModelEntry {
             },
             model,
         }
+    }
+
+    /// Marks whether the model reads images, as its row's `vision` tag says.
+    #[must_use]
+    pub fn with_vision(mut self, vision: bool) -> Self {
+        self.vision = vision;
+        self
     }
 
     /// Makes the entry's calls as `agent` (holding local slots as `holder`, queued at
@@ -197,6 +209,46 @@ impl ModelEntry {
     pub(super) async fn count_tokens(&self, text: &str) -> Option<u64> {
         self.calls.runtime.count_tokens(&self.model, text).await
     }
+
+    /// The tokens the model's server reads for `messages`, images included, when it can say
+    /// exactly. A local model is asked under the holder its calls are made under.
+    pub(super) async fn input_tokens(
+        &self,
+        messages: &serde_json::Value,
+        estimate: u64,
+    ) -> Result<Option<u64>, String> {
+        let calls = &self.calls;
+        if calls.over() {
+            return Ok(None);
+        }
+        let held = match calls.holders.as_ref().filter(|_| self.model.local) {
+            Some(holders) => Some(holders.take(Route::default()).await),
+            None => None,
+        };
+        let spec = CallSpec {
+            model: &self.model,
+            holder: held.as_ref().map_or(calls.holder.as_str(), Held::holder),
+            prompt_tokens: Some(u32::try_from(estimate).unwrap_or(u32::MAX)),
+            uncapped: false,
+            extra_reply: 0,
+            expected_prompt: None,
+            priority: calls.priority,
+            agent: &calls.agent,
+        };
+        calls
+            .runtime
+            .input_tokens(spec, messages, &*calls.emit)
+            .await
+            .map_err(String::from)
+    }
+
+    /// The tokens the model's chat template renders for `messages`, when its server says.
+    pub(super) async fn template_tokens(&self, messages: &serde_json::Value) -> Option<u64> {
+        self.calls
+            .runtime
+            .template_tokens(&self.model, messages)
+            .await
+    }
 }
 
 impl std::fmt::Debug for ModelEntry {
@@ -231,6 +283,18 @@ pub(super) fn rendered_text(rendered: &Rendered) -> String {
     out
 }
 
+/// [`estimate_tokens`] of a rendered request's text, and its images counted by the image.
+pub(super) fn estimate_rendered(rendered: &Rendered) -> u64 {
+    let images = rendered
+        .messages
+        .iter()
+        .flat_map(|m| m.parts.iter())
+        .filter(|part| part.image.is_some())
+        .count();
+    estimate_tokens(&rendered_text(rendered))
+        .saturating_add(images as u64 * crate::breakdown::IMAGE_TOKENS)
+}
+
 /// A rendered request as chat messages, sent as they are.
 ///
 /// # Errors
@@ -246,7 +310,19 @@ pub fn chat_messages(rendered: &Rendered) -> Result<Vec<ChatMessage>, HostError>
         let text = m.text();
         messages.push(match m.role {
             Role::System => ChatMessage::System { content: text },
-            Role::User => ChatMessage::user(text),
+            // The text, then the images: a chat message holds them apart.
+            Role::User => ChatMessage::User {
+                content: text,
+                images: m
+                    .parts
+                    .iter()
+                    .filter_map(|part| part.image.as_ref())
+                    .map(|image| {
+                        let data = STANDARD.encode(image.bytes());
+                        format!("data:{};base64,{data}", image.mime())
+                    })
+                    .collect(),
+            },
             Role::Assistant => ChatMessage::Assistant {
                 content: Some(text),
                 tool_calls: Vec::new(),
@@ -361,6 +437,8 @@ pub(super) struct StreamRequest {
     pub(super) context: Option<super::accounting::RequestContext>,
     /// A `model.chat`'s: what a second request after an empty answer is checked against.
     pub(super) ask_again: Option<super::call::AskAgain>,
+    /// The loop watch of `model.generate_watched`, fed the reasoning as it streams.
+    pub(super) loop_watch: Option<::ratio::host::LoopWatch>,
 }
 
 impl StreamRequest {
@@ -414,6 +492,21 @@ pub(super) struct Extras {
     pub(super) tool_calls: Vec<ApiToolCall>,
     /// The prompt's size as the provider reported it, when the request went out as it was given.
     pub(super) prompt: Option<u64>,
+    /// The loop the call's watch reported.
+    pub(super) loop_signal: Option<::ratio::host::LoopSignal>,
+    /// The server refused the prompt as larger than its context.
+    pub(super) overflow: Option<Overflow>,
+}
+
+/// What a context-overflow refusal said.
+#[derive(Debug)]
+pub(super) struct Overflow {
+    /// The window the server reported.
+    pub(super) limit: Option<u64>,
+    /// The prompt's size as it counted it.
+    pub(super) prompt: Option<u64>,
+    /// What the refused call was charged.
+    pub(super) usage: Usage,
 }
 
 /// The stream [`super::RatioHost`] gives Ratio: the chat client's stream, run on Imperium's

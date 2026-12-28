@@ -418,3 +418,111 @@ fn only_a_dropped_turn_cancels_its_token() {
     drop(CancelOnDrop(Some(token.clone())));
     assert!(token.is_cancelled());
 }
+
+/// A contained run's authority is never wider than its caller's, whoever calls, and holds nothing
+/// that could act: no tool, no secret, nobody to ask.
+#[test]
+fn a_contained_scope_is_within_its_callers_and_holds_nothing_that_acts() {
+    let budget = imperium_config::RatioContainedBudget::default();
+    for parent in parents() {
+        let scope = contained_scope(&parent, &budget).unwrap();
+        assert_eq!(within(&parent, &scope), Ok(()), "{parent:?}");
+        for tool in [
+            "read_file",
+            "write_file",
+            "run_command",
+            "web_fetch",
+            "mcp__srv__send",
+            "spawn_agent",
+        ] {
+            assert!(!scope.tools.allows(tool), "{tool}");
+        }
+        assert_eq!(scope.mode, Mode::Plan);
+        assert_eq!(scope.sees, Sees::NONE);
+        assert!(!scope.attended && !scope.memory_writes);
+        assert_eq!(scope.context, Context::Fresh);
+        assert_eq!(scope.commitments, Default::default());
+        assert!(scope.budget.tokens <= Some(budget.tokens));
+        assert_eq!(scope.budget.model_calls, Some(budget.model_calls));
+        assert_eq!(scope.budget.wall, Some(budget.wall_s * 1_000_000));
+    }
+    // What the caller has left is less than the tier allows: that is the cap.
+    let scope = contained_scope(&narrow(), &budget).unwrap();
+    assert_eq!(scope.budget.tokens, Some(1_000));
+    assert_eq!(scope.location, Location::Local);
+    let mut deepest = narrow();
+    deepest.depth = deepest.max_depth;
+    assert!(contained_scope(&deepest, &budget).is_err());
+}
+
+fn routed(kind: &str, model: &str, local: bool) -> crate::ResolvedModel {
+    crate::ResolvedModel {
+        spec: format!("e:{model}"),
+        endpoint: imperium_models::Endpoint {
+            base_url: String::new(),
+            api_key: None,
+        },
+        model: model.into(),
+        pricing: None,
+        local,
+        context_window: None,
+        kind: kind.into(),
+        reasoning: None,
+    }
+}
+
+/// Nothing but the user's own word lets a hosted model through, whatever its name says, and not
+/// even that one known to run tools or reached by an unknown client.
+#[test]
+fn a_route_whose_provider_may_run_tools_is_refused() {
+    let silent = imperium_config::ProviderTools::default();
+    let said = imperium_config::ProviderTools {
+        endpoints: [("e".to_owned(), false)].into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        provider_tools_off(&routed("anything", "sonar", true), &silent),
+        Ok(())
+    );
+    for (kind, model) in [
+        ("openai", "gpt-5"),
+        ("openai", "team-default"),
+        ("openai", "openrouter/auto"),
+        ("llamacpp", "qwen"),
+        ("imperium", "m"),
+    ] {
+        let route = routed(kind, model, false);
+        let why = provider_tools_off(&route, &silent).unwrap_err();
+        assert!(why.contains("provider_tools = false"), "{model}: {why}");
+        assert_eq!(provider_tools_off(&route, &said), Ok(()), "{model}");
+    }
+    for (kind, model) in [
+        ("openai", "vendor/model:online"),
+        ("openai", "gpt-4o-search-preview"),
+        ("openai", "Sonar-Pro"),
+        ("openai", "o3-deep-research"),
+        ("some_agent", "gpt-5"),
+    ] {
+        let why = provider_tools_off(&routed(kind, model, false), &said).unwrap_err();
+        assert!(why.contains("refused"), "{kind} {model}: {why}");
+    }
+}
+
+/// One's own harness, run with one's own authority, may do nothing its caller may not.
+#[test]
+fn a_caller_scope_is_within_its_callers_and_runs_no_harness() {
+    for mut parent in parents() {
+        let own = caller_scope(&parent).unwrap();
+        assert_eq!(within(&parent, &own), Ok(()), "{parent:?}");
+        assert_eq!(own.tools, parent.tools);
+        assert_eq!(own.mode, parent.mode);
+        assert_eq!(own.sees, Sees::NONE);
+        assert_eq!(own.context, Context::Fresh);
+        assert!(!own.memory_writes);
+        parent.tools = tools(&["read_file", "write_harness", "run_harness"]);
+        assert_eq!(caller_scope(&parent).unwrap().tools, tools(&["read_file"]));
+    }
+    let mut deepest = narrow();
+    deepest.depth = deepest.max_depth;
+    assert!(caller_scope(&deepest).is_err());
+}

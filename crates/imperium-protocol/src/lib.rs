@@ -11,6 +11,7 @@ pub mod budgets;
 pub mod clarification;
 pub mod discovery;
 pub mod errors;
+pub mod escalation;
 pub mod initiative;
 pub mod jsonrpc;
 pub mod knowledge_eval;
@@ -29,7 +30,7 @@ use ts_rs::TS;
 /// The protocol version this build speaks.
 pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion {
     major: 0,
-    minor: 129,
+    minor: 131,
 };
 
 /// Protocol version exchanged in the handshake. Peers are compatible when majors match.
@@ -174,5 +175,199 @@ mod tests {
         text.push('\n');
         std::fs::create_dir_all(root.join("snapshots")).expect("create snapshots");
         std::fs::write(root.join("snapshots/methods.txt"), text).expect("write the names");
+    }
+}
+
+#[cfg(test)]
+mod shapes_0_131 {
+    use serde_json::json;
+
+    use crate::initiative::{InitiativeNotice, NoticeKind};
+    use crate::methods::{PhonePairParams, SessionControlParams};
+    use crate::session::{QueuedMessage, SessionEvent, TurnPriority};
+
+    #[test]
+    fn older_data_still_loads_with_the_defaults() {
+        let message: QueuedMessage =
+            serde_json::from_value(json!({"id": "q1", "text": "go", "steer": false})).unwrap();
+        assert_eq!(message.priority, TurnPriority::User);
+        assert_eq!(message.count, 0);
+        let written = serde_json::to_value(&message).unwrap();
+        assert!(written.get("priority").is_none() && written.get("count").is_none());
+
+        let notice: InitiativeNotice = serde_json::from_value(json!({
+            "environment_id": "e", "environment_name": "E", "agent_id": "a",
+            "agent_name": "A", "kind": "digest", "title": "t", "body": "b",
+        }))
+        .unwrap();
+        assert_eq!(
+            (notice.id.as_str(), notice.count, notice.read),
+            ("", 0, false)
+        );
+
+        let pair: PhonePairParams = serde_json::from_value(json!({})).unwrap();
+        assert!(pair.scopes.is_none());
+    }
+
+    #[test]
+    fn harness_is_still_accepted_as_profile() {
+        for name in ["harness", "profile"] {
+            let mut value = json!({"session_id": "s", "action": "set_harness"});
+            value[name] = json!("native");
+            let params: SessionControlParams = serde_json::from_value(value).unwrap();
+            assert_eq!(params.harness.as_deref(), Some("native"));
+            assert_eq!(serde_json::to_value(&params).unwrap()["profile"], "native");
+        }
+    }
+
+    #[test]
+    fn waiting_items_and_new_notice_kinds_have_their_wire_names() {
+        for (event, name) in [
+            (
+                SessionEvent::PermissionResolved { request_id: 1 },
+                "permission_resolved",
+            ),
+            (
+                SessionEvent::PlanReviewResolved { request_id: 1 },
+                "plan_review_resolved",
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&event).unwrap()["type"], name);
+        }
+        assert!(NoticeKind::Started.known_to(130));
+        assert!(!NoticeKind::Blocked.known_to(130));
+        assert!(NoticeKind::Blocked.known_to(131));
+    }
+}
+
+#[cfg(test)]
+mod shapes_workflows {
+    use serde_json::json;
+
+    use crate::methods::{WorkflowEvent, WorkflowEventParams, WorkflowStatus, WorkflowsRunParams};
+
+    #[test]
+    fn unknown_workflow_kinds_and_statuses_are_ignored() {
+        let event: WorkflowEventParams =
+            serde_json::from_value(json!({"session_id": "s", "seq": 3, "type": "later"})).unwrap();
+        assert_eq!((event.version, event.event), (1, WorkflowEvent::Unknown));
+        let status: WorkflowStatus = serde_json::from_value(json!("later")).unwrap();
+        assert_eq!(status, WorkflowStatus::Unknown);
+    }
+
+    #[test]
+    fn a_run_is_local_and_writable_only_as_asked() {
+        let params: WorkflowsRunParams =
+            serde_json::from_value(json!({"workflow": "review"})).unwrap();
+        assert!(!params.hosted_strong && params.limits.is_none());
+        assert_eq!(
+            serde_json::to_value(&params).unwrap(),
+            json!({"workflow": "review"})
+        );
+    }
+}
+
+#[cfg(test)]
+mod shapes_found3 {
+    use serde_json::json;
+
+    use crate::methods::{
+        HandoverState, PoolPath, PoolRequest, PoolSecretGrant, PoolTaskRef, SessionBundleParams,
+        SessionControlParams,
+    };
+
+    #[test]
+    fn older_requests_load_and_write_back_without_the_new_fields() {
+        let params: SessionControlParams =
+            serde_json::from_value(json!({"session_id": "s", "action": "set_model"})).unwrap();
+        assert!(!params.dry_run && !params.summarize_with_previous);
+        let written = serde_json::to_value(&params).unwrap();
+        assert!(written.get("dry_run").is_none() && written.get("preview_token").is_none());
+        let bundle: SessionBundleParams =
+            serde_json::from_value(json!({"session_id": "s"})).unwrap();
+        assert!(!bundle.sign && !bundle.include_checkpoints);
+    }
+
+    #[test]
+    fn pool_requests_carry_their_method_names_and_hide_secret_values() {
+        let forget = PoolRequest::Forget(PoolTaskRef {
+            task_id: "t1".into(),
+            epoch: 2,
+        });
+        assert_eq!(
+            serde_json::to_value(&forget).unwrap(),
+            json!({"method": "pool.forget", "params": {"task_id": "t1", "epoch": 2}})
+        );
+        let grant = PoolSecretGrant {
+            name: "FOO_API_KEY".into(),
+            value: "sentinel".into(),
+        };
+        assert!(!format!("{grant:?}").contains("sentinel"));
+    }
+
+    #[test]
+    fn unknown_paths_and_handover_states_are_read_as_unknown() {
+        let path: PoolPath = serde_json::from_value(json!("later")).unwrap();
+        assert_eq!(path, PoolPath::Unknown);
+        let state: HandoverState = serde_json::from_value(json!("later")).unwrap();
+        assert_eq!(state, HandoverState::Unknown);
+    }
+}
+
+#[cfg(test)]
+mod shapes_found4 {
+    use serde_json::json;
+
+    use crate::methods::{
+        EnvironmentDeleteParams, McpServerInfo, PersonalitySummary, SessionRespondParams,
+        VoiceTargetResult, VoiceTranscribeParams,
+    };
+    use crate::session::SessionEvent;
+
+    #[test]
+    fn older_payloads_load_without_the_new_fields() {
+        let voice: VoiceTranscribeParams =
+            serde_json::from_value(json!({"audio": "", "mime": "audio/wav"})).unwrap();
+        assert!(voice.partial.is_none());
+        let written = serde_json::to_value(&voice).unwrap();
+        assert!(written.get("partial").is_none());
+        let delete: EnvironmentDeleteParams = serde_json::from_value(json!({"id": "e"})).unwrap();
+        assert!(delete.preview.is_none() && delete.force.is_empty());
+        let answer: SessionRespondParams =
+            serde_json::from_value(json!({"session_id": "s", "request_id": 1, "decision": "deny"}))
+                .unwrap();
+        assert!(answer.site_choice.is_none());
+        let asked: SessionEvent = serde_json::from_value(
+            json!({"type": "permission_requested", "request_id": 1, "tool": "t", "summary": ""}),
+        )
+        .unwrap();
+        assert!(matches!(
+            asked,
+            SessionEvent::PermissionRequested { site: None, .. }
+        ));
+    }
+
+    #[test]
+    fn missing_answers_default_to_the_strict_one() {
+        let target = VoiceTargetResult::default();
+        assert!(!target.consented);
+        assert_eq!(target.target, crate::methods::VoiceLocality::Hosted);
+        assert_eq!(
+            crate::session::BrowserSiteChoice::default(),
+            crate::session::BrowserSiteChoice::DenyOnce
+        );
+    }
+
+    #[test]
+    fn older_listings_load() {
+        let personality: PersonalitySummary = serde_json::from_value(
+            json!({"id": "a", "name": "A", "source": "builtin", "overrides": false}),
+        )
+        .unwrap();
+        assert!(!personality.has_voice);
+        let server: McpServerInfo =
+            serde_json::from_value(json!({"name": "a", "config": {}, "status": {"state": "disabled", "tools": [], "error": null, "checked_at": null, "missing_secrets": [], "needs_login": false}}))
+                .unwrap_or_else(|_| panic!("an older server entry loads"));
+        assert!(!server.builtin);
     }
 }

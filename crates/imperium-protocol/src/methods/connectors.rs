@@ -40,6 +40,25 @@ pub struct McpServerInfo {
     pub name: String,
     pub config: McpServerConfig,
     pub status: McpStatus,
+    /// Shipped with Imperium, not an `[mcp.servers]` entry.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub builtin: bool,
+    /// The state of a built-in server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub builtin_state: Option<McpBuiltinState>,
+}
+
+/// The state of a built-in MCP server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum McpBuiltinState {
+    Off,
+    On,
+    NoPacks,
+    Unavailable,
 }
 
 /// A server's settings as written in the config. Secrets appear only as secret names.

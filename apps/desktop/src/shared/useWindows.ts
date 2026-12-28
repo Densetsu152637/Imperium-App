@@ -28,15 +28,14 @@ export function useLaunchFocus(root: RefObject<HTMLElement | null>): void {
 
 export function useWindows(isDetached: boolean, shortcuts: AppSettings["shortcuts"]) {
   /** The environment window: which environment it edits (null id: a new one). */
-  const [envWindow, setEnvWindow] = useState<{ id: string | null; confirmDelete?: boolean } | null>(null);
+  const [envWindow, setEnvWindow] = useState<{ id: string | null; confirmDelete?: boolean; section?: "agents"; agentId?: string } | null>(null);
   /** The panel editor: panels are moved only while it is on. */
   const [editingLayout, setEditingLayout] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   /** The Settings section the command palette asked for. */
   const [settingsRequest, setSettingsRequest] = useState<{ section: string } | null>(null);
   const [modelDialog, setModelDialog] = useState<ModelDialogTarget | null>(null);
-  const [showConnectors, setShowConnectors] = useState(false);
-  const [showPlugins, setShowPlugins] = useState(false);
+  const [showExtensions, setShowExtensions] = useState(false);
 
   // Esc leaves the panel editor, unless a dialog is open (it closes that instead).
   useEffect(() => {
@@ -55,14 +54,16 @@ export function useWindows(isDetached: boolean, shortcuts: AppSettings["shortcut
     const onKey = (event: KeyboardEvent) => {
       if (!isCapturing() && triggers(event, shortcuts, "settings.toggle")) {
         event.preventDefault();
+        // Extensions over Settings closes first.
+        if (showExtensions) setShowExtensions(false);
         // Closing goes through the Settings window's guard, which asks before drafts are lost.
-        if (showSettings) requestSettingsClose(() => setShowSettings(false));
+        else if (showSettings) requestSettingsClose(() => setShowSettings(false));
         else setShowSettings(true);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [isDetached, shortcuts, showSettings]);
+  }, [isDetached, shortcuts, showSettings, showExtensions]);
 
   return {
     envWindow,
@@ -75,9 +76,7 @@ export function useWindows(isDetached: boolean, shortcuts: AppSettings["shortcut
     setSettingsRequest,
     modelDialog,
     setModelDialog,
-    showConnectors,
-    setShowConnectors,
-    showPlugins,
-    setShowPlugins,
+    showExtensions,
+    setShowExtensions,
   };
 }

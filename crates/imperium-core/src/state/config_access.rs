@@ -26,6 +26,8 @@ impl DaemonState {
 
     /// Replaces the settings snapshot, such as after the app saved model settings.
     pub(crate) fn replace_settings(&self, mut settings: Settings) {
+        // The team layer goes over whatever the files gave.
+        imperium_config::apply_team_file(self.paths.config_dir(), &mut settings);
         self.resolve_isolation(&mut settings);
         protect_extension_dirs(&self.paths, &settings);
         // The user's permission lists apply to running sessions from their next call.
@@ -103,6 +105,36 @@ impl DaemonState {
             .get()
             .map(|local| local.supervisor.loaded())
             .unwrap_or_default()
+    }
+
+    /// The video memory local models may take (`None`: unknown), and what loading each of
+    /// `models` that is not loaded would take.
+    pub(crate) fn local_room(
+        &self,
+        models: &[String],
+    ) -> (
+        Option<u64>,
+        std::collections::HashMap<String, imperium_api::Placement>,
+    ) {
+        let Some(local) = self.local.get() else {
+            return Default::default();
+        };
+        let budget = Some(local.supervisor.budget().vram_bytes).filter(|bytes| *bytes > 0);
+        let estimates = local
+            .supervisor
+            .models()
+            .into_iter()
+            .filter(|model| models.contains(&model.id))
+            .filter_map(|model| {
+                let (placed, _) = local.supervisor.estimate(&model)?;
+                let placement = imperium_api::Placement {
+                    vram_bytes: placed.vram_bytes,
+                    ram_bytes: placed.ram_bytes,
+                };
+                Some((model.id, placement))
+            })
+            .collect();
+        (budget, estimates)
     }
 
     /// Unloads an idle local model now.
@@ -212,25 +244,33 @@ impl DaemonState {
 
     /// The supervised local whisper, once local transcription has been used or set up.
     pub fn speech_server(&self) -> Option<Arc<imperium_local::speech::SpeechServer>> {
-        self.speech.get().cloned()
+        self.speech_slot().server.clone()
     }
 
     /// Transcribes with `server` instead of one built from `[voice.local]`, such as one that
     /// starts a fake in tests. Call once, before the first recording; returns whether it was
     /// taken.
     pub fn use_speech_server(&self, server: Arc<imperium_local::speech::SpeechServer>) -> bool {
-        self.speech.set(server).is_ok()
+        let mut slot = self.speech_slot();
+        if slot.server.is_some() {
+            return false;
+        }
+        slot.server = Some(server);
+        slot.fixed = true;
+        true
     }
 
     /// Stops the local whisper, if one is running: the daemon is shutting down.
     pub async fn stop_speech(&self) {
-        if let Some(server) = self.speech.get() {
+        if let Some(server) = self.speech_server() {
             server.shutdown().await;
         }
     }
 
-    pub(crate) fn speech_slot(&self) -> &OnceLock<Arc<imperium_local::speech::SpeechServer>> {
-        &self.speech
+    pub(crate) fn speech_slot(&self) -> std::sync::MutexGuard<'_, crate::voice::SpeechSlot> {
+        self.speech
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The language-model supervisor, when local models are supervised.

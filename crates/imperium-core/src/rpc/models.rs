@@ -1,4 +1,8 @@
 use super::*;
+use imperium_protocol::methods::{ModelCheckStep, ModelsCheck};
+use imperium_protocol::methods::{
+    RuntimeWhisperInstall, RuntimeWhisperInstallParams, RuntimeWhisperStatus, RuntimeWhisperUpdate,
+};
 
 impl Connection {
     /// The `models` methods: `None` for a method of another group.
@@ -238,6 +242,41 @@ impl Connection {
                     crate::llama_runtime::check_update(Arc::clone(&self.state), params.force)
                 },
             ),
+            RuntimeWhisperInstall::NAME => call_later::<RuntimeWhisperInstall, _>(
+                c.params.take(),
+                c.later,
+                |params: RuntimeWhisperInstallParams| {
+                    let state = Arc::clone(&self.state);
+                    let peer = self.peer;
+                    let daemon_pid = self.daemon_pid;
+                    let identity = self.identity.clone();
+                    async move {
+                        local_user(&state, identity, peer, daemon_pid, "installing whisper")
+                            .await?;
+                        crate::whisper::install(state, params, false).await
+                    }
+                },
+            ),
+            RuntimeWhisperUpdate::NAME => call_later::<RuntimeWhisperUpdate, _>(
+                c.params.take(),
+                c.later,
+                |params: RuntimeWhisperInstallParams| {
+                    let state = Arc::clone(&self.state);
+                    let peer = self.peer;
+                    let daemon_pid = self.daemon_pid;
+                    let identity = self.identity.clone();
+                    async move {
+                        local_user(&state, identity, peer, daemon_pid, "installing whisper")
+                            .await?;
+                        crate::whisper::install(state, params, true).await
+                    }
+                },
+            ),
+            RuntimeWhisperStatus::NAME => {
+                call_later::<RuntimeWhisperStatus, _>(c.params.take(), c.later, |_| {
+                    crate::whisper::status(Arc::clone(&self.state))
+                })
+            }
             RuntimeUpdate::NAME => call_later::<RuntimeUpdate, _>(
                 c.params.take(),
                 c.later,
@@ -312,6 +351,13 @@ impl Connection {
                     }
                 })
             }
+            ModelHouse::NAME => {
+                call::<ModelHouse>(c.params.take(), |_| Ok(crate::house::status(&self.state)))
+            }
+            ModelInstallHouse::NAME => call::<ModelInstallHouse>(c.params.take(), |_| {
+                self.user_only_widening(false, "install the Princeps model")?;
+                crate::house::install(Arc::clone(&self.state))
+            }),
             ModelDownloads::NAME => {
                 call::<ModelDownloads>(c.params.take(), |_: ModelDownloadsParams| {
                     Ok(ModelDownloadsResult {
@@ -339,6 +385,22 @@ impl Connection {
                     Ok(ModelTuneCancelResult {
                         found: crate::local::tune::cancel(&self.state, &params.run_id),
                     })
+                })
+            }
+            ModelsCheck::NAME => {
+                call_later::<ModelsCheck, _>(c.params.take(), c.later, |params| {
+                    // Only the smoke test loads a model; the other steps read what is known.
+                    let admitted = match params.step {
+                        ModelCheckStep::Smoke => {
+                            self.user_only_widening(false, "run a model's smoke test")
+                        }
+                        ModelCheckStep::Header | ModelCheckStep::Preview => Ok(()),
+                    };
+                    let work = crate::model_check::check(Arc::clone(&self.state), params);
+                    async move {
+                        admitted?;
+                        work.await
+                    }
                 })
             }
             ModelBench::NAME => call::<ModelBench>(c.params.take(), |params| {

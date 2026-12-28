@@ -100,7 +100,7 @@ impl Agent {
 
     /// The class table of a harness turn: only the user's own configuration marks an outside
     /// server's tool read-only.
-    pub(super) fn ratio_classes(&self) -> crate::ratio::ClassTable {
+    pub(in crate::agent) fn ratio_classes(&self) -> crate::ratio::ClassTable {
         self.providers(ToolGroup::External)
             .flat_map(|provider| {
                 let specs = provider.specs().into_iter();

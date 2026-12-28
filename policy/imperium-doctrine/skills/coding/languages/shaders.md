@@ -33,7 +33,7 @@ Role: shared. Lane: core. Load when: writing or reviewing GPU shaders.
 ## Workloads
 
 - Games: shader variants and permutations kept bounded; precompiled shader caches to avoid runtime compilation stutter.
-- GPU compute in graphics APIs: coalesced buffer access, as in the [GPU compute guide](${CLAUDE_PLUGIN_ROOT}/skills/coding/languages/gpu-compute.md).
+- GPU compute in graphics APIs: coalesced buffer access, as in the [GPU compute guide](gpu-compute.md).
 
 ## Tooling
 

@@ -63,6 +63,11 @@ pub(crate) struct Tapes {
     dir: PathBuf,
 }
 
+/// The file a session's running harness turn keeps its tape in (`ratio.resume`).
+pub(crate) fn resume_file(journal: &Path) -> PathBuf {
+    imperium_engine::agents_dir(journal).join("ratio-resume.root.jsonl")
+}
+
 impl Tapes {
     /// The tapes of the session whose journal file is `journal`.
     pub(crate) fn of(journal: &Path) -> Tapes {
@@ -154,9 +159,15 @@ pub(crate) struct TapeKeeper {
     pub spec: String,
     pub hash: String,
     pub closure_hash: String,
+    /// Where a running turn keeps its tape for a resume; `None` with `ratio.resume` off.
+    pub resume: Option<PathBuf>,
 }
 
 impl HarnessWatch for TapeKeeper {
+    fn resume_tape(&self) -> Option<PathBuf> {
+        self.resume.clone()
+    }
+
     fn turn(&self, turn: &HarnessTurn) {
         let (Some(tape), Some(setup)) = (&turn.tape, &turn.setup) else {
             return;
@@ -214,6 +225,7 @@ mod tests {
 
     fn keeper(journal: &Path) -> TapeKeeper {
         TapeKeeper {
+            resume: None,
             tapes: Tapes::of(journal),
             spec: "user:probe".into(),
             hash: "aa".into(),

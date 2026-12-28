@@ -23,6 +23,7 @@ fn catalog() -> Vec<CatalogModel> {
                     input_usd_per_mtok: p,
                     output_usd_per_mtok: p,
                     cached_input_usd_per_mtok: None,
+                    cache_write_usd_per_mtok: None,
                 }),
                 local: false,
                 context_window: None,

@@ -1,0 +1,14 @@
+finish-reserve/3 finish-reserve vectors-3 retry-unprotected
+node root - 1200,-,-,-,- 3 80
+node original root -,-,-,-,- - -
+node sibling root -,-,-,-,- - -
+subject original-open original - open - - -
+subject sibling-open sibling - open - - -
+
+event retry-unprotected/01 0 grant first original-open 600,0,0,1,0 3,3,5,5 guarded | granted 0
+event retry-unprotected/02 0 queue first | ready 0
+event retry-unprotected/03 1 send first | sent 0
+event retry-unprotected/04 2 receipt first original retry-unprotected/03 2 400,0,0,1,0 retry | settled 1
+event retry-unprotected/05 2 grant rival sibling-open 600,0,0,1,0 3,3,5,5 guarded | granted 1
+event retry-unprotected/06 2 grant retry original-open 600,0,0,1,0 3,3,5,5 guarded | denied-cap:root:tokens 1
+event retry-unprotected/07 2 ledger root | ledger:400,0,0,1,0/600,0,0,1,0/0,0,0,0,0/1/0/0 1

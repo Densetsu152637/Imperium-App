@@ -37,6 +37,7 @@ pub(super) struct Fixed<'a> {
     pub(super) backend: &'a Arc<dyn RuntimeBackend>,
     pub(super) cpu_pinned: bool,
     pub(super) cause: Reason,
+    pub(super) paused_before: Option<RecoveryPause>,
     /// What the prompt cache is sized from.
     pub(super) cache_room: Budget,
 }
@@ -51,6 +52,7 @@ impl<'a> Fixed<'a> {
             cpu_pinned: self.cpu_pinned,
             squeezed: attempt.squeezed,
             cause: self.cause,
+            paused_before: self.paused_before,
         }
     }
 }
@@ -62,6 +64,8 @@ pub(super) struct Attempt {
     /// What the server is started with: `launch`, its pool cut when `squeezed`.
     pub(super) served: ModelLaunch,
     pub(super) squeezed: bool,
+    /// Its pool is balanced ([`ServedPool::balanced`]).
+    pub(super) balanced: bool,
     pub(super) drafting: Drafting,
     /// Where it goes and what it holds there: the memory its plan leaves free is not held.
     pub(super) placement: Placement,
@@ -73,10 +77,10 @@ impl Attempt {
         launch: ModelLaunch,
         drafting: Drafting,
         mut placement: Placement,
-        served_pool: u32,
+        pool: ServedPool,
         reserve_bytes: u64,
     ) -> Self {
-        let (served, squeezed) = squeezed_launch(model, &launch, served_pool);
+        let (served, squeezed) = squeezed_launch(model, &launch, pool);
         // The planner counts the reserve with the overhead, which is in RAM without a GPU layer.
         let side = if placement.gpu_layers == 0 {
             &mut placement.ram_bytes
@@ -89,6 +93,7 @@ impl Attempt {
             launch,
             served,
             squeezed,
+            balanced: pool.balanced,
             drafting,
             placement,
         }
@@ -128,6 +133,21 @@ impl Supervisor {
             && !self.in_tuning_trial(id)
     }
 
+    /// `tokens` as the pool `id` is started with.
+    pub(super) fn served_pool(&self, id: &str, tokens: u32) -> ServedPool {
+        ServedPool {
+            tokens,
+            balanced: self.balance(id).is_some(),
+        }
+    }
+
+    /// Whether a start of the load `boot` belongs to paused the model. The user's test of a paused
+    /// model starts with that pause, which only its success lifts; one brought on now ends the
+    /// load.
+    pub(super) fn paused_by(&self, boot: &Boot<'_>) -> bool {
+        lock(&self.state).pause_of(&boot.model.id) != boot.paused_before
+    }
+
     /// The GPU memory `id`'s plans leave free since a load of it ran out.
     pub(in crate::supervisor) fn reserve_bytes(&self, id: &str) -> u64 {
         lock(&self.vram_reserve)
@@ -153,15 +173,6 @@ impl Supervisor {
     ) -> (Attempt, Result<Booted, BootFailure>) {
         let id = &fixed.model.id;
         let before = lock(&self.vram_reserve).get(id).copied();
-        // The user's test of a paused model starts with that pause, which only its success lifts.
-        // One that a start of this load brings on ends the load.
-        let pause = || {
-            lock(&self.state)
-                .crashes
-                .get(id)
-                .and_then(|crash| crash.pause)
-        };
-        let paused_before = pause();
         let mut step = FIRST_RESERVE;
         let mut plans_left = SMALLER_PLANS;
         let mut seconds = 0.0;
@@ -179,7 +190,7 @@ impl Supervisor {
             let smaller = if plans_left > 0
                 && out_of_memory(&failure.error)
                 && !failed_device(&boot, &failure.error)
-                && pause() == paused_before
+                && !self.paused_by(&boot)
                 && self.may_plan_smaller(&boot)
             {
                 self.plan_smaller(fixed.model, &attempt.placement, step)
@@ -219,6 +230,7 @@ impl Supervisor {
         let launch = self.launch(&model.id);
         let drafting = self.drafting(model, &launch, launch.pool_tokens);
         let (placement, pool) = self.estimate_in(model, false)?;
+        let pool = self.served_pool(&model.id, pool);
         let attempt = Attempt::new(model, launch, drafting, placement, pool, bytes);
         (attempt.placement.vram_bytes < was.vram_bytes).then_some(attempt)
     }

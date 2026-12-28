@@ -41,6 +41,7 @@
   .md-toggle[aria-pressed="true"]:hover:not(:disabled),
   button.tile-choice[aria-checked="true"],
   .compare-models label.on,
+  .composer .mic.recording,
   .layout-window-zone.active {
     border-color: Highlight;
   }

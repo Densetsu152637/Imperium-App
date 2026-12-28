@@ -52,4 +52,4 @@ all = { level = "warn", priority = -1 }
 [dev-dependencies]
 axum = "0.8.9"
 tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "test-util"] }

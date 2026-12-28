@@ -7,6 +7,9 @@ impl Agent {
     /// of its own, that share a board; waits for all of them and returns their answers. This agent
     /// starts and collects them and has no place on the board.
     pub(in crate::agent) async fn run_board(&mut self, arguments: &str) -> Result<String, String> {
+        if self.shared.controls.workflow.get().is_some() {
+            return Err("a workflow run starts its agents with spawn_agent only".into());
+        }
         #[derive(Deserialize)]
         struct Args {
             task: String,
@@ -35,6 +38,23 @@ impl Agent {
         {
             return Err(message);
         }
+        // Peers are subagents: the turn's limit and a harness's spawn hook hold for them too.
+        let peers = count as usize;
+        self.turn_spawns.admit(peers)?;
+        self.ask_spawn_hook(super::hooked::Routed {
+            brief: task,
+            role: "peer",
+            requested: "",
+            model: self.model.clone(),
+            explicit: false,
+            request: TaskRequest {
+                location: self.model.local.then_some(Location::Local),
+                ..TaskRequest::default()
+            },
+            floor: Default::default(),
+            tokens: None,
+        })?;
+        self.turn_spawns.count(peers);
         let ids: Vec<String> = (0..count).map(|_| self.shared.next_task_id()).collect();
         let board = Arc::new(crate::board::Board::new(&ids));
         self.emit(SessionEvent::Notice {
@@ -88,6 +108,9 @@ impl Agent {
             model: self.model.spec.clone(),
             title: crate::title::task_title(None, task),
             at_ms: Some(imperium_api::time::unix_ms()),
+            profile: None,
+            effort: None,
+            parent_id: Some(self.id.clone()),
         });
         let mut agent = Agent::new_in(
             id.to_string(),
@@ -100,7 +123,7 @@ impl Agent {
         );
         agent.labelled = self.labelled;
         agent.inherit_loaded(&self.loaded_names());
-        self.launch_subagent(agent.pausable(), brief, id, None);
+        self.launch_subagent(agent.pausable(), brief, id, None, None);
     }
 
     /// `board_post`: a note for the other agents of this agent's board.
@@ -134,6 +157,21 @@ impl Agent {
             .agents
             .board(&self.id)
             .ok_or_else(|| "you have no place on a shared board".into())
+    }
+
+    /// Asks whether to run a workflow. Only a "yes" agrees: a blank answer, no answer in time
+    /// and a closing session do not.
+    pub(crate) async fn confirm_workflow(&self, question: String) -> bool {
+        let questions = [Question {
+            question,
+            options: vec!["Yes".into(), "No".into()],
+            recommended: "No".into(),
+        }];
+        matches!(
+            self.pause_for_answers(&questions).await,
+            Ok((answers, false))
+                if answers.first().is_some_and(|a| a.trim().eq_ignore_ascii_case("yes"))
+        )
     }
 
     /// Pauses the agent, with no model calls, until the user answers the batch from any client.
@@ -191,10 +229,16 @@ impl Agent {
             request_id,
             questions: questions.to_vec(),
         });
-        let (answers, timed_out) = match tokio::time::timeout(ASK_TIMEOUT, answer).await {
-            Ok(Ok(answers)) => (answers, false),
-            Ok(Err(_)) => return Err("nobody can answer: the session is closing".into()),
-            Err(_) => {
+        // A cancel of the turn ends the wait as its time limit does: the questions are taken
+        // back unanswered, and the turn ends at its next safe point.
+        let answered = tokio::select! {
+            answered = tokio::time::timeout(ASK_TIMEOUT, answer) => answered.ok(),
+            () = self.cancelled() => None,
+        };
+        let (answers, timed_out) = match answered {
+            Some(Ok(answers)) => (answers, false),
+            Some(Err(_)) => return Err("nobody can answer: the session is closing".into()),
+            None => {
                 self.shared.questions.cancel(request_id);
                 (Vec::new(), true)
             }
@@ -352,8 +396,26 @@ impl Agent {
         // And it runs within this caller's authority as well as the authority it was started
         // with: a frame narrower than its starter never resumes it wider than itself.
         let scope = self.delegation_scope();
-        let (handle, model) =
-            resume_subagent(&self.shared, &args.agent_id, args.text, frame, Some(&scope))?;
+        // In a workflow run a follow-up counts as a start, under the same caps.
+        // The place is the resumed agent's until it ends, as a spawned one's is.
+        let slot = match self.shared.controls.workflow.get() {
+            Some(run) => Some(run.admit()?),
+            None => None,
+        };
+        // This agent may wait for it, so it takes a place below this one's level.
+        let resumer = super::task::lineage(&self.shared, &self.id);
+        self.shared
+            .controls
+            .slots
+            .resumed_by(&args.agent_id, &resumer);
+        let (handle, model) = super::resume::resume_subagent_held(
+            &self.shared,
+            &args.agent_id,
+            args.text,
+            frame,
+            Some(&scope),
+            slot,
+        )?;
         self.tasks.insert(args.agent_id.clone(), handle);
         self.pausable_tasks.insert(args.agent_id.clone());
         Ok(format!(
@@ -473,9 +535,20 @@ impl Agent {
         let _waiting = self
             .local_models()
             .map(|local| local.waiting(&self.model.model, &self.holder()));
+        let args_all = args.task_ids.is_none();
         let mut ids = args
             .task_ids
             .unwrap_or_else(|| self.tasks.keys().cloned().collect());
+        // Children a resumed workflow run took up again are its root's to collect.
+        if self.id == imperium_protocol::session::ROOT_AGENT {
+            let mut continued = crate::session::lock(&self.shared.continued);
+            for (id, handle) in continued.drain() {
+                if !ids.contains(&id) && args_all {
+                    ids.push(id.clone());
+                }
+                self.tasks.insert(id, handle);
+            }
+        }
         ids.sort();
         if ids.is_empty() {
             return Ok("no tasks are running".into());
@@ -523,6 +596,9 @@ impl Agent {
                             crate::knowledge::nudge(&self.shared, &task.task_id, task.report.len())
                     {
                         text.push_str(&format!("\n\n{nudge}"));
+                    }
+                    if let Some(collected) = &mut self.ratio_collected {
+                        collected.push(task);
                     }
                     text
                 }

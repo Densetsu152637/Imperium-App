@@ -4,7 +4,7 @@
 
 import type { Budget, BudgetAlert, BudgetStatus, BudgetStop, ModelRow } from "@imperium/protocol";
 
-import type { Notice } from "../shared/attention";
+import type { Notice } from "../shared/attention.ts";
 import { rowById } from "./spec.ts";
 
 /** `-32008`: a used-up budget asks before, or blocks, a new turn (jsonrpc.rs `BUDGET_EXCEEDED`). */
@@ -32,6 +32,9 @@ export function covers(budget: Budget, environmentId: string | null, spec: strin
     case "source":
       // Calls that come through an entry point (the local API) are not a session's.
       return false;
+    case "agent":
+      // Per-agent budgets cannot be set yet.
+      return false;
   }
 }
 
@@ -58,10 +61,10 @@ export function formatShare(share: number): string {
   return `${Math.floor(share * 100)}%`;
 }
 
-/** `$1.23`, or `<$0.01` for tiny amounts. */
+/** `US$1.23`, or `<US$0.01` for tiny amounts. */
 export function formatUsd(amount: number): string {
-  if (amount > 0 && amount < 0.01) return "<$0.01";
-  return `$${amount.toFixed(2)}`;
+  if (amount > 0 && amount < 0.01) return "<US$0.01";
+  return `US$${amount.toFixed(2)}`;
 }
 
 /** The notice an alert sends through `notify`. */

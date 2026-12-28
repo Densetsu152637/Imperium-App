@@ -13,29 +13,14 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use imperium_protocol::session::{AgentEvent, Attachment, QueuedMessage, ROOT_AGENT, SessionEvent};
+use imperium_protocol::session::{
+    AgentEvent, Attachment, QueuedMessage, ROOT_AGENT, SessionEvent, StopCause, TurnPriority,
+};
 
 use tokio::sync::watch;
 
 use crate::breakdown::PART_SEPARATOR;
 use crate::session::{Emitter, lock};
-
-#[cfg(test)]
-mod wording {
-    use super::QueueError;
-
-    #[test]
-    fn an_unknown_agent_is_reported_with_the_shared_wording() {
-        let text = QueueError::UnknownAgent("t1".into()).to_string();
-        assert_eq!(
-            text,
-            format!(
-                "{} \"t1\" in this session",
-                imperium_protocol::errors::NO_RUNNING_AGENT
-            )
-        );
-    }
-}
 
 /// Why a message could not be queued, edited, or removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +30,8 @@ pub enum QueueError {
     UnknownMessage(String),
     Empty,
     Steering(String),
+    /// The message was taken off the queue and its turn is starting.
+    Starting(String),
 }
 
 // By hand, not derived: the unknown-agent wording is shared with clients that match on it
@@ -63,6 +50,10 @@ impl std::fmt::Display for QueueError {
                 "no queued message {id:?}; it may have been delivered already"
             ),
             QueueError::Empty => write!(f, "the message is empty"),
+            QueueError::Starting(id) => write!(
+                f,
+                "the turn of message {id:?} is starting; it can still be removed"
+            ),
             QueueError::Steering(id) => write!(
                 f,
                 "message {id:?} is steering the running turn and can no longer be edited"
@@ -73,11 +64,22 @@ impl std::fmt::Display for QueueError {
 
 impl std::error::Error for QueueError {}
 
+/// Host-owned durable storage of the root agent's waiting messages. The engine still delivers
+/// them; the store is what a restart restores them from.
+pub trait QueueStore: Send + Sync + std::fmt::Debug {
+    /// The messages to restore the queue with, given those the journal holds.
+    fn restore(&self, journalled: Vec<QueuedMessage>) -> Vec<QueuedMessage>;
+    /// The queue as it now is. On disk before this returns.
+    fn keep(&self, queued: &[QueuedMessage]);
+}
+
 /// One agent's waiting messages.
 #[derive(Debug)]
 pub(crate) struct Inbox {
     agent_id: String,
     emitter: Arc<Emitter>,
+    /// The root agent's durable store, when the host keeps one.
+    store: Option<Arc<dyn QueueStore>>,
     state: Mutex<InboxState>,
     /// Counts steering messages as they arrive, so a waiting agent wakes for one (the root
     /// in `await_tasks`) and running subagents pause for one sent to the root.
@@ -89,6 +91,30 @@ struct InboxState {
     messages: VecDeque<QueuedMessage>,
     /// The agent finished for good (a subagent that reported); nothing more is accepted.
     closed: bool,
+    /// The root's message a turn is being made for, until that turn is journalled, and whether
+    /// it came off the queue. It stays in what a restart restores the queue from.
+    taking: Option<(QueuedMessage, bool)>,
+    /// The user removed the message being taken: its turn must not run.
+    withdrawn: bool,
+}
+
+impl InboxState {
+    /// The queue as clients know it.
+    fn announced(&self) -> impl Iterator<Item = &QueuedMessage> {
+        let popped = self.taking.iter();
+        popped
+            .filter(|(_, queued)| *queued && !self.withdrawn)
+            .map(|(message, _)| message)
+            .chain(&self.messages)
+    }
+
+    fn is_taking(&self, id: &str) -> bool {
+        !self.withdrawn
+            && self
+                .taking
+                .as_ref()
+                .is_some_and(|(message, queued)| *queued && message.id == id)
+    }
 }
 
 impl Inbox {
@@ -98,6 +124,10 @@ impl Inbox {
         let mut state = lock(&self.state);
         if state.closed {
             return Err(QueueError::UnknownAgent(self.agent_id.clone()));
+        }
+        if merge(&mut state.messages, &message) {
+            self.changed(&state);
+            return Ok(());
         }
         self.emit(SessionEvent::MessageQueued {
             id: message.id.clone(),
@@ -113,17 +143,60 @@ impl Inbox {
         Ok(())
     }
 
-    /// Takes the next message to run as a turn: a steering message that missed the turn it
-    /// was meant for comes first, then the oldest; the others keep their order.
-    pub(crate) fn pop(&self) -> Option<QueuedMessage> {
+    /// Puts a popped message back before the others: it could not be taken yet.
+    pub(crate) fn push_front(&self, message: QueuedMessage) {
+        let mut state = lock(&self.state);
+        state.taking = None;
+        state.messages.push_front(message);
+        self.changed(&state);
+    }
+
+    /// Takes the next message to run as the root's next turn: a steering message that missed the
+    /// turn it was meant for comes first, then the oldest; the others keep their order. Until [`taken`](Self::taken) the message is
+    /// still announced and stored as queued, so a restart before its turn does not lose it.
+    pub(crate) fn pop_for_turn(&self) -> Option<QueuedMessage> {
         let mut state = lock(&self.state);
         let message = take_next(&mut state.messages)?;
-        self.changed(&state);
+        state.taking = Some((message.clone(), true));
         Some(message)
     }
 
-    /// Like [`pop`](Self::pop), but when nothing waits the inbox closes, so a message cannot
-    /// slip in after the agent's last look.
+    /// Stores a message that goes to its turn without having been queued, until
+    /// [`taken`](Self::taken). Only a durable store needs it: the queue announced is as it was.
+    pub(crate) fn hold(&self, message: &QueuedMessage) {
+        let mut state = lock(&self.state);
+        state.taking = Some((message.clone(), false));
+        self.keep(&state);
+    }
+
+    /// The held message's turn has to wait (a lane, a hook, a model): without a durable store
+    /// the journal is what a restart restores it from, so it is announced as queued.
+    pub(crate) fn announce_held(&self) {
+        if self.store.is_some() {
+            return;
+        }
+        let mut state = lock(&self.state);
+        match &mut state.taking {
+            Some((_, queued @ false)) => *queued = true,
+            _ => return,
+        }
+        self.changed(&state);
+    }
+
+    /// The held message's turn starts, or it is given up: it leaves the queue for good.
+    /// Returns whether the user removed it meanwhile, so no turn may run for it.
+    pub(crate) fn taken(&self) -> bool {
+        let mut state = lock(&self.state);
+        match state.taking.take() {
+            Some((_, true)) => self.changed(&state),
+            Some((_, false)) => self.keep(&state),
+            None => {}
+        }
+        std::mem::take(&mut state.withdrawn)
+    }
+
+    /// Takes the next message, steering first; when nothing waits the inbox closes, so a message
+    /// cannot slip in after the agent's last look.
     pub(crate) fn pop_or_close(&self) -> Option<QueuedMessage> {
         let mut state = lock(&self.state);
         match take_next(&mut state.messages) {
@@ -170,6 +243,9 @@ impl Inbox {
     /// changes nothing.
     fn steer(&self, id: &str) -> Result<(), QueueError> {
         let mut state = lock(&self.state);
+        if state.is_taking(id) {
+            return Err(QueueError::Starting(id.to_string()));
+        }
         let message = state
             .messages
             .iter_mut()
@@ -200,12 +276,26 @@ impl Inbox {
             .any(|message| message.steer)
     }
 
+    /// What waits for a turn: a message taken off the queue counts until its turn starts.
     pub(crate) fn list(&self) -> Vec<QueuedMessage> {
-        lock(&self.state).messages.iter().cloned().collect()
+        let state = lock(&self.state);
+        state.announced().cloned().collect()
+    }
+
+    /// Whether a message other than the one being taken is a user's.
+    pub(crate) fn user_waits(&self) -> bool {
+        let state = lock(&self.state);
+        state
+            .messages
+            .iter()
+            .any(|message| message.priority.is_user())
     }
 
     fn edit(&self, id: &str, text: String) -> Result<(), QueueError> {
         let mut state = lock(&self.state);
+        if state.is_taking(id) {
+            return Err(QueueError::Starting(id.to_string()));
+        }
         let message = state
             .messages
             .iter_mut()
@@ -221,6 +311,15 @@ impl Inbox {
 
     fn remove(&self, id: &str) -> Result<(), QueueError> {
         let mut state = lock(&self.state);
+        if state.is_taking(id) {
+            state.withdrawn = true;
+            self.changed(&state);
+            // Under the lock, so `taken` cannot run between the mark and the cancel. Nobody
+            // waits for the answer.
+            let (reply, _) = tokio::sync::oneshot::channel();
+            self.emitter.controls.ask_cancel(StopCause::User, reply);
+            return Ok(());
+        }
         let index = state
             .messages
             .iter()
@@ -237,9 +336,18 @@ impl Inbox {
     }
 
     fn changed(&self, state: &InboxState) {
-        self.emit(SessionEvent::QueueChanged {
-            messages: state.messages.iter().cloned().collect(),
-        });
+        self.keep(state);
+        let messages = state.announced().cloned().collect();
+        self.emit(SessionEvent::QueueChanged { messages });
+    }
+
+    fn keep(&self, state: &InboxState) {
+        if let Some(store) = &self.store {
+            let held = state.taking.iter().filter(|_| !state.withdrawn);
+            let held = held.map(|(message, _)| message);
+            let messages: Vec<QueuedMessage> = held.chain(&state.messages).cloned().collect();
+            store.keep(&messages);
+        }
     }
 }
 
@@ -251,13 +359,20 @@ pub(crate) struct Inboxes {
     /// A restored queue held a message whose permission limit ended with the daemon; it was
     /// left out, and [`Inboxes::announce_dropped`] has not said so yet.
     dropped: AtomicBool,
+    /// The store's messages differ from the journal's: the journal is told at the start.
+    resync: AtomicBool,
+    store: Option<Arc<dyn QueueStore>>,
     agents: Mutex<HashMap<String, Arc<Inbox>>>,
 }
 
 impl Inboxes {
     /// The inboxes for a session, with the root agent's queue as `history` left it. A message
     /// that may only run under a permission limit is left out: nothing holds the limit now.
-    pub(crate) fn new(emitter: Arc<Emitter>, history: &[AgentEvent]) -> Self {
+    pub(crate) fn new(
+        emitter: Arc<Emitter>,
+        history: &[AgentEvent],
+        store: Option<Arc<dyn QueueStore>>,
+    ) -> Self {
         let mut last_id = 0;
         let mut root_queue = None;
         for event in history {
@@ -271,13 +386,25 @@ impl Inboxes {
                 _ => {}
             }
         }
-        let mut root_queue: VecDeque<QueuedMessage> = root_queue.unwrap_or_default().into();
-        let restored = root_queue.len();
+        let journalled: Vec<QueuedMessage> = root_queue.unwrap_or_default();
+        let capped = journalled.iter().any(|message| is_turn_capped(&message.id));
+        let restored = match &store {
+            Some(store) => store.restore(journalled.clone()),
+            None => journalled.clone(),
+        };
+        // A journal that was lost does not let new ids repeat the stored ones.
+        for message in &restored {
+            last_id = last_id.max(id_number(&message.id));
+        }
+        let mut root_queue: VecDeque<QueuedMessage> = restored.into();
         root_queue.retain(|message| !is_turn_capped(&message.id));
+        let resync = store.is_some() && !root_queue.iter().eq(journalled.iter());
         let inboxes = Inboxes {
             emitter,
             next_id: AtomicU64::new(last_id),
-            dropped: AtomicBool::new(root_queue.len() < restored),
+            dropped: AtomicBool::new(capped),
+            resync: AtomicBool::new(resync),
+            store,
             agents: Mutex::new(HashMap::new()),
         };
         let root = inboxes.open(ROOT_AGENT);
@@ -288,11 +415,15 @@ impl Inboxes {
     /// Journals the queue without the messages [`Inboxes::new`] left out, and tells the user.
     /// Does nothing when there were none.
     pub(crate) fn announce_dropped(&self) {
-        if !self.dropped.swap(false, Ordering::SeqCst) {
+        let dropped = self.dropped.swap(false, Ordering::SeqCst);
+        if !self.resync.swap(false, Ordering::SeqCst) && !dropped {
             return;
         }
         let root = self.open(ROOT_AGENT);
         root.changed(&lock(&root.state));
+        if !dropped {
+            return;
+        }
         root.emit(SessionEvent::Notice {
             message: "A review wake was still waiting when the daemon stopped. It was removed \
                       from the queue, because its permission limit ended with the daemon. Ask \
@@ -315,6 +446,7 @@ impl Inboxes {
                     Arc::new(Inbox {
                         agent_id: agent_id.to_string(),
                         emitter: Arc::clone(&self.emitter),
+                        store: self.store.clone().filter(|_| agent_id == ROOT_AGENT),
                         state: Mutex::default(),
                         steering: watch::Sender::new(0),
                     })
@@ -354,13 +486,27 @@ impl Inboxes {
             steer,
             attachments,
             user_typed: false,
+            priority: Default::default(),
+            sender: Default::default(),
+            count: Default::default(),
         };
         self.get(agent_id)?.push(message.clone())?;
+        // A message the user sends to a subagent raises the running turn.
+        self.emitter.controls.set_turn_priority(TurnPriority::User);
         Ok(message)
     }
 
     /// Adds a message to the root agent's queue (it is busy).
     pub(crate) fn queue_for_root(&self, message: QueuedMessage) {
+        // A user waiting behind an unattended turn makes that turn the user's.
+        if message.priority.is_user() {
+            self.emitter.controls.set_turn_priority(TurnPriority::User);
+        }
+        // Held across the push, so a sender never sees the message in neither place.
+        let mut in_transit = self.emitter.controls.in_transit();
+        if in_transit.remove(&message.id) == Some(true) {
+            return;
+        }
         // The root's inbox never closes.
         let _ = self.open(ROOT_AGENT).push(message);
     }
@@ -406,14 +552,51 @@ pub fn turn_capped_id(reserved: &str) -> String {
     format!("{TURN_CAPPED}{reserved}")
 }
 
+/// What the id of a message starts with that the daemon sent on its own (a review, a report).
+const TURN_DAEMON: &str = "daemon-";
+
+/// A message id, from `reserved`, for a message the daemon wrote rather than a person. It is
+/// journalled with the message, so a restart does not turn it into a typed one.
+pub fn daemon_turn_id(reserved: &str) -> String {
+    format!("{TURN_DAEMON}{reserved}")
+}
+
+/// Whether the message with this id was sent by the daemon (or runs capped), not typed.
+pub fn is_daemon_turn(id: &str) -> bool {
+    id.starts_with(TURN_DAEMON) || is_turn_capped(id)
+}
+
 /// Whether `id` was made by [`turn_capped_id`].
 pub(crate) fn is_turn_capped(id: &str) -> bool {
     id.starts_with(TURN_CAPPED)
 }
 
+/// Folds `message` into a waiting one of the same sender and the same restrictions: the newest
+/// text, with the number of times it was sent. Steering, capped and attached messages are never
+/// merged.
+fn merge(waiting: &mut VecDeque<QueuedMessage>, message: &QueuedMessage) -> bool {
+    let plain = |m: &QueuedMessage| !m.steer && !is_turn_capped(&m.id) && m.attachments.is_empty();
+    if message.sender.is_none() || !plain(message) {
+        return false;
+    }
+    let Some(found) = waiting.iter_mut().find(|m| {
+        plain(m)
+            && m.sender == message.sender
+            && m.priority == message.priority
+            && m.user_typed == message.user_typed
+    }) else {
+        return false;
+    };
+    found.count = found.count.max(1).saturating_add(message.count.max(1));
+    found.text = format!("{} (fired {} times)", message.text, found.count);
+    true
+}
+
 /// The number in a message id such as `q12`; 0 for anything else.
 fn id_number(id: &str) -> u64 {
-    id.strip_prefix('q')
+    id.strip_prefix(TURN_DAEMON)
+        .unwrap_or(id)
+        .strip_prefix('q')
         .and_then(|number| number.parse().ok())
         .unwrap_or(0)
 }
@@ -468,7 +651,18 @@ mod tests {
             steer,
             attachments: Vec::new(),
             user_typed: false,
+            priority: Default::default(),
+            sender: Default::default(),
+            count: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_message_the_daemon_sent_is_told_from_a_typed_one() {
+        assert!(is_daemon_turn(&daemon_turn_id("q3")));
+        assert!(is_daemon_turn(&turn_capped_id("q4")));
+        assert!(!is_daemon_turn("q5"));
+        assert_eq!(id_number(&daemon_turn_id("q3")), 3);
     }
 
     #[test]
@@ -493,5 +687,59 @@ mod tests {
             .map(|message| message.text)
             .collect();
         assert_eq!(order, ["c", "a", "b", "d"]);
+    }
+}
+
+#[cfg(test)]
+mod wording {
+    use super::QueueError;
+
+    #[test]
+    fn an_unknown_agent_is_reported_with_the_shared_wording() {
+        let text = QueueError::UnknownAgent("t1".into()).to_string();
+        assert_eq!(
+            text,
+            format!(
+                "{} \"t1\" in this session",
+                imperium_protocol::errors::NO_RUNNING_AGENT
+            )
+        );
+    }
+}
+
+#[cfg(test)]
+mod merging {
+    use super::*;
+
+    fn from(id: &str, sender: &str, text: &str) -> QueuedMessage {
+        QueuedMessage {
+            id: id.into(),
+            text: text.into(),
+            steer: false,
+            attachments: Vec::new(),
+            user_typed: false,
+            priority: Default::default(),
+            sender: Some(sender.into()),
+            count: 0,
+        }
+    }
+
+    #[test]
+    fn fifty_messages_of_one_sender_wait_as_one_and_others_stay_apart() {
+        let mut waiting = VecDeque::from([from("q1", "schedule:a", "run 1")]);
+        for n in 2..=50 {
+            assert!(merge(
+                &mut waiting,
+                &from("q9", "schedule:a", &format!("run {n}"))
+            ));
+        }
+        assert!(!merge(&mut waiting, &from("q9", "schedule:b", "other")));
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].id, "q1");
+        assert_eq!(waiting[0].text, "run 50 (fired 50 times)");
+        // What an older journal holds has no sender and is never merged.
+        let old: QueuedMessage =
+            serde_json::from_str(r#"{"id":"q2","text":"t","steer":false}"#).unwrap();
+        assert!(!merge(&mut waiting, &old));
     }
 }

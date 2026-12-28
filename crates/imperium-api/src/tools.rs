@@ -200,11 +200,21 @@ impl fmt::Debug for ToolImage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ToolEvent {
-    /// A media file was saved in the project (`kind` is `image` or `speech`).
+    /// The agent asks the user to take the browser for a step it may not do.
+    BrowserHandoff {
+        /// Why the user is needed.
+        reason: String,
+    },
+    /// Who drives the session's browser changed.
+    BrowserControl {
+        /// Whether the user drives it now.
+        user: bool,
+    },
+    /// A media file was saved in the project (`kind` is `image`, `speech` or `video`).
     MediaCreated {
         /// The saved file's path in the project.
         path: String,
-        /// What was made: `image` or `speech`.
+        /// What was made: `image`, `speech` or `video`.
         kind: String,
         /// The prompt it was made from.
         prompt: String,
@@ -230,6 +240,11 @@ pub enum ToolEvent {
         url: Option<String>,
         /// The process serving the page, when the session started one.
         command: Option<String>,
+    },
+    /// Something to tell the session's clients while the call runs, such as what it waits for.
+    Notice {
+        /// The text to show.
+        message: String,
     },
     /// An image for the model that made the call, not for the clients. A model that reads images
     /// is shown it after the tool results; for any other it is described in the call's result.
@@ -292,6 +307,47 @@ pub trait Sampler: Send + Sync {
     fn sample<'a>(&'a self, request: SamplingRequest) -> SamplingFuture<'a>;
 }
 
+/// A check made against the live state.
+pub struct LiveCheck {
+    /// The check the call must pass.
+    pub check: ToolCheck,
+    /// The site the call acts on, when it acts on one.
+    pub site: Option<SiteCheck>,
+    /// Asked about every time, whatever allow rules, approvals or the mode say.
+    pub fresh: bool,
+}
+
+/// The site a call acts on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteCheck {
+    /// The site pattern asked about.
+    pub pattern: String,
+    /// What the stored rules say about it.
+    pub verdict: SiteVerdict,
+}
+
+/// Whether the session may act on a site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SiteVerdict {
+    /// Already allowed.
+    Granted,
+    /// The user has to be asked.
+    Ask,
+    /// Not allowed, with the reason.
+    Refused(String),
+}
+
+/// A yes to a site question, or a lasting no. A plain no stores nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SiteAnswer {
+    /// Allow this call only.
+    AllowOnce,
+    /// Allow the site from now on.
+    Always,
+    /// Refuse the site from now on.
+    Never,
+}
+
 /// A set of tools offered to every agent in a session.
 pub trait ToolProvider: Send + Sync + fmt::Debug {
     /// Where the tools sit among those offered; [`ToolGroup::Builtin`] unless overridden.
@@ -333,6 +389,58 @@ pub trait ToolProvider: Send + Sync + fmt::Debug {
         false
     }
 
+    /// Whether the call to `name` is governed by per-site grants: no allow rule, session
+    /// allowance or pre-approval answers it, and it is judged on the page it would act on
+    /// ([`check_live`](Self::check_live)). Off unless overridden.
+    fn site_gated(&self, _name: &str) -> bool {
+        false
+    }
+
+    /// [`check`](Self::check), looking at the live state the call would act on (the target
+    /// tab's URL). Called before approval, and again after it: a different site then refuses.
+    fn check_live<'a>(&'a self, name: &'a str, arguments: &'a str) -> ToolFuture<'a, LiveCheck> {
+        let check = self.check(name, arguments).map(|check| LiveCheck {
+            check,
+            site: None,
+            fresh: false,
+        });
+        Box::pin(async move { check })
+    }
+
+    /// The site [`check_live`](Self::check_live) would judge the call on, looked at again after
+    /// an approval. It records nothing as approved: a provider whose `check_live` does must
+    /// override this.
+    fn check_site<'a>(
+        &'a self,
+        name: &'a str,
+        arguments: &'a str,
+    ) -> ToolFuture<'a, Option<SiteCheck>> {
+        Box::pin(async move { Ok(self.check_live(name, arguments).await?.site) })
+    }
+
+    /// Whether sites without a grant load unasked now (full mode): a provider that judges
+    /// requests by itself, while no call asks, needs to know. Refused sites stay refused.
+    fn site_unasked(&self, _unasked: bool) {}
+
+    /// What the classifier reads of a call that writes on a page, which it judges in every
+    /// mode; `None` for any other call. An error is why it cannot be told: the user is asked.
+    fn write_input<'a>(
+        &'a self,
+        _name: &'a str,
+        _arguments: &'a str,
+    ) -> ToolFuture<'a, Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// The user allowed a site asked about by [`check_live`](Self::check_live), or said never.
+    fn site_answered(&self, _pattern: &str, _answer: SiteAnswer) {}
+
+    /// The calls of a batch, which the engine then judges, asks about and runs one at a time.
+    /// `None` when `name` is not a batch judged that way.
+    fn batch_calls(&self, _name: &str, _arguments: &str) -> Option<Vec<(String, String)>> {
+        None
+    }
+
     /// Whether the call to `name` only reads: it changes nothing (in files, services or the
     /// session), does not depend on a call before it in the same step, and may run at the same
     /// time as other reads when `harness.parallel_reads` is on. Off (`false`) unless overridden:
@@ -349,6 +457,16 @@ pub trait ToolProvider: Send + Sync + fmt::Debug {
     fn marked_read_only(&self, _name: &str) -> bool {
         false
     }
+
+    /// Text the provider adds to every request of the root agent, rebuilt for each one and
+    /// never kept in the conversation, with the data labels the conversation then holds.
+    fn framed_context(&self) -> Option<(String, u32)> {
+        None
+    }
+
+    /// Told before the root agent's tool calls run: whether outside text has entered the
+    /// conversation, and the labels it holds.
+    fn turn_state(&self, _tainted: bool, _labels: u32) {}
 
     /// Instructions added to the system prompt while the tools are offered.
     fn instructions(&self) -> Option<&str> {

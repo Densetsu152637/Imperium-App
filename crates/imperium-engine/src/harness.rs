@@ -314,6 +314,18 @@ pub(crate) fn resolved_text(resolved: &str, original: &str) -> String {
 /// What the user wrote in a user message's content: the original when the message was
 /// rewritten, without the blocks that precede the text.
 pub(crate) fn user_text(content: &str) -> String {
+    // A retired scope's summary put after the message is not the user's. Text taken in cannot
+    // open such a block while task scopes are on.
+    let mut content = content;
+    if content.ends_with(crate::scope_eject::SUMMARY_CLOSE)
+        && let Some(at) = content.find(&format!(
+            "{}{}",
+            crate::breakdown::PART_SEPARATOR,
+            crate::scope_store::SUMMARY_OPEN
+        ))
+    {
+        content = &content[..at];
+    }
     let spans = restored_spans(content);
     let own = spans
         .iter()
@@ -349,7 +361,7 @@ fn clip(text: &str, max: usize) -> String {
 pub(crate) fn digest(messages: &[ChatMessage], budget: usize) -> String {
     let mut lines: Vec<String> = Vec::new();
     let mut used = 0;
-    for message in messages.iter().rev() {
+    for message in crate::hosted::settled_messages(messages).iter().rev() {
         let line = match message {
             ChatMessage::System { .. } => continue,
             ChatMessage::User { content, .. } => {

@@ -10,6 +10,12 @@ const day = (now) => now.toISOString().slice(0, 10);
 const cyc = (c) => c.join(' -> ');
 const normPath = (p) => p.replace(/\\/g, '/');
 
+/** Forget what was confirmed about nodes whose work is no longer what it was. */
+function dropDelivery(state, ids) {
+  if (!state.plan.delivery) return;
+  state.plan.delivery = Object.fromEntries(Object.entries(state.plan.delivery).filter(([id]) => !ids.includes(id)));
+}
+
 /** Append a revision-log entry to the plan. */
 export function logRevision(state, now, op, note, extra = {}) {
   const rev = state.plan.revisions.reduce((m, r) => Math.max(m, r.rev), 0) + 1;
@@ -85,7 +91,8 @@ export const SETTABLE = Object.keys(SETTERS);
 
 /**
  * Set fields on a node. pairs: [[field, value]...]; extra: { pr, issue, accept, check, uncheck, note } lists
- * (check and uncheck take 1-based acceptance item numbers).
+ * (check and uncheck take 1-based acceptance item numbers) and { force }, which with a note lets a node with unticked
+ * checks become `done`. The normal way to `done` is `accept`.
  */
 export function setFields(state, id, pairs, extra = {}) {
   const n = state.nodes.get(id);
@@ -108,8 +115,14 @@ export function setFields(state, id, pairs, extra = {}) {
     for (const s of list_) {
       const i = Number(s);
       if (!Number.isInteger(i) || i < 1 || i > n.acceptance.length) return err(`${id} has no acceptance item ${s} (1 to ${n.acceptance.length})`);
-      n.acceptance[i - 1].done = done;
+      const { evidence: _e, unmet: _u, ...bare } = n.acceptance[i - 1];
+      n.acceptance[i - 1] = { ...bare, done };
     }
+  }
+  const unticked = n.acceptance.flatMap((a, i) => (a.done ? [] : [i + 1]));
+  const finishes = pairs.some(([k]) => k === 'status') && n.status === 'done';
+  if (finishes && unticked.length && !(extra.force && extra.note?.some((t) => t.trim()))) {
+    return err(`${id} still has unticked checks (${unticked.join(', ')}); use accept, or say why with --force --note <why>`);
   }
   for (const t of extra.note ?? []) n.notes = n.notes ? `${n.notes}\n${t}` : t;
   if (n.status !== 'blocked' && !pairs.some(([k]) => k === 'blocked-reason')) n.blockedReason = '';
@@ -185,6 +198,7 @@ export function mergeNodes(state, ids, as, now) {
   }
   const c = findCycle(state.nodes) ?? findGateCycle(state.nodes, state.plan.gates);
   if (c) return err(`the merge would leave a cycle: ${cyc(c)}`);
+  dropDelivery(state, ids);
   const from = ids.filter((i) => i !== as);
   logRevision(state, now, 'merge', `merged ${from.join(', ')} into ${as}`, { into: as, from });
   return ok({ text: `merged ${from.join(', ')} into ${as} (${merged.acceptance.length} acceptance items kept)`, data: { into: as, from, node: merged } });
@@ -241,6 +255,7 @@ export function moveToIssue(state, id, ref, now) {
   const gate = state.plan.gates.find((g) => g.dependsOnNodes?.includes(id));
   if (gate) return err(`cannot move ${id}: gate ${gate.id} requires it`);
   state.nodes.delete(id);
+  dropDelivery(state, [id]);
   for (const g of state.plan.gates) g.nodes = g.nodes.filter((x) => x !== id);
   const dependents = [];
   for (const o of state.nodes.values()) {

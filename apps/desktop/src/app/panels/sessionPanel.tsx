@@ -10,6 +10,7 @@ import { localEnabled, sessionDefault } from "../../models/localModels";
 import { AgentView } from "../../panels/AgentView";
 import { ComparePanel } from "../../panels/ComparePanel";
 import { NewSessionPanel } from "../../panels/NewSessionPanel";
+import { PlanReviewContext } from "../../panels/PlanReview";
 import { SessionPanel } from "../../panels/SessionPanel";
 import { branchRun, comparisonMembers, comparisonOpen } from "../../sessions/branches";
 import { inNoProject } from "../../sessions/moveSession";
@@ -82,46 +83,50 @@ const openSessionBody = ({ state, actions }: PanelCtx, session: SessionState): R
   const { modelTable, localModels, budgets, runtimeInstall, residency } = state.data;
   const { openLocalModels } = state.overlays;
   const { send, runBuiltin, changeQueued, respond, alwaysAllow, answer, setResumePolicy, resumeNow, stopSession, setModel, setEffort, setSessionMode, setPermissionMode } = actions;
-  const { setSessionArchived, searchFocus, budgetPrompts, showAgent, branchFrom, compareModels, selectSession, openMerge } = actions;
+  const { reviewPlan } = actions;
+  const { setSessionArchived, searchFocus, budgetPrompts, showAgent, branchFrom, compareModels, selectSession, openMerge, reloadHistory } = actions;
   return (
-    <SessionPanel
-      session={session}
-      icons={state.envs.icons}
-      onSend={send}
-      onCommand={runBuiltin}
-      onChangeQueued={changeQueued}
-      onRespond={respond}
-      onAlwaysAllow={inNoProject(session.summary) ? undefined : alwaysAllow}
-      onAnswer={answer}
-      onSetResumePolicy={setResumePolicy}
-      onResumeNow={resumeNow}
-      onStop={stopSession}
-      models={modelTable?.models ?? []}
-      localModels={localModels?.models ?? []}
-      localRuntime={localModels?.runtime ?? null}
-      onOpenLocalModels={openLocalModels}
-      onSetModel={setModel}
-      onSetEffort={setEffort}
-      onSetSessionMode={setSessionMode}
-      onSetPermissionMode={setPermissionMode}
-      client={client}
-      onUnarchive={() => setSessionArchived(session.summary.session_id, false)}
-      budgets={budgets?.status ?? []}
-      focusEvent={searchFocus?.sessionId === session.summary.session_id ? searchFocus : null}
-      runtimeInstall={runtimeInstall}
-      residency={residency}
-      toolEffects={state.toolEffectsOf(session.summary.session_id)}
-      budgetPrompts={budgetPrompts.filter((prompt) => prompt.sessionId === session.summary.session_id)}
-      onOpenAgent={showAgent}
-      onBranch={client ? branchFrom : undefined}
-      onCompare={client ? compareModels : undefined}
-      onOpenSession={selectSession}
-      onViewComparison={() => setCompareView(session.summary.comparison_id ?? null)}
-      onMerge={client ? () => openMerge(session.summary.session_id) : undefined}
-      prefill={prefill && prefill.sessionId === session.summary.session_id ? prefill : null}
-      titleOf={(id) => (sessionsRef.current[id] ? sessionTitle(sessionsRef.current[id]) : null)}
-      offline={status.kind !== "connected"}
-    />
+    <PlanReviewContext.Provider value={reviewPlan}>
+      <SessionPanel
+        session={session}
+        icons={state.envs.icons}
+        onSend={send}
+        onCommand={runBuiltin}
+        onChangeQueued={changeQueued}
+        onRespond={respond}
+        onAlwaysAllow={inNoProject(session.summary) ? undefined : alwaysAllow}
+        onAnswer={answer}
+        onSetResumePolicy={setResumePolicy}
+        onResumeNow={resumeNow}
+        onStop={stopSession}
+        models={modelTable?.models ?? []}
+        localModels={localModels?.models ?? []}
+        localRuntime={localModels?.runtime ?? null}
+        onOpenLocalModels={openLocalModels}
+        onSetModel={setModel}
+        onSetEffort={setEffort}
+        onSetSessionMode={setSessionMode}
+        onSetPermissionMode={setPermissionMode}
+        client={client}
+        onUnarchive={() => setSessionArchived(session.summary.session_id, false)}
+        budgets={budgets?.status ?? []}
+        focusEvent={searchFocus?.sessionId === session.summary.session_id ? searchFocus : null}
+        runtimeInstall={runtimeInstall}
+        residency={residency}
+        toolEffects={state.toolEffectsOf(session.summary.session_id)}
+        budgetPrompts={budgetPrompts.filter((prompt) => prompt.sessionId === session.summary.session_id)}
+        onOpenAgent={showAgent}
+        onBranch={client ? branchFrom : undefined}
+        onHandoverReturned={client ? () => void reloadHistory(session.summary.session_id) : undefined}
+        onCompare={client ? compareModels : undefined}
+        onOpenSession={selectSession}
+        onViewComparison={() => setCompareView(session.summary.comparison_id ?? null)}
+        onMerge={client ? () => openMerge(session.summary.session_id) : undefined}
+        prefill={prefill && prefill.sessionId === session.summary.session_id ? prefill : null}
+        titleOf={(id) => (sessionsRef.current[id] ? sessionTitle(sessionsRef.current[id]) : null)}
+        offline={status.kind !== "connected"}
+      />
+    </PlanReviewContext.Provider>
   );
 };
 

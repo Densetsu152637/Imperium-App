@@ -109,6 +109,7 @@ async fn serve(versions: &[&'static rustls::SupportedProtocolVersion]) -> Server
                     daemon: me(),
                     protocol: PROTOCOL_VERSION,
                     server: true,
+                    secrets_fallback: None,
                 })
                 .unwrap();
                 let reply =

@@ -25,6 +25,7 @@ use imperium_protocol::methods::{
     AccessStatus, EnvironmentAccessResult, EnvironmentFolderRequest, EnvironmentInfo,
     EnvironmentMemoryRequest,
 };
+use imperium_tools::runtime::{normalize_posix, wsl_path};
 use tokio::sync::oneshot;
 
 use crate::state::DaemonState;
@@ -86,6 +87,34 @@ fn folder_decision(global: &[PermissionRule], env: &[PermissionRule], folder: &s
         Some(RuleAction::Allow) => Decision::Allow,
         _ => Decision::Ask,
     }
+}
+
+/// Why the permission rules or the safety floor refuse `path` as an environment's worktree
+/// folder: a deny rule for [`FOLDER_TOOL`], or a protected folder. The daemon's own
+/// `<data>/worktrees` folder is the one protected place a worktree may be.
+pub(crate) fn worktree_refusal(
+    state: &DaemonState,
+    env: &EnvironmentInfo,
+    path: &str,
+) -> Option<String> {
+    let permissions = state
+        .permissions()
+        .for_session(Some((&env.id, &env.permissions.rules)));
+    if let Decision::Deny(why) = folder_decision(
+        &permissions.global.get(),
+        &permissions.environment.get(),
+        &path.replace('\\', "/"),
+    ) {
+        return Some(why.to_string());
+    }
+    let own = crate::worktrees::normalised(&state.paths().data_dir().join("worktrees"));
+    if crate::worktrees::within(
+        &crate::worktrees::normalised(std::path::Path::new(path)),
+        &own,
+    ) {
+        return None;
+    }
+    protected_folder_refusal(state, path)
 }
 
 /// `environments.request_folder`.
@@ -174,8 +203,10 @@ fn checked_folder(
 /// holding it, system folders, credential stores, the daemon's own data, the policy floor), as a
 /// guard for the environment store ([`crate::environments::FolderGuard`]). Each folder is judged
 /// as the caller wrote it and as it resolves; one that does not resolve on this machine (a
-/// remote runtime's path) is judged as written. Built once per call: the list reads the
-/// filesystem.
+/// remote runtime's path) is judged as written. A path that names a folder of this machine's own
+/// drive as WSL sees it is judged as that folder too, again as written and as it resolves (as far
+/// as it exists); one that exists and cannot be resolved is refused. Built once per call: the list
+/// reads the filesystem.
 pub(crate) fn protected_folder_guard(
     state: &DaemonState,
 ) -> impl Fn(&str, &str) -> Option<String> + use<> {
@@ -189,7 +220,13 @@ pub(crate) fn protected_folder_guard(
             .or_else(|| {
                 // A WSL folder under `/mnt/<drive>` is a folder of this machine's own drive.
                 let windows = windows_form(stored)?;
-                folders::refusal(&windows, std::path::Path::new(&windows), &list)
+                match resolved_form(&windows) {
+                    Some(resolved) => folders::refusal(&windows, &resolved, &list),
+                    None => Some(format!(
+                        "{stored} is refused: {windows} cannot be resolved, so where it leads is \
+                         unknown"
+                    )),
+                }
             })
     }
 }
@@ -197,10 +234,12 @@ pub(crate) fn protected_folder_guard(
 /// The Windows spelling of a WSL path under `/mnt/<drive>` (`/mnt/c/Users/me` is
 /// `C:/Users/me`; the drive alone is `C:/`), the inverse of the runtime's path mapping: a
 /// remote runtime's folder never resolves here, so it would otherwise be judged only as
-/// written and match no entry of the protected list. `None` for any other path.
+/// written and match no entry of the protected list. A path into a distribution's share
+/// (`\\wsl$\<distro>\mnt\c\…`) counts as the path inside it. `None` for any other path.
 fn windows_form(path: &str) -> Option<String> {
-    let rest = path.trim().replace('\\', "/");
-    let rest = rest.strip_prefix("/mnt/")?;
+    let path = wsl_path(&folders::plain(path.trim())).replace('\\', "/");
+    let path = normalize_posix(&path).unwrap_or(path);
+    let rest = path.strip_prefix("/mnt/")?;
     let (drive, inside) = rest.split_once('/').unwrap_or((rest, ""));
     let mut letters = drive.chars();
     match (letters.next(), letters.next()) {
@@ -211,6 +250,29 @@ fn windows_form(path: &str) -> Option<String> {
         )),
         _ => None,
     }
+}
+
+/// A [`windows_form`] path as it resolves on this machine; as written where there are no drives.
+/// `None` when it exists but cannot be resolved.
+fn resolved_form(windows: &str) -> Option<std::path::PathBuf> {
+    let path = std::path::Path::new(windows);
+    if path.is_absolute() {
+        folders::resolve_existing(path)
+    } else {
+        Some(path.to_path_buf())
+    }
+}
+
+/// `path`, a folder of a WSL runtime, with the part on this machine's own drive resolved, so the
+/// store keeps the folder that was judged (as it does a local one) and not a link that may lead
+/// elsewhere later. `None` when it is not on such a drive or resolves to no drive path.
+pub(crate) fn resolved_wsl_folder(path: &str) -> Option<String> {
+    let resolved = std::path::PathBuf::from(windows_form(path)?);
+    if !resolved.is_absolute() {
+        return None;
+    }
+    let shown = folders::plain(&folders::resolve_existing(&resolved)?.display().to_string());
+    (shown.as_bytes().get(1) == Some(&b':')).then(|| wsl_path(&shown))
 }
 
 /// Why `folder`, named by a caller that is not the user (a session's `project_dir`), may not
@@ -471,6 +533,27 @@ mod tests {
         let shown = shown_path(std::path::Path::new(r"\\?\UNC\srv\share\d")).unwrap();
         assert_eq!(shown, r"\\srv\share\d");
         assert!(shown_path(std::path::Path::new(r"UNC\srv\share")).is_err());
+    }
+
+    #[test]
+    fn a_wsl_path_on_a_drive_has_one_windows_form_however_it_is_written() {
+        for written in [
+            "/mnt/d/work/app",
+            "/mnt//d/./work/other/../app/",
+            r"D:\work\app",
+            r"\\wsl$\Ubuntu\mnt\d\work\app",
+            r"\\?\UNC\wsl.localhost\Ubuntu\mnt\d\work\app",
+        ] {
+            assert_eq!(
+                windows_form(written).as_deref(),
+                Some("D:/work/app"),
+                "{written}"
+            );
+        }
+        assert_eq!(windows_form("/mnt/d").as_deref(), Some("D:/"));
+        for other in ["/home/me/app", "/mnt/data/app", r"\\wsl$\Ubuntu\home\me"] {
+            assert_eq!(windows_form(other), None, "{other}");
+        }
     }
 
     fn rule(tool: &str, pattern: &str, action: RuleAction) -> PermissionRule {

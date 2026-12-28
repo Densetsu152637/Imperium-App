@@ -208,9 +208,22 @@ async fn a_local_model_is_checked_but_not_loaded_until_the_session_sends_to_it()
         "{failure}"
     );
 
-    // The session can switch to another model afterwards.
+    // The session can switch to another model afterwards. That one is hosted and the session is
+    // local, so the pick is refused until it carries the token of the preview of what would leave.
+    let unseen = call(&mut connection, 4, "session.control", control("a:old")).await;
+    assert_eq!(error_code(unseen), codes::INVALID_PARAMS);
+    assert_eq!(session.model().as_deref(), Some(spec.as_str()));
+    let mut pick = control("a:old");
+    pick["dry_run"] = json!(true);
+    let asked: SessionControlResult = serde_json::from_value(result(
+        call(&mut connection, 5, "session.control", pick).await,
+    ))
+    .unwrap();
+    assert_eq!(session.model().as_deref(), Some(spec.as_str()));
+    let mut pick = control("a:old");
+    pick["preview_token"] = json!(asked.hosted_preview.expect("a preview").token);
     let back: SessionControlResult = serde_json::from_value(result(
-        call(&mut connection, 4, "session.control", control("a:old")).await,
+        call(&mut connection, 6, "session.control", pick).await,
     ))
     .unwrap();
     assert_eq!(back.model.as_deref(), Some("a:old"));

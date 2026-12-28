@@ -4,16 +4,27 @@ Role: shared. Lane: core. Load when: writing or reviewing Python code.
 
 ## Paradigm
 
-- Procedural or functional core with classes for domain state and behaviour, per the [language defaults](${CLAUDE_PLUGIN_ROOT}/skills/coding/conventions.md#language-defaults).
-- Apply the [functional rules for Python](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/functional.md#python): frozen dataclasses, comprehensions over accumulator loops, no argument mutation, `match` over union types, parse at the boundary.
+- Procedural or functional core with classes for domain state and behaviour, per the [language defaults](../conventions.md#language-defaults).
+- Apply the [functional rules for Python](../patterns/functional.md#python): frozen dataclasses, comprehensions over accumulator loops, no argument mutation, `match` over union types, parse at the boundary.
 
 ## Conventions
 
 - PEP 8 naming: `snake_case` functions and variables, `PascalCase` classes, `UPPER_CASE` constants, `_private` for internal names. PEP 257 docstrings for public APIs.
 - Format with `ruff format` (Black-compatible) or Black; lint with Ruff. A good starting rule set: `E`, `F`, `W`, `I` (isort), `B` (bugbear), `UP` (pyupgrade), `SIM`, `C4`, `PERF`, `RUF`, plus `S` (bandit rules) for services.
-- Type every public function and use modern syntax (`list[int]`, `X | None`). Check with mypy `--strict` or pyright in strict mode; avoid `Any` and unexplained `# type: ignore`. Use `Protocol` for structural interfaces and `TypedDict` or dataclasses instead of loose dicts.
+- Every function signature must be annotated, including private helpers, async functions and methods. Give parameters and return values concrete types (including `-> None` where appropriate), with the ordinary implicit `self` and `cls` receiver convention. Use modern syntax (`list[int]`, `X | None`). Check with mypy `--strict` or pyright in strict mode; avoid `Any` and unexplained `# type: ignore`. Use `Protocol` for structural interfaces and `TypedDict` or dataclasses instead of loose dicts.
 - Errors: raise specific exception classes, catch the narrowest type, chain with `raise ... from err`; never use a bare `except:`. Use context managers (`with`) for every resource.
 - Layout: `src/` package layout with `pyproject.toml`; one lock file managed by uv, Poetry or pip-tools; absolute imports.
+
+Both signatures should remain annotated when the parser changes:
+
+```python
+def _decode_count(raw: str) -> int:
+    return int(raw)
+
+
+def decode_total(raw: str) -> int:
+    return _decode_count(raw)
+```
 
 ## Safety
 

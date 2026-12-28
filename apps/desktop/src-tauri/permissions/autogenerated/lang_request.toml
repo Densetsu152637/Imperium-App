@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lang-request"
+description = "Enables the lang_request command without any pre-configured scope."
+commands.allow = ["lang_request"]
+
+[[permission]]
+identifier = "deny-lang-request"
+description = "Denies the lang_request command without any pre-configured scope."
+commands.deny = ["lang_request"]

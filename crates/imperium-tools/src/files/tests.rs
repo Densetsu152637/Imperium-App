@@ -960,3 +960,47 @@ async fn rewriting_a_file_says_how_many_lines_changed() {
     let again = write_file(&workspace, "a.txt", "a\nB\nc\n").await.unwrap();
     assert_eq!(again, "wrote 6 bytes to a.txt (1 line changed)");
 }
+
+#[tokio::test]
+async fn a_write_over_a_file_changed_since_the_read_is_refused() {
+    let dir = std::env::temp_dir().join(format!("stale-write-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("f.txt");
+    std::fs::write(&file, "one\n").unwrap();
+    let base = Workspace::new(&dir).unwrap();
+    let a = base.clone().with_edit_tracking(true, true);
+
+    // Never read, and a new file: as before.
+    write_file(&a, "f.txt", "two\n").await.unwrap();
+    write_file(&a, "new.txt", "x\n").await.unwrap();
+
+    read_file(&a, "f.txt", None, None).await.unwrap();
+    std::fs::write(&file, "user\n").unwrap();
+    a.record_user_save(&file);
+    let why = write_file(&a, "f.txt", "three\n")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("saved by the user in the editor"), "{why}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "user\n");
+    // An edit applies to the saved text and leaves the record stale.
+    edit_file(&a, "f.txt", "user", "USER", false).await.unwrap();
+    assert!(write_file(&a, "f.txt", "three\n").await.is_err());
+    read_file(&a, "f.txt", None, None).await.unwrap();
+    edit_file(&a, "f.txt", "USER", "user", false).await.unwrap();
+    write_file(&a, "f.txt", "three\n").await.unwrap();
+
+    // A change by a command carries no user wording; a new agent has read nothing.
+    std::fs::write(&file, "formatted\n").unwrap();
+    let why = write_file(&a, "f.txt", "x\n")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(!why.contains("user in the editor"), "{why}");
+    write_file(&a.with_owner("sub"), "f.txt", "sub\n")
+        .await
+        .unwrap();
+    // Without the check, and after a restart, the write passes.
+    write_file(&base, "f.txt", "y\n").await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

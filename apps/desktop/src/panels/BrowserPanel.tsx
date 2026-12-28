@@ -1,9 +1,10 @@
 // The session's browser: the page after the agent's latest action, which the user can take over.
 // While the user drives, clicks on the page, typing, scrolling, and the address bar act in the
 // agent's browser (`session.browser_act`) and the agent's browser tools are refused; *Give back
-// to the agent* returns it. Both go through the app's own commands (sessions/browserTakeover.ts):
+// to the agent* returns it. While the panel is on screen the active tab also streams to it
+// (`session.browser_pane`, pulled a frame at a time). All go through the app's own commands (sessions/browserTakeover.ts):
 // the daemon answers them only to the desktop app's process, never to the webview's connection. Each action returns a fresh screenshot, so the page updates on
-// interaction rather than streaming. Each open tab shows in a strip above the page with its own
+// interaction too. Each open tab shows in a strip above the page with its own
 // latest screenshot; the user can look at any tab, and while driving can open, switch, and close
 // tabs (the page the agent's tools work on is the active one).
 
@@ -12,13 +13,13 @@ import { type FormEvent, type KeyboardEvent, type MouseEvent, useCallback, useEf
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { BrowserAction } from "@imperium/protocol";
 
-import { EmptyState, Notice } from "@imperium/ui";
+import { EmptyState, Notice, useConfirm } from "@imperium/ui";
 import { IconButton } from "../components/IconButton";
 import { type TabItem, Tabs, tabPanelProps } from "../components/Tabs";
 import { Tooltip } from "../components/Tooltip";
 import { type DaemonClient, browserAddress, clickFraction, keyAction, shownTab, type SessionState } from "@imperium/client";
 import { withAttachedDaemon } from "../daemon/userCall";
-import { actInBrowser, controlBrowser } from "../sessions/browserTakeover";
+import { actInBrowser, clearBrowsingData, controlBrowser, optOutOfCookies, watchPane } from "../sessions/browserTakeover";
 
 /** How long typed characters are gathered before they are sent as one action. */
 const TYPE_DELAY_MS = 200;
@@ -40,12 +41,38 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
   const view = (shown ? mirror?.pages[shown] : undefined) ?? session?.browser;
   const tabs = mirror?.tabs ?? [];
   const hasView = Boolean(view);
+  // The live picture, only of the active tab and only while this panel is on screen. It is kept
+  // with its session and tab, so it is never drawn over another's page.
+  const active = mirror?.tabs.find((tab) => tab.active)?.id ?? null;
+  const live = canControl && hasView && (shown === null || shown === active);
+  const liveKey = `${sessionId}/${active}`;
+  const [frame, setFrame] = useState<{ key: string; data: string } | null>(null);
+  const [onScreen, setOnScreen] = useState(() => !document.hidden);
+  useEffect(() => {
+    const changed = () => setOnScreen(!document.hidden);
+    document.addEventListener("visibilitychange", changed);
+    return () => document.removeEventListener("visibilitychange", changed);
+  }, []);
+  useEffect(() => {
+    setFrame(null);
+    if (!live || !onScreen || !sessionId || !isTauri()) return;
+    return watchPane(appInvoke, sessionId, (data) => setFrame({ key: liveKey, data }));
+  }, [live, onScreen, sessionId, liveKey]);
+  const picture = live && frame?.key === liveKey ? frame.data : view?.screenshot;
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   // Actions go to the browser one at a time, in the order the user made them.
   const queue = useRef<Promise<void>>(Promise.resolve());
+  // From the last answer to the user's own calls; domain names only.
+  const [cookies, setCookies] = useState<{ session: string; shared: boolean; sites: string[] } | null>(null);
+  // The menu's buttons exist only while it is open: a closed disclosure holds nothing the panel has to fit.
+  const [cookiesOpen, setCookiesOpen] = useState(false);
+  const noteCookies = useCallback((id: string, page?: { shared_cookies?: boolean; cookie_sites?: string[] } | null) => {
+    if (page) setCookies({ session: id, shared: !!page.shared_cookies, sites: page.cookie_sites ?? [] });
+  }, []);
   const typing = useRef({ text: "", timer: 0 });
   const image = useRef<HTMLImageElement | null>(null);
+  const [confirmDialog, confirm] = useConfirm();
   const tabsBase = useId();
 
   const act = useCallback(
@@ -53,14 +80,14 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
       if (!canControl || !sessionId) return;
       queue.current = queue.current.then(async () => {
         try {
-          await actInBrowser(appInvoke, sessionId, action);
+          noteCookies(sessionId, (await actInBrowser(appInvoke, sessionId, action)).view);
           setError(null);
         } catch (failure) {
           setError(message(failure));
         }
       });
     },
-    [canControl, sessionId],
+    [canControl, sessionId, noteCookies],
   );
 
   const flushTyping = useCallback(() => {
@@ -107,7 +134,7 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
     if (!canControl || !sessionId) return;
     setWorking(true);
     try {
-      await controlBrowser(appInvoke, sessionId, user);
+      noteCookies(sessionId, (await controlBrowser(appInvoke, sessionId, user)).view);
       setError(null);
     } catch (failure) {
       setError(message(failure));
@@ -152,6 +179,14 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
     flushTyping();
     act({ type: "click", ...target });
     event.currentTarget.closest<HTMLElement>(".browser-page")?.focus();
+  };
+
+  // While the agent drives, a click on its page takes the browser over. The click itself is not
+  // passed on: the picture may be older than the page. Focus moves into the page.
+  const takeOverByClick = (event: MouseEvent<HTMLImageElement>) => {
+    if (working) return;
+    const page = event.currentTarget.closest<HTMLElement>(".browser-page");
+    void control(true).then(() => page?.focus());
   };
 
   const press = (event: KeyboardEvent<HTMLElement>) => {
@@ -205,8 +240,20 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
   }));
   const shownInfo = tabs.find((tab) => tab.id === shown);
 
+  const page = view ? (
+    <img
+      ref={image}
+      className={driving ? "driving" : undefined}
+      src={`data:image/jpeg;base64,${picture}`}
+      alt={`Screenshot of ${view.title || view.url}`}
+      onClick={driving ? click : canControl ? takeOverByClick : undefined}
+      draggable={false}
+    />
+  ) : null;
+
   return (
     <div className="browser">
+      {confirmDialog}
       <div className="browser-bar">
         {driving ? (
           <>
@@ -239,6 +286,40 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
               </button>
             )}
           </>
+        )}
+        {canControl && sessionId && (
+          <details className="browser-cookies" onToggle={(event) => setCookiesOpen(event.currentTarget.open)}>
+            <summary>
+              {cookies?.session === sessionId ? `${cookies.sites.length} site${cookies.sites.length === 1 ? "" : "s"} with cookies` : "Cookies"}
+            </summary>
+            {cookiesOpen && (
+              <>
+                {cookies?.session === sessionId && (
+                  <ul>
+                    {cookies.sites.map((site) => (
+                      <li key={site}>{site}</li>
+                    ))}
+                  </ul>
+                )}
+                <button
+                  className="ghost small"
+                  onClick={() => void optOutOfCookies(appInvoke, sessionId).then(() => setCookies(null), (failure) => setError(message(failure)))}
+                >
+                  Stop using saved sign-ins in this session
+                </button>
+                <button
+                  className="ghost small"
+                  onClick={() => {
+                    void confirm({ title: "Clear browsing data", body: "Delete all saved browser sign-ins and site data?", confirmLabel: "Delete", tone: "danger" }).then((yes) => {
+                      if (yes) void clearBrowsingData(appInvoke).then(() => setCookies(null), (failure) => setError(message(failure)));
+                    });
+                  }}
+                >
+                  Clear browsing data
+                </button>
+              </>
+            )}
+          </details>
         )}
       </div>
       {tabs.length > 0 && (
@@ -276,14 +357,7 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
             <strong>{view.title || "Untitled"}</strong> <span className="muted">{view.url}</span>
           </figcaption>
           <div className="browser-page" tabIndex={driving ? 0 : -1} onKeyDown={driving ? press : undefined}>
-            <img
-              ref={image}
-              className={driving ? "driving" : undefined}
-              src={`data:image/jpeg;base64,${view.screenshot}`}
-              alt={`Screenshot of ${view.title || view.url}`}
-              onClick={driving ? click : undefined}
-              draggable={false}
-            />
+            {page && !driving && canControl ? <Tooltip text="Click to take over">{page}</Tooltip> : page}
           </div>
         </figure>
       ) : (

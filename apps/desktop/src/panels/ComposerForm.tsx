@@ -3,29 +3,50 @@ import type { SendMode } from "@imperium/protocol";
 import { MentionPicker, mentionOptionId } from "../components/MentionPicker";
 import { SlashPicker, slashOptionId } from "../components/SlashPicker";
 import { IconButton } from "../components/IconButton";
+import { Select } from "../components/Select";
 import { Tooltip } from "../components/Tooltip";
 import type { useSettings } from "../settings/settings";
 import { formatElapsed } from "../sessions/voice";
+import { languageOptions } from "../sessions/dictation";
+import { microphoneLive } from "../sessions/capture";
+import { consentText, transcribingText } from "../sessions/voiceConsent";
 import { sendKeyLabel } from "./composerSend";
-import { useId, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useId, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import type { useComposerCompletions } from "./composerCompletions";
 import type { useComposerVoice } from "./composerVoice";
+import { SpeechInstallCard } from "../sessions/SpeechInstallCard";
 
 type Voice = ReturnType<typeof useComposerVoice>;
 type Settings = ReturnType<typeof useSettings>;
 
-export function ComposerVoiceStatus({ ptt, now, dispatch }: Voice) {
+export function ComposerVoiceStatus({ ptt, now, dispatch, sentTo, consent, notice, needs, dismissNeeds, client, dismissNotice, mode, provisional, announced }: Voice) {
+  const live = useSyncExternalStore(microphoneLive.subscribe, microphoneLive.get, microphoneLive.get);
+  const consentId = useId();
   return (
     <>
-      {ptt.phase !== "idle" && (
-        <div className={`ptt-status ${ptt.phase}`} role="status">
-          {ptt.phase === "recording" && (
+      <span className="visually-hidden" role="status">
+        {announced}
+      </span>
+      {provisional && (
+        <div className="ptt-provisional">
+          <span className="ptt-provisional-label">Provisional:</span> <em>{provisional}</em>
+        </div>
+      )}
+      {(ptt.phase !== "idle" || live) && (
+        <div className={`ptt-status ${ptt.phase}`} role={ptt.phase === "error" ? "alert" : "status"}>
+          {(ptt.phase === "recording" || live) && (
             <>
-              <span className="ptt-dot" aria-hidden="true" /> Recording {formatElapsed(now - ptt.since)} · release to
-              transcribe, Esc to cancel
+              <Mic aria-hidden="true" size={14} /> <span className="ptt-dot" aria-hidden="true" /> Recording
+              {ptt.phase === "recording" && (
+                <>
+                  {/* The clock ticks: hidden, so the status is not read out again every second. */}
+                  <span aria-hidden="true"> {formatElapsed(now - ptt.since)}</span> ·{" "}
+                  {mode() === "toggle" ? "press again" : "release"} to transcribe, Esc to cancel
+                </>
+              )}
             </>
           )}
-          {ptt.phase === "transcribing" && "Transcribing…"}
+          {ptt.phase === "transcribing" && !consent && transcribingText(sentTo)}
           {ptt.phase === "error" && (
             <>
               <span>{ptt.message}</span>
@@ -34,41 +55,65 @@ export function ComposerVoiceStatus({ ptt, now, dispatch }: Voice) {
           )}
         </div>
       )}
-
+      {consent && (
+        <div
+          className="ptt-status consent"
+          role="alertdialog"
+          aria-label="Send speech to a hosted service"
+          aria-describedby={consentId}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            consent.answer(null);
+          }}
+        >
+          <span id={consentId}>{consentText(consent.ask)}</span>
+          <button type="button" onClick={() => consent.answer("once")}>
+            Allow once
+          </button>
+          <button type="button" onClick={() => consent.answer("always")}>
+            Always for this endpoint
+          </button>
+          {/* Focus starts on the answer that sends nothing. */}
+          <button type="button" autoFocus onClick={() => consent.answer(null)}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {needs && client && <SpeechInstallCard client={client} needs={needs} onClose={dismissNeeds} />}
+      {notice && (
+        <div className="ptt-status" role="status">
+          <span>{notice}</span>
+          <IconButton icon={X} label="Dismiss notice" size="sm" onClick={dismissNotice} />
+        </div>
+      )}
     </>
   );
 }
 
-function ComposerMic({ ptt, pttRef, dispatch, shortcut }: Voice & { shortcut: Settings["pushToTalkKey"] }) {
+function ComposerMic({ ptt, pttRef, dispatch, shortcut, mode }: Voice & { shortcut: Settings["pushToTalkKey"] }) {
   const recording = ptt.phase === "recording";
+  const keys = mode() === "toggle" ? `press ${shortcut} to start and stop` : `hold ${shortcut}`;
   return (
     <IconButton
       icon={Mic}
-      label={recording ? "Recording: release to transcribe" : "Hold to talk"}
+      label={recording ? "Recording: press to transcribe" : "Talk"}
       tooltip={
         shortcut === "off"
-          ? "Hold to talk; release to transcribe into the message"
-          : `Hold to talk (or hold ${shortcut}); release to transcribe into the message`
+          ? "Press to record; press again to transcribe into the message"
+          : `Press to record, press again to transcribe (or ${keys})`
       }
       className={`composer-tool mic${recording ? " recording" : ""}`}
       aria-pressed={recording}
       disabled={ptt.phase === "transcribing"}
-      onPointerDown={(event) => {
-        event.preventDefault();
-        event.currentTarget.setPointerCapture(event.pointerId);
-        dispatch({ type: "press", at: Date.now() });
-      }}
-      onPointerUp={() => dispatch({ type: "release", at: Date.now() })}
-      onPointerCancel={() => dispatch({ type: "cancel" })}
-      onClick={(event) => {
-        // A keyboard click (no pointer) toggles: first starts, second transcribes.
-        if (event.detail !== 0) return;
+      // Pointer, Enter and Space all toggle, in both key modes.
+      onClick={() =>
         dispatch(
-          pttRef.current.phase === "recording" ? { type: "release", at: Date.now() } : { type: "press", at: Date.now() },
-        );
-      }}
+          pttRef.current.phase === "recording" ? { type: "stop", at: Date.now() } : { type: "press", at: Date.now() },
+        )
+      }
     />
-
   );
 }
 
@@ -262,6 +307,16 @@ export function ComposerForm({ picker, choose, voice, settings, busy, ready, off
         }}
       />
       <ComposerMessageField {...fieldProps} sendKey={settings.sendKey} />
+      {voice.status && (
+        <Select
+          className="composer-tool dictation-language"
+          size="small"
+          aria-label="Dictation language"
+          value={voice.status.language}
+          options={languageOptions(voice.status.language).map(([value, label]) => ({ value, label }))}
+          onChange={voice.setLanguage}
+        />
+      )}
       <ComposerMic {...voice} shortcut={settings.pushToTalkKey} />
       <IconButton
         type="submit"

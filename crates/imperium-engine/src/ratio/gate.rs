@@ -197,7 +197,7 @@ impl ClassTable {
             .map(|t| (*t).to_owned())
             .chain(self.configured.keys().cloned())
             .collect();
-        names.push("browser_open".to_owned());
+        names.push("browser_navigate".to_owned());
         names.sort();
         names.dedup();
         names
@@ -504,7 +504,16 @@ pub struct DispatchCall {
     /// Set for a built-in the host runs itself: the agent decides it under `name` and then runs
     /// this, never a tool of that name.
     pub host: Option<HostTool>,
+    /// The call carries out a program's `agents.*` operation: the agent answers with values
+    /// (`ratio_agent_result`) in place of the tool's prose.
+    pub agents: bool,
+    /// Set when the caller takes the pictures the call makes: the agent puts them here and
+    /// neither shows nor describes them to a model.
+    pub images: Option<KeptImages>,
 }
+
+/// Where the pictures of a dispatched call go when its caller takes them.
+pub type KeptImages = Arc<Mutex<Vec<imperium_api::ToolImage>>>;
 
 /// The future a dispatcher returns.
 pub type DispatchFuture = Pin<Box<dyn Future<Output = Dispatched> + Send>>;
@@ -857,6 +866,36 @@ fn result_of(call: &ToolCall, done: Dispatched) -> ToolResult {
 }
 
 impl super::RatioHost {
+    /// Why the tool `name` does not read a memory for this harness.
+    fn memory_refusal(&self, name: &str) -> String {
+        if self.secrecy.is_some() {
+            private_refusal(name)
+        } else {
+            format!("`{name}` was not run: {}", crate::hosted::KEPT_FROM_HARNESS)
+        }
+    }
+
+    /// Whether the harness can call a model that is not on this computer. Its program is free to
+    /// rewrite and send what it reads, so it then gets no memory the user keeps here.
+    pub(super) fn reaches_hosted(&self) -> bool {
+        self.models.iter().any(|entry| !entry.model.local)
+    }
+
+    /// A tool's result as the program, or a conversation it can read, is given it.
+    fn for_program(&self, text: String) -> String {
+        if self.reaches_hosted() {
+            crate::hosted::for_open_harness(text)
+        } else {
+            text
+        }
+    }
+
+    /// Whether a frame of `scope` has fewer tools than the agent that makes its calls: than this
+    /// host's session, or because that session has fewer itself.
+    fn narrows_tools(&self, scope: &Scope) -> bool {
+        self.tools_narrowed || scope.tools != self.scope.tools
+    }
+
     /// The checks a call passes before it is dispatched, in order: the frame's record, the
     /// frame's tool set (its `CallScope`), the secrecy of its arguments, the calls only the host
     /// can confine ([`unconfined`]); then what runs it.
@@ -875,13 +914,16 @@ impl super::RatioHost {
                 message: format!("no record of the frame `{}`", frame.path),
             })?;
         let builtin = &*call.builtin;
+        if self.frames.contained(&frame.path) {
+            return Err(crate::ratio::host_impl::contained_refusal("tool"));
+        }
         if matches!(builtin, "tools.dispatch" | "tools.dispatch_all") {
             check_secrecy(builtin, &call.tool, &call.args, call.secret)?;
             return self
                 .begin_model_calls(frame, call, &scope)
                 .map(Begun::Model);
         }
-        let tool = &*call.tool;
+        let tool = super::typed::tool_of(call);
         if super::typed::answers_itself(builtin) {
             return self.find_tools(frame, call).map(Begun::Answered);
         }
@@ -917,9 +959,9 @@ impl super::RatioHost {
             });
         }
         if self.reads_private_memory(tool, &arguments) {
-            return Err(HostError::secrecy(private_refusal(tool)));
+            return Err(HostError::secrecy(self.memory_refusal(tool)));
         }
-        let tools_narrowed = scope.tools != self.scope.tools;
+        let tools_narrowed = self.narrows_tools(&scope);
         if let Some(message) = unconfined(&scope, tools_narrowed, &self.classes, tool, &arguments) {
             return Err(HostError::Denied {
                 by: DeniedBy::Attenuation,
@@ -932,6 +974,7 @@ impl super::RatioHost {
         let n = self.calls.fetch_add(1, Ordering::Relaxed) + 1;
         let width = scope.width;
         Ok(Begun::Dispatch(DispatchCall {
+            images: None,
             id: format!("ratio-{n}"),
             name: tool.to_owned(),
             arguments,
@@ -947,6 +990,7 @@ impl super::RatioHost {
             turn_appended: *super::lock(&self.turn_appended),
             offered: Vec::new(),
             host: None,
+            agents: false,
         }))
     }
 
@@ -974,10 +1018,11 @@ impl super::RatioHost {
         let n = self.calls.fetch_add(1, Ordering::Relaxed) + 1;
         let width = scope.width;
         Ok(DispatchCall {
+            images: None,
             id: format!("ratio-{n}"),
             name: name.to_owned(),
             arguments,
-            tools_narrowed: scope.tools != self.scope.tools,
+            tools_narrowed: self.narrows_tools(&scope),
             scope,
             ledger: super::FrameLedger {
                 ledgers: frame.ledgers.clone(),
@@ -989,6 +1034,7 @@ impl super::RatioHost {
             turn_appended: *super::lock(&self.turn_appended),
             offered: Vec::new(),
             host,
+            agents: false,
         })
     }
 
@@ -1207,7 +1253,7 @@ impl super::RatioHost {
                 let name = c.name.to_string();
                 // Only a frame with the session's own tool set hands an outside tool to the
                 // agent: a narrower frame never lets one through, whatever the agent would do.
-                let narrowed = self.scope.tools.allows(&name) || scope.tools != self.scope.tools;
+                let narrowed = self.scope.tools.allows(&name) || self.narrows_tools(scope);
                 if !scope.tools.allows(&name) && narrowed {
                     let mut text = format!(
                         "error: {name} is not among this harness frame's tools; it was not run."
@@ -1254,7 +1300,7 @@ impl super::RatioHost {
                         DeniedBy::Secrecy,
                         plain(format!(
                             "error: {}; it was not run.",
-                            private_refusal(&name)
+                            self.memory_refusal(&name)
                         )),
                     ));
                 }
@@ -1265,7 +1311,7 @@ impl super::RatioHost {
                         plain(format!("error: {INSTALL_UNATTENDED}.")),
                     ));
                 }
-                let tools_narrowed = scope.tools != self.scope.tools;
+                let tools_narrowed = self.narrows_tools(scope);
                 if let Some(why) = unconfined(
                     scope,
                     tools_narrowed,
@@ -1280,6 +1326,7 @@ impl super::RatioHost {
                     ));
                 }
                 let dispatch = DispatchCall {
+                    images: None,
                     id: c.id.to_string(),
                     name,
                     arguments: c.arguments.value.clone(),
@@ -1295,6 +1342,7 @@ impl super::RatioHost {
                     turn_appended: *super::lock(&self.turn_appended),
                     offered: offered.clone(),
                     host: None,
+                    agents: false,
                 };
                 Step::Run(c, dispatch)
             })
@@ -1384,6 +1432,10 @@ impl super::RatioHost {
                             in_defer,
                         )
                         .await?;
+                        let done = Dispatched {
+                            text: host.for_program(done.text),
+                            ..done
+                        };
                         if *call.name == *crate::harness::UPDATE_STATE_TOOL {
                             host.note_state(&done.text);
                         }
@@ -1471,8 +1523,9 @@ impl super::RatioHost {
         let gate = Arc::clone(&call.gate);
         let run = dispatcher.dispatch(call);
         let stopped = Arc::clone(&self.stopped);
+        let host = Arc::clone(self);
         self.spawn(async move {
-            run_gated(
+            let done = run_gated(
                 run,
                 gate,
                 class,
@@ -1481,7 +1534,11 @@ impl super::RatioHost {
                 stopped,
                 in_defer,
             )
-            .await
+            .await?;
+            Ok(Dispatched {
+                text: host.for_program(done.text),
+                ..done
+            })
         })
     }
 
@@ -1567,7 +1624,10 @@ mod tests {
             table.class("mcp__s__huge").max_running,
             Some(::ratio::host::MAX_DRAIN)
         );
-        assert_eq!(table.class("browser_open").max_running, Some(BROWSER_BOUND));
+        assert_eq!(
+            table.class("browser_navigate").max_running,
+            Some(BROWSER_BOUND)
+        );
         for name in table.names() {
             assert!(table.class(&name).is_bounded(), "{name}");
         }

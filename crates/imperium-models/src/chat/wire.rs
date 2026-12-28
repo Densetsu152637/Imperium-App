@@ -209,6 +209,7 @@ impl Assembler {
             self.usage = Some(Usage {
                 prompt_tokens: usage.prompt_tokens,
                 completion_tokens: usage.completion_tokens,
+                cache_write_tokens: 0,
                 cached_tokens: usage
                     .prompt_tokens_details
                     .map_or(0, |details| details.cached_tokens),
@@ -292,6 +293,7 @@ impl Assembler {
             self.usage = Some(Usage {
                 prompt_tokens: usage.prompt_tokens,
                 completion_tokens: usage.completion_tokens,
+                cache_write_tokens: 0,
                 cached_tokens: usage
                     .prompt_tokens_details
                     .map_or(0, |details| details.cached_tokens),

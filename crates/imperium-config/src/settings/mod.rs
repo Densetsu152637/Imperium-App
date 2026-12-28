@@ -18,6 +18,7 @@ mod knowledge;
 mod media;
 mod memory;
 mod models;
+mod platform;
 mod ratio;
 mod remote;
 mod routing;
@@ -40,6 +41,7 @@ pub use self::knowledge::*;
 pub use self::media::*;
 pub use self::memory::*;
 pub use self::models::*;
+pub use self::platform::*;
 pub use self::ratio::*;
 pub use self::remote::*;
 pub use self::routing::*;
@@ -146,6 +148,24 @@ pub struct Settings {
     /// `[attachments]`: describing images for models that cannot see them (see docs/07).
     #[serde(default)]
     pub attachments: AttachmentSettings,
+    /// `[plan]`: whether an agent's plan waits for the user.
+    #[serde(default)]
+    pub plan: PlanSettings,
+    /// `[update]`: the release channel.
+    #[serde(default)]
+    pub update: UpdateSettings,
+    /// `[browser]`: the browser tools' cookies, diagnostics and blocked sites.
+    #[serde(default)]
+    pub browser: BrowserSettings,
+    /// `[handover]`: taking over conversations from the user's other computers.
+    #[serde(default)]
+    pub handover: HandoverSettings,
+    /// `[tools]`: switches for single built-in tools.
+    #[serde(default)]
+    pub tools: ToolsSettings,
+    /// `[eval]`: evaluation before a promotion.
+    #[serde(default)]
+    pub eval: EvalSettings,
     /// `[permissions]`: path grants and rules for every environment (see docs/05).
     #[serde(default)]
     pub permissions: crate::PermissionSettings,
@@ -175,6 +195,14 @@ pub struct Settings {
     /// docs/05-tools-and-isolation.md#resource-caps-implemented-in-part).
     #[serde(default)]
     pub limits: crate::LimitsSettings,
+    #[serde(default)]
+    pub scheduler: SchedulerSettings,
+    #[serde(default)]
+    pub profile: ProfileSettings,
+    #[serde(default)]
+    pub pool: PoolSettings,
+    #[serde(default)]
+    pub editor: EditorSettings,
 }
 
 impl Settings {
@@ -471,9 +499,17 @@ impl Settings {
                 ));
             }
             let kinds = [&action.prompt, &action.command, &action.agent];
-            if kinds.iter().filter(|kind| kind.is_some()).count() != 1 {
+            let given = kinds.iter().filter(|kind| kind.is_some()).count()
+                + usize::from(action.workflow.is_some());
+            if action.workflow.is_some() && action.environment.is_none() {
                 return Err(format!(
-                    "schedules.{}: set exactly one of action.prompt, action.command, or action.agent",
+                    "schedules.{}: action.workflow needs action.environment",
+                    schedule.id
+                ));
+            }
+            if given != 1 {
+                return Err(format!(
+                    "schedules.{}: set exactly one of action.prompt, action.command, action.agent, or action.workflow",
                     schedule.id
                 ));
             }
@@ -490,6 +526,19 @@ impl Settings {
 
     /// Resume and web checks.
     fn validate_resume_and_web(&self) -> Result<(), String> {
+        if !(1..=32).contains(&self.scheduler.max_running) {
+            return Err("scheduler.max_running must be between 1 and 32".into());
+        }
+        if self
+            .media
+            .image
+            .as_ref()
+            .is_some_and(|image| image.backend == "sidecar")
+        {
+            return Err(
+                "media.image.backend = \"sidecar\" is not supported: use openai or comfyui".into(),
+            );
+        }
         if !matches!(
             self.resume.mode.as_str(),
             "wait_for_reset" | "at_time" | "retry_every" | "stop"
@@ -555,6 +604,9 @@ impl Settings {
         }
         if self.voice.local.start_timeout_s == 0 {
             return Err("voice.local.start_timeout_s must be at least 1".into());
+        }
+        if !(0.5..=2.0).contains(&self.voice.speak.rate) {
+            return Err("voice.speak.rate must be between 0.5 and 2.0".into());
         }
         if !matches!(self.web.robots.as_str(), "respect" | "off") {
             return Err("web.robots must be respect or off".into());

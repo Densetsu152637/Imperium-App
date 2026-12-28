@@ -1,0 +1,347 @@
+{
+ "args": {
+  "pr": "27",
+  "repo": "/example/checkout",
+  "base": "1111111111111111111111111111111111111111",
+  "head": "2222222222222222222222222222222222222222",
+  "currentHead": "1111111111111111111111111111111111111111",
+  "brief": "Review the exact proposed analyzer fix.",
+  "dimensions": [
+   "correctness"
+  ],
+  "validationPush": {
+   "ownership": {
+    "repository": "example/project",
+    "pr": "27",
+    "branch": "fix/ready",
+    "assignment": "EX/CI",
+    "critic": "fixture-critic",
+    "failedHead": "1111111111111111111111111111111111111111",
+    "proposedHead": "2222222222222222222222222222222222222222",
+    "requiredChecks": [
+     "hosted compiler analyzer",
+     "lint"
+    ],
+    "hostedAfterPush": [
+     "hosted compiler analyzer"
+    ]
+   },
+   "ownershipEvidence": "Recorded critic and assignment",
+   "live": {
+    "repository": "example/project",
+    "pr": "27",
+    "branch": "fix/ready",
+    "head": "1111111111111111111111111111111111111111",
+    "ready": true,
+    "evidence": "Ready PR readback"
+   },
+   "worktreeHead": "2222222222222222222222222222222222222222",
+   "solePrerequisite": true,
+   "checks": [
+    {
+     "name": "hosted compiler analyzer",
+     "head": "2222222222222222222222222222222222222222",
+     "status": "missing",
+     "evidence": "Hosted analyzer starts after publication"
+    },
+    {
+     "name": "lint",
+     "head": "2222222222222222222222222222222222222222",
+     "status": "passed",
+     "evidence": "Same-head lint receipt"
+    }
+   ],
+   "preliminary": {
+    "ownership": {
+     "repository": "example/project",
+     "pr": "27",
+     "branch": "fix/ready",
+     "assignment": "EX/CI",
+     "critic": "fixture-critic",
+     "failedHead": "1111111111111111111111111111111111111111",
+     "proposedHead": "2222222222222222222222222222222222222222",
+     "requiredChecks": [
+      "hosted compiler analyzer",
+      "lint"
+     ],
+     "hostedAfterPush": [
+      "hosted compiler analyzer"
+     ]
+    },
+    "clear": true,
+    "evidence": "Recorded critic cleared this exact fix for validation"
+   }
+  }
+ },
+ "agents": {},
+ "tierArgs": {
+  "1": {
+   "pr": "27",
+   "repo": "/example/checkout",
+   "base": "1111111111111111111111111111111111111111",
+   "head": "2222222222222222222222222222222222222222",
+   "currentHead": "1111111111111111111111111111111111111111",
+   "brief": "Review the exact proposed analyzer fix.",
+   "dimensions": [
+    "correctness"
+   ],
+   "validationPush": {
+    "ownership": {
+     "repository": "example/project",
+     "pr": "27",
+     "branch": "fix/ready",
+     "assignment": "EX/CI",
+     "critic": "fixture-critic",
+     "failedHead": "1111111111111111111111111111111111111111",
+     "proposedHead": "2222222222222222222222222222222222222222",
+     "requiredChecks": [
+      "hosted compiler analyzer",
+      "lint"
+     ],
+     "hostedAfterPush": [
+      "hosted compiler analyzer"
+     ]
+    },
+    "ownershipEvidence": "Recorded critic and assignment",
+    "live": {
+     "repository": "example/project",
+     "pr": "27",
+     "branch": "fix/ready",
+     "head": "1111111111111111111111111111111111111111",
+     "ready": true,
+     "evidence": "Ready PR readback"
+    },
+    "worktreeHead": "2222222222222222222222222222222222222222",
+    "solePrerequisite": true,
+    "checks": [
+     {
+      "name": "hosted compiler analyzer",
+      "head": "1111111111111111111111111111111111111111",
+      "status": "missing",
+      "evidence": "Hosted analyzer starts after publication"
+     },
+     {
+      "name": "lint",
+      "head": "2222222222222222222222222222222222222222",
+      "status": "passed",
+      "evidence": "Same-head lint receipt"
+     }
+    ],
+    "preliminary": {
+     "ownership": {
+      "repository": "example/project",
+      "pr": "27",
+      "branch": "fix/ready",
+      "assignment": "EX/CI",
+      "critic": "fixture-critic",
+      "failedHead": "1111111111111111111111111111111111111111",
+      "proposedHead": "2222222222222222222222222222222222222222",
+      "requiredChecks": [
+       "hosted compiler analyzer",
+       "lint"
+      ],
+      "hostedAfterPush": [
+       "hosted compiler analyzer"
+      ]
+     },
+     "clear": true,
+     "evidence": "Recorded critic cleared this exact fix for validation"
+    }
+   }
+  },
+  "2": {
+   "pr": "27",
+   "repo": "/example/checkout",
+   "base": "1111111111111111111111111111111111111111",
+   "head": "2222222222222222222222222222222222222222",
+   "currentHead": "1111111111111111111111111111111111111111",
+   "brief": "Review the exact proposed analyzer fix.",
+   "dimensions": [
+    "correctness"
+   ],
+   "validationPush": {
+    "ownership": {
+     "repository": "example/project",
+     "pr": "27",
+     "branch": "fix/ready",
+     "assignment": "EX/CI",
+     "critic": "fixture-critic",
+     "failedHead": "1111111111111111111111111111111111111111",
+     "proposedHead": "2222222222222222222222222222222222222222",
+     "requiredChecks": [
+      "hosted compiler analyzer",
+      "lint"
+     ],
+     "hostedAfterPush": [
+      "hosted compiler analyzer"
+     ]
+    },
+    "ownershipEvidence": "Recorded critic and assignment",
+    "live": {
+     "repository": "example/project",
+     "pr": "27",
+     "branch": "fix/ready",
+     "head": "1111111111111111111111111111111111111111",
+     "ready": true,
+     "evidence": "Ready PR readback"
+    },
+    "worktreeHead": "2222222222222222222222222222222222222222",
+    "solePrerequisite": true,
+    "checks": [
+     {
+      "name": "hosted compiler analyzer",
+      "head": "2222222222222222222222222222222222222222",
+      "status": "missing",
+      "evidence": "Hosted analyzer starts after publication"
+     }
+    ],
+    "preliminary": {
+     "ownership": {
+      "repository": "example/project",
+      "pr": "27",
+      "branch": "fix/ready",
+      "assignment": "EX/CI",
+      "critic": "fixture-critic",
+      "failedHead": "1111111111111111111111111111111111111111",
+      "proposedHead": "2222222222222222222222222222222222222222",
+      "requiredChecks": [
+       "hosted compiler analyzer",
+       "lint"
+      ],
+      "hostedAfterPush": [
+       "hosted compiler analyzer"
+      ]
+     },
+     "clear": true,
+     "evidence": "Recorded critic cleared this exact fix for validation"
+    }
+   }
+  },
+  "3": {
+   "pr": "27",
+   "repo": "/example/checkout",
+   "base": "1111111111111111111111111111111111111111",
+   "head": "2222222222222222222222222222222222222222",
+   "currentHead": "1111111111111111111111111111111111111111",
+   "brief": "Review the exact proposed analyzer fix.",
+   "dimensions": [
+    "correctness"
+   ],
+   "validationPush": {
+    "ownership": {
+     "repository": "example/project",
+     "pr": "27",
+     "branch": "fix/ready",
+     "assignment": "EX/CI",
+     "critic": "fixture-critic",
+     "failedHead": "1111111111111111111111111111111111111111",
+     "proposedHead": "2222222222222222222222222222222222222222",
+     "requiredChecks": [
+      "hosted compiler analyzer",
+      "lint"
+     ],
+     "hostedAfterPush": [
+      "hosted compiler analyzer"
+     ]
+    },
+    "ownershipEvidence": "Recorded critic and assignment",
+    "live": {
+     "repository": "example/project",
+     "pr": "27",
+     "branch": "fix/ready",
+     "head": "1111111111111111111111111111111111111111",
+     "ready": true,
+     "evidence": "Ready PR readback"
+    },
+    "worktreeHead": "2222222222222222222222222222222222222222",
+    "solePrerequisite": true,
+    "checks": [
+     {
+      "name": "hosted compiler analyzer",
+      "head": "2222222222222222222222222222222222222222",
+      "status": "missing",
+      "evidence": ""
+     },
+     {
+      "name": "lint",
+      "head": "2222222222222222222222222222222222222222",
+      "status": "passed",
+      "evidence": "Same-head lint receipt"
+     }
+    ],
+    "preliminary": {
+     "ownership": {
+      "repository": "example/project",
+      "pr": "27",
+      "branch": "fix/ready",
+      "assignment": "EX/CI",
+      "critic": "fixture-critic",
+      "failedHead": "1111111111111111111111111111111111111111",
+      "proposedHead": "2222222222222222222222222222222222222222",
+      "requiredChecks": [
+       "hosted compiler analyzer",
+       "lint"
+      ],
+      "hostedAfterPush": [
+       "hosted compiler analyzer"
+      ]
+     },
+     "clear": true,
+     "evidence": "Recorded critic cleared this exact fix for validation"
+    }
+   }
+  }
+ },
+ "script": [
+  {
+   "when": {
+    "path": "tier:1"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:validation-hold:1"
+  },
+  {
+   "when": {
+    "path": "tier:2"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:validation-hold:2"
+  },
+  {
+   "when": {
+    "path": "tier:3"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:validation-hold:3"
+  }
+ ],
+ "tiers": {
+  "1": {
+   "calls": [],
+   "result": {
+    "range": "1111111111111111111111111111111111111111...2222222222222222222222222222222222222222",
+    "verdict": "incomplete",
+    "findings": [],
+    "error": "Hosted check evidence is stale for this proposed head."
+   }
+  },
+  "2": {
+   "calls": [],
+   "result": {
+    "range": "1111111111111111111111111111111111111111...2222222222222222222222222222222222222222",
+    "verdict": "incomplete",
+    "findings": [],
+    "error": "The check reports do not match the complete required set in the verified fix assignment."
+   }
+  },
+  "3": {
+   "calls": [],
+   "result": {
+    "range": "1111111111111111111111111111111111111111...2222222222222222222222222222222222222222",
+    "verdict": "incomplete",
+    "findings": [],
+    "error": "The check reports do not match the complete required set in the verified fix assignment."
+   }
+  }
+ }
+}

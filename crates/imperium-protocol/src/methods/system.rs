@@ -194,6 +194,10 @@ pub struct HandshakeParams {
 #[ts(export)]
 pub struct HandshakeResult {
     pub daemon: Peer,
+    /// Set while secrets are in the file fallback; the text to show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub secrets_fallback: Option<String>,
     pub protocol: ProtocolVersion,
     /// The daemon runs as a server (`daemon.server`): the desktop-only features are refused
     /// with `-32010`, so a client hides their controls. False from a daemon before 0.66.
@@ -213,6 +217,72 @@ pub struct PingResult {
     pub uptime_ms: u64,
 }
 
+/// `daemon.autostart_get`: whether the daemon starts at login. Added in protocol 0.131.
+#[derive(Debug)]
+pub struct DaemonAutostartGet;
+
+impl Method for DaemonAutostartGet {
+    const NAME: &'static str = "daemon.autostart_get";
+    type Params = DaemonAutostartGetParams;
+    type Result = DaemonAutostart;
+}
+
+/// No parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DaemonAutostartGetParams {}
+
+/// `daemon.autostart_set`: turns start at login on or off; only the user may. Added in protocol 0.131.
+#[derive(Debug)]
+pub struct DaemonAutostartSet;
+
+impl Method for DaemonAutostartSet {
+    const NAME: &'static str = "daemon.autostart_set";
+    type Params = DaemonAutostartSetParams;
+    type Result = DaemonAutostart;
+}
+
+/// The wanted state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DaemonAutostartSetParams {
+    pub enabled: bool,
+}
+
+/// Start at login.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DaemonAutostart {
+    /// It starts at login.
+    #[serde(default)]
+    pub enabled: bool,
+    /// This system can be set up to.
+    #[serde(default)]
+    pub supported: bool,
+}
+
+/// `system.handoff`: write the snapshot an update restores from, before the daemon stops. The
+/// user's own call.
+#[derive(Debug)]
+pub struct SystemHandoff;
+
+impl Method for SystemHandoff {
+    const NAME: &'static str = "system.handoff";
+    type Params = SystemHandoffParams;
+    type Result = SystemHandoffResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SystemHandoffParams {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SystemHandoffResult {
+    /// Where the snapshot was written.
+    pub snapshot: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,6 +296,7 @@ mod tests {
             },
             protocol: crate::PROTOCOL_VERSION,
             server: true,
+            secrets_fallback: None,
         };
         let value = serde_json::to_value(&answer).unwrap();
         assert_eq!(value["server"], true);

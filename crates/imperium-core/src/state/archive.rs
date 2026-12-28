@@ -84,6 +84,8 @@ pub enum ArchiveError {
         "session {0}: its worktrees are being removed after it was archived; try again in a moment"
     )]
     Cleaning(String),
+    #[error("session {0} was imported: it is read-only and cannot be continued")]
+    Imported(String),
     #[error("no session {0:?}")]
     NotFound(String),
     #[error("session {0} is a persistent or project agent, which runs while the daemon does")]
@@ -109,7 +111,7 @@ fn read_meta(path: &Path) -> Option<Value> {
 }
 
 impl DaemonState {
-    pub(super) fn journal_path(&self, id: &str) -> std::path::PathBuf {
+    pub(crate) fn journal_path(&self, id: &str) -> std::path::PathBuf {
         self.paths
             .data_dir()
             .join("sessions")
@@ -145,6 +147,7 @@ impl DaemonState {
                     journal,
                 )))
             });
+        let marks = super::SessionMarks::read(meta);
         let summary = SessionSummary {
             session_id: id.to_string(),
             project_dir: project,
@@ -187,12 +190,17 @@ impl DaemonState {
                 Some(name) if name != "native" => imperium_protocol::methods::SessionMode::Code,
                 _ => imperium_protocol::methods::SessionMode::Chat,
             }),
+            further_by_mode_only: self.further_by_mode_only(id).then_some(true),
             reaches_further: self.session_reaches_further(id)
                 || meta["started_by"].is_object()
                 || meta["environment_id"]
                     .as_str()
                     .and_then(|env| self.environments().get(env))
                     .is_some_and(|env| crate::rpc::widening_permissions(&env.permissions)),
+            kind: marks.kind,
+            workflow: self.workflow_runs.shown(id, marks.workflow),
+            imported_from: marks.imported_from,
+            away: marks.away,
         };
         self.archived_map().insert(id.to_string(), summary);
     }
@@ -251,6 +259,66 @@ impl DaemonState {
     /// Whether the session is archived.
     pub(crate) fn is_archived(&self, id: &str) -> bool {
         self.archived_map().contains_key(id)
+    }
+
+    /// Takes a frozen session out of memory before a hand-over writes its files. Unlike
+    /// [`Self::archive`] it keeps the worktrees, the environment and the record. Returns the
+    /// session when it was loaded: while the caller holds it, its subscriptions stay open, and
+    /// they follow the one [`Self::load_returned`] puts in its place.
+    #[cfg(feature = "handover")]
+    pub(super) fn unload_for_return(&self, id: &str) -> Result<Option<Arc<Session>>, String> {
+        let _workspaces = self
+            .workspaces_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.is_moving(id) {
+            return Err(format!(
+                "session {id} is being moved to another project; try again in a moment"
+            ));
+        }
+        let Some(session) = self.session(id) else {
+            return Ok(None);
+        };
+        let working = session
+            .agents()
+            .iter()
+            .any(|agent| agent.status == AgentStatus::Running);
+        if working && !session.is_stopped() {
+            session.stop();
+            session.abandon_kept_turn();
+            record_stop_over(id, &self.journal_path(id));
+        }
+        run_blocking(|| session.stop_processes_now());
+        session.close_journal();
+        self.forget_session(id);
+        Ok(Some(session))
+    }
+
+    /// Loads a session that is this computer's again. A failure leaves it for the next resume.
+    #[cfg(feature = "handover")]
+    pub(super) fn load_returned(&self, id: &str) {
+        if self.session(id).is_some() {
+            return;
+        }
+        let loaded = if self.is_archived(id) {
+            self.unarchive(id)
+                .map(drop)
+                .map_err(|error| error.to_string())
+        } else {
+            match read_meta(&self.meta_path(id)) {
+                Some(meta) => self
+                    .resume_from_meta(id, &meta, &self.journal_path(id), false)
+                    .map(|(session, _)| {
+                        let summary = self.summary(&session);
+                        self.announce(SESSION_UPDATED, &summary);
+                    })
+                    .map_err(|error| error.to_string()),
+                None => Err("it has no record here".into()),
+            }
+        };
+        if let Err(error) = loaded {
+            tracing::info!(%error, "the returned session stays closed until it is resumed");
+        }
     }
 
     /// Archives a running session: records it, stops it, and tells every client. A turn that is
@@ -326,6 +394,10 @@ impl DaemonState {
         if let Some(summary) = self.archived_map().get(id) {
             return Ok((summary.clone(), None));
         }
+        // A session that runs elsewhere stays in the list; the idle archive skips it too.
+        if self.handover_refusal(id).is_some() {
+            return Err(ArchiveError::Moving(id.to_string()));
+        }
         if self.is_moving(id) {
             return Err(ArchiveError::Moving(id.to_string()));
         }
@@ -378,6 +450,11 @@ impl DaemonState {
         meta["pull_request_url"] = summary.pull_request_url.clone().into();
         write_meta(&path, &meta.to_string())?;
         drop(meta_guard);
+        // An archived workflow run is cancelled, not only stopped.
+        self.end_workflow(
+            &session,
+            imperium_protocol::methods::WorkflowStatus::Stopped,
+        );
         // Work that is still going on is stopped first: dropping the handle alone would let an
         // open turn, or a subagent that outlived its turn, make its next calls. A session the
         // user had already stopped stays recorded as stopped.
@@ -393,12 +470,22 @@ impl DaemonState {
             });
         if working && !session.is_stopped() {
             session.stop();
+            // Nothing of the turn is kept from here on: the journal below says the stop is
+            // over, so a kept turn would go on by itself, at a cost, when the session is
+            // unarchived or a retired agent is switched on again. Without one the turn is
+            // reported as cut off then, and nothing runs until the user sends a message.
+            session.abandon_kept_turn();
             record_stop_over(id, &self.journal_path(id));
         }
         // Finished before the scratch folder is deleted below: a command still running in it
         // would keep the folder from being removed.
         run_blocking(|| session.stop_processes_now());
-        // Dropping the daemon's handle ends the session.
+        // Dropping the daemon's handle ends the session. Something else may still hold it, and
+        // unarchiving opens the journal again: it is closed here, unless a request has yet to be
+        // taken back ([`close_once_withdrawn`] closes it then).
+        if !session.is_asking() {
+            session.close_journal();
+        }
         self.sessions
             .lock()
             .expect("session map lock is never poisoned by a panic while held")
@@ -431,7 +518,7 @@ impl DaemonState {
         }
         tracing::info!(session = %id, "archived the session");
         self.announce(SESSION_UPDATED, &summary);
-        drop_once_withdrawn(session);
+        close_once_withdrawn(session);
         Ok((summary, Some(idle)))
     }
 
@@ -617,6 +704,9 @@ impl DaemonState {
         if let Some(session) = self.session(id) {
             return Ok(self.summary(&session));
         }
+        if self.session_marks(id).imported_from.is_some() {
+            return Err(ArchiveError::Imported(id.to_string()));
+        }
         // Its worktrees are being removed: resuming now would start it on folders going away.
         if self.cleanups().cleaning.contains(id) {
             return Err(ArchiveError::Cleaning(id.to_string()));
@@ -752,13 +842,40 @@ impl DaemonState {
     /// Whether a turn in session `id` runs with more than a plain session's rights: a
     /// persistent agent's or a project agent's session (it runs on its own, under the agent's
     /// profile), one bound to an agent, or one in an environment whose own permissions allow
-    /// more (a path grant or an allow rule). Starting or steering a turn in it is the user's own
+    /// more (a path grant or an allow rule), or one in a mode that runs calls without asking the
+    /// person (`accept_edits`, `auto`, `full`). Starting or steering a turn in it is the user's own
     /// call ([`crate::rpc`]'s widening gate).
     pub(crate) fn session_reaches_further(&self, id: &str) -> bool {
+        self.runs_without_asking(id) || self.reaches_further_beyond_mode(id)
+    }
+
+    /// Whether the session reaches further than a plain one by its permission mode alone, which
+    /// a paired phone that may send is still let into: the phone is the user.
+    pub(crate) fn further_by_mode_only(&self, id: &str) -> bool {
+        self.runs_without_asking(id) && !self.reaches_further_beyond_mode(id)
+    }
+
+    fn runs_without_asking(&self, id: &str) -> bool {
+        use imperium_api::PermissionMode::{AcceptEdits, Auto, Full};
+        self.session(id).is_some_and(|session| {
+            // Under a turn's cap the mode it gives back counts: what is sent now waits for it.
+            [
+                Some(session.permission_mode()),
+                session.workspace().permissions().mode_after_cap(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|mode| matches!(mode, AcceptEdits | Auto | Full))
+        })
+    }
+
+    fn reaches_further_beyond_mode(&self, id: &str) -> bool {
         let placement = self.placement(id);
         self.session(id)
             .is_some_and(|session| session.has_permission_envelope())
             || placement.persistent
+            // A scheduled run's session is answered and steered by the person alone.
+            || placement.marks.schedule.is_some()
             || placement.project_agent
             || placement.agent_id.is_some()
             || placement
@@ -766,6 +883,19 @@ impl DaemonState {
                 .as_deref()
                 .and_then(|env| self.environments().get(env))
                 .is_some_and(|env| crate::rpc::widening_permissions(&env.permissions))
+    }
+
+    /// The persistent agent whose profile binds the session.
+    pub(crate) fn bound_agent(&self, session_id: &str) -> Option<String> {
+        self.placement(session_id).agent_id
+    }
+
+    /// Whether session `id` is a run of a schedule.
+    pub(crate) fn is_scheduled_session(&self, id: &str) -> bool {
+        self.placement(id).marks.schedule.is_some()
+            || self
+                .session(id)
+                .is_some_and(|session| session.in_agent_schedule_turn())
     }
 
     pub(super) fn placement(&self, id: &str) -> super::Placement {
@@ -798,13 +928,16 @@ fn record_stop_over(id: &str, journal: &Path) {
     }
 }
 
-/// Lets go of a stopped session, once the permission request it waits on (if any) is taken
-/// back: dropped at once, its turn could end first and leave the request open in the journal.
-fn drop_once_withdrawn(session: Arc<Session>) {
-    if !session.is_asking() {
-        return;
-    }
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+/// Closes a stopped session's journal and lets go of the session, once the permission request it
+/// waits on (if any) is taken back: closed or dropped at once, the request would stay open in the
+/// journal. Until then the journal stays its own, so no second session writes beside it.
+fn close_once_withdrawn(session: Arc<Session>) {
+    let asking = session.is_asking();
+    let Some(runtime) = tokio::runtime::Handle::try_current()
+        .ok()
+        .filter(|_| asking)
+    else {
+        session.close_journal();
         return;
     };
     runtime.spawn(async move {
@@ -823,6 +956,7 @@ fn drop_once_withdrawn(session: Arc<Session>) {
         {
             tracing::debug!(session = %session.id(), "archived with a request still open");
         }
+        session.close_journal();
     });
 }
 

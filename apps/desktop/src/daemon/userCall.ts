@@ -49,6 +49,9 @@ export const isAttachedDaemon = (client: Caller): boolean => attachedClient.get(
 /** The live attached caller, updated synchronously before the connection status is rendered. */
 export const attachedCaller = (): Caller | null => attachedClient.get();
 
+/** The per-launch token of the attached daemon, which the save relay names. */
+export const attachedToken = (): string | null => attached.get()?.token ?? null;
+
 /** The URL of the daemon this window is attached to; empty when none. The terminal relay compares it with the local one. */
 export const attachedUrl = (): string => attached.get()?.url ?? "";
 
@@ -152,9 +155,40 @@ export const wideningCaller = (client: Pick<DaemonClient, "call" | "daemon">): C
  * in `METHODS`, which a test there checks against this list.
  */
 export const GATED_METHODS = [
+  "remote.status",
+  "browser.sites_revoke",
+  "notices.mark_read",
+  "signing.pins",
+  "signing.pin",
+  "phone.devices",
+  "schedules.run",
+  "workflows.run",
+  "schedules.list",
+  "schedules.history",
+  "schedules.create",
+  "schedules.update",
+  "schedules.enable",
+  "schedules.delete",
+  "schedules.approve",
+  "schedules.stop",
+  "schedules.kill_switch",
+  "remote.enable",
+  "remote.disable",
+  "remote.status",
+  "browser.sites_revoke",
+  "signing.pins",
+  "signing.pin",
+  "phone.revoke",
+  "cloud.sign_in_start",
+  "cloud.sign_in_poll",
+  "cloud.sign_out",
+  "cloud.set_limits",
+  "cloud.open_top_up",
+  "daemon.autostart_set",
   "environments.add_folder",
   "environments.remove_folder",
   "environments.delete",
+  "environments.delete_preview",
   "environments.agent_delete",
   "plugins.set_enabled",
   "plugins.update",
@@ -164,6 +198,7 @@ export const GATED_METHODS = [
   "models.download",
   "models.test",
   "models.bench",
+  "models.check",
   "models.tune",
   "models.tune_cancel",
   "models.unload",
@@ -178,7 +213,24 @@ export const GATED_METHODS = [
   "files.list",
   "files.locate",
   "files.stat",
+  "files.baseline",
   "harnesses.check",
+  "harnesses.source",
+  "harnesses.replay",
+  "voice.consent_grant",
+  "runtime.whisper_install",
+  "runtime.whisper_update",
+  "voice.consent_revoke",
+  "scope.list",
+  "scope.read",
+  "scope.pin",
+  "scope.unpin",
+  "harnesses.candidates",
+  "harnesses.evidence",
+  "harnesses.evaluate",
+  "harnesses.promotions",
+  "harnesses.revert",
+  "harnesses.range_revoke",
 ] as const;
 
 export type GatedMethod = (typeof GATED_METHODS)[number];

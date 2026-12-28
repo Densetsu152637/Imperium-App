@@ -16,4 +16,9 @@ keep_memories: boolean,
  * Binary artefacts to include, by the name they were given: they are not redacted, only
  * refused when their bytes hold a known secret.
  */
-include_binary: Array<string>, };
+include_binary: Array<string>, 
+/**
+ * Findings to leave as they are, by the `id` of their span in a dry run. Naming a `certain`
+ * one fails the call.
+ */
+keep: Array<string>, };

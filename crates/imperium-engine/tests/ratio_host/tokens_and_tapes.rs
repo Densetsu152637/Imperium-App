@@ -37,7 +37,7 @@ impl Tokenizer for Counting {
         _messages: &'a serde_json::Value,
         _tools: &'a [serde_json::Value],
     ) -> TokenFuture<'a, u64> {
-        Box::pin(async { Ok(0) })
+        Box::pin(async { Ok(7) })
     }
 
     fn context_window(&self) -> TokenFuture<'_, Option<u64>> {
@@ -71,7 +71,7 @@ fn text_for_the_frames_own_model_is_counted_exactly() {
 }
 
 #[test]
-fn a_rendered_request_is_only_ever_estimated() {
+fn a_rendered_request_is_exact_through_the_chat_template() {
     let rt = runtime();
     let rendered = Countable::Rendered(Arc::new(Rendered {
         system: vec![Part {
@@ -84,14 +84,16 @@ fn a_rendered_request_is_only_ever_estimated() {
         messages: Vec::new(),
     }));
     let count = counted(&rt, "probe", rendered);
-    assert_eq!(count.method, CountMethod::Estimated);
+    assert_eq!((count.tokens, count.method), (7, CountMethod::Exact));
 }
 
 #[test]
-fn a_count_for_another_model_is_only_an_estimate() {
+fn a_count_is_the_named_models_own_and_an_unknown_model_is_estimated() {
     let rt = runtime();
     let count = counted(&rt, "other", text("one two three"));
-    assert_eq!(count.method, CountMethod::Estimated);
+    assert_eq!((count.tokens, count.method), (3, CountMethod::Exact));
+    let again = counted(&rt, "other", text("one two three"));
+    assert_eq!((again.tokens, again.method), (count.tokens, count.method));
     let unknown = counted(&rt, "nobody", text("one two three"));
     assert_eq!(unknown.method, CountMethod::Estimated);
 }
@@ -391,4 +393,22 @@ fn a_recorded_turn_replays_without_its_session() {
     let (kind, _) = other.reply.expect_err("it differs from the tape");
     assert_eq!(kind, "Replay");
     assert_eq!(other.report.diverged.len(), 1, "{:?}", other.report);
+}
+
+#[test]
+fn embed_with_no_configured_model_is_unsupported() {
+    let rt = runtime();
+    let scope = session_scope();
+    let host = host_with(&rt, scope.clone(), Vec::new());
+    let refused = ratio::block_on(host.embed(
+        root_frame(&scope),
+        effect(&CancelToken::new()),
+        Vec::new(),
+        None,
+    ))
+    .expect_err("no model");
+    assert!(
+        matches!(refused, ratio::host::HostError::Unsupported { .. }),
+        "{refused:?}"
+    );
 }

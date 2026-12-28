@@ -173,7 +173,7 @@ pub struct EnvironmentDelete;
 
 impl Method for EnvironmentDelete {
     const NAME: &'static str = "environments.delete";
-    type Params = EnvironmentRef;
+    type Params = EnvironmentDeleteParams;
     type Result = Accepted;
 }
 
@@ -277,4 +277,72 @@ pub struct SessionSendParams {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub typed: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EnvironmentDeleteParams {
+    pub id: String,
+    /// The `digest` of the preview shown; refused when the state has changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub preview: Option<String>,
+    /// Owned paths to detach and leave on disk.
+    #[serde(default)]
+    pub keep: Vec<String>,
+    /// Owned paths to remove although they hold work.
+    #[serde(default)]
+    pub force: Vec<String>,
+}
+
+/// `environments.delete_preview`: the user's own call: what deleting an environment would remove and keep.
+#[derive(Debug)]
+pub struct EnvironmentDeletePreview;
+
+impl Method for EnvironmentDeletePreview {
+    const NAME: &'static str = "environments.delete_preview";
+    type Params = EnvironmentRef;
+    type Result = EnvironmentDeletePreviewResult;
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum OwnedItemKind {
+    #[default]
+    Worktree,
+    Branch,
+    TempFolder,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum OwnedItemFate {
+    Removed,
+    #[default]
+    Kept,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct OwnedItem {
+    /// The folder, or the branch name.
+    pub path: String,
+    pub kind: OwnedItemKind,
+    pub fate: OwnedItemFate,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<String>,
+    /// Ignored files in it will be deleted.
+    #[serde(default)]
+    pub ignored_files: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EnvironmentDeletePreviewResult {
+    #[serde(default)]
+    pub items: Vec<OwnedItem>,
+    pub digest: String,
 }

@@ -49,9 +49,11 @@ export function WorkspacesRootRow({
   };
   const badge =
     entry.source === "user" ? (
-      <button className="ghost reset-link" disabled={progress !== null} onClick={() => void move(null)} title="Move them back to the default folder">
-        reset
+      <button className="ghost reset-link" disabled={progress !== null} onClick={() => void move(null)} aria-label={`Reset ${entry.label} to its default`}>
+        Reset
       </button>
+    ) : entry.source === "default" ? (
+      <span className="settings-default">Default: {typeof entry.default === "string" && entry.default ? entry.default : "not set"}</span>
     ) : null;
   return (
     <Row label={entry.label} description={`${entry.description} (${entry.key})`} badge={badge}>

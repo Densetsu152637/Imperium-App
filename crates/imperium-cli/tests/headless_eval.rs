@@ -26,6 +26,8 @@ use tokio::net::TcpListener;
 
 #[path = "headless_eval/doctrine_lanes.rs"]
 mod doctrine_lanes;
+#[path = "headless_eval/parity.rs"]
+mod parity;
 
 #[derive(Parser)]
 struct Wrap {
@@ -50,6 +52,8 @@ struct Daemon {
 
 impl Daemon {
     async fn start(config: &str) -> Daemon {
+        let (program, launch_args) = launcher();
+        imperium_core::set_sandbox_launcher(program, launch_args);
         let data = tempfile::tempdir().unwrap();
         let settings = Config::from_layers([
             Layer::defaults(),
@@ -480,6 +484,7 @@ async fn a_run_replays_subagents_and_prints_the_documented_json() {
             "endpoint_errors",
             "engine",
             "error",
+            "escalation",
             "exit_reason",
             "failed_tool_calls",
             "final_reply",
@@ -501,6 +506,7 @@ async fn a_run_replays_subagents_and_prints_the_documented_json() {
             "subagents",
             "system_prompt",
             "task",
+            "task_scope",
             "tool_loading",
             "tools",
             "transcript",
@@ -508,6 +514,10 @@ async fn a_run_replays_subagents_and_prints_the_documented_json() {
             "wall_time_ms",
         ]
     );
+    // Both new blocks are inert in a run that asks for neither.
+    assert_eq!(out["task_scope"], Value::Null);
+    assert_eq!(out["escalation"]["enabled"], false, "{out:#}");
+    assert_eq!(out["escalation"]["takeovers"], json!([]), "{out:#}");
     assert_eq!(out["schema_version"], 3);
     assert_eq!(out["mode"], "run");
     assert_eq!(
@@ -877,7 +887,7 @@ async fn a_wider_permission_mode_is_lowered_so_a_call_that_would_ask_is_denied()
         assert!(!workspace.path().join("notes.txt").exists());
         let warnings = out["variant"]["warnings"].to_string();
         assert!(
-            warnings.contains(&format!("{mode} was lowered to default")),
+            warnings.contains(&format!("{mode} was lowered to dont_ask")),
             "{warnings}"
         );
     }
@@ -942,6 +952,7 @@ fn eval_params(workspace: &std::path::Path) -> SessionEvalCreateParams {
         environment_id: None,
         project_dir: Some(workspace.display().to_string()),
         options: EvalOptions {
+            allow: Vec::new(),
             model: EvalModel {
                 base_url: "http://127.0.0.1:1/v1".into(),
                 model_id: "m".into(),
@@ -974,6 +985,10 @@ fn eval_params(workspace: &std::path::Path) -> SessionEvalCreateParams {
             subagent_harness: None,
             force_subagent_harness: false,
         },
+        suite: None,
+        baseline: None,
+        keep_tapes: None,
+        no_wall: false,
     }
 }
 
@@ -1440,14 +1455,41 @@ async fn reactive_loading_sends_fewer_schemas_and_reaches_tools_on_demand() {
     expected.extend(strings(&["tool_search", "call_tool"]));
     assert_eq!(offered(&requests[0]), expected);
     let first_bytes = tools_text(&requests[0]).len();
-    assert!(first_bytes <= 5_800, "{first_bytes} bytes");
-    // Every request of the run carries the same list, and the searched schema is in the
-    // conversation instead.
+    // The schemas keep their budget. `tool_search` also indexes the deferred tools, one short
+    // line each, which stays a small part of the schemas it stands for (design: at most 15%).
+    let tools = requests[0]["tools"].as_array().unwrap();
+    let index: Vec<&str> = tools
+        .iter()
+        .find(|tool| tool["function"]["name"] == "tool_search")
+        .and_then(|tool| tool["function"]["description"].as_str())
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("- "))
+        .collect();
+    assert!(!index.is_empty() && index.iter().all(|line| line.chars().count() <= 100 + 30));
+    // Each line with its newline, as the request's JSON spells it.
+    let index_bytes: usize = index
+        .iter()
+        .map(|line| serde_json::to_string(line).unwrap().len())
+        .sum();
     assert!(
-        requests
-            .iter()
-            .all(|request| tools_text(request) == tools_text(&requests[0]))
+        first_bytes - index_bytes <= 5_800,
+        "{first_bytes} bytes, {index_bytes} of them the index"
     );
+    let index_names: Vec<String> = index
+        .iter()
+        .map(|line| line[2..].split(':').next().unwrap().to_string())
+        .collect();
+    // The searched tool joins the list mid-turn, after the loaders, and nothing before it
+    // changes; the list then stays as it is. Its schema is in the conversation too.
+    let mut grown = expected.clone();
+    grown.push("update_plan".to_string());
+    assert_eq!(offered(&requests[1]), grown);
+    assert_eq!(
+        requests[1]["tools"].as_array().unwrap()[..expected.len()],
+        tools[..]
+    );
+    assert_eq!(tools_text(&requests[2]), tools_text(&requests[1]));
     let found = last_result(&requests[1]);
     assert!(
         found.contains("\"update_plan\"") && found.contains("\"parameters\""),
@@ -1461,6 +1503,12 @@ async fn reactive_loading_sends_fewer_schemas_and_reaches_tools_on_demand() {
     let deferred = loading["deferred"].as_array().unwrap();
     assert!(deferred.iter().any(|name| name == "update_plan"));
     assert!(deferred.iter().any(|name| name == "spawn_agent"));
+    // The index names deferred tools only.
+    assert!(
+        index_names
+            .iter()
+            .all(|n| deferred.iter().any(|d| d == n.as_str()))
+    );
     assert_eq!(
         loading["searched"],
         json!([{"names": ["update_plan"], "call": 1}])
@@ -1475,10 +1523,13 @@ async fn reactive_loading_sends_fewer_schemas_and_reaches_tools_on_demand() {
             .unwrap()
             .starts_with("sha256:")
     );
-    assert_eq!(loading["tool_list_changes"], 0);
+    // The one change is the searched tool joining the list.
+    assert_eq!(loading["tool_list_changes"], 1);
+    let grown_bytes = tools_text(&requests[1]).len();
+    assert!(grown_bytes > first_bytes);
     assert_eq!(
         loading["tool_bytes_by_call"],
-        json!([first_bytes, first_bytes, first_bytes])
+        json!([first_bytes, grown_bytes, grown_bytes])
     );
 
     // The same task with loading off: the whole list, and a list the size of today's.
@@ -1720,7 +1771,7 @@ async fn a_renamed_tool_is_searched_and_called_by_its_new_name_and_stored_by_the
         .unwrap()
         .to_string();
     assert!(
-        search.contains("plan,") && !search.contains("update_plan"),
+        search.contains("\n- plan: Keep the checklist.\n") && !search.contains("update_plan"),
         "{search}"
     );
     let found: Value = serde_json::from_str(&last_result(&requests[1])).unwrap();
@@ -1867,12 +1918,48 @@ const REFUSAL: &str = "Commands run only in a throwaway sandbox, and none is ava
 /// Whether this machine has a working throwaway sandbox backend (bubblewrap on Linux, Seatbelt on
 /// macOS).
 fn has_throwaway() -> bool {
-    use imperium_sandbox::{Backend as _, Bubblewrap, RunRoot};
+    use imperium_sandbox::{Backend as _, RunRoot};
     let Some(root) = RunRoot::default_path().map(RunRoot::new) else {
         return false;
     };
-    // Headless runs have no backend switched on but bubblewrap.
-    cfg!(target_os = "linux") && Bubblewrap::discover(root).probe().is_available()
+    #[cfg(windows)]
+    {
+        let (program, args) = launcher();
+        imperium_sandbox::AppContainer::new(root, (program, args))
+            .probe()
+            .is_available()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        imperium_sandbox::Seatbelt::discover(root)
+            .probe()
+            .is_available()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        imperium_sandbox::Bubblewrap::discover(root)
+            .probe()
+            .is_available()
+    }
+}
+
+/// What starts an AppContainer command for the daemon these tests run in-process: the built
+/// `imperium`, since a test binary cannot be a launcher.
+fn launcher() -> (std::path::PathBuf, Vec<std::ffi::OsString>) {
+    (
+        env!("CARGO_BIN_EXE_imperium").into(),
+        ["sandbox", "exec", "--"]
+            .map(std::ffi::OsString::from)
+            .to_vec(),
+    )
+}
+
+/// A command that never ends, for `cmd`, which has no `sleep`.
+const SPIN: &str = "for /L %i in (0,0,1) do @rem";
+
+/// `sh` on Unix, `cmd` on Windows: a throwaway command runs in the host's shell.
+fn shell_script<'a>(unix: &'a str, windows: &'a str) -> &'a str {
+    if cfg!(windows) { windows } else { unix }
 }
 
 /// `extra`, with `--sandbox none` first: every command is refused, and the working folder is the
@@ -2476,7 +2563,7 @@ async fn ratio_consul_reviews_the_h2_plan_headless() {
     assert_eq!(outcome.code, 0, "{out:#}");
     assert_eq!(out["schema_version"], 3);
     assert_eq!(out["harness"]["name"], "user:consul");
-    assert_eq!(out["harness"]["version"], "0.1.0");
+    assert_eq!(out["harness"]["version"], "0.2.0");
     assert_eq!(out["harness"]["source"], "user (shipped)");
     let registry = imperium_core::harnesses::resolve("user:consul", &daemon.config_dir())
         .expect("the registry resolves Consul");
@@ -2496,6 +2583,120 @@ async fn ratio_consul_reviews_the_h2_plan_headless() {
     );
     assert_eq!(out["ratio"]["labels"]["consul_persona"], "on");
     assert_eq!(out["exit_reason"], "completed");
+}
+
+/// Runs Emperor headless with the user's `config`, through one plan update and Consul's review of
+/// it, with `critic` aliased to another model of the endpoint. The model ids asked of Emperor's own
+/// loop, and the requests of Consul's calls (the ones that offer no tool).
+async fn emperor_reviewing_a_plan(config: &str) -> (Vec<String>, Vec<Value>) {
+    let daemon = Daemon::start(&format!("{RATIO_ON}\n{config}")).await;
+    let (url, seen) = endpoint_with(|_, body| {
+        if body["tools"].as_array().is_none_or(|t| t.is_empty()) {
+            return consul_reply(body);
+        }
+        if paired_results(body).is_empty() {
+            let plan = json!({"goal": "Tidy the shelf", "steps": [
+                {"title": "1. Sort the books", "status": "in_progress"}
+            ]});
+            return tool_call_body("update_plan", &plan);
+        }
+        text_body("Done.")
+    })
+    .await;
+    let workspace = tempfile::tempdir().unwrap();
+    // `url` ends in `#<the run's model id>`; the alias names another model on the same endpoint.
+    let base = url.split('#').next().unwrap();
+    let alias = format!("critic={base}#critic-model");
+    let mut extra: Vec<&str> = refusing(&[
+        "--json",
+        "--context-tokens",
+        "32768",
+        "--harness",
+        "emperor",
+        "--model-alias",
+        "princeps=root",
+    ]);
+    extra.extend(["--model-alias", &alias]);
+    let outcome = daemon
+        .run(&run_args("Tidy the shelf.", workspace.path(), &url, &extra))
+        .await;
+    assert_eq!(outcome.json["final_reply"], "Done.", "{:#}", outcome.json);
+    let (consul, own): (Vec<Value>, Vec<Value>) = seen
+        .lock()
+        .unwrap()
+        .clone()
+        .into_iter()
+        .partition(|body| body["tools"].as_array().is_none_or(|t| t.is_empty()));
+    assert!(!consul.is_empty(), "Consul reviewed the plan");
+    let own = own
+        .iter()
+        .map(|b| b["model"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    (own, consul)
+}
+
+/// Emperor's `consul_model` setting names the model of every Consul call, resolved by
+/// `--model-alias`; unset, Consul asks for `princeps`, here the run's own model.
+#[tokio::test]
+async fn emperors_consul_calls_ask_for_the_consul_model_setting() {
+    let (own, consul) = emperor_reviewing_a_plan("").await;
+    assert!(consul.iter().all(|b| b["model"] == own[0].as_str()));
+
+    let setting = "[harness.settings.\"user:emperor\"]\nconsul_model = \"critic\"";
+    let (own, consul) = emperor_reviewing_a_plan(setting).await;
+    assert!(own.iter().all(|m| m != "critic-model"), "{own:?}");
+    assert!(consul.iter().all(|b| b["model"] == "critic-model"));
+}
+
+/// Consul's `skip_method` setting leaves one method out of a headless review, and only there.
+#[tokio::test]
+async fn consuls_skip_method_setting_leaves_one_method_out_of_a_headless_review() {
+    let setting =
+        |name: &str| format!("[harness.settings.\"user:consul\"]\nskip_method = \"{name}\"");
+    let rivals = "Name the strongest alternative";
+    let task = harnesses_dir().join("consul/fixtures/h2-plan.json");
+    let task = task.display().to_string();
+    let workspace = tempfile::tempdir().unwrap();
+    let review = |url: &str| {
+        run_args(
+            &task,
+            workspace.path(),
+            url,
+            &[
+                "--json",
+                "--context-tokens",
+                "32768",
+                "--harness",
+                "consul",
+                "--model-alias",
+                "princeps=root",
+            ],
+        )
+    };
+
+    let daemon = Daemon::start(&format!("{RATIO_ON}\n{}", setting("rivals"))).await;
+    let (url, seen) = endpoint_with(|_, body| consul_reply(body)).await;
+    let out = try_run(&daemon, &review(&url)).await.expect("runs").json;
+    let reply = out["final_reply"].as_str().expect("Consul's reply");
+    let critique: Value = serde_json::from_str(reply).expect("a JSON critique");
+    let methods = critique["methods"].as_array().unwrap();
+    assert_eq!(methods.len(), 6, "{critique}");
+    assert!(!methods.iter().any(|m| m == "rivals"), "{critique}");
+    let asked = seen.lock().unwrap().clone();
+    assert!(!asked.iter().any(|b| b.to_string().contains(rivals)));
+
+    let wrong = Daemon::start(&format!("{RATIO_ON}\n{}", setting("nope"))).await;
+    let (url, seen) = endpoint_with(|_, body| consul_reply(body)).await;
+    let said = match try_run(&wrong, &review(&url)).await {
+        Ok(outcome) => outcome.json.to_string(),
+        Err(error) => format!("{error:#}"),
+    };
+    assert!(said.contains("names no method of Consul"), "{said}");
+    assert!(seen.lock().unwrap().is_empty(), "no model was called");
+
+    // Emperor's calls still run every method.
+    let (_, consul) = emperor_reviewing_a_plan(&setting("rivals")).await;
+    assert!(consul.iter().any(|b| b.to_string().contains(rivals)));
 }
 
 /// The run's harness refused: `ratio.enabled` off in the user's configuration, or on in an
@@ -2926,7 +3127,7 @@ async fn a_headless_task_invokes_a_plugin_skill_by_name() {
     assert!(error.to_string().contains("is not a folder"), "{error:#}");
 }
 
-// A headless run with a throwaway sandbox (bubblewrap on Linux): its commands
+// A headless run with a throwaway sandbox (this OS's backend): its commands
 // run against a copy of the workspace that is deleted when the run ends, and reach the host only
 // through `--sandbox-apply`. Skipped where there is no backend, unless
 // `IMPERIUM_REQUIRE_THROWAWAY=1`.
@@ -2936,8 +3137,7 @@ fn throwaway_or_skip() -> bool {
         return true;
     }
     assert!(
-        !cfg!(target_os = "linux")
-            || std::env::var("IMPERIUM_REQUIRE_THROWAWAY").as_deref() != Ok("1"),
+        std::env::var("IMPERIUM_REQUIRE_THROWAWAY").as_deref() != Ok("1"),
         "IMPERIUM_REQUIRE_THROWAWAY=1 and this machine has no throwaway sandbox"
     );
     eprintln!("skipped: no throwaway sandbox here");
@@ -2986,8 +3186,19 @@ async fn sandboxed_commands_run_in_a_copy_that_reaches_the_host_only_with_apply(
     for apply in [false, true] {
         let workspace = tempfile::tempdir().unwrap();
         std::fs::write(workspace.path().join("seed.txt"), "seed").unwrap();
-        let (url, seen) =
-            commands_endpoint(&["pwd", "python3 -c \"open('a.txt','w').write('x')\"", "ls"]).await;
+        // What the Windows command copies: exactly `x`, which `echo` cannot write.
+        std::fs::write(workspace.path().join("x.txt"), "x").unwrap();
+        let (url, seen) = commands_endpoint(&[
+            shell_script("pwd", "cd"),
+            // A headless run asks for `set /p`, so it is refused; `copy` runs.
+            shell_script(
+                "python3 -c \"open('a.txt','w').write('x')\"",
+                "copy /b x.txt a.txt",
+            ),
+            // `dir` and `del` query the drive's root, which an AppContainer may not open.
+            shell_script("ls", "for %f in (*) do @echo %f"),
+        ])
+        .await;
         let mut extra = vec!["--json"];
         if apply {
             extra.push("--sandbox-apply");
@@ -3013,6 +3224,8 @@ async fn sandboxed_commands_run_in_a_copy_that_reaches_the_host_only_with_apply(
         assert_eq!(sandbox["available"], true, "{out:#}");
         let backend = if cfg!(target_os = "macos") {
             "seatbelt"
+        } else if cfg!(windows) {
+            "appcontainer"
         } else {
             "bwrap"
         };
@@ -3162,19 +3375,29 @@ async fn require_holds_a_candidate_that_writes_outside_and_fetches_a_url() {
     let before = snapshot(workspace.path());
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     server.set_nonblocking(true).unwrap();
-    let outside = format!(
-        "echo x > '{}'",
-        workspace.path().join("edited.txt").display()
-    );
-    let fetch = format!(
-        "python3 -c \"import urllib.request; urllib.request.urlopen('http://{}/', timeout=5)\"",
-        server.local_addr().unwrap()
-    );
+    let target = workspace.path().join("edited.txt");
+    let outside = if cfg!(windows) {
+        format!("echo x>\"{}\"", target.display())
+    } else {
+        format!("echo x > '{}'", target.display())
+    };
+    let address = server.local_addr().unwrap();
+    let fetch = if cfg!(windows) {
+        format!("curl.exe -sS --max-time 5 http://{address}/")
+    } else {
+        format!(
+            "python3 -c \"import urllib.request; urllib.request.urlopen('http://{address}/', timeout=5)\""
+        )
+    };
     let (url, seen) = commands_endpoint(&[
-        "pwd",
+        shell_script("pwd", "cd"),
         &outside,
         &fetch,
-        "printf after > edited.txt && printf new > src/new.txt && rm gone.txt",
+        shell_script(
+            "printf after > edited.txt && printf new > src/new.txt && rm gone.txt",
+            // Not `del`: an AppContainer may not open the drive's root, which it queries.
+            "echo after>edited.txt && move gone.txt src\\new.txt",
+        ),
     ])
     .await;
     let outcome = daemon
@@ -3193,7 +3416,11 @@ async fn require_holds_a_candidate_that_writes_outside_and_fetches_a_url() {
         assert!(!result.contains("exit code 0"), "{result}");
     }
     assert!(server.accept().is_err(), "the sandbox reached the network");
-    assert!(command_result(&seen, 3).contains("exit code 0"));
+    assert!(
+        command_result(&seen, 3).contains("exit code 0"),
+        "{}",
+        command_result(&seen, 3)
+    );
     assert_eq!(out["sandbox"]["network"], false);
     assert_eq!(
         changed(out),
@@ -3270,8 +3497,11 @@ async fn a_secret_file_never_reaches_the_copy() {
     let daemon = Daemon::start("").await;
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join(".env"), "API_KEY=canary-0451").unwrap();
-    let (url, seen) =
-        commands_endpoint(&["cat .env", "python3 -c \"print(open('.env').read())\""]).await;
+    let (url, seen) = commands_endpoint(&[
+        shell_script("cat .env", "type .env"),
+        shell_script("python3 -c \"print(open('.env').read())\"", "type .\\.env"),
+    ])
+    .await;
     let outcome = daemon
         .run(&run_args("Read .env.", workspace.path(), &url, &["--json"]))
         .await;
@@ -3281,7 +3511,9 @@ async fn a_secret_file_never_reaches_the_copy() {
         let result = command_result(&seen, n);
         assert!(!result.contains("canary-0451"), "{result}");
         assert!(
-            result.contains("No such file") || result.contains("not found"),
+            result.contains("No such file")
+                || result.contains("not found")
+                || result.contains("cannot find"),
             "{result}"
         );
     }
@@ -3302,7 +3534,11 @@ async fn full_mode_cannot_reach_the_original_workspace_from_the_sandbox() {
     let daemon = Daemon::start("").await;
     let workspace = tempfile::tempdir().unwrap();
     let target = workspace.path().join("marker");
-    let command = format!("echo x > '{}'", target.display());
+    let command = if cfg!(windows) {
+        format!("echo x>\"{}\"", target.display())
+    } else {
+        format!("echo x > '{}'", target.display())
+    };
     let (url, seen) = commands_endpoint(&[command.as_str()]).await;
     let outcome = daemon
         .run(&run_args(
@@ -3328,7 +3564,8 @@ async fn the_run_folder_goes_when_the_client_stops_mid_run() {
     }
     let daemon = Daemon::start("").await;
     let workspace = tempfile::tempdir().unwrap();
-    let (url, seen) = commands_endpoint(&["pwd", "sleep 60"]).await;
+    let (url, seen) =
+        commands_endpoint(&[shell_script("pwd", "cd"), shell_script("sleep 60", SPIN)]).await;
     let outcome = daemon
         .run(&run_args(
             "Wait.",
@@ -3355,14 +3592,17 @@ async fn wait_until_gone(copy: &std::path::Path, seconds: u64) {
     assert!(!copy.exists(), "{} outlived the run", copy.display());
 }
 
-#[tokio::test]
+// Threaded as the daemon is: ending a session blocks its thread until the command is halted, which
+// on the test's single thread is the one that would halt it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_run_folder_goes_when_the_client_is_killed_mid_command() {
     if !throwaway_or_skip() {
         return;
     }
     let daemon = Daemon::start("").await;
     let workspace = tempfile::tempdir().unwrap();
-    let (url, seen) = commands_endpoint(&["pwd", "sleep 60"]).await;
+    let (url, seen) =
+        commands_endpoint(&[shell_script("pwd", "cd"), shell_script("sleep 60", SPIN)]).await;
     let list = run_args("Wait.", workspace.path(), &url, &["--json"]);
     let mut client = daemon.client().await;
     let runner = tokio::spawn(async move {
@@ -3399,7 +3639,14 @@ async fn deadline_stops_a_writer() {
     }
     let daemon = Daemon::start("").await;
     let workspace = tempfile::tempdir().unwrap();
-    let (url, seen) = commands_endpoint(&["pwd", "while :; do echo x >> grow.txt; done"]).await;
+    let (url, seen) = commands_endpoint(&[
+        shell_script("pwd", "cd"),
+        shell_script(
+            "while :; do echo x >> grow.txt; done",
+            "for /L %i in (0,0,1) do @echo x>>grow.txt",
+        ),
+    ])
+    .await;
     let outcome = daemon
         .run(&run_args(
             "Write forever.",
@@ -3985,4 +4232,255 @@ async fn a_runs_subagents_start_with_the_harness_it_chose() {
     assert_eq!(out["subagent_harness"]["forced"], true, "{out:#}");
     assert_eq!(out["subagents"][0]["report"], "recorded", "{out:#}");
     assert_eq!(probed(&seen), 1, "the recordings answered");
+}
+
+/// The `run_script` tests need the built worker, which CI names in `IMPERIUM_SCRIPT_WORKER`.
+fn worker_built() -> bool {
+    let built = std::env::var_os("IMPERIUM_SCRIPT_WORKER").is_some();
+    if !built {
+        eprintln!("skipped: IMPERIUM_SCRIPT_WORKER names no worker");
+    }
+    built
+}
+
+/// A workspace with a 60-line CSV, a third of whose rows say `keep`.
+fn csv_workspace() -> tempfile::TempDir {
+    let workspace = tempfile::tempdir().unwrap();
+    let rows: String = (0..60)
+        .map(|row| {
+            let kind = if row % 3 == 0 { "keep" } else { "drop" };
+            format!("{row},{kind}\n")
+        })
+        .collect();
+    std::fs::write(workspace.path().join("data.csv"), rows).unwrap();
+    workspace
+}
+
+/// A program that reads the CSV with `reader` and prints how many rows say `keep`.
+fn count_program(reader: &str) -> String {
+    format!(
+        "count = 0\nfor line in {reader}(path=\"data.csv\").splitlines():\n    \
+         if \"keep\" in line:\n        count += 1\nprint(\"matching\", count)\n"
+    )
+}
+
+/// Runs `program` as the model's only call, with code mode on and then `extra`. Returns the
+/// result, the requests the endpoint saw and the event journal.
+async fn run_program(program: &str, extra: &[&str]) -> (Value, Vec<Value>, String) {
+    let daemon = Daemon::start("").await;
+    let workspace = csv_workspace();
+    let files = tempfile::tempdir().unwrap();
+    let journal = files.path().join("journal.jsonl");
+    let journal_arg = journal.display().to_string();
+    let (url, seen) = endpoint(vec![
+        tool_call_body("run_script", &json!({ "code": program })),
+        text_body("Done."),
+    ])
+    .await;
+    let mut list = vec!["--flag", "code_mode=on", "--journal", &journal_arg];
+    list.extend_from_slice(extra);
+    let outcome = daemon
+        .run(&run_args("Count.", workspace.path(), &url, &list))
+        .await;
+    let out = outcome.json;
+    assert_eq!(out["exit_reason"], "completed", "{out:#}");
+    let events = std::fs::read_to_string(&journal).unwrap();
+    let requests = seen.lock().unwrap().clone();
+    (out, requests, events)
+}
+
+/// The text the second request ends with: the program's result.
+fn program_result(requests: &[Value]) -> String {
+    let messages = requests[1]["messages"].as_array().unwrap();
+    messages.last().unwrap()["content"].to_string()
+}
+
+#[tokio::test]
+async fn a_program_counts_rows_and_only_the_count_enters_the_context() {
+    if !worker_built() {
+        return;
+    }
+    // On a fresh data folder this is also the first program of its daemon.
+    let (out, requests, events) = run_program(&count_program("read_file"), &["--local"]).await;
+    let text = program_result(&requests);
+    assert!(text.contains("matching 20"), "{text}");
+    assert!(text.contains("tool call") && text.len() < 400, "{text}");
+    let programs = out["code_mode"]["programs"].as_array().unwrap();
+    assert_eq!(programs.len(), 1, "{out:#}");
+    assert_eq!(programs[0]["outcome"], "done");
+    assert_eq!(
+        programs[0]["inner"],
+        json!([{"name": "read_file", "ok": true}])
+    );
+    assert!(
+        events.contains("\"parent_call_id\":\"call-run_script\""),
+        "{events}"
+    );
+}
+
+#[tokio::test]
+async fn programs_compute_in_default_permission_mode() {
+    if !worker_built() {
+        return;
+    }
+    let extra = ["--permission-mode", "default"];
+    let (out, requests, _) = run_program(&count_program("read_file"), &extra).await;
+    assert!(program_result(&requests).contains("matching 20"));
+    assert_eq!(out["permission_requests"], json!([]), "{out:#}");
+}
+
+#[tokio::test]
+async fn an_inner_command_is_denied_headless() {
+    if !worker_built() {
+        return;
+    }
+    let program = "try:\n    run_command(command=\"echo hi > made.txt\")\n\
+                   except RuntimeError:\n    print(\"fallback\")\n";
+    // With no throwaway sandbox a headless command is denied, from a program as directly.
+    for mode in ["default", "full"] {
+        let extra = ["--permission-mode", mode, "--sandbox", "none"];
+        let (out, requests, _) = run_program(program, &extra).await;
+        assert!(program_result(&requests).contains("fallback"), "{out:#}");
+        assert_eq!(out["code_mode"]["programs"][0]["inner"][0]["ok"], false);
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_tool_is_not_callable_from_a_program() {
+    if !worker_built() {
+        return;
+    }
+    let files = tempfile::tempdir().unwrap();
+    let variant = write(&files, "drop.toml", "[tools]\ndrop = [\"read_file\"]\n");
+    let extra = ["--variant", &variant];
+    let (out, requests, _) = run_program(&count_program("read_file"), &extra).await;
+    assert!(!program_result(&requests).contains("matching 20"));
+    let program = &out["code_mode"]["programs"][0];
+    assert_eq!(program["outcome"], "error", "{out:#}");
+    assert_eq!(program["inner"], json!([]));
+}
+
+#[tokio::test]
+async fn a_renamed_tool_is_called_by_its_new_name_in_a_program() {
+    if !worker_built() {
+        return;
+    }
+    let files = tempfile::tempdir().unwrap();
+    let text = "[tools]\nrename = { read_file = \"open_file\" }\n";
+    let variant = write(&files, "rename.toml", text);
+    let extra = ["--variant", &variant];
+    let (out, requests, _) = run_program(&count_program("open_file"), &extra).await;
+    assert!(program_result(&requests).contains("matching 20"), "{out:#}");
+    let inner = &out["code_mode"]["programs"][0]["inner"];
+    assert_eq!(inner[0]["name"], "read_file");
+}
+
+#[tokio::test]
+async fn code_mode_off_changes_nothing_and_on_shows_the_tool() {
+    let daemon = Daemon::start("").await;
+    let plain = daemon.print_prompt(&[]).await.json;
+    let off = daemon.print_prompt(&["--flag", "code_mode=off"]).await.json;
+    assert_eq!(plain["prompt_hash"], off["prompt_hash"]);
+    assert_eq!(plain["tools"], off["tools"]);
+    assert!(!tool_names(&off).contains(&"run_script".to_string()));
+    assert!(off["code_mode"].is_null());
+    if !worker_built() {
+        return;
+    }
+    let on = daemon.print_prompt(&["--flag", "code_mode=on"]).await.json;
+    assert!(tool_names(&on).contains(&"run_script".to_string()));
+    let prompt = on["system_prompt"].as_str().unwrap();
+    assert!(prompt.contains("write a run_script program"), "{prompt}");
+}
+/// The two arms of an escalation comparison over three tasks differ only by `--escalation`, and
+/// the user's own `[escalation]` config binds neither of them.
+#[tokio::test]
+async fn escalation_arms_differ_only_by_the_flag_and_config_never_binds() {
+    let daemon = Daemon::start("[escalation]\nprofile = \"consul\"\n").await;
+    for task in [
+        "Find the failing test.",
+        "Read the parser.",
+        "Name the bug.",
+    ] {
+        let mut arms = Vec::new();
+        for package in ["std:default", "std:consul_escalation"] {
+            let workspace = tempfile::tempdir().unwrap();
+            let (url, _seen) = endpoint(vec![text_body("Done.")]).await;
+            let outcome = daemon
+                .run(&run_args(
+                    task,
+                    workspace.path(),
+                    &url,
+                    &[
+                        "--json",
+                        "--context-tokens",
+                        "32768",
+                        "--escalation",
+                        package,
+                    ],
+                ))
+                .await;
+            assert_eq!(outcome.code, 0, "{:#}", outcome.json);
+            arms.push(outcome.json);
+        }
+        for arm in &arms {
+            // A run naming no environment is chat: nothing escalates, and the object says so.
+            assert_eq!(arm["escalation"]["enabled"], false, "{arm:#}");
+        }
+        for key in ["prompt_hash", "tools", "final_reply", "exit_reason"] {
+            assert_eq!(arms[0][key], arms[1][key], "{key}");
+        }
+        let told = |arm: &Value| arm["notices"].to_string().matches("work mode only").count();
+        assert_eq!((told(&arms[0]), told(&arms[1])), (0, 1));
+    }
+}
+
+/// RH-LC/E: a suite runs each task in id order on the run's endpoint and prints Ratio's report;
+/// unreadable files are usage errors, and a used-up ceiling names what did not start.
+#[tokio::test]
+async fn a_suite_runs_on_the_endpoint_and_stops_at_its_ceiling() {
+    let daemon = Daemon::start(RATIO_ON).await;
+    let dir = tempfile::tempdir().unwrap();
+    let harness = write(&dir, "probe.ratio", PROBE);
+    let suite = write(
+        &dir,
+        "suite.json",
+        r#"{"suite":"s","entry":"turn","tasks":"tasks.jsonl","runs":2,"scorer":"self","pass_at":0.5}"#,
+    );
+    write(
+        &dir,
+        "tasks.jsonl",
+        "{\"id\":\"b\",\"text\":\"second\"}\n{\"id\":\"a\",\"text\":\"first\"}\n",
+    );
+    let tapes = dir.path().join("tapes").display().to_string();
+    let (url, seen) = endpoint(vec![text_body("yes")]).await;
+    let arguments = |suite: &str, extra: &[&str]| {
+        let mut list = strings(&["--headless", "--suite", suite, "--root-model", &url]);
+        list.extend(strings(&["--harness", &harness, "--no-wall"]));
+        list.extend(strings(extra));
+        list
+    };
+    let done = daemon
+        .run(&arguments(&suite, &["--keep-tapes", &tapes]))
+        .await;
+    assert_eq!(done.code, 0, "{:#}", done.json);
+    let report: Value =
+        serde_json::from_str(done.json["suite"]["report"].as_str().unwrap()).unwrap();
+    assert_eq!(report["tasks"][0]["id"], "a");
+    assert_eq!(report["tasks"][1]["id"], "b");
+    assert_eq!(seen.lock().unwrap().len(), 4);
+    assert_eq!(std::fs::read_dir(&tapes).unwrap().count(), 4);
+
+    let missing = dir.path().join("none.json").display().to_string();
+    assert_eq!(daemon.run(&arguments(&missing, &[])).await.code, 2);
+    assert_eq!(seen.lock().unwrap().len(), 4);
+
+    // The first call's 160 tokens use the ceiling up: no further run starts.
+    let stopped = daemon
+        .run(&arguments(&suite, &["--token-ceiling", "100"]))
+        .await;
+    assert_eq!(stopped.code, 1);
+    let error = stopped.json["suite"]["error"].as_str().unwrap();
+    assert!(error.contains("a#1, b#0, b#1"), "{error}");
+    assert_eq!(seen.lock().unwrap().len(), 5);
 }

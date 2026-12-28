@@ -6,6 +6,12 @@
 use anyhow::{Context, bail};
 use imperium_config::Paths;
 use imperium_memory::{Scope, Store};
+use imperium_protocol::methods::{
+    MemoryConsolidate, MemoryConsolidateParams, MemoryHistory, MemoryHistoryPurge,
+    MemoryHistoryTarget, MemoryOverlayApply, MemoryOverlayDrop, MemoryOverlayList,
+    MemoryOverlayListParams, MemoryOverlayTarget, MemoryRestore, MemoryRestoreParams, MemoryShow,
+    MemoryShowParams,
+};
 
 fn store() -> anyhow::Result<Store> {
     let paths = Paths::from_env()?;
@@ -30,7 +36,16 @@ pub fn list() -> anyhow::Result<()> {
 }
 
 pub fn search(query: &str) -> anyhow::Result<()> {
-    for entry in store()?.search(query, 10) {
+    let paths = Paths::from_env()?;
+    let mut store = store()?;
+    // A configuration that cannot be read leaves the search as it always was.
+    let cached = imperium_config::load(&paths, None, std::env::vars())
+        .and_then(|config| config.settings())
+        .is_ok_and(|settings| settings.memory.search_cache);
+    if cached {
+        store = store.with_search_cache(paths.data_dir());
+    }
+    for entry in store.search(query, 10) {
         println!(
             "{:<32} {:<16} {}",
             entry.name,
@@ -42,9 +57,16 @@ pub fn search(query: &str) -> anyhow::Result<()> {
 }
 
 pub fn show(name: &str) -> anyhow::Result<()> {
-    let Some(entry) = store()?.get(name) else {
+    let store = store()?;
+    let all = store.list();
+    let Some(at) = all.iter().position(|entry| entry.name == name) else {
         bail!("no global memory named {name}");
     };
+    let entry = &all[at];
+    let today = imperium_memory::today();
+    if let Some(outdated) = &imperium_memory::graph::outdated(&all, &today)[at] {
+        println!("outdated: {outdated}");
+    }
     println!(
         "{} ({}, {}, saved {} from {})\n{}\nfile: {}\n\n{}",
         entry.name,
@@ -78,5 +100,116 @@ pub fn forget(name: &str, scope: Option<String>) -> anyhow::Result<()> {
     } else {
         println!("{name} is not saved in {}", scope.as_str());
     }
+    Ok(())
+}
+
+fn target(name: String, environment_id: Option<String>) -> MemoryHistoryTarget {
+    MemoryHistoryTarget {
+        environment_id,
+        name,
+    }
+}
+
+/// `memory history`, and with `--purge` the deletion of one entry's history. Needs the daemon.
+pub async fn history(name: String, env: Option<String>, purge: bool) -> anyhow::Result<()> {
+    let (mut client, _) = crate::rpc::connect().await?;
+    if purge {
+        client.call::<MemoryHistoryPurge>(target(name, env)).await?;
+        println!("history purged");
+        return Ok(());
+    }
+    let result = client.call::<MemoryHistory>(target(name, env)).await?;
+    if let Some(warning) = result.warning {
+        println!("warning: {warning}");
+    }
+    for change in result.changes {
+        println!(
+            "{} {:<16} {:<18} {} {}",
+            change.rev,
+            change.at_ms / 1000,
+            change.tool,
+            change.session_id.unwrap_or_default(),
+            change.agent_id.unwrap_or_default()
+        );
+    }
+    Ok(())
+}
+
+pub async fn show_at(name: String, rev: String) -> anyhow::Result<()> {
+    let (mut client, _) = crate::rpc::connect().await?;
+    let params = MemoryShowParams {
+        target: target(name, None),
+        rev: Some(rev),
+    };
+    println!("{}", client.call::<MemoryShow>(params).await?.text);
+    Ok(())
+}
+
+pub async fn restore(name: String, rev: String, env: Option<String>) -> anyhow::Result<()> {
+    let (mut client, _) = crate::rpc::connect().await?;
+    let params = MemoryRestoreParams {
+        target: target(name, env),
+        rev,
+    };
+    client.call::<MemoryRestore>(params).await?;
+    println!("restored");
+    Ok(())
+}
+
+/// `memory consolidate`: what it proposes waits for `memory overlay apply`.
+pub async fn consolidate() -> anyhow::Result<()> {
+    let (mut client, _) = crate::rpc::connect().await?;
+    let done = client
+        .call::<MemoryConsolidate>(MemoryConsolidateParams {})
+        .await?;
+    println!("model calls: {}", done.calls);
+    if done.applied.is_empty() {
+        println!("no changes proposed");
+    } else {
+        println!("changes proposed to: {}", done.applied.join(", "));
+        println!("review: imperium memory overlay list consolidation");
+    }
+    Ok(())
+}
+
+pub async fn overlay_list(session_id: String) -> anyhow::Result<()> {
+    let (mut client, _) = crate::rpc::connect().await?;
+    let result = client
+        .call::<MemoryOverlayList>(MemoryOverlayListParams { session_id })
+        .await?;
+    if result.changes.is_empty() {
+        println!("no changes are waiting");
+    }
+    for change in result.changes {
+        println!("{}", change.id);
+        for (mark, text) in [('-', change.base), ('+', change.text)] {
+            for line in text.unwrap_or_default().lines() {
+                println!("  {mark} {line}");
+            }
+        }
+    }
+    Ok(())
+}
+
+pub async fn overlay_apply(session_id: String, id: Option<String>) -> anyhow::Result<()> {
+    let (mut client, _) = crate::rpc::connect().await?;
+    let done = client
+        .call::<MemoryOverlayApply>(MemoryOverlayTarget { session_id, id })
+        .await?;
+    for name in done.applied {
+        println!("applied {name}");
+    }
+    for name in done.conflicts {
+        println!("kept waiting, memory changed since: {name}");
+    }
+    Ok(())
+}
+
+pub async fn overlay_drop(session_id: String, id: Option<String>) -> anyhow::Result<()> {
+    let (mut client, _) = crate::rpc::connect().await?;
+    client
+        .call::<MemoryOverlayDrop>(MemoryOverlayTarget { session_id, id })
+        .await?;
+    println!("dropped");
     Ok(())
 }

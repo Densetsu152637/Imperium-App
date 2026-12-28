@@ -23,6 +23,11 @@ pub(super) fn is_emperor(row: &CatalogModel) -> bool {
     row.tags.iter().any(|tag| tag == "emperor") || row.id.eq_ignore_ascii_case("emperor")
 }
 
+/// A row of the Princeps deployment model, which knowledge agents prefer over Emperor.
+pub(super) fn is_princeps(row: &CatalogModel) -> bool {
+    row.tags.iter().any(|tag| tag == "princeps") || row.id.eq_ignore_ascii_case("princeps")
+}
+
 /// What a delegating agent asked for.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TaskRequest<'a> {

@@ -1,12 +1,24 @@
 meta {
   name: "aedile",
-  version: "0.1.0",
+  version: "0.2.0",
   description: "Aedile, Imperium's general implementer subagent: states its checks, plans, builds with tools, verifies, and reports what was and was not done",
+  canary: "aedile",
 }
+
+// Harness language: Aedile offers no tool of its own (the engine's tools stay named), states no
+// `obligation`, and is not a Lite file (it edits and runs commands). It is a subagent only: it has
+// no `@turn` entry, by the owner's choice.
 
 // Aedile merges the user's Aedile (end-to-end execution) and Faber (code) roles: code work is Aedile's `code` craft,
 // the loop of Ratio example 8 (`std:tdd_fix`), not a separate harness. Emperor dispatches Aedile
 // with `spawn_agent`'s `harness`; Consul reviews its report.
+//
+// The check loop: one fix round on the task's conversation, then (two checks have failed) up to
+// CANDIDATES further attempts, one after another, each on its own `context.fork` of the
+// conversation as it stood then. A fork copies the conversation only: the candidates edit the same
+// workspace and build on the files the last one left (no revert, worktree, spawn or rewind). The
+// first candidate whose check passes ends the run; the report comes from the last one. A pass
+// after a failure proposes one lesson (`memory.propose`), which Imperium only shows as a notice.
 
 /// Aedile's role text, frozen per version and handed to Princeps with its hash. The host appends
 /// it to the engine's own system prompt (`system_append`, Ratio v0.3.0).
@@ -33,11 +45,44 @@ pub const CODE_RULES = """
 
 const QUESTION_MARK = "QUESTION:"
 
-/// Fix rounds after the model first says it is done, in the `code` craft.
-pub const TEST_ROUNDS = 3
+// The knobs below are `tune(evolvable)`: an approved overlay may change them inside their ranges.
+// None decides whether the check runs or passes: the first run of the brief's `Check:` command
+// always happens and its exit code alone verifies. Ratio also refuses a tuned value that reaches
+// a gate which leaves a loop or a function, so the round decisions below are plain expressions.
 
-/// Report rounds: a report missing a part is sent back once.
-pub const REPORT_ROUNDS = 1
+/// Fix rounds on the task's conversation after the model first says it is done.
+tune(evolvable) FIX_ROUNDS: Int in 1..=3 = 1
+
+/// Attempts after the fix rounds, each on a fresh fork of the conversation.
+tune(evolvable) CANDIDATES: Int in 0..=5 = 3
+
+/// How often a report missing a part is sent back.
+tune(evolvable) REPORT_ROUNDS: Int in 0..=2 = 1
+
+/// Characters of a failed check's output put in front of the model.
+tune(evolvable) CHECK_OUTPUT_CAP: Int in 1000..=32000 = 8000
+
+/// Characters of a proposed lesson's body.
+tune(evolvable) LESSON_CAP: Int in 500..=4000 = 2000
+
+/// The verify step's shape (HL-PILOT/2). The result is findings for the report, and empty text
+/// means none. A replacement is chosen by the user after an evaluation; it can only add findings
+/// or lower `ok`, never raise it, since the brief's own `Check:` command still decides first.
+protocol Verifier { harness verify(input: Untrusted<Str>) -> Untrusted<Str> }
+
+/// The default: no findings and no model call.
+harness std_verify(input: Untrusted<Str>) -> Untrusted<Str> { "" }
+
+slot verify: protocol Verifier = std_verify
+
+/// The check line with the verifier's findings after it, marked as not being a check result.
+pub fn with_findings(check: Untrusted<Str>, findings: Untrusted<Str>) -> Untrusted<Str> {
+  if text.is_empty(text.trim(findings)) {
+    return check
+  }
+  let note = "Verifier findings (a review, not a check result): {findings}"
+  if text.is_empty(check) { note } else { "{check}\n{note}" }
+}
 
 pub enum Craft { general, code }
 
@@ -143,16 +188,55 @@ pub fn finished(ok: Bool, check: Untrusted<Str>, body: Untrusted<Str>, at_limit:
 }
 
 /// What running the brief's check gave: passed, or why not.
-type CheckRun = { passed: Bool, output: Untrusted<Str> }
+type CheckRun = { passed: Bool, ran: Bool, output: Untrusted<Str> }
 
 /// Runs the brief's test command as the untrusted text it is (`tools.run_command` takes it so;
 /// the subagent's own permissions decide whether it runs), and turns a refusal or a timeout into
 /// a failed check instead of an error.
 fn run_check(command: Untrusted<Str>) -> CheckRun {
   match result(|| tools.run_command(command, timeout: 600s)) {
-    Ok { value } => { passed: value.exit_code == 0 and not value.timed_out, output: value.stdout + value.stderr },
-    Err { error } => { passed: false, output: "the check could not run: {text.show(error)}" },
+    Ok { value } => { passed: value.exit_code == 0 and not value.timed_out, ran: true, output: value.stdout + value.stderr },
+    Err { error } => { passed: false, ran: false, output: "the check could not run: {text.show(error)}" },
   }
+}
+
+/// What follows a check run: stop, another fix round on the same conversation, or a candidate on
+/// a fresh fork.
+pub enum Next { done, fix, candidate }
+
+/// `rounds` counts the fix runs so far. A pass or a run stopped at the step limit ends it; the fix
+/// rounds come first; candidates need a check that can run, and are at most `CANDIDATES`. (A
+/// `QUESTION:` reply raises, which ends it too.)
+pub fn next_step(passed: Bool, ran: Bool, at_limit: Bool, rounds: Int) -> Next {
+  if passed or at_limit {
+    Next.done
+  } else if rounds < FIX_ROUNDS {
+    Next.fix
+  } else if ran and rounds < FIX_ROUNDS + CANDIDATES {
+    Next.candidate
+  } else {
+    Next.done
+  }
+}
+
+/// Reflects on a failure that was fixed and proposes one lesson. Both are best effort: a failure
+/// of either is dropped, so neither the report nor `ok` depends on them. The failure output and
+/// the lesson stay untrusted.
+fn propose_lesson(command: Untrusted<Str>, failure: Untrusted<Str>, fix: Untrusted<Str>) {
+  let _ = result(|| {
+    let seen = think.reflect("Check: {command}\nFailed with:\n{failure}\nReport of the fix:\n{fix}",
+      outcome: "the check failed, then passed after the fix")
+    if let lesson = list.first(seen.lessons) {
+      memory.propose({
+        name: "aedile-check-lesson",
+        description: "A lesson from a check that failed and was then fixed",
+        kind: MemoryType.lesson,
+        scope: MemoryScope.environment,
+        body: text.truncate(lesson, LESSON_CAP),
+        confidence: MemoryConfidence.inferred,
+      })
+    }
+  })
 }
 
 /// The loop dispatches the calls the model makes, as the native loop does: that decision is
@@ -183,21 +267,38 @@ pub harness task(task: TaskInput) -> Report
   var verified = not wants_check
   var stood = CheckState.not_run
   var round = 0
+  // The conversation the report comes from: the task's, then the last candidate's.
+  var current = conv
+  var failure: Untrusted<Str> = ""
   if let c = command {
     if tools.has("run_command") {
-      loop {
+      // No `break`: a tuned round count may not leave a loop (see the knobs above).
+      var more = true
+      while more {
         let check = run_check(c)
         verified = check.passed
         stood = if check.passed { CheckState.passed } else { CheckState.failed }
         eval.metric("aedile_check_passed", if check.passed { 1.0 } else { 0.0 })
-        if check.passed or round >= TEST_ROUNDS or r.stopped_at_limit {
-          break
+        if not check.passed {
+          failure = text.truncate(check.output, CHECK_OUTPUT_CAP)
         }
-        round += 1
-        context.notice(conv, "The check still fails. Its output follows; fix the code, not the tests, then report again.",
-          data: text.truncate(check.output, 8000))
-        r = work(conv, max_steps)
-        ask_up(r)
+        let next = next_step(check.passed, check.ran, r.stopped_at_limit, round)
+        if next is done {
+          more = false
+        } else {
+          if next is candidate {
+            // The task's conversation is not written again, so every fork starts from the same state.
+            current = context.fork(conv)
+            context.notice(current, "The check still fails. Its output follows. The files may hold a previous attempt, so read them before you edit. Fix the code, not the tests, then report again.",
+              data: failure)
+          } else {
+            context.notice(conv, "The check still fails. Its output follows; fix the code, not the tests, then report again.",
+              data: failure)
+          }
+          round += 1
+          r = work(current, max_steps)
+          ask_up(r)
+        }
       }
     }
   }
@@ -206,12 +307,22 @@ pub harness task(task: TaskInput) -> Report
   var asked = 0
   while not report_complete(r.text) and asked < REPORT_ROUNDS and not r.stopped_at_limit {
     asked += 1
-    context.notice(conv, "Report in three parts, each on its own line: Done:, Verified:, Not done:.")
-    r = restate(conv)
+    context.notice(current, "Report in three parts, each on its own line: Done:, Verified:, Not done:.")
+    r = restate(current)
     ask_up(r)
   }
-  let ok = verified and not r.stopped_at_limit and report_complete(r.text)
-  let line = check_line(command, stood, round, craft is code)
+  // Outside every gate: a tuned value may not reach one that calls a harness.
+  let stated = check_line(command, stood, round, craft is code)
+  let findings = verify("Task:\n{brief}\n\n{stated}\n\nReport:\n{r.text}")
+  let clean = text.is_empty(text.trim(findings))
+  let ok = verified and clean and not r.stopped_at_limit and report_complete(r.text)
+  let line = with_findings(stated, text.truncate(findings, CHECK_OUTPUT_CAP))
+  // Last, so reflecting can take nothing from the report.
+  if let c = command {
+    if verified and round > 0 {
+      propose_lesson(c, failure, r.text)
+    }
+  }
   { text: finished(ok, line, r.text, r.stopped_at_limit), ok: ok }
 }
 
@@ -253,7 +364,7 @@ test "a QUESTION: reply is read as a question" {
 
 test "the check line states the command and how the check stood" {
   assert(check_line("cargo test parser", CheckState.passed, 0, true) == "Harness check: `cargo test parser` passed.", "passed")
-  assert(text.contains(check_line("cargo test parser", CheckState.failed, 3, true), "still fails after 3 fix rounds"), "failed after the rounds")
+  assert(text.contains(check_line("cargo test parser", CheckState.failed, FIX_ROUNDS + CANDIDATES, true), "still fails after 4 fix rounds"), "failed after every round")
   assert(check_line("cargo test parser", CheckState.failed, 0, true) == "Harness check: `cargo test parser` fails, and no fix round ran.", "failed before any fix round")
 }
 
@@ -266,3 +377,44 @@ test "a verified report is ready and an unverified one at the step limit is part
   assert(text.starts_with(finished(true, "", "Done: x\nVerified: y\nNot done: nothing", false), "Status: ready\nDone: x"), "ready")
   assert(text.contains(finished(false, "Harness check: c", "Done: x", true), "Status: partial\nDone: x\nNot done: stopped at the step limit.\nHarness check: c"), "partial, and says what was not done")
 }
+
+test "verifier findings are added after the check line and marked" {
+  assert(with_findings("Harness check: passed.", "") == "Harness check: passed.", "none, nothing added")
+  assert(text.starts_with(with_findings("Harness check: passed.", "a fault"), "Harness check: passed.\nVerifier findings"), "after the check")
+  assert(text.starts_with(with_findings("", "a fault"), "Verifier findings"), "alone")
+}
+
+test "a passing first check ends the run, with no fix round and no candidate" {
+  assert(next_step(true, true, false, 0) is done, "passed")
+}
+
+test "the first failed check gets one fix round on the same conversation" {
+  assert(next_step(false, true, false, 0) is fix, "fix round 1")
+}
+
+test "after two failed checks, at most three candidates are sampled" {
+  assert(next_step(false, true, false, 1) is candidate, "candidate 1")
+  assert(next_step(false, true, false, 2) is candidate, "candidate 2")
+  assert(next_step(false, true, false, 3) is candidate, "candidate 3")
+  assert(next_step(false, true, false, 4) is done, "no fourth")
+}
+
+test "a candidate that passes ends the sampling" {
+  assert(next_step(true, true, false, 2) is done, "no later candidate")
+}
+
+test "the step limit or a check that cannot run ends the sampling" {
+  assert(next_step(false, true, true, 1) is done, "step limit")
+  assert(next_step(false, false, false, 1) is done, "cannot run")
+}
+
+test "a failing reflect raises nothing" {
+  eval.script_model([{ error: ErrorKind.ModelFailed }])
+  propose_lesson("cargo test", "boom", "Done: fixed it.")
+}
+
+test "a reflected lesson is proposed without raising" {
+  eval.script_model([{ json: json.encode({ what_happened: "it failed", mistakes: ["skipped a case"], lessons: ["Run the failing test first."] }) }])
+  propose_lesson("cargo test", "boom", "Done: fixed it.")
+}
+

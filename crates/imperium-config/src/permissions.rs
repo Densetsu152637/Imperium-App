@@ -31,6 +31,7 @@ use imperium_api::{PathGrant, PathMode, PermissionMode, PermissionRule, RuleActi
 use serde::{Deserialize, Serialize};
 use toml_edit::{Array, InlineTable, Item, Table, Value};
 
+use crate::auto_mode::{AutoClassifier, only_defaults};
 use crate::registry::edit_user_file;
 use crate::{Paths, SetError};
 
@@ -38,6 +39,12 @@ use crate::{Paths, SetError};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct PermissionSettings {
+    /// Refuse the `full` mode everywhere. Only the user's own config.toml and the environment
+    /// set it.
+    pub disable_bypass_mode: bool,
+    /// Refuse the `auto` mode everywhere. Only the user's own config.toml and the environment
+    /// set it.
+    pub disable_auto_mode: bool,
     pub grants: Vec<PathGrant>,
     pub rules: Vec<PermissionRule>,
     /// Claude Code's `allow` list (`Bash(cargo test *)`), as written.
@@ -74,6 +81,26 @@ pub struct PermissionSettings {
     pub auto: AutoPermissionSettings,
 }
 
+impl PermissionSettings {
+    /// The setting that turns `mode` off here, if one does.
+    pub fn disabled_by(&self, mode: imperium_api::PermissionMode) -> Option<&'static str> {
+        use imperium_api::PermissionMode::{Auto, Full};
+        match mode {
+            Full if self.disable_bypass_mode => Some("permissions.disable_bypass_mode"),
+            Auto if self.disable_auto_mode => Some("permissions.disable_auto_mode"),
+            _ => None,
+        }
+    }
+
+    /// `mode`, or `default` when the user turned it off.
+    pub fn allowed_mode(&self, mode: imperium_api::PermissionMode) -> imperium_api::PermissionMode {
+        match self.disabled_by(mode) {
+            Some(_) => imperium_api::PermissionMode::Default,
+            None => mode,
+        }
+    }
+}
+
 /// `[permissions.auto]`: the classifier that decides, in `auto` mode, whether a call that would
 /// ask the user may run (see docs/05-tools-and-isolation.md#auto-mode-implemented).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -97,6 +124,21 @@ pub struct AutoPermissionSettings {
     pub max_fallbacks: u32,
     /// Seconds the classifier rests after `max_fallbacks` fallbacks in a row.
     pub cooldown_s: u64,
+    /// Which classifier decides: `v1` (the default) allows or asks, `v2` allows or refuses by the
+    /// four lists below. `user_only`, like the rest of this table.
+    pub classifier: AutoClassifier,
+    /// `v2`: no allow rule lets a command run without the classifier while the session is in
+    /// `auto`. Off, only the broad ones are left out.
+    pub classify_all_shell: bool,
+    /// `v2`: what is blocked whatever the user said, in plain words. `"$defaults"` stands for the
+    /// built-in entries, here and in the next three lists ([`crate::AutoModeLists`]).
+    pub hard_deny: Vec<String>,
+    /// `v2`: what is blocked unless `allow` covers it or the user named that exact action.
+    pub soft_deny: Vec<String>,
+    /// `v2`: what may run although `soft_deny` may cover it.
+    pub allow: Vec<String>,
+    /// `v2`: what is trusted and what is sensitive around the project.
+    pub environment: Vec<String>,
 }
 
 impl Default for AutoPermissionSettings {
@@ -107,6 +149,12 @@ impl Default for AutoPermissionSettings {
             timeout_s: 20,
             max_fallbacks: 3,
             cooldown_s: 300,
+            classifier: AutoClassifier::V1,
+            classify_all_shell: false,
+            hard_deny: only_defaults(),
+            soft_deny: only_defaults(),
+            allow: only_defaults(),
+            environment: only_defaults(),
         }
     }
 }
@@ -376,5 +424,17 @@ mod tests {
             toml::from_str("additional_directories = [\"~/a\"]\nallow = [\"Read\"]").unwrap();
         assert_eq!(settings.additional_directories, ["~/a"]);
         assert_eq!(settings.allow, ["Read"]);
+    }
+
+    #[test]
+    fn a_disabled_mode_falls_back_to_default() {
+        use imperium_api::PermissionMode::{Auto, Default, Full};
+        let settings = PermissionSettings {
+            disable_bypass_mode: true,
+            ..PermissionSettings::default()
+        };
+        assert_eq!(settings.allowed_mode(Full), Default);
+        assert_eq!(settings.allowed_mode(Auto), Auto);
+        assert!(settings.disabled_by(Full).is_some());
     }
 }

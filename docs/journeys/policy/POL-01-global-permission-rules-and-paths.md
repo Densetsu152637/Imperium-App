@@ -1,4 +1,4 @@
-# POL-01: Global permission rules and path grants (Settings -> Permissions)
+# POL-01: Global permission rules and path grants (Settings -> Permissions and budgets)
 
 Persona: security-minded user who sets what is always allowed, asked or denied for every environment.
 Goal: grant folders outside the project, add allow/ask/deny rules, save, and see them take effect in a running session.
@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open | Settings -> "Permissions" | Row "Every environment" ("Paths and rules here apply to every session, beside its environment's own..."); section "Paths outside the folders"; section "Rules"; buttons Revert and Save (both disabled until a change); below, the daemon rows for POL-02 |
+| 1 | Open | Settings -> "Permissions and budgets" | Row "Every environment" ("Paths and rules here apply to every session, beside its environment's own..."); section "Paths outside the folders"; section "Rules"; buttons Revert and Save (both disabled until a change); below, the daemon rows for POL-02 |
 | 2 | Preset grants | Click a preset in group "Presets" (e.g. a Cargo or npm cache) | Path added to "Granted paths" as Read-only (title shows path and mode, "not found on this machine" when absent) |
 | 3 | Pick a folder | Button to pick a folder ("Grant a folder outside the environment") | Native picker (browser preview: text prompt); added as Read-only |
 | 4 | Type a path | "Path to grant" (placeholder "~/.cargo or an absolute path") + select "Access for the new path" (Read-only / Read and write) + add | Row appears; duplicates (same path ignoring case and slashes) are not added twice |
@@ -53,3 +53,4 @@ What changed
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/settings-1: steps 11 and 12 added: a draft survives a change of pane with an "Unsaved" mark, and closing asks Save changes? (Keep editing, Discard, Save and close) instead of losing it (S-06). Walked on the fake daemon by e2e/settings.spec.ts.
 - 2026-12-20 UX-REWORK/settings-1 fix-r1: step 12 now covers every way of closing (shortcut, the panes' Open buttons, the tour) and focus returns on Keep editing; new branches for a disconnect and Restart now with a draft (critic D1, D2, D4).
+- 2026-12-27 PP/8b: the pane has a Rules tab (default) and an Auto mode tab. Rules also edits your allow, ask and deny rules as Claude Code strings, one per line, with Save rules and Revert; a line that cannot be a rule shows why and disables Save rules; rules needing review are listed with Add to Allow. The environment window shows its rules as text and the repository's rules read-only with trust state. Not yet walked.

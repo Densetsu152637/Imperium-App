@@ -28,27 +28,39 @@ import { ConnectorsHead, ModelsHead, NotificationExtras, PanelsPane } from "./Ap
 import { RestartNotice } from "./RestartNotice";
 import { groupEntries } from "./configGroups";
 import { FIELDS, type Field } from "./fields";
-import { CONFIG_SECTIONS, APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, SERVERS_SECTION, TAIL_SECTIONS, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, type Section } from "./sections";
+import { SETTINGS_SECTIONS, SERVERS_SECTION, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, settingsPages, SETTINGS_PAGES } from "./sections";
 import { WorktreeLocationNotice } from "./WorktreeLocationNotice";
+import { BrowserSitesCard } from "./BrowserSitesCard";
 import { LocalSearchCard } from "./LocalSearchCard";
+import { EscalationCard } from "./EscalationCard";
+import { CasCard } from "./CasCard";
 import { FieldRow } from "./FieldRow";
 import { WorkspacesRootRow } from "./WorkspacesRootRow";
 import { DefaultProfileRow } from "./DefaultProfileRow";
+import { HarnessCandidates } from "./HarnessCandidates";
 import { PersonalityRow } from "./PersonalityRow";
 import { ConfigRow } from "./ConfigRow";
 import { serverRefusesSetting, userOnlySetting } from "./userOnlySettings";
 import { wideningCaller } from "../daemon/userCall";
 import { ModsSection } from "./ModsSection";
 import { AgentChangesSection } from "./AgentChangesSection";
-import { PermissionsSection } from "./PermissionsSection";
+import { VoiceConsents } from "./VoiceConsents";
+import { VoiceRow } from "./VoiceRow";
+import { PermissionsPane } from "./permissions/PermissionsPane";
 import { DataSection } from "./DataSection";
+import { RemoteSection } from "./RemoteSection";
+import { CloudSection } from "./CloudSection";
+import { TeamSection } from "./TeamSection";
 import { AboutSection } from "./AboutSection";
+import { EditorSection } from "./EditorSection.tsx";
 import { daemonKey, type Status } from "../shared/ConnectionBanner";
 import { ServerReadOnly } from "./ServerReadOnly";
 import { ServersSection } from "./ServersSection";
+import { PoolSection } from "../pool/PoolSection";
+import { OWN_POOL_KEYS } from "../pool/model";
 import { insideTauri } from "../daemon/connection";
 import { DRAFT_PANES, UnsavedEditsContext, UnsavedEditsQuestion, useSettingsGuard } from "./unsavedEdits";
-import { pendingNames, saveAll } from "./pendingEdits";
+import { pendingNames, saveAll, sectionOf } from "./pendingEdits";
 
 type Props = {
   layoutControls: LayoutControls;
@@ -67,10 +79,8 @@ type Props = {
   detached: string[];
   onTogglePanel: (id: string, open: boolean) => void;
   onDock: (id: string) => void;
-  /** Opens the Connectors window (MCP servers, plugins, skills). */
-  onOpenConnectors: () => void;
-  /** Opens the Plugins window (marketplaces, browse, project suggestions). */
-  onOpenPlugins: () => void;
+  /** Opens the Extensions window over this one. */
+  onOpenExtensions: () => void;
   /** Opens the model configuration dialog (local models and model-table rows). */
   onOpenModels: () => void;
   /** Closes Settings and starts the first-run tour again. */
@@ -89,14 +99,19 @@ export function SettingsWindow(props: Props) {
   const { settings, onChange, client, onClose } = props;
   const [section, setSection] = useState(props.request?.section ?? "general");
   const [query, setQuery] = useState("");
+  // A section asked for by name is scrolled to within its page.
+  const [anchor, setAnchor] = useState<string | null>(props.request?.section ?? null);
+  const scrollToAnchor = useCallback((node: HTMLDivElement | null) => node?.scrollIntoView?.({ block: "start" }), []);
 
   useEffect(() => {
     if (!props.request) return;
+    setAnchor(props.request.section);
     setSection(props.request.section);
     setQuery("");
   }, [props.request]);
   // Drafts not saved yet (S-06): the panes that hold one stay mounted, and closing asks first.
-  const guard = useSettingsGuard(section, onClose, (pane) => {
+  const guard = useSettingsGuard(partsOf(section), onClose, (pane) => {
+    setAnchor(pane);
     setSection(pane);
     setQuery("");
   });
@@ -124,7 +139,8 @@ export function SettingsWindow(props: Props) {
     if (!yes) return false;
     const failed = await saveAll(edits);
     if (failed.length === 0) return true;
-    setSection(failed[0]);
+    setAnchor(sectionOf(failed[0]));
+    setSection(sectionOf(failed[0]));
     setQuery("");
     return false;
   };
@@ -158,13 +174,12 @@ export function SettingsWindow(props: Props) {
     }
   };
 
-  const configSections: Section[] = useMemo(() => {
-    const present = new Set((config?.entries ?? []).map(paneOf));
-    return Object.entries(CONFIG_SECTIONS)
-      .filter(([id]) => present.has(`config:${id}`) || !config)
-      .map(([id, label]) => ({ id: `config:${id}`, label, group: "Agent and daemon" }));
-  }, [config]);
-  const sections = [...APP_SECTIONS, ...(insideTauri() ? [SERVERS_SECTION] : []), ...configSections, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, ...TAIL_SECTIONS];
+  const present = useMemo(() => new Set((config?.entries ?? []).map(paneOf)), [config]);
+  const pages = settingsPages((part) => {
+    if (part === SERVERS_SECTION.id) return insideTauri();
+    return !part.startsWith("config:") || !config || present.has(part);
+  });
+  const page = pages.find((candidate) => candidate.parts.includes(section)) ?? pages[0];
 
   const set = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     onChange({ ...settings, [key]: value });
@@ -206,18 +221,36 @@ export function SettingsWindow(props: Props) {
     readOnly(entry) ? (
       <ConfigRow key={entry.key} entry={entry} server readOnly disabled={false} onSet={setConfigValue} />
     ) : entry.key === "policy.personality" && client ? (
-      <PersonalityRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
-    ) : entry.key === "harness.select" && client ? (
-      <DefaultProfileRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
+      <PersonalityRow
+        key={entry.key}
+        entry={entry}
+        voice={config?.entries.find((other) => other.key === "voice.speak.personality_voice")}
+        engine={String(config?.entries.find((other) => other.key === "voice.speak.engine")?.value ?? "auto")}
+        client={client}
+        onSet={setConfigValue}
+      />
+    ) : (entry.key === "harness.select" || entry.key === "profile.select") && client ? (
+      <Fragment key={entry.key}>
+        <DefaultProfileRow entry={entry} client={client} onSet={setConfigValue} />
+        <HarnessCandidates client={client} />
+      </Fragment>
     ) : entry.key === "workspaces.root" && client ? (
       <WorkspacesRootRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
+    ) : entry.key === "voice.speak.voice" && client ? (
+      <VoiceRow key={entry.key} entry={entry} engine={String(config?.entries.find((other) => other.key === "voice.speak.engine")?.value ?? "auto")} client={client} onSet={setConfigValue} />
     ) : (
       <ConfigRow key={entry.key} entry={entry} server={onServer} disabled={!client} onSet={setConfigValue} />
     );
-  const configRows = (entries: ConfigEntry[]) => entries.map(configRow);
+  // A daemon that knows `profile.*` lists the old names too: show each setting once.
+  const renamed = (entry: ConfigEntry) =>
+    (entry.key === "harness.select" || entry.key === "harness.offered") && config?.entries.some((other) => other.key.startsWith("profile."));
+  // The personality row shows this one.
+  const onPersonalityRow = (entry: ConfigEntry) =>
+    client !== null && entry.key === "voice.speak.personality_voice" && config?.entries.some((other) => other.key === "policy.personality") === true;
+  const configRows = (entries: ConfigEntry[]) => entries.filter((entry) => !renamed(entry) && !onPersonalityRow(entry)).map(configRow);
   /** A pane's daemon settings under their sub-headings (S-19). */
-  const groupedRows = (pane: string) => {
-    const entries = paneEntries(config?.entries ?? [], pane);
+  const groupedRows = (pane: string, keep: (key: string) => boolean = () => true) => {
+    const entries = paneEntries(config?.entries ?? [], pane).filter((entry) => keep(entry.key));
     return (
       <>
         {entries.some(readOnly) && <ServerReadOnly />}
@@ -243,62 +276,74 @@ export function SettingsWindow(props: Props) {
     if (!paneClient) return null;
     if (id === "permissions")
       return (
+        <PermissionsPane
+          client={paneClient}
+          saveOn={saveClient}
+          ruleRows={config && groupedRows("permissions", (key) => !key.startsWith("permissions.auto."))}
+          autoRows={config && groupedRows("permissions", (key) => key.startsWith("permissions.auto."))}
+        />
+      );
+    if (id === "budgets")
+      return (
         <>
-          <PermissionsSection client={paneClient} saveOn={saveClient} />
-          {paneRows("permissions")}
+          <BudgetsSection client={paneClient} saveOn={saveClient} />
+          {paneRows("budgets")}
         </>
       );
-    if (id === "budgets") return <BudgetsSection client={paneClient} saveOn={saveClient} />;
     if (client?.daemon?.server === true) {
       return <Notice tone="info">The server operator manages the API and its Docker secret on the server.</Notice>;
     }
     return <ApiSection client={paneClient} />;
   };
-  const showing = query.trim() ? null : section;
-  const keptPanes = paneClient
-    ? [...new Set([...visited, ...(DRAFT_PANES.has(section) ? [section] : [])])].map((id) => (
-        <div key={id} className="settings-kept-pane" hidden={id !== showing}>
-          {draftPane(id)}
-        </div>
-      ))
-    : null;
-
-  const body = (): ReactNode => {
-    if (query.trim()) {
-      const fields = FIELDS.filter((field) => matches(query, field.label, field.description, field.section));
-      const entries = searchEntries(config?.entries ?? [], query);
-      if (fields.length + entries.length === 0) return <EmptyState title={`No settings match “${query}”.`} />;
-      return (
-        <>
-          {fieldRows(fields)}
-          {entries.some(readOnly) && <ServerReadOnly />}
-          {configRows(entries)}
-        </>
-      );
-    }
-    if (section.startsWith("config:")) {
-      const id = section.slice("config:".length);
+  const partBody = (id: string): ReactNode => {
+    if (id.startsWith("config:")) {
+      const name = id.slice("config:".length);
       if (!client) return <EmptyState title="Connect to imperium-core to change these settings." />;
       if (!config) return <LoadingState />;
-      const rows = groupedRows(section);
-      if (id === "worktrees")
+      const rows = groupedRows(id);
+      if (name === "agents") {
+        const cas = config.entries.find((entry) => entry.key === "tools.cas.enabled");
+        return (
+          <>
+            <EscalationCard
+              client={client}
+              profile={String(config.entries.find((entry) => entry.key === "escalation.profile")?.value ?? "")}
+              onWritten={(restart) => {
+                if (restart) setNeedsRestart(true);
+                void loadConfig();
+              }}
+            />
+            {rows}
+            <CasCard client={client} setting={JSON.stringify(cas?.value)} />
+          </>
+        );
+      }
+      if (name === "media")
+        return (
+          <>
+            {rows}
+            <VoiceConsents client={paneClient} />
+          </>
+        );
+      if (name === "worktrees")
         return (
           <>
             <WorktreeLocationNotice client={client} onMoved={loadConfig} />
             {rows}
           </>
         );
-      if (id === "web") {
+      if (name === "web") {
         // The card is read again when a setting it shows changes.
         const search = config.entries.filter((entry) => /^web\.(search|search_fallback|local\..+)$/.test(entry.key));
         return (
           <>
             <LocalSearchCard client={client} settings={JSON.stringify(search.map((entry) => entry.value))} />
             {rows}
+            <BrowserSitesCard client={client} />
           </>
         );
       }
-      if (id !== "models") return rows;
+      if (name !== "models") return rows;
       return (
         <>
           <ModelsHead onOpenModels={guard.closeThen(props.onOpenModels)} onAddFolder={onServer ? undefined : () => void addFolder()} />
@@ -307,8 +352,19 @@ export function SettingsWindow(props: Props) {
         </>
       );
     }
-    if (DRAFT_PANES.has(section) && paneClient) return null;
-    switch (section) {
+    switch (id) {
+      case "pool": {
+        if (!client) return <EmptyState title="Connect to imperium-core to use the machine pool." />;
+        const entry = config?.entries.find((each) => each.key === "pool.worker.when");
+        const limits = config?.entries.filter((each) => paneOf(each) === "pool" && !OWN_POOL_KEYS.has(each.key)) ?? [];
+        return (
+          <PoolSection
+            client={client}
+            when={entry && { value: entry.value, set: (value) => void setConfigValue(entry.key, value) }}
+            rows={configRows(limits)}
+          />
+        );
+      }
       case "panels":
         return (
           <PanelsPane
@@ -348,15 +404,20 @@ export function SettingsWindow(props: Props) {
           </>
         );
       case "updates":
-        return props.updates ? (
-          <UpdateSettings updates={props.updates} settings={settings} onChange={onChange} />
-        ) : (
-          <EmptyState title="Updates are available in the desktop app." />
+        return (
+          <>
+            {props.updates ? (
+              <UpdateSettings updates={props.updates} settings={settings} onChange={onChange} />
+            ) : (
+              <EmptyState title="Updates are available in the desktop app." />
+            )}
+            {paneRows("updates")}
+          </>
         );
       case "connectors":
         return (
           <>
-            <ConnectorsHead onOpenConnectors={guard.closeThen(props.onOpenConnectors)} onOpenPlugins={guard.closeThen(props.onOpenPlugins)} />
+            <ConnectorsHead onOpenExtensions={props.onOpenExtensions} />
             {paneRows("connectors")}
           </>
         );
@@ -364,8 +425,12 @@ export function SettingsWindow(props: Props) {
         return <EmptyState title="Connect to imperium-core to change permissions." />;
       case "budgets":
         return <EmptyState title="Connect to imperium-core to manage budgets." />;
+      case "cloud":
+        return client ? <CloudSection client={client} /> : <EmptyState title="Connect to imperium-core to see Imperium Cloud." />;
       case "api":
         return <EmptyState title="Connect to imperium-core to manage the API." />;
+      case "team":
+        return client ? <TeamSection client={client} settings={settings} onChange={onChange} /> : <EmptyState title="Connect to imperium-core to use a team." />;
       case "agent-changes":
         return client ? (
           <AgentChangesSection client={client} onChanged={props.onModelsChanged} />
@@ -379,20 +444,57 @@ export function SettingsWindow(props: Props) {
             {paneRows("data")}
           </>
         );
+      case "editor":
+        return (
+          <>
+            <EditorSection />
+            {paneRows("editor")}
+          </>
+        );
+      case "remote":
+        return client ? <RemoteSection client={client} /> : <Notice tone="warn">Connect to the daemon first.</Notice>;
       case "about":
         return <AboutSection updates={props.updates} client={client} onStartTour={guard.closeThen(props.onStartTour)} />;
       default:
         return (
           <>
-            {fieldRows(FIELDS.filter((field) => field.section === section))}
-            {section === "notifications" && <NotificationExtras />}
+            {fieldRows(FIELDS.filter((field) => field.section === id))}
+            {id === "notifications" && <NotificationExtras />}
+            {id === "media" && <VoiceConsents client={paneClient} />}
           </>
         );
     }
   };
 
-  const groups = [...new Set(sections.map((s) => s.group))];
-  const title = query.trim() ? "Search" : (sections.find((s) => s.id === section)?.label ?? "Settings");
+  const searchResults = (): ReactNode => {
+    const fields = FIELDS.filter((field) => matches(query, field.label, field.description, field.section));
+    const entries = searchEntries(config?.entries ?? [], query);
+    if (fields.length + entries.length === 0) return <EmptyState title={`No settings match “${query}”.`} />;
+    return (
+      <>
+        {fieldRows(fields)}
+        {entries.some(readOnly) && <ServerReadOnly />}
+        {configRows(entries)}
+      </>
+    );
+  };
+
+  // One list keyed by section, so a draft pane kept from another page stays mounted (hidden).
+  const searching = query.trim() !== "";
+  const onShow = searching ? [] : page.parts;
+  const kept = paneClient ? [...visited].filter((id) => !onShow.includes(id)) : [];
+  const parts = [...onShow, ...kept].map((id) => {
+    const label = SETTINGS_SECTIONS.find((candidate) => candidate.id === id)?.label;
+    return (
+      <div key={id} className="settings-part" data-part={id} hidden={!onShow.includes(id)} ref={id === anchor && id !== page.parts[0] ? scrollToAnchor : undefined}>
+        {label !== page.label && <h3 className="settings-part-title">{label}</h3>}
+        {DRAFT_PANES.has(id) && paneClient ? draftPane(id) : partBody(id)}
+      </div>
+    );
+  });
+
+  const groups = [...new Set(pages.map((candidate) => candidate.group))];
+  const title = searching ? "Search" : page.label;
 
   const nav = (
     <>
@@ -409,24 +511,28 @@ export function SettingsWindow(props: Props) {
       </label>
       {groups.map((group) => (
         <DialogNavGroup key={group} label={group}>
-          {sections
-            .filter((s) => s.group === group)
-            .map((s) => (
-              <DialogNavItem
-                key={s.id}
-                icon={SECTION_ICONS[s.id] ?? SlidersHorizontal}
-                active={s.id === section && !query.trim()}
-                badges={edits[s.id] ? <Badge tone="warn">Unsaved</Badge> : undefined}
-                onClick={() => {
-                  setSection(s.id);
-                  // Applied a frame or more after the click (a view transition): only the search that was
-                  // there then ends, not one typed since.
-                  setQuery((now) => (now === query ? "" : now));
-                }}
-              >
-                {s.label}
-              </DialogNavItem>
-            ))}
+          {pages
+            .filter((candidate) => candidate.group === group)
+            .map((candidate) => {
+              const [first] = candidate.parts;
+              return (
+                <DialogNavItem
+                  key={candidate.label}
+                  icon={SECTION_ICONS[first] ?? SlidersHorizontal}
+                  active={candidate.label === page.label && !searching}
+                  badges={Object.keys(edits).some((key) => candidate.parts.includes(sectionOf(key))) ? <Badge tone="warn">Unsaved</Badge> : undefined}
+                  onClick={() => {
+                    setAnchor(null);
+                    setSection(first);
+                    // Applied a frame or more after the click (a view transition): only the search that was
+                    // there then ends, not one typed since.
+                    setQuery((now) => (now === query ? "" : now));
+                  }}
+                >
+                  {candidate.label}
+                </DialogNavItem>
+              );
+            })}
         </DialogNavGroup>
       ))}
     </>
@@ -451,11 +557,16 @@ export function SettingsWindow(props: Props) {
     <Dialog label="Settings" title={title} nav={nav} notice={notice} onClose={() => guard.requestClose()} onKeyDown={guard.onKeyDown}>
       {restartQuestion}
       <UnsavedEditsContext.Provider value={guard.report}>
-        {body()}
-        {keptPanes}
+        {searching && searchResults()}
+        {parts}
       </UnsavedEditsContext.Provider>
     </Dialog>
   );
+}
+
+/** The sections of the page that shows `section`, comma-separated. */
+function partsOf(section: string): string {
+  return (SETTINGS_PAGES.find((page) => page.parts.includes(section))?.parts ?? [section]).join(",");
 }
 
 /**

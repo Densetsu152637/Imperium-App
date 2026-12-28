@@ -4,8 +4,8 @@ import { useState } from "react";
 
 import { Notice } from "@imperium/ui";
 import type { DaemonClient, DaemonConnection } from "@imperium/client";
-import { insideTauri } from "../daemon/connection";
-import type { Daemon } from "./DaemonControl";
+import { insideTauri } from "../daemon/connection.ts";
+import type { Daemon } from "./DaemonControl.tsx";
 
 export type Status = { kind: "connecting"; serverName?: string | null } | { kind: "connected"; client: DaemonClient; serverName?: string | null } | { kind: "failed"; message: string; serverName?: string | null };
 

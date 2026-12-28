@@ -16,17 +16,22 @@ use imperium_protocol::methods::{
     SessionComparePick, SessionComparePickParams, SessionControl, SessionControlParams,
     SessionCreate, SessionCreateParams, SessionCreateResult, SessionFile, SessionFiles,
     SessionFilesParams, SessionInit, SessionInitParams, SessionMerge, SessionMergeParams,
-    SessionMergeResult, SessionQueue, SessionQueueParams, SessionRespond, SessionRespondParams,
-    SessionReview, SessionReviewParams, SessionReviewResult, SessionRewind, SessionRewindParams,
-    SessionRewindResult, SessionSend, SessionSendParams, SessionSubscribe, SessionSubscribeParams,
-    SessionSuggestionRespond, SuggestionRespondParams,
+    SessionMergeResult, SessionPlanReviewRespond, SessionPlanReviewRespondParams, SessionQueue,
+    SessionQueueParams, SessionRespond, SessionRespondParams, SessionReview, SessionReviewParams,
+    SessionReviewResult, SessionRewind, SessionRewindParams, SessionRewindResult, SessionSend,
+    SessionSendParams, SessionSubscribe, SessionSubscribeParams, SessionSuggestionRespond,
+    SuggestionRespondParams,
 };
-use imperium_protocol::permissions::PermissionRule;
+use imperium_protocol::permissions::{
+    BlockedCall, PermissionRule, PermissionsApproveBlock, PermissionsApproveBlockParams,
+    PermissionsBlocks, PermissionsBlocksParams,
+};
+use imperium_protocol::session::BrowserSiteChoice;
 use imperium_protocol::session::{
     AgentEvent, AgentStatus, AgentSummary, Attachment, ContextCategory, ExtensionKind,
-    KnowledgeCard, KnowledgeStatus, LocalWaitReason, PauseCause, PermissionDecision,
-    PermissionOption, Question, QuestionOutcome, QueuedMessage, ROOT_AGENT, SESSION_EVENT,
-    SendMode, SessionEvent, SessionEventParams, StepStatus, TokenCountMethod,
+    HarnessAuthority, HarnessDecision, KnowledgeCard, KnowledgeStatus, LocalWaitReason, PauseCause,
+    PermissionDecision, PermissionOption, Question, QuestionOutcome, QueuedMessage, ROOT_AGENT,
+    SESSION_EVENT, SendMode, SessionEvent, SessionEventParams, StepStatus, TokenCountMethod,
 };
 use tokio::sync::mpsc;
 
@@ -112,6 +117,7 @@ pub fn run(
                 temporary_environment: None,
                 release_on_idle: None,
                 worktree_strict: None,
+                escalation: None,
             })
             .await?;
         let mut session_id = session.session_id.clone();
@@ -149,7 +155,8 @@ pub fn run(
         println!(
             "Type a message. While the agent works, messages queue and run in order; /steer \
              <text> adds a message to the running turn, /queue lists what waits. /context shows \
-             what the model is reading, /model <id> switches models, /effort <low|medium|high|max> \
+             what the model is reading, /model <id> switches models (add --summarize-with-previous to let the hosted model you \
+             leave summarise for a local one), /effort <low|medium|high|max> \
              sets how hard a reasoning model thinks, /mode <ask|default|auto|accept_edits|plan|full> \
              sets how actions are approved, /mode <chat|code> switches between chat and the code harness, /compact summarises older turns, /rewind lists \
              checkpoints and puts files and the conversation back to one, /diff [n] shows what \
@@ -224,7 +231,7 @@ fn isolation_warning(session: &SessionCreateResult) -> Option<String> {
 
 /// Reads standard input on its own thread, so the user can type while a turn runs. The
 /// channel closes at end of input.
-fn read_lines() -> mpsc::UnboundedReceiver<String> {
+pub(crate) fn read_lines() -> mpsc::UnboundedReceiver<String> {
     let (sender, receiver) = mpsc::unbounded_channel();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
@@ -239,6 +246,8 @@ fn read_lines() -> mpsc::UnboundedReceiver<String> {
 
 /// Something the agent waits on the user for; typed lines answer it.
 enum Asking {
+    /// A plan waiting for review (`plan.approval = "review"`).
+    Plan { request_id: u64 },
     Permission {
         request_id: u64,
         summary: String,
@@ -246,6 +255,8 @@ enum Asking {
         options: Vec<PermissionOption>,
         /// The rules "always" saves.
         rules: Vec<PermissionRule>,
+        /// The browser site asked about: it has choices of its own.
+        site: Option<imperium_protocol::session::BrowserSiteAsk>,
     },
     /// An `ask_user` batch, answered one question per line.
     Questions {
@@ -310,15 +321,30 @@ struct Chat {
 impl Chat {
     fn prompt(&self) {
         match self.asking.front() {
+            Some(Asking::Plan { .. }) => {
+                print!(
+                    "\nApprove the plan? [y]es, [n]o, `edit <new plan>`, or say what to change: "
+                );
+                // Without a flush the question stays in the buffer.
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+            }
             Some(Asking::Permission {
                 summary,
                 options,
                 rules,
+                site,
                 ..
             }) => {
+                let choices = match site {
+                    Some(_) => SITE_CHOICES.to_string(),
+                    None => permission_choices(options, rules),
+                };
                 print!(
-                    "\nAllow: {summary}? {}: ",
-                    permission_choices(options, rules)
+                    "{}",
+                    match site {
+                        Some(_) => format!("\nAllow: {summary}? {choices}: "),
+                        None => permission_prompt(summary, &choices),
+                    }
                 );
             }
             Some(Asking::Questions {
@@ -356,14 +382,37 @@ impl Chat {
         line: String,
     ) -> anyhow::Result<Flow> {
         match self.asking.front_mut() {
+            Some(Asking::Plan { request_id }) => {
+                let request_id = *request_id;
+                let (approved, plan, comment) = plan_answer(&line);
+                self.asking.pop_front();
+                client
+                    .call::<SessionPlanReviewRespond>(SessionPlanReviewRespondParams {
+                        session_id: session_id.to_string(),
+                        request_id,
+                        approved,
+                        plan,
+                        comment,
+                    })
+                    .await?;
+                self.prompt();
+                return Ok(Flow::Continue);
+            }
             Some(Asking::Permission {
                 request_id,
                 options,
                 rules,
+                site,
                 ..
             }) => {
                 let request_id = *request_id;
-                let decision = permission_answer(&line, options, rules);
+                let (decision, site_choice) = match site {
+                    Some(_) => {
+                        let (decision, choice) = site_answer(&line);
+                        (decision, Some(choice))
+                    }
+                    None => (permission_answer(&line, options, rules), None),
+                };
                 self.asking.pop_front();
                 client
                     .call::<SessionRespond>(SessionRespondParams {
@@ -371,6 +420,7 @@ impl Chat {
                         request_id,
                         decision,
                         caller_key: None,
+                        site_choice,
                     })
                     .await?;
                 self.prompt();
@@ -449,11 +499,16 @@ impl Chat {
             Some(Command::Control(action)) => {
                 let mut harness = None;
                 let mut session_mode = None;
+                let mut directory = None;
                 let (action, model, effort, permission_mode) = match action {
                     Control::SetModel(model) => ("set_model", Some(model), None, None),
                     Control::SetEffort(effort) => ("set_effort", None, Some(effort), None),
                     Control::SetMode(mode) => ("set_permission_mode", None, None, Some(mode)),
                     Control::Compact => ("compact", None, None, None),
+                    Control::AddDirectory(path) => {
+                        directory = Some(absolute_folder(&path));
+                        ("add_directory", None, None, None)
+                    }
                     Control::SetHarness(name) => {
                         harness = Some(name);
                         ("set_harness", None, None, None)
@@ -463,9 +518,83 @@ impl Chat {
                         ("set_mode", None, None, None)
                     }
                 };
+                // `/model <id> --summarize-with-previous`: the hosted model being left is asked
+                // for the summary, once.
+                const SUMMARIZE: &str = " --summarize-with-previous";
+                // `/model <id> --confirm <token>`: the token of the preview just shown.
+                const CONFIRM: &str = " --confirm ";
+                let (model, preview_token) = match model {
+                    Some(model) => match model.split_once(CONFIRM) {
+                        Some((model, token)) => (
+                            Some(model.trim_end().to_string()),
+                            Some(token.trim().to_string()),
+                        ),
+                        None => (Some(model), None),
+                    },
+                    None => (None, None),
+                };
+                let summarize_with_previous = model
+                    .as_deref()
+                    .is_some_and(|model| model.ends_with(SUMMARIZE));
+                let model = model.map(|model| {
+                    model
+                        .strip_suffix(SUMMARIZE)
+                        .map_or(model.as_str(), str::trim_end)
+                        .to_string()
+                });
+                // A hosted model picked for a local session is shown first; nothing switches
+                // until the pick is repeated with the preview's token.
+                if action == "set_model" && preview_token.is_none() {
+                    let preview = client
+                        .call::<SessionControl>(SessionControlParams {
+                            session_id: session_id.to_string(),
+                            directory: None,
+                            action: action.into(),
+                            resume_policy: None,
+                            repo: None,
+                            pull_request: None,
+                            model: model.clone(),
+                            effort: None,
+                            permission_mode: None,
+                            pinned: None,
+                            title: None,
+                            harness: None,
+                            mode: None,
+                            summarize_with_previous,
+                            dry_run: true,
+                            preview_token: None,
+                        })
+                        .await;
+                    match preview.map(|result| result.hosted_preview) {
+                        Ok(Some(preview)) => {
+                            let kept = if summarize_with_previous {
+                                SUMMARIZE
+                            } else {
+                                ""
+                            };
+                            println!(
+                                "{}",
+                                describe_preview(
+                                    &preview,
+                                    model.as_deref().unwrap_or_default(),
+                                    kept
+                                )
+                            );
+                            self.prompt();
+                            return Ok(Flow::Continue);
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            println!("{error}");
+                            self.prompt();
+                            return Ok(Flow::Continue);
+                        }
+                    }
+                }
                 let result = client
                     .call::<SessionControl>(SessionControlParams {
                         session_id: session_id.to_string(),
+                        directory,
                         action: action.into(),
                         resume_policy: None,
                         repo: None,
@@ -477,6 +606,9 @@ impl Chat {
                         title: None,
                         harness,
                         mode: session_mode,
+                        summarize_with_previous,
+                        dry_run: false,
+                        preview_token,
                     })
                     .await;
                 match result {
@@ -505,6 +637,9 @@ impl Chat {
                             shown(result.previous_harness.as_ref())
                         );
                     }
+                    Ok(_) if action == "add_directory" => {
+                        println!("Folder added to this session's file tools until it ends.")
+                    }
                     Ok(result) if action == "set_permission_mode" => println!(
                         "{}",
                         describe_mode(result.permission_mode.as_deref().unwrap_or_default())
@@ -526,6 +661,34 @@ impl Chat {
                         )
                     ),
                     Err(error) => println!("{error}"),
+                }
+            }
+            Some(Command::Blocked(number)) => {
+                let blocks = client
+                    .call::<PermissionsBlocks>(PermissionsBlocksParams {
+                        session_id: session_id.to_string(),
+                    })
+                    .await?
+                    .blocks;
+                match number.map(|number| number.checked_sub(1).and_then(|at| blocks.get(at))) {
+                    None => print!("{}", describe_blocks(&blocks)),
+                    Some(None) => println!("{BLOCKED_USAGE}"),
+                    Some(Some(block)) => {
+                        let result = client
+                            .call::<PermissionsApproveBlock>(PermissionsApproveBlockParams {
+                                session_id: session_id.to_string(),
+                                block_id: block.id.clone(),
+                            })
+                            .await?;
+                        println!(
+                            "{}",
+                            if result.approved {
+                                "Approved once: ask the agent to run exactly that call again."
+                            } else {
+                                "That call is no longer listed."
+                            }
+                        );
+                    }
                 }
             }
             Some(Command::Agents) => {
@@ -652,6 +815,7 @@ impl Chat {
                         at: None,
                         title,
                         worktree: false,
+                        environment_id: None,
                     })
                     .await;
                 match result {
@@ -972,7 +1136,23 @@ impl Chat {
             | SessionEvent::HarnessCallStarted { .. }
             | SessionEvent::HarnessCallCompleted { .. }
             | SessionEvent::ConversationLabelled { .. }
-            | SessionEvent::ScopeEjected { .. } => {}
+            | SessionEvent::ScopeEjected { .. }
+            | SessionEvent::ConversationDeclassified {}
+            | SessionEvent::BrowserHandoff { .. } => {}
+            SessionEvent::HarnessAuthored {
+                name,
+                version,
+                description,
+                source,
+                ..
+            } => println!("\n{tag}{}", authored_block(&name, version, &description, &source)),
+            SessionEvent::HarnessApproved {
+                name,
+                version,
+                decision,
+                authority,
+                ..
+            } => println!("\n{tag}{}", approval_line(&name, version, decision, &authority)),
             SessionEvent::ContextBreakdown {
                 model,
                 context_window,
@@ -1024,15 +1204,36 @@ impl Chat {
                 summary,
                 options,
                 suggested_rules,
+                site,
                 ..
             } => {
                 self.asking.push_back(Asking::Permission {
+                    site,
                     request_id,
                     summary: format!("{tag}{summary}"),
                     options,
                     rules: suggested_rules,
                 });
                 if self.asking.len() == 1 {
+                    self.prompt();
+                }
+            }
+            SessionEvent::PlanReviewRequested { request_id, plan } => {
+                println!("\n{tag}Plan to review:\n{}", shown_plan(&plan));
+                self.asking.push_back(Asking::Plan { request_id });
+                if self.asking.len() == 1 {
+                    self.prompt();
+                }
+            }
+            SessionEvent::PlanReviewResolved { request_id } => {
+                let was_first = matches!(
+                    self.asking.front(),
+                    Some(Asking::Plan { request_id: id }) if *id == request_id
+                );
+                self.asking.retain(|asking| {
+                    !matches!(asking, Asking::Plan { request_id: id } if *id == request_id)
+                });
+                if was_first {
                     self.prompt();
                 }
             }
@@ -1161,7 +1362,9 @@ impl Chat {
                 }
                 self.turn_ended();
             }
-            SessionEvent::TurnFailed { message, stopped } if root => {
+            SessionEvent::TurnFailed {
+                message, stopped, ..
+            } if root => {
                 if stopped == Some(imperium_protocol::session::StopCause::User) {
                     println!("\n{message}");
                 } else {
@@ -1173,6 +1376,7 @@ impl Chat {
             SessionEvent::TurnFailed {
                 message,
                 stopped: Some(imperium_protocol::session::StopCause::User),
+                ..
             } => {
                 println!("\n{tag}{message}");
             }
@@ -1184,6 +1388,32 @@ impl Chat {
                 eprintln!("warning: {message}");
             }
             SessionEvent::Notice { message } => println!("\n{tag}note: {message}"),
+            // These come only with `harness.task_scope` on.
+            SessionEvent::ScopeOpened { id, title, .. } => {
+                println!("\n{tag}· task {id}: {title}");
+            }
+            SessionEvent::ScopeClosed {
+                id,
+                ejected_tokens,
+                summary_tokens,
+            } if ejected_tokens > 0 => println!(
+                "\n{tag}· task {id} set aside: {ejected_tokens} tokens kept as {summary_tokens}"
+            ),
+            SessionEvent::ScopeClosed { .. } => {}
+            SessionEvent::ScopeRecalled { id, tokens } => {
+                println!("\n{tag}· recalled task {id} ({tokens} tokens)");
+            }
+            SessionEvent::ItemsCulled {
+                dropped,
+                indexed,
+                tokens,
+                ..
+            } => println!(
+                "\n{tag}· culled results: {dropped} dropped, {indexed} indexed, {tokens} tokens"
+            ),
+            SessionEvent::CompactionFallback { reason } => {
+                println!("\n{tag}note: compacting the plain way: {reason}");
+            }
             SessionEvent::MemoryUsed { names } => {
                 println!("\n{tag}· recalled {}", names.join(", "));
             }
@@ -1367,9 +1597,26 @@ impl Chat {
             // queue on /queue.
             SessionEvent::ModelChanged { .. }
             | SessionEvent::ContextCompacted { .. }
-            | SessionEvent::QueueChanged { .. } => {}
-            // Escalation's ledger; a client view of it is a later node.
-            SessionEvent::AgentRejected { .. } => {}
+            | SessionEvent::QueueChanged { .. }
+            // Nothing sends this yet; a client that shows resolved requests handles it.
+            | SessionEvent::PermissionResolved { .. } => {}
+            // A model's words: printed as plain text, control characters dropped.
+            SessionEvent::EscalationQuestion(asked) => {
+                println!("\n{tag}Consul asks: {}", plain(&asked.question));
+            }
+            SessionEvent::EscalationHandback(back) => {
+                let status = serde_json::to_value(back.status).unwrap_or_default();
+                println!(
+                    "\n{tag}note: Consul handed the task back: {}",
+                    status.as_str().unwrap_or("done")
+                );
+            }
+            // Escalation's ledger; a notice tells of a takeover or a skip.
+            SessionEvent::AgentRejected { .. }
+            | SessionEvent::CriticStarted { .. }
+            | SessionEvent::CriticVerdict { .. }
+            | SessionEvent::EscalationTakeover(_)
+            | SessionEvent::EscalationSkipped(_) => {}
         }
     }
 
@@ -1396,6 +1643,8 @@ enum Command {
     Review(BuiltinCommand, String),
     /// `/files [text]`: the session's files and folders that match, as `@` mentions find them.
     Files(String),
+    /// `/blocked [approve <number>]`: the calls auto mode blocked, or a yes to one of them.
+    Blocked(Option<usize>),
     /// `/agents`: the session's agents and their kept state.
     Agents,
     /// `/resume-agent <id> <text>`: a follow-up for a finished subagent.
@@ -1603,6 +1852,35 @@ fn describe_review(review: &SessionReviewResult) -> String {
     out
 }
 
+const BLOCKED_USAGE: &str = "Usage: /blocked, or /blocked approve <number from the list>";
+
+/// The blocked calls, newest first, numbered for `/blocked approve`.
+fn describe_blocks(blocks: &[BlockedCall]) -> String {
+    if blocks.is_empty() {
+        return "Auto mode has blocked no call that is still listed.\n".into();
+    }
+    // The arguments and reasons are a model's text: no control characters reach the terminal.
+    let plain = |text: &str| -> String {
+        text.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(200)
+            .collect()
+    };
+    blocks
+        .iter()
+        .enumerate()
+        .map(|(at, block)| {
+            format!(
+                "{}. {} {}\n   {}\n",
+                at + 1,
+                plain(&block.tool),
+                plain(&block.arguments),
+                plain(&block.reason)
+            )
+        })
+        .collect()
+}
+
 fn command(text: &str) -> Option<Command> {
     if text == "/branch" || text.starts_with("/branch ") {
         let title = text["/branch".len()..].trim();
@@ -1674,6 +1952,19 @@ fn command(text: &str) -> Option<Command> {
         "/dismiss" => return Some(Command::Suggestion("dismiss")),
         "/never" => return Some(Command::Suggestion("never")),
         _ => {}
+    }
+    if text == "/blocked" || text.starts_with("/blocked ") {
+        let rest = text["/blocked".len()..].trim();
+        if rest.is_empty() {
+            return Some(Command::Blocked(None));
+        }
+        return Some(
+            rest.strip_prefix("approve ")
+                .and_then(|number| number.trim().parse().ok())
+                .map_or(Command::Usage(BLOCKED_USAGE), |number| {
+                    Command::Blocked(Some(number))
+                }),
+        );
     }
     if let Some(steer) = text.strip_prefix("/steer ") {
         let steer = steer.trim();
@@ -1916,6 +2207,8 @@ enum Control {
     SetMode(String),
     /// `/compact`: summarise older turns now.
     Compact,
+    /// `/add-dir <folder>`: open a folder to this session's file tools until it ends.
+    AddDirectory(String),
     /// `/mode chat` or `/mode code`: the session's mode (the native loop, or the code harness).
     SetSessionMode(imperium_protocol::methods::SessionMode),
     /// `/harness <name>`: the loop the root agent runs from the next turn (`native`, a profile,
@@ -1927,11 +2220,18 @@ fn control_command(text: &str) -> Option<Control> {
     if text == "/compact" {
         return Some(Control::Compact);
     }
+    if let Some(path) = text.strip_prefix("/add-dir ") {
+        let path = path.trim();
+        return (!path.is_empty()).then(|| Control::AddDirectory(path.to_string()));
+    }
     if let Some(effort) = text.strip_prefix("/effort ") {
         let effort = effort.trim();
         return (!effort.is_empty()).then(|| Control::SetEffort(effort.to_ascii_lowercase()));
     }
-    if let Some(name) = text.strip_prefix("/harness ") {
+    let harness = text
+        .strip_prefix("/profile ")
+        .or_else(|| text.strip_prefix("/harness "));
+    if let Some(name) = harness {
         let name = name.trim();
         return (!name.is_empty()).then(|| Control::SetHarness(name.to_string()));
     }
@@ -1947,7 +2247,35 @@ fn control_command(text: &str) -> Option<Control> {
     (!model.is_empty()).then(|| Control::SetModel(model.to_string()))
 }
 
+/// `path` against this process's folder: the daemon's differs, so it takes absolute paths only.
+fn absolute_folder(path: &str) -> String {
+    if path.starts_with('~') {
+        return path.to_string();
+    }
+    std::path::absolute(path).map_or_else(|_| path.to_string(), |full| full.display().to_string())
+}
+
 /// One line on an effort change, saying when the model cannot use it.
+/// What `/model` prints before a hosted model reads a local session. The daemon's text is
+/// shown as plain text, without control characters.
+fn describe_preview(
+    preview: &imperium_protocol::methods::HostedPreview,
+    spec: &str,
+    flags: &str,
+) -> String {
+    let plain = |text: &str| text.replace(char::is_control, " ");
+    let mut text = String::from("Before a hosted model reads this local session:\n");
+    for line in &preview.lines {
+        text.push_str(&format!("  {}\n", plain(line)));
+    }
+    text.push_str(&format!(
+        "To use it: /model {}{flags} --confirm {}\nDo nothing to stay local.",
+        plain(spec),
+        plain(&preview.token)
+    ));
+    text
+}
+
 fn describe_effort(effort: &str, sent: Option<&str>, reasoning: bool) -> String {
     if reasoning {
         match sent {
@@ -2192,7 +2520,7 @@ fn dim(text: &str) -> String {
 
 /// The answers a permission question takes, as its prompt lists them. A daemon that predates
 /// `options` offers what it always took.
-fn permission_choices(options: &[PermissionOption], rules: &[PermissionRule]) -> String {
+pub(crate) fn permission_choices(options: &[PermissionOption], rules: &[PermissionRule]) -> String {
     if options.is_empty() {
         return "[y]es / [a]lways this session / [n]o".into();
     }
@@ -2226,10 +2554,96 @@ fn rule_name(rule: &PermissionRule) -> &str {
     }
 }
 
+const SITE_CHOICES: &str = "[o]nce, [a]lways this site, ne[v]er this site, [d]eny";
+
+/// The answer to a site question; anything unclear denies this once and saves nothing.
+fn site_answer(line: &str) -> (PermissionDecision, BrowserSiteChoice) {
+    match line.trim().to_ascii_lowercase().as_str() {
+        "o" | "once" | "y" | "yes" => (PermissionDecision::Allow, BrowserSiteChoice::AllowOnce),
+        "a" | "always" => (PermissionDecision::Allow, BrowserSiteChoice::Always),
+        "v" | "never" => (PermissionDecision::Deny, BrowserSiteChoice::Never),
+        _ => (PermissionDecision::Deny, BrowserSiteChoice::DenyOnce),
+    }
+}
+
 /// The decision a typed answer to a permission question gives, among the `options` offered (none
 /// from a daemon that predates them). Anything that is not one of the answers denies: with the
 /// text as the comment where a comment is offered, else as a bare No.
-fn permission_answer(
+/// Text of a harness or a request, safe to print: line breaks and tabs stay, every other control
+/// character (terminal escapes) and each character that hides or reorders text shows as `\u{..}`.
+pub(crate) fn visible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let hidden = (c.is_control() && c != '\n' && c != '\t')
+            || matches!(
+                c,
+                '\u{00AD}'
+                    | '\u{061C}'
+                    | '\u{180E}'
+                    | '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2060}'..='\u{2064}'
+                    | '\u{2066}'..='\u{206F}'
+                    | '\u{FEFF}'
+                    | '\u{FFF9}'..='\u{FFFB}'
+                    | '\u{E0000}'..='\u{E007F}'
+            );
+        if hidden {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The question for one permission request. A summary of several lines (a harness with its whole
+/// source) is printed first and the answer is asked for below it, so the choices end on screen.
+pub(crate) fn permission_prompt(summary: &str, choices: &str) -> String {
+    let summary = visible(summary);
+    if summary.contains('\n') {
+        format!("\nAllow: {summary}\n\nAllow the request above? {choices}: ")
+    } else {
+        format!("\nAllow: {summary}? {choices}: ")
+    }
+}
+
+fn authored_block(name: &str, version: u32, description: &str, source: &str) -> String {
+    let mut out = visible(&format!(
+        "Harness {name} v{version} written by the model: {description}"
+    ));
+    for line in visible(source).split('\n') {
+        out.push_str("\n| ");
+        out.push_str(line);
+    }
+    out
+}
+
+fn approval_line(
+    name: &str,
+    version: Option<u32>,
+    decision: HarnessDecision,
+    authority: &HarnessAuthority,
+) -> String {
+    let verdict = match decision {
+        HarnessDecision::Once => "approved once",
+        HarnessDecision::Session => "approved for this session",
+        HarnessDecision::Denied => "denied",
+    };
+    let version = version.map_or_else(String::new, |version| format!(" v{version}"));
+    let list = |items: &[String]| match items {
+        [] => "none".to_owned(),
+        items => items.join(", "),
+    };
+    visible(&format!(
+        "Harness {name}{version} {verdict} (tools: {}; mode: {}; folders: {})",
+        list(&authority.tools),
+        authority.mode,
+        list(&authority.folders),
+    ))
+}
+
+pub(crate) fn permission_answer(
     answer: &str,
     options: &[PermissionOption],
     rules: &[PermissionRule],
@@ -2260,7 +2674,7 @@ fn permission_answer(
 
 /// The answer a typed line gives a question: Enter takes the recommended answer, a number
 /// picks an option, and anything else is the answer itself.
-fn choose_answer(question: &Question, input: &str) -> String {
+pub(crate) fn choose_answer(question: &Question, input: &str) -> String {
     let input = input.trim();
     if input.is_empty() {
         return question.recommended.clone();
@@ -2273,8 +2687,63 @@ fn choose_answer(question: &Question, input: &str) -> String {
         .unwrap_or_else(|| input.to_string())
 }
 
+/// `text` with no control characters but line breaks, so it cannot drive the terminal.
+fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .collect()
+}
+
+/// The answer a typed line gives a plan review: only a plain yes or an `edit` approves; an
+/// empty line or `n` refuses, and any other text refuses with it as the comment.
+fn plan_answer(line: &str) -> (bool, Option<String>, Option<String>) {
+    let line = line.trim();
+    if let Some(plan) = line.strip_prefix("edit ").map(str::trim)
+        && !plan.is_empty()
+    {
+        return (true, Some(plan.to_string()), None);
+    }
+    match line.to_lowercase().as_str() {
+        "y" | "yes" => (true, None, None),
+        "" | "n" | "no" => (false, None, None),
+        _ => (false, None, Some(line.to_string())),
+    }
+}
+
+/// The plan without control characters, so it cannot redraw the terminal it is judged in.
+fn shown_plan(plan: &str) -> String {
+    plan.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
+}
+
+#[cfg(test)]
+mod plain_tests {
+    #[test]
+    fn markup_stays_text_and_escapes_are_dropped() {
+        assert_eq!(
+            super::plain("**a** [b](http://x)\u{1b}[2J"),
+            "**a** [b](http://x)[2J"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_harness_request_is_printed_whole_with_the_answer_below_it() {
+        let prompt = super::permission_prompt("run it\n| \u{1b}[2J[x](y)", "y/n");
+        assert_eq!(
+            prompt,
+            "\nAllow: run it\n| \\u{1b}[2J[x](y)\n\nAllow the request above? y/n: "
+        );
+        assert_eq!(super::permission_prompt("ls", "y/n"), "\nAllow: ls? y/n: ");
+        assert_eq!(
+            super::authored_block("t", 1, "d", "a\r\nb"),
+            "Harness t v1 written by the model: d\n| a\\u{d}\n| b"
+        );
+    }
+
     use super::*;
 
     fn created(isolation_notice: Option<&str>) -> SessionCreateResult {
@@ -2506,6 +2975,11 @@ mod tests {
             Some(Control::SetModel("hosted:big".into()))
         );
         assert_eq!(control_command("/compact"), Some(Control::Compact));
+        assert_eq!(
+            control_command("/add-dir ../other"),
+            Some(Control::AddDirectory("../other".into()))
+        );
+        assert_eq!(control_command("/add-dir "), None);
         assert_eq!(control_command("/model "), None);
         assert_eq!(
             control_command("/effort High"),
@@ -2545,6 +3019,15 @@ mod tests {
         assert!(describe_mode("plan").contains("refused"));
         assert!(describe_effort("max", None, true).ends_with("max."));
         assert!(describe_effort("medium", Some("high"), true).ends_with("is sent high."));
+        let preview = imperium_protocol::methods::HostedPreview {
+            token: "t1".into(),
+            provider: "cloudy".into(),
+            model: "big".into(),
+            lines: vec!["Provider cloudy\u{1b}[31m, model big.".into()],
+        };
+        let shown = describe_preview(&preview, "cloudy:big", "");
+        assert!(!shown.contains('\u{1b}'));
+        assert!(shown.contains("/model cloudy:big --confirm t1"));
         assert!(describe_effort("low", None, false).contains("cannot reason"));
         assert_eq!(control_command("tell me about /model x"), None);
     }
@@ -2791,6 +3274,9 @@ mod tests {
                 steer: false,
                 attachments: Vec::new(),
                 user_typed: true,
+                priority: Default::default(),
+                sender: Default::default(),
+                count: Default::default(),
             },
             QueuedMessage {
                 id: "q2".into(),
@@ -2798,6 +3284,9 @@ mod tests {
                 steer: true,
                 attachments: Vec::new(),
                 user_typed: true,
+                priority: Default::default(),
+                sender: Default::default(),
+                count: Default::default(),
             },
         ];
         assert_eq!(
@@ -2910,5 +3399,28 @@ mod tests {
         assert!(text.contains("20480"));
         assert!(text.contains("exact, counted with the model's tokenizer"));
         assert!(text.contains(&format!("[{}", "█".repeat(15))));
+    }
+    #[test]
+    fn a_site_question_offers_once_always_never_and_deny() {
+        use BrowserSiteChoice as C;
+        assert_eq!(site_answer("o").1, C::AllowOnce);
+        assert_eq!(site_answer("a").1, C::Always);
+        assert_eq!(site_answer("never"), (PermissionDecision::Deny, C::Never));
+        assert_eq!(site_answer(""), (PermissionDecision::Deny, C::DenyOnce));
+    }
+}
+
+#[cfg(test)]
+mod plan_answer_tests {
+    use super::plan_answer;
+
+    #[test]
+    fn only_a_yes_or_an_edit_approves() {
+        assert!(plan_answer("Yes").0);
+        assert_eq!(plan_answer("edit do less").1.as_deref(), Some("do less"));
+        for line in ["", "n", "edit ", "not yet"] {
+            assert!(!plan_answer(line).0, "{line:?}");
+        }
+        assert_eq!(plan_answer("smaller").2.as_deref(), Some("smaller"));
     }
 }

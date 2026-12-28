@@ -27,6 +27,8 @@ pub struct RatioSettings {
     pub authored: RatioAuthored,
     /// Most live harness positions streamed to a client per second (at most 60).
     pub live_view_rate: u32,
+    /// Keep a running turn's tape in the session's data folder, so it can resume.
+    pub resume: bool,
 }
 
 impl Default for RatioSettings {
@@ -42,6 +44,7 @@ impl Default for RatioSettings {
             limits: RatioLimits::default(),
             authored: RatioAuthored::default(),
             live_view_rate: 10,
+            resume: false,
         }
     }
 }
@@ -125,24 +128,16 @@ impl RatioLimits {
     }
 }
 
-/// `ratio.authored`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+/// `ratio.authored`: whether a session's root agent may write harnesses and run them contained.
+/// Off by default, and only the user's own configuration turns it on.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct RatioAuthored {
     pub enabled: bool,
     pub contained_budget: RatioContainedBudget,
 }
 
-impl Default for RatioAuthored {
-    fn default() -> Self {
-        RatioAuthored {
-            enabled: true,
-            contained_budget: RatioContainedBudget::default(),
-        }
-    }
-}
-
-/// `ratio.authored.contained_budget`.
+/// `ratio.authored.contained_budget`: the most one contained run may spend.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct RatioContainedBudget {

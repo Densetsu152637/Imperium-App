@@ -20,8 +20,8 @@ use std::collections::HashMap;
 use imperium_api::{ChatMessage, truncate_chars};
 
 use super::{
-    BELOW_TRIGGER_PERCENT, ITEM_SEP, MAX_SUMMARY_TOKENS, MIN_SUMMARY_TOKENS, PINNED_CLOSE,
-    PINNED_HEAD, TARGET_PERCENT,
+    BELOW_TRIGGER_PERCENT, ITEM_SEP, MAX_SUMMARY_TOKENS, MIN_SUMMARY_TOKENS, OLD_SUMMARY_INTRO,
+    PINNED_CLOSE, PINNED_HEAD, SUMMARY_INTRO, TARGET_PERCENT,
 };
 use crate::agent::effective_call;
 use crate::breakdown::{Category, PART_SEPARATOR, Spans, estimate_tokens, restored_spans};
@@ -451,10 +451,14 @@ pub(crate) fn task_block(
         }
     }
     let Picked {
-        mut texts,
-        left_out,
-        ..
+        texts, left_out, ..
     } = picked;
+    render_task(&all, texts, left_out)
+}
+
+/// The `<current-task>` block that holds `texts` (each with its place among `all`), oldest
+/// first, and says how many requests were `left_out`. Empty without any text.
+fn render_task(all: &[Request], mut texts: Vec<(usize, String)>, left_out: usize) -> String {
     if texts.is_empty() {
         return String::new();
     }
@@ -478,6 +482,76 @@ pub(crate) fn task_block(
         format!("\n({left_out} of {whose} messages were left out to fit.)")
     };
     format!("{TASK_OPEN}\n{intro}{note}{texts}\n{TASK_CLOSE}")
+}
+
+/// The `<current-task>` block for a drop of `messages[1..cut]` that no model summarises
+/// ([`super::ladder`]): every message the user wrote in them, word for word, the ones an earlier
+/// compaction kept included. Nothing of the user's is shortened or left out: when their
+/// messages need more than `cap` tokens the block is refused, with what they need. Messages the
+/// app or another agent sent take what room is left, the newest first, shortened or left out
+/// (and counted) like in [`task_block`]. Empty when the kept messages still hold every request.
+pub(crate) fn task_block_whole(
+    messages: &[ChatMessage],
+    spans: &HashMap<usize, Spans>,
+    cut: usize,
+    cap: u64,
+) -> Result<String, u64> {
+    let all = requests(messages, spans);
+    let mut picked = Picked {
+        all: &all,
+        cut,
+        texts: Vec::new(),
+        left_out: 0,
+    };
+    let own: Vec<usize> = (0..all.len()).filter(|at| all[*at].own).collect();
+    let needed: u64 = own.iter().map(|at| picked.cost(*at)).sum();
+    if needed > cap {
+        return Err(needed);
+    }
+    for at in own {
+        // Within the cap as a whole, so each one fits.
+        let _ = picked.whole(at, u64::MAX);
+    }
+    let mut room = cap - needed;
+    for at in (0..all.len()).rev().filter(|at| !all[*at].own) {
+        room = room.saturating_sub(picked.fitted(at, room));
+    }
+    let Picked {
+        texts, left_out, ..
+    } = picked;
+    Ok(render_task(&all, texts, left_out))
+}
+
+/// The text an earlier compaction's summary block opens with, in the first message after the
+/// system prompt: what a model wrote, or the record of a drop ([`super::ladder::drop_record`]),
+/// without the blocks the engine put after it. Empty when the conversation has no summary.
+pub(crate) fn earlier_summary<'a>(
+    messages: &'a [ChatMessage],
+    spans: &HashMap<usize, Spans>,
+) -> &'a str {
+    let Some(ChatMessage::User { content, .. }) = messages.get(1) else {
+        return "";
+    };
+    let block = summary_part(1, content, spans.get(&1));
+    let Some(inner) = block
+        .strip_prefix(SUMMARY_INTRO)
+        .or_else(|| block.strip_prefix(OLD_SUMMARY_INTRO))
+    else {
+        return "";
+    };
+    // The engine's blocks follow the text, whose own tags are broken ([`defang`]).
+    let end = [
+        TASK_OPEN,
+        FILES_OPEN,
+        notices::NOTICES_OPEN,
+        "<loaded-tools>",
+        SUMMARY_CLOSE,
+    ]
+    .iter()
+    .filter_map(|tag| inner.find(*tag))
+    .min()
+    .unwrap_or(inner.len());
+    inner[..end].trim()
 }
 
 /// `text` in at most about `limit` tokens: its start and its end, with a mark between them that
@@ -549,12 +623,18 @@ fn files(messages: &[ChatMessage], spans: &HashMap<usize, Spans>) -> Vec<(String
                     let inner = effective_call(call);
                     let changed = match inner.function.name.as_str() {
                         "read_file" => false,
-                        "write_file" | "edit_file" => true,
+                        "write_file" | "edit_file" | "move_file" | "move_text" => true,
                         _ => continue,
                     };
                     let path = serde_json::from_str::<serde_json::Value>(&inner.function.arguments)
                         .ok()
-                        .and_then(|value| value.get("path")?.as_str().map(str::to_string));
+                        .and_then(|value| {
+                            let path = value
+                                .get("path")
+                                .or_else(|| value.get("destination"))
+                                .or_else(|| value.get("target"))?;
+                            path.as_str().map(str::to_string)
+                        });
                     if let Some(path) = path {
                         calls.insert(&call.id, (path, changed));
                     }
@@ -761,6 +841,11 @@ pub(crate) fn held_references(pinned: &str) -> Vec<&str> {
         .flat_map(pieces)
         .filter_map(reference)
         .collect()
+}
+
+/// The references `result` holds, as `context_load` returned it.
+pub(crate) fn loaded_names(result: &str) -> Vec<&str> {
+    pieces(result).into_iter().filter_map(reference).collect()
 }
 
 /// Whether `result`, as `context_load` returned it, holds any of the `references`.

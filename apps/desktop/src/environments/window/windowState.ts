@@ -1,7 +1,8 @@
 // The environment window's state: the drafts of everything it edits, what it read from the daemon,
 // and what is derived from them. Its calls are in windowActions.ts, its sections in window/*.tsx.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import type { SessionState } from "@imperium/client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DaemonClient } from "@imperium/client";
 import type {
   EnvironmentInfo,
@@ -13,13 +14,13 @@ import type {
   WorktreesLocationResult,
 } from "@imperium/protocol";
 
-import { samePermissions } from "../../components/PermissionsEditor";
-import { callAsUser } from "../../daemon/userCall";
-import type { EnvironmentAgentsHandle } from "../../panels/EnvironmentAgents";
-import { draftOf, sameRuntime } from "../../panels/EnvironmentRuntimeFields";
-import { searchIcons } from "../../shared/icons";
-import { initialSection, type EnvironmentSectionId } from "../environmentSections";
-import { environmentIcon, type ProjectIconChoice } from "../projectIcons";
+import { samePermissions } from "../../components/PermissionsEditor.tsx";
+import { callAsUser } from "../../daemon/userCall.ts";
+import type { EnvironmentAgentsHandle } from "../../panels/EnvironmentAgents.tsx";
+import { draftOf, sameRuntime } from "../../panels/EnvironmentRuntimeFields.tsx";
+import { searchIcons } from "../../shared/icons.ts";
+import { initialSection, type EnvironmentSectionId } from "../environmentSections.ts";
+import { environmentIcon, type ProjectIconChoice } from "../projectIcons.tsx";
 
 /** What the window is given. */
 export interface WindowProps {
@@ -28,6 +29,12 @@ export interface WindowProps {
   client: DaemonClient | null;
   /** Open with the delete confirmation showing. */
   confirmDelete?: boolean;
+  /** Open on the Agents section (an agent's notice was answered). */
+  section?: "agents";
+  /** Open on this agent's page in the Agents section. */
+  agentId?: string;
+  /** A session as the app holds it, for an agent page's context list. */
+  sessionOf?: (sessionId: string) => SessionState | undefined;
   /** An environment was created or changed. */
   onSaved: (env: EnvironmentInfo) => void;
   onDeleted: (id: string) => void;
@@ -40,7 +47,7 @@ export interface WindowProps {
 export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The window's state, in the order its parts are drawn. */
-export function useWindowState({ environment, client, confirmDelete = false }: WindowProps) {
+export function useWindowState({ environment, client, confirmDelete = false, section: opensOn, agentId }: WindowProps) {
   const creating = environment === null;
   // A new environment's default icon comes from a fresh seed, as an existing one's does from its id.
   const seed = useMemo(() => environment?.id ?? `new-${Date.now()}`, [environment?.id]);
@@ -68,11 +75,14 @@ export function useWindowState({ environment, client, confirmDelete = false }: W
   const runtimeChanged = !creating && !sameRuntime(environment.runtime, runtime);
   const builtin = environment?.builtin === true;
   const [section, setSection] = useState<EnvironmentSectionId>(() =>
-    initialSection({ creating, builtin }, confirmDelete),
+    agentId ? "agents" : (opensOn ?? initialSection({ creating, builtin }, confirmDelete)),
   );
-  const [initialChoice] = useState(choice);
+  const [initialChoice, setInitialChoice] = useState(choice);
   const [discarding, setDiscarding] = useState(false);
   const [agentForm, setAgentForm] = useState({ open: false, dirty: false });
+  // Small drafts inside the agent page (see drafts.ts).
+  const [drafts, setDrafts] = useState<Record<string, boolean>>({});
+  const reportDraft = useCallback((key: string, dirty: boolean) => setDrafts((now) => (!!now[key] === dirty ? now : { ...now, [key]: dirty })), []);
   const agentsRef = useRef<EnvironmentAgentsHandle>(null);
   const [deleting, setDeleting] = useState(confirmDelete);
   const [busy, setBusy] = useState(false);
@@ -81,11 +91,11 @@ export function useWindowState({ environment, client, confirmDelete = false }: W
   const folders = environment?.folders ?? newFolders;
   const icons = useMemo(() => searchIcons(query), [query]);
   return {
-    environment, client, confirmDelete, creating, builtin, name, setName, choice, setChoice, initialChoice, query, setQuery,
+    environment, client, confirmDelete, creating, builtin, name, setName, choice, setChoice, initialChoice, setInitialChoice, query, setQuery,
     newFolders, setNewFolders, runtime, setRuntime, projectWorktrees, setProjectWorktrees, worktreeDir, setWorktreeDir,
     inheritedWorktreePath, setInheritedWorktreePath, typedFolder, setTypedFolder, pet, setPet, installedPets,
     setInstalledPets, permissions, setPermissions, permissionsChanged, runtimeChanged, presets, setPresets, working,
-    setWorking, section, setSection, discarding, setDiscarding, agentForm, setAgentForm, agentsRef, deleting,
+    setWorking, section, setSection, discarding, setDiscarding, agentForm, setAgentForm, agentsRef, drafts, reportDraft, deleting,
     setDeleting, busy, setBusy, error, setError, nameInput, folders, icons, disabled: busy || !client,
   };
 }

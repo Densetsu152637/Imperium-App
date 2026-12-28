@@ -1,18 +1,37 @@
 //! The session's loop: its commands, the turns they start, and the bridged tool calls.
 
 use super::*;
+use imperium_protocol::session::AgentEvent;
+
+/// Why a declassification is refused while the conversation is in use.
+const BUSY_DECLASSIFY: &str = "a turn is running: declassify when it ends";
 
 /// How a turn that was running when the daemon stopped is failed.
-const CUT_OFF_RUNNING: &str = "the daemon stopped during this turn";
+pub(super) const CUT_OFF_RUNNING: &str = "the daemon stopped during this turn";
 
 /// How a stopped turn that was not kept is failed.
 const CUT_OFF_STOPPED: &str =
     "this stopped turn could not be kept across the restart; send the message again";
 
+/// How a turn is failed that restarts cut off more often than it is taken up again.
+const CUT_OFF_AGAIN: &str = "the daemon stopped during this turn again, after the turn had gone \
+     on from an earlier restart; it is not taken up another time. What it had finished is in the \
+     conversation: send a message to go on";
+
+const CUT_OFF_PROGRAM: &str = "the daemon stopped during a turn that had run a program an agent \
+     wrote; such a turn is not taken up by itself. What it had finished is in the conversation: \
+     send a message to go on";
+
 /// Whether a turn's failure `message` says that a restart cut the turn off, rather than that the
 /// turn ran and failed.
 pub fn cut_off_by_restart(message: &str) -> bool {
-    [CUT_OFF_RUNNING, CUT_OFF_STOPPED].contains(&message)
+    [
+        CUT_OFF_RUNNING,
+        CUT_OFF_STOPPED,
+        CUT_OFF_AGAIN,
+        CUT_OFF_PROGRAM,
+    ]
+    .contains(&message)
 }
 
 /// What a session's task starts with besides its configuration.
@@ -35,7 +54,10 @@ pub(super) struct Started {
     pub(super) ratio_harness: Option<Arc<crate::ratio::Harness>>,
     pub(super) escalation: Option<crate::escalation::EscalationConfig>,
     pub(super) subagent_harnesses: Option<Arc<dyn crate::ratio::SubagentHarnesses>>,
+    pub(super) authored: Option<crate::ratio::AuthoredConfig>,
+    pub(super) candidate_dir: Option<PathBuf>,
     pub(super) script: Option<Arc<dyn imperium_script::ScriptRunner>>,
+    pub(super) script_confined: bool,
     #[cfg(feature = "testing")]
     pub(super) read_gate: Option<Arc<dyn crate::ReadGate>>,
 }
@@ -74,8 +96,22 @@ pub(super) async fn run(
         return session_ended(&shared, &settings.id, "closed");
     };
     let messages_path = crate::journal::messages_path(&settings.journal_path);
-    // A turn a stop halted before the restart goes on once the session is resumed.
-    let mut held = settings.resume && restore_root(&shared, &mut root, &messages_path, restart);
+    let end_cut_off = restart.end_cut_off;
+    // A turn a stop halted before the restart goes on once the session is resumed, and one the
+    // restart cut off as it ran goes on at once, from the last round it kept.
+    let (mut held, untold) = if settings.resume {
+        restore_root(
+            &shared,
+            &mut root,
+            (settings.journal_path.as_path(), messages_path.as_path()),
+            restart,
+        )
+    } else {
+        (false, false)
+    };
+    // Everything read once from the whole history has been: hold the recent part from here on.
+    shared.emitter.bound_history();
+    shared.controls.set_ready();
     let queue = shared.inboxes.open(ROOT_AGENT);
     let mut stop = shared.controls.stop_signal();
     let mut idle = Loop {
@@ -85,23 +121,49 @@ pub(super) async fn run(
         model: &model,
         settings: &settings,
         messages_path,
+        latch: Latch::load(&shared),
     };
+    // A blocked turn is continued once its latch clears, also after a restart.
+    held |= idle.latch.as_ref().is_some_and(|latch| latch.held);
+    if settings.resume && !held && !end_cut_off {
+        if let Err(reason) = idle.resume_ratio_turn(&mut root, untold).await {
+            return session_ended(&shared, &settings.id, reason);
+        }
+    } else if untold {
+        fail_cut_off(&shared, CUT_OFF_RUNNING);
+    }
     loop {
         let message = match idle.next_message(&mut root, &queue, &mut stop, held).await {
             Next::Message(message) => message,
             Next::Held => {
-                held = false;
                 if let Err(reason) = idle.finish_held_turn(&mut root).await {
                     return session_ended(&shared, &settings.id, reason);
                 }
+                held = idle.latch.as_ref().is_some_and(|latch| latch.held);
+                continue;
+            }
+            // Between turns only a turn that a stop holds across a restart is there to cancel.
+            Next::Cancel(cause, reply) => {
+                let cancelled = std::mem::take(&mut held);
+                if cancelled {
+                    idle.cancel_held_turn(&root, cause);
+                    idle.set_latch(None);
+                }
+                let _ = reply.send(cancelled);
                 continue;
             }
             Next::Again => continue,
             Next::End(reason) => return session_ended(&shared, &settings.id, reason),
         };
+        // A turn that ended the session before it began leaves its message queued.
         if let Err(reason) = idle.take_turn(&mut root, message).await {
             return session_ended(&shared, &settings.id, reason);
         }
+        // Dropped without a turn (a hook refused it): it does not wait any more.
+        if queue.taken() {
+            shared.controls.end_cancel(true);
+        }
+        held |= idle.latch.as_ref().is_some_and(|latch| latch.held);
     }
 }
 
@@ -122,12 +184,30 @@ async fn announce_start(config: &SessionConfig, emitter: &Emitter) -> HashSet<(S
             emitter.emit(ROOT_AGENT, SessionEvent::Notice { message });
         }
     }
+    // A plan review left waiting by the last run has nobody waiting for its answer: close it.
+    // The session starts with writes refused until a new plan is approved.
+    for request_id in unanswered_reviews(&emitter.history.lock()) {
+        emitter.emit(ROOT_AGENT, SessionEvent::PlanReviewResolved { request_id });
+    }
     // Plugins start on first use, except eager ones and those a resumed session had activated.
     let (loaded_skills, activated) = replay_extensions(&emitter.history.lock());
     for message in config.extensions.plugins.start(&activated).await {
         emitter.emit(ROOT_AGENT, SessionEvent::Notice { message });
     }
     loaded_skills
+}
+
+/// The plan reviews the history asked for and never ended.
+fn unanswered_reviews(history: &[AgentEvent]) -> Vec<u64> {
+    let mut open = Vec::new();
+    for event in history {
+        match event.event {
+            SessionEvent::PlanReviewRequested { request_id, .. } => open.push(request_id),
+            SessionEvent::PlanReviewResolved { request_id } => open.retain(|id| *id != request_id),
+            _ => {}
+        }
+    }
+    open
 }
 
 /// The state every agent of the session shares, made from its configuration and what its task
@@ -146,16 +226,52 @@ fn build_shared(
         .then(|| crate::spill::results_dir(&config.journal_path))
         .filter(|dir| !crate::spill::is_link(dir) && dir.is_dir());
     let emitter = started.emitter;
+    // The rejections and takeovers an earlier run (or the session this one branched from) left.
+    let escalation = emitter.with_history(|history| {
+        crate::escalation::Escalation::new(started.escalation, Arc::clone(&started.agents), history)
+    });
+    // A takeover the session stopped on is handed back as an error.
+    for (task_id, lineage) in escalation.take_orphans() {
+        emitter.emit(
+            &task_id.clone(),
+            imperium_protocol::session::SessionEvent::EscalationHandback(
+                imperium_protocol::escalation::EscalationHandback {
+                    task_id,
+                    lineage,
+                    status: imperium_protocol::escalation::HandbackStatus::Error,
+                    cost_usd: None,
+                },
+            ),
+        );
+    }
+    let hosted = Arc::clone(&emitter.controls.hosted);
+    let _ = hosted.journal.set(config.journal_path.clone());
+    if let Some(memory) = &config.memory {
+        let _ = hosted.memory.set(memory.clone());
+    }
+    // Weakly: the emitter holds what holds this.
+    let told = Arc::downgrade(&emitter);
+    let _ = hosted
+        .notices
+        .set(crate::hosted::Notices(Box::new(move |message: String| {
+            if let Some(emitter) = told.upgrade() {
+                emitter.emit(ROOT_AGENT, SessionEvent::Notice { message });
+            }
+        })));
     let shared = Arc::new(Shared {
         session_id: config.id.clone(),
         controls: Arc::clone(&emitter.controls),
         emitter,
         broker: PermissionBroker::starting_after(started.requests_before),
-        runtime: Arc::new(crate::runtime::ModelRuntime::new(
-            config.clients,
-            reqwest::Client::new(),
-            config.local.clone(),
-        )),
+        runtime: Arc::new(
+            crate::runtime::ModelRuntime::new(
+                config.clients,
+                reqwest::Client::new(),
+                config.local.clone(),
+            )
+            .gated(config.budget_gate.clone())
+            .hosted(Arc::clone(&hosted)),
+        ),
         workspace: config.workspace,
         spill_dir,
         scopes_dir: crate::scope_store::scopes_dir(&config.journal_path),
@@ -166,6 +282,7 @@ fn build_shared(
         max_steps: config.max_steps,
         loop_guard: config.loop_guard,
         auto_compact_at: config.auto_compact_at,
+        long_lived: config.auto_compact,
         harness: config.harness,
         attachments: config.attachments,
         auto_permissions: config.auto_permissions,
@@ -175,6 +292,7 @@ fn build_shared(
         descriptions: Mutex::new(std::collections::HashMap::new()),
         labels: Mutex::default(),
         attended: config.attended,
+        site_answers: Default::default(),
         // A pre-approved `run_command` is honoured through `pre_approved` (never for a floored
         // call); it is not a session allowance, which no command has.
         allowed_tools: Mutex::new(
@@ -197,6 +315,7 @@ fn build_shared(
         enforce: config.enforce,
         launcher: config.launcher,
         budget_gate: config.budget_gate,
+        continued: Default::default(),
         budget_ask: tokio::sync::Mutex::new(()),
         instructions: config.instructions,
         personality: config.personality,
@@ -204,6 +323,7 @@ fn build_shared(
         tokens: TokenCounter::default(),
         artefacts: Artefacts::default(),
         questions: QuestionBroker::starting_after(started.requests_before),
+        plan_reviews: Default::default(),
         chunk_gate: Arc::new(Semaphore::new(MAX_PARALLEL_CHUNKS)),
         chunk_agents: AtomicUsize::new(0),
         snapshot_ready: tokio::sync::watch::channel(true).0,
@@ -216,11 +336,22 @@ fn build_shared(
         permission_envelope: started.permission_envelope,
         headless: started.headless,
         ratio_harness: Mutex::new(started.ratio_harness),
-        escalation: crate::escalation::Escalation::new(started.escalation),
+        escalation,
         subagent_harnesses: started.subagent_harnesses,
         subagent_ratio: Mutex::new(HashMap::new()),
         ratio_cancels: Mutex::new(HashMap::new()),
+        authored: started
+            .authored
+            .map(|authored| crate::ratio::AuthoredStore::new(authored, &config.journal_path)),
+        candidates: started.candidate_dir.and_then(|dir| {
+            let session = config.journal_path.file_stem()?.to_string_lossy();
+            let key = config.journal_path.with_extension("candidates.key");
+            crate::ratio::Candidates::open(dir, &key, &session)
+                .inspect_err(|error| tracing::warn!(%error, "no candidate tools"))
+                .ok()
+        }),
         script: started.script,
+        script_confined: started.script_confined,
         #[cfg(feature = "testing")]
         read_gate: started.read_gate,
         tool_edits: (started.tool_watch.is_some()
@@ -230,6 +361,7 @@ fn build_shared(
         // Task ids continue after those of earlier runs, whose state is kept.
         next_task: AtomicU32::new(started.agents.last_task_number()),
         agents: started.agents,
+        turn_keeping: Mutex::default(),
     });
     let _ = started.slot.0.set(Arc::clone(&shared));
     (shared, started.bridge, started.root_agent)
@@ -268,29 +400,180 @@ async fn open_root(
     Some(root)
 }
 
+/// Closes what was asked before the restart and never answered: the waits were held in memory,
+/// so nothing can answer them any more. A request an agent moved on from counts as answered
+/// (records from before `permission_resolved`).
+fn close_unanswered(shared: &Shared) {
+    let (permissions, questions) = shared.emitter.with_history(unanswered);
+    for (agent, request_id) in permissions {
+        shared.emitter.emit(
+            &agent,
+            SessionEvent::PermissionWithdrawn {
+                request_id,
+                reason: "the daemon restarted before it was answered".into(),
+            },
+        );
+    }
+    for (agent, request_id) in questions {
+        shared
+            .emitter
+            .emit(&agent, SessionEvent::QuestionsAnswered { request_id });
+    }
+}
+
+/// An agent and the id of what it asked.
+type Ask = (String, u64);
+
+/// The permission requests and the question batches of `history` that nothing closed.
+fn unanswered(history: &[AgentEvent]) -> (Vec<Ask>, Vec<Ask>) {
+    let mut permissions: Vec<Ask> = Vec::new();
+    let mut questions: Vec<Ask> = Vec::new();
+    for event in history {
+        match &event.event {
+            SessionEvent::PermissionRequested { request_id, .. } => {
+                permissions.push((event.agent_id.clone(), *request_id));
+            }
+            SessionEvent::QuestionsAsked { request_id, .. } => {
+                questions.push((event.agent_id.clone(), *request_id));
+            }
+            SessionEvent::PermissionWithdrawn { request_id, .. }
+            | SessionEvent::PermissionResolved { request_id } => {
+                permissions.retain(|(_, id)| id != request_id);
+            }
+            SessionEvent::QuestionsAnswered { request_id } => {
+                questions.retain(|(_, id)| id != request_id);
+            }
+            SessionEvent::ToolStarted { .. }
+            | SessionEvent::ToolFinished { .. }
+            | SessionEvent::TurnCompleted { .. } => {
+                permissions.retain(|(agent, _)| *agent != event.agent_id);
+            }
+            _ => {}
+        }
+    }
+    (permissions, questions)
+}
+
+/// Whether a harness turn's tape waits to be taken up (`ratio.resume`).
+fn has_resume_tape(shared: &Shared) -> bool {
+    let harness = shared
+        .ratio_harness
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    harness
+        .as_ref()
+        .and_then(|harness| harness.watch.as_ref()?.resume_tape())
+        .is_some_and(|tape| tape.exists())
+}
+
+/// Tells that the turn a restart cut off failed.
+pub(super) fn fail_cut_off(shared: &Shared, message: &str) {
+    shared.emitter.emit(
+        ROOT_AGENT,
+        SessionEvent::TurnFailed {
+            message: message.into(),
+            stopped: None,
+            reason: None,
+        },
+    );
+}
+
 /// Brings a resumed session's root agent back to where the restart cut it off. Returns whether
-/// a turn the user had stopped is held, to go on when the session is resumed.
+/// a turn goes on: one the user had stopped, once the session is resumed, or one the restart cut
+/// off as it ran, at once. Then whether the cut-off turn has not been reported as failed yet,
+/// because a harness turn's tape may still finish it. `paths` are the journal and the saved conversation.
 fn restore_root(
     shared: &Shared,
     root: &mut Agent,
-    messages_path: &std::path::Path,
+    paths: (&std::path::Path, &std::path::Path),
     restart: Restart,
-) -> bool {
-    let Restart { cut_off, held } = restart;
+) -> (bool, bool) {
+    let Restart {
+        cut_off,
+        held,
+        running,
+        conversation,
+        fallback,
+        end_cut_off,
+    } = restart;
+    if let Some(message) = fallback {
+        shared
+            .emitter
+            .emit(ROOT_AGENT, SessionEvent::Notice { message });
+    }
     let is_held = held.is_some();
+    close_unanswered(shared);
+    // Whether the turn the restart cut off as it ran goes on, and whether the conversation a
+    // kept turn was restored from has to be saved as the turn boundary it never reached.
+    let (mut continued, mut again, mut unsaved) = (false, false, false);
+    let mut program = false;
     if let Some(held) = held {
-        let (messages, parts) = crate::stored::load(held.messages);
+        let (mut messages, parts) = crate::stored::load(held.messages);
+        // The copy a stop held has no open call. The rounds a turn kept as it ran may have one,
+        // when a tool was still running as the daemon went down: it gets a result that says
+        // what is known of it, and is not run again.
+        let unknown = close_kept_turn(shared, &mut messages, held.events);
+        if unknown > 0 {
+            shared.emitter.emit(
+                ROOT_AGENT,
+                SessionEvent::Notice {
+                    message: super::recover::unknown_notice(unknown),
+                },
+            );
+        }
         root.restore_recorded(messages, parts);
         // The turn goes on without a new manifest, so what it had loaded is told here.
         shared
             .emitter
             .with_history(|history| root.restore_gate(held.gate, history));
+    } else if let Some(kept) = running {
+        shared.drop_held_turn();
+        let (mut messages, parts) = crate::stored::load(kept.messages);
+        // A call the kept round had not finished gets a result that says what is known of it:
+        // the session runs none of them again.
+        let unknown = close_kept_turn(shared, &mut messages, kept.events);
+        let answered = super::recover::answered(&messages);
+        root.restore_recorded(messages, parts);
+        let before = shared
+            .emitter
+            .with_history(super::recover::continued_so_far);
+        program = shared.emitter.with_history(super::recover::ran_program);
+        if cut_off == CutOff::Running
+            && !end_cut_off
+            && !answered
+            && !program
+            && before < super::recover::MAX_CONTINUES
+        {
+            continued = true;
+            shared
+                .emitter
+                .with_history(|history| root.restore_gate(kept.gate, history));
+            // Told on its own: the times a turn went on are counted by this notice
+            // (`recover::continued_so_far`).
+            shared.emitter.emit(
+                ROOT_AGENT,
+                SessionEvent::Notice {
+                    message: super::recover::CONTINUED.to_owned(),
+                },
+            );
+            if unknown > 0 {
+                shared.emitter.emit(
+                    ROOT_AGENT,
+                    SessionEvent::Notice {
+                        message: super::recover::unknown_notice(unknown),
+                    },
+                );
+            }
+        } else {
+            // The turn ended (or is not taken up again): its rounds are the conversation now.
+            again = cut_off == CutOff::Running && !answered && !end_cut_off;
+            unsaved = true;
+            shared.controls.set_turn_message(None);
+        }
     } else {
         shared.drop_held_turn();
-        if let Some(messages) = std::fs::read_to_string(messages_path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-        {
+        shared.drop_running_turn();
+        if let Some(messages) = conversation {
             let (messages, parts) = crate::stored::load(messages);
             root.restore_recorded(messages, parts);
         }
@@ -311,18 +594,35 @@ fn restore_root(
     // A turn the restart cut off never finished; say so, so clients stop waiting for it. A
     // stopped turn whose conversation was kept has not ended: it goes on.
     let failure = match cut_off {
+        CutOff::Running if continued => None,
+        CutOff::Running if again && program => Some(CUT_OFF_PROGRAM),
+        CutOff::Running if again => Some(CUT_OFF_AGAIN),
         CutOff::Running => Some(CUT_OFF_RUNNING),
         CutOff::Stopped if !is_held => Some(CUT_OFF_STOPPED),
         CutOff::Stopped | CutOff::No => None,
     };
-    if let Some(message) = failure {
-        shared.emitter.emit(
-            ROOT_AGENT,
-            SessionEvent::TurnFailed {
-                message: message.into(),
-                stopped: None,
-            },
+    // A turn with no kept rounds may have a harness tape: it has not failed until that is
+    // known to be unusable.
+    let untold = failure == Some(CUT_OFF_RUNNING) && !unsaved && has_resume_tape(shared);
+    if let Some(message) = failure
+        && !untold
+    {
+        fail_cut_off(shared, message);
+    }
+    // After the turn's end is told, as a turn that ends by itself is saved.
+    if unsaved {
+        let (journal, messages_path) = paths;
+        let saved = save_messages(
+            shared,
+            journal,
+            messages_path,
+            root.messages(),
+            root.spans(),
+            false,
         );
+        if saved {
+            shared.drop_running_turn();
+        }
     }
     // A resume that no turn followed leaves no status behind.
     if cut_off == CutOff::No
@@ -350,14 +650,44 @@ fn restore_root(
         );
     }
     shared.agents.mark_interrupted(&interrupted);
-    is_held
+    (is_held || continued, untold)
+}
+
+/// Brings a kept turn's conversation in line with the journal before it is restored: every call
+/// its last round left open gets a result that says what is known of it, and calls the journal
+/// shows after the copy was written (`events`; a later keep failed) are told in a message at the
+/// end. Returns how many calls have an unknown outcome. The session runs none of them again.
+fn close_kept_turn(
+    shared: &Shared,
+    messages: &mut Vec<imperium_api::ChatMessage>,
+    events: Option<usize>,
+) -> usize {
+    let since = events.unwrap_or_default();
+    shared.emitter.with_history_since(since, |history, since| {
+        let mut unknown = super::recover::close_open_calls(messages, history);
+        if events.is_some() {
+            let later = super::recover::unrecorded_calls(history, since, messages);
+            if !later.is_empty() {
+                unknown += later.len();
+                messages.push(super::recover::unrecorded_message(&later));
+            }
+        }
+        unknown
+    })
 }
 
 /// Passes the user's answer to a permission request on. An answer to a request that was taken
 /// back (a program waited too long for it) is ignored, and a notice says so: the call was
 /// already denied.
 pub(super) fn respond(shared: &Shared, request_id: u64, decision: PermissionDecision) {
-    if shared.broker.resolve(request_id, decision) == Resolved::Late {
+    let resolved = shared.broker.resolve(request_id, decision);
+    // Every client closes the request, whoever answered it.
+    if resolved == Resolved::Answered {
+        shared
+            .emitter
+            .emit(ROOT_AGENT, SessionEvent::PermissionResolved { request_id });
+    }
+    if resolved == Resolved::Late {
         shared.emitter.emit(
             ROOT_AGENT,
             SessionEvent::Notice {
@@ -396,6 +726,9 @@ pub(super) fn serve_busy(
         Some(Command::SetModel { reply, .. } | Command::Compact { reply }) => {
             let _ = reply.send(Err(SwitchError::Busy));
         }
+        Some(Command::Declassify { reply }) => {
+            let _ = reply.send(Err(BUSY_DECLASSIFY.into()));
+        }
         Some(Command::SetHarness { reply, .. }) => {
             let _ = reply.send(Err(SwitchError::Busy));
         }
@@ -404,9 +737,11 @@ pub(super) fn serve_busy(
             false,
             "error: the session is running a turn; call the tool again when it ends".into(),
         ),
+        // The turn (or what runs before it) sees the request and ends; `reply` hears of it then.
+        Some(Command::CancelTurn { cause, reply }) => shared.controls.ask_cancel(cause, reply),
         // Every handle is gone and the session is stopped: its agents would wait forever, so
         // the turn is dropped (a restart reports it as cut off).
-        None if shared.controls.is_stopped() => return true,
+        None if shared.controls.is_stopped() || shared.controls.is_replaced() => return true,
         // Every handle is gone: nobody can answer, so deny what is pending.
         None => {
             *handles_open = false;
@@ -500,9 +835,16 @@ pub(super) async fn run_bridged_calls(
                         Some(Command::SetModel { reply, .. } | Command::Compact { reply }) => {
                             let _ = reply.send(Err(SwitchError::Busy));
                         }
+                        Some(Command::Declassify { reply }) => {
+                            let _ = reply.send(Err(BUSY_DECLASSIFY.into()));
+                        }
                         Some(Command::ApplyNextModel) => {}
                         Some(Command::SetHarness { reply, .. }) => {
                             let _ = reply.send(Err(SwitchError::Busy));
+                        }
+                        // A bridged call is no turn: there is none to cancel.
+                        Some(Command::CancelTurn { reply, .. }) => {
+                            let _ = reply.send(false);
                         }
                         // Every handle is gone: nobody can answer, so deny what is pending.
                         None => {
@@ -604,6 +946,7 @@ pub(super) async fn wait_for_model(
             Command::SetModel {
                 model: target,
                 reply,
+                ..
             } => {
                 let (root, fit) = first_model(shared, model, *target);
                 needs_model(false);
@@ -621,11 +964,44 @@ pub(super) async fn wait_for_model(
             Command::Compact { reply } => {
                 let _ = reply.send(Err(SwitchError::NoModel));
             }
+            Command::Declassify { reply } => {
+                let _ = reply.send(Err("this session has no model yet".into()));
+            }
             Command::RunTool(run) => bridge.finish(
                 &run.id,
                 false,
                 "error: this session has no model yet, so it cannot run tools".into(),
             ),
+            Command::CancelTurn { reply, .. } => {
+                let _ = reply.send(false);
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod unanswered_tests {
+    use super::*;
+
+    #[test]
+    fn only_what_nothing_closed_is_left_after_a_restart() {
+        let event = |event| AgentEvent {
+            agent_id: ROOT_AGENT.into(),
+            event,
+        };
+        let asked = |request_id| {
+            event(SessionEvent::QuestionsAsked {
+                request_id,
+                questions: Vec::new(),
+            })
+        };
+        let history = vec![
+            asked(1),
+            event(SessionEvent::QuestionsAnswered { request_id: 1 }),
+            asked(2),
+        ];
+        let (permissions, questions) = unanswered(&history);
+        assert!(permissions.is_empty());
+        assert_eq!(questions, [(ROOT_AGENT.to_string(), 2)]);
     }
 }

@@ -50,4 +50,6 @@ pub trait SafePoints: Send + Sync {
     /// A request is about to go out whose shortened conversation lacks these of the
     /// [`Self::required_references`]. Told before the model answers it, each time.
     fn references_left_out(&self, _references: &[String]) {}
+    /// A request is about to be fitted to its model's window, whichever conversation it is on.
+    fn before_fit(&self) {}
 }

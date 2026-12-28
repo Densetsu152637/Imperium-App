@@ -1,0 +1,24 @@
+finish-reserve/3 finish-reserve vectors-3 producer-target
+node root - 200,-,-,-,- 6 40
+node origin root -,-,-,-,- - -
+node department root 100,-,-,-,- 3 32
+node reviewer department -,-,-,-,- - -
+required final reviewer 60,0,0,1,0 0 0
+subject first-review reviewer final open - - -
+subject lookup origin - open final 60,0,0,1,0 8
+subject too-late origin - open final 60,0,0,1,0 17
+subject unknown-charge origin - open final ? 8
+subject unknown-time origin - open final 60,0,0,1,0 ?
+
+event producer-target/01 0 grant unbounded-charge unknown-charge 0,0,0,0,1 3,3,5,5 guarded | denied-producer-bound:final 0
+event producer-target/02 0 grant unbounded-time unknown-time 0,0,0,0,1 3,3,5,5 guarded | denied-producer-bound:final 0
+event producer-target/03 0 grant deadline too-late 0,0,0,0,1 3,3,5,5 guarded | denied-deadline:department 0
+event producer-target/04 0 grant review first-review 60,0,0,1,0 4,4,4,4 guarded | granted 0
+event producer-target/05 0 queue review | ready 0
+event producer-target/06 1 send review | sent 0
+event producer-target/07 1 grant tool lookup 0,0,0,0,1 3,3,5,5 guarded | denied-cap:department:tokens 0
+event producer-target/08 1 send tool | bad-binding 0
+event producer-target/09 1 ledger department | ledger:0,0,0,0,0/60,0,0,1,0/0,0,0,0,0/1/0/0 0
+event producer-target/10 2 forecast final 60,0,0,1,0 0 0 | duplicate 0
+event producer-target/11 3 receipt review reviewer producer-target/06 3 60,0,0,1,0 success | settled 1
+event producer-target/12 3 finish | complete 1

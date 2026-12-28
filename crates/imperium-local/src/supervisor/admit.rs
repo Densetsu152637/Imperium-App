@@ -1,6 +1,7 @@
 //! Admission: taking a slot, promotion past queued calls, and stepping a call forward.
 
 use super::*;
+use std::sync::OnceLock;
 use tokio::sync::TryAcquireError;
 
 /// Which admission path can load, and which can authorize recovery.
@@ -9,6 +10,8 @@ pub(super) enum AcquireMode {
     LoadedOnly,
     Automatic(Reason),
     UserTest,
+    /// A call that loads only if nothing loaded has to be swapped out for it.
+    NoSwap,
 }
 
 impl AcquireMode {
@@ -17,6 +20,7 @@ impl AcquireMode {
             Self::LoadedOnly => Reason::Call,
             Self::Automatic(reason) => reason,
             Self::UserTest => Reason::Request,
+            Self::NoSwap => Reason::Call,
         }
     }
 }
@@ -37,6 +41,11 @@ impl Supervisor {
         self.note_agent_model(holder, id);
         let priority = request.priority;
         let ticket = self.ticket(id, priority);
+        // A balanced pool is sized by it, also when another call loads the model first.
+        let need = self.note_need(id, holder, &request, cause);
+        if may_load && need > 0 {
+            lock(&self.state).set_need(ticket.seq, need);
+        }
         let max_wait = Duration::from_secs(self.launch(id).max_wait_s);
         let mut deadline = tokio::time::Instant::now() + max_wait;
         // Time spent waiting for a slot or for room, which the lease reports; loading the
@@ -54,6 +63,8 @@ impl Supervisor {
                 holder,
             },
             max_wait,
+            queued_since: OnceLock::new(),
+            keeps_conversation: need > 0,
             setting: if self.cpu_lane(id).is_some() {
                 "max_wait_s of its model-table row or settings, or runtime.llamacpp.max_wait_s"
             } else {
@@ -62,7 +73,7 @@ impl Supervisor {
         };
         let waiting = &adm.waiting;
         loop {
-            if matches!(mode, AcquireMode::Automatic(_))
+            if matches!(mode, AcquireMode::Automatic(_) | AcquireMode::NoSwap)
                 && let Some(problem) = self.recovery_problem(id)
             {
                 return Err(problem.into());
@@ -165,17 +176,28 @@ impl Supervisor {
             });
         let tokens = match (queued.tokens.take(), &pool.tokens) {
             (Some(tokens), _) => Some(tokens),
-            (None, Some(semaphore)) => Some(
-                self.take_tokens(adm, semaphore, queued.want, deadline)
-                    .await?,
-            ),
+            (None, Some(semaphore)) => {
+                let wait = (&*pool, semaphore, queued.want);
+                let Some(tokens) = self.take_tokens(adm, wait, deadline).await? else {
+                    *waited += queued_at.elapsed();
+                    return Ok(None);
+                };
+                Some(tokens)
+            }
             (None, None) => None,
         };
         adm.waiting.set(LocalWait::Slot);
-        let slot = tokio::time::timeout_at(deadline, Arc::clone(&pool.permits).acquire_owned())
-            .await
-            .map_err(|_| adm.too_long())?
-            .map_err(|_| self.closed_pool_error(adm.id))?;
+        let slot = tokio::time::timeout_at(deadline, Arc::clone(&pool.permits).acquire_owned());
+        let slot = tokio::select! {
+            slot = slot => slot
+                .map_err(|_| adm.too_long())?
+                .map_err(|_| self.closed_pool_error(adm.id))?,
+            // The model drains to restart: the tokens go back, and the call waits for it outside.
+            () = pool.turns.handed_back() => {
+                *waited += queued_at.elapsed();
+                return Ok(None);
+            }
+        };
         let granted = Granted {
             slot,
             tokens,
@@ -202,25 +224,33 @@ impl Supervisor {
     /// whose answer ends the calls it waits for (a subagent its root waits on), nothing would
     /// move again. A call that does not fit takes nothing; the trade-off is that a large call
     /// may wait while smaller ones keep fitting beside the running calls, bounded by its
-    /// `max_wait_s`.
+    /// `max_wait_s`. A balanced pool gives a call that has waited long its turn ([`Turns`]), and
+    /// has every waiting call leave (`None`) while the model drains to restart.
     async fn take_tokens(
         &self,
         adm: &Admission<'_>,
-        semaphore: &Arc<Semaphore>,
-        want: u32,
+        (pool, semaphore, want): (&SlotPool, &Arc<Semaphore>, u32),
         deadline: tokio::time::Instant,
-    ) -> Result<OwnedSemaphorePermit, AcquireError> {
+    ) -> Result<Option<OwnedSemaphorePermit>, AcquireError> {
+        let seq = adm.ticket.seq;
+        let since = *adm.queued_since.get_or_init(tokio::time::Instant::now);
+        let _place = pool.turns.wait(seq, since);
         loop {
             // Listen before looking, so a release between the two is not missed.
             let changed = self.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            match Arc::clone(semaphore).try_acquire_many_owned(want) {
-                Ok(tokens) => return Ok(tokens),
-                Err(TryAcquireError::Closed) => {
-                    return Err(self.closed_pool_error(adm.id).into());
+            if pool.turns.restarting() {
+                return Ok(None);
+            }
+            if pool.turns.may_take(seq) {
+                match Arc::clone(semaphore).try_acquire_many_owned(want) {
+                    Ok(tokens) => return Ok(Some(tokens)),
+                    Err(TryAcquireError::Closed) => {
+                        return Err(self.closed_pool_error(adm.id).into());
+                    }
+                    Err(TryAcquireError::NoPermits) => {}
                 }
-                Err(TryAcquireError::NoPermits) => {}
             }
             let now = tokio::time::Instant::now();
             if now >= deadline {
@@ -242,7 +272,7 @@ impl Supervisor {
         let swapping = tokio::time::timeout_at(deadline, swapping)
             .await
             .map_err(|_| adm.too_long())?;
-        self.restart_flagged(adm.id, swapping).await;
+        self.restart_for_call(adm.id, swapping).await;
         Ok(())
     }
 
@@ -265,6 +295,7 @@ impl Supervisor {
         let swapping = tokio::time::timeout_at(*deadline, swapping)
             .await
             .map_err(|_| adm.too_long())?;
+        self.size_balanced(adm.id);
         match self.plan(adm.model, adm.holder, priority, adm.ticket, adm.mode)? {
             Plan::Retry => Ok(LoadFlow::Retry),
             Plan::Load(load) => {
@@ -273,8 +304,8 @@ impl Supervisor {
                 } else {
                     LocalWait::SavingContext
                 });
-                Ok(LoadFlow::Done(
-                    self.swap_in(
+                let loaded = self
+                    .swap_in(
                         adm.model,
                         adm.holder,
                         adm.request,
@@ -282,10 +313,13 @@ impl Supervisor {
                         swapping,
                         adm.mode,
                     )
-                    .await
-                    .map(|lease| lease.with_wait(waited))
-                    .map_err(AcquireError::Failed),
-                ))
+                    .await;
+                Ok(match loaded {
+                    Ok(lease) => LoadFlow::Done(Ok(lease.with_wait(waited))),
+                    // A balanced pool that did not start goes back to one that did.
+                    Err(failed) if failed.smaller_pool => LoadFlow::Retry,
+                    Err(failed) => LoadFlow::Done(Err(AcquireError::Failed(failed.message))),
+                })
             }
             Plan::Wait { yielded } => {
                 drop(swapping);
@@ -335,14 +369,8 @@ impl Supervisor {
         }
         let protect = (priority == Priority::Background).then(|| lock(&self.background).hold);
         let (residents, _) = self.residents(state, &users, protect, Some(session));
-        let mut others: Vec<Resident> = residents.into_iter().filter(|r| r.id != id).collect();
-        if self.settings.max_swaps_per_min == 0 {
-            // Nothing may be swapped out for it: only the room left as it is counts.
-            for other in &mut others {
-                other.generating = true;
-            }
-        }
-        let room = arbiter::room_after_yield(self.budget(), &others);
+        let others = residents.into_iter().filter(|r| r.id != id).collect();
+        let room = self.left_once_yielded(self.budget(), others);
         let now = entry.placement;
         let Some(best) = self.placer_on(&model, backend, false)(room) else {
             return false;
@@ -416,8 +444,9 @@ impl Supervisor {
             return not_loaded();
         }
         // A growth whose running calls did not drain in time is called off first, so this call
-        // and those waiting with it go on with the pool as it is.
-        let called_off = self.call_off_stalled_growth(&mut state, id);
+        // and those waiting with it go on with the pool as it is. A balanced pool tries again.
+        let called_off =
+            self.settle_growth(&mut state, id) || self.call_off_stalled_growth(&mut state, id);
         // A call that needs the remembered pool keeps it remembered, also one that fits the pool
         // the model runs with; noted first, so the model is not moved to a pool it does not fit.
         if may_load
@@ -441,6 +470,14 @@ impl Supervisor {
                 self.changed.notify_waiters();
             }
             return Ok(step);
+        }
+        if Self::waits_for_growth(&state, id, ticket.seq) {
+            state.set_admitted(ticket.seq, true);
+            drop(state);
+            if called_off {
+                self.changed.notify_waiters();
+            }
+            return Ok(Step::Wait);
         }
         let step = self.take_or_queue(&mut state, id, holder, request, ticket.seq, behind);
         if called_off {
@@ -587,10 +624,13 @@ impl Supervisor {
         // The permits are taken (or the call queued) under the lock, so the model cannot be
         // swapped out between finding it and using it. Tokens come first, then the slot.
         let reservation = pool.reservation(request);
-        let tokens = pool
-            .tokens
-            .as_ref()
-            .map(|tokens| Arc::clone(tokens).try_acquire_many_owned(reservation.tokens));
+        let tokens = pool.tokens.as_ref().map(|tokens| {
+            if !pool.turns.may_take(seq) {
+                // An older call has waited long: its turn comes first.
+                return Err(TryAcquireError::NoPermits);
+            }
+            Arc::clone(tokens).try_acquire_many_owned(reservation.tokens)
+        });
         let step = match tokens {
             Some(Err(_)) if priority == Priority::Interactive => {
                 Step::Queued(Queued::new(pool, None, &reservation))
@@ -660,6 +700,11 @@ struct Admission<'a> {
     mode: AcquireMode,
     waiting: Waiting<'a>,
     max_wait: Duration,
+    /// Since when it waits for tokens, also when it left the queue meanwhile.
+    queued_since: OnceLock<tokio::time::Instant>,
+    /// The error says the conversation is kept: its model's pool is balanced, where one call may
+    /// wait for all the others.
+    keeps_conversation: bool,
     /// The setting that sets `max_wait`, named in the error when the wait runs out.
     setting: &'static str,
 }
@@ -667,8 +712,14 @@ struct Admission<'a> {
 impl Admission<'_> {
     /// The error for a call that waited past `max_wait`.
     fn too_long(&self) -> String {
+        let kept = if self.keeps_conversation {
+            ". The conversation is kept: send the message again once the replies running on the \
+             model are done"
+        } else {
+            ""
+        };
         format!(
-            "waited {} s for a slot on local model {} or for room to load it ({})",
+            "waited {} s for a slot on local model {} or for room to load it ({}){kept}",
             self.max_wait.as_secs(),
             self.id,
             self.setting

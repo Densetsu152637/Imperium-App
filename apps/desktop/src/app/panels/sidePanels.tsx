@@ -6,7 +6,7 @@ import type { PanelSpec } from "../../layout/Columns";
 import { localEnabled } from "../../models/localModels";
 import { AgentsPanel } from "../../panels/AgentsPanel";
 import { ApprovalsPanel } from "../../panels/ApprovalsPanel";
-import { waitingApprovals } from "../../sessions/approvals";
+import { waitingItems } from "../../sessions/waiting";
 import { approvalEffects } from "../../sessions/toolEffects";
 import { BrowserPanel } from "../../panels/BrowserPanel";
 import { FilesPanel } from "../../panels/FilesPanel";
@@ -14,18 +14,27 @@ import { ModelsPanel } from "../../panels/ModelsPanel";
 import { PreviewPanel } from "../../panels/PreviewPanel";
 import { ResourcesPanel } from "../../panels/ResourcesPanel";
 import { ReviewPanel } from "../../panels/ReviewPanel";
+import { SchedulesPanel } from "../../panels/SchedulesPanel";
 import { TelemetryPanel } from "../../panels/TelemetryPanel";
 import { UsagePanel } from "../../panels/UsagePanel";
 import { WorktreesPanel } from "../../panels/WorktreesPanel";
+import { WorkflowTree } from "../../workflows/WorkflowTree";
 import { TerminalPanel } from "../../terminal/TerminalPanel";
 import type { PanelCtx } from "./context";
 
-/** The approvals waiting for the user's answer. */
-export const approvalsPanel = ({ state, workspace }: PanelCtx): PanelSpec => ({
+/** Everything waiting for the user's answer, from every session. The id stays `approvals` so
+ * saved layouts still load. */
+export const approvalsPanel = ({ state, actions, workspace }: PanelCtx): PanelSpec => ({
   id: "approvals",
-  title: `Approvals (${waitingApprovals(state.data.approvals).length})`,
+  title: `Waiting on you (${waitingItems(state.store.sessions, state.data.approvals).length})`,
   body: (
     <ApprovalsPanel
+      items={waitingItems(state.store.sessions, state.data.approvals)}
+      onOpenSession={actions.selectSession}
+      onSessionRespond={actions.respond}
+      onSessionAlwaysAllow={actions.alwaysAllow}
+      onSessionAnswer={actions.answer}
+      toolEffectsOf={state.toolEffectsOf}
       approvals={state.data.approvals}
       onRespond={workspace.respondToApproval}
       onDismiss={workspace.dismissApproval}
@@ -42,9 +51,20 @@ const agentsPanel = ({ state, actions }: PanelCtx): PanelSpec => {
   return {
     id: "agents",
     title: "Agents",
-    body: (
+    // A workflow run shows its tree; a daemon without workflows never marks a session as one.
+    body: session?.summary.workflow ? (
+      <WorkflowTree
+        key={session.summary.session_id}
+        client={client}
+        sessionId={session.summary.session_id}
+        summary={session.summary}
+        openAgent={viewedTask ? openAgent : null}
+        onOpen={selected ? (agentId) => showAgent(agentId === openAgent ? null : agentId) : undefined}
+      />
+    ) : (
       <AgentsPanel
         session={session}
+        client={client}
         openAgent={viewedTask ? openAgent : null}
         onOpen={selected ? (agentId) => showAgent(agentId === openAgent ? null : agentId) : undefined}
         onResume={client && selected ? resumeAgent : undefined}
@@ -80,6 +100,7 @@ export const sidePanels = (ctx: PanelCtx): PanelSpec[] => {
     ...daemonPanels(ctx),
     { id: "preview", title: "Preview", body: <PreviewPanel session={session} /> },
     { id: "browser", title: "Browser", body: <BrowserPanel session={session} client={client} /> },
+    { id: "schedules", title: "Schedules", body: <SchedulesPanel client={client} environments={ctx.state.envs.environments} approvals={ctx.state.data.approvals} onOpenSession={ctx.actions.selectSession} /> },
     { id: "files", title: "Files", body: <FilesPanel model={files} client={client} onNewSession={ctx.actions.newSessionView} />, menu: filesMenu(files) },
     { id: "terminal", title: "Terminal", body: <TerminalPanel sessionId={selected} client={client} onNewSession={ctx.actions.newSessionView} /> },
   ];

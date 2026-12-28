@@ -80,9 +80,9 @@ test("two changes of view in one task overlap without an error", async ({ page }
   await sections.evaluate((nav) => {
     const byName = (name: string) => [...nav.querySelectorAll("button")].find((button) => button.textContent?.trim() === name);
     byName("Appearance")?.click();
-    byName("Chat")?.click();
+    byName("General")?.click();
   });
-  await expect(settings.getByRole("heading", { name: "Chat" })).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "General", level: 2 })).toBeVisible();
   // An unhandled rejection is reported a task or two later.
   await page.waitForTimeout(300);
   expect(errors).toEqual([]);

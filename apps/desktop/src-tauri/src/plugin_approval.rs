@@ -987,6 +987,7 @@ mod tests {
             harnesses: vec![],
             required_secrets: vec![],
             missing_secrets: vec![],
+            team: None,
         }
     }
 
@@ -1492,6 +1493,7 @@ mod agent_target_tests {
             harnesses: vec![],
             required_secrets: vec![],
             missing_secrets: vec![],
+            team: None,
         };
         let plugins = [plugin.clone()];
         assert_eq!(

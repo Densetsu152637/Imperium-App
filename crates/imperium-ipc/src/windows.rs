@@ -11,6 +11,7 @@ mod dll;
 mod elevate;
 mod hello;
 mod links;
+pub(crate) mod power;
 mod process;
 pub mod replace;
 mod reveal;

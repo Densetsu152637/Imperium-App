@@ -38,6 +38,9 @@ IDENTIFIER_BODY = "[A-Za-z][A-Za-z0-9]*(_[A-Za-z0-9]+)*"
 IDENTIFIER_PATTERN = "^" + IDENTIFIER_BODY + "$"
 
 RELATIONS = frozenset({"==", "!=", "<", "<=", ">", ">="})
+# The spelled relations, for a shell line where `<` and `>` are not safe. Each is read only as
+# the whole expression.
+SPELLED = {"Eq": "==", "Ne": "!=", "Lt": "<", "Le": "<=", "Gt": ">", "Ge": ">="}
 
 # Binding powers: `+ -` 10, `* /` and implicit multiplication 20, prefix minus 25, `^` 31 (right
 # associative, so its right side is parsed at 30), prefix square root 35, postfix `!` 40.
@@ -490,6 +493,19 @@ class Parser:
             return tok.kind in ("id", "sqrt") or (tok.kind == "op" and tok.value == "(")
         return prev.kind == "op" and prev.value == ")" and tok.kind == "op" and tok.value == "("
 
+    def spelled(self):
+        """`Lt(a, b)` at the start of an expression, as the tree of `a < b`."""
+        tok = self.advance()
+        self.expect("(")
+        left = self.expr(0, 0)
+        if self.peek().kind == "op" and self.peek().value == ")":
+            raise fail(f"'{tok.value}(a, b)' is a relation: it takes two sides", tok.pos)
+        self.expect(",")
+        right = self.expr(0, 0)
+        self.expect(")")
+        self.count(tok.pos)
+        return Rel(SPELLED[tok.value], left, right, tok.pos)
+
     def prefix(self, depth: int):
         tok = self.advance()
         kind = tok.kind
@@ -534,6 +550,8 @@ class Parser:
             return Sym(name, tok.pos)
         if name in CONSTANTS:
             raise fail(f"'{name}' is a constant, not a function: write '{name}*(...)'", tok.pos)
+        if name in SPELLED:
+            raise fail(f"'{name}(a, b)' is a relation: it must be the whole expression", tok.pos)
         function = FUNCTIONS.get(name)
         if function is None:
             known = ", ".join(sorted(FUNCTIONS))
@@ -579,6 +597,14 @@ class Parser:
         return Seq(tuple(items), open_tok.pos)
 
 
+def is_spelled(toks: list[Token]) -> bool:
+    """Whether the expression starts as `Lt(...)` or one of its kind."""
+    first = toks[0]
+    if first.kind != "id" or first.value not in SPELLED:
+        return False
+    return toks[1].kind == "op" and toks[1].value == "("
+
+
 def check_shape(items: list, pos: int) -> None:
     """A list is flat, or a rectangular matrix of flat rows: no ragged rows, no third level."""
     rows = [item for item in items if isinstance(item, Seq)]
@@ -601,9 +627,12 @@ def parse_stats(text: str) -> Parsed:
         raise fail("the expression is empty", 0)
     toks = tokenize(text)
     parser = Parser(toks)
-    root = parser.expr(0, 0)
+    if is_spelled(toks):
+        root = parser.spelled()
+    else:
+        root = parser.expr(0, 0)
     tok = parser.peek()
-    if tok.kind == "op" and tok.value in RELATIONS:
+    if tok.kind == "op" and tok.value in RELATIONS and not isinstance(root, Rel):
         parser.advance()
         right = parser.expr(0, 0)
         parser.count(tok.pos)

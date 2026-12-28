@@ -10,8 +10,15 @@ mod auto_merge;
 mod browser;
 mod browser_takeover;
 mod daemon;
+mod declassify;
+mod file_write;
+mod harness_approval;
+mod microphone;
 mod mod_frames;
+mod mod_latch;
 mod plugin_approval;
+mod pool_indicator;
+mod quit_menu;
 mod remote_servers;
 mod reveal;
 mod runtime_call;
@@ -19,6 +26,8 @@ mod session_erase;
 mod store;
 mod terminal;
 mod update;
+mod upload;
+mod webview2_policy;
 mod window_glass;
 
 use tauri::Manager;
@@ -155,16 +164,17 @@ fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if matches!(event, tauri::WindowEvent::Destroyed) {
         terminal::window_closed(window.app_handle(), window.label());
         remote_servers::window_closed(window.app_handle(), window.label());
+        upload::window_closed(window.app_handle(), window.label());
+    }
+    // The paths of a drop are recorded here, from the window's own event (see `upload`).
+    if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+        upload::dropped(window.app_handle(), window.label(), paths);
     }
     // Closing the main window quits the app, taking any detached panel windows with it
     // (they are not docked, so they reopen at the next start). Exiting here runs the
-    // `RunEvent::Exit` handling below.
-    if window.label() == "main"
-        && matches!(
-            event,
-            tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
-        )
-    {
+    // `RunEvent::Exit` handling below. It waits for the window to be destroyed: on a close
+    // request the page first asks about unsaved files.
+    if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
         window.app_handle().exit(0);
     }
 }
@@ -184,7 +194,10 @@ fn main() {
         eprintln!("could not narrow the DLL search path: {error}");
     }
     let background = update::background();
-    tauri::Builder::default()
+    // What refuses both native relays, shared (see `mod_latch`).
+    let latch = mod_latch::ModLatch::new();
+    quit_menu::install(tauri::Builder::default())
+        .plugin(microphone::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -196,33 +209,44 @@ fn main() {
         )
         .manage(daemon::DaemonControl::default())
         .manage(remote_servers::RemoteServers::default())
+        // The files chosen or dropped for upload to a server.
+        .manage(upload::Uploads::default())
         // The app's own environment, read at start (see `plugin_approval`).
         .manage(plugin_approval::Guard::capture())
         // The connection the Browser panel's takeover goes through (see `browser_takeover`).
         .manage(browser_takeover::Takeover::default())
         // The relay that carries terminal traffic for the windows (see `terminal`).
-        .manage(terminal::Relay::new())
+        .manage(terminal::Relay::new(latch.clone()))
+        // The relay that saves files, refused together with terminals (see `file_write`).
+        .manage(file_write::FileRelay::new(latch))
         // The trusted mods' modules the daemon vouched for in this run (see `mod_frames`).
         .manage(mod_frames::TrustedMods::default())
         .register_uri_scheme_protocol(mod_frames::SCHEME, |context, request| {
             mod_frames::serve(context.app_handle(), request)
         })
+        .manage(pool_indicator::Indicator::default())
         .setup(move |app| {
             if !background {
                 open_windows(app)?;
             }
             update::setup(app.handle());
+            pool_indicator::follow(app.handle().clone());
             Ok(())
         })
         .on_window_event(on_window_event)
         .invoke_handler(tauri::generate_handler![
             browser::open_external,
+            pool_indicator::pool_indicator,
             daemon::daemon_endpoint,
             remote_servers::remote_profiles,
             remote_servers::remote_test,
             remote_servers::remote_open,
             remote_servers::remote_call,
             remote_servers::remote_close,
+            upload::upload_choose,
+            upload::upload_dropped,
+            upload::upload_send,
+            upload::upload_cancel,
             daemon::daemon_status,
             daemon::daemon_start,
             daemon::daemon_stop,
@@ -241,11 +265,16 @@ fn main() {
             update::update_install_now,
             update::update_switch_install,
             plugin_approval::plugin_approve,
+            harness_approval::harness_approve,
             auto_merge::auto_merge_enable,
+            declassify::declassify_conversation,
             runtime_call::runtime_user_call,
             session_erase::session_erase,
             browser_takeover::browser_control,
             browser_takeover::browser_act,
+            browser_takeover::browser_pane,
+            browser_takeover::browser_cookies_opt_out,
+            browser_takeover::browser_clear_data,
             terminal::terminal_open,
             terminal::terminal_attach,
             terminal::terminal_detach,
@@ -253,6 +282,12 @@ fn main() {
             terminal::terminal_resize,
             terminal::terminal_close,
             terminal::terminal_list,
+            file_write::files_write,
+            file_write::projects_trust,
+            file_write::lang_resume,
+            file_write::lang_request,
+            file_write::lang_keep_paused,
+            file_write::projects_untrust,
             mod_frames::mod_load_trusted,
             reveal::reveal_file,
             window_glass::window_glass,

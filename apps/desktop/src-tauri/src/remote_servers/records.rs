@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use imperium_client::SpkiPin;
 use imperium_config::{AutoSecrets, Paths, SecretName, SecretStore, ssh_server::SshServerFolder};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
 
 const LIMIT: u64 = 16 * 1024;
 const RECORD_ERROR: &str = "Could not read the saved server profile.";
@@ -40,18 +39,9 @@ impl ServerProfile {
             return Ok(None);
         };
         let pin: SpkiPin = pin.parse().map_err(|_| INVALID)?;
-        let identity =
-            serde_json::to_vec(&("tls", &self.name, url, pin.to_string())).map_err(|_| INVALID)?;
-        // 160 bits: a secret name holds at most 64 characters.
-        let id: String = Sha256::digest(identity)
-            .iter()
-            .take(20)
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        format!("remote.desktop.{id}")
-            .parse()
+        imperium_config::desktop_server_secret(&self.name, url, &pin.to_string())
             .map(Some)
-            .map_err(|_| INVALID)
+            .ok_or(INVALID)
     }
 
     fn validate(&mut self) -> Result<(), &'static str> {

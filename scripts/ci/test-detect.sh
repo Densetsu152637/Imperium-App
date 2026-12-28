@@ -129,6 +129,27 @@ printf 'x\n' > Cargo.lock
 git add Cargo.lock
 git commit -qm lock
 expect "an edit of a watched file" true "$(presence "$(git rev-parse HEAD~1)")"
+for watched in file_write webview2_policy; do
+  mkdir -p apps/desktop/src-tauri/src
+  printf 'x\n' > "apps/desktop/src-tauri/src/$watched.rs"
+  git add apps
+  git commit -qm "$watched"
+  expect "an edit of $watched.rs" true "$(presence "$(git rev-parse HEAD~1)")"
+done
+for watched in editor/save.ts files/bridge.ts panels/FilesPanel.tsx; do
+  mkdir -p "apps/desktop/src/$(dirname "$watched")"
+  printf 'x\n' > "apps/desktop/src/$watched"
+  git add apps
+  git commit -qm "$watched"
+  expect "an edit of $watched" true "$(presence "$(git rev-parse HEAD~1)")"
+done
+for watched in imperium-lsp/src/client.rs imperium-core/src/lang/mod.rs imperium-core/src/rpc/lang.rs; do
+  mkdir -p "crates/$(dirname "$watched")"
+  printf 'x\n' > "crates/$watched"
+  git add crates
+  git commit -qm "$watched"
+  expect "an edit of $watched" true "$(presence "$(git rev-parse HEAD~1)")"
+done
 expect "an unreadable base" true "$(presence deadbeefdeadbeefdeadbeefdeadbeefdeadbeef)"
 expect "no base" true "$(presence "")"
 
@@ -230,6 +251,10 @@ expect "the media job ignores the CAS sidecar" false "$(output python)"
 mkdir -p sidecars/media
 printf '[project]\n' > sidecars/media/pyproject.toml
 expect "the media sidecar" true "$(output python)"
+expect "no real speech pipeline" false "$(output python_media_models)"
+mkdir -p sidecars/media/src/imperium_media/pipelines
+: > sidecars/media/src/imperium_media/pipelines/kokoro.py
+expect "the real speech pipeline" true "$(output python_media_models)"
 
 # The code output: a pull request or merge group whose every changed path is documentation skips
 # the build and test jobs; anything else, a push, or a diff that cannot be read runs them.
@@ -386,6 +411,7 @@ change() { # change <path> <content>: commit one file on top of the current head
   git commit -qm "edit $1"
 }
 change sidecars/cas/src.py x
+expect "a CAS sidecar edit skips the speech model job" false "$(pr_output python_media_models "$before" pull_request experimental '[]')"
 expect "a CAS sidecar edit runs python-cas" true "$(pr_output python_cas "$before" pull_request experimental '[]')"
 change scripts/limited.sh x
 expect "an edit of a script the CAS checks run through runs python-cas" true "$(pr_output python_cas "$before" pull_request experimental '[]')"
@@ -417,6 +443,10 @@ expect "a desktop shell edit runs Windows" true "$(pr_output windows "$before" p
 change scripts/ci/gate.sh x
 expect "a CI script edit runs Windows" true "$(pr_output windows "$before" pull_request experimental '[]')"
 expect "a CI script edit runs python-cas (detect.sh and ci.yml are the listed CI paths only)" false "$(pr_output python_cas "$before" pull_request experimental '[]')"
+change sidecars/cas.lock.json x
+expect "an edit of the CAS pin runs python-cas" true "$(pr_output python_cas "$before" pull_request experimental '[]')"
+change scripts/sync-cas.mjs x
+expect "an edit of the CAS sync script runs python-cas" true "$(pr_output python_cas "$before" pull_request experimental '[]')"
 change scripts/ci/detect.sh x
 expect "an edit of detect.sh runs python-cas" true "$(pr_output python_cas "$before" pull_request experimental '[]')"
 expect "an edit of detect.sh runs the web job" true "$(pr_output web "$before" pull_request experimental '[]')"
@@ -449,7 +479,8 @@ for base in experimental main; do
 done
 
 # The protocol check: a pull request into a release train that touches Rust code or the generated
-# types, never a documentation or web change, and not the train's own pull request (full suites).
+# types, never a documentation or web change, and always on the train's own pull request: node pull
+# requests start no CI, and only this mode removes the generated types before comparing them.
 protocol() { # protocol <diff base> <base ref> <head ref>
   DIFF_BASE="$1" BASE_REF="$2" HEAD_REF="$3" bash "$here/detect-train.sh" coverage |
     sed -n 's/^protocol=//p'
@@ -467,8 +498,10 @@ done
 expect "a missing diff runs the protocol check" true "$(protocol "" release/0.2.545 node)"
 expect "an unreadable diff runs the protocol check" true \
   "$(protocol 0000000000000000000000000000000000000000 release/0.2.545 node)"
-expect "the train's own pull request does not run the light protocol check" false \
-  "$(protocol "" main release/0.2.545)"
+for base in experimental main; do
+  expect "a release train into $base runs the protocol check" true "$(protocol "" "$base" release/0.2.545)"
+  expect "a direct pull request into $base leaves it to the Rust suite" false "$(protocol "" "$base" node)"
+done
 before="$(git rev-parse HEAD)"
 git mv crates/imperium-limits/src/lib.rs docs/old-limits.md
 git commit -qm "move a security path"
@@ -538,6 +571,70 @@ expect "the bundle check re-runs on a base change" true "$(
   grep -qF -- '    types: [opened, synchronize, reopened, ready_for_review, edited]' \
     "$here/../../.github/workflows/bundle-check.yml" && echo true || echo false
 )"
+# A pull request into a release train starts no hosted CI; one moved out of the train does.
+for workflow in ci bundle-check kani macos-cli-path; do
+  file="$here/../../.github/workflows/$workflow.yml"
+  trigger="$(sed -n '/^  pull_request:/,/^[^ #]/p' "$file")"
+  expect "$workflow.yml ignores pull requests into a release train" true "$(
+    grep -qF -- "    branches-ignore: ['release/**']" <<< "$trigger" && echo true || echo false
+  )"
+  expect "$workflow.yml starts on a base change" true "$(
+    grep -qE -- '^    types: \[opened, synchronize, reopened, (.*, )?edited(, .*)?\]' <<< "$trigger" &&
+      echo true || echo false
+  )"
+done
+for workflow in phone presence-live searxng-live skill-corpus advisories github-live lookup-packs; do
+  trigger="$(sed -n '/^  pull_request:/,/^[^ #]/p' "$here/../../.github/workflows/$workflow.yml")"
+  expect "$workflow.yml starts on a base change" true "$(
+    grep -qE -- '^    types: \[opened, synchronize, reopened, (.*, )?edited(, .*)?\]' <<< "$trigger" &&
+      echo true || echo false
+  )"
+done
+# The path-limited checks decide in a job: a paths: filter misses files of a large train.
+for workflow in bundle-check kani macos-cli-path; do
+  file="$here/../../.github/workflows/$workflow.yml"
+  expect "$workflow.yml has no paths filter" false "$(grep -qE '^ +paths:' "$file" && echo true || echo false)"
+  expect "$workflow.yml decides by paths-changed.sh" true "$(
+    grep -qF -- 'bash scripts/ci/paths-changed.sh' "$file" &&
+      grep -qF -- "needs.changes.outputs.run == 'true'" "$file" && echo true || echo false
+  )"
+done
+# paths_run <event> <base_ref> <head_ref>: the answer for HEAD's diff against its first parent.
+paths_run() {
+  EVENT_NAME="$1" BASE_REF="$2" HEAD_REF="$3" GITHUB_OUTPUT=/dev/stdout \
+    bash "$here/paths-changed.sh" 'watched/*' 'exact.txt' 2> /dev/null
+}
+paths_repo="$(mktemp -d)"
+(
+  cd "$paths_repo"
+  git init -q
+  git config user.email t@example.invalid
+  git config user.name t
+  git commit -q --allow-empty -m base
+  git commit -q --allow-empty -m empty
+)
+pushd "$paths_repo" > /dev/null
+expect "an unchanged path does not run" run=false "$(paths_run pull_request experimental feat/x)"
+expect "a train into experimental runs" run=true "$(paths_run pull_request experimental release/0.2.550)"
+expect "a train into main runs" run=true "$(paths_run pull_request main release/0.2.550)"
+expect "a manual or scheduled run runs" run=true "$(paths_run workflow_dispatch '' '')"
+mkdir -p watched/deep
+: > watched/deep/file
+git add -A
+git commit -qm watched
+expect "a nested watched file runs" run=true "$(paths_run pull_request experimental feat/x)"
+git mv watched/deep/file other
+git commit -qm moved
+expect "a file moved out of a watched path runs" run=true "$(paths_run pull_request experimental feat/x)"
+: > not-exact.txt
+git add -A
+git commit -qm other
+expect "another file does not run" run=false "$(paths_run pull_request experimental feat/x)"
+git checkout -q --orphan root
+git commit -qm root
+expect "an unreadable diff runs" run=true "$(paths_run pull_request experimental feat/x)"
+popd > /dev/null
+rm -rf "$paths_repo"
 full="steps.train.outputs.full == 'true' || "
 expect "ci.yml takes light and full from the branches alone" true \
   "$(wired 'bash scripts/ci/detect-train.sh coverage >> "$GITHUB_OUTPUT"')"

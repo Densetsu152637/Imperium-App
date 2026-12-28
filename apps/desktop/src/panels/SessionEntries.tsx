@@ -2,19 +2,21 @@
 // the session panel and a subagent's view (AgentView) both draw with them.
 
 import { GitBranch } from "lucide-react";
-import { useState } from "react";
-import type { PermissionDecision, PermissionRule, Plan, Question } from "@imperium/protocol";
-import { describeRule } from "../components/PermissionsEditor";
+import { useId, useState } from "react";
+import type { BrowserSiteChoice, PermissionDecision, PermissionRule, Plan, Question } from "@imperium/protocol";
+import { describeRule } from "../components/PermissionsEditor.tsx";
 import { ApprovalCard, Badge, Notice, ThinkingBlock, ToolCall, type AlwaysChoice, type ApprovalDecision } from "@imperium/ui";
-import { IconButton } from "../components/IconButton";
-import { describeOutcome, formatCost, formatCount, type Entry } from "@imperium/client";
-import { SentAttachments } from "../components/AttachmentChips";
-import { COMMENT_TARGET } from "./CommentLayer";
-import { TranscriptMarkdown } from "./FileLink";
-import { steeredLabel } from "../sessions/queue";
-import { ModelName } from "../components/ModelName";
-import { toolEffectsScope } from "../components/ToolEffectsNote";
-import { agentEffects, type ToolEffects } from "../sessions/toolEffects";
+import { IconButton } from "../components/IconButton.tsx";
+import { describeOutcome, escapeHidden, formatCost, formatCount, splitSummary, type Entry } from "@imperium/client";
+import { SentAttachments } from "../components/AttachmentChips.tsx";
+import { COMMENT_TARGET } from "./CommentLayer.tsx";
+import { PlanReviewView } from "./PlanReview.tsx";
+import { TranscriptMarkdown } from "./FileLink.tsx";
+import { steeredLabel } from "../sessions/queue.ts";
+import { ModelName } from "../components/ModelName.tsx";
+import { SpeakButton } from "./SpeakButton.tsx";
+import { toolEffectsScope } from "../components/ToolEffectsNote.tsx";
+import { agentEffects, type ToolEffects } from "../sessions/toolEffects.ts";
 
 /** A batch of questions from the agent; each starts at its recommended answer. */
 function QuestionsView({
@@ -25,7 +27,9 @@ function QuestionsView({
   onAnswer: (requestId: number, answers: string[]) => void;
 }) {
   const [answers, setAnswers] = useState<string[]>(() => entry.questions.map((question: Question) => question.recommended));
-  const inputId = `question-${entry.requestId}`;
+  // Not from the request id: Waiting on you and the session draw the same batch at once, and a
+  // repeated id leaves the second field without its label.
+  const inputId = useId();
   const setAnswer = (index: number, value: string) =>
     setAnswers((all) => all.map((answer, at) => (at === index ? value : answer)));
   return (
@@ -142,33 +146,50 @@ function PermissionView({
 }: {
   entry: PermissionEntry;
   capped: boolean;
-  onRespond: (requestId: number, decision: PermissionDecision) => void;
+  onRespond: (requestId: number, decision: PermissionDecision, siteChoice?: BrowserSiteChoice) => void;
   onAlwaysAllow?: (requestId: number, rule: PermissionRule) => void;
   agentName: (agentId: string) => string;
   toolEffects?: ToolEffects;
 }) {
-  const { requestId, agentId } = entry;
+  const { requestId, agentId, site } = entry;
+  // A worker wrote its request's arguments: hidden characters are made visible.
+  const { headline, body } = splitSummary(entry.worker ? escapeHidden(entry.summary) : entry.summary);
+  // A website question has its own answers; rules and session allowances never apply to it.
+  const offers = (choice: BrowserSiteChoice) => site?.choices.includes(choice) ?? false;
+  const siteAlways: AlwaysChoice[] = [];
+  if (site && offers("always")) {
+    siteAlways.push({ label: `Always allow ${site.pattern}`, description: "Saved for this site until you remove it in Settings.", onSelect: () => onRespond(requestId, "allow", "always") });
+  }
+  if (site && offers("never")) {
+    siteAlways.push({ label: `Never allow ${site.pattern}`, description: "Refuses this call and every later one on this site until you remove it in Settings.", onSelect: () => onRespond(requestId, "deny", "never") });
+  }
   return (
     <ApprovalCard
       label="Permission request"
       origin={
-        agentId !== "root" && (
-          <Badge tone="accent" title={agentId}>
-            {agentName(agentId)}
-          </Badge>
+        (agentId !== "root" || entry.worker) && (
+          <>
+            {agentId !== "root" && (
+              <Badge tone="accent" title={agentId}>
+                {agentName(agentId)}
+              </Badge>
+            )}
+            {entry.worker && <Badge tone="accent">on {escapeHidden(entry.worker)}</Badge>}
+          </>
         )
       }
       summary={
         <>
-          Allow <strong>{entry.summary}</strong>?
+          Allow <strong>{headline}</strong>?
         </>
       }
+      command={body}
       scope={entry.answered ? undefined : toolEffectsScope(agentEffects(agentId, toolEffects))}
-      always={alwaysChoices(entry, capped, onRespond, onAlwaysAllow)}
+      always={site ? siteAlways : alwaysChoices(entry, capped, onRespond, onAlwaysAllow)}
       answered={entry.answered ? cardOutcome(entry) : null}
       decisionText={entry.answered ? describeOutcome(entry) : undefined}
-      onAllow={() => onRespond(requestId, "allow")}
-      onDeny={() => onRespond(requestId, "deny")}
+      onAllow={() => onRespond(requestId, "allow", offers("allow_once") ? "allow_once" : undefined)}
+      onDeny={() => onRespond(requestId, "deny", offers("deny_once") ? "deny_once" : undefined)}
       onDenyWithComment={
         entry.options?.includes("deny_with_comment") ? (comment) => onRespond(requestId, { deny: { comment } }) : undefined
       }
@@ -195,7 +216,7 @@ export function EntryView({
   capped?: boolean;
   /** What the own tools of the session's harness can do, said on the main agent's permission requests; a subagent's say it is not known. */
   toolEffects?: ToolEffects;
-  onRespond: (requestId: number, decision: PermissionDecision) => void;
+  onRespond: (requestId: number, decision: PermissionDecision, siteChoice?: BrowserSiteChoice) => void;
   onAlwaysAllow?: (requestId: number, rule: PermissionRule) => void;
   onAnswer: (requestId: number, answers: string[]) => void;
   onOpenAgent?: (agentId: string) => void;
@@ -237,6 +258,7 @@ export function EntryView({
       return (
         <div className="message assistant prose" {...{ [COMMENT_TARGET]: "" }}>
           {branch("Branch from here: continue a copy of the conversation up to this reply")}
+          <SpeakButton event={entry.event} text={entry.text} />
           {rendered ? <TranscriptMarkdown>{entry.text}</TranscriptMarkdown> : <pre>{entry.text}</pre>}
         </div>
       );
@@ -264,6 +286,8 @@ export function EntryView({
       return (
         <PermissionView entry={entry} capped={capped} onRespond={onRespond} onAlwaysAllow={onAlwaysAllow} agentName={agentName} toolEffects={toolEffects} />
       );
+    case "plan_review":
+      return <PlanReviewView entry={entry} />;
     case "questions":
       return <QuestionsView entry={entry} onAnswer={onAnswer} />;
     case "turn":
@@ -278,6 +302,19 @@ export function EntryView({
         <Notice tone="danger" title="Turn failed" className="entry-notice">
           {entry.message}
         </Notice>
+      );
+    case "harness":
+      return (
+        <details className="message">
+          <summary>
+            Harness {escapeHidden(entry.name)} v{entry.version} written by the model
+          </summary>
+          <p>{escapeHidden(entry.description)}</p>
+          {entry.diagnostics.length > 0 && <pre className="approval-card-command">{escapeHidden(entry.diagnostics.join("\n"))}</pre>}
+          <pre className="approval-card-command" tabIndex={0}>
+            {escapeHidden(entry.source)}
+          </pre>
+        </details>
       );
     case "notice":
       return (

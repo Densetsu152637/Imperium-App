@@ -3,10 +3,6 @@
     "count": 2,
     "stage": "UIX/4"
   },
-  "apps/desktop/src/components/BudgetsEditor.tsx": {
-    "count": 1,
-    "stage": "UIX/6"
-  },
   "apps/desktop/src/components/CommentList.tsx": {
     "count": 1,
     "stage": "UIX/8"
@@ -23,14 +19,6 @@
     "count": 1,
     "stage": "UIX/8"
   },
-  "apps/desktop/src/components/PermissionsEditor.tsx": {
-    "count": 4,
-    "stage": "UIX/6"
-  },
-  "apps/desktop/src/components/ShortcutsSection.tsx": {
-    "count": 1,
-    "stage": "UIX/6"
-  },
   "apps/desktop/src/components/SlashPicker.tsx": {
     "count": 1,
     "stage": "UIX/4"
@@ -40,10 +28,6 @@
     "stage": "UIX/6"
   },
   "apps/desktop/src/models/ConfigParts.tsx": {
-    "count": 1,
-    "stage": "UIX/6"
-  },
-  "apps/desktop/src/models/ModelConfigDialog.tsx": {
     "count": 1,
     "stage": "UIX/6"
   },
@@ -123,32 +107,8 @@
     "count": 2,
     "stage": "UIX/6"
   },
-  "apps/desktop/src/settings/AgentChangesSection.tsx": {
-    "count": 1,
-    "stage": "UIX/6"
-  },
-  "apps/desktop/src/settings/FieldRow.tsx": {
-    "count": 1,
-    "stage": "UIX/6"
-  },
-  "apps/desktop/src/settings/PersonalityRow.tsx": {
-    "count": 1,
-    "stage": "UIX/6"
-  },
-  "apps/desktop/src/settings/WorkspacesRootRow.tsx": {
-    "count": 1,
-    "stage": "UIX/6"
-  },
-  "apps/desktop/src/settings/WorktreeLocationNotice.tsx": {
-    "count": 1,
-    "stage": "UIX/6"
-  },
-  "apps/desktop/src/panels/EnvironmentAgents.tsx": {
-    "count": 1,
-    "stage": "UIX/6"
-  },
   "apps/desktop/src/panels/agents/AgentList.tsx": {
-    "count": 3,
+    "count": 2,
     "stage": "UIX/6"
   },
   "apps/desktop/src/environments/window/DangerSection.tsx": {
@@ -164,10 +124,6 @@
     "stage": "UIX/6"
   },
   "apps/desktop/src/environments/window/MemorySection.tsx": {
-    "count": 1,
-    "stage": "UIX/6"
-  },
-  "apps/desktop/src/environments/window/WindowChrome.tsx": {
     "count": 1,
     "stage": "UIX/6"
   }

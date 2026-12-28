@@ -4,6 +4,14 @@
   padding-inline: var(--sp-2);
 }
 
+/* A narrow window at a large interface scale has no room for one row: the tools wrap rather than
+   leave the window (J17). */
+.app[data-narrow] .titlebar,
+.app[data-narrow] .titlebar-tools {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .app[data-narrow] .titlebar .connection,
 .app[data-narrow] .titlebar .badge {
   display: none;

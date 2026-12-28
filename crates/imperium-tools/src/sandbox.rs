@@ -575,7 +575,7 @@ impl Throwaway {
         self.backend.name()
     }
 
-    /// The confined process for `command` (`sh -c`), in `cwd`, which must be the run's copy or a
+    /// The confined process for `command` (`sh -c`; `cmd /C` on Windows), in `cwd`, which must be the run's copy or a
     /// folder inside it: a command is never built for a host folder, and never unconfined.
     fn command(&self, cwd: &Path, command: &str) -> Result<Command, ToolError> {
         let inside = |root: &Path| {
@@ -591,11 +591,16 @@ impl Throwaway {
                 cwd.display()
             )));
         }
-        let mut spec = imperium_sandbox::SandboxSpec::new(
-            self.run.clone(),
-            OsString::from("/bin/sh"),
-            vec![OsString::from("-c"), OsString::from(command)],
-        );
+        // The shell of an unsandboxed command on this OS ([`crate::CommandShell::HOST`]).
+        let (program, flags): (&str, &[&str]) = if cfg!(windows) {
+            ("cmd.exe", &["/D", "/C"])
+        } else {
+            ("/bin/sh", &["-c"])
+        };
+        let mut args: Vec<OsString> = flags.iter().map(OsString::from).collect();
+        args.push(OsString::from(command));
+        let mut spec =
+            imperium_sandbox::SandboxSpec::new(self.run.clone(), OsString::from(program), args);
         spec.cwd = cwd.to_path_buf();
         spec.env.clone_from(&self.env);
         spec.network = self.network;
@@ -755,6 +760,30 @@ impl Sandbox {
             }
         }
         Ok((process, confinement))
+    }
+
+    /// The process that runs `argv` itself (a program and its arguments, not a shell line) under
+    /// the OS sandbox, with `write` folders writable and `read` paths readable. Only the OS
+    /// sandbox tiers are served: any other tier is refused, never loosened.
+    ///
+    /// # Errors
+    /// For another tier, an argument that cannot be quoted, or when the sandbox is unavailable.
+    pub fn argv_command(
+        &self,
+        write: &[&Path],
+        read: &[GrantedPath],
+        argv: &[String],
+    ) -> Result<Command, ToolError> {
+        // Landlock is applied by a hook this path does not carry into a cap unit: refused.
+        if cfg!(windows) || !matches!(self, Sandbox::Os { .. }) {
+            return Err(ToolError::Io("no OS sandbox for this program".into()));
+        }
+        let quoted: Vec<String> = argv
+            .iter()
+            .map(|argument| format!("'{}'", argument.replace('\'', "'\\''")))
+            .collect();
+        let line = format!("exec {}", quoted.join(" "));
+        self.named_command_for(write, read, &line, None, false, false)
     }
 
     /// The process that runs `command` for a tool call in `workspace`, under the workspace's
@@ -1696,6 +1725,8 @@ fn seatbelt_profile(
     // Services that would start a process outside the sandbox for the command. Last, so no
     // allow above wins.
     profile.push_str(PROCESS_SPAWNING);
+    // Other processes' arguments and environments. The process list stays, for `ps` and the like.
+    profile.push_str(imperium_sandbox::SEATBELT_PROCESS_ARGUMENTS);
     if !network {
         profile.push_str("(deny network*)");
     }
@@ -1937,7 +1968,8 @@ mod tests {
         assert!(profile.contains("(subpath \"/data/scratch\")"), "{profile}");
         assert!(
             profile.ends_with(&format!(
-                "(deny file-write* file-link (subpath \"/home/me/project\")){TERMINAL_DEVICES}{PROCESS_SPAWNING}(deny network*)"
+                "(deny file-write* file-link (subpath \"/home/me/project\")){TERMINAL_DEVICES}{PROCESS_SPAWNING}{}(deny network*)",
+                imperium_sandbox::SEATBELT_PROCESS_ARGUMENTS
             )),
             "{profile}"
         );
@@ -2110,7 +2142,10 @@ mod tests {
         );
         // Other terminals' devices are refused after every allow; `/dev/tty` itself is not.
         assert!(
-            profile.ends_with(&format!("{TERMINAL_DEVICES}{PROCESS_SPAWNING}")),
+            profile.ends_with(&format!(
+                "{TERMINAL_DEVICES}{PROCESS_SPAWNING}{}",
+                imperium_sandbox::SEATBELT_PROCESS_ARGUMENTS
+            )),
             "{profile}"
         );
         assert!(TERMINAL_DEVICES.contains(r#"(regex #"^/dev/tty.+")"#));
@@ -3208,11 +3243,16 @@ mod tests {
         assert_eq!(process.as_std().get_program(), "confined-marker");
         let specs = backend.0.lock().unwrap().clone();
         assert_eq!(specs.len(), 1);
-        assert_eq!(specs[0].program, "/bin/sh");
         assert_eq!(
-            specs[0].args,
-            vec![OsString::from("-c"), OsString::from("ls")]
+            specs[0].program,
+            if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }
         );
+        let args: &[&str] = if cfg!(windows) {
+            &["/D", "/C", "ls"]
+        } else {
+            &["-c", "ls"]
+        };
+        assert_eq!(specs[0].args, args);
         assert_eq!(specs[0].run.folder, run.folder);
         assert!(!specs[0].network);
         assert_eq!(specs[0].env, vec![("PATH".into(), "/usr/bin".into())]);

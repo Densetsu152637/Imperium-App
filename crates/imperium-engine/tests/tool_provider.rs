@@ -176,7 +176,7 @@ async fn a_custom_provider_is_offered_and_its_calls_need_approval() {
         .map(|tool| tool["function"]["name"].as_str().unwrap())
         .collect();
     assert_eq!(
-        names[names.len() - 13..],
+        names[names.len() - 17..],
         [
             "update_plan",
             "note_add",
@@ -190,7 +190,12 @@ async fn a_custom_provider_is_offered_and_its_calls_need_approval() {
             "delegate_chunks",
             "ask_user",
             "list_knowledge_agents",
-            "ask_agent"
+            "ask_agent",
+            // Task scopes, on by default since c62ee2707.
+            "recall_scope",
+            "begin_task",
+            "end_task",
+            "done_with"
         ]
     );
     let system = first["messages"][0]["content"].as_str().unwrap();

@@ -2,7 +2,7 @@
 
 Persona: power user of local small models who wants prompt rewriting, session state, ambiguity hints and tool-loading aids; mouse and keyboard.
 Goal: toggle Ratio profiles, pick the default profile, and set each harness aid (auto / on / off) and its limits.
-Entry state: Settings -> "Agents" pane open on a connected app with default values (fixture F-DEV).
+Entry state: Settings -> "Agents and workflow" pane open on a connected app with default values (fixture F-DEV).
 Preconditions: A local model (MOD-02) and profiles listed (PRF-01). Desktop dev build: every key not marked "user or agent" below is user-only and is saved through the app's own connection, so it fails in the browser preview (README S-01).
 Replaces: none.
 
@@ -50,13 +50,14 @@ Settings in this journey
 | `harness.clear_stale_results` | Clear stale tool results first | toggle | When a conversation reaches the compaction threshold, first replace the results of file reads, searches and fetches from older turns with a short stub (the call and its arguments stay), and skip the summary when that frees enough room. Nothing changes below the threshold. | user only |
 | `harness.parallel_reads` | Parallel read-only calls | number | When a model step makes several file reads, listings or searches in a row, run up to this many at the same time (0 or 1 runs them one after another, 8 is the most). Results go back to the model in the order it called them; anything that writes, runs a command or asks for approval keeps its place in the order. | user only |
 | `harness.clear_after_turns` | Keep tool results of the last (turns) | number | How many of the latest user turns keep their tool results when stale ones are cleared; at least 1. | user only |
+| `harness.summary_timeout_s` | Summary timeout (seconds) | number | Seconds one call that summarises a conversation may take before it is ended. The conversation is then fitted without a summary: older tool results give way first, then the oldest messages. At least 1, at most 3600. | user only |
 | `harness.code_mode` | Code mode | select | off, on, auto | user only |
 | `ratio.enabled` | Ratio profiles | toggle | Let sessions run a Ratio profile (Emperor, Consul, or one of your own) instead of Imperium's own agent loop. On by default; off, every session runs the native loop and the new-session profile picker is disabled. Only your own settings set it, never an environment's or an agent's (an environment's file can only turn it off). New sessions use a change at once. | user only |
 | `harness.select` | Default profile | select (special row: Native plus profiles that can run a session) | The Ratio profile code mode runs: a profile such as emperor or consul, a package name, or the absolute path of a .ratio file; native or empty means std:default. New sessions in a custom environment start on it; Home sessions start in chat (Imperium's own agent loop). A pick in the new-session picker is for that session only. Needs Ratio profiles on; only your own settings set it, never an environment's or an agent's. New sessions use a change at once. | user only |
 
 Success criteria
 
-- Every row above was changed, observed, reset and re-checked after restart; the daemon file (shown under Settings -> Data and storage "Config file") contains exactly the changed keys while set and none after reset.
+- Every row above was changed, observed, reset and re-checked after restart; the daemon file (shown under Settings -> Data and changes "Config file") contains exactly the changed keys while set and none after reset.
 
 Edge and error branches
 | Step | Condition (SRP) | Expected result and recovery |
@@ -64,7 +65,7 @@ Edge and error branches
 | 2 | Empty text/number | Sends null: default returns |
 | 2 | Environment variable or project file sets the key | Badge "set by an environment variable" / "set by the project" / "set in the model configuration"; after editing a notice "<key> is set by an environment variable, a project file, or the model configuration, which wins." |
 | 2 | Daemon not connected | Pane shows "Connect to imperium-core to change these settings." and rows are disabled |
-| 2 | Agent-settable key changed by an agent | Appears in Settings -> Changes by agents when logged (POL-04); the row updates on reload |
+| 2 | Agent-settable key changed by an agent | Appears in Settings -> Data and changes when logged (POL-04); the row updates on reload |
 | 5 | Browser preview | User-only keys fail with an error from the app bridge (S-01) |
 
 Accessibility per step
@@ -80,3 +81,9 @@ What changed
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/settings-1: step 1: descriptions no longer end in the key (S-20) and rows that apply after a restart carry a "Needs restart" badge (F-03); step 2 notice is "Restart to apply" and Esc saves a typed value; step 4 button reads "Reset"; the config file row is "Config file". Rows now sit under sub-headings (S-19). Not walked.
 - 2026-12-22 CLOSE-1: added the Code mode row and its missing-worker reason. Not walked.
+
+## Resume an interrupted turn
+
+1. Turn on `ratio.resume` ("Resume Ratio turns") in your own settings.
+2. Restart Imperium while a profile's turn is running. The turn goes on by itself when the session is resumed; a tool call that was running is reported as interrupted and is not run again.
+3. If the turn cannot be resumed, the session says so once and why, and you send the message again.

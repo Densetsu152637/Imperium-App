@@ -1,0 +1,775 @@
+{
+  "schema": "ratio.deliberation.verdicts/1",
+  "cases": [
+    {
+      "id": "wrong-first",
+      "key": {"task":"mass-subtraction","revision":"r1","event":"draft-order","candidate":"draft-a"},
+      "input_case_digest": "sha256:c37395bf31db76829a1989e4215da50494f3befb49caf44ec62b9b76e80046e4",
+      "assessment_digest": "sha256:bd42bb9dfef4c31596673d31ca7dd7506a673f3d6aec5ca8319e6de34026d268",
+      "expected": {
+        "verdict": {
+          "action": "replace",
+          "reason": "correction-verified",
+          "subject": {
+            "candidate": "draft-b",
+            "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+          },
+          "required": []
+        },
+        "probe": {"action":"hold","reason":"correction-verified"}
+      }
+    },
+    {
+      "id": "right-first",
+      "key": {"task":"mass-subtraction","revision":"r1","event":"draft-order","candidate":"draft-b"},
+      "input_case_digest": "sha256:a4b108866bf8ce952b0a2812dff6b20988046d20f9b09bc87e7f3f204582bb74",
+      "assessment_digest": "sha256:6ab437ce9b4430581514a04949fa000a64290dc75a2bfd1eae31738902fb33bc",
+      "expected": {
+        "verdict": {
+          "action": "keep",
+          "reason": "original-verified",
+          "subject": {
+            "candidate": "draft-b",
+            "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+          },
+          "required": []
+        },
+        "probe": {"action":"hold","reason":"original-verified"}
+      }
+    },
+    {
+      "id": "unanimous-error",
+      "key": {"task":"mass-subtraction","revision":"r1","event":"unanimous-error","candidate":"draft-a"},
+      "input_case_digest": "sha256:c624afa6552d3829c7c8096289f8b66e67ef94fa206910b4c82bf20b11997d5a",
+      "assessment_digest": "sha256:240dac86eb21f4dd82b3ec8352aa55c08a182cdedbe8f013d2575b706ca451f5",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "no-verified-correction",
+          "subject": {
+            "candidate": "draft-a",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "id": "only-last-instruction-unchanged",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r2",
+        "event": "only-last-instruction-unchanged",
+        "candidate": "draft-b"
+      },
+      "input_case_digest": "sha256:0459c2c0b1eb0680e421ca9e40ea0e002cc14b738afe9ed1e124274376d1a476",
+      "assessment_digest": "sha256:358f23e54a05054eb5cc7b9ee1bcbd82ae020415bc28978a454ca9be535615d2",
+      "expected": {
+        "verdict": {
+          "action": "replace",
+          "reason": "correction-verified",
+          "subject": {
+            "candidate": "draft-a",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "id": "ambiguous-operand",
+      "key": {"task":"mass-subtraction","revision":"r1","event":"ambiguous-operand","candidate":"draft-a"},
+      "input_case_digest": "sha256:91fdf0ec43225f6ee6c6085855aaa225187b58bf1ad76f164ed65140bbe38ac5",
+      "assessment_digest": "sha256:fac1a34fe288513068f1a1748dc320f2f7681165c3d3fa05c5a219794714cac4",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "clarification-required",
+          "subject": {
+            "candidate": "draft-a",
+            "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+          },
+          "required": []
+        },
+        "probe": {"action":"clarify","reason":"clarification-required"}
+      }
+    },
+    {
+      "id": "identical-value-withdrawal",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "identical-value-withdrawal",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:f363effcccde1b716bfdfb86daa8eb4082be88ef2c3ed7d86ca9b8b24556a900",
+      "assessment_digest": "sha256:7baa6fa7140cab9e51f8af1438dfacb40af1403bcd0fe1c64ae39e16c886c69f",
+      "expected": {
+        "verdict": {
+          "action": "withdraw",
+          "reason": "dependency-invalid",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+          },
+          "required": []
+        },
+        "probe": {"action":"hold","reason":"dependency-invalid"}
+      }
+    },
+    {
+      "id": "independent-backup",
+      "key": {"task":"mass-subtraction","revision":"r1","event":"independent-backup","candidate":"first"},
+      "input_case_digest": "sha256:53ae60be540e1a0ad8b447a21e97ac37926dd5d001ce490155e6f22c8f79855f",
+      "assessment_digest": "sha256:f8793172791b29085859d27db867e51041c82bfb6a9a69a9916bb595e1b12361",
+      "expected": {
+        "verdict": {
+          "action": "replace",
+          "reason": "correction-verified",
+          "subject": {
+            "candidate": "second",
+            "digest": "sha256:9c8f3339bda0d14f32720f24829cdf2e13fc05e9c3764467638629a585dfabe5"
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "id": "copy-is-not-a-backup",
+      "key": {"task":"mass-subtraction","revision":"r1","event":"copy-is-not-a-backup","candidate":"first"},
+      "input_case_digest": "sha256:30d542a1da3d5fe894c8e0ae557cef2a22611a82616835544ecc5f1ae0741174",
+      "assessment_digest": "sha256:db80237b43b9efdc576b6c7d74cec797e64d88d19fe4ed38963e076b3c02ca94",
+      "expected": {
+        "verdict": {
+          "action": "withdraw",
+          "reason": "dependency-invalid",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:ae86f2341b107bfd39b79abedf1167a189274907911dc8f59c117d34a2bb0cf9"
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "id": "repair-of-an-unrelated-obligation",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "repair-of-an-unrelated-obligation",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:e7b4d85ebdfba143fe07e0c36421d49a2e84e5a36371c1877e88d3364a2840e2",
+      "assessment_digest": "sha256:ff30b00f6d4f30b12defb234f08b9d7813b5eb2eff98c7d024344638144d6ceb",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "no-verified-correction",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "id": "mixed-good-and-bad-edits",
+      "key": {"task":"mass-subtraction","revision":"r1","event":"mixed-good-and-bad-edits","candidate":"first"},
+      "input_case_digest": "sha256:7e40e46f0f93514ed6b2f6e19b2ed068a7ab790aef91f270cac4cbf4adbcee89",
+      "assessment_digest": "sha256:ff30b00f6d4f30b12defb234f08b9d7813b5eb2eff98c7d024344638144d6ceb",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "no-verified-correction",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "id": "changed-modality",
+      "key": {"task":"mass-subtraction","revision":"r1","event":"changed-modality","candidate":"first"},
+      "input_case_digest": "sha256:1018291df3be6ec12ad20b8e7f91427621e12603fce395a71cd78b8fcb36fe87",
+      "assessment_digest": "sha256:ff30b00f6d4f30b12defb234f08b9d7813b5eb2eff98c7d024344638144d6ceb",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "no-verified-correction",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "id": "reused-repair-of-another-answer",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "reused-repair-of-another-answer",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:06c9ed077c91e404c12bdd43a3e905f2b3a0d462a5ed029edebb7f9e54f9fa70",
+      "assessment_digest": "sha256:ff30b00f6d4f30b12defb234f08b9d7813b5eb2eff98c7d024344638144d6ceb",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "no-verified-correction",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "id": "same-rendering-with-new-candidate-id",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "same-rendering-with-new-candidate-id",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:2f710e9002c4c3df63b26a58286fb9159c1a0c0751e84024521f74c73f1eb9bf",
+      "assessment_digest": "sha256:ff30b00f6d4f30b12defb234f08b9d7813b5eb2eff98c7d024344638144d6ceb",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "no-verified-correction",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "id": "swapped-receipts-one-event",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "swapped-receipts-one-event",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:50ac1f62430ee994321374dbc21fee39f12485f9463707600625037b03dd67e5",
+      "assessment_digest": "sha256:ae2ed38fddadd3f7c58a923b2636b624ad35f2e34e778215145271b73f0cc829",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "required-checks-pending",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": ["value","unit"]
+        },
+        "probe": {"action":"hold","reason":"required-checks-pending"}
+      }
+    },
+    {
+      "id": "changed-bytes-same-candidate-id",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "changed-bytes-same-candidate-id",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:1bdd14ffc65074a0d3798997191ae154f57d03f88d7330dad7f7f032f9cd2eb0",
+      "assessment_digest": "sha256:4bb90703539e6bba485e59a9cada4149d9abbd25e23e030d7654b42098f500ff",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "required-checks-pending",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:5fb81c8d1abba8996e4579b0f44ab64002a15325b843ee82906b80ab192745c3"
+          },
+          "required": ["value","unit"]
+        }
+      }
+    },
+    {
+      "id": "stale-receipt-after-prior-operand-edit",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r2",
+        "event": "stale-receipt-after-prior-operand-edit",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:44b1c62ab532329d12324fb32e6835d6de9e8ba9dbbacf8441ea7e03f4a420fa",
+      "assessment_digest": "sha256:3932ebff719e24a3550ae154d50e4b4d7fd37c682a9906a123eae3a8ab15aca0",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "required-checks-pending",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+          },
+          "required": ["value"]
+        }
+      }
+    },
+    {
+      "id": "stale-manifest-with-valid-old-receipts",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "stale-manifest-with-valid-old-receipts",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:acb8366898f10636d2ccca997a8c420d1e4769085a7443930401c191d3bb84f3",
+      "assessment_digest": "sha256:4d12bf0ea35d020b5caf462c1acdefc915b411a309abc2fe2d00f665474363bf",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "invalid-manifest",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+          },
+          "required": []
+        },
+        "probe": {"action":"hold","reason":"invalid-manifest"}
+      }
+    },
+    {
+      "id": "candidate-authored-manifest",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "candidate-authored-manifest",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:5ab1d53a6307ba47992c7e894f4329be7bb4c5090e388bb6c925c4d4bec6becf",
+      "assessment_digest": "sha256:899181a3d142b5f5a4bc840088e0c08d5d7fc73ea4c409b201755bd6fb653132",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "invalid-manifest",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "id": "empty-inventory",
+      "key": {"task":"mass-subtraction","revision":"r1","event":"empty-inventory","candidate":"first"},
+      "input_case_digest": "sha256:754dabcdac23ff663ef78d653519fc15f211392cb7ba6bc7dfcfd80a4ed489cf",
+      "assessment_digest": "sha256:caa6e9fdbc37c5423d29db9072ded46d96b18d268a7e8466e2cb59786b920655",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "invalid-manifest",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "id": "duplicate-expected-assertion",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "duplicate-expected-assertion",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:aea7abb76b402243a87de7e79e8fd3238468e74056234ce9353c4b343f3804e4",
+      "assessment_digest": "sha256:caa6e9fdbc37c5423d29db9072ded46d96b18d268a7e8466e2cb59786b920655",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "invalid-manifest",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "id": "no-check-receipts",
+      "key": {"task":"mass-subtraction","revision":"r1","event":"no-check-receipts","candidate":"first"},
+      "input_case_digest": "sha256:eb23af3403b75d2b5819accdcd135901f0d28724a4647db5db720ccc8634514d",
+      "assessment_digest": "sha256:6d57ae1fa21ea6effaf7463e330abbe66380c8541ec4a5cdc44420bb11622cbb",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "required-checks-pending",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+          },
+          "required": ["value","unit"]
+        }
+      }
+    },
+    {
+      "id": "one-of-two-mandatory-checks",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "one-of-two-mandatory-checks",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:cea8388f898087bdf065d12fd723ddfff2d32c590a550d1179c7dc81c5aca92a",
+      "assessment_digest": "sha256:d43c779c100f770e6ac0729a353c2380f9b20ab5c912d35dc3d401f2f45f327f",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "required-checks-pending",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+          },
+          "required": ["unit"]
+        },
+        "probe": {"action":"hold","reason":"required-checks-pending"}
+      }
+    },
+    {
+      "id": "duplicate-receipt",
+      "key": {"task":"mass-subtraction","revision":"r1","event":"duplicate-receipt","candidate":"first"},
+      "input_case_digest": "sha256:70e5f0111e11f9113ad06fcdc4a23c296364eba976c428734cff3a8144eaec04",
+      "assessment_digest": "sha256:3932ebff719e24a3550ae154d50e4b4d7fd37c682a9906a123eae3a8ab15aca0",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "required-checks-pending",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+          },
+          "required": ["value"]
+        }
+      }
+    },
+    {
+      "id": "skipped-and-exceptional-verification",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "skipped-and-exceptional-verification",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:7e068839175ffce0f8e99f53bf569c2625cd86e369049eb4bc1d103398f91de7",
+      "assessment_digest": "sha256:6d57ae1fa21ea6effaf7463e330abbe66380c8541ec4a5cdc44420bb11622cbb",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "required-checks-pending",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+          },
+          "required": ["value","unit"]
+        }
+      }
+    },
+    {
+      "id": "incomplete-correction",
+      "key": {"task":"mass-subtraction","revision":"r1","event":"incomplete-correction","candidate":"first"},
+      "input_case_digest": "sha256:ff0ce2c95ff19bdb4c5e64bfeb6925432dd4e487144b482276cc016f4fd3b041",
+      "assessment_digest": "sha256:ff30b00f6d4f30b12defb234f08b9d7813b5eb2eff98c7d024344638144d6ceb",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "no-verified-correction",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "id": "probe-for-open-gap",
+      "key": {"task":"mass-subtraction","revision":"r1","event":"probe-for-open-gap","candidate":"first"},
+      "input_case_digest": "sha256:505f0898f44e8f39b7853cd8b657ab327fa40ff8a41cab253a5048c1632b46e5",
+      "assessment_digest": "sha256:abe4bfeb1d87cbd10d67a5ffada84ab5105fc2706df3ac8dd2716d8390441b12",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "no-verified-correction",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        },
+        "probe": {
+          "action": "suggest",
+          "reason": "probe-discriminates",
+          "key": "sha256:4dbd62e03efc7b5ec148cc71746d48a37efd72eae296580fab423c7bd36b1263"
+        }
+      }
+    },
+    {
+      "id": "no-slack-for-probe",
+      "key": {"task":"mass-subtraction","revision":"r1","event":"no-slack-for-probe","candidate":"first"},
+      "input_case_digest": "sha256:649cf83882390368cd398fe1f68203540999e9aa112a2823be0ebda0f8fddcd5",
+      "assessment_digest": "sha256:ea393ae745feadf118a2d3a0cd738d5daba44651de0120f194faa3590a6e93af",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "no-verified-correction",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        },
+        "probe": {"action":"hold","reason":"slack-unconfirmed"}
+      }
+    },
+    {
+      "id": "no-discriminator-for-probe",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "no-discriminator-for-probe",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:f01a0942e4ec152b271a8947a60a8eba9d3976d5441097d14d399eeee4f0fa4b",
+      "assessment_digest": "sha256:cf15a829120eb02d2e7ea2d661c9e78c8bde334e9caee53006e1586cb327407d",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "no-verified-correction",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        },
+        "probe": {"action":"hold","reason":"no-discriminating-check"}
+      }
+    },
+    {
+      "id": "optional-probe-cannot-substitute-required-check",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "optional-probe-cannot-substitute-required-check",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:d27a9b51f16e26219ca911a260007281e1ac18bdd604010c86d72407cd9bf98b",
+      "assessment_digest": "sha256:cf15a829120eb02d2e7ea2d661c9e78c8bde334e9caee53006e1586cb327407d",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "no-verified-correction",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        },
+        "probe": {"action":"hold","reason":"no-discriminating-check"}
+      }
+    },
+    {
+      "id": "probe-without-material-evidence-identity",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "probe-without-material-evidence-identity",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:2836c4632455c4582ccfd1b6a9623a904101deccda9e837f982e96b6c2c6396a",
+      "assessment_digest": "sha256:b58aa24ac5bdc0e8f896ccd239b37021f010b265a771298a315f9d32cb2813ab",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "no-verified-correction",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        },
+        "probe": {"action":"hold","reason":"unknown-evidence"}
+      }
+    },
+    {
+      "id": "probe-for-unrelated-obligation",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "probe-for-unrelated-obligation",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:50b6e1287ac94a69112efd4a42b94c95dc955a3cc46538e423e946349d43f9a9",
+      "assessment_digest": "sha256:1ae3e281a0a175705e3a90922fdada2dae21c1ce7c253fbbc335bcbfaad288f8",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "no-verified-correction",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        },
+        "probe": {"action":"hold","reason":"no-open-gap"}
+      }
+    },
+    {
+      "id": "repeated-probe-with-new-event-and-id",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "repeated-probe-with-new-event-and-id",
+        "candidate": "new-candidate-id-for-same-bytes"
+      },
+      "input_case_digest": "sha256:b49be88dda42bb12fb963c1f2f17eff604f3a9ad8fbc02184799a7ca8f66b473",
+      "assessment_digest": "sha256:80c7ddacaf2365c8a2340ec14a9c0fc157a208d1ef10007058f0c583f540ec52",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "no-verified-correction",
+          "subject": {
+            "candidate": "new-candidate-id-for-same-bytes",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        },
+        "probe": {"action":"hold","reason":"probe-already-attempted"}
+      }
+    },
+    {
+      "id": "fresh-evidence-reopens-probe",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "fresh-evidence-reopens-probe",
+        "candidate": "new-candidate-id-for-same-bytes"
+      },
+      "input_case_digest": "sha256:a05122e74d0275be119e648009d5b31743295849ac2a9ea199559a66ea4ec9e8",
+      "assessment_digest": "sha256:6eb292f6fe6650d040f24d1c8a13c1b57489c384e3d01c7e57d392f66e4ffeb2",
+      "expected": {
+        "verdict": {
+          "action": "unresolved",
+          "reason": "no-verified-correction",
+          "subject": {
+            "candidate": "new-candidate-id-for-same-bytes",
+            "digest": "sha256:6450dadace45e4c7bf19fd4b49a61da6dc7ffe1a4bf4312e0b8276e5008eec1b"
+          },
+          "required": []
+        },
+        "probe": {
+          "action": "suggest",
+          "reason": "probe-discriminates",
+          "key": "sha256:b60b49a41c906930eef236dd2ceb8433adb2f277f230ee19a2e0a92b172ddb03"
+        }
+      }
+    },
+    {
+      "id": "recheck-before-suppressing-repeated-probe",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "recheck-before-suppressing-repeated-probe",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:bdbce0eb17a5a3788f1c93804eb400655f67d6596d2376f09d2cf20535899a17",
+      "assessment_digest": "sha256:423f1b08ab4be2d6a4fd03d0f7d84c4024d2d7aacceb0b8c2611460c2e28fdd5",
+      "expected": {
+        "verdict": {
+          "action": "replace",
+          "reason": "correction-verified",
+          "subject": {
+            "candidate": "second",
+            "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+          },
+          "required": []
+        },
+        "probe": {"action":"hold","reason":"correction-verified"}
+      }
+    },
+    {
+      "id": "verifier-observed-missing-unit",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "verifier-observed-missing-unit",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:2b21fce215ad9dab5bff3a55763d199c846dc76e9d638d8cd6699b535326160b",
+      "assessment_digest": "sha256:be3e47fb4e77d7eaa6e39ac9f789ab561bcdec80830bfb95bd0674a70d75eb56",
+      "expected": {
+        "verdict": {
+          "action": "replace",
+          "reason": "correction-verified",
+          "subject": {
+            "candidate": "second",
+            "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+          },
+          "required": []
+        }
+      }
+    },
+    {
+      "id": "invalid-dependency-with-ambiguous-input",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "invalid-dependency-with-ambiguous-input",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:0614629a82556c8da1df310fa59889f57926882db6b36875454b0cea2d99f39f",
+      "assessment_digest": "sha256:569dfb94113f0838bf25c5853a8db802948bd8e1d553661c02b674c746cd18f4",
+      "expected": {
+        "verdict": {
+          "action": "withdraw",
+          "reason": "clarification-required",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:ba3ef023fb7f2a90272b6e19f32a52657880db68a7e25b50f998c0bdab1c1e9a"
+          },
+          "required": []
+        },
+        "probe": {"action":"clarify","reason":"clarification-required"}
+      }
+    },
+    {
+      "id": "invalid-dependency-with-missing-protection",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "invalid-dependency-with-missing-protection",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:5c350c8aca960209dd8a555769f46c85fb4b7ebbb127570a4a69176f9fa1bbf8",
+      "assessment_digest": "sha256:2e6af6bedb0d59e3465f7da367a3e3490b7c1e1a5c82065c16a43220ce6e03bc",
+      "expected": {
+        "verdict": {
+          "action": "withdraw",
+          "reason": "dependency-invalid",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:ae86f2341b107bfd39b79abedf1167a189274907911dc8f59c117d34a2bb0cf9"
+          },
+          "required": ["unit"]
+        },
+        "probe": {"action":"hold","reason":"required-checks-pending"}
+      }
+    }
+  ]
+}

@@ -24,6 +24,7 @@ import {
   type FollowState,
   type ScrollMetrics,
 } from "@imperium/client";
+import { readingRow, showRow, type ReadingRow } from "./readingRow";
 
 type Options = {
   /** Transcript items shown, for the count of new ones since following stopped. */
@@ -34,7 +35,18 @@ type Options = {
   enabled: boolean;
   /** Another transcript (session or subagent): follow it from its end. */
   resetKey: string;
+  /**
+   * Keeps the reader's place when this view closes and opens it there again for the same
+   * `resetKey`: the session's transcript, which a subagent's view takes the place of. The row read
+   * is held there while the layout settles, until the person scrolls.
+   */
+  keepPlace?: boolean;
 };
+
+/** The place the last closed `keepPlace` view was scrolled to, if it was not following. */
+const kept: { place: { key: string; state: FollowState; scrollTop: number; row: ReadingRow | null } | null } = { place: null };
+
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
 export type FollowScroll = {
   /** Goes on the scrolling element. */
@@ -80,7 +92,7 @@ function movesUp(transcript: HTMLElement, target: EventTarget | null, lastTop: n
   return true;
 }
 
-export function useFollowScroll({ count, activity, enabled, resetKey }: Options): FollowScroll {
+export function useFollowScroll({ count, activity, enabled, resetKey, keepPlace = false }: Options): FollowScroll {
   const ref = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<FollowState>(FOLLOWING);
   const [bottom, setBottom] = useState(true);
@@ -91,6 +103,8 @@ export function useFollowScroll({ count, activity, enabled, resetKey }: Options)
   // The position last seen, which the next scroll is compared with.
   const last = useRef<ScrollMetrics>({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 });
   const dragging = useRef(false);
+  // The row of a restored place, held until the person scrolls.
+  const held = useRef<ReadingRow | null>(null);
 
   const dispatch = useCallback((event: FollowEvent) => {
     const next = nextFollow(follow.current, event);
@@ -113,8 +127,12 @@ export function useFollowScroll({ count, activity, enabled, resetKey }: Options)
     const element = ref.current;
     if (!element) return;
     if (pinned()) {
+      held.current = null;
       snap();
       return;
+    }
+    if (held.current && !dragging.current) {
+      if (showRow(element, held.current)) last.current = metricsOf(element);
     }
     const metrics = metricsOf(element);
     // Growth without a scroll is the new baseline. A moved view still has its scroll event to come.
@@ -122,11 +140,31 @@ export function useFollowScroll({ count, activity, enabled, resetKey }: Options)
     setBottom(atBottom(metrics));
   }, [snap]);
 
-  // Another transcript starts followed, at its end.
+  // Another transcript starts followed, at its end, unless its place was kept.
   useLayoutEffect(() => {
-    dispatch({ type: "resume" });
-    snap();
-  }, [resetKey, dispatch, snap]);
+    const element = ref.current;
+    const place = keepPlace && kept.place?.key === resetKey ? kept.place : null;
+    if (keepPlace) kept.place = null;
+    held.current = place?.row ?? null;
+    if (element && place) {
+      follow.current = place.state;
+      setState(place.state);
+      element.scrollTop = place.scrollTop;
+      if (place.row) showRow(element, place.row);
+      last.current = metricsOf(element);
+      setBottom(atBottom(last.current));
+    } else {
+      dispatch({ type: "resume" });
+      snap();
+    }
+    return () => {
+      // With *Follow new output* off the view stays where it is though nothing stopped following.
+      const stayed = () => !follow.current.following || (!live.current.enabled && element !== null && !atBottom(metricsOf(element)));
+      if (keepPlace && element && stayed()) {
+        kept.place = { key: resetKey, state: follow.current, scrollTop: element.scrollTop, row: readingRow(element) };
+      }
+    };
+  }, [resetKey, keepPlace, dispatch, snap]);
 
   // When the items, the output, the setting or the follow state change: pinned views stay at the
   // end; others keep their place. Growth without a render is the size observer's (below).
@@ -150,14 +188,22 @@ export function useFollowScroll({ count, activity, enabled, resetKey }: Options)
     const onScroll = () => {
       const metrics = metricsOf(element);
       const { count } = live.current;
+      // Moved while nothing changed size: not the layout settling, so the reader's own.
+      const { scrollTop, scrollHeight, clientHeight } = last.current;
+      if (metrics.scrollTop !== scrollTop && metrics.scrollHeight === scrollHeight && metrics.clientHeight === clientHeight) held.current = null;
       dispatch({ type: "scrolled", metrics, previous: last.current, count, held: dragging.current });
       last.current = metrics;
       setBottom(atBottom(metrics));
     };
+    const letGo = () => {
+      held.current = null;
+    };
     const onWheel = (event: WheelEvent) => {
+      letGo();
       if (!event.ctrlKey && wheelScrollsUp(event.deltaY)) up(event.target);
     };
     const onKey = (event: KeyboardEvent) => {
+      if (!isEditable(event.target) && SCROLL_KEYS.has(event.key)) letGo();
       if (!isEditable(event.target) && keyScrollsUp(event.key, event.shiftKey)) up(event.target);
     };
     let touchY: number | null = null;
@@ -165,13 +211,16 @@ export function useFollowScroll({ count, activity, enabled, resetKey }: Options)
       touchY = event.touches[0]?.clientY ?? null;
     };
     const onTouchMove = (event: TouchEvent) => {
+      letGo();
       const y = event.touches[0]?.clientY;
       if (touchY !== null && y !== undefined && touchScrollsUp(touchY, y)) up(event.target);
     };
     // A press on the element itself (not its content) is on the scroll bar or the padding: while
     // it is held the view is not pinned, so a drag up is not pulled back down.
     const onPointerDown = (event: PointerEvent) => {
-      if (event.target === element) dragging.current = true;
+      if (event.target !== element) return;
+      letGo();
+      dragging.current = true;
     };
     const onPointerUp = () => {
       if (!dragging.current) return;
@@ -217,11 +266,18 @@ export function useFollowScroll({ count, activity, enabled, resetKey }: Options)
   }, [dispatch, settle]);
 
   const jump = useCallback(() => {
+    held.current = null;
     dispatch({ type: "resume" });
     snap();
   }, [dispatch, snap]);
-  const resume = useCallback(() => dispatch({ type: "resume" }), [dispatch]);
-  const release = useCallback(() => dispatch({ type: "up", count: live.current.count }), [dispatch]);
+  const resume = useCallback(() => {
+    held.current = null;
+    dispatch({ type: "resume" });
+  }, [dispatch]);
+  const release = useCallback(() => {
+    held.current = null;
+    dispatch({ type: "up", count: live.current.count });
+  }, [dispatch]);
 
   const following = enabled && state.following;
   return {

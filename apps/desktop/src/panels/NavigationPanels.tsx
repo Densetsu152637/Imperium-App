@@ -26,6 +26,7 @@ import { useJoined } from "../shared/joined.ts";
 import { nestBranches } from "../sessions/branches";
 import { sessionTitle, type SessionState } from "@imperium/client";
 import { SessionRow, type SessionRowActions } from "./SessionRow";
+import type { SharingKind } from "../sessions/sharing";
 import { SessionSearch } from "./SessionSearch";
 
 /** The environment a session works in: the one it names, else the one whose first folder it uses. */
@@ -266,7 +267,12 @@ type ProjectsPanelProps = {
   onRename: (sessionId: string, title: string) => void;
   /** Exports a session's transcript (running or archived) as Markdown or JSON; no export items without it. */
   onExport?: (sessionId: string, format: "markdown" | "json") => void;
+  /** Opens the share, import or fork dialog for a session. */
+  onSharing?: (sessionId: string, kind: SharingKind) => void;
+  canImport?: boolean;
   /** Searches sessions; no search box without one. */
+  /** Opens a persistent agent's page; no Agent settings item without it. */
+  onAgentSettings?: SessionRowActions["onAgentSettings"];
   client?: SearchClient | null;
   /** Opens a session at a search hit's history event. */
   onOpenHit?: (sessionId: string, eventIndex: number) => void;
@@ -295,6 +301,9 @@ export function ProjectsPanel({
   onDelete,
   onRename,
   onExport,
+  onAgentSettings,
+  onSharing,
+  canImport,
   client = null,
   onOpenHit,
   connected = true,
@@ -331,6 +340,9 @@ export function ProjectsPanel({
     onDelete,
     onRename,
     onExport,
+    onAgentSettings,
+    onSharing,
+    canImport,
   };
   const open = sessions.find((session) => session.summary.session_id === selected);
   /** The project row's move item: the open session, when it can come here. */

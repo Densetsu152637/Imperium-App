@@ -3,7 +3,7 @@
 // be tested (test/tips.test.ts). Tips are declarative: add an entry to FIRST_USE_TIPS and it
 // appears the first time its `target` is visible. They never block input and need no network.
 
-import type { AppSettings } from "../settings/settings";
+import type { AppSettings } from "../settings/settings.ts";
 
 export type Tip = {
   id: string;

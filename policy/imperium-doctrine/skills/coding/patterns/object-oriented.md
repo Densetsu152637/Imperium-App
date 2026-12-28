@@ -2,7 +2,7 @@
 
 Role: shared. Lane: core. Load when: designing, implementing or reviewing the structure of non-trivial code.
 
-Load under the [coding standards loading rule](${CLAUDE_PLUGIN_ROOT}/skills/coding/SKILL.md#apply-these-rules) when choosing, implementing, or reviewing these patterns in non-trivial code. Existing project/framework conventions win; this guide refines the [coding conventions](${CLAUDE_PLUGIN_ROOT}/skills/coding/conventions.md#language-defaults) defaults. Apply [function and class structure](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/structure.md) alongside. Do not change working code's paradigm merely to follow it.
+Load under the [coding standards loading rule](../SKILL.md#apply-these-rules) when choosing, implementing, or reviewing these patterns in non-trivial code. Existing project/framework conventions win; this guide refines the [coding conventions](../conventions.md#language-defaults) defaults. Apply [function and class structure](structure.md) alongside. Do not change working code's paradigm merely to follow it.
 
 ## Use when / avoid when
 
@@ -14,8 +14,8 @@ Use when:
 
 Avoid when:
 
-- The work is a pure data transformation or pipeline: use [functional design](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/functional.md).
-- The work is a hot loop over large homogeneous data: use [data-oriented design](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/data-oriented.md).
+- The work is a pure data transformation or pipeline: use [functional design](functional.md).
+- The work is a hot loop over large homogeneous data: use [data-oriented design](data-oriented.md).
 - A class would only hold unrelated utilities, wrap one function, or mirror one interface per class; use a function or module.
 
 ## Patterns
@@ -117,7 +117,7 @@ References: [Kotlin coding conventions](https://kotlinlang.org/docs/coding-conve
 
 ### TypeScript
 
-- Use classes only for meaningful state or lifecycle; otherwise use modules, functions, and plain typed objects.
+- Use classes only for meaningful state, lifecycle, or typed boundary errors covered by the [TypeScript failure contracts](../languages/typescript-javascript.md#failure-contracts), with modules, functions, and plain typed objects for other structure.
 - Use `readonly` fields, parameter properties, and `interface` for object shapes at real boundaries.
 - Model variants as discriminated unions with exhaustive `switch` (a `never` check) instead of class hierarchies.
 - Use constructor injection of interfaces or function types; prefer `unknown` to `any` and avoid non-null and type assertions.

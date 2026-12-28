@@ -3,7 +3,7 @@
 
 import { Copy, CopyCheck, Eye, EyeOff, FolderSearch, Hash, RefreshCw, Search } from "lucide-react";
 
-import type { MenuItem } from "../components/Menu";
+import type { MenuItem } from "../components/Menu.tsx";
 import type { FilesModel } from "./useFiles.ts";
 
 /** The items of the panel's ⋯ menu, for the state `model` holds. */

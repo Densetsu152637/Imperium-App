@@ -6,11 +6,18 @@
   "permissions": [
     "allow-app-ready",
     "allow-computers",
+    "allow-get-lock",
+    "allow-notify-settings",
     "allow-open-link",
     "allow-pair",
     "allow-reconnect",
     "allow-rpc-call",
     "allow-rpc-subscribe",
+    "allow-set-lock",
+    "allow-sign-in",
+    "allow-sign-out",
+    "allow-signed-in",
+    "allow-set-notify-settings",
     "allow-unpair"
   ]
 }

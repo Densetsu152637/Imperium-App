@@ -25,6 +25,8 @@ pub enum BudgetScope {
     /// Calls that come through one entry point rather than from a session (`target` is its
     /// name; `api` is the OpenAI-compatible local API server).
     Source,
+    /// One persistent agent (`target` is its id); added in protocol 0.131.
+    Agent,
 }
 
 /// The period a budget resets over, in local time.
@@ -213,6 +215,10 @@ pub struct UsageReport {
     pub environments: Vec<UsageAmount>,
     pub endpoints: Vec<UsageAmount>,
     pub models: Vec<UsageAmount>,
+    /// Usage by persistent agent (protocol 0.131).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<UsageAmount>>", optional)]
+    pub agents: Vec<UsageAmount>,
 }
 
 /// Notification: a budget crossed an alert threshold (once per threshold per window).

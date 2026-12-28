@@ -41,7 +41,7 @@ From the pack root run `node scripts/hooks/doctrine-check.mjs` with `git "git st
 
 ## Worktrees
 
-Create one checkout per writer with plain `git worktree add <path> -b <branch>` under the worktree location in `guides/git-worktrees.md`, and remove it only after its branch is merged and clean.
+Create one checkout per writer with plain `git worktree add <path> -b <branch> <remote>/<base>` under the worktree location in [worktrees](../skills/worktrees/SKILL.md#parallel-work-and-worktrees), and remove it only after its branch is merged and clean.
 
 ## Hardware lock and CI
 
@@ -49,7 +49,7 @@ Assume no automatic lease. Before heavy runs, use the shared hardware fallback i
 
 ## Telemetry and usage
 
-Use only the usage data the session exposes. When it is absent, follow the unknown-usage rule in `skills/dispatch/pool.md`. Give leaves a writable report location in the brief or use the inline result fallback.
+Use only the usage data the session exposes. Missing telemetry adds no dispatch limit. Give leaves a writable report location in the brief or use the inline result fallback.
 
 ## State
 

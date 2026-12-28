@@ -33,8 +33,8 @@ export function optionsWithSent<O extends { value: string; label: string; descri
   if (sent === undefined) return [...options];
   const isDefault = sent === "default";
   const level = isDefault ? "the model's default" : sent;
-  // "default" also covers an endpoint that ignores the level (Claude 4.7 and later on Anthropic's
-  // own endpoint), where "does not know" would be wrong: the model does not use the level.
+  // "default" means the level has no effect on the request that was sent (a model or server that
+  // takes none), so "does not know" would be wrong: the model does not use the level.
   const reason = isDefault ? "This model does not use this level" : "This model does not know this level";
   return options.map((option) =>
     option.value === current

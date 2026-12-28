@@ -76,6 +76,11 @@ impl Agent {
     /// Runs one turn: model calls and tool calls until the model answers without tools.
     /// `context` (recalled memories) is given to the model before the message but not shown
     /// as part of it.
+    ///
+    /// The turn's futures nest: a tool call runs harnesses and subagents, which run turns and
+    /// tool calls of their own. In a debug build a frame holds temporaries the size of the future
+    /// it awaits, so one large future overflows a 2 MiB thread stack. The wide joints of this
+    /// chain are therefore boxed (`Box::pin`); keep a new branch of it boxed too.
     pub(crate) async fn run_turn(&mut self, text: String, context: Option<String>) -> TurnOutcome {
         self.run_turn_with(text, Vec::new(), context).await
     }
@@ -88,6 +93,11 @@ impl Agent {
         attachments: Vec<Attachment>,
         context: Option<String>,
     ) -> TurnOutcome {
+        // An approved plan covers one root turn: a new one starts held, and the guard holds it
+        // again however this one ends (finished, failed, stopped or dropped).
+        let _plan_hold = (self.id == ROOT_AGENT).then(|| {
+            crate::plan_review::PlanHold::new(self.workspace.permissions().plan_gate().clone())
+        });
         // A skill's tool limits last until the end of the turn that invoked it (a question's
         // fork runs no turn of its agent's own).
         let _skill_turn = self
@@ -95,6 +105,7 @@ impl Agent {
             .is_none()
             .then(|| crate::skill_invocation::SkillTurn::begin(&self.shared, &self.id));
         self.note_refusals_removed();
+        self.workspace.permissions().refresh_repository_allows();
         // A budget stop belongs to the turn it ended.
         self.budget_stopped = false;
         // So does the user's No.
@@ -105,8 +116,12 @@ impl Agent {
                 ControlFlow::Break(outcome) => return outcome,
                 ControlFlow::Continue(kept) => kept,
             };
+        // The native loop runs the turn: the root's rounds are kept from here on.
+        if self.id == ROOT_AGENT && self.fork.is_none() {
+            self.shared.begin_running_turn();
+        }
         self.start_native_turn(text, attachments, context).await;
-        self.run_steps().await
+        Box::pin(self.run_steps()).await
     }
 
     /// Goes on with a turn a stop halted before the daemon restarted: its message and finished
@@ -114,10 +129,14 @@ impl Agent {
     pub(crate) async fn continue_turn(&mut self) -> TurnOutcome {
         let _skill_turn = crate::skill_invocation::SkillTurn::begin(&self.shared, &self.id);
         self.note_refusals_removed();
+        self.workspace.permissions().refresh_repository_allows();
         self.budget_stopped = false;
         self.declined_turn.store(false, Ordering::SeqCst);
         self.turn_cost = TurnCost::default();
+        // A turn that goes on runs the native loop, which has no hooks.
+        self.turn_spawns = TurnSpawns::default();
         self.labelled |= self.shared.labels_of(&self.id);
+        self.label_from_context();
         if self.labelled != 0 && !self.model.local {
             return self.fail_turn(
                 format!(
@@ -129,7 +148,9 @@ impl Agent {
             );
         }
         self.refresh_loader_text();
-        self.run_steps().await
+        // It goes on as a turn of the native loop: its rounds are kept again.
+        self.shared.begin_running_turn();
+        Box::pin(self.run_steps()).await
     }
 
     /// The turn's model calls and their tool calls, to its end.
@@ -137,10 +158,10 @@ impl Agent {
         let mut run = self.begin_run();
         // 0 is no cap: the turn runs until the model ends it, a budget stops it, or the loop
         // guard does.
-        let max_steps = self.shared.max_steps;
+        let max_steps = self.step_cap();
         let last_step = if max_steps == 0 { u32::MAX } else { max_steps };
         for step in 1..=last_step {
-            if let ControlFlow::Break(outcome) = self.run_step(&mut run, step).await {
+            if let ControlFlow::Break(outcome) = Box::pin(self.run_step(&mut run, step)).await {
                 return outcome;
             }
         }
@@ -175,6 +196,7 @@ impl Agent {
         self.emit(SessionEvent::TurnFailed {
             message: message.clone(),
             stopped,
+            reason: None,
         });
         self.outcome(message, false, usage)
     }
@@ -191,8 +213,11 @@ impl Agent {
         attachments: Vec<Attachment>,
         context: Option<String>,
     ) -> ControlFlow<TurnOutcome, (String, Vec<Attachment>, Option<String>)> {
+        // The profile's tool gate is asked anew each turn.
+        crate::session::lock(&self.profile_hidden).clear();
         // A message queued from a labelled conversation labels this agent.
         self.labelled |= self.shared.labels_of(&self.id);
+        self.label_from_context();
         if self.labelled != 0 && !self.model.local {
             return ControlFlow::Break(self.refuse_labelled(text, attachments));
         }
@@ -206,18 +231,20 @@ impl Agent {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        // Only the root delegates; its turn's harness is whose spawn hook is asked.
+        self.turn_spawns =
+            TurnSpawns::of(ratio_harness.as_deref().filter(|_| self.id == ROOT_AGENT));
         if self.can_delegate
             && self.id == ROOT_AGENT
             && let Some(harness) = ratio_harness
         {
             return ControlFlow::Break(
-                self.run_ratio_turn(&harness, None, text, attachments, context)
-                    .await,
+                Box::pin(self.run_ratio_turn(&harness, None, text, attachments, context)).await,
             );
         }
         if let Some(sub) = self.ratio.clone() {
             return ControlFlow::Break(
-                self.run_ratio_turn(&sub.harness, Some(&sub), text, attachments, context)
+                Box::pin(self.run_ratio_turn(&sub.harness, Some(&sub), text, attachments, context))
                     .await,
             );
         }
@@ -399,10 +426,16 @@ impl Agent {
     /// The state a turn's steps share, set up as the turn's first model call is about to be
     /// made.
     fn begin_run(&mut self) -> TurnRun {
+        // A session without a context index has no manifest to fit, and is measured here.
+        if self.lean.get().is_none() {
+            self.settle_fixed(None);
+        }
         let (tools, tool_texts) = self.offered_tools();
         self.last_tools.clone_from(&tools);
         self.asked_this_turn = 0;
         self.compact_stalled = false;
+        self.summary_calls.store(0, Ordering::SeqCst);
+        self.summary_failures = 0;
         self.rules_lost = 0;
         let guard = crate::loop_guard::LoopGuard::new(self.shared.loop_guard);
         let holder = self.holder();
@@ -427,6 +460,7 @@ impl Agent {
         self.safe_point(run, step).await?;
         let (called, result) = self.call_model(run, step).await?;
         let completion = self.completed_or_failed(result, &mut run.total)?;
+        self.report_turn_state(&completion.tool_calls);
         let offered: Vec<String> = run.tools.iter().map(|tool| tool.name.clone()).collect();
         // An answer with neither text nor a tool call is asked for once more, and left out of
         // the conversation so that the same request is sent. One cut at its length limit has
@@ -436,7 +470,7 @@ impl Agent {
             && !self.single_call
             && !run.asked_again
             && completion.finish_reason.as_deref() != Some("length")
-            && (self.shared.max_steps == 0 || step < self.shared.max_steps);
+            && (self.step_cap() == 0 || step < self.step_cap());
         let Recorded { calls, text } = self
             .record_completion(run, &called, completion, &offered, !ask_again)
             .await;
@@ -463,6 +497,9 @@ impl Agent {
         if calls.is_empty() || self.single_call {
             return ControlFlow::Break(self.finish_turn(run, step).await);
         }
+        // The answer's calls are on disk before the first of them runs: a restart then knows
+        // what the round was, and the journal which of its calls had started.
+        self.keep_progress();
         self.tool_round(run, calls, &offered, &text).await?;
         // The user answered one of the calls with a bare No: they say what to do next, not the
         // model.
@@ -477,8 +514,13 @@ impl Agent {
 
     /// Where a step starts, between model calls: a background session gives way, a stopped
     /// one waits, a pause or steering is taken, a used-up budget stops the turn, and finished
-    /// work leaves the context (or it is compacted) before the next call.
+    /// work leaves the context (or it is compacted) before the next call. The request that
+    /// follows always fits the window with room for the reply ([`Agent::fit_without_model`]).
     async fn safe_point(&mut self, run: &mut TurnRun, step: u32) -> ControlFlow<TurnOutcome> {
+        // A cancelled turn ends here: every call of its last answer has a result.
+        if let Some(cause) = self.cancel_asked() {
+            return ControlFlow::Break(self.cancel_turn(cause, run.total));
+        }
         // A background session gives way here, between model calls, holding no slot.
         self.yield_to_user(&mut run.attached, &run.holder).await;
         // The safe point for steering: the last model response's tool calls all have
@@ -486,6 +528,10 @@ impl Agent {
         // A session the user stopped halts here, holding no slot, until resumed.
         self.hold_while_stopped(&mut run.attached, &run.holder)
             .await;
+        // Cancelled while it gave way or was held: it ends, and is not held any longer.
+        if let Some(cause) = self.cancel_asked() {
+            return ControlFlow::Break(self.cancel_turn(cause, run.total));
+        }
         if self.pause_requested() {
             return ControlFlow::Break(self.pause_turn(run.total, step - 1, &run.reply));
         }
@@ -499,8 +545,11 @@ impl Agent {
         if let Some(message) = self.budget_stop().await {
             return ControlFlow::Break(self.fail_turn(message, run.total));
         }
+        self.tell_window_change();
         // Finished work leaves first: it is lossless, and cheaper than a compaction.
         self.eject_closed_scopes().await;
+        self.apply_culls(&run.tool_texts);
+        self.retire_scopes(&run.tool_texts);
         self.compact_near_limit(&run.tool_texts).await;
         if self.rules_lost >= MAX_RULES_LOST {
             return ControlFlow::Break(self.fail_turn(
@@ -514,7 +563,9 @@ impl Agent {
                 run.total,
             ));
         }
-        if let Some(done) = self.fail_if_oversized(&run.tool_texts, run.total) {
+        // Whatever the summary did or could not do, the request about to be sent fits, with
+        // room for the reply: what can give way does, and only what cannot ends the turn.
+        if let Some(done) = self.fail_if_blocked(&run.tool_texts, run.total) {
             return ControlFlow::Break(done);
         }
         ControlFlow::Continue(())
@@ -579,6 +630,7 @@ impl Agent {
             );
         }
         run.total.add(&usage);
+        self.note_model_call();
         self.turn_cost.add_call(&usage, self.model.pricing.as_ref());
         self.report_model_call(run, called, &completion, &usage)
             .await;
@@ -657,9 +709,14 @@ impl Agent {
                 },
             )
             .await;
-        self.emit(breakdown);
+        self.emit(self.with_growing_window(breakdown));
         if let Some(usage) = completion.usage.filter(|usage| usage.prompt_tokens > 0) {
             self.last_reported = Some((self.messages.len(), usage.prompt_tokens));
+            let accepted = self
+                .accepted_prompts
+                .entry(self.model.spec.clone())
+                .or_default();
+            *accepted = (*accepted).max(usage.prompt_tokens);
         }
     }
 

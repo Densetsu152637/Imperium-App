@@ -3,6 +3,10 @@
 use super::*;
 
 mod backends;
+mod balanced;
+mod balanced_day;
+mod balanced_failures;
+mod balanced_room;
 mod claims;
 mod drafting;
 mod loading;
@@ -33,6 +37,11 @@ struct FakeLauncher {
     exit_reason: Arc<Mutex<Option<String>>>,
     /// A start with fewer layers' experts in RAM than this runs out of GPU memory.
     least_cpu_moe: AtomicU32,
+    /// A start with a larger KV pool than this fails; 0 for no limit.
+    most_pool: AtomicU32,
+    /// Replies running now, as a test counts them, and the starts made while any ran.
+    replies: AtomicUsize,
+    starts_under_a_reply: AtomicUsize,
     /// Every start fails.
     fail_all: std::sync::atomic::AtomicBool,
     /// The next this many starts fail (a transient failure).
@@ -86,6 +95,16 @@ impl Launcher for FakeLauncher {
                 return Err(LaunchError::exited(
                     "could not start".into(),
                     "error loading model: unable to allocate CUDA0 buffer".into(),
+                ));
+            }
+            if self.replies.load(Ordering::SeqCst) > 0 {
+                self.starts_under_a_reply.fetch_add(1, Ordering::SeqCst);
+            }
+            let most_pool = self.most_pool.load(Ordering::SeqCst);
+            if most_pool > 0 && spec.pool_tokens > most_pool {
+                return Err(LaunchError::exited(
+                    "could not start".into(),
+                    "error loading model: the context could not be made".into(),
                 ));
             }
             if let Some(reason) = lock(&self.start_error).clone() {

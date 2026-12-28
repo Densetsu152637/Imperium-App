@@ -48,6 +48,15 @@ impl Connection {
                 }
                 Ok(status)
             }),
+            // The account view holds the balance: a paired phone sees none.
+            CloudUsage::NAME
+                if self.allowed.is_some()
+                    && c.params.as_ref().is_some_and(|params| {
+                        params.get("group_by").and_then(Value::as_str) == Some("account")
+                    }) =>
+            {
+                Err(forbidden(c.method))
+            }
             CloudUsage::NAME => {
                 call_later::<CloudUsage, _>(c.params.take(), c.later, |params: CloudUsageParams| {
                     crate::cloud::usage(Arc::clone(&self.state), params)
@@ -110,7 +119,8 @@ impl Connection {
             }
             CloudSetLimits::NAME => call::<CloudSetLimits>(c.params.take(), |next: CloudLimits| {
                 let current = crate::cloud::limits(&self.state);
-                let raised = crate::cloud::raises(&current, &next);
+                let raised =
+                    crate::cloud::raises(&current, &next) || crate::cloud::needs_reset(&self.state);
                 if raised {
                     self.refuse_on_server(server_features::CLOUD_SIGN_IN)?;
                     self.account_gate("raise an Imperium Cloud cap")?;

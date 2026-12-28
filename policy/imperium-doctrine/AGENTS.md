@@ -1,6 +1,6 @@
 # Agent instructions
 
-Loaded by every agent: what both roles need.
+Applies to root and leaves.
 
 ## Scope and policy ownership
 
@@ -23,7 +23,7 @@ Your host entry routes to the controls it supplies. Claude Code loads [CLAUDE.md
 
 ## Editing, temporary artifacts and processes
 
-- Edit authoritative files in the assigned checkout. No ad hoc backup/draft trees or routine one-off installer/check scripts. Shadow drafts do not replace host authorization for protected targets.
+- Follow the [worktree policy](skills/git-usage/SKILL.md#repository-edit-locations). No ad hoc backup/draft trees or routine one-off installer/check scripts. Shadow drafts do not replace host authorization for protected targets.
 - Create scratch artifacts only for a concrete need, at an assigned temporary location separate from deliverables; clean them up and keep required handoff evidence.
 - <a id="process-cleanup"></a>**Process cleanup.** Stop every process you start (servers, watchers, test runners, background shells, browsers, emulators, containers, REPLs) once its purpose is served, and always before ending your turn or handing off, including after failure, cancellation or timeout. Prefer foreground commands, record background IDs or PIDs, and confirm none remain, child processes included. Stop only processes attributable to your work, never pre-existing, user-started or other sessions' processes, and never by broad name match. Report any that must outlive your turn with its ID, purpose and who stops it.
 

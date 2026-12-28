@@ -5,6 +5,7 @@ import type { ScheduleNotify } from "./ScheduleNotify";
 import type { ScheduleOverlap } from "./ScheduleOverlap";
 import type { SchedulePermission } from "./SchedulePermission";
 import type { ScheduleTrigger } from "./ScheduleTrigger";
+import type { ScheduleWorkflow } from "./ScheduleWorkflow";
 import type { ScheduleWorktree } from "./ScheduleWorktree";
 import type { SessionMode } from "./SessionMode";
 
@@ -24,6 +25,10 @@ environment?: string,
  */
 folders?: Array<string>, profile?: string, model?: string, mode?: SessionMode, 
 /**
+ * Takes the stored mode away: an absent `mode` leaves it as it is.
+ */
+clear_mode?: boolean, 
+/**
  * `auto` for a new task that names none.
  */
 permission?: SchedulePermission, allow?: Array<string>, worktree?: ScheduleWorktree, 
@@ -34,4 +39,12 @@ budget?: ScheduleBudget, missed?: ScheduleMissed,
 /**
  * 1 to 100 (default 3).
  */
-catchup_max?: number, overlap?: ScheduleOverlap, notify?: Array<ScheduleNotify>, prefer_quiet?: boolean, max_defer?: string, };
+catchup_max?: number, overlap?: ScheduleOverlap, notify?: Array<ScheduleNotify>, prefer_quiet?: boolean, max_defer?: string, 
+/**
+ * Run this workflow in place of the prompt (action `workflow`).
+ */
+workflow?: ScheduleWorkflow, 
+/**
+ * A persistent agent's id (never its name); empty clears it.
+ */
+to_agent?: string, };

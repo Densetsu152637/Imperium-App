@@ -32,6 +32,8 @@ pub fn respond(id: u64, approve: bool) -> anyhow::Result<()> {
                 id,
                 approve,
                 text: None,
+                comment: Default::default(),
+                answers: Default::default(),
             })
             .await?;
         if !result.found {

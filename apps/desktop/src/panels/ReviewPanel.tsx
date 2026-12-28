@@ -13,6 +13,7 @@ import type { ReviewFile, SessionReviewResult } from "@imperium/protocol";
 
 import { EmptyState, Notice } from "@imperium/ui";
 import { IconButton } from "../components/IconButton";
+import { ReturnedFiles } from "./HandoverControls";
 import { LoadingState } from "../components/LoadingState";
 import { Menu, type MenuItem } from "../components/Menu";
 import { Select } from "../components/Select";
@@ -21,6 +22,7 @@ import { onOpenRequest, openAt, takeDiffRequest } from "../files/openAt.ts";
 import { checkpointLabel, filesIn, revealOffset, reviewBlocked, reviewRailOffset } from "../review/review";
 import { changedFileAt, firstChangedLine, linkResolver, onLinkResolver, reviewPath } from "../sessions/links.ts";
 import { ReviewCommit } from "./review/ReviewCommit";
+import { ReviewEvidence } from "./review/ReviewEvidence";
 import { ReviewFileView } from "./review/ReviewFiles";
 import { useHunkAction, useReviewState, useRewind, useRewindItems, useRun, useShipActions, type ReviewState } from "./review/reviewHooks";
 
@@ -211,8 +213,18 @@ function useDiffRequests({ review, since, setSince }: ReviewState, sessionId: st
   return absent;
 }
 
-/** The review pane of the open session. */
-export function ReviewPanel({
+/** The review pane of the open session, under any files another computer sent back. */
+export function ReviewPanel(props: Parameters<typeof ReviewPane>[0]) {
+  const sessionId = props.session?.summary.session_id;
+  return (
+    <>
+      {sessionId && <ReturnedFiles key={sessionId} sessionId={sessionId} />}
+      <ReviewPane {...props} />
+    </>
+  );
+}
+
+function ReviewPane({
   session,
   client,
   onOpenSession,
@@ -236,7 +248,8 @@ export function ReviewPanel({
   const chosenRepo = repo && repos.includes(repo) ? repo : (repos[0] ?? null);
   const files = review?.files ?? [];
   const repoFiles = chosenRepo ? filesIn(files, chosenRepo) : [];
-  const { commit, openPullRequest } = useShipActions(client, sessionId, chosenRepo, state, run);
+  const [evidence, setEvidence] = useState("");
+  const { commit, openPullRequest } = useShipActions(client, sessionId, chosenRepo, state, run, evidence);
   const rewind = useRewind(client, sessionId, state, run, onOpenSession);
   const { items: rewindItems, checkpoints, firstTurn } = useRewindItems(state, rewind, sessionId, client);
 
@@ -298,6 +311,7 @@ export function ReviewPanel({
             <OpenFileTool key={`${file.repo}\u0000${file.path}`} rows={rows} index={index} file={file} onResult={state.setError} />
           ),
       )}
+      {repoFiles.length > 0 && client && sessionId && <ReviewEvidence key={`${sessionId} ${chosenRepo}`} client={client} sessionId={sessionId} files={repoFiles} onText={setEvidence} />}
       {repoFiles.length > 0 && (
         <ReviewCommit
           repos={repos}

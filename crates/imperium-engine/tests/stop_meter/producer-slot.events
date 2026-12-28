@@ -1,0 +1,18 @@
+finish-reserve/3 finish-reserve vectors-3 producer-slot
+node root - 200,-,-,-,- 4 40
+node origin root -,-,-,-,- - -
+node department root 100,-,-,-,- 1 28
+node reviewer department -,-,-,-,- - -
+required final reviewer 40,0,0,1,0 0 0
+subject review reviewer final open - - -
+subject lookup origin - open final 40,0,0,1,0 8
+
+event producer-slot/01 0 grant original review 40,0,0,1,0 4,4,4,4 guarded | granted 0
+event producer-slot/02 0 queue original | ready 0
+event producer-slot/03 1 send original | sent 0
+event producer-slot/04 1 grant blocked lookup 0,0,0,0,1 3,3,5,5 guarded | denied-slots:department 0
+event producer-slot/05 1 send blocked | bad-binding 0
+event producer-slot/06 1 ledger department | ledger:0,0,0,0,0/40,0,0,1,0/0,0,0,0,0/1/0/0 0
+event producer-slot/07 3 receipt original reviewer producer-slot/03 3 40,0,0,1,0 success | settled 1
+event producer-slot/08 3 ledger root | ledger:40,0,0,1,0/0,0,0,0,0/0,0,0,0,0/0/0/0 1
+event producer-slot/09 3 finish | complete 1

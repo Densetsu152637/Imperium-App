@@ -40,9 +40,27 @@ const TAG_CONNECT: u8 = 0x12;
 const TAG_ACCEPTED: u8 = 0x13;
 const TAG_REFUSED: u8 = 0x14;
 const TAG_REVOKE: u8 = 0x15;
+const TAG_POOL_CAPPED: u8 = 0x19;
+const TAG_PUSH_REGISTER: u8 = 0x16;
+const TAG_PUSH_REGISTERED: u8 = 0x17;
+const TAG_PUSH_UNREGISTER: u8 = 0x18;
+
+/// The longest push token a phone may register (APNs and FCM tokens are far shorter).
+pub const MAX_PUSH_TOKEN: usize = 512;
+
+/// The platform push service a token belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PushPlatform {
+    /// Apple Push Notification service.
+    Apns = 1,
+    /// Firebase Cloud Messaging.
+    Fcm = 2,
+}
 
 const AUTH_PAIRING: u8 = 1;
 const AUTH_BOUND: u8 = 2;
+const AUTH_COMPUTER: u8 = 3;
 
 /// The default `wss` port, left out of the canonical host.
 const DEFAULT_PORT: u16 = 443;
@@ -214,6 +232,13 @@ pub enum ConnectAuth {
         /// The signature.
         signature: [u8; SIGNATURE_LEN],
     },
+    /// A signature by the connecting computer's relay key over the challenge.
+    Computer {
+        /// The computer's fresh nonce.
+        nonce: [u8; NONCE_LEN],
+        /// The signature.
+        signature: [u8; SIGNATURE_LEN],
+    },
 }
 
 impl Clone for ConnectAuth {
@@ -221,6 +246,10 @@ impl Clone for ConnectAuth {
         match self {
             Self::Pairing(proof) => Self::Pairing(PairingProof::from_bytes(&proof.to_bytes())),
             Self::Bound { nonce, signature } => Self::Bound {
+                nonce: *nonce,
+                signature: *signature,
+            },
+            Self::Computer { nonce, signature } => Self::Computer {
                 nonce: *nonce,
                 signature: *signature,
             },
@@ -296,6 +325,37 @@ impl Connect {
         }
     }
 
+    /// A paired computer's connect with its pool ticket, signed by its relay key.
+    #[must_use]
+    pub fn computer(
+        computer: &RelaySigningKey,
+        addr: Addr,
+        ticket: Ticket,
+        challenge: &[u8; NONCE_LEN],
+        host: &RelayHost,
+    ) -> Self {
+        let nonce = random_bytes();
+        let signature = sign::sign(
+            computer,
+            SignatureType::ConnectComputer,
+            &challenge_fields(challenge, &nonce, host, &addr),
+        );
+        Self {
+            addr,
+            ticket,
+            auth: ConnectAuth::Computer { nonce, signature },
+        }
+    }
+
+    /// Whether this is a pool connect, which only the computer endpoint accepts.
+    #[must_use]
+    pub fn is_pool(&self) -> bool {
+        matches!(
+            self.ticket.body,
+            TicketBody::Pool { .. } | TicketBody::PoolPairing { .. }
+        )
+    }
+
     /// The relay's stateless checks: the ticket against the daemon registered at `addr`, then
     /// the proof (compared in constant time) or the phone's signature over the challenge. The
     /// relay still checks single use of pairing tickets, revocation and the account.
@@ -319,6 +379,19 @@ impl Connect {
                 let fields = challenge_fields(challenge, nonce, host, &self.addr);
                 if sign::verify(phone, SignatureType::Connect, &fields, signature) {
                     Ok(PeerKind::Bound)
+                } else {
+                    Err(ConnectError::BadProof)
+                }
+            }
+            (TicketBody::PoolPairing { proof_hash }, ConnectAuth::Pairing(proof))
+                if proof.matches_hash(proof_hash) =>
+            {
+                Ok(PeerKind::Computer)
+            }
+            (TicketBody::Pool { computer }, ConnectAuth::Computer { nonce, signature }) => {
+                let fields = challenge_fields(challenge, nonce, host, &self.addr);
+                if sign::verify(computer, SignatureType::ConnectComputer, &fields, signature) {
+                    Ok(PeerKind::Computer)
                 } else {
                     Err(ConnectError::BadProof)
                 }
@@ -523,6 +596,26 @@ pub enum Control {
     Refused,
     /// Daemon to relay.
     Revoke(Revoke),
+    /// Relay to a connecting computer: this month's pool byte cap is used up (the link then
+    /// closes).
+    PoolCapped,
+    /// Phone to relay: register this platform push token (1 to [`MAX_PUSH_TOKEN`] bytes).
+    PushRegister {
+        /// Which push service the token is for.
+        platform: PushPlatform,
+        /// The platform's token. A secret: never logged.
+        token: Vec<u8>,
+    },
+    /// Relay to phone: the handle that stands for the token.
+    PushRegistered {
+        /// Random, and meaningless without the relay.
+        handle: [u8; PUSH_ID_LEN],
+    },
+    /// Phone to relay: forget this handle and its token.
+    PushUnregister {
+        /// The handle from [`Control::PushRegistered`].
+        handle: [u8; PUSH_ID_LEN],
+    },
 }
 
 impl Control {
@@ -550,6 +643,11 @@ impl Control {
                         out.push(AUTH_PAIRING);
                         out.extend_from_slice(proof.to_bytes().as_slice());
                     }
+                    ConnectAuth::Computer { nonce, signature } => {
+                        out.push(AUTH_COMPUTER);
+                        out.extend_from_slice(nonce);
+                        out.extend_from_slice(signature);
+                    }
                     ConnectAuth::Bound { nonce, signature } => {
                         out.push(AUTH_BOUND);
                         out.extend_from_slice(nonce);
@@ -559,10 +657,25 @@ impl Control {
             }
             Self::Accepted => out.push(TAG_ACCEPTED),
             Self::Refused => out.push(TAG_REFUSED),
+            Self::PoolCapped => out.push(TAG_POOL_CAPPED),
             Self::Revoke(revoke) => {
                 out.push(TAG_REVOKE);
                 out.extend_from_slice(&revoke.fields());
                 out.extend_from_slice(&revoke.signature);
+            }
+            Self::PushRegister { platform, token } => {
+                out.push(TAG_PUSH_REGISTER);
+                out.push(*platform as u8);
+                // An over-long token is refused by the reader.
+                put_long_bytes(&mut out, &token[..token.len().min(MAX_PUSH_TOKEN + 1)]);
+            }
+            Self::PushRegistered { handle } => {
+                out.push(TAG_PUSH_REGISTERED);
+                out.extend_from_slice(handle);
+            }
+            Self::PushUnregister { handle } => {
+                out.push(TAG_PUSH_UNREGISTER);
+                out.extend_from_slice(handle);
             }
         }
         out
@@ -588,6 +701,10 @@ impl Control {
                         nonce: r.array()?,
                         signature: r.array()?,
                     },
+                    AUTH_COMPUTER => ConnectAuth::Computer {
+                        nonce: r.array()?,
+                        signature: r.array()?,
+                    },
                     other => {
                         return Err(DecodeError::Unknown {
                             what: "connect auth",
@@ -599,6 +716,7 @@ impl Control {
             }
             TAG_ACCEPTED => Self::Accepted,
             TAG_REFUSED => Self::Refused,
+            TAG_POOL_CAPPED => Self::PoolCapped,
             TAG_REVOKE => {
                 let addr = Addr(r.array()?);
                 let phone = RelayPublicKey::from_bytes(&r.array()?)?;
@@ -609,6 +727,25 @@ impl Control {
                     signature: r.array()?,
                 })
             }
+            TAG_PUSH_REGISTER => {
+                let platform = match r.u8()? {
+                    1 => PushPlatform::Apns,
+                    2 => PushPlatform::Fcm,
+                    other => {
+                        return Err(DecodeError::Unknown {
+                            what: "push platform",
+                            value: other.into(),
+                        });
+                    }
+                };
+                let token = r.long_bytes("push token", MAX_PUSH_TOKEN)?.to_vec();
+                if token.is_empty() {
+                    return Err(DecodeError::Invalid("push token"));
+                }
+                Self::PushRegister { platform, token }
+            }
+            TAG_PUSH_REGISTERED => Self::PushRegistered { handle: r.array()? },
+            TAG_PUSH_UNREGISTER => Self::PushUnregister { handle: r.array()? },
             other => {
                 return Err(DecodeError::Unknown {
                     what: "link message tag",

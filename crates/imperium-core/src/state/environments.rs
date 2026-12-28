@@ -1,4 +1,46 @@
 use super::*;
+use imperium_automation::RunOutcome;
+use imperium_protocol::session::SessionStatus;
+
+/// The most messages that wait on a persistent or project agent's root queue. Reports, reviews
+/// and steering do not count against it and are never refused.
+pub(crate) const AGENT_QUEUE_LIMIT: usize = 50;
+
+/// Where a message to several agents went.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Told {
+    pub(crate) delivered: usize,
+    pub(crate) held: usize,
+    /// Not taken: the agent's queue is full, or its session is closed.
+    pub(crate) refused: usize,
+}
+
+impl Told {
+    pub(crate) fn taken(&self) -> usize {
+        self.delivered + self.held
+    }
+
+    pub(crate) fn outcome(&self) -> RunOutcome {
+        if self.held > 0 {
+            RunOutcome::Held
+        } else if self.delivered > 0 {
+            RunOutcome::Delivered
+        } else {
+            RunOutcome::NotDelivered
+        }
+    }
+}
+
+/// Whether an agent's queue takes no more: a message of a `sender` that already waits is merged
+/// into it, so it is always taken.
+pub(crate) fn queue_full(session: &Session, sender: Option<&str>) -> bool {
+    let waiting = session.queue(None).unwrap_or_default();
+    waiting.iter().filter(|message| !message.steer).count() >= AGENT_QUEUE_LIMIT
+        && !(sender.is_some()
+            && waiting
+                .iter()
+                .any(|message| message.sender.as_deref() == sender))
+}
 
 impl DaemonState {
     /// Records an agent's changed profile with the sessions it binds, so a session of an agent
@@ -129,6 +171,14 @@ impl DaemonState {
         if !is_temporary() {
             return false;
         }
+        // Git runs before the lock: a session start must not wait for it.
+        let removable = self
+            .environments
+            .get(environment_id)
+            .is_some_and(|env| env.agents.is_empty() && !env.builtin);
+        if removable && !self.environment_has_live_session(environment_id) {
+            self.clean_owned(environment_id);
+        }
         let _guard = self
             .temporary_lock
             .lock()
@@ -139,6 +189,7 @@ impl DaemonState {
         }
         match self.environments.delete_temporary(environment_id) {
             Ok(true) => {
+                self.forget_candidates(environment_id);
                 tracing::info!(environment = %environment_id, "removed a temporary environment whose sessions ended");
                 self.announce_environments();
                 true
@@ -197,6 +248,33 @@ impl DaemonState {
             .is_some_and(|agent| agent.send(text).is_ok())
     }
 
+    /// Sends an agent a message of the daemon's own (a schedule's, `sender` naming it): the turn
+    /// on it is unattended, and repeats that wait are merged. Says where it went, `None` when
+    /// the queue is full or the session is closed.
+    pub(crate) fn send_unattended(
+        &self,
+        session: &Session,
+        text: String,
+        sender: &str,
+    ) -> Option<RunOutcome> {
+        if queue_full(session, Some(sender)) {
+            return None;
+        }
+        let held = session.is_stopped() || session.status().0 == SessionStatus::Paused;
+        // The id says the daemon wrote it. It is journalled, so it stays so after a restart,
+        // and a turn on it may not use the user's signed-in browser.
+        let message_id = imperium_engine::daemon_turn_id(&session.reserve_message_id());
+        self.approvals().mark_unattended(session.id(), &message_id);
+        session
+            .send_from(message_id, text, sender.to_string())
+            .ok()?;
+        Some(if held {
+            RunOutcome::Held
+        } else {
+            RunOutcome::Delivered
+        })
+    }
+
     /// Wakes the agents of environment `environment_id` with a message: the one persistent agent
     /// `to_agent` names (by name or id, ignoring case), else all of them and the project agent
     /// attached to the environment (`[[projects]]` `environment`). Returns how many got it.
@@ -206,8 +284,21 @@ impl DaemonState {
         to_agent: Option<&str>,
         text: &str,
     ) -> usize {
+        self.tell_environment_agents_from(environment_id, to_agent, text, "daemon")
+            .taken()
+    }
+
+    /// [`Self::tell_environment_agents`] for a named sender, saying where the message went.
+    pub(crate) fn tell_environment_agents_from(
+        &self,
+        environment_id: &str,
+        to_agent: Option<&str>,
+        text: &str,
+        sender: &str,
+    ) -> Told {
+        let mut told = Told::default();
         let Some(env) = self.environments.get(environment_id) else {
-            return 0;
+            return told;
         };
         let wanted: Vec<String> = env
             .agents
@@ -220,21 +311,36 @@ impl DaemonState {
             })
             .map(|agent| agent.id.clone())
             .collect();
-        let mut delivered = 0;
-        for (agent_id, session) in self.project_agents.agents_of(environment_id) {
-            if wanted.contains(&agent_id) && session.send(text.to_string()).is_ok() {
-                delivered += 1;
+        let mut targets: Vec<Arc<Session>> = self
+            .project_agents
+            .agents_of(environment_id)
+            .into_iter()
+            .filter(|(agent_id, _)| wanted.contains(agent_id))
+            .map(|(_, session)| session)
+            .collect();
+        if to_agent.is_none() {
+            targets.extend(
+                self.project_agents
+                    .get(&crate::project_agent::environment_key(environment_id)),
+            );
+        }
+        for session in targets {
+            match self.send_unattended(&session, text.to_string(), sender) {
+                Some(RunOutcome::Held) => told.held += 1,
+                Some(_) => told.delivered += 1,
+                None => told.refused += 1,
             }
         }
-        if to_agent.is_none()
-            && self
-                .project_agents
-                .get(&crate::project_agent::environment_key(environment_id))
-                .is_some_and(|agent| agent.send(text.to_string()).is_ok())
-        {
-            delivered += 1;
-        }
-        delivered
+        told
+    }
+
+    /// The first local folder of environment `id`.
+    pub(crate) fn environment_folder(&self, id: &str) -> Option<std::path::PathBuf> {
+        self.environments
+            .get(id)
+            .filter(|env| !env.runtime.is_remote())
+            .and_then(|env| env.folders.first().cloned())
+            .map(std::path::PathBuf::from)
     }
 
     /// What environment `environment_id`'s own configuration files change, for
@@ -245,9 +351,9 @@ impl DaemonState {
             .get(environment_id)
             .filter(|env| !env.runtime.is_remote())
             .and_then(|env| env.folders.first().cloned());
-        let trusted = folder
-            .as_deref()
-            .is_some_and(|folder| self.settings().mcp.trusts(Path::new(folder)));
+        let trusted = folder.as_deref().is_some_and(|folder| {
+            crate::project_trust::trusts(&self.paths, &self.settings(), Path::new(folder))
+        });
         let settings = self.environment_settings(Some(environment_id));
         EnvironmentConfigResult {
             folder,
@@ -273,7 +379,13 @@ impl DaemonState {
             .filter(|env| !env.runtime.is_remote())
             .and_then(|env| env.folders.first().cloned().map(|folder| (env.id, folder)));
         match folder {
-            Some((id, folder)) => EnvironmentConfig::load(Path::new(&folder), &id).apply(&base),
+            Some((id, folder)) => {
+                let folder = Path::new(&folder);
+                let held = crate::project_trust::verified(&self.paths, &base, folder);
+                let mut out = EnvironmentConfig::load(folder, &id).apply(&held);
+                out.settings.mcp.trusted_projects = base.mcp.trusted_projects.clone();
+                out
+            }
             None => EnvironmentSettings::unchanged((*base).clone()),
         }
     }

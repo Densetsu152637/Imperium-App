@@ -1,7 +1,6 @@
 // The windows the title bar opens over the workspace: Connectors, Plugins and Settings.
 
-import { ConnectorsWindow } from "../../connectors/ConnectorsWindow";
-import { PluginsWindow } from "../../plugins/PluginsWindow";
+import { ExtensionsWindow } from "../../connectors/ExtensionsWindow";
 import { SettingsWindow } from "../../settings/SettingsWindow";
 import { layoutControls, resetAppliedLayout } from "../layout/presetActions";
 import { PANELS } from "../panelCatalog";
@@ -22,7 +21,7 @@ function SettingsOverlay({ app, environmentName, installedMods }: OverlayWindows
   const { client, updates, layout } = state;
   const { envId } = state.envs;
   const { settings, updateSettings } = state.settingsModel;
-  const { setShowSettings, setShowConnectors, setShowPlugins, setModelDialog, settingsRequest } = state.overlays;
+  const { setShowSettings, setShowExtensions, setModelDialog, settingsRequest } = state.overlays;
   return (
     <SettingsWindow
       settings={settings}
@@ -39,16 +38,10 @@ function SettingsOverlay({ app, environmentName, installedMods }: OverlayWindows
       detached={Object.keys(layout.detached)}
       onTogglePanel={layout.togglePanel}
       onDock={layout.dock}
-      // These close Settings directly: SettingsWindow calls them only once its unsaved-edits guard
+      // Extensions opens over Settings, which stays: closing it returns there, to its button.
+      onOpenExtensions={() => setShowExtensions(true)}
+      // This closes Settings directly: SettingsWindow calls it only once its unsaved-edits guard
       // allows (useSettingsGuard: closeThen, discard, save and close), never before.
-      onOpenConnectors={() => {
-        setShowSettings(false);
-        setShowConnectors(true);
-      }}
-      onOpenPlugins={() => {
-        setShowSettings(false);
-        setShowPlugins(true);
-      }}
       onOpenModels={() => {
         setShowSettings(false);
         setModelDialog({ tab: "local" });
@@ -64,27 +57,16 @@ function SettingsOverlay({ app, environmentName, installedMods }: OverlayWindows
   );
 }
 
-/** Connectors, Plugins and Settings, each while it is open. */
+/** Settings and Extensions, each while it is open. */
 export function OverlayWindows(props: OverlayWindowsProps) {
   const { client, status } = props.app.state;
   const peerKey = status.kind === "connected" ? status.serverName ?? "local" : "offline";
   const { envId } = props.app.state.envs;
-  const { showConnectors, setShowConnectors, showPlugins, setShowPlugins, showSettings } = props.app.state.overlays;
+  const { showExtensions, setShowExtensions, showSettings } = props.app.state.overlays;
   return (
     <>
-      {showConnectors && (
-        <ConnectorsWindow
-          key={peerKey}          client={client}
-          environment={envId}
-          onClose={() => setShowConnectors(false)}
-          onManagePlugins={() => {
-            setShowConnectors(false);
-            setShowPlugins(true);
-          }}
-        />
-      )}
-      {showPlugins && <PluginsWindow key={peerKey} client={client} environment={envId} environmentName={props.environmentName} onClose={() => setShowPlugins(false)} />}
       {showSettings && <SettingsOverlay {...props} />}
+      {showExtensions && <ExtensionsWindow key={peerKey} client={client} environment={envId} environmentName={props.environmentName} onClose={() => setShowExtensions(false)} />}
     </>
   );
 }

@@ -192,6 +192,8 @@ struct Seen {
     asked: Vec<(String, bool)>,
     /// Every tool output, notice and piece of streamed text a client was sent.
     shown: Vec<String>,
+    /// Each tool output of an agent under the root, as the session keeps it.
+    subagent_results: Vec<String>,
     /// What the checkpoints were asked.
     did: Vec<String>,
     /// `a.txt` after the turn.
@@ -346,6 +348,7 @@ pub harness turn(turn: Turn) -> Reply
             model: Some(common::openai_model("m", setup.model_url.clone())),
             tools: vec![Arc::new(Install(Arc::clone(&installed))) as Arc<dyn ToolProvider>],
             memory: Some(SessionMemory {
+                embedder: None,
                 store: store.clone(),
                 settings: imperium_config::MemorySettings::default(),
                 environment,
@@ -372,6 +375,9 @@ pub harness turn(turn: Turn) -> Reply
             .expect("an event within 30 s")
             .unwrap();
         if event.agent_id != ROOT_AGENT {
+            if let SessionEvent::ToolFinished { output, .. } = event.event {
+                seen.subagent_results.push(output);
+            }
             continue;
         }
         match event.event {
@@ -547,10 +553,52 @@ async fn a_private_memory_is_a_secret_source_while_labels_are_on() {
         "{seen:?}"
     );
 
-    // Labels are the user's to turn on: without them nothing is secret.
+    // Labels are the user's to turn on. Without them nothing keeps the program from sending
+    // what it reads, and this session's model is a hosted one, so it is not given the memory.
     let seen = run(private(None), PRIVATE_READ).await;
-    assert_eq!(seen.reply, "The code is 1234.");
+    assert!(seen.reply.starts_with("raised Denied"), "{seen:?}");
+    assert!(seen.reply.contains("not on it"), "{seen:?}");
+    assert!(
+        !seen.shown.iter().any(|text| text.contains("1234")),
+        "{seen:?}"
+    );
     assert!(seen.labels.is_empty(), "{seen:?}");
+}
+
+/// With a hosted model and no labels, every built-in that reads memory leaves out what the user
+/// keeps on this computer, private or local-only, and gives the rest.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_harness_with_a_hosted_model_gets_no_memory_that_stays_here() {
+    let body = [
+        "  let hits = memory.search(\"code\")\n  let recalled = memory.recall(\"code\")\n  let index = memory.index()\n  let notes = memory.environment()\n  let named = ",
+        &said(r#"tools.call_tool("memory_read", json.encode({ name: "alarm" }))"#),
+        "\n  let local = ",
+        &said(r#"memory.read("gate")"#),
+        "\n  let found = tools.call_tool(\"memory_search\", json.encode({ query: \"code\" }))\n",
+        r#"  { text: "{text.show(hits)} | {text.show(recalled)} | {text.show(index)} | {notes} | {found.text} | {named} | {local}", status: ReplyStatus.done }"#,
+    ]
+    .concat();
+    let seen = run(
+        Setup {
+            memory_file: Some(
+                "## alarm\n_The alarm (project, private)_\n\nThe code is also 1234.\n\n\
+                 ## gate\n_The gate (project)_\n<!-- share: local-only -->\n\n\
+                 The code is 1234 too.\n\n\
+                 ## bell\n_The bell (project)_\n\nThe code is a long ring.\n",
+            ),
+            ..both_scopes(None)
+        },
+        &body,
+    )
+    .await;
+    assert!(!seen.reply.contains("1234"), "{seen:?}");
+    assert!(seen.reply.contains("The window"), "{seen:?}");
+    assert!(seen.reply.contains("a long ring"), "{seen:?}");
+    assert_eq!(seen.reply.matches("err: ").count(), 2, "{seen:?}");
+    assert!(
+        seen.shown.iter().any(|text| text.contains("was left out")),
+        "the user is told: {seen:?}"
+    );
 }
 
 /// A private and a public memory in each scope, `1234` in the private ones only.
@@ -734,12 +782,9 @@ async fn a_subagent_of_a_harness_reads_no_private_memory() {
         .await;
         assert_eq!(seen.reply, "reported", "{seen:?}");
         let bodies = lock(&bodies).clone();
-        let results = bodies
-            .iter()
-            .map(tool_results)
-            .max_by_key(Vec::len)
-            .unwrap_or_default();
-        (bodies, results)
+        // The subagent's own results, not the requests: a hosted model's requests leave
+        // private memory out anyway, which would hide a read that was not refused.
+        (bodies, seen.subagent_results)
     };
     let (bodies, results) = read(Some(Vec::new())).await;
     assert_withheld(&results);
@@ -748,8 +793,13 @@ async fn a_subagent_of_a_harness_reads_no_private_memory() {
         "no request to the model holds it"
     );
 
-    // Without labels a subagent reads what it asks for by name, as in any session.
-    let (_, results) = read(None).await;
+    // Without labels a subagent reads what it asks for by name, as in any session; what is
+    // private still stays out of what a hosted model is sent.
+    let (bodies, results) = read(None).await;
+    assert!(
+        !bodies.iter().any(|body| body.to_string().contains("1234")),
+        "no request to a hosted model holds it"
+    );
     assert_eq!(results.len(), 5, "{results:?}");
     assert!(
         results[..3].iter().all(|text| text.contains("1234")),
@@ -962,8 +1012,15 @@ async fn declassify_asks_the_user_every_time() {
     assert_eq!(seen.asked, [("declassify".to_string(), true)], "{seen:?}");
     assert_eq!(seen.reply, "token-1");
     assert!(seen.labels.is_empty(), "the label is off: {seen:?}");
-    assert!(
-        !seen.shown.iter().any(|text| text.contains("token-1")),
+    // The reply the program composed is the one thing that shows it, once.
+    let showing: Vec<&String> = seen
+        .shown
+        .iter()
+        .filter(|text| text.contains("token-1"))
+        .collect();
+    assert_eq!(
+        showing,
+        [&seen.reply],
         "the answer is in no tool's output: {seen:?}"
     );
 

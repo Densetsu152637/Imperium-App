@@ -11,6 +11,7 @@ fn book() -> InitiativeBook {
             path: None,
             book: Mutex::new(File::default()),
             live: Mutex::new(Live::default()),
+            slots: Mutex::default(),
             writing: Mutex::new(()),
         }),
     }
@@ -18,12 +19,13 @@ fn book() -> InitiativeBook {
 
 fn a_review(max: u32) -> Review {
     Review {
+        message: String::new(),
+        closing: false,
         mode: Initiative::Suggest,
         max_suggestions: max,
         added: 0,
         digest_given: false,
         digest_attempted: false,
-        before: imperium_api::PermissionMode::Default,
         session_id: "s".into(),
         started: false,
         reply: String::new(),
@@ -338,4 +340,97 @@ fn the_session_limits_say_which_one_is_reached() {
         "2 session(s) were started on your initiative today (initiative.max_sessions_per_day); suggest the rest with suggest_work"
     );
     assert_eq!(book.started_today("e"), 2);
+}
+
+#[test]
+fn a_book_written_before_review_timeouts_were_counted_loads() {
+    let book: super::AgentBook = serde_json::from_str("{}").unwrap();
+    assert_eq!(book.timeouts, 0);
+}
+
+#[test]
+fn a_run_of_timeouts_is_counted_until_a_review_succeeds() {
+    let book = book();
+    assert_eq!(book.note_timeout("e"), 1);
+    book.finish_review("e", 1, false, Some("it timed out".into()));
+    assert_eq!(book.note_timeout("e"), 2);
+    book.finish_review("e", 2, false, None);
+    assert_eq!(book.timeouts("e"), 0);
+    assert_eq!(book.note_timeout("e"), 1);
+}
+
+#[test]
+fn a_proposed_note_waits_for_the_user_and_survives_a_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("initiative.json");
+    let first = InitiativeBook::load(path.clone());
+    first.propose_note("e", "from a web page", "m1", 2).unwrap();
+    let second = InitiativeBook::load(path);
+    let waiting = second.note_proposals("e");
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].source, "m1");
+    // Nothing is in the notes, so in no prompt, until the user accepts it.
+    let notes = crate::agent_store::notes::load(dir.path(), "e").unwrap();
+    assert!(crate::agent_store::notes::framed(&notes).is_none());
+    let keep = |proposal: &imperium_protocol::agents::NoteProposal, labels: u32| {
+        crate::agent_store::notes::append(
+            dir.path(),
+            "e",
+            100,
+            &proposal.text,
+            Some(proposal.source.clone()),
+            labels,
+        )
+    };
+    second
+        .decide_note("e", &waiting[0].id, Some(&keep))
+        .unwrap();
+    assert!(second.note_proposals("e").is_empty());
+    let notes = crate::agent_store::notes::load(dir.path(), "e").unwrap();
+    let (text, labels) = crate::agent_store::notes::framed(&notes).unwrap();
+    assert!(text.contains("from a web page"));
+    assert_eq!(labels, 2);
+}
+
+#[test]
+fn a_forge_suggestion_read_back_marks_that_conversation_for_good() {
+    let book = book();
+    review(&book, 3);
+    let own = suggest(&book, "From a file").unwrap();
+    book.set_digest("e", "tidy up".into(), Vec::new()).unwrap();
+    assert!(book.snapshot("e").own_digest);
+    book.set_forge_refs("e", Default::default());
+    let theirs = suggest(&book, "From an issue").unwrap();
+    book.set_digest("e", "as the issue says".into(), Vec::new())
+        .unwrap();
+    assert!(!book.snapshot("e").own_digest);
+    assert!(book.suggested_from_forge("e", &theirs.id));
+    assert!(!book.suggested_from_forge("e", &own.id));
+    book.take_review("e");
+    book.read_back("e", &own.id, "chat");
+    assert!(!book.session_read_forge("e", "chat"));
+    book.read_back("e", &theirs.id, "chat");
+    review(&book, 3);
+    book.take_review("e");
+    assert!(book.session_read_forge("e", "chat"));
+    // A review runs in a session of its own, which has not read it.
+    review(&book, 3);
+    assert!(!book.forge_shown("e"));
+}
+
+#[test]
+fn a_suggestion_written_from_forge_text_stays_withheld_after_its_review() {
+    let book = book();
+    review(&book, 2);
+    let own = suggest(&book, "From a file").unwrap();
+    book.set_forge_refs("e", Default::default());
+    let theirs = suggest(&book, "From an issue").unwrap();
+    assert!(!book.withheld_from("e", &theirs.id, true), "its own review");
+    book.take_review("e");
+    assert!(book.withheld_from("e", &theirs.id, true));
+    assert!(
+        !book.withheld_from("e", &theirs.id, false),
+        "the user's turn"
+    );
+    assert!(!book.withheld_from("e", &own.id, true));
 }

@@ -8,6 +8,8 @@ repository.workspace = true
 description = "Imperium sessions and the agent loop"
 
 [dependencies]
+# A `browser_screenshot` picture between a tool's `data:` URL and Ratio's `Image`.
+base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 getrandom = "0.4.3"
 imperium-api = { version = "0.2.0", path = "../imperium-api" }
@@ -25,10 +27,11 @@ imperium-script = { version = "0.2.0", path = "../imperium-script" }
 imperium-tools = { version = "0.2.0", path = "../imperium-tools" }
 imperium-workflow = { version = "0.2.0", path = "../imperium-workflow" }
 # Ratio, the harness language, at the release tag for `harnesses/RATIO_REV`.
-ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.10.0" }
+ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.12.0" }
 reqwest = "0.13.5"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+# `raw_value`: `run_harness` passes its arguments on as the model wrote them.
+serde_json = { version = "1.0.154", features = ["raw_value"] }
 # The hash in a subagent key made from a task id the store cannot use as it is.
 sha2 = "0.11.1"
 thiserror = "2.0.21"
@@ -38,19 +41,23 @@ tracing = "0.1.44"
 [features]
 # Test seams (a gate the parallel reads wait for); never enabled in a release build.
 testing = []
+# Model calls on a paired computer (`pool/<worker>/<model>`). Off in release builds; imperium-core's
+# `pool` turns it on.
+pool = ["imperium-protocol/pool"]
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 axum = "0.8.9"
-base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 imperium-api = { path = "../imperium-api", features = ["cloud-test-origins"] }
 imperium-cloud-fake = { path = "../imperium-cloud-fake" }
 imperium-config = { path = "../imperium-config" }
-imperium-engine = { path = ".", features = ["testing"] }
+imperium-engine = { path = ".", features = ["testing", "pool"] }
 imperium-extensions = { path = "../imperium-extensions" }
+# The reference server's real tool description, for the tool-search recall test.
+imperium-lookup = { path = "../imperium-lookup" }
 imperium-mcp = { path = "../imperium-mcp" }
 imperium-media = { path = "../imperium-media" }
 imperium-memory = { path = "../imperium-memory" }
@@ -59,6 +66,6 @@ imperium-tools = { path = "../imperium-tools", features = ["test-support"] }
 imperium-web = { path = "../imperium-web", features = ["test-support"] }
 imperium-workflow = { path = "../imperium-workflow" }
 # Ratio's host contract suite (`ratio::host_tests`), run against `RatioHost`.
-ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.10.0", features = ["host-tests"] }
+ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.12.0", features = ["host-tests"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "test-util"] }

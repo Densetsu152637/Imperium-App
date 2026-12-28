@@ -1268,9 +1268,12 @@ buf = ctypes.create_string_buffer(1 << 20)
 size = ctypes.c_size_t(len(buf))
 r = libc.sysctl(mib, 3, buf, ctypes.byref(size), None, ctypes.c_size_t(0))
 print('procargs', r, ctypes.get_errno() if r else size.value)
+size = ctypes.c_size_t(len(buf))
+print('unlisted', libc.sysctlbyname(b'kern.corefile', buf, ctypes.byref(size), None, ctypes.c_size_t(0)))
 ";
 
-    /// Line 5: `KERN_PROCARGS2` of the parent, which the host reads, fails in the sandbox.
+    /// Line 5: `KERN_PROCARGS2` of the parent, which the host reads, fails in the sandbox. The
+    /// script's second line only helps to read a failure: whether a value on no list opens at all.
     #[tokio::test]
     async fn the_parents_arguments_and_environment_are_unreadable() {
         let (_serial, lab) = lab!();
@@ -2007,11 +2010,19 @@ time.sleep(10)
         );
     }
 
-    /// The run's own SID, which no other run's commands carry.
-    fn capability_of(run: &Run) -> String {
-        appcontainer::capability_sid(&format!("Imperium.Sandbox.{}", run.id()))
-            .and_then(|sid| sid.to_text())
-            .unwrap()
+    /// The run's own SID, which no other run's commands carry: a capability in the shared container,
+    /// or, where that does not start and the probe says so, the package SID of the run's own profile.
+    fn own_sid_of(lab: &Lab, run: &Run) -> String {
+        let name = format!("Imperium.Sandbox.{}", run.id());
+        let sid = match lab.backend.probe() {
+            Probe::Available { version: None, .. } => appcontainer::capability_sid(&name),
+            Probe::Available {
+                version: Some(version),
+                ..
+            } if version == "(one profile per run)" => appcontainer::profile_sid(&name),
+            probe => panic!("an unexpected probe: {probe:?}"),
+        };
+        sid.and_then(|sid| sid.to_text()).unwrap()
     }
 
     const IDENTITY: &str = r"
@@ -2029,14 +2040,14 @@ print('integrity', hex(api.GetSidSubAuthority(ctypes.c_void_p(sid), 0)[0]))
 ";
 
     /// Line 10: the run folder's access list is exactly the system, the user and the run's
-    /// capability, its label Low, and what is in it inherits both; the command runs at Low
+    /// own SID, its label Low, and what is in it inherits both; the command runs at Low
     /// integrity in a container.
     #[tokio::test]
     async fn the_run_folder_is_the_runs_alone() {
         let (_serial, lab) = lab!();
         let prepared = lab.prepare(&lab.project(&[("sub/a.txt", "a")]));
         let user = current_user_sid().unwrap();
-        let own = capability_of(&prepared.run);
+        let own = own_sid_of(&lab, &prepared.run);
         let folder = &prepared.run.paths().folder;
         let inside = [
             prepared.run.paths().workspace.clone(),
@@ -2267,7 +2278,7 @@ assert api.SetFileSecurityW('shut', ctypes.c_ulong(0x80000004), descriptor('D:P(
             let access = format!(
                 "D:P(A;OICI;FA;;;{})(A;OICI;FA;;;{})",
                 current_user_sid().unwrap(),
-                capability_of(&prepared.run)
+                own_sid_of(&lab, &prepared.run)
             );
             let done = lab
                 .run(&prepared, &python, &["-c", CLOSE_A_FOLDER, &access])

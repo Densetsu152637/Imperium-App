@@ -211,6 +211,10 @@ pub enum FileKind {
 #[ts(export)]
 pub struct FileContent {
     pub kind: FileKind,
+    /// Whether the file's project is trusted; absent from older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project_trusted: Option<bool>,
     /// The file's size in bytes.
     #[ts(type = "number")]
     pub size: u64,

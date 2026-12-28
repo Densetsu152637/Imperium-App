@@ -17,7 +17,8 @@ import type {
 import { MODEL_TABLE } from "../fake-data.ts";
 import { fakeSession } from "../fake-daemon.ts";
 import { expect } from "../fixtures.ts";
-import { KNOWN_GAPS, choose, knownGap, messageBox, openApp, panel, type Journey } from "./journey.ts";
+import { choose, fromScrollEnd, messageBox, openApp, panel, type Journey } from "./journey.ts";
+import { standInAudio } from "../voice-standin.ts";
 
 /** J3. New session: pick a model, type, send. End: the first reply streams. */
 export const J3: Journey = {
@@ -160,7 +161,7 @@ export const J5: Journey = {
 
     // An approval (a push) arrives in its own panel and is answered there.
     daemon.notify("approval.requested", { id: 9, kind: "push", summary: "Push fix/parser to origin", requested_at: new Date().toISOString() });
-    const approvals = page.getByRole("region", { name: /^Approvals/ });
+    const approvals = page.getByRole("region", { name: /^Waiting on you \(/ });
     await expect(approvals.getByText("Push fix/parser to origin")).toBeVisible();
     await approvals.getByRole("button", { name: "Allow", exact: true }).click();
     await expect.poll(() => answered).toEqual([{ id: 9, approve: true }]);
@@ -248,7 +249,11 @@ export const J7: Journey = {
     await choose(page, session, "Permission mode", /^Accept edits/);
     await expect(session.getByRole("combobox", { name: "Permission mode" })).toHaveText(/Accept edits/);
     const controls = daemon.called<SessionControlParams>("session.control");
+    // A hosted pick is previewed (a dry run, changing nothing) before it is sent.
+    expect(controls[0].dry_run).toBe(true);
+    expect(controls[1].dry_run).toBeUndefined();
     expect(controls.map((call) => [call.action, call.model ?? call.effort ?? call.permission_mode])).toEqual([
+      ["set_model", "cloud:sage"],
       ["set_model", "cloud:sage"],
       ["set_effort", "high"],
       ["set_permission_mode", "accept_edits"],
@@ -270,35 +275,6 @@ export const J7: Journey = {
 
 /** A 1 × 1 PNG, as a pasted screenshot would arrive. */
 const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-
-/**
- * Stands in for the microphone, which a test browser does not have: `getUserMedia` answers an
- * empty stream and `MediaRecorder` records nothing. Runs before the app does.
- */
-async function standInMicrophone(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    class Recorder {
-      static isTypeSupported = () => true;
-      state = "inactive";
-      mimeType = "audio/webm";
-      ondataavailable: ((event: { data: Blob }) => void) | null = null;
-      onstop: (() => void) | null = null;
-      start(): void {
-        this.state = "recording";
-      }
-      stop(): void {
-        this.state = "inactive";
-        this.onstop?.();
-      }
-    }
-    Object.defineProperty(window, "MediaRecorder", { value: Recorder, configurable: true });
-    Object.defineProperty(navigator, "mediaDevices", {
-      // A stream with no tracks (a test WebKit has no `MediaStream` to construct).
-      value: { getUserMedia: async () => ({ getTracks: () => [] }) },
-      configurable: true,
-    });
-  });
-}
 
 /** Pastes a PNG into the message box, as Ctrl+V with an image on the clipboard does. */
 async function pasteImage(page: Page): Promise<void> {
@@ -345,7 +321,7 @@ export const J8: Journey = {
     );
     daemon.on("session.builtin", () => null);
     native.on("plugin:dialog|open", () => ["/work/demo/notes.txt"]);
-    await standInMicrophone(page);
+    await standInAudio(page);
     await openApp(page);
     const session = panel(page, "Session");
     const box = messageBox(page);
@@ -372,12 +348,12 @@ export const J8: Journey = {
     await expect(chips.getByRole("listitem").filter({ hasText: "parser.rs" })).toBeVisible();
     await expect(chips.getByRole("listitem")).toHaveCount(3);
 
-    // Voice: the button starts a recording (from the keyboard it toggles rather than holds), Esc
+    // Voice: the button starts a recording (it toggles), Esc
     // throws the recording away; nothing is transcribed.
-    const talk = session.getByRole("button", { name: "Hold to talk" });
+    const talk = session.getByRole("button", { name: "Talk" });
     await talk.focus();
     await page.keyboard.press("Enter");
-    await expect(session.getByRole("button", { name: "Recording: release to transcribe" })).toHaveAttribute("aria-pressed", "true");
+    await expect(session.getByRole("button", { name: "Recording: press to transcribe" })).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Escape");
     await expect(talk).toHaveAttribute("aria-pressed", "false");
     expect(daemon.called("voice.transcribe")).toEqual([]);
@@ -410,6 +386,7 @@ export const J16: Journey = {
     await session.getByText("Finding 60 of the audit.").hover();
     await page.mouse.wheel(0, -600);
     await expect(session.getByRole("button", { name: /Jump to latest/ })).toBeVisible();
+    await expect.poll(() => fromScrollEnd(session.getByText("Finding 60 of the audit."))).toBe(600);
     // The findings wholly inside the transcript's scrolling area, read in one step so a transcript
     // that changes meanwhile cannot leave a stale element behind.
     const inView = (): Promise<string[]> =>
@@ -463,9 +440,9 @@ export const J16: Journey = {
     await page.keyboard.press("Escape");
     await expect(session.getByRole("heading", { name: "Fix the parser" })).toBeVisible();
     await expect(session.getByRole("navigation", { name: "Breadcrumb" })).toHaveCount(0);
-    // Today the view returns to the end and follows again.
-    await knownGap(KNOWN_GAPS.subagentScroll, () => expect.poll(inView, { timeout: 2_000 }).toEqual(before));
-    await expect(session.getByText("Finding 60 of the audit.")).toBeInViewport();
+    // The transcript is where it was left, and still not following.
+    await expect.poll(inView).toEqual(before);
+    await expect(session.getByRole("button", { name: /Jump to latest/ })).toBeVisible();
   },
 };
 

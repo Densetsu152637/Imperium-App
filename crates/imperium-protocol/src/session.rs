@@ -3,6 +3,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub use crate::escalation::RejectionKind;
+use crate::escalation::{
+    CriticOutcome, EscalationHandback, EscalationQuestion, EscalationSkipped, EscalationTakeover,
+};
 use crate::subagent_result::SubagentResult;
 
 /// Notification method carrying [`SessionEventParams`].
@@ -97,6 +101,18 @@ pub enum StopCause {
     Other,
 }
 
+/// Why a turn failed, when the daemon knows a reason a client can act on (protocol 0.130).
+/// `context_blocked`: nothing was sent, because what cannot give way (the system prompt, the
+/// tools, the user's own messages and pins, loaded rules and skills, the newest tool results)
+/// does not fit the model's context window with room for a reply; a larger model, releasing
+/// loaded references or a new conversation helps, sending the message again does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TurnFailReason {
+    ContextBlocked,
+}
+
 /// Something that happened in a session, in order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -110,7 +126,9 @@ pub enum SessionEvent {
         attachments: Vec<Attachment>,
     },
     /// A fragment of the agent's reply.
-    TextDelta { text: String },
+    TextDelta {
+        text: String,
+    },
     /// A fragment of the model's reasoning, streamed as it thinks. It is for display only: a
     /// client shows it behind a collapsed "Thinking" block, and nothing else reads it (it
     /// never goes back to a model, into a summary, a title, memory, the search index or a
@@ -176,6 +194,14 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         user_only: Option<bool>,
+        /// The paired computer whose task asks; none is this one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        worker: Option<String>,
+        /// Set when the request is about a website.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        site: Option<BrowserSiteAsk>,
     },
     /// A permission request is over without the agent moving on. Either the daemon took it back
     /// unanswered (a `run_script` program waited too long: the call was denied, and a
@@ -186,6 +212,23 @@ pub enum SessionEvent {
         #[ts(type = "number")]
         request_id: u64,
         reason: String,
+    },
+    /// A permission request was answered or expired, from any client, so the rest can close
+    /// it (protocol 0.131).
+    PermissionResolved {
+        #[ts(type = "number")]
+        request_id: u64,
+    },
+    /// A finished plan waits for the user's review (protocol 0.131).
+    PlanReviewRequested {
+        #[ts(type = "number")]
+        request_id: u64,
+        plan: String,
+    },
+    /// A plan review is over, however it ended (protocol 0.131).
+    PlanReviewResolved {
+        #[ts(type = "number")]
+        request_id: u64,
     },
     /// A tool call finished, failed, or was denied. `output` is truncated for display.
     ToolFinished {
@@ -262,12 +305,26 @@ pub enum SessionEvent {
         allocated_context: Option<u64>,
     },
     /// The agent replaced its plan.
-    PlanUpdated { plan: Plan },
+    PlanUpdated {
+        plan: Plan,
+    },
     /// The agent delegated a task to a subagent, whose events carry `task_id` as agent id.
     TaskSpawned {
         task_id: String,
         brief: String,
         model: String,
+        /// The subagent's profile (protocol 0.131).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        profile: Option<String>,
+        /// Its reasoning effort.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        effort: Option<String>,
+        /// The agent that spawned it; absent for the root agent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        parent_id: Option<String>,
         /// A short name for the task (3 to 6 words), from the delegator or derived from the
         /// brief; shown instead of the task id. Empty in journals written before titles.
         #[serde(default)]
@@ -330,7 +387,38 @@ pub enum SessionEvent {
         kind: RejectionKind,
         count: u32,
         threshold: u32,
+        /// What the task was asked to do, which a task spawned again with the same brief shares:
+        /// `count` is the lineage's. Empty in journals written before protocol 0.130.
+        #[serde(default)]
+        lineage: String,
+        /// The session's root turn it was counted in, from 1; 0 in journals written before
+        /// protocol 0.130.
+        #[serde(default)]
+        turn: u32,
     },
+    /// The engine started `task_id` as a critic of the task `critiques` (only while escalation is
+    /// bound).
+    CriticStarted {
+        task_id: String,
+        critiques: String,
+    },
+    /// The critic `task_id` finished, and this is the verdict its structured result holds on the
+    /// task `critiques`. The engine records it, whatever the dispatcher reports.
+    CriticVerdict {
+        task_id: String,
+        critiques: String,
+        /// The lineage of the task it reviewed.
+        lineage: String,
+        outcome: CriticOutcome,
+    },
+    /// A task that kept being rejected is taken over as the profile the user bound.
+    EscalationTakeover(EscalationTakeover),
+    /// A takeover ended and its task is back with the dispatcher.
+    EscalationHandback(EscalationHandback),
+    /// A takeover is unsure and asks its dispatcher.
+    EscalationQuestion(EscalationQuestion),
+    /// A task reached the threshold and was not taken over.
+    EscalationSkipped(EscalationSkipped),
     /// The agent finished the turn.
     TurnCompleted {
         usage: TokenUsage,
@@ -353,10 +441,17 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         stopped: Option<StopCause>,
+        /// Why it failed, when the daemon knows a reason a client can act on. Absent for any
+        /// other failure, and from an older daemon or journal (protocol 0.130).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        reason: Option<TurnFailReason>,
     },
     /// Something the user should know that is not part of a turn, such as an MCP server that
     /// could not start.
-    Notice { message: String },
+    Notice {
+        message: String,
+    },
     /// A Ratio harness agent (a harness frame, named by its path) began a model call. Harness
     /// agents are ephemeral: they have no agent record of their own, only these events.
     HarnessCallStarted {
@@ -385,15 +480,86 @@ pub enum SessionEvent {
         #[ts(type = "number")]
         labels: u32,
     },
+    /// A model stored a version of a Ratio package (`write_harness`, protocol 0.130). `name` is
+    /// `authored:session/<name>`; `closure_hash` is null when the package has errors, and so does
+    /// not run; `imports` names the authored packages it imports, each with its version
+    /// (`authored:session/tally@2`), whose sources are in events of their own. `untrusted` is
+    /// always true: the description, the source and what `diagnostics` quotes are a model's text,
+    /// shown as plain text and never followed.
+    HarnessAuthored {
+        name: String,
+        version: u32,
+        closure_hash: Option<String>,
+        description: String,
+        source: String,
+        imports: Vec<String>,
+        diagnostics: Vec<String>,
+        untrusted: bool,
+    },
+    /// The user answered whether a harness a model named may run with its caller's own authority,
+    /// not contained (`run_harness`, protocol 0.130). `name` is the package and `version` an
+    /// authored package's (null for one the user offers); the answer is for `closure_hash` at
+    /// `authority` and nothing wider. A run that an earlier `session` answer covers has no event.
+    HarnessApproved {
+        name: String,
+        version: Option<u32>,
+        closure_hash: String,
+        authority: HarnessAuthority,
+        decision: HarnessDecision,
+    },
     /// One of the agent's task scopes was ejected: its tool results left the conversation for
     /// the scope store (`harness.task_scope`). `scope` names it as its summary block does (`7`,
     /// or `t1/7` for a subagent's) and `fingerprint` is the stored copy's. A resumed session reads
     /// these back, so an id given to two scopes is known after compaction drops the older block.
-    ScopeEjected { scope: String, fingerprint: String },
+    ScopeEjected {
+        scope: String,
+        fingerprint: String,
+    },
+    /// A task scope opened. `title` is untrusted. This and the four events below carry no
+    /// ejected text and go to peers from [`SCOPE_RECORD_PROTOCOL`] on.
+    ScopeOpened {
+        agent: String,
+        id: String,
+        title: String,
+        kind: String,
+    },
+    ScopeClosed {
+        id: String,
+        #[ts(type = "number")]
+        ejected_tokens: u64,
+        #[ts(type = "number")]
+        summary_tokens: u64,
+    },
+    ScopeRecalled {
+        id: String,
+        #[ts(type = "number")]
+        tokens: u64,
+    },
+    ItemsCulled {
+        dropped: u32,
+        indexed: u32,
+        #[ts(type = "number")]
+        tokens: u64,
+        reason: String,
+    },
+    CompactionFallback {
+        reason: String,
+    },
+    /// The user lifted the conversation's labels.
+    ConversationDeclassified {},
+    /// The browser needs the user for a step the agent may not do.
+    BrowserHandoff {
+        reason: String,
+    },
     /// Memories recalled into the agent's context for this turn.
-    MemoryUsed { names: Vec<String> },
+    MemoryUsed {
+        names: Vec<String>,
+    },
     /// The agent saved a memory.
-    MemorySaved { name: String, scope: String },
+    MemorySaved {
+        name: String,
+        scope: String,
+    },
     /// What the workflow says this agent should load for its role and task.
     ContextManifest {
         role: String,
@@ -401,7 +567,9 @@ pub enum SessionEvent {
         documentation: Vec<ContextPointer>,
     },
     /// The agent loaded workflow or documentation references.
-    ContextLoaded { references: Vec<String> },
+    ContextLoaded {
+        references: Vec<String>,
+    },
     /// A skill's instructions entered this agent's conversation, or a plugin's tools were
     /// activated for the session, on first use. A resumed session replays these to restore
     /// what was loaded: its activated plugins start again, and skills an agent already has are
@@ -439,7 +607,9 @@ pub enum SessionEvent {
     },
     /// Who drives the session's browser changed: the user took it over (`user` true; the
     /// agent's browser tools are refused meanwhile) or gave it back.
-    BrowserControl { user: bool },
+    BrowserControl {
+        user: bool,
+    },
     /// The live preview changed: `url` is the loopback page the Preview panel shows, or
     /// absent once it is closed; `command` is the process the session started to serve it.
     PreviewChanged {
@@ -544,7 +714,9 @@ pub enum SessionEvent {
     },
     /// The agent's queue after a message was queued, edited, removed, delivered, or joined the
     /// running turn. The latest one is the queue; a resumed session restores it.
-    QueueChanged { messages: Vec<QueuedMessage> },
+    QueueChanged {
+        messages: Vec<QueuedMessage>,
+    },
     /// A steering message joined the running turn: the model reads it, as a user message
     /// marked as steering, on its next call. The turn goes on. Subagents the root agent was
     /// running were paused for it (`task_paused`), and `paused` lists them; the root reads
@@ -613,7 +785,9 @@ pub enum SessionEvent {
     /// agent waits until `context_compacted` (or, on failure, the turn's failure or a notice).
     /// For the root this can come before the turn's `turn_started`, since a message is fitted
     /// before it is added.
-    CompactionStarted { model: String },
+    CompactionStarted {
+        model: String,
+    },
     /// An agent became a knowledge agent (with its card), the card changed (a question was
     /// asked or answered, its sources went stale), or it was retired (`retired`, no card).
     /// Emitted under the knowledge agent's id; a replayed journal rebuilds the cards from these.
@@ -651,6 +825,25 @@ pub enum SessionEvent {
     },
 }
 
+/// Who a turn is for (protocol 0.131). Only the daemon sets it, and it never changes the
+/// permission mode a turn runs with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TurnPriority {
+    /// The user is waiting for it.
+    #[default]
+    User,
+    /// Work nobody is waiting for (a schedule, a review): it gives way to the user.
+    Unattended,
+}
+
+impl TurnPriority {
+    pub fn is_user(&self) -> bool {
+        *self == TurnPriority::User
+    }
+}
+
 /// A message waiting for an agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -672,6 +865,22 @@ pub struct QueuedMessage {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub user_typed: bool,
+    /// Set by the daemon; `user` when absent.
+    #[serde(default, skip_serializing_if = "TurnPriority::is_user")]
+    #[ts(as = "Option<TurnPriority>", optional)]
+    pub priority: TurnPriority,
+    /// Who sent it (a schedule or agent id); only messages of one sender are merged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sender: Option<String>,
+    /// How many merged messages it stands for; 0 and 1 both mean one.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(as = "Option<u32>", optional)]
+    pub count: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// A file attached to a user message: staged with `session.attach`, then sent with
@@ -706,41 +915,6 @@ pub struct Attachment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub preview: Option<String>,
-}
-
-/// Why a subagent task's work was rejected (`agent_rejected`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum RejectionKind {
-    /// The user declined an approval the task asked for.
-    ApprovalDeclined,
-    /// A tool did not run, or returned an error status (an exit code the task expects is no
-    /// error).
-    ToolFailed,
-    /// A critic the engine started for the task refused its result.
-    CriticRejected,
-}
-
-impl RejectionKind {
-    /// The kind's name as `escalation.kinds` and `agent_rejected` spell it.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            RejectionKind::ApprovalDeclined => "approval_declined",
-            RejectionKind::ToolFailed => "tool_failed",
-            RejectionKind::CriticRejected => "critic_rejected",
-        }
-    }
-
-    /// The kind named `name`, `None` for any other text.
-    pub fn parse(name: &str) -> Option<RejectionKind> {
-        match name {
-            "approval_declined" => Some(RejectionKind::ApprovalDeclined),
-            "tool_failed" => Some(RejectionKind::ToolFailed),
-            "critic_rejected" => Some(RejectionKind::CriticRejected),
-            _ => None,
-        }
-    }
 }
 
 /// What an attachment is, which decides how the model receives it.
@@ -781,6 +955,30 @@ pub struct Question {
     pub recommended: String,
 }
 
+/// The authority a harness would run with, as the user is asked about it: the tools it may call,
+/// the permission mode and folders those calls are held to, and its caps, null where it has none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessAuthority {
+    pub tools: Vec<String>,
+    pub mode: String,
+    pub folders: Vec<String>,
+    #[ts(type = "number | null")]
+    pub tokens: Option<u64>,
+    pub cost_usd: Option<f64>,
+}
+
+/// The user's answer about a harness at its caller's authority: this run, every run of the same
+/// version within that authority for the session, or no.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum HarnessDecision {
+    Once,
+    Session,
+    Denied,
+}
+
 /// An instruction file or section in a context manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -819,7 +1017,7 @@ pub struct ContextCategory {
     /// `skills_loaded` (skill instructions loaded on use, or eagerly), `system_memory`,
     /// `system_citations`, `system_project`, `tools_builtin`, `tools_mcp`, `tools_plugins`
     /// (tools of activated plugins), `summary` (a compacted conversation's
-    /// summary), `manifest`, `memories`, `user`, `notices`, `assistant`, `tool_results`, or `overhead`.
+    /// summary), `scope_summaries`, `culled`, `manifest`, `memories`, `user`, `notices`, `assistant`, `tool_results`, or `overhead`.
     /// Clients show unknown keys by their label.
     pub key: String,
     pub label: String,
@@ -928,6 +1126,10 @@ pub struct AgentSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub harness: Option<String>,
+    /// The paired computer the subagent runs on; none is this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub machine: Option<String>,
 }
 
 // A knowledge agent's card (docs/21-knowledge-agents.md): an idle subagent kept so other agents
@@ -1208,6 +1410,76 @@ impl<'de> Deserialize<'de> for PermissionDecision {
     }
 }
 
+/// The first protocol whose daemon sends the scope record, conversation label and browser
+/// handoff events.
+pub const SCOPE_RECORD_PROTOCOL: crate::ProtocolVersion = crate::ProtocolVersion {
+    major: 0,
+    minor: 131,
+};
+
+/// `session.declassify_challenge`: the desktop app's own call: a single-use challenge for the native dialog.
+#[derive(Debug)]
+pub struct SessionDeclassifyChallenge;
+
+impl crate::methods::Method for SessionDeclassifyChallenge {
+    const NAME: &'static str = "session.declassify_challenge";
+    type Params = SessionDeclassifyChallengeParams;
+    type Result = SessionDeclassifyChallengeResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SessionDeclassifyChallengeParams {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SessionDeclassifyChallengeResult {
+    pub challenge: String,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub expires_ms: u64,
+}
+
+/// `session.declassify`: the desktop app's own call: lift the labels, after the user confirmed.
+#[derive(Debug)]
+pub struct SessionDeclassify;
+
+impl crate::methods::Method for SessionDeclassify {
+    const NAME: &'static str = "session.declassify";
+    type Params = SessionDeclassifyParams;
+    type Result = crate::methods::Accepted;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SessionDeclassifyParams {
+    pub session_id: String,
+    pub challenge: String,
+}
+
+/// An answer to a site question.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum BrowserSiteChoice {
+    AllowOnce,
+    Always,
+    #[default]
+    DenyOnce,
+    Never,
+}
+
+/// The site a browser permission request is about.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BrowserSiteAsk {
+    pub pattern: String,
+    #[serde(default)]
+    pub choices: Vec<BrowserSiteChoice>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1225,6 +1497,24 @@ mod tests {
             vision: true,
             preview: Some("data:image/jpeg;base64,AA==".into()),
         }
+    }
+
+    /// Cache writes are priced into `cost_usd` when a call is made and are not journalled, so a
+    /// call recorded before they were counted reads as before.
+    #[test]
+    fn a_recorded_model_call_still_reads() {
+        let event: SessionEvent = serde_json::from_value(json!({
+            "type": "model_call_completed",
+            "model": "claude:claude-opus-5-6",
+            "usage": { "prompt_tokens": 100, "completion_tokens": 5, "cached_tokens": 40 },
+            "duration_ms": 12,
+            "cost_usd": 0.5,
+        }))
+        .unwrap();
+        assert!(matches!(
+            event,
+            SessionEvent::ModelCallCompleted { usage, .. } if usage.cached_tokens == 40
+        ));
     }
 
     #[test]
@@ -1329,6 +1619,8 @@ mod tests {
             options: Vec::new(),
             suggested_rules: Vec::new(),
             user_only: None,
+            worker: None,
+            site: None,
         };
         assert_eq!(
             serde_json::to_value(&event).unwrap(),
@@ -1350,6 +1642,8 @@ mod tests {
                 action: crate::permissions::RuleAction::Allow,
             }],
             user_only: Some(true),
+            worker: None,
+            site: None,
         };
         assert_eq!(
             serde_json::to_value(&suggested).unwrap()["options"],

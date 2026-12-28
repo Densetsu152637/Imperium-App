@@ -20,7 +20,7 @@ Steps
 | 10 | Density | Select "Density": Compact, Comfortable, Spacious | Spacing between and inside panels changes |
 | 11 | Message font | Select "Message font": Sans-serif, Serif, Monospace | Conversation text face changes (code stays monospace) |
 | 12 | Reduce motion | Toggle "Reduce motion" | Animations and transitions stop (spinners become static, panel slides instant); the OS setting also counts |
-| 13 | Reset | "Reset" next to each changed row; or Settings -> Data and storage "Reset app settings" (asks first, then offers Undo: SHL-06 step 8) | Defaults return |
+| 13 | Reset | "Reset" next to each changed row; or Settings -> Data and changes "Reset app settings" (asks first, then offers Undo: SHL-06 step 8) | Defaults return |
 
 Settings covered here (app settings in the local settings document; none are daemon settings)
 `theme`, `darkPalette`, `lightPalette`, `accent`, `transparency`, `windowTransparency`, `glassTransparency`, `uiScale`, `proseScale`, `codeScale`, `maxProseCh`, `density`, `proseFont`, `reduceMotion`.

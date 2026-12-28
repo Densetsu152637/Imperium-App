@@ -151,7 +151,11 @@ pub(crate) fn wrap(blocks: &[String]) -> String {
 /// this module's instruction files, or the images the round's calls made.
 pub(crate) fn is_message(message: &ChatMessage) -> bool {
     matches!(message, ChatMessage::User { content, .. }
-        if content.starts_with(OPEN) || content.starts_with(TOOL_IMAGES_OPEN))
+        if content.starts_with(OPEN)
+            || content.starts_with(TOOL_IMAGES_OPEN)
+            // A retired scope's summary, which the engine put in and nobody typed.
+            || (content.starts_with(crate::scope_store::SUMMARY_OPEN)
+                && content.ends_with(crate::scope_eject::SUMMARY_CLOSE)))
 }
 
 /// The instruction blocks (path and whole block) inside the wrappers in `content`.
@@ -208,9 +212,12 @@ pub(crate) fn touched_dir(workspace: &Workspace, name: &str, arguments: &str) ->
                 .is_ok_and(|resolved| !resolved.is_file());
             (scope.path, is_dir)
         }
+        Invocation::Diagnostics { query } => (query.path?, false),
         Invocation::ReadFile { path, .. }
         | Invocation::WriteFile { path, .. }
         | Invocation::EditFile { path, .. } => (path, false),
+        Invocation::MoveFile { destination, .. } => (destination, false),
+        Invocation::MoveText { target, .. } => (target, false),
         Invocation::RunCommand { .. }
         | Invocation::CommandOutput { .. }
         | Invocation::CommandStop { .. } => return None,

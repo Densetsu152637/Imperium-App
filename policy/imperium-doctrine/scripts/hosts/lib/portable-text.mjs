@@ -19,10 +19,7 @@ function roleInstructions(text, adapter) {
 
 function adapterLinks(text, adapter) {
   return text
-    .replace(/; Claude Code: the session scratchpad .*?#loading\)/, '')
-    .replace('; Claude Code: the auto-memory directory and its `MEMORY.md` index', '')
     .replace(/: the plugin's \[session start loader\].*?so reread it only when it is absent/, '. Reread it after compaction if absent')
-    .replace('(Claude Code: [hardware lock and CI]', '([hardware lock and CI]')
     .replaceAll('[Claude Code](', '[host adapter](')
     .replace(/\((?:\.\.\/|\$\{CLAUDE_PLUGIN_ROOT\}\/)*guides\/host-adapters\.md(#[\w-]+)?\)/g,
       (_, anchor) => `(${adapter}${anchor && anchor !== '#claude-code' ? anchor : ''})`);

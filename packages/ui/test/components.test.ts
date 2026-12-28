@@ -115,7 +115,7 @@ test("the approval card offers Allow and Deny, the always choices one step away,
   const always = [{ label: "Always this command, this session", description: "Runs it again without asking.", onSelect: noop }];
   const open = render(ui.ApprovalCard, { summary: "Run a command", command: "ls", always, onAllow: noop, onDeny: noop });
   assert.match(open, /role="group" aria-label="Approval request"/);
-  assert.match(open, /<pre class="approval-card-command"><code>ls<\/code><\/pre>/);
+  assert.match(open, /<pre class="approval-card-command" tabindex="0"><code>ls<\/code><\/pre>/);
   assert.match(open, /> Allow<\/button>/);
   assert.match(open, /> Deny<\/button>/);
   assert.match(open, /aria-expanded="false"[^>]*>Always…/);

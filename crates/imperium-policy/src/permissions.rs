@@ -28,7 +28,8 @@
 //! The older matcher ([`evaluate`]) is kept for the skills' `allowed-tools` patterns, which are
 //! written in the older grammar.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use imperium_api::glob::{exact, wide};
@@ -38,11 +39,14 @@ pub use crate::floor::Secrecy;
 use crate::migrate::{Scope, convert_rules};
 use crate::read_only;
 use crate::rules::{
-    Call, Canonical, CommandAnalysis, Dialect, PathContext, PathTool, Redirect, RedirectKind, Rule,
-    RuleKind, RuleSet, analyse, canonical_tool, normalise_path,
+    Call, Canonical, CommandAnalysis, Dialect, PATH_NAMED_TOOLS, PathContext, PathTool, Redirect,
+    RedirectKind, Rule, RuleKind, RuleSet, analyse, canonical_tool, normalise_path,
 };
+pub use suspended::AutoAllowRules;
 
 pub(crate) mod aliases;
+mod file_commands;
+mod suspended;
 
 /// The tool whose rule patterns are command prefixes.
 pub const COMMAND_TOOL: &str = "run_command";
@@ -162,11 +166,15 @@ pub fn parse_lists(allow: &[String], ask: &[String], deny: &[String]) -> (RuleSe
 /// The user's own `allow`, `ask` and `deny` lists, parsed, shared like [`SharedRules`] so a saved
 /// change applies to running sessions from their next call.
 #[derive(Debug, Clone, Default)]
-pub struct SharedLists(Arc<RwLock<Arc<RuleSet>>>);
+pub struct SharedLists(
+    Arc<RwLock<Arc<RuleSet>>>,
+    /// The user's `permissions.additionalDirectories`.
+    Arc<RwLock<Vec<String>>>,
+);
 
 impl SharedLists {
     pub fn new(rules: RuleSet) -> Self {
-        SharedLists(Arc::new(RwLock::new(Arc::new(rules))))
+        SharedLists(Arc::new(RwLock::new(Arc::new(rules))), Arc::default())
     }
 
     pub fn get(&self) -> Arc<RuleSet> {
@@ -175,6 +183,18 @@ impl SharedLists {
 
     pub fn set(&self, rules: RuleSet) {
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(rules);
+    }
+
+    /// The folders the file tools reach besides the session's own, as the user wrote them.
+    pub fn directories(&self) -> Vec<String> {
+        self.1
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn set_directories(&self, directories: Vec<String>) {
+        *self.1.write().unwrap_or_else(PoisonError::into_inner) = directories;
     }
 }
 
@@ -210,17 +230,42 @@ pub struct SharedMode(
     Arc<RwLock<PermissionMode>>,
     Arc<AtomicUsize>,
     Arc<AtomicBool>,
+    /// The plan review gate (`plan.approval = "review"`): [`GATE_OFF`], [`GATE_HELD`] or
+    /// [`GATE_APPROVED`].
+    Arc<AtomicU8>,
+    /// The mode a turn's cap set aside and puts back when the turn ends.
+    Arc<RwLock<Option<PermissionMode>>>,
 );
+
+const GATE_OFF: u8 = 0;
+const GATE_HELD: u8 = 1;
+const GATE_APPROVED: u8 = 2;
 
 impl SharedMode {
     pub fn new(mode: PermissionMode) -> Self {
-        SharedMode(Arc::new(RwLock::new(mode)), Arc::default(), Arc::default())
+        SharedMode(
+            Arc::new(RwLock::new(mode)),
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+        )
     }
 
     /// Whether a capped turn is running (any number of holders), or the session is capped for
     /// its whole life.
     pub fn is_capped(&self) -> bool {
         self.1.load(Ordering::SeqCst) > 0 || self.2.load(Ordering::SeqCst)
+    }
+
+    /// The mode a running cap will give back, if a cap changed the session's mode. What is
+    /// queued behind the capped turn runs in it.
+    pub fn mode_after_cap(&self) -> Option<PermissionMode> {
+        *self.4.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn set_mode_after_cap(&self, mode: Option<PermissionMode>) {
+        *self.4.write().unwrap_or_else(PoisonError::into_inner) = mode;
     }
 
     /// Caps the session for its whole life: nothing lifts it.
@@ -257,12 +302,126 @@ impl SharedMode {
         }
     }
 
+    /// The mode calls are judged by: the session's own, except that an unapproved plan review
+    /// holds it at `plan`, `dont_ask` included: that mode runs whatever an allow rule covers.
     pub fn get(&self) -> PermissionMode {
+        if self.plan_held() {
+            return PermissionMode::Plan;
+        }
+        self.stored()
+    }
+
+    /// The session's own mode, whatever the plan review gate holds it at.
+    pub fn stored(&self) -> PermissionMode {
         *self.0.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Puts the session in plan review for the rest of its life, unapproved.
+    pub fn require_plan_review(&self) {
+        self.3.store(GATE_HELD, Ordering::SeqCst);
+    }
+
+    /// Whether the session is in plan review.
+    pub fn plan_review(&self) -> bool {
+        self.3.load(Ordering::SeqCst) != GATE_OFF
+    }
+
+    /// Whether the session is in plan review with no plan approved.
+    pub fn plan_held(&self) -> bool {
+        self.3.load(Ordering::SeqCst) == GATE_HELD
+    }
+
+    /// The user approved the plan: the session's own mode applies until
+    /// [`Self::hold_plan`]. Does nothing outside plan review.
+    pub fn approve_plan(&self) {
+        let _ =
+            self.3
+                .compare_exchange(GATE_HELD, GATE_APPROVED, Ordering::SeqCst, Ordering::SeqCst);
+    }
+
+    /// Ends the approval. Does nothing outside plan review.
+    pub fn hold_plan(&self) {
+        let _ =
+            self.3
+                .compare_exchange(GATE_APPROVED, GATE_HELD, Ordering::SeqCst, Ordering::SeqCst);
     }
 
     pub fn set(&self, mode: PermissionMode) {
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = mode;
+    }
+}
+
+/// A repository's `allow` rules for one session: a snapshot read from its files, with the hash of
+/// what was read, which decides only while `trusted` says the user trusted exactly that hash.
+/// Shared by every clone, so a refresh reaches the session's subagents too.
+#[derive(Clone)]
+pub struct RepositoryAllows(Arc<RepositoryAllowsInner>);
+
+/// The rules read and their hash (`None`: nothing to trust).
+pub type AllowSnapshot = (RuleSet, Option<String>);
+
+struct RepositoryAllowsInner {
+    snapshot: RwLock<(Arc<RuleSet>, Option<String>)>,
+    reload: Box<dyn Fn() -> AllowSnapshot + Send + Sync>,
+    trusted: Box<dyn Fn(&str) -> bool + Send + Sync>,
+}
+
+impl RepositoryAllows {
+    pub fn new(
+        reload: impl Fn() -> AllowSnapshot + Send + Sync + 'static,
+        trusted: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        let allows = RepositoryAllows(Arc::new(RepositoryAllowsInner {
+            snapshot: RwLock::new((Arc::new(RuleSet::new(Vec::new())), None)),
+            reload: Box::new(reload),
+            trusted: Box::new(trusted),
+        }));
+        allows.refresh();
+        allows
+    }
+
+    /// Reads the rules again. Only allow rules are kept, and never one that is over-broad.
+    pub fn refresh(&self) {
+        let (rules, hash) = (self.0.reload)();
+        let kept = rules
+            .rules()
+            .iter()
+            .filter(|rule| {
+                rule.kind() == RuleKind::Allow && !suspended::inert_repository_allow(rule)
+            })
+            .cloned()
+            .collect();
+        *self
+            .0
+            .snapshot
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = (Arc::new(RuleSet::new(kept)), hash);
+    }
+
+    /// The rules that decide now: asked on every call, so a revocation applies from the next one.
+    fn rules(&self) -> Arc<RuleSet> {
+        let (rules, hash) = self
+            .0
+            .snapshot
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match hash {
+            Some(hash) if !rules.rules().is_empty() && (self.0.trusted)(&hash) => rules,
+            _ => Arc::new(RuleSet::new(Vec::new())),
+        }
+    }
+}
+
+impl Default for RepositoryAllows {
+    fn default() -> Self {
+        RepositoryAllows::new(|| (RuleSet::new(Vec::new()), None), |_| false)
+    }
+}
+
+impl std::fmt::Debug for RepositoryAllows {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RepositoryAllows")
     }
 }
 
@@ -284,7 +443,15 @@ pub struct Permissions {
     fixed_set: Arc<RuleSet>,
     /// The repository's `ask` and `deny` lists (`.imperium/config.toml`, `.claude/settings.json`).
     repository: Arc<RuleSet>,
+    /// The repository's `allow` rules, which decide only while the user trusts them.
+    repository_allows: RepositoryAllows,
+    /// Set for a scheduled run: the task's allow rules, the only ones that then decide.
+    only_allows: std::sync::Arc<std::sync::OnceLock<Arc<RuleSet>>>,
     opt_ins: OptIns,
+    /// `permissions.accept_edits_commands`, the user's: see [`file_commands`].
+    accept_edits_commands: bool,
+    /// Which allow rules decide while the session is in `auto` mode.
+    auto_allows: AutoAllowRules,
     folders: Folders,
     /// Set for a session that works in a copy of a folder ([`Self::with_paths_mirrored`]).
     mirror: Option<Arc<Mirror>>,
@@ -292,6 +459,10 @@ pub struct Permissions {
     subagent_push: SubagentPush,
     /// The paths the user calls secret, while `ratio.secrets.enabled`.
     secrecy: Option<Arc<Secrecy>>,
+    /// Folders the user added to this session alone (`/add-dir`); never saved.
+    session_folders: Arc<RwLock<Vec<PathBuf>>>,
+    /// The allow rules of a headless run (`imperium run --allow`), for its sandbox only.
+    run_allows: Arc<RuleSet>,
 }
 
 impl PartialEq for Permissions {
@@ -302,7 +473,11 @@ impl PartialEq for Permissions {
             && Arc::ptr_eq(&self.mode.0, &other.mode.0)
             && self.fixed == other.fixed
             && self.repository == other.repository
+            && Arc::ptr_eq(&self.repository_allows.0, &other.repository_allows.0)
+            && Arc::ptr_eq(&self.only_allows, &other.only_allows)
             && self.opt_ins == other.opt_ins
+            && self.accept_edits_commands == other.accept_edits_commands
+            && self.auto_allows == other.auto_allows
             && self.folders == other.folders
             && self.mirror == other.mirror
             && self.subagent_push == other.subagent_push
@@ -371,6 +546,34 @@ impl Permissions {
             environment,
             ..Permissions::default()
         }
+    }
+
+    /// Opens `folder` to this session's file tools until the session ends. The caller checks
+    /// that the user asked and that it is an existing absolute folder.
+    pub fn add_session_folder(&self, folder: PathBuf) {
+        let mut folders = self
+            .session_folders
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+
+    /// The folders added with [`Self::add_session_folder`].
+    #[must_use]
+    pub fn session_folders(&self) -> Vec<PathBuf> {
+        self.session_folders
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The same permissions with a run's own `allow` rules. Deny and ask rules of every scope,
+    /// and the floor, still come first.
+    #[must_use]
+    pub fn with_run_allows(self, run_allows: Arc<RuleSet>) -> Self {
+        Self { run_allows, ..self }
     }
 
     /// The same rules with the user's own `allow`, `ask` and `deny` lists.
@@ -442,9 +645,56 @@ impl Permissions {
         }
     }
 
+    /// The same rules with the repository's trusted `allow` rules. They decide like the user's
+    /// own allow rules, so every deny, ask and floor comes first.
+    pub fn with_repository_allows(self, repository_allows: RepositoryAllows) -> Self {
+        Permissions {
+            repository_allows,
+            ..self
+        }
+    }
+
+    /// Drops every allow rule of every scope, saved ones included, in favour of `allow`, for
+    /// this session and everything sharing these permissions. Deny and ask rules stay. Set
+    /// once; an entry that is no rule allows nothing.
+    pub fn restrict_allows(&self, allow: &[String]) {
+        let rules = allow
+            .iter()
+            .filter_map(|text| Rule::parse(text, RuleKind::Allow).ok())
+            .collect();
+        let _ = self.only_allows.set(Arc::new(RuleSet::new(rules)));
+    }
+
+    /// Restricts these permissions as `starter`'s are (a scheduled run), for a session started
+    /// from it: what starts another never leaves it more allow rules than it had itself.
+    pub fn restrict_allows_as(&self, starter: &Self) {
+        if let Some(rules) = starter.only_allows.get() {
+            let _ = self.only_allows.set(Arc::clone(rules));
+        }
+    }
+
+    /// Reads the repository's `allow` rules again (a turn start, after a command).
+    pub fn refresh_repository_allows(&self) {
+        self.repository_allows.refresh();
+    }
+
     /// The same rules with the user's opt-in settings.
+    pub fn with_accept_edits_commands(mut self, on: bool) -> Self {
+        self.accept_edits_commands = on;
+        self
+    }
+
     pub fn with_opt_ins(self, opt_ins: OptIns) -> Self {
         Permissions { opt_ins, ..self }
+    }
+
+    /// The same rules, of which only the `auto_allows` allow rules decide while the session is in
+    /// `auto` mode; in every other mode all of them do.
+    pub fn with_auto_allows(self, auto_allows: AutoAllowRules) -> Self {
+        Permissions {
+            auto_allows,
+            ..self
+        }
     }
 
     /// What the user turned on.
@@ -581,7 +831,7 @@ impl Permissions {
 
     /// Every scope's rules: the user's lists and older rules (anchored at the configuration
     /// folder), the environment's, the fixed ones and the repository's (at the working
-    /// directory).
+    /// directory). In `auto` mode, without the allow rules [`Self::with_auto_allows`] leaves out.
     fn scopes(&self, cwd: &str) -> Vec<ScopeRules> {
         let user_anchor = self
             .folders
@@ -589,7 +839,11 @@ impl Permissions {
             .clone()
             .or_else(|| self.home())
             .map_or_else(|| cwd.to_string(), |dir| normalise_path(&dir));
-        vec![
+        let kept = match self.mode() {
+            PermissionMode::Auto => self.auto_allows,
+            _ => AutoAllowRules::All,
+        };
+        [
             ScopeRules {
                 rules: self.global_lists.get(),
                 anchor: user_anchor.clone(),
@@ -610,7 +864,37 @@ impl Permissions {
                 rules: Arc::clone(&self.repository),
                 anchor: cwd.to_string(),
             },
+            ScopeRules {
+                rules: self.repository_allows.rules(),
+                anchor: cwd.to_string(),
+            },
+            ScopeRules {
+                rules: Arc::clone(&self.run_allows),
+                anchor: cwd.to_string(),
+            },
         ]
+        .into_iter()
+        .map(|scope| match self.only_allows.get() {
+            Some(_) => ScopeRules {
+                rules: Arc::new(RuleSet::new(
+                    scope
+                        .rules
+                        .rules()
+                        .iter()
+                        .filter(|rule| rule.kind() != RuleKind::Allow)
+                        .cloned()
+                        .collect(),
+                )),
+                anchor: scope.anchor,
+            },
+            None => scope,
+        })
+        .chain(self.only_allows.get().map(|rules| ScopeRules {
+            rules: Arc::clone(rules),
+            anchor: cwd.to_string(),
+        }))
+        .map(|scope| suspended::narrowed(scope, kept))
+        .collect()
     }
 
     fn context(&self, cwd: &str, anchor: &str) -> PathContext {
@@ -647,6 +931,10 @@ impl Permissions {
                 .original_paths(path)
                 .iter()
                 .any(|path| matches(&Call::Path { tool: *tool, path })),
+            (Some(mirror), Call::NamedPath { name, path }) if kind != RuleKind::Allow => mirror
+                .original_paths(path)
+                .iter()
+                .any(|path| matches(&Call::NamedPath { name, path })),
             _ => false,
         }
     }
@@ -675,6 +963,10 @@ impl Permissions {
                     },
                     Some(Canonical::Edit) => Call::Path {
                         tool: PathTool::Edit,
+                        path: &path,
+                    },
+                    _ if PATH_NAMED_TOOLS.contains(&tool) => Call::NamedPath {
+                        name: tool,
                         path: &path,
                     },
                     _ => Call::Tool {
@@ -936,9 +1228,19 @@ impl Permissions {
         })
     }
 
-    /// The session's permission mode now.
+    /// The permission mode calls are judged by now ([`SharedMode::get`]).
     pub fn mode(&self) -> PermissionMode {
         self.mode.get()
+    }
+
+    /// The session's own permission mode, for showing and saving it.
+    pub fn stored_mode(&self) -> PermissionMode {
+        self.mode.stored()
+    }
+
+    /// The session's plan review gate.
+    pub fn plan_gate(&self) -> &SharedMode {
+        &self.mode
     }
 
     /// Judges a call `caller` makes to `tool` on `target` of kind `kind`: what the rules say,
@@ -1018,6 +1320,17 @@ impl Permissions {
         }
         let mode = self.mode();
         let mut decision = decide_call(mode, kind, rule, floored);
+        // Accept edits may also run a few file commands inside the working folders: only one
+        // that would ask for want of a rule, never one the floor or an ask rule covers.
+        if self.accept_edits_commands
+            && mode == PermissionMode::AcceptEdits
+            && !floored
+            && decision == (Decision::Ask { sticky: true })
+            && let (CallKind::Execute, Target::Command(line)) = (kind, target)
+            && self.in_scope_file_command(line)
+        {
+            decision = Decision::Run;
+        }
         // The read-only command set, with the allow rules: only a call nothing above decided
         // (no rule matched, the floor does not cover it) and outside `ask` mode, which asks for
         // every command. In `plan` it runs like a read.
@@ -1042,6 +1355,10 @@ impl Permissions {
             // Like the safety floor: a tool the session was started with pre-approved, and the
             // auto-mode classifier, do not settle it.
             floored = true;
+        }
+        // Later upgrades to a question (above) are refusals in `dont_ask`.
+        if self.mode() == PermissionMode::DontAsk && matches!(decision, Decision::Ask { .. }) {
+            decision = Decision::Refuse(Refusal::DontAsk);
         }
         Judgement {
             decision,
@@ -1115,6 +1432,14 @@ impl Permissions {
         self.mode.uncap();
     }
 
+    pub fn mode_after_cap(&self) -> Option<PermissionMode> {
+        self.mode.mode_after_cap()
+    }
+
+    pub fn set_mode_after_cap(&self, mode: Option<PermissionMode>) {
+        self.mode.set_mode_after_cap(mode);
+    }
+
     /// Like [`Self::cap`], but only when no cap is held; whether it was taken.
     pub fn try_cap(&self) -> bool {
         self.mode.try_cap()
@@ -1169,6 +1494,8 @@ pub enum Refusal {
     Rule,
     /// The session is in plan mode, which only reads.
     Plan,
+    /// The session is in `dont_ask` mode and the call would have asked.
+    DontAsk,
     /// A command would change what only the user may (`mcp.trusted_projects`): refused in every
     /// mode, whatever a rule or an answer says.
     Protected,
@@ -1249,6 +1576,13 @@ pub fn decide_call(
     };
     // An ask rule asks every time: an "always this session" approval does not lift it.
     let ask_rule = rule == Some(RuleAction::Ask);
+    // `dont_ask` decides as `default` does and refuses whatever that would ask.
+    if mode == PermissionMode::DontAsk {
+        return match decide_call(PermissionMode::Default, kind, rule, floor) {
+            Decision::Ask { .. } => Decision::Refuse(Refusal::DontAsk),
+            decided => decided,
+        };
+    }
     if mode == PermissionMode::Plan {
         return if kind == CallKind::Read || !(asks_by_default || ask_rule) {
             if ask_rule {
@@ -1502,6 +1836,9 @@ static REFUSED_ACCESS: std::sync::Mutex<Vec<RefusedAccess>> = std::sync::Mutex::
 /// What a file tool tells the agent when it is refused a session's scope store.
 pub const SCOPE_STORE_ADVICE: &str = "this path holds tool results that were moved out of a conversation, which only the daemon writes, so file tools never read or write it, in any permission mode; use recall_scope to read finished work back";
 
+/// What a file tool tells the agent when it is refused the harnesses a session's model wrote.
+pub const AUTHORED_HARNESS_ADVICE: &str = "this path holds harnesses a model wrote, which only the daemon writes, so file tools never read or write it, in any permission mode; use write_harness to store a new version";
+
 /// What a file tool tells the agent when it is refused the folder of the daemon's signing keys.
 pub const DAEMON_KEYS_ADVICE: &str = "this path holds the keys the daemon signs its own files with, so file tools never read or write it, in any permission mode";
 
@@ -1732,6 +2069,11 @@ pub fn project_extension_file(absolute: &str) -> bool {
                 && ["config.toml", "config.local.toml", "harnesses"]
                     .iter()
                     .any(|want| is(name, want)))
+            // Claude Code's settings files hold permission rules the daemon reads.
+            || (is(folder, ".claude")
+                && ["settings.json", "settings.local.json"]
+                    .iter()
+                    .any(|want| is(name, want)))
     })
 }
 
@@ -1791,6 +2133,7 @@ pub(crate) const FLOOR_PATHS: &[&str] = &[
     // The encrypted secret file used where there is no OS keychain, and its scratch files
     // (`secrets.key` is already covered by `*.key`).
     "secrets.enc",
+    "secrets.key.new",
     "secrets.*.tmp",
     "secrets.lock",
     // Which secret store the daemon uses; the CLI follows it.
@@ -2625,9 +2968,115 @@ pub fn validate_grant(grant: &PathGrant) -> Result<(), String> {
 }
 
 #[cfg(test)]
+mod repository_allow_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn repository_allows_decide_only_while_trusted_and_never_pass_a_deny() {
+        let trust = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&trust);
+        let allows = RepositoryAllows::new(
+            || {
+                let list = ["Bash(cargo test *)", "Bash(rm -r keep)", "Bash"];
+                let list: Vec<String> = list.iter().map(ToString::to_string).collect();
+                (parse_lists(&list, &[], &[]).0, Some("h".to_string()))
+            },
+            move |_| seen.load(Ordering::SeqCst),
+        );
+        let (deny, _) = parse_lists(&[], &[], &["Bash(rm -r keep)".to_string()]);
+        let permissions = Permissions::default()
+            .with_repository_rules(deny)
+            .with_repository_allows(allows)
+            .with_working_dir("/work/app", true);
+        let says =
+            |line: &str| permissions.evaluate(COMMAND_TOOL, &Target::Command(line.to_string()));
+        assert_eq!(says("cargo test -p x"), None);
+        trust.store(true, Ordering::SeqCst);
+        assert_eq!(says("cargo test -p x"), Some(RuleAction::Allow));
+        assert_eq!(says("rm -r keep"), Some(RuleAction::Deny));
+        // The bare `Bash` rule is over-broad and stays inert.
+        assert_eq!(says("rm -r build"), None);
+        trust.store(false, Ordering::SeqCst);
+        assert_eq!(says("cargo test -p x"), None);
+    }
+
+    #[test]
+    fn a_restricted_session_keeps_deny_rules_and_only_the_allows_it_was_given() {
+        let (deny, _) = parse_lists(&[], &[], &["Bash(git push *)".to_string()]);
+        let permissions = Permissions::default()
+            .with_repository_rules(deny)
+            .with_repository_allows(RepositoryAllows::new(
+                || {
+                    let saved = ["Bash(cargo test *)".to_string()];
+                    (parse_lists(&saved, &[], &[]).0, Some("h".to_string()))
+                },
+                |_| true,
+            ))
+            .with_working_dir("/work/app", true);
+        // A clone, as a subagent holds it.
+        let shared = permissions.clone();
+        let says = |line: &str| shared.evaluate(COMMAND_TOOL, &Target::Command(line.to_string()));
+        assert_eq!(says("cargo test -p x"), Some(RuleAction::Allow));
+        permissions.restrict_allows(&["Bash(git status)".into(), "Bash(git push *)".into()]);
+        assert_eq!(says("cargo test -p x"), None);
+        assert_eq!(says("git status"), Some(RuleAction::Allow));
+        assert_eq!(says("git push origin main"), Some(RuleAction::Deny));
+    }
+
+    #[test]
+    fn what_a_restricted_session_starts_is_restricted_as_it_is() {
+        let saved = || {
+            Permissions::default()
+                .with_repository_allows(RepositoryAllows::new(
+                    || {
+                        let saved = ["Bash(cargo test *)".to_string()];
+                        (parse_lists(&saved, &[], &[]).0, Some("h".to_string()))
+                    },
+                    |_| true,
+                ))
+                .with_working_dir("/work/app", true)
+        };
+        let line = Target::Command("cargo test -p x".to_string());
+        let starter = saved();
+        let free = saved();
+        free.restrict_allows_as(&starter);
+        assert_eq!(free.evaluate(COMMAND_TOOL, &line), Some(RuleAction::Allow));
+        starter.restrict_allows(&[]);
+        let started = saved();
+        started.restrict_allows_as(&starter);
+        assert_eq!(started.evaluate(COMMAND_TOOL, &line), None);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use imperium_api::PathMode;
+
+    /// A deny or ask rule naming a path tool of its own holds for its paths, in the older rules
+    /// and in the lists; an allow rule with a path still matches nothing.
+    #[test]
+    fn a_path_rule_naming_a_move_or_diagnostics_holds_for_its_paths() {
+        for tool in ["move_file", "move_text", "diagnostics"] {
+            let held = path("/home/u/project/kept.txt", Some("kept.txt"));
+            let other = path("/home/u/project/other.txt", Some("other.txt"));
+            for action in [Deny, Ask] {
+                let rules = Permissions::new(
+                    SharedRules::new(vec![rule(tool, "kept.txt", action)]),
+                    SharedRules::default(),
+                );
+                assert_eq!(rules.evaluate(tool, &held), Some(action), "{tool}");
+                assert_eq!(rules.evaluate(tool, &other), None, "{tool}");
+                assert_eq!(rules.evaluate("read_file", &held), None, "{tool}");
+            }
+            let allowed = Permissions::new(
+                SharedRules::new(vec![rule(tool, "kept.txt", Allow)]),
+                SharedRules::default(),
+            );
+            assert_eq!(allowed.evaluate(tool, &held), None, "{tool}");
+        }
+    }
 
     #[test]
     fn a_pattern_covers_every_folder_with_its_ending_and_no_other() {
@@ -2764,15 +3213,24 @@ mod tests {
         // approval does not lift them.
         let ask = Some(RuleAction::Ask);
         for mode in PermissionMode::ALL {
+            // `dont_ask` refuses what would ask.
             assert_eq!(
                 decide_call(mode, CallKind::Read, ask, false),
-                ASK_EVERY_TIME,
+                if mode == PermissionMode::DontAsk {
+                    Decision::Refuse(Refusal::DontAsk)
+                } else {
+                    ASK_EVERY_TIME
+                },
                 "{mode}"
             );
             if mode != Plan {
                 assert_eq!(
                     decide_call(mode, CallKind::Execute, ask, false),
-                    ASK_EVERY_TIME,
+                    if mode == PermissionMode::DontAsk {
+                        Decision::Refuse(Refusal::DontAsk)
+                    } else {
+                        ASK_EVERY_TIME
+                    },
                     "{mode}"
                 );
             }
@@ -2781,6 +3239,14 @@ mod tests {
             decide_call(Ask, CallKind::Execute, ask, false),
             ASK_EVERY_TIME
         );
+    }
+
+    #[test]
+    fn a_plan_review_holds_a_dont_ask_session_at_plan() {
+        let mode = SharedMode::default();
+        mode.set(PermissionMode::DontAsk);
+        mode.require_plan_review();
+        assert_eq!(mode.get(), PermissionMode::Plan);
     }
 
     #[test]
@@ -2799,11 +3265,12 @@ mod tests {
                 );
             }
             let floored = decide_call(mode, CallKind::Execute, Some(RuleAction::Allow), true);
-            if mode == PermissionMode::Plan {
-                assert_eq!(floored, Decision::Refuse(Refusal::Plan));
-            } else {
-                assert_eq!(floored, ASK_EVERY_TIME, "{mode}");
-            }
+            let expected = match mode {
+                PermissionMode::Plan => Decision::Refuse(Refusal::Plan),
+                PermissionMode::DontAsk => Decision::Refuse(Refusal::DontAsk),
+                _ => ASK_EVERY_TIME,
+            };
+            assert_eq!(floored, expected, "{mode}");
         }
     }
 
@@ -2841,6 +3308,7 @@ mod tests {
         for file in [
             "secrets.enc",
             "secrets.key",
+            "secrets.key.new",
             "secrets.lock",
             "secrets.backend",
             "secrets.0a1b2c3d4e5f6071.tmp",
@@ -2899,18 +3367,21 @@ mod tests {
             "/work/app/.IMPERIUM/Harnesses/x/main.ratio",
             "/work/app/.imperium/./harnesses/x/main.ratio",
             "/work/app/.imperium/sub/../harnesses/x/main.ratio",
+            "/work/app/.claude/settings.json",
+            "C:/work/app/.Claude/Settings.local.json",
             "C:/work/app/.imperium/harnesses/x/main.ratio:stream",
         ] {
             assert!(project_extension_file(floored), "{floored}");
             assert!(safety_floor(CallKind::Edit, &at(floored)), "{floored}");
-            // The floor asks every time, whatever an allow rule says; plan mode refuses.
+            // The floor asks every time, whatever an allow rule says; plan and dont_ask refuse.
             for mode in PermissionMode::ALL {
                 let decision = decide_call(mode, CallKind::Edit, Some(RuleAction::Allow), true);
-                if mode == PermissionMode::Plan {
-                    assert_eq!(decision, Decision::Refuse(Refusal::Plan), "{floored}");
-                } else {
-                    assert_eq!(decision, ASK_EVERY_TIME, "{floored} {mode}");
-                }
+                let expected = match mode {
+                    PermissionMode::Plan => Decision::Refuse(Refusal::Plan),
+                    PermissionMode::DontAsk => Decision::Refuse(Refusal::DontAsk),
+                    _ => ASK_EVERY_TIME,
+                };
+                assert_eq!(decision, expected, "{floored} {mode}");
             }
         }
         for open in [
@@ -4090,7 +4561,7 @@ mod tests {
             let target = Target::Command(line.clone());
             assert!(safety_floor(CallKind::Execute, &target), "{line}");
             for mode in PermissionMode::ALL {
-                if mode == PermissionMode::Plan {
+                if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk) {
                     continue;
                 }
                 assert_eq!(
@@ -4290,5 +4761,29 @@ mod tests {
                 .decision,
             Decision::Refuse(Refusal::Rule)
         );
+    }
+
+    #[test]
+    fn dont_ask_refuses_what_default_would_ask_and_never_asks() {
+        use RuleAction::{Allow, Ask, Deny};
+        let kinds = [
+            CallKind::Read,
+            CallKind::Edit,
+            CallKind::Execute,
+            CallKind::Other { asks: false },
+            CallKind::Other { asks: true },
+        ];
+        for kind in kinds {
+            for rule in [None, Some(Allow), Some(Ask), Some(Deny)] {
+                for floor in [false, true] {
+                    let got = decide_call(PermissionMode::DontAsk, kind, rule, floor);
+                    let want = match decide_call(PermissionMode::Default, kind, rule, floor) {
+                        Decision::Ask { .. } => Decision::Refuse(Refusal::DontAsk),
+                        other => other,
+                    };
+                    assert_eq!(got, want, "{kind:?} {rule:?} {floor}");
+                }
+            }
+        }
     }
 }

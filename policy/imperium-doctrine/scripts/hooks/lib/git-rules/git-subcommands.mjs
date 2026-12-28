@@ -78,7 +78,7 @@ function leafPushRefusal(o, globals, ctx, isTag, raw) {
   if (!plain || /^(refs|heads|tags|remotes|notes)$/i.test(segments[0])) return 'The destination must be a plain branch name.';
   const lower = branch.toLowerCase();
   if (LEAF_PUSH_FIXED.has(lower)) return `Pushing to ${branch} is not allowed.`;
-  const guarded = ctx.protectedBranches ?? protectedBranchNames(globals, ctx.cwd, remote);
+  const guarded = ctx.protectedBranches ?? protectedBranchNames(globals, ctx.cwd, remote, ctx.queryBudget);
   if (guarded.has(lower)) return `${branch} is the default or integration branch.`;
   return null;
 }
@@ -288,8 +288,9 @@ const SUBCOMMANDS = new Map([
 /**
  * Findings for one git invocation (`git <args>`): global-option checks, the subcommand's rules and the root intake gate.
  * @param {string[]} args words after `git`
- * @param {{ isLeaf?: boolean, cwd?: string, intakeMessage?: string, headIsPushed?: Function, headIsAncestorOf?: Function, refIsTag?: Function }} ctx
- *   the evaluation context; the repository queries may be overridden for tests
+ * @param {{ isLeaf?: boolean, cwd?: string, intakeMessage?: string, headIsPushed?: Function, headIsAncestorOf?: Function, refIsTag?: Function, queryBudget?: () => number }} ctx
+ *   the evaluation context; the repository queries may be overridden for tests, and `queryBudget` gives the
+ *   milliseconds the next query may take
  * @returns {{ level: 'deny' | 'ask', rule: string, message: string }[]}
  */
 export function analyzeGit(args, ctx) {
@@ -321,9 +322,9 @@ export function analyzeGit(args, ctx) {
     sub,
     ctx,
     globals,
-    pushed: () => (ctx.headIsPushed ?? headIsPushed)(globals, ctx.cwd),
-    ffTo: (target) => (ctx.headIsAncestorOf ?? headIsAncestorOf)(globals, ctx.cwd, target),
-    isTag: (name) => (ctx.refIsTag ?? refIsTag)(globals, ctx.cwd, name),
+    pushed: () => (ctx.headIsPushed ?? headIsPushed)(globals, ctx.cwd, ctx.queryBudget),
+    ffTo: (target) => (ctx.headIsAncestorOf ?? headIsAncestorOf)(globals, ctx.cwd, target, ctx.queryBudget),
+    isTag: (name) => (ctx.refIsTag ?? refIsTag)(globals, ctx.cwd, name, ctx.queryBudget),
   };
   out.push(...(SUBCOMMANDS.get(sub)?.(call) ?? []));
   if (ctx.isLeaf && !ctx.probe) out.push(...leafExecFindings(sub, rest));

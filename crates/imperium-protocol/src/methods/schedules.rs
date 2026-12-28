@@ -18,6 +18,10 @@ pub struct ScheduleListParams {}
 #[ts(export)]
 pub struct ScheduleListResult {
     pub schedules: Vec<ScheduleRow>,
+    /// Whether the kill switch holds every trigger; absent from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub paused: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -27,7 +31,7 @@ pub struct ScheduleRow {
     pub enabled: bool,
     /// The trigger as written, such as `cron 0 8 * * MON-FRI`.
     pub trigger: String,
-    /// `prompt` or `command`.
+    /// `prompt`, `command` or `workflow`.
     pub action: String,
     pub project: String,
     /// The environment the schedule runs in (`action.environment`); none for a schedule that
@@ -56,6 +60,33 @@ pub struct ScheduleRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub task: Option<ScheduleTask>,
+    /// What became of the last message the schedule sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_outcome: Option<ScheduleOutcome>,
+    /// Why it was not delivered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_outcome_reason: Option<String>,
+    /// The hash of the fields an approval would cover, sent back with `schedules.approve`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hash: Option<String>,
+    /// Whether those fields are approved, so that the task may start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub approved: Option<bool>,
+}
+
+/// Where a schedule's message to an agent went (protocol 0.131).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ScheduleOutcome {
+    Delivered,
+    /// Kept for a stopped or paused agent.
+    Held,
+    NotDelivered,
 }
 
 /// `schedules.run`: start a schedule now.
@@ -275,6 +306,14 @@ pub struct ScheduleTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub approved_hash: Option<String>,
+    /// Run this workflow in place of the prompt (action `workflow`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workflow: Option<ScheduleWorkflow>,
+    /// The id of the persistent agent the prompt is delivered to, in place of a run of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub to_agent: Option<String>,
 }
 
 /// The fields of a stored task a client sets. When a task is made, `name`, `triggers`, `prompt`
@@ -317,6 +356,10 @@ pub struct ScheduleTaskFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mode: Option<SessionMode>,
+    /// Takes the stored mode away: an absent `mode` leaves it as it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub clear_mode: bool,
     /// `auto` for a new task that names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -350,6 +393,14 @@ pub struct ScheduleTaskFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub max_defer: Option<String>,
+    /// Run this workflow in place of the prompt (action `workflow`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workflow: Option<ScheduleWorkflow>,
+    /// A persistent agent's id (never its name); empty clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub to_agent: Option<String>,
 }
 
 /// `schedules.create`: store a new task. Like the other changes to stored tasks, the user's own
@@ -434,8 +485,15 @@ pub const SCHEDULE_EVENT: &str = "schedule.event";
 #[ts(export)]
 pub struct ScheduleEventParams {
     pub schedule_id: String,
-    #[ts(type = "\"deferred\" | \"started\" | \"completed\" | \"failed\"")]
+    /// One of [`SCHEDULE_RUN_STATUSES`].
+    #[ts(
+        type = "\"deferred\" | \"started\" | \"needs_you\" | \"completed\" | \"failed\" | \"budget_exceeded\" | \"stopped\" | \"skipped\""
+    )]
     pub status: String,
+    /// The run it is about (protocol 0.131).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub run_id: Option<String>,
     /// The session a prompt run created.
     pub session_id: Option<String>,
     pub summary: String,
@@ -481,6 +539,35 @@ pub struct ApprovalInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub agent_id: Option<String>,
+    /// The request in the session, keying the waiting item (protocol 0.131).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub request_id: Option<u64>,
+    /// The environment of the persistent agent whose turn asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub environment_id: Option<String>,
+    /// That persistent agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub persistent_agent_id: Option<String>,
+    /// Its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_name: Option<String>,
+    /// When it is denied unanswered (RFC 3339); none never expires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expires_at: Option<String>,
+    /// For a `question` request, the questions asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::session::Question>>", optional)]
+    pub questions: Vec<crate::session::Question>,
+    /// Only the computer may answer this request: a paired phone is refused either way. Set by
+    /// `approvals.list`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub computer_only: bool,
 }
 
 /// `approvals.list`: pending approval requests.
@@ -524,6 +611,14 @@ pub struct ApprovalRespondParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub text: Option<String>,
+    /// With a decline, told to the model (protocol 0.131).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub comment: Option<String>,
+    /// With `approve`, the answers to a `question` request, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub answers: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -612,6 +707,173 @@ pub struct ProjectMessageParams {
 pub struct ProjectMessageResult {
     /// False when the project has no running agent.
     pub delivered: bool,
+}
+
+/// Every status of a scheduled run. A client that predates the last four decodes them as text.
+pub const SCHEDULE_RUN_STATUSES: [&str; 8] = [
+    "deferred",
+    "started",
+    "needs_you",
+    "completed",
+    "failed",
+    "budget_exceeded",
+    "stopped",
+    "skipped",
+];
+
+/// The workflow a schedule of action `workflow` runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ScheduleWorkflow {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "unknown", optional)]
+    pub args: Option<serde_json::Value>,
+    /// Most agents a run may start; a value only narrows the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_agents: Option<u32>,
+    /// Let `strong` calls use a hosted model; approved with the rest of the task.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub hosted_strong: bool,
+    /// The package approved, set by the daemon; a client's value is replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub package_hash: Option<String>,
+}
+
+/// Marks a session as one run of a schedule (saved in the session's metadata).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ScheduleRunRef {
+    pub task_id: String,
+    pub run_id: String,
+}
+
+/// `schedules.approve`: the user approves a task; only a user caller can. The answer holds the exact
+/// fields approved.
+#[derive(Debug)]
+pub struct SchedulesApprove;
+
+impl Method for SchedulesApprove {
+    const NAME: &'static str = "schedules.approve";
+    type Params = SchedulesApproveParams;
+    type Result = ScheduleTaskResult;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SchedulesApproveParams {
+    pub id: String,
+    /// Approve only if the task's run-affecting fields still have this hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hash: Option<String>,
+}
+
+/// `schedules.history`: past runs, newest first.
+#[derive(Debug)]
+pub struct SchedulesHistory;
+
+impl Method for SchedulesHistory {
+    const NAME: &'static str = "schedules.history";
+    type Params = SchedulesHistoryParams;
+    type Result = SchedulesHistoryResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SchedulesHistoryParams {
+    /// One task's runs; every task's when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SchedulesHistoryResult {
+    pub runs: Vec<ScheduleRunRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ScheduleRunRecord {
+    pub run_id: String,
+    pub schedule_id: String,
+    /// One of [`SCHEDULE_RUN_STATUSES`].
+    pub status: String,
+    /// Why, such as `auto unavailable`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session_id: Option<String>,
+    /// RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub started_at: Option<String>,
+    /// RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ended_at: Option<String>,
+}
+
+/// `schedules.kill_switch`: stop every scheduled run and start none while engaged. Without
+/// `engaged` it only reads.
+#[derive(Debug)]
+pub struct SchedulesKillSwitch;
+
+impl Method for SchedulesKillSwitch {
+    const NAME: &'static str = "schedules.kill_switch";
+    type Params = SchedulesKillSwitchParams;
+    type Result = SchedulesKillSwitchResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SchedulesKillSwitchParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub engaged: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SchedulesKillSwitchResult {
+    pub engaged: bool,
+    #[serde(default)]
+    /// Runs this call stopped.
+    pub stopped: u32,
+}
+
+/// `schedules.stop`: end one run. The user's own call, refused to agents, mods and a paired
+/// phone.
+#[derive(Debug)]
+pub struct SchedulesStop;
+
+impl Method for SchedulesStop {
+    const NAME: &'static str = "schedules.stop";
+    type Params = SchedulesStopParams;
+    type Result = SchedulesStopResult;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SchedulesStopParams {
+    pub run_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SchedulesStopResult {
+    /// False when there is no such run going or waiting.
+    pub stopped: bool,
 }
 
 #[cfg(test)]

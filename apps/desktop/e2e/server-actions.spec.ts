@@ -86,11 +86,25 @@ test("a server's persistent agents are added, changed and started from their sug
   await expect.poll(() => relayed(native, "environments.agent_update")).toEqual([expect.objectContaining({ agent_id: "agent-1", role: "Review open designs" })]);
 
   await dialog.getByRole("button", { name: "Edit Planner" }).click();
-  const initiative = dialog.getByRole("region", { name: "Initiative of Planner" });
-  await choose(page, initiative, "Mode", /^Off/);
+  await choose(page, dialog, "Initiative", /^Off/);
+  expect(relayed(native, "environments.agent_update")).toHaveLength(1);
+  const asked = page.getByRole("alertdialog", { name: "Discard changes?" });
+  for (const leave of ["Back to agents", "Cancel"]) {
+    await dialog.getByRole("button", { name: leave, exact: true }).filter({ visible: true }).first().click();
+    await asked.getByRole("button", { name: "Keep editing" }).click();
+  }
+  await dialog.getByRole("button", { name: "Save agent" }).click();
   await expect.poll(() => relayed(native, "environments.agent_update")).toHaveLength(2);
-  expect(relayed(native, "environments.agent_update")[1]).toEqual({ environment_id: "env-demo", agent_id: "agent-1", initiative: "off" });
-  await initiative.getByRole("list", { name: "Suggestions from Planner" }).getByRole("button", { name: "Start" }).click();
+  expect(relayed(native, "environments.agent_update")[1]).toEqual(expect.objectContaining({ agent_id: "agent-1", initiative: "off" }));
+  await dialog.getByRole("button", { name: "Edit Planner" }).click();
+  const initiative = dialog.getByRole("region", { name: "Initiative of Planner" });
+  const start = initiative.getByRole("list", { name: "Suggestions from Planner" }).getByRole("button", { name: "Start" });
+  await role.fill("Half-typed");
+  await start.click();
+  await asked.getByRole("button", { name: "Keep editing" }).click();
+  expect(relayed(native, "initiative.start")).toEqual([]);
+  await start.click();
+  await asked.getByRole("button", { name: "Discard changes" }).click();
   await expect.poll(() => relayed(native, "initiative.start")).toEqual([{ environment_id: "env-demo", agent_id: "agent-1", suggestion_id: "w1" }]);
   expectOnlyRelayed(daemon, native, ["environments.agent_create", "environments.agent_update", "initiative.start"]);
 });
@@ -104,7 +118,7 @@ test("a change an agent made to a server's config is undone there", async ({ pag
   daemon.on("config.undo", () => ({ change, message: "The card of tiny is as it was." }));
   await openOnServer(page, daemon, native);
   const settings = await openServers(page);
-  await settings.getByRole("button", { name: "Changes by agents" }).click();
+  await settings.getByRole("button", { name: "Data and changes" }).click();
   await settings.getByRole("button", { name: "Undo" }).click();
   await expect(settings.getByText("The card of tiny is as it was.")).toBeVisible();
   expect(relayed(native, "config.undo")).toEqual([{ id: 4 }]);
@@ -155,8 +169,8 @@ test("a server's connectors and agent files are shown and not changed, with the 
     user_dir: "/config/agents", project_dir: null, project_trusted: false, problems: [],
   }));
   await openOnServer(page, daemon, native);
-  await page.getByRole("banner").getByRole("button", { name: "Connectors" }).click();
-  const dialog = page.getByRole("dialog", { name: "Connectors" });
+  await page.getByRole("banner").getByRole("button", { name: "Extensions" }).click();
+  const dialog = page.getByRole("dialog", { name: "Extensions" });
   const reason = dialog.getByText("Not available on a server");
   await expect(dialog.getByText("notes", { exact: true })).toBeVisible();
   await expect(reason).toBeVisible();
@@ -190,7 +204,7 @@ test("a server's worktrees and local search say why nothing can be done with the
   expect(relayed(native, "worktrees.list")).toEqual([]);
 
   const settings = await openServers(page);
-  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Web and browser" }).click();
+  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Web and GitHub" }).click();
   const card = settings.getByRole("region", { name: "Local search", exact: true });
   await expect(card.getByText("Not available on a server")).toBeVisible();
   await expect(card.getByRole("button", { name: "Remove local search" })).toHaveCount(0);

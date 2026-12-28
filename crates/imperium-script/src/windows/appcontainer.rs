@@ -15,15 +15,20 @@
 //!
 //! The profile is made once per user with `CreateAppContainerProfile` (it records the name under
 //! the user's registry and makes a folder under `%LOCALAPPDATA%\Packages`); a later start finds it
-//! there and derives the same SID.
+//! there and derives the same SID. Two calls that make or delete a profile at the same time, from
+//! any of the user's processes, can delete one that exists (`CreateAppContainerProfile` rolls back
+//! what it could not make), and every launch in it then fails with "file not found": all of them
+//! therefore hold one lock ([`profile_lock`]).
 //!
 //! The throwaway sandbox (`imperium-sandbox`) runs its commands in AppContainers of its own through
 //! the same calls ([`make_profile`], [`capability_sid`], [`set_protected`]); nothing it does names
 //! the worker's package SID.
 
 use std::{
+    cell::Cell,
+    fs::{self, File},
     io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     ptr,
     sync::OnceLock,
 };
@@ -145,8 +150,132 @@ pub fn package_sid() -> Result<&'static Sid, String> {
         .map_err(Clone::clone)
 }
 
+/// The file, in the user's local application data, that is locked while a profile is made or
+/// deleted.
+const PROFILE_LOCK: &str = "imperium-appcontainer-profile.lock";
+
+/// Waits for the user's one lock on making and deleting profiles; it is released when the file
+/// is dropped, or with the process that holds it.
+fn profile_lock() -> io::Result<File> {
+    let data = std::env::var_os("LOCALAPPDATA")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is not set"))?;
+    let path = Path::new(&data).join(PROFILE_LOCK);
+    let named = |err: io::Error| io::Error::new(err.kind(), format!("{}: {err}", path.display()));
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(named)?;
+    file.lock().map_err(named)?;
+    Ok(file)
+}
+
 /// Makes the AppContainer profile `name` (or finds it) and returns its package SID.
 pub fn make_profile(name: &str, display: &str) -> io::Result<Sid> {
+    let _lock = profile_lock()?;
+    create_profile(name, display)
+}
+
+/// `HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)`: what the folder of a profile Windows does not know
+/// is asked for gets.
+const NO_SUCH_PROFILE: i32 = 0x8007_0002_u32.cast_signed();
+
+/// [`make_profile`], with the profile's folder. A profile can be left half made, its folder there
+/// and Windows' record of it gone: making it again finds it there, so it stays without a folder for
+/// good, and nothing starts in it. Such a profile is deleted and made again, under the one lock.
+/// Its folder and what is in it go with it, so this is only for a container that keeps nothing.
+/// Windows refuses both calls (access denied) while the folder's access lists shut the user out,
+/// so they are opened to the user first ([`reopen_profile_folders`]).
+/// A remake that does not recover the profile says what Windows answered to each call.
+pub fn make_profile_with_folder(name: &str, display: &str) -> io::Result<(Sid, PathBuf)> {
+    let _lock = profile_lock()?;
+    let package = create_profile(name, display)?;
+    // What Windows answered to the remake, when there was one: deleting, then creating.
+    let (deleted, created) = (Cell::new(None), Cell::new(0));
+    let folder = folder_or_remade(
+        || profile_folder(&package),
+        || {
+            reopen_profile_folders(name);
+            let name = wide(name);
+            // SAFETY: a NUL-terminated name.
+            deleted.set(Some(unsafe { DeleteAppContainerProfile(name.as_ptr()) }));
+        },
+        || create_answered(name, display).map(|(_, result)| created.set(result)),
+    )
+    .map_err(|error| match deleted.get() {
+        Some(deleted) => remake_failed(&error, deleted, created.get()),
+        None => error,
+    })?;
+    Ok((package, folder))
+}
+
+/// Gives the user and `SYSTEM`, and nobody else, full control of every folder of the profile
+/// `name` under `%LOCALAPPDATA%\Packages`, so that it can be deleted. The user owns those folders,
+/// so may set their access lists even when shut out. Links are neither followed nor changed, and
+/// files are left alone (one may be a hard link to a file elsewhere): full control of a folder is
+/// enough to delete what it holds. What cannot be opened is left; the deletion then answers.
+fn reopen_profile_folders(name: &str) {
+    // One plain component, so this never opens `Packages` itself or anything outside it.
+    let mut parts = Path::new(name).components();
+    let (Some(Component::Normal(_)), None) = (parts.next(), parts.next()) else {
+        return;
+    };
+    let Some(data) = std::env::var_os("LOCALAPPDATA") else {
+        return;
+    };
+    let Ok(user) = super::current_user_sid() else {
+        return;
+    };
+    let open = format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{user})");
+    let mut pending = vec![Path::new(&data).join("Packages").join(name)];
+    while let Some(folder) = pending.pop() {
+        // A link or junction is not a directory to `symlink_metadata`.
+        if !fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir()) {
+            continue;
+        }
+        let _ = set_protected_alone(&folder, &open);
+        if let Ok(entries) = fs::read_dir(&folder) {
+            pending.extend(entries.flatten().map(|entry| entry.path()));
+        }
+    }
+}
+
+/// `error`, of a profile that was to be remade, with the results of the calls that remade it.
+fn remake_failed(error: &io::Error, deleted: i32, created: i32) -> io::Error {
+    io::Error::new(
+        error.kind(),
+        format!(
+            "{error}; remaking the profile did not recover it: DeleteAppContainerProfile \
+             returned 0x{deleted:08x}, CreateAppContainerProfile 0x{created:08x}"
+        ),
+    )
+}
+
+/// What `folder` finds; if it finds no profile, what it finds after `delete` and `create`. The
+/// second look is the proof, so a deletion that fails is not an error of its own.
+fn folder_or_remade<T>(
+    folder: impl Fn() -> io::Result<T>,
+    delete: impl FnOnce(),
+    create: impl FnOnce() -> io::Result<()>,
+) -> io::Result<T> {
+    match folder() {
+        Err(error) if error.raw_os_error() == Some(NO_SUCH_PROFILE) => {
+            delete();
+            create()?;
+            folder()
+        }
+        found => found,
+    }
+}
+
+/// [`make_profile`] for a caller that holds [`profile_lock`].
+fn create_profile(name: &str, display: &str) -> io::Result<Sid> {
+    create_answered(name, display).map(|(sid, _)| sid)
+}
+
+/// [`create_profile`], with the `HRESULT` of `CreateAppContainerProfile`.
+fn create_answered(name: &str, display: &str) -> io::Result<(Sid, i32)> {
     let wide_name = wide(name);
     let display = wide(display);
     let mut sid: PSID = ptr::null_mut();
@@ -165,12 +294,12 @@ pub fn make_profile(name: &str, display: &str) -> io::Result<Sid> {
         // Usually `HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)`: an earlier start made it, so derive
         // its SID. Any other failure (no loaded user profile, say) still leaves the derived SID
         // usable: the launch is what proves the container works, and it fails closed.
-        return profile_sid(name);
+        return profile_sid(name).map(|sid| (sid, created));
     }
     let copied = Sid::copy_from(sid);
     // SAFETY: the call returned a SID to be freed with FreeSid, freed once.
     unsafe { FreeSid(sid) };
-    copied
+    copied.map(|sid| (sid, created))
 }
 
 /// The package SID of the AppContainer `name`, whether or not its profile exists.
@@ -212,6 +341,7 @@ pub fn profile_folder(package: &Sid) -> io::Result<PathBuf> {
 /// not there counts as deleted.
 pub fn delete_profile(name: &str) -> io::Result<()> {
     let wide_name = wide(name);
+    let _lock = profile_lock()?;
     // SAFETY: a NUL-terminated name.
     let result = unsafe { DeleteAppContainerProfile(wide_name.as_ptr()) };
     if result >= 0 {
@@ -685,7 +815,158 @@ unsafe fn grants(dacl: *const ACL, sids: &[&Sid]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Closing, is_protected};
+    use std::{
+        cell::RefCell, fs, io, os::windows::process::CommandExt, path::PathBuf, process, ptr,
+    };
+
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE, LUID},
+        Security::{
+            AdjustTokenPrivileges, ImpersonateSelf, LUID_AND_ATTRIBUTES, RevertToSelf,
+            SecurityImpersonation, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+        },
+        System::Threading::{GetCurrentThread, OpenThreadToken},
+    };
+
+    use super::{
+        Closing, NO_SUCH_PROFILE, delete_profile, folder_or_remade, is_protected,
+        make_profile_with_folder, profile_sid, remake_failed, reopen_profile_folders,
+        set_protected_alone,
+    };
+    use crate::windows::labels::access_of;
+
+    /// Takes from this thread, until dropped, the rights to read and restore whatever an access
+    /// list says. An administrator's program may have them switched on (a hosted runner's does), and
+    /// is then not shut out by any list.
+    struct HeldToAccessLists;
+
+    impl HeldToAccessLists {
+        fn new() -> io::Result<Self> {
+            // `SeBackupPrivilege` and `SeRestorePrivilege`, the same on every Windows.
+            const BACKUP: u32 = 17;
+            const RESTORE: u32 = 18;
+            // SAFETY: takes a level only; this thread then runs under a copy of its own token.
+            if unsafe { ImpersonateSelf(SecurityImpersonation) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // Dropped, and so reverted, on every return from here.
+            let held = Self;
+            let mut token: HANDLE = ptr::null_mut();
+            // SAFETY: the pseudo handle of this thread and a valid out-pointer.
+            let opened = unsafe {
+                OpenThreadToken(
+                    GetCurrentThread(),
+                    TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+                    1,
+                    &raw mut token,
+                )
+            };
+            if opened == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut changed = Ok(());
+            for right in [BACKUP, RESTORE] {
+                let off = TOKEN_PRIVILEGES {
+                    PrivilegeCount: 1,
+                    Privileges: [LUID_AND_ATTRIBUTES {
+                        Luid: LUID {
+                            LowPart: right,
+                            HighPart: 0,
+                        },
+                        Attributes: 0,
+                    }],
+                };
+                // SAFETY: an open token and a valid list of one; no previous state is asked for. A
+                // right the token does not have is no error.
+                let set = unsafe {
+                    AdjustTokenPrivileges(
+                        token,
+                        0,
+                        &raw const off,
+                        0,
+                        ptr::null_mut(),
+                        ptr::null_mut(),
+                    )
+                };
+                if set == 0 {
+                    changed = Err(io::Error::last_os_error());
+                }
+            }
+            // SAFETY: the handle opened above, closed once.
+            unsafe { CloseHandle(token) };
+            changed.map(|()| held)
+        }
+    }
+
+    impl Drop for HeldToAccessLists {
+        fn drop(&mut self) {
+            // SAFETY: no arguments; ends what `ImpersonateSelf` began on this thread.
+            unsafe { RevertToSelf() };
+        }
+    }
+
+    /// A folder `Packages\<name>` and a folder beside it, removed however the test ends.
+    struct HalfMade {
+        name: String,
+        root: PathBuf,
+        outside: PathBuf,
+    }
+
+    impl Drop for HalfMade {
+        fn drop(&mut self) {
+            reopen_profile_folders(&self.name);
+            let _ = delete_profile(&self.name);
+            let _ = fs::remove_dir_all(&self.root);
+            let _ = fs::remove_dir_all(&self.outside);
+        }
+    }
+
+    /// The state found on a real computer: the profile's folder there, no record of it in
+    /// Windows, and an access list in `AC` that names the package alone.
+    #[test]
+    fn a_half_made_profile_that_shuts_the_user_out_is_remade() {
+        let name = format!("imperium.test.halfmade.{}", process::id());
+        let data = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
+        let made = HalfMade {
+            root: data.join("Packages").join(&name),
+            outside: std::env::temp_dir().join(&name),
+            name,
+        };
+        let ac = made.root.join("AC");
+        let temp = ac.join("Temp");
+        fs::create_dir_all(&temp).unwrap();
+        fs::write(temp.join("left"), "old").unwrap();
+        fs::create_dir_all(&made.outside).unwrap();
+        fs::write(made.outside.join("kept"), "kept").unwrap();
+        // A link out of the profile: neither its target's access list nor its files change.
+        let link = process::Command::new("cmd")
+            .raw_arg(format!(
+                r#"/D /C mklink /J "{}" "{}""#,
+                ac.join("out").display(),
+                made.outside.display()
+            ))
+            .output()
+            .unwrap();
+        assert!(link.status.success(), "{link:?}");
+        let outside_access = access_of(&made.outside).unwrap();
+        let package = profile_sid(&made.name).unwrap().to_text().unwrap();
+        let shut = format!("D:P(A;OICI;FA;;;{package})");
+        set_protected_alone(&temp, &shut).unwrap();
+        set_protected_alone(&ac, &shut).unwrap();
+        let _held = HeldToAccessLists::new().unwrap();
+        assert!(fs::read_dir(&ac).is_err());
+
+        let (_, folder) = make_profile_with_folder(&made.name, "Imperium test").unwrap();
+
+        assert!(folder.is_dir());
+        assert!(!temp.join("left").exists());
+        assert_eq!(access_of(&made.outside).unwrap(), outside_access);
+        assert_eq!(
+            fs::read_to_string(made.outside.join("kept")).unwrap(),
+            "kept"
+        );
+        delete_profile(&made.name).unwrap();
+    }
 
     fn closing() -> Closing {
         Closing {
@@ -769,5 +1050,72 @@ mod tests {
              (A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-21-1-2-3-1001)"
         );
         assert!(!closing.opens(&closed));
+    }
+
+    /// Runs [`folder_or_remade`] over the answers `found`, in order, and records the calls.
+    fn remade(found: [Result<u8, i32>; 2], created: bool) -> (Result<u8, i32>, Vec<&'static str>) {
+        let calls = RefCell::new(Vec::new());
+        let answers = RefCell::new(found.into_iter());
+        let result = folder_or_remade(
+            || {
+                calls.borrow_mut().push("folder");
+                let next = answers.borrow_mut().next().unwrap();
+                next.map_err(io::Error::from_raw_os_error)
+            },
+            || calls.borrow_mut().push("delete"),
+            || {
+                calls.borrow_mut().push("create");
+                if created {
+                    Ok(())
+                } else {
+                    Err(io::Error::from_raw_os_error(5))
+                }
+            },
+        );
+        (
+            result.map_err(|error| error.raw_os_error().unwrap()),
+            calls.into_inner(),
+        )
+    }
+
+    #[test]
+    fn a_profile_with_no_folder_is_deleted_and_made_again() {
+        let (found, calls) = remade([Err(NO_SUCH_PROFILE), Ok(7)], true);
+        assert_eq!(found, Ok(7));
+        assert_eq!(calls, ["folder", "delete", "create", "folder"]);
+    }
+
+    #[test]
+    fn a_profile_that_has_its_folder_or_fails_otherwise_is_never_deleted() {
+        assert_eq!(remade([Ok(7), Ok(8)], true), (Ok(7), vec!["folder"]));
+        // Access denied, and the plain Windows code for a missing file, are not this state.
+        for code in [0x8007_0005_u32.cast_signed(), 2] {
+            assert_eq!(
+                remade([Err(code), Ok(8)], true),
+                (Err(code), vec!["folder"])
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_remake_says_what_windows_answered() {
+        let lost = io::Error::from_raw_os_error(NO_SUCH_PROFILE);
+        let deleted = 0x8007_0005_u32.cast_signed();
+        let exists = 0x8007_00b7_u32.cast_signed();
+        let message = remake_failed(&lost, deleted, exists).to_string();
+        assert!(message.starts_with(&lost.to_string()), "{message}");
+        assert!(message.contains("DeleteAppContainerProfile returned 0x80070005"));
+        assert!(message.contains("CreateAppContainerProfile 0x800700b7"));
+    }
+
+    #[test]
+    fn a_profile_that_cannot_be_made_again_still_fails() {
+        assert_eq!(
+            remade([Err(NO_SUCH_PROFILE), Ok(7)], false),
+            (Err(5), vec!["folder", "delete", "create"])
+        );
+        let (found, calls) = remade([Err(NO_SUCH_PROFILE), Err(NO_SUCH_PROFILE)], true);
+        assert_eq!(found, Err(NO_SUCH_PROFILE));
+        assert_eq!(calls, ["folder", "delete", "create", "folder"]);
     }
 }

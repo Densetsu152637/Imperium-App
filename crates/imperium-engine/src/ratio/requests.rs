@@ -3,6 +3,7 @@
 
 use super::thinking::{Thinking, caps_itself};
 use super::*;
+use ::ratio::host::Resample;
 use imperium_protocol::session::SessionEvent;
 
 impl RatioHost {
@@ -28,6 +29,21 @@ impl RatioHost {
         }
     }
 
+    /// A contained harness calls the root's model only, within the turn's contained budget.
+    pub(super) fn admit_contained(&self, path: &str, alias: &str) -> Result<(), HostError> {
+        if !self.frames.contained(path) {
+            return Ok(());
+        }
+        let asked = self.model(alias)?;
+        let root = self.model(crate::ratio::ROOT_MODEL)?;
+        if asked.model_id != root.model_id || asked.spec != root.spec {
+            return Err(crate::ratio::host_impl::contained_refusal(
+                "model but the caller's",
+            ));
+        }
+        self.frames.contained_call()
+    }
+
     /// Starts a model request through the stream every model call takes.
     pub(super) fn open_stream(
         &self,
@@ -37,6 +53,7 @@ impl RatioHost {
     ) -> Result<models::HostStream, HostError> {
         let entry = self.model(&req.model.0)?.clone();
         entry.refuse_unavailable()?;
+        self.admit_contained(&frame.path, &req.model.0)?;
         let labels = request_labels(req);
         if (req.secret || !labels.is_empty()) && entry.location != Location::Local {
             return Err(HostError::secrecy(format!(
@@ -47,7 +64,16 @@ impl RatioHost {
         let opts = options_of(&req.options);
         let (mut seam, sampling_dropped) =
             self.seam_for(frame, &entry, opts.as_ref(), req.temperature)?;
+        if let Some(resample) = req.loop_watch.and_then(|w| w.resample) {
+            apply_resample(&mut seam, &entry, resample);
+        }
         check_required_schema(req)?;
+        if req.rendered.has_images() && !entry.vision {
+            return Err(HostError::unsupported(format!(
+                "the model `{}` takes no image input",
+                req.model.0
+            )));
+        }
         // A schema is sent only where the backend can enforce it; a call that requires the
         // enforcement fails here, before anything is sent or spent.
         let can_enforce = structured_of(&entry);
@@ -110,7 +136,7 @@ impl RatioHost {
                 watch.labelled(&message.text());
             }
         }
-        let input_estimate = estimate_tokens(&models::rendered_text(&req.rendered));
+        let input_estimate = models::estimate_rendered(&req.rendered);
         let prompt_tokens = entry
             .model
             .local
@@ -137,6 +163,7 @@ impl RatioHost {
                 route: crate::runtime::Route::default(),
                 context: None,
                 ask_again: None,
+                loop_watch: req.loop_watch,
             },
             false,
         ))
@@ -263,6 +290,25 @@ impl RatioHost {
                 entry.name
             ));
         }
+    }
+}
+
+/// The temperature a local server samples with when a request carries none.
+const SERVER_TEMPERATURE: f64 = 0.8;
+
+/// A resampled request: the loop watch's seed offset and temperature delta, on the fields the
+/// model takes.
+fn apply_resample(seam: &mut RequestSeam, entry: &ModelEntry, resample: Resample) {
+    if !imperium_models::takes_temperature(&entry.model_id) {
+        return;
+    }
+    if entry.support.temperature {
+        let base = seam.temperature.unwrap_or(SERVER_TEMPERATURE);
+        seam.temperature = Some((base + resample.temperature_delta).min(2.0));
+    }
+    if entry.support.sampling.seed {
+        let offset = i64::try_from(resample.seed_offset).unwrap_or(i64::MAX);
+        seam.seed = Some(seam.seed.unwrap_or(0).saturating_add(offset));
     }
 }
 

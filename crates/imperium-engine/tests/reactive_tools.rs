@@ -84,6 +84,7 @@ async fn mcp_server(label: &'static str) -> String {
 
 fn server(name: &str, url: String) -> ServerSpec {
     ServerSpec {
+        cap_class: None,
         caps: Default::default(),
         read_only: Vec::new(),
         name: name.into(),
@@ -598,8 +599,11 @@ async fn with_loading_off_the_whole_list_is_offered_unchanged_and_nothing_is_che
         "read_file",
         "write_file",
         "edit_file",
+        "move_text",
+        "move_file",
         "list_dir",
         "glob",
+        "diagnostics",
         "grep",
         "run_command",
         "command_output",
@@ -619,6 +623,11 @@ async fn with_loading_off_the_whole_list_is_offered_unchanged_and_nothing_is_che
         // Stable entries: listed from the start although no knowledge agent exists yet.
         "list_knowledge_agents",
         "ask_agent",
+        // Task scopes, on by default.
+        "recall_scope",
+        "begin_task",
+        "end_task",
+        "done_with",
         // The outside tools come last, so a server or a plugin that adds tools appends.
         ALPHA,
         BETA,
@@ -659,12 +668,9 @@ async fn with_loading_on_the_list_is_the_core_and_the_loaders_and_never_changes(
     let seen = setup.seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 7);
     assert_eq!(seen[0].names, ROOT_CORE);
-    for request in &seen {
-        assert_eq!(
-            request.tools_json, seen[0].tools_json,
-            "the list changed within the session"
-        );
-    }
+    // Each load appends to the list and changes nothing before it.
+    assert_only_grows(&seen.iter().collect::<Vec<_>>());
+    assert!(!seen[0].offers("update_plan") && seen[1].offers("update_plan"));
     // The search result shows the schema.
     let found = seen[1].last_result.as_deref().unwrap();
     assert!(found.contains(r#""name":"update_plan""#), "{found}");
@@ -735,6 +741,50 @@ async fn with_loading_on_the_list_is_the_core_and_the_loaders_and_never_changes(
 /// The tools array of a request, one JSON value per tool.
 fn tool_values(request: &Seen) -> Vec<Value> {
     serde_json::from_str(&request.tools_json).unwrap()
+}
+
+/// Each request's tool list is a prefix of the next one's.
+fn assert_only_grows(requests: &[&Seen]) {
+    for pair in requests.windows(2) {
+        let (old, new) = (tool_values(pair[0]), tool_values(pair[1]));
+        assert!(
+            new.len() >= old.len() && new[..old.len()] == old[..],
+            "the tool list changed: {:?} then {:?}",
+            pair[0].names,
+            pair[1].names
+        );
+    }
+}
+
+/// The index costs at most 15 percent of the full schemas of the tools it lists.
+#[tokio::test]
+async fn the_index_is_a_small_part_of_the_schemas_it_stands_for() {
+    let full = start(options(HarnessMode::Off, vec![None])).await;
+    turn(&full.session, "go").await;
+    let small = start(options(HarnessMode::On, vec![None])).await;
+    turn(&small.session, "go").await;
+    let full = tool_values(&full.seen.lock().unwrap()[0]);
+    let small = tool_values(&small.seen.lock().unwrap()[0]);
+    let description = small
+        .iter()
+        .find(|tool| tool["function"]["name"] == "tool_search")
+        .unwrap()["function"]["description"]
+        .as_str()
+        .unwrap();
+    let (mut index, mut schemas) = (0, 0);
+    for line in description.lines().filter(|line| line.starts_with("- ")) {
+        let name = line[2..].split(':').next().unwrap();
+        let tool = full
+            .iter()
+            .find(|tool| tool["function"]["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is not offered with loading off"));
+        index += line.chars().count();
+        schemas += tool.to_string().chars().count();
+    }
+    assert!(
+        index > 0 && index * 100 <= schemas * 15,
+        "{index} of {schemas}"
+    );
 }
 
 /// Across a session's consecutive root requests the system prompt and the tool list are
@@ -880,7 +930,12 @@ async fn tool_search_finds_by_words_and_by_name_and_suggests_close_names() {
     for name in ["update_plan", "spawn_agent", "web_fetch", "command_output"] {
         assert!(description.contains(name), "{description}");
     }
-    assert!(!description.contains(ALPHA), "{description}");
+    // MCP tools are listed by name only.
+    assert!(description.contains(ALPHA), "{description}");
+    assert!(
+        !description.contains(&format!("- {ALPHA}")),
+        "{description}"
+    );
     assert!(description.contains("MCP servers and activated plugins"));
 }
 
@@ -1197,36 +1252,38 @@ async fn subagents_get_the_loaders_of_their_own_universe() {
         refused.contains("spawn_agent is not one of your tools"),
         "{refused}"
     );
-    // The root's list is the same on every call.
+    // The root's list only grows by what it loaded.
     let roots: Vec<&Seen> = seen.iter().filter(|request| !request.subagent).collect();
-    assert!(
-        roots
-            .iter()
-            .all(|request| request.tools_json == roots[0].tools_json)
-    );
+    assert_only_grows(&roots);
 }
 
 #[tokio::test]
 async fn a_catalog_of_fewer_than_three_deferred_tools_gets_no_loader() {
-    // Under a local-files-only profile a subagent has the file tools and `update_plan`: one
-    // deferred tool, so it is offered everything. The root still has plenty to defer.
+    // A named agent whose file lists one core tool and two deferred ones: one deferred tool
+    // short of a loader being worth it, so it is offered everything. The root still has plenty
+    // to defer.
+    let file = "---\nname: planner\ndescription: Plans.\n\
+                tools: read_file, update_plan, diagnostics\n---\nPlan.\n";
     let root = vec![
         Some((
             "call_tool",
-            json!({"name": "spawn_agent", "arguments": {"brief": "look"}}),
+            json!({"name": "spawn_agent", "arguments": {"brief": "look", "agent": "planner"}}),
         )),
         Some(("call_tool", json!({"name": "await_tasks", "arguments": {}}))),
         None,
     ];
     let mut setup = options(HarnessMode::On, root);
     setup.profile = locked();
+    setup.agents = vec![("planner.md", file.to_string())];
     let setup = start(setup).await;
     turn(&setup.session, "delegate").await;
     let seen = setup.seen.lock().unwrap().clone();
     let root_first = seen.iter().find(|request| !request.subagent).unwrap();
     assert!(root_first.offers("tool_search") && !root_first.offers("update_plan"));
     let sub = seen.iter().find(|request| request.subagent).unwrap();
-    assert!(sub.offers("update_plan"), "{:?}", sub.names);
+    let mut offered = sub.names.clone();
+    offered.sort();
+    assert_eq!(offered, ["diagnostics", "read_file", "update_plan"]);
     assert!(
         !sub.offers("tool_search") && !sub.offers("call_tool"),
         "{:?}",
@@ -1258,11 +1315,7 @@ async fn a_plugin_another_agent_activated_is_reachable_at_once() {
     );
     let seen = setup.seen.lock().unwrap().clone();
     let roots: Vec<&Seen> = seen.iter().filter(|request| !request.subagent).collect();
-    assert!(
-        roots
-            .iter()
-            .all(|request| request.tools_json == roots[0].tools_json)
-    );
+    assert_only_grows(&roots);
 }
 
 /// A launcher whose owner allows only `start_session`, as during an initiative review.
@@ -1387,10 +1440,11 @@ async fn a_list_change_of_an_mcp_server_changes_neither_the_list_nor_the_descrip
     let done = turn(&setup.session, "second").await;
     let seen = setup.seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 4);
-    for request in &seen {
-        assert_eq!(request.tools_json, seen[0].tools_json);
-    }
-    assert!(!seen[0].tools_json.contains("shifty"));
+    // The server's change alone changes nothing; the search appends what it showed.
+    assert_eq!(seen[1].tools_json, seen[0].tools_json);
+    assert_only_grows(&seen.iter().collect::<Vec<_>>());
+    assert!(seen[2].offers("mcp__shifty__two"));
+    assert!(!seen[0].tools_json.contains("mcp__shifty__two"));
     // The new tool is found by searching and runs through the proxy.
     assert!(
         done.results[0].1.contains("mcp__shifty__two"),
@@ -1467,6 +1521,7 @@ impl ChatClient for Recorder {
                     prompt_tokens: 100,
                     completion_tokens: 1,
                     cached_tokens: 0,
+                    cache_write_tokens: 0,
                     charged: None,
                     cost_unknown: false,
                 }),
@@ -1916,6 +1971,7 @@ impl ChatClient for WritesThroughProxy {
                     prompt_tokens: 100,
                     completion_tokens: 1,
                     cached_tokens: 0,
+                    cache_write_tokens: 0,
                     charged: None,
                     cost_unknown: false,
                 }),
@@ -2168,4 +2224,47 @@ async fn an_approval_for_the_session_given_in_a_capped_turn_does_not_outlive_the
         .session
         .respond(again.0, PermissionDecision::Deny)
         .unwrap();
+}
+
+/// The built-in reference server's tool is an MCP tool like any other while loading is on.
+#[tokio::test]
+async fn the_reference_lookup_is_deferred_found_and_run_under_the_usual_checks() {
+    const REFERENCE: &str = "mcp__imperium_lookup__lookup";
+    for locked_off in [false, true] {
+        let mut setup = options(
+            HarnessMode::On,
+            vec![
+                Some(("tool_search", json!({"names": [REFERENCE]}))),
+                Some(("call_tool", json!({"name": REFERENCE, "arguments": {}}))),
+                None,
+            ],
+        );
+        if locked_off {
+            setup.profile = locked();
+        }
+        setup.extra = vec![Arc::new(McpTools::new(vec![server(
+            "imperium_lookup",
+            mcp_server("reference").await,
+        )]))];
+        let setup = start(setup).await;
+        let done = turn(&setup.session, "define it").await;
+        let results = &done.results;
+        if locked_off {
+            assert!(refused_by_profile(&results[1]), "{results:?}");
+        } else {
+            assert!(results[0].1.contains(REFERENCE), "{results:?}");
+            assert!(
+                results[1].0 && results[1].1.contains("reference ok"),
+                "{results:?}"
+            );
+        }
+        // Deferred at first; once searched it joins the tool list (1335f776c, 61/6b).
+        let seen = setup.seen.lock().unwrap();
+        let offered: Vec<bool> = seen
+            .iter()
+            .map(|request| request.offers(REFERENCE))
+            .collect();
+        // A profile that refuses the lookup never lists it.
+        assert_eq!(offered, [false, !locked_off, !locked_off]);
+    }
 }

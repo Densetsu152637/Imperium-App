@@ -4,7 +4,7 @@
 
 import type { DownloadJob, InitiativeNotice, SessionEvent } from "@imperium/protocol";
 
-import type { AppSettings } from "../settings/settings";
+import type { AppSettings } from "../settings/settings.ts";
 
 /** What a notice is about; each kind has its own switch in Settings → Notifications. */
 export type Attention = "approval" | "finished" | "failed" | "budget" | "download" | "update" | "initiative";
@@ -16,7 +16,15 @@ export type Notice = {
   body: string;
   /** The session it is about, opened when the user clicks the notification. */
   sessionId?: string | null;
+  /** For a persistent agent's notice: the environment whose Agents page it opens. */
+  environmentId?: string;
 };
+
+/** Where an answered notice leads: its session while the window lists it, else the agent's page. */
+export function noticeTarget(notice: Notice, listed: (sessionId: string) => boolean): { sessionId: string } | { environmentId: string } | null {
+  if (notice.sessionId && listed(notice.sessionId)) return { sessionId: notice.sessionId };
+  return notice.environmentId ? { environmentId: notice.environmentId } : null;
+}
 
 /** The setting that turns system notifications of each kind on or off. */
 export const SYSTEM_SETTING: Record<Attention, keyof AppSettings> = {
@@ -51,6 +59,8 @@ export function sessionNotice(sessionId: string, name: string, agentId: string, 
   switch (event.type) {
     case "permission_requested":
       return { kind: "approval", sessionId, title: `${name} needs approval`, body: event.summary || event.tool };
+    case "plan_review_requested":
+      return { kind: "approval", sessionId, title: `${name} has a plan to review`, body: event.plan.slice(0, 200) };
     case "questions_asked":
       return { kind: "approval", sessionId, title: `${name} has a question`, body: event.questions[0]?.question ?? "" };
     case "turn_completed":
@@ -65,9 +75,11 @@ export function sessionNotice(sessionId: string, name: string, agentId: string, 
 }
 
 /** The notice a persistent agent's `initiative.notice` calls for: suggestions waiting, a work-left
- * reminder, or a session the agent started (opened when clicked). */
+ * reminder, a session the agent started (opened when clicked), or an agent that could not start
+ * (kind `not_started`, sent once until it starts). */
 export function initiativeNotice(notice: InitiativeNotice): Notice {
-  return { kind: "initiative", title: notice.title, body: notice.body, sessionId: notice.session_id ?? null };
+  const { title, body, environment_id: environmentId } = notice;
+  return { kind: "initiative", title, body, sessionId: notice.session_id ?? null, environmentId };
 }
 
 /** The notice a download progress report calls for: only a finished download. */

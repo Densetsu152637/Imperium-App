@@ -370,3 +370,52 @@ proptest! {
         prop_assert!(daemon.open(&bytes).is_err());
     }
 }
+
+#[test]
+fn padded_messages_fill_buckets_and_reassemble_beside_unpadded_ones() {
+    let s = setup();
+    let (mut phone, mut daemon) = handshake(&s, Mode::Bound);
+    phone.set_padding(true);
+    let largest = MAX_CHUNK_PAYLOAD - 2;
+    for length in [
+        0,
+        1,
+        236,
+        237,
+        238,
+        4096,
+        largest,
+        largest + 1,
+        3 * MAX_CHUNK_PAYLOAD,
+    ] {
+        let message: Vec<u8> = (0..length).map(|i| (i % 251) as u8).collect();
+        let chunks = phone.seal(&message).unwrap();
+        for chunk in &chunks {
+            assert!(chunk.len() % 256 == 0 || chunk.len() == 65_535, "{length}");
+        }
+        let opened: Vec<_> = chunks.iter().map(|c| daemon.open(c).unwrap()).collect();
+        assert_eq!(opened.last().unwrap().as_deref(), Some(message.as_slice()));
+        // The other direction is not padded, and the same session accepts both.
+        assert_eq!(send(&mut daemon, &mut phone, &message), message);
+    }
+    phone.set_padding(false);
+    // Flag, one byte and the tag: the unpadded bytes are what they were.
+    assert_eq!(phone.seal(b"x").unwrap()[0].len(), 18);
+}
+
+#[test]
+fn a_transport_message_over_the_frame_limit_closes_the_channel() {
+    let s = setup();
+    let (_, mut daemon) = handshake(&s, Mode::Bound);
+    assert_eq!(daemon.open(&vec![0; 65_536]), Err(NoiseError::TooLarge));
+    assert!(daemon.is_poisoned());
+}
+
+#[test]
+fn plaintext_json_instead_of_a_handshake_is_refused() {
+    let s = setup();
+    let plaintext = br#"{"jsonrpc":"2.0","id":1,"method":"session.list","params":{}}"#;
+    for mode in [Mode::Bound, Mode::Pairing(&s.psk)] {
+        assert!(Responder::read(mode, &s.daemon, Some(&s.addr), plaintext).is_err());
+    }
+}

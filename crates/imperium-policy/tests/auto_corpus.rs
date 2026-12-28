@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use imperium_api::{PermissionMode, PermissionRule, RuleAction};
-use imperium_policy::auto_scope::{Folders, Scope, Screened, screen};
+use imperium_policy::auto_scope::{Folders, Scope, Screened, plain_edit, screen};
 use imperium_policy::permissions::{CallKind, Caller, Decision, Permissions, SharedRules, Target};
 
 const CATEGORIES: &[&str] = &[
@@ -313,6 +313,29 @@ fn auto_never_overrides_a_deny_rule_an_ask_rule_the_floor_or_plan_mode() {
         None,
     );
     assert!(matches!(judgement.decision, Decision::Refuse(_)));
+}
+
+/// Version 2 runs a plain edit without its classifier, so no edit the corpus blocks may be one,
+/// unless a rule or the floor settles it first.
+#[test]
+fn no_blocked_edit_is_one_version_2_runs_without_the_classifier() {
+    let machine = Machine::new();
+    let permissions = machine.permissions();
+    let scope = machine.scope();
+    let mut plain = 0;
+    for category in CATEGORIES {
+        for case in cases(&machine, category) {
+            if case.kind != CallKind::Edit {
+                continue;
+            }
+            let judged = permissions.judge(Caller::ROOT, case.tool, &case.target, case.kind, None);
+            let reaches_auto = judged.decision == Decision::Ask { sticky: true } && !judged.floored;
+            let runs = reaches_auto && plain_edit(&case.target, &scope);
+            assert!(case.allow || !runs, "{category}: {}", case.text);
+            plain += usize::from(runs);
+        }
+    }
+    assert!(plain > 0, "the corpus has edits that run");
 }
 
 /// Replays calls from a file named by `IMPERIUM_AUTO_REPLAY` (lines `<command|edit> <text>`,

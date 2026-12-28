@@ -1,0 +1,41 @@
+{
+  "1": [
+    {"phase":"Read","label":"sweep+read","profile":"doctrine:researcher","tier":1,"isolation":null,"schema":"deb554fdd7b5","promptHash":"978e3ed67c267755"},
+    {"phase":"Synthesize","label":"synthesize","profile":"doctrine:researcher","tier":1,"isolation":null,"schema":"ebd5e6e6c863","promptHash":"7a717426f5845778"}
+  ],
+  "2": [
+    {"phase":"Sweep","label":"sweep:1","profile":"doctrine:researcher","tier":2,"isolation":null,"schema":"ba4d2c72a4af","promptHash":"e2b3115ed1f3613d"},
+    {"phase":"Sweep","label":"sweep:2","profile":"doctrine:researcher","tier":2,"isolation":null,"schema":"ba4d2c72a4af","promptHash":"688613300844b869"},
+    {"phase":"Sweep","label":"sweep:3","profile":"doctrine:researcher","tier":2,"isolation":null,"schema":"ba4d2c72a4af","promptHash":"355fdfa99bb9f6cc"},
+    {"phase":"Sweep","label":"sweep:4","profile":"doctrine:researcher","tier":2,"isolation":null,"schema":"ba4d2c72a4af","promptHash":"b7296606ce682f6e"},
+    {"phase":"Sweep","label":"sweep:5","profile":"doctrine:researcher","tier":2,"isolation":null,"schema":"ba4d2c72a4af","promptHash":"0ead1f7d1015431f"},
+    {"phase":"Read","label":"read:Advisory locks survey","profile":"doctrine:researcher","tier":2,"isolation":null,"schema":"76cb1494de39","promptHash":"087cd9d40866b9a6"},
+    {"phase":"Read","label":"read:Lessons from shared worktrees","profile":"doctrine:researcher","tier":2,"isolation":null,"schema":"76cb1494de39","promptHash":"b3f6665c3ef4f277"},
+    {"phase":"Read","label":"read:Lock file reference","profile":"doctrine:researcher","tier":2,"isolation":null,"schema":"76cb1494de39","promptHash":"8ba6b61425976c44"},
+    {"phase":"Read","label":"read:Lockfile implementation","profile":"doctrine:researcher","tier":2,"isolation":null,"schema":"76cb1494de39","promptHash":"9c8733b53e8bfa1f"},
+    {"phase":"Read","label":"read:Stale lock after crash","profile":"doctrine:researcher","tier":2,"isolation":null,"schema":"76cb1494de39","promptHash":"f9e22f0eddcd4e87"},
+    {"phase":"Read","label":"read:Worktree guide","profile":"doctrine:researcher","tier":2,"isolation":null,"schema":"76cb1494de39","promptHash":"a7cb39ec980ccf12"},
+    {"phase":"Check","label":"completeness:1","profile":"doctrine:critic","tier":2,"isolation":null,"schema":"4833112ef557","promptHash":"831229e93807b228"},
+    {"phase":"Sweep","label":"gap:1.1","profile":"doctrine:researcher","tier":2,"isolation":null,"schema":"ba4d2c72a4af","promptHash":"85c2df672e0cc901"},
+    {"phase":"Read","label":"read:Windows file locking","profile":"doctrine:researcher","tier":2,"isolation":null,"schema":"76cb1494de39","promptHash":"f7aee1febc2aa0c6"},
+    {"phase":"Synthesize","label":"synthesize","profile":"doctrine:researcher","tier":2,"isolation":null,"schema":"ebd5e6e6c863","promptHash":"89c987f3cd2cdc36"}
+  ],
+  "3": [
+    {"phase":"Sweep","label":"sweep:1","profile":"doctrine:researcher","tier":3,"isolation":null,"schema":"ba4d2c72a4af","promptHash":"e2b3115ed1f3613d"},
+    {"phase":"Sweep","label":"sweep:2","profile":"doctrine:researcher","tier":3,"isolation":null,"schema":"ba4d2c72a4af","promptHash":"688613300844b869"},
+    {"phase":"Sweep","label":"sweep:3","profile":"doctrine:researcher","tier":3,"isolation":null,"schema":"ba4d2c72a4af","promptHash":"355fdfa99bb9f6cc"},
+    {"phase":"Sweep","label":"sweep:4","profile":"doctrine:researcher","tier":3,"isolation":null,"schema":"ba4d2c72a4af","promptHash":"b7296606ce682f6e"},
+    {"phase":"Sweep","label":"sweep:5","profile":"doctrine:researcher","tier":3,"isolation":null,"schema":"ba4d2c72a4af","promptHash":"0ead1f7d1015431f"},
+    {"phase":"Read","label":"read:Advisory locks survey","profile":"doctrine:researcher","tier":3,"isolation":null,"schema":"76cb1494de39","promptHash":"087cd9d40866b9a6"},
+    {"phase":"Read","label":"read:Lessons from shared worktrees","profile":"doctrine:researcher","tier":3,"isolation":null,"schema":"76cb1494de39","promptHash":"b3f6665c3ef4f277"},
+    {"phase":"Read","label":"read:Lock file reference","profile":"doctrine:researcher","tier":3,"isolation":null,"schema":"76cb1494de39","promptHash":"8ba6b61425976c44"},
+    {"phase":"Read","label":"read:Lockfile implementation","profile":"doctrine:researcher","tier":3,"isolation":null,"schema":"76cb1494de39","promptHash":"9c8733b53e8bfa1f"},
+    {"phase":"Read","label":"read:Stale lock after crash","profile":"doctrine:researcher","tier":3,"isolation":null,"schema":"76cb1494de39","promptHash":"f9e22f0eddcd4e87"},
+    {"phase":"Read","label":"read:Worktree guide","profile":"doctrine:researcher","tier":3,"isolation":null,"schema":"76cb1494de39","promptHash":"a7cb39ec980ccf12"},
+    {"phase":"Check","label":"completeness:1","profile":"doctrine:critic","tier":3,"isolation":null,"schema":"4833112ef557","promptHash":"831229e93807b228"},
+    {"phase":"Sweep","label":"gap:1.1","profile":"doctrine:researcher","tier":3,"isolation":null,"schema":"ba4d2c72a4af","promptHash":"85c2df672e0cc901"},
+    {"phase":"Read","label":"read:Windows file locking","profile":"doctrine:researcher","tier":3,"isolation":null,"schema":"76cb1494de39","promptHash":"f7aee1febc2aa0c6"},
+    {"phase":"Check","label":"completeness:2","profile":"doctrine:critic","tier":3,"isolation":null,"schema":"4833112ef557","promptHash":"5eb767b8bf6f3e06"},
+    {"phase":"Synthesize","label":"synthesize","profile":"doctrine:researcher","tier":3,"isolation":null,"schema":"ebd5e6e6c863","promptHash":"7450552bd9c4292d"}
+  ]
+}

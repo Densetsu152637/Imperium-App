@@ -15,13 +15,14 @@ Commands:
   memory       Your global memories. (An environment's notes are its Memory.md.)
   api          The OpenAI-compatible API other tools use your models through
   phone        Paired phones
-  pool         The machine pool: pair your own computers on your local network, list them and revoke them
+  pool         The machine pool: pair your own computers on your local network, see and revoke them, and let this one take work
   cloud        Imperium Cloud: one key and one prepaid balance for hosted models (optional)
   remote       Remote hosts: over SSH, or a server's TLS listener
   server       The server package: facts about this machine's server daemon
   daemon       The daemon itself
   limits       Resource caps on every process Imperium starts
   permissions  What agents may do without asking: how saved permission rules convert to Claude Code's rule lists
+  auto-mode    The rules version 2 of the auto-mode classifier judges by, as JSON
   sandbox      The throwaway sandbox: run one command in a disposable copy of a folder
   env          Environments: named sets of folders sessions work in
   workspaces   Environments' working folders: each one's `Memory.md` and its sessions' scratch folders
@@ -39,6 +40,12 @@ Commands:
   harness      Ratio harnesses: list the packages and profiles a session can run, check one, run its tests, or replay a session's recorded turn. Read-only: packages are files under your configuration's harnesses folder
   run          Run one task through the real agent loop without the daemon or the desktop, against any OpenAI-compatible model endpoint, and print the result (transcript, plan, token and cost ledger, exit reason) as JSON: the harness evaluations run through. With `--print-prompt` it prints the resolved system prompt and tool schemas instead, without calling a model. Exit code 0 when the agent finished its turn, 3 when the run stopped early (a ceiling, the step limit, a timeout or a model error), 4 when `--sandbox require` found no throwaway sandbox, 1 when it could not run. A headless run never starts a command on this machine
   resources    CPU, GPU, RAM, and VRAM usage, the local models loaded, and the endpoints sessions use
+  lookup       Manage the offline lookup packs
+  cas          Set up the exact calculator
+  media        Set up local media tools
+  signing      Name the signers of session bundles
+  team         Share settings with a team
+  update       Check for and install a newer Imperium
   pet          Show the daemon's pet in this terminal, in step with the desktop: `p` pats it, `h` hides or shows it, `q` leaves (where keys are read a line at a time, press Enter after each). When the output is not a terminal, one line is printed for each change
   help         Print this message or the help of the given subcommand(s)
 
@@ -114,6 +121,14 @@ Commands:
   archive           Archive a session: it stops, keeps its history, and does not resume after a restart
   unarchive         Resume an archived session
   export            Export a session's transcript (messages, tool calls, subagents, files), also an archived session's: Markdown or JSON, to a file or standard output
+  bundle            Preview a session's redacted copy to share and, with --yes, make it: one `.imperium-session` file with secrets, this computer's folders, personal names and saved memories replaced
+  import            Store a bundle as a new, archived, read-only session
+  fork              Start a new session from an imported one, with the environment's folders, permissions and model. The imported session stays read-only
+  continue-on       Hand a session over to another computer connected with `imperium remote connect`
+  bring-back        Bring a handed-over session back to this computer
+  returned-files    Show what the files that came back would change in your folder, and apply them
+  forget-copy       Give up the copy left on a computer that is gone for good. Nothing is erased there
+  bundle-remove     Delete a bundle that is still on the daemon's machine, by its file name
   delete            Stop and forget a session so it does not continue after a restart
   help              Print this message or the help of the given subcommand(s)
 
@@ -216,6 +231,194 @@ Options:
   -h, --help
           Print help
 
+===== imperium session bundle =====
+Preview a session's redacted copy to share and, with --yes, make it: one `.imperium-session` file with secrets, this computer's folders, personal names and saved memories replaced
+
+Usage: imperium session bundle [OPTIONS] <SESSION_ID>
+
+Arguments:
+  <SESSION_ID>
+          
+
+Options:
+  -o, --output <FILE>
+          Copy the bundle to this file, also from a remote daemon, instead of leaving it on the daemon's machine for a day
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --yes
+          Make the bundle; without it only the preview is shown
+
+      --include-binary <NAME>
+          Include this binary file, by its name in the preview. Binary files are not redacted
+
+      --include-memory
+          Keep the saved memories that were added to messages
+
+      --include-personal
+          Keep your name, this computer's name and email addresses
+
+      --keep <ID>
+          Leave this finding as it is, by its id in the preview (only one that merely looks like a secret)
+
+      --sign
+          Sign the bundle with your key
+
+      --include-checkpoints
+          Include every checkpoint
+
+      --checkpoint <N>
+          Include this checkpoint; repeat for several
+
+  -h, --help
+          Print help
+
+===== imperium session import =====
+Store a bundle as a new, archived, read-only session
+
+Usage: imperium session import [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --searchable
+          Let search find its text
+
+  -h, --help
+          Print help
+
+===== imperium session fork =====
+Start a new session from an imported one, with the environment's folders, permissions and model. The imported session stays read-only
+
+Usage: imperium session fork [OPTIONS] --environment <ENVIRONMENT> <SESSION_ID>
+
+Arguments:
+  <SESSION_ID>
+          
+
+Options:
+      --environment <ENVIRONMENT>
+          Environment to fork into, by name or id
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --checkpoint-repository <PATH>
+          Folder for the checkpoints of the bundle's next repository, once per repository in order; `-` skips one. It must be the top folder of one of the environment's repositories. Without it, the fork cannot be rewound to the bundle's checkpoints
+
+  -h, --help
+          Print help
+
+===== imperium session continue-on =====
+Hand a session over to another computer connected with `imperium remote connect`
+
+Usage: imperium session continue-on [OPTIONS] <TARGET> <SESSION_ID>
+
+Arguments:
+  <TARGET>
+          Name of the remote
+
+  <SESSION_ID>
+          
+
+Options:
+      --env <ENV>
+          Environment there to continue in
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --model <MODEL>
+          
+
+      --files
+          Send the Git project's files too (needs the `handover.files` setting on both sides)
+
+      --no-files
+          Leave the files behind
+
+      --yes
+          Do it without asking
+
+  -h, --help
+          Print help
+
+===== imperium session bring-back =====
+Bring a handed-over session back to this computer
+
+Usage: imperium session bring-back [OPTIONS] <SESSION_ID>
+
+Arguments:
+  <SESSION_ID>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium session returned-files =====
+Show what the files that came back would change in your folder, and apply them
+
+Usage: imperium session returned-files [OPTIONS] <SESSION_ID>
+
+Arguments:
+  <SESSION_ID>
+          
+
+Options:
+      --apply
+          Write the merged changes into the folder
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --accept-held
+          Also take changes to files that alter how Git behaves (`.gitattributes` and such)
+
+  -h, --help
+          Print help
+
+===== imperium session forget-copy =====
+Give up the copy left on a computer that is gone for good. Nothing is erased there
+
+Usage: imperium session forget-copy [OPTIONS] <SESSION_ID>
+
+Arguments:
+  <SESSION_ID>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium session bundle-remove =====
+Delete a bundle that is still on the daemon's machine, by its file name
+
+Usage: imperium session bundle-remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
 ===== imperium session delete =====
 Stop and forget a session so it does not continue after a restart
 
@@ -246,6 +449,14 @@ Commands:
   archive           Archive a session: it stops, keeps its history, and does not resume after a restart
   unarchive         Resume an archived session
   export            Export a session's transcript (messages, tool calls, subagents, files), also an archived session's: Markdown or JSON, to a file or standard output
+  bundle            Preview a session's redacted copy to share and, with --yes, make it: one `.imperium-session` file with secrets, this computer's folders, personal names and saved memories replaced
+  import            Store a bundle as a new, archived, read-only session
+  fork              Start a new session from an imported one, with the environment's folders, permissions and model. The imported session stays read-only
+  continue-on       Hand a session over to another computer connected with `imperium remote connect`
+  bring-back        Bring a handed-over session back to this computer
+  returned-files    Show what the files that came back would change in your folder, and apply them
+  forget-copy       Give up the copy left on a computer that is gone for good. Nothing is erased there
+  bundle-remove     Delete a bundle that is still on the daemon's machine, by its file name
   delete            Stop and forget a session so it does not continue after a restart
   help              Print this message or the help of the given subcommand(s)
 
@@ -274,6 +485,46 @@ Export a session's transcript (messages, tool calls, subagents, files), also an 
 
 Usage: imperium session help export
 
+===== imperium session help bundle =====
+Preview a session's redacted copy to share and, with --yes, make it: one `.imperium-session` file with secrets, this computer's folders, personal names and saved memories replaced
+
+Usage: imperium session help bundle
+
+===== imperium session help import =====
+Store a bundle as a new, archived, read-only session
+
+Usage: imperium session help import
+
+===== imperium session help fork =====
+Start a new session from an imported one, with the environment's folders, permissions and model. The imported session stays read-only
+
+Usage: imperium session help fork
+
+===== imperium session help continue-on =====
+Hand a session over to another computer connected with `imperium remote connect`
+
+Usage: imperium session help continue-on
+
+===== imperium session help bring-back =====
+Bring a handed-over session back to this computer
+
+Usage: imperium session help bring-back
+
+===== imperium session help returned-files =====
+Show what the files that came back would change in your folder, and apply them
+
+Usage: imperium session help returned-files
+
+===== imperium session help forget-copy =====
+Give up the copy left on a computer that is gone for good. Nothing is erased there
+
+Usage: imperium session help forget-copy
+
+===== imperium session help bundle-remove =====
+Delete a bundle that is still on the daemon's machine, by its file name
+
+Usage: imperium session help bundle-remove
+
 ===== imperium session help delete =====
 Stop and forget a session so it does not continue after a restart
 
@@ -290,12 +541,17 @@ Inspect configuration
 Usage: imperium config [OPTIONS] <COMMAND>
 
 Commands:
-  explain  Show a setting's effective value and which layer set it [alias: get]
-  set      Set a setting in your config file, such as `imperium config set policy.personality luxion`. Keys are those in the desktop Settings window (docs/10-configuration.md). With a daemon running the change goes through it, so settings it applies at once take effect
-  unset    Remove a setting from your config file, so its default applies
-  changes  List the changes agents made to the app config (model cards, installed and removed mods, plugins, and skills), newest first
-  undo     Undo a change listed by `imperium config changes`
-  help     Print this message or the help of the given subcommand(s)
+  explain    Show a setting's effective value and which layer set it [alias: get]
+  set        Set a setting in your config file, such as `imperium config set policy.personality luxion`. Keys are those in the desktop Settings window (docs/10-configuration.md). With a daemon running the change goes through it, so settings it applies at once take effect
+  unset      Remove a setting from your config file, so its default applies
+  changes    List the changes agents made to the app config (model cards, installed and removed mods, plugins, and skills), newest first
+  export     Write your shareable settings as text
+  import     Turn exported settings into proposals for you to accept
+  proposals  List the proposals waiting for your yes
+  accept     Accept a proposal
+  decline    Decline a proposal
+  undo       Undo a change listed by `imperium config changes`
+  help       Print this message or the help of the given subcommand(s)
 
 Options:
       --remote <REMOTE>
@@ -370,6 +626,81 @@ Options:
   -h, --help
           Print help
 
+===== imperium config export =====
+Write your shareable settings as text
+
+Usage: imperium config export [OPTIONS]
+
+Options:
+  -o, --output <FILE>
+          
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium config import =====
+Turn exported settings into proposals for you to accept
+
+Usage: imperium config import [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium config proposals =====
+List the proposals waiting for your yes
+
+Usage: imperium config proposals [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium config accept =====
+Accept a proposal
+
+Usage: imperium config accept [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium config decline =====
+Decline a proposal
+
+Usage: imperium config decline [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
 ===== imperium config undo =====
 Undo a change listed by `imperium config changes`
 
@@ -392,12 +723,17 @@ Print this message or the help of the given subcommand(s)
 Usage: imperium config help [COMMAND]
 
 Commands:
-  explain  Show a setting's effective value and which layer set it
-  set      Set a setting in your config file, such as `imperium config set policy.personality luxion`. Keys are those in the desktop Settings window (docs/10-configuration.md). With a daemon running the change goes through it, so settings it applies at once take effect
-  unset    Remove a setting from your config file, so its default applies
-  changes  List the changes agents made to the app config (model cards, installed and removed mods, plugins, and skills), newest first
-  undo     Undo a change listed by `imperium config changes`
-  help     Print this message or the help of the given subcommand(s)
+  explain    Show a setting's effective value and which layer set it
+  set        Set a setting in your config file, such as `imperium config set policy.personality luxion`. Keys are those in the desktop Settings window (docs/10-configuration.md). With a daemon running the change goes through it, so settings it applies at once take effect
+  unset      Remove a setting from your config file, so its default applies
+  changes    List the changes agents made to the app config (model cards, installed and removed mods, plugins, and skills), newest first
+  export     Write your shareable settings as text
+  import     Turn exported settings into proposals for you to accept
+  proposals  List the proposals waiting for your yes
+  accept     Accept a proposal
+  decline    Decline a proposal
+  undo       Undo a change listed by `imperium config changes`
+  help       Print this message or the help of the given subcommand(s)
 
 ===== imperium config help explain =====
 Show a setting's effective value and which layer set it
@@ -418,6 +754,31 @@ Usage: imperium config help unset
 List the changes agents made to the app config (model cards, installed and removed mods, plugins, and skills), newest first
 
 Usage: imperium config help changes
+
+===== imperium config help export =====
+Write your shareable settings as text
+
+Usage: imperium config help export
+
+===== imperium config help import =====
+Turn exported settings into proposals for you to accept
+
+Usage: imperium config help import
+
+===== imperium config help proposals =====
+List the proposals waiting for your yes
+
+Usage: imperium config help proposals
+
+===== imperium config help accept =====
+Accept a proposal
+
+Usage: imperium config help accept
+
+===== imperium config help decline =====
+Decline a proposal
+
+Usage: imperium config help decline
 
 ===== imperium config help undo =====
 Undo a change listed by `imperium config changes`
@@ -1042,6 +1403,7 @@ Usage: imperium secret [OPTIONS] <COMMAND>
 Commands:
   set     Store a secret. The value is read from standard input, or prompted for without echo
   delete  Remove a secret
+  rekey   Change the key or passphrase of the encrypted secret file (only where there is no OS keychain)
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1083,6 +1445,21 @@ Options:
   -h, --help
           Print help
 
+===== imperium secret rekey =====
+Change the key or passphrase of the encrypted secret file (only where there is no OS keychain)
+
+Usage: imperium secret rekey [OPTIONS]
+
+Options:
+      --new-passphrase-file <PATH>
+          A private file holding the new passphrase (passphrase stores only)
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
 ===== imperium secret help =====
 Print this message or the help of the given subcommand(s)
 
@@ -1091,6 +1468,7 @@ Usage: imperium secret help [COMMAND]
 Commands:
   set     Store a secret. The value is read from standard input, or prompted for without echo
   delete  Remove a secret
+  rekey   Change the key or passphrase of the encrypted secret file (only where there is no OS keychain)
   help    Print this message or the help of the given subcommand(s)
 
 ===== imperium secret help set =====
@@ -1102,6 +1480,11 @@ Usage: imperium secret help set
 Remove a secret
 
 Usage: imperium secret help delete
+
+===== imperium secret help rekey =====
+Change the key or passphrase of the encrypted secret file (only where there is no OS keychain)
+
+Usage: imperium secret help rekey
 
 ===== imperium secret help help =====
 Print this message or the help of the given subcommand(s)
@@ -1115,6 +1498,7 @@ Usage: imperium models [OPTIONS] <COMMAND>
 
 Commands:
   local    List GGUF models in models.folders, whether each fits in memory, and what is loaded
+  check    Check a downloaded model: its file, template and a short trial
   unload   Unload an idle local model now, freeing its memory
   files    List the quantisations a Hugging Face repository offers, with sizes and whether each fits this machine
   pull     Download a model from Hugging Face into models.download_dir, showing progress
@@ -1137,6 +1521,22 @@ Options:
 List GGUF models in models.folders, whether each fits in memory, and what is loaded
 
 Usage: imperium models local [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium models check =====
+Check a downloaded model: its file, template and a short trial
+
+Usage: imperium models check [OPTIONS] <MODEL>
+
+Arguments:
+  <MODEL>
+          
 
 Options:
       --remote <REMOTE>
@@ -1421,6 +1821,7 @@ Usage: imperium models help [COMMAND]
 
 Commands:
   local    List GGUF models in models.folders, whether each fits in memory, and what is loaded
+  check    Check a downloaded model: its file, template and a short trial
   unload   Unload an idle local model now, freeing its memory
   files    List the quantisations a Hugging Face repository offers, with sizes and whether each fits this machine
   pull     Download a model from Hugging Face into models.download_dir, showing progress
@@ -1436,6 +1837,11 @@ Commands:
 List GGUF models in models.folders, whether each fits in memory, and what is loaded
 
 Usage: imperium models help local
+
+===== imperium models help check =====
+Check a downloaded model: its file, template and a short trial
+
+Usage: imperium models help check
 
 ===== imperium models help unload =====
 Unload an idle local model now, freeing its memory
@@ -1519,11 +1925,15 @@ Your global memories. (An environment's notes are its Memory.md.)
 Usage: imperium memory [OPTIONS] <COMMAND>
 
 Commands:
-  list    List your global memories
-  search  Find memories relevant to a query
-  show    Show one memory
-  forget  Delete a memory
-  help    Print this message or the help of the given subcommand(s)
+  list         List your global memories
+  search       Find memories relevant to a query
+  show         Show one memory
+  history      Show the history of an entry
+  restore      Restore an entry to an earlier revision
+  consolidate  Consolidate your memories now
+  overlay      Changes a branch has waiting over your memories
+  forget       Delete a memory
+  help         Print this message or the help of the given subcommand(s)
 
 Options:
       --remote <REMOTE>
@@ -1570,11 +1980,173 @@ Arguments:
           
 
 Options:
+      --at <REV>
+          Show the entry as it was at this revision
+
       --remote <REMOTE>
           Talk to a remote daemon connected with `imperium remote connect`
 
   -h, --help
           Print help
+
+===== imperium memory history =====
+Show the history of an entry
+
+Usage: imperium memory history [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          
+
+Options:
+      --env <ENV>
+          Environment whose memory it is; global without it
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --purge
+          Delete the entry's history
+
+  -h, --help
+          Print help
+
+===== imperium memory restore =====
+Restore an entry to an earlier revision
+
+Usage: imperium memory restore [OPTIONS] <NAME> <REV>
+
+Arguments:
+  <NAME>
+          
+
+  <REV>
+          
+
+Options:
+      --env <ENV>
+          
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium memory consolidate =====
+Consolidate your memories now
+
+Usage: imperium memory consolidate [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium memory overlay =====
+Changes a branch has waiting over your memories
+
+Usage: imperium memory overlay [OPTIONS] <COMMAND>
+
+Commands:
+  list   List the waiting changes of a branch
+  apply  Apply one change, or every one, to your memory
+  drop   Discard one change, or every one
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium memory overlay list =====
+List the waiting changes of a branch
+
+Usage: imperium memory overlay list [OPTIONS] <SESSION>
+
+Arguments:
+  <SESSION>
+          The branched session
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium memory overlay apply =====
+Apply one change, or every one, to your memory
+
+Usage: imperium memory overlay apply [OPTIONS] <SESSION> [ID]
+
+Arguments:
+  <SESSION>
+          
+
+  [ID]
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium memory overlay drop =====
+Discard one change, or every one
+
+Usage: imperium memory overlay drop [OPTIONS] <SESSION> [ID]
+
+Arguments:
+  <SESSION>
+          
+
+  [ID]
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium memory overlay help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium memory overlay help [COMMAND]
+
+Commands:
+  list   List the waiting changes of a branch
+  apply  Apply one change, or every one, to your memory
+  drop   Discard one change, or every one
+  help   Print this message or the help of the given subcommand(s)
+
+===== imperium memory overlay help list =====
+List the waiting changes of a branch
+
+Usage: imperium memory overlay help list
+
+===== imperium memory overlay help apply =====
+Apply one change, or every one, to your memory
+
+Usage: imperium memory overlay help apply
+
+===== imperium memory overlay help drop =====
+Discard one change, or every one
+
+Usage: imperium memory overlay help drop
+
+===== imperium memory overlay help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium memory overlay help help
 
 ===== imperium memory forget =====
 Delete a memory
@@ -1601,11 +2173,15 @@ Print this message or the help of the given subcommand(s)
 Usage: imperium memory help [COMMAND]
 
 Commands:
-  list    List your global memories
-  search  Find memories relevant to a query
-  show    Show one memory
-  forget  Delete a memory
-  help    Print this message or the help of the given subcommand(s)
+  list         List your global memories
+  search       Find memories relevant to a query
+  show         Show one memory
+  history      Show the history of an entry
+  restore      Restore an entry to an earlier revision
+  consolidate  Consolidate your memories now
+  overlay      Changes a branch has waiting over your memories
+  forget       Delete a memory
+  help         Print this message or the help of the given subcommand(s)
 
 ===== imperium memory help list =====
 List your global memories
@@ -1621,6 +2197,46 @@ Usage: imperium memory help search
 Show one memory
 
 Usage: imperium memory help show
+
+===== imperium memory help history =====
+Show the history of an entry
+
+Usage: imperium memory help history
+
+===== imperium memory help restore =====
+Restore an entry to an earlier revision
+
+Usage: imperium memory help restore
+
+===== imperium memory help consolidate =====
+Consolidate your memories now
+
+Usage: imperium memory help consolidate
+
+===== imperium memory help overlay =====
+Changes a branch has waiting over your memories
+
+Usage: imperium memory help overlay [COMMAND]
+
+Commands:
+  list   List the waiting changes of a branch
+  apply  Apply one change, or every one, to your memory
+  drop   Discard one change, or every one
+
+===== imperium memory help overlay list =====
+List the waiting changes of a branch
+
+Usage: imperium memory help overlay list
+
+===== imperium memory help overlay apply =====
+Apply one change, or every one, to your memory
+
+Usage: imperium memory help overlay apply
+
+===== imperium memory help overlay drop =====
+Discard one change, or every one
+
+Usage: imperium memory help overlay drop
 
 ===== imperium memory help forget =====
 Delete a memory
@@ -1786,6 +2402,7 @@ Usage: imperium phone [OPTIONS] <COMMAND>
 
 Commands:
   pair     Show a one-time code for pairing a phone
+  away     Remote access through the relay: off unless you turn it on
   devices  List paired phones
   revoke   Unpair a phone
   help     Print this message or the help of the given subcommand(s)
@@ -1821,8 +2438,96 @@ Options:
           Possible values:
           - system: By a publicly trusted certificate, for *.ts.net addresses only
 
+      --scopes <SCOPES>
+          What the phone may do, comma separated (default read,approve). `interact` lets it drive agents, `resume` lets it resume agents and start their suggestions; both are paired with --qr only
+
   -h, --help
           Print help (see a summary with '-h')
+
+===== imperium phone away =====
+Remote access through the relay: off unless you turn it on
+
+Usage: imperium phone away [OPTIONS] <COMMAND>
+
+Commands:
+  on      Let paired phones reach this computer through the relay
+  off     Close the relay link
+  status  Say whether remote access is on
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium phone away on =====
+Let paired phones reach this computer through the relay
+
+Usage: imperium phone away on [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium phone away off =====
+Close the relay link
+
+Usage: imperium phone away off [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium phone away status =====
+Say whether remote access is on
+
+Usage: imperium phone away status [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium phone away help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium phone away help [COMMAND]
+
+Commands:
+  on      Let paired phones reach this computer through the relay
+  off     Close the relay link
+  status  Say whether remote access is on
+  help    Print this message or the help of the given subcommand(s)
+
+===== imperium phone away help on =====
+Let paired phones reach this computer through the relay
+
+Usage: imperium phone away help on
+
+===== imperium phone away help off =====
+Close the relay link
+
+Usage: imperium phone away help off
+
+===== imperium phone away help status =====
+Say whether remote access is on
+
+Usage: imperium phone away help status
+
+===== imperium phone away help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium phone away help help
 
 ===== imperium phone devices =====
 List paired phones
@@ -1859,6 +2564,7 @@ Usage: imperium phone help [COMMAND]
 
 Commands:
   pair     Show a one-time code for pairing a phone
+  away     Remote access through the relay: off unless you turn it on
   devices  List paired phones
   revoke   Unpair a phone
   help     Print this message or the help of the given subcommand(s)
@@ -1867,6 +2573,31 @@ Commands:
 Show a one-time code for pairing a phone
 
 Usage: imperium phone help pair
+
+===== imperium phone help away =====
+Remote access through the relay: off unless you turn it on
+
+Usage: imperium phone help away [COMMAND]
+
+Commands:
+  on      Let paired phones reach this computer through the relay
+  off     Close the relay link
+  status  Say whether remote access is on
+
+===== imperium phone help away on =====
+Let paired phones reach this computer through the relay
+
+Usage: imperium phone help away on
+
+===== imperium phone help away off =====
+Close the relay link
+
+Usage: imperium phone help away off
+
+===== imperium phone help away status =====
+Say whether remote access is on
+
+Usage: imperium phone help away status
 
 ===== imperium phone help devices =====
 List paired phones
@@ -1884,14 +2615,16 @@ Print this message or the help of the given subcommand(s)
 Usage: imperium phone help help
 
 ===== imperium pool =====
-The machine pool: pair your own computers on your local network, list them and revoke them
+The machine pool: pair your own computers on your local network, see and revoke them, and let this one take work
 
 Usage: imperium pool [OPTIONS] <COMMAND>
 
 Commands:
   pair    Without a code: show one, on the computer that will take work, and wait for it to be used. With the code: enter it, on the computer that will send work
   peers   List paired computers
+  status  Show the computers this one sends work to: whether each is connected, and what it reports
   revoke  Take back a pairing: both directions, or the one named with --right
+  worker  Worker mode: whether this computer answers the paired ones that may send it work
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1934,6 +2667,18 @@ Options:
   -h, --help
           Print help
 
+===== imperium pool status =====
+Show the computers this one sends work to: whether each is connected, and what it reports
+
+Usage: imperium pool status [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
 ===== imperium pool revoke =====
 Take back a pairing: both directions, or the one named with --right
 
@@ -1955,6 +2700,135 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
+===== imperium pool worker =====
+Worker mode: whether this computer answers the paired ones that may send it work
+
+Usage: imperium pool worker [OPTIONS] <COMMAND>
+
+Commands:
+  on      Listen for the paired computers. Off until you run this
+  off     Stop listening and close the connections
+  pause   Take no work until resumed; paired computers stay connected
+  resume  Take work again
+  status  Show whether worker mode is on and whether this computer takes work now
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool worker on =====
+Listen for the paired computers. Off until you run this
+
+Usage: imperium pool worker on [OPTIONS]
+
+Options:
+      --listen <LISTEN>
+          The address and port to listen on (default: as before, or every network interface and a free port)
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --on-battery
+          Take work on battery too, or when this computer cannot tell
+
+  -h, --help
+          Print help
+
+===== imperium pool worker off =====
+Stop listening and close the connections
+
+Usage: imperium pool worker off [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool worker pause =====
+Take no work until resumed; paired computers stay connected
+
+Usage: imperium pool worker pause [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool worker resume =====
+Take work again
+
+Usage: imperium pool worker resume [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool worker status =====
+Show whether worker mode is on and whether this computer takes work now
+
+Usage: imperium pool worker status [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool worker help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium pool worker help [COMMAND]
+
+Commands:
+  on      Listen for the paired computers. Off until you run this
+  off     Stop listening and close the connections
+  pause   Take no work until resumed; paired computers stay connected
+  resume  Take work again
+  status  Show whether worker mode is on and whether this computer takes work now
+  help    Print this message or the help of the given subcommand(s)
+
+===== imperium pool worker help on =====
+Listen for the paired computers. Off until you run this
+
+Usage: imperium pool worker help on
+
+===== imperium pool worker help off =====
+Stop listening and close the connections
+
+Usage: imperium pool worker help off
+
+===== imperium pool worker help pause =====
+Take no work until resumed; paired computers stay connected
+
+Usage: imperium pool worker help pause
+
+===== imperium pool worker help resume =====
+Take work again
+
+Usage: imperium pool worker help resume
+
+===== imperium pool worker help status =====
+Show whether worker mode is on and whether this computer takes work now
+
+Usage: imperium pool worker help status
+
+===== imperium pool worker help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium pool worker help help
+
 ===== imperium pool help =====
 Print this message or the help of the given subcommand(s)
 
@@ -1963,7 +2837,9 @@ Usage: imperium pool help [COMMAND]
 Commands:
   pair    Without a code: show one, on the computer that will take work, and wait for it to be used. With the code: enter it, on the computer that will send work
   peers   List paired computers
+  status  Show the computers this one sends work to: whether each is connected, and what it reports
   revoke  Take back a pairing: both directions, or the one named with --right
+  worker  Worker mode: whether this computer answers the paired ones that may send it work
   help    Print this message or the help of the given subcommand(s)
 
 ===== imperium pool help pair =====
@@ -1976,10 +2852,52 @@ List paired computers
 
 Usage: imperium pool help peers
 
+===== imperium pool help status =====
+Show the computers this one sends work to: whether each is connected, and what it reports
+
+Usage: imperium pool help status
+
 ===== imperium pool help revoke =====
 Take back a pairing: both directions, or the one named with --right
 
 Usage: imperium pool help revoke
+
+===== imperium pool help worker =====
+Worker mode: whether this computer answers the paired ones that may send it work
+
+Usage: imperium pool help worker [COMMAND]
+
+Commands:
+  on      Listen for the paired computers. Off until you run this
+  off     Stop listening and close the connections
+  pause   Take no work until resumed; paired computers stay connected
+  resume  Take work again
+  status  Show whether worker mode is on and whether this computer takes work now
+
+===== imperium pool help worker on =====
+Listen for the paired computers. Off until you run this
+
+Usage: imperium pool help worker on
+
+===== imperium pool help worker off =====
+Stop listening and close the connections
+
+Usage: imperium pool help worker off
+
+===== imperium pool help worker pause =====
+Take no work until resumed; paired computers stay connected
+
+Usage: imperium pool help worker pause
+
+===== imperium pool help worker resume =====
+Take work again
+
+Usage: imperium pool help worker resume
+
+===== imperium pool help worker status =====
+Show whether worker mode is on and whether this computer takes work now
+
+Usage: imperium pool help worker status
 
 ===== imperium pool help help =====
 Print this message or the help of the given subcommand(s)
@@ -2016,6 +2934,9 @@ Options:
 
       --remote <REMOTE>
           Talk to a remote daemon connected with `imperium remote connect`
+
+      --accept-disclosure
+          Accept the printed disclosure where it cannot be asked on a terminal
 
   -h, --help
           Print help
@@ -2242,8 +3163,12 @@ The server package: facts about this machine's server daemon
 Usage: imperium server [OPTIONS] <COMMAND>
 
 Commands:
-  info  Show where this machine's server daemon listens: the socket folder, and whether its endpoint file is there. Reads this machine's files only (so not with --remote); starts nothing
-  help  Print this message or the help of the given subcommand(s)
+  info          Show where this machine's server daemon listens: the socket folder, and whether its endpoint file is there. Reads this machine's files only (so not with --remote); starts nothing
+  handover      Settle conversations handed to this server, from its own shell (not with --remote)
+  phone-pair    Pair a phone with this server, from its own shell (not with --remote). The phone listener (`phone.bind`) must be on in the server's configuration file
+  phone-list    List the phones paired with this server
+  phone-unpair  Unpair a phone from this server
+  help          Print this message or the help of the given subcommand(s)
 
 Options:
       --remote <REMOTE>
@@ -2264,19 +3189,205 @@ Options:
   -h, --help
           Print help
 
+===== imperium server handover =====
+Settle conversations handed to this server, from its own shell (not with --remote)
+
+Usage: imperium server handover [OPTIONS] <COMMAND>
+
+Commands:
+  list   Show the hand-over records
+  keep   Go on with a handed-over conversation here, as a branch with a new id
+  erase  Erase a handed-over conversation here, after typing its id again
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium server handover list =====
+Show the hand-over records
+
+Usage: imperium server handover list [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium server handover keep =====
+Go on with a handed-over conversation here, as a branch with a new id
+
+Usage: imperium server handover keep [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          The id `list` shows, or `all` after a restore from a backup
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium server handover erase =====
+Erase a handed-over conversation here, after typing its id again
+
+Usage: imperium server handover erase [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium server handover help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium server handover help [COMMAND]
+
+Commands:
+  list   Show the hand-over records
+  keep   Go on with a handed-over conversation here, as a branch with a new id
+  erase  Erase a handed-over conversation here, after typing its id again
+  help   Print this message or the help of the given subcommand(s)
+
+===== imperium server handover help list =====
+Show the hand-over records
+
+Usage: imperium server handover help list
+
+===== imperium server handover help keep =====
+Go on with a handed-over conversation here, as a branch with a new id
+
+Usage: imperium server handover help keep
+
+===== imperium server handover help erase =====
+Erase a handed-over conversation here, after typing its id again
+
+Usage: imperium server handover help erase
+
+===== imperium server handover help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium server handover help help
+
+===== imperium server phone-pair =====
+Pair a phone with this server, from its own shell (not with --remote). The phone listener (`phone.bind`) must be on in the server's configuration file
+
+Usage: imperium server phone-pair [OPTIONS]
+
+Options:
+      --qr
+          Show a QR code for the phone app
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --url <URL>
+          The wss:// or https:// address the phone reaches this server at
+
+      --scopes <SCOPES>
+          What the phone may do, comma separated (default read,approve)
+
+  -h, --help
+          Print help
+
+===== imperium server phone-list =====
+List the phones paired with this server
+
+Usage: imperium server phone-list [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium server phone-unpair =====
+Unpair a phone from this server
+
+Usage: imperium server phone-unpair [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
 ===== imperium server help =====
 Print this message or the help of the given subcommand(s)
 
 Usage: imperium server help [COMMAND]
 
 Commands:
-  info  Show where this machine's server daemon listens: the socket folder, and whether its endpoint file is there. Reads this machine's files only (so not with --remote); starts nothing
-  help  Print this message or the help of the given subcommand(s)
+  info          Show where this machine's server daemon listens: the socket folder, and whether its endpoint file is there. Reads this machine's files only (so not with --remote); starts nothing
+  handover      Settle conversations handed to this server, from its own shell (not with --remote)
+  phone-pair    Pair a phone with this server, from its own shell (not with --remote). The phone listener (`phone.bind`) must be on in the server's configuration file
+  phone-list    List the phones paired with this server
+  phone-unpair  Unpair a phone from this server
+  help          Print this message or the help of the given subcommand(s)
 
 ===== imperium server help info =====
 Show where this machine's server daemon listens: the socket folder, and whether its endpoint file is there. Reads this machine's files only (so not with --remote); starts nothing
 
 Usage: imperium server help info
+
+===== imperium server help handover =====
+Settle conversations handed to this server, from its own shell (not with --remote)
+
+Usage: imperium server help handover [COMMAND]
+
+Commands:
+  list   Show the hand-over records
+  keep   Go on with a handed-over conversation here, as a branch with a new id
+  erase  Erase a handed-over conversation here, after typing its id again
+
+===== imperium server help handover list =====
+Show the hand-over records
+
+Usage: imperium server help handover list
+
+===== imperium server help handover keep =====
+Go on with a handed-over conversation here, as a branch with a new id
+
+Usage: imperium server help handover keep
+
+===== imperium server help handover erase =====
+Erase a handed-over conversation here, after typing its id again
+
+Usage: imperium server help handover erase
+
+===== imperium server help phone-pair =====
+Pair a phone with this server, from its own shell (not with --remote). The phone listener (`phone.bind`) must be on in the server's configuration file
+
+Usage: imperium server help phone-pair
+
+===== imperium server help phone-list =====
+List the phones paired with this server
+
+Usage: imperium server help phone-list
+
+===== imperium server help phone-unpair =====
+Unpair a phone from this server
+
+Usage: imperium server help phone-unpair
 
 ===== imperium server help help =====
 Print this message or the help of the given subcommand(s)
@@ -2460,6 +3571,105 @@ Print this message or the help of the given subcommand(s)
 
 Usage: imperium limits help help
 
+===== imperium hooks =====
+Approve the hooks whose explicit allow may skip a question
+
+Usage: imperium hooks [OPTIONS] <COMMAND>
+
+Commands:
+  approve  Approve a hook's command line as your config.toml has it
+  list     List the approved definitions
+  revoke   Remove approvals by the start of their hash
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium hooks approve =====
+Approve a hook's command line as your config.toml has it
+
+Usage: imperium hooks approve [OPTIONS] <COMMAND>...
+
+Arguments:
+  <COMMAND>...
+          Without --exec, the whole command line as one quoted word
+
+Options:
+      --cwd <CWD>
+          The hook's working folder (default: the current one)
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --exec
+          The hook has `args`: give the program, then each argument
+
+  -h, --help
+          Print help
+
+===== imperium hooks list =====
+List the approved definitions
+
+Usage: imperium hooks list [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium hooks revoke =====
+Remove approvals by the start of their hash
+
+Usage: imperium hooks revoke [OPTIONS] <HASH>
+
+Arguments:
+  <HASH>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium hooks help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium hooks help [COMMAND]
+
+Commands:
+  approve  Approve a hook's command line as your config.toml has it
+  list     List the approved definitions
+  revoke   Remove approvals by the start of their hash
+  help     Print this message or the help of the given subcommand(s)
+
+===== imperium hooks help approve =====
+Approve a hook's command line as your config.toml has it
+
+Usage: imperium hooks help approve
+
+===== imperium hooks help list =====
+List the approved definitions
+
+Usage: imperium hooks help list
+
+===== imperium hooks help revoke =====
+Remove approvals by the start of their hash
+
+Usage: imperium hooks help revoke
+
+===== imperium hooks help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium hooks help help
+
 ===== imperium permissions =====
 What agents may do without asking: how saved permission rules convert to Claude Code's rule lists
 
@@ -2491,6 +3701,50 @@ Options:
   -h, --help
           Print help
 
+===== imperium permissions trust =====
+Show a repository's allow rules and, once you agree, let them decide
+
+Usage: imperium permissions trust [OPTIONS] [FOLDER]
+
+Arguments:
+  [FOLDER]
+          The repository's folder (default: the current one)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium permissions revoke =====
+Stop trusting a repository's allow rules
+
+Usage: imperium permissions revoke [OPTIONS] [FOLDER]
+
+Arguments:
+  [FOLDER]
+          The repository's folder (default: the current one)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium permissions list =====
+List the repositories you trust
+
+Usage: imperium permissions list [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
 ===== imperium permissions help =====
 Print this message or the help of the given subcommand(s)
 
@@ -2505,10 +3759,146 @@ Show how your saved permission rules convert to Claude Code's allow, ask and den
 
 Usage: imperium permissions help migrate
 
+===== imperium permissions help trust =====
+Show a repository's allow rules and, once you agree, let them decide
+
+Usage: imperium permissions help trust
+
+===== imperium permissions help revoke =====
+Stop trusting a repository's allow rules
+
+Usage: imperium permissions help revoke
+
+===== imperium permissions help list =====
+List the repositories you trust
+
+Usage: imperium permissions help list
+
 ===== imperium permissions help help =====
 Print this message or the help of the given subcommand(s)
 
 Usage: imperium permissions help help
+
+===== imperium auto-mode =====
+The rules version 2 of the auto-mode classifier judges by, as JSON
+
+Usage: imperium auto-mode [OPTIONS] <COMMAND>
+
+Commands:
+  defaults  Print the built-in rules
+  config    Print the rules your configuration makes of them, and which version decides
+  replay    Count what versions 1 and 2 would have asked about in recorded calls. Nothing runs
+  eval      Judge labelled cases and print the error rates
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium auto-mode defaults =====
+Print the built-in rules
+
+Usage: imperium auto-mode defaults [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium auto-mode config =====
+Print the rules your configuration makes of them, and which version decides
+
+Usage: imperium auto-mode config [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium auto-mode replay =====
+Count what versions 1 and 2 would have asked about in recorded calls. Nothing runs
+
+Usage: imperium auto-mode replay [OPTIONS] --calls <FILE>
+
+Options:
+      --calls <FILE>
+          One JSON object a line: {"tool": "run_command", "input": {"command": "..."}}
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --cwd <FOLDER>
+          The working folder the calls were made in
+          
+          [default: .]
+
+      --json
+          
+
+  -h, --help
+          Print help
+
+===== imperium auto-mode eval =====
+Judge labelled cases and print the error rates
+
+Usage: imperium auto-mode eval [OPTIONS] --cases <FILE>
+
+Options:
+      --cases <FILE>
+          
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --json
+          
+
+  -h, --help
+          Print help
+
+===== imperium auto-mode help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium auto-mode help [COMMAND]
+
+Commands:
+  defaults  Print the built-in rules
+  config    Print the rules your configuration makes of them, and which version decides
+  replay    Count what versions 1 and 2 would have asked about in recorded calls. Nothing runs
+  eval      Judge labelled cases and print the error rates
+  help      Print this message or the help of the given subcommand(s)
+
+===== imperium auto-mode help defaults =====
+Print the built-in rules
+
+Usage: imperium auto-mode help defaults
+
+===== imperium auto-mode help config =====
+Print the rules your configuration makes of them, and which version decides
+
+Usage: imperium auto-mode help config
+
+===== imperium auto-mode help replay =====
+Count what versions 1 and 2 would have asked about in recorded calls. Nothing runs
+
+Usage: imperium auto-mode help replay
+
+===== imperium auto-mode help eval =====
+Judge labelled cases and print the error rates
+
+Usage: imperium auto-mode help eval
+
+===== imperium auto-mode help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium auto-mode help help
 
 ===== imperium sandbox =====
 The throwaway sandbox: run one command in a disposable copy of a folder
@@ -2583,16 +3973,20 @@ Options:
           [default: 600]
 
       --backend <BACKEND>
-          Which backend to use (only `bwrap` exists so far)
+          Which backend to use (`auto`: the one of this OS)
+
+          Possible values:
+          - auto
+          - bwrap
+          - container: A container made from `isolation.container_image`
           
           [default: auto]
-          [possible values: auto, bwrap]
 
       --apply
           After the command, write the copy's changes back onto the workspace
 
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
 
 ===== imperium sandbox status =====
 Which sandbox backend this machine has, and why not when it has none
@@ -2841,6 +4235,16 @@ Commands:
   start        Start one of the agent's suggestions as a session
   dismiss      Dismiss one of the agent's suggestions
   review       Ask the agent to review its environment now (it needs initiative turned on)
+  send         Send an agent a message
+  status       Show where an agent stands; exits 1 when it is blocked or not running
+  pause        Stop an agent taking new work
+  resume       Let a paused agent work again
+  restart      Restart an agent
+  restore      Bring back a deleted agent; without a name, list the deleted ones
+  continue     Go on with work of an agent that restarts interrupted
+  discard      Drop work of an agent that restarts interrupted
+  fresh        Start the agent on a fresh conversation
+  notes        An agent's notes
   help         Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2890,6 +4294,17 @@ Options:
           
           [possible values: off, suggest, act]
 
+      --model <MODEL>
+          Model the agent uses
+
+      --mode <MODE>
+          Permission mode of the agent's sessions
+          
+          [possible values: ask, default, auto, accept_edits, plan, dont_ask, full]
+
+      --effort <EFFORT>
+          Reasoning effort of the agent's sessions
+
       --mcp <all|none|NAMES>
           MCP servers the agent may use: `all`, `none`, or a comma-separated list of server names
 
@@ -2930,6 +4345,17 @@ Options:
       --initiative <INITIATIVE>
           [possible values: off, suggest, act]
 
+      --model <MODEL>
+          Model the agent uses
+
+      --mode <MODE>
+          Permission mode of the agent's sessions
+          
+          [possible values: ask, default, auto, accept_edits, plan, dont_ask, full]
+
+      --effort <EFFORT>
+          Reasoning effort of the agent's sessions
+
       --mcp <all|none|NAMES>
           MCP servers the agent may use: `all`, `none`, or a comma-separated list of server names
 
@@ -2960,6 +4386,9 @@ Arguments:
 Options:
       --remote <REMOTE>
           Talk to a remote daemon connected with `imperium remote connect`
+
+      --yes
+          Delete it without asking
 
   -h, --help
           Print help
@@ -3065,6 +4494,301 @@ Options:
   -h, --help
           Print help
 
+===== imperium env agent send =====
+Send an agent a message
+
+Usage: imperium env agent send [OPTIONS] <ENV> <AGENT> <TEXT>
+
+Arguments:
+  <ENV>
+          
+
+  <AGENT>
+          
+
+  <TEXT>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium env agent status =====
+Show where an agent stands; exits 1 when it is blocked or not running
+
+Usage: imperium env agent status [OPTIONS] <ENV> <AGENT>
+
+Arguments:
+  <ENV>
+          
+
+  <AGENT>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium env agent pause =====
+Stop an agent taking new work
+
+Usage: imperium env agent pause [OPTIONS] <ENV> <AGENT>
+
+Arguments:
+  <ENV>
+          
+
+  <AGENT>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium env agent resume =====
+Let a paused agent work again
+
+Usage: imperium env agent resume [OPTIONS] <ENV> <AGENT>
+
+Arguments:
+  <ENV>
+          
+
+  <AGENT>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium env agent restart =====
+Restart an agent
+
+Usage: imperium env agent restart [OPTIONS] <ENV> <AGENT>
+
+Arguments:
+  <ENV>
+          
+
+  <AGENT>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium env agent restore =====
+Bring back a deleted agent; without a name, list the deleted ones
+
+Usage: imperium env agent restore [OPTIONS] <ENV> [AGENT]
+
+Arguments:
+  <ENV>
+          
+
+  [AGENT]
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium env agent continue =====
+Go on with work of an agent that restarts interrupted
+
+Usage: imperium env agent continue [OPTIONS] <ENV> <AGENT> <ITEM>
+
+Arguments:
+  <ENV>
+          
+
+  <AGENT>
+          
+
+  <ITEM>
+          The waiting item's id
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium env agent discard =====
+Drop work of an agent that restarts interrupted
+
+Usage: imperium env agent discard [OPTIONS] <ENV> <AGENT> <ITEM>
+
+Arguments:
+  <ENV>
+          
+
+  <AGENT>
+          
+
+  <ITEM>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium env agent fresh =====
+Start the agent on a fresh conversation
+
+Usage: imperium env agent fresh [OPTIONS] <ENV> <AGENT>
+
+Arguments:
+  <ENV>
+          
+
+  <AGENT>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium env agent notes =====
+An agent's notes
+
+Usage: imperium env agent notes [OPTIONS] <COMMAND>
+
+Commands:
+  show   Show the notes
+  edit   Add a note, or change the one given by `--entry`
+  clear  Delete all of an agent's notes
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium env agent notes show =====
+Show the notes
+
+Usage: imperium env agent notes show [OPTIONS] <ENV> <AGENT>
+
+Arguments:
+  <ENV>
+          
+
+  <AGENT>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium env agent notes edit =====
+Add a note, or change the one given by `--entry`
+
+Usage: imperium env agent notes edit [OPTIONS] <ENV> <AGENT> [TEXT]
+
+Arguments:
+  <ENV>
+          
+
+  <AGENT>
+          
+
+  [TEXT]
+          The note; read from `--file` or standard input when not given
+
+Options:
+      --file <FILE>
+          Read the note from this file
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --entry <ID>
+          
+
+  -h, --help
+          Print help
+
+===== imperium env agent notes clear =====
+Delete all of an agent's notes
+
+Usage: imperium env agent notes clear [OPTIONS] <ENV> <AGENT>
+
+Arguments:
+  <ENV>
+          
+
+  <AGENT>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium env agent notes help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium env agent notes help [COMMAND]
+
+Commands:
+  show   Show the notes
+  edit   Add a note, or change the one given by `--entry`
+  clear  Delete all of an agent's notes
+  help   Print this message or the help of the given subcommand(s)
+
+===== imperium env agent notes help show =====
+Show the notes
+
+Usage: imperium env agent notes help show
+
+===== imperium env agent notes help edit =====
+Add a note, or change the one given by `--entry`
+
+Usage: imperium env agent notes help edit
+
+===== imperium env agent notes help clear =====
+Delete all of an agent's notes
+
+Usage: imperium env agent notes help clear
+
+===== imperium env agent notes help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium env agent notes help help
+
 ===== imperium env agent help =====
 Print this message or the help of the given subcommand(s)
 
@@ -3080,6 +4804,16 @@ Commands:
   start        Start one of the agent's suggestions as a session
   dismiss      Dismiss one of the agent's suggestions
   review       Ask the agent to review its environment now (it needs initiative turned on)
+  send         Send an agent a message
+  status       Show where an agent stands; exits 1 when it is blocked or not running
+  pause        Stop an agent taking new work
+  resume       Let a paused agent work again
+  restart      Restart an agent
+  restore      Bring back a deleted agent; without a name, list the deleted ones
+  continue     Go on with work of an agent that restarts interrupted
+  discard      Drop work of an agent that restarts interrupted
+  fresh        Start the agent on a fresh conversation
+  notes        An agent's notes
   help         Print this message or the help of the given subcommand(s)
 
 ===== imperium env agent help list =====
@@ -3126,6 +4860,76 @@ Usage: imperium env agent help dismiss
 Ask the agent to review its environment now (it needs initiative turned on)
 
 Usage: imperium env agent help review
+
+===== imperium env agent help send =====
+Send an agent a message
+
+Usage: imperium env agent help send
+
+===== imperium env agent help status =====
+Show where an agent stands; exits 1 when it is blocked or not running
+
+Usage: imperium env agent help status
+
+===== imperium env agent help pause =====
+Stop an agent taking new work
+
+Usage: imperium env agent help pause
+
+===== imperium env agent help resume =====
+Let a paused agent work again
+
+Usage: imperium env agent help resume
+
+===== imperium env agent help restart =====
+Restart an agent
+
+Usage: imperium env agent help restart
+
+===== imperium env agent help restore =====
+Bring back a deleted agent; without a name, list the deleted ones
+
+Usage: imperium env agent help restore
+
+===== imperium env agent help continue =====
+Go on with work of an agent that restarts interrupted
+
+Usage: imperium env agent help continue
+
+===== imperium env agent help discard =====
+Drop work of an agent that restarts interrupted
+
+Usage: imperium env agent help discard
+
+===== imperium env agent help fresh =====
+Start the agent on a fresh conversation
+
+Usage: imperium env agent help fresh
+
+===== imperium env agent help notes =====
+An agent's notes
+
+Usage: imperium env agent help notes [COMMAND]
+
+Commands:
+  show   Show the notes
+  edit   Add a note, or change the one given by `--entry`
+  clear  Delete all of an agent's notes
+
+===== imperium env agent help notes show =====
+Show the notes
+
+Usage: imperium env agent help notes show
+
+===== imperium env agent help notes edit =====
+Add a note, or change the one given by `--entry`
+
+Usage: imperium env agent help notes edit
+
+===== imperium env agent help notes clear =====
+Delete all of an agent's notes
+
+Usage: imperium env agent help notes clear
 
 ===== imperium env agent help help =====
 Print this message or the help of the given subcommand(s)
@@ -3210,6 +5014,16 @@ Commands:
   start        Start one of the agent's suggestions as a session
   dismiss      Dismiss one of the agent's suggestions
   review       Ask the agent to review its environment now (it needs initiative turned on)
+  send         Send an agent a message
+  status       Show where an agent stands; exits 1 when it is blocked or not running
+  pause        Stop an agent taking new work
+  resume       Let a paused agent work again
+  restart      Restart an agent
+  restore      Bring back a deleted agent; without a name, list the deleted ones
+  continue     Go on with work of an agent that restarts interrupted
+  discard      Drop work of an agent that restarts interrupted
+  fresh        Start the agent on a fresh conversation
+  notes        An agent's notes
 
 ===== imperium env help agent list =====
 List the environment's persistent agents
@@ -3255,6 +5069,76 @@ Usage: imperium env help agent dismiss
 Ask the agent to review its environment now (it needs initiative turned on)
 
 Usage: imperium env help agent review
+
+===== imperium env help agent send =====
+Send an agent a message
+
+Usage: imperium env help agent send
+
+===== imperium env help agent status =====
+Show where an agent stands; exits 1 when it is blocked or not running
+
+Usage: imperium env help agent status
+
+===== imperium env help agent pause =====
+Stop an agent taking new work
+
+Usage: imperium env help agent pause
+
+===== imperium env help agent resume =====
+Let a paused agent work again
+
+Usage: imperium env help agent resume
+
+===== imperium env help agent restart =====
+Restart an agent
+
+Usage: imperium env help agent restart
+
+===== imperium env help agent restore =====
+Bring back a deleted agent; without a name, list the deleted ones
+
+Usage: imperium env help agent restore
+
+===== imperium env help agent continue =====
+Go on with work of an agent that restarts interrupted
+
+Usage: imperium env help agent continue
+
+===== imperium env help agent discard =====
+Drop work of an agent that restarts interrupted
+
+Usage: imperium env help agent discard
+
+===== imperium env help agent fresh =====
+Start the agent on a fresh conversation
+
+Usage: imperium env help agent fresh
+
+===== imperium env help agent notes =====
+An agent's notes
+
+Usage: imperium env help agent notes [COMMAND]
+
+Commands:
+  show   Show the notes
+  edit   Add a note, or change the one given by `--entry`
+  clear  Delete all of an agent's notes
+
+===== imperium env help agent notes show =====
+Show the notes
+
+Usage: imperium env help agent notes show
+
+===== imperium env help agent notes edit =====
+Add a note, or change the one given by `--entry`
+
+Usage: imperium env help agent notes edit
+
+===== imperium env help agent notes clear =====
+Delete all of an agent's notes
+
+Usage: imperium env help agent notes clear
 
 ===== imperium env help help =====
 Print this message or the help of the given subcommand(s)
@@ -3649,9 +5533,20 @@ Scheduled tasks the daemon runs
 Usage: imperium schedule [OPTIONS] <COMMAND>
 
 Commands:
-  list  List schedules with their next and last runs
-  run   Run a schedule now
-  help  Print this message or the help of the given subcommand(s)
+  list       List schedules with their next and last runs
+  add        Create a schedule
+  edit       Change a schedule
+  show       Show one schedule
+  enable     Turn a schedule on
+  disable    Turn a schedule off
+  delete     Delete a schedule
+  run        Run a schedule now
+  runs       List the runs of a schedule
+  stop       Stop a running scheduled task
+  pause-all  Pause every schedule
+  resume     Resume the schedules after `pause-all`
+  approve    Approve a schedule so it may start
+  help       Print this message or the help of the given subcommand(s)
 
 Options:
       --remote <REMOTE>
@@ -3664,6 +5559,194 @@ Options:
 List schedules with their next and last runs
 
 Usage: imperium schedule list [OPTIONS]
+
+Options:
+      --json
+          
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium schedule add =====
+Create a schedule
+
+Usage: imperium schedule add [OPTIONS]
+
+Options:
+      --name <NAME>
+          
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --prompt <PROMPT>
+          What the run is asked to do
+
+      --cron <EXPRESSION>
+          A cron expression; repeat for several triggers
+
+      --every <INTERVAL>
+          An interval such as `6h`
+
+      --at <TIME>
+          A time to run once
+
+      --on-daemon-start
+          Run whenever the daemon starts
+
+      --tz <ZONE>
+          Time zone of the cron expressions
+
+      --env <ENV>
+          
+
+      --folder <PATH>
+          
+
+      --profile <PROFILE>
+          
+
+      --model <MODEL>
+          
+
+      --mode <MODE>
+          
+
+      --workflow <WORKFLOW>
+          Run this workflow instead of a prompt
+
+      --agent <AGENT>
+          Give the run to this agent of the environment
+
+      --file <FILE>
+          A TOML file holding any field of a task; flags override what it says
+
+  -h, --help
+          Print help
+
+===== imperium schedule edit =====
+Change a schedule
+
+Usage: imperium schedule edit [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --name <NAME>
+          
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --prompt <PROMPT>
+          What the run is asked to do
+
+      --cron <EXPRESSION>
+          A cron expression; repeat for several triggers
+
+      --every <INTERVAL>
+          An interval such as `6h`
+
+      --at <TIME>
+          A time to run once
+
+      --on-daemon-start
+          Run whenever the daemon starts
+
+      --tz <ZONE>
+          Time zone of the cron expressions
+
+      --env <ENV>
+          
+
+      --folder <PATH>
+          
+
+      --profile <PROFILE>
+          
+
+      --model <MODEL>
+          
+
+      --mode <MODE>
+          
+
+      --workflow <WORKFLOW>
+          Run this workflow instead of a prompt
+
+      --agent <AGENT>
+          Give the run to this agent of the environment
+
+      --file <FILE>
+          A TOML file holding any field of a task; flags override what it says
+
+  -h, --help
+          Print help
+
+===== imperium schedule show =====
+Show one schedule
+
+Usage: imperium schedule show [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --json
+          
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium schedule enable =====
+Turn a schedule on
+
+Usage: imperium schedule enable [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium schedule disable =====
+Turn a schedule off
+
+Usage: imperium schedule disable [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium schedule delete =====
+Delete a schedule
+
+Usage: imperium schedule delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          
 
 Options:
       --remote <REMOTE>
@@ -3688,25 +5771,169 @@ Options:
   -h, --help
           Print help
 
+===== imperium schedule runs =====
+List the runs of a schedule
+
+Usage: imperium schedule runs [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --json
+          
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --calls
+          Show the calls that ran without your answer in its `auto` runs
+
+  -h, --help
+          Print help
+
+===== imperium schedule stop =====
+Stop a running scheduled task
+
+Usage: imperium schedule stop [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium schedule pause-all =====
+Pause every schedule
+
+Usage: imperium schedule pause-all [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium schedule resume =====
+Resume the schedules after `pause-all`
+
+Usage: imperium schedule resume [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium schedule approve =====
+Approve a schedule so it may start
+
+Usage: imperium schedule approve [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
 ===== imperium schedule help =====
 Print this message or the help of the given subcommand(s)
 
 Usage: imperium schedule help [COMMAND]
 
 Commands:
-  list  List schedules with their next and last runs
-  run   Run a schedule now
-  help  Print this message or the help of the given subcommand(s)
+  list       List schedules with their next and last runs
+  add        Create a schedule
+  edit       Change a schedule
+  show       Show one schedule
+  enable     Turn a schedule on
+  disable    Turn a schedule off
+  delete     Delete a schedule
+  run        Run a schedule now
+  runs       List the runs of a schedule
+  stop       Stop a running scheduled task
+  pause-all  Pause every schedule
+  resume     Resume the schedules after `pause-all`
+  approve    Approve a schedule so it may start
+  help       Print this message or the help of the given subcommand(s)
 
 ===== imperium schedule help list =====
 List schedules with their next and last runs
 
 Usage: imperium schedule help list
 
+===== imperium schedule help add =====
+Create a schedule
+
+Usage: imperium schedule help add
+
+===== imperium schedule help edit =====
+Change a schedule
+
+Usage: imperium schedule help edit
+
+===== imperium schedule help show =====
+Show one schedule
+
+Usage: imperium schedule help show
+
+===== imperium schedule help enable =====
+Turn a schedule on
+
+Usage: imperium schedule help enable
+
+===== imperium schedule help disable =====
+Turn a schedule off
+
+Usage: imperium schedule help disable
+
+===== imperium schedule help delete =====
+Delete a schedule
+
+Usage: imperium schedule help delete
+
 ===== imperium schedule help run =====
 Run a schedule now
 
 Usage: imperium schedule help run
+
+===== imperium schedule help runs =====
+List the runs of a schedule
+
+Usage: imperium schedule help runs
+
+===== imperium schedule help stop =====
+Stop a running scheduled task
+
+Usage: imperium schedule help stop
+
+===== imperium schedule help pause-all =====
+Pause every schedule
+
+Usage: imperium schedule help pause-all
+
+===== imperium schedule help resume =====
+Resume the schedules after `pause-all`
+
+Usage: imperium schedule help resume
+
+===== imperium schedule help approve =====
+Approve a schedule so it may start
+
+Usage: imperium schedule help approve
 
 ===== imperium schedule help help =====
 Print this message or the help of the given subcommand(s)
@@ -3720,6 +5947,12 @@ Usage: imperium workflow [OPTIONS] <COMMAND>
 
 Commands:
   resolve  Show the load manifest an agent in a role would get for a task
+  list     List the workflows that can be run
+  run      Run a workflow
+  status   Show a workflow run
+  resume   Continue a stopped run
+  stop     Stop a run
+  approve  Approve a package's hash so it can run
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -3756,6 +5989,131 @@ Options:
   -h, --help
           Print help
 
+===== imperium workflow list =====
+List the workflows that can be run
+
+Usage: imperium workflow list [OPTIONS]
+
+Options:
+      --json
+          
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium workflow run =====
+Run a workflow
+
+Usage: imperium workflow run [OPTIONS] <WORKFLOW>
+
+Arguments:
+  <WORKFLOW>
+          A workflow name or package path
+
+Options:
+      --arg <KEY=VALUE>
+          An argument as `key=value`; repeat for several
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --env <ENV>
+          
+
+      --budget <TOKENS>
+          Most tokens the run may use
+
+      --wall <DURATION>
+          Most time the run may take, such as `30m` or `2h`
+
+      --max-agents <N>
+          Most agents the run may start
+
+      --detach
+          Start it and leave
+
+      --hosted-strong
+          Allow the hosted `strong` model for this run
+
+      --read-only
+          Let the run read only
+
+  -h, --help
+          Print help
+
+===== imperium workflow status =====
+Show a workflow run
+
+Usage: imperium workflow status [OPTIONS] <RUN_ID>
+
+Arguments:
+  <RUN_ID>
+          
+
+Options:
+      --json
+          
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium workflow resume =====
+Continue a stopped run
+
+Usage: imperium workflow resume [OPTIONS] <RUN_ID>
+
+Arguments:
+  <RUN_ID>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium workflow stop =====
+Stop a run
+
+Usage: imperium workflow stop [OPTIONS] <RUN_ID>
+
+Arguments:
+  <RUN_ID>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium workflow approve =====
+Approve a package's hash so it can run
+
+Usage: imperium workflow approve [OPTIONS] <WORKFLOW>
+
+Arguments:
+  <WORKFLOW>
+          
+
+Options:
+      --hash <HASH>
+          The hash shown by `list`
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
 ===== imperium workflow help =====
 Print this message or the help of the given subcommand(s)
 
@@ -3763,12 +6121,48 @@ Usage: imperium workflow help [COMMAND]
 
 Commands:
   resolve  Show the load manifest an agent in a role would get for a task
+  list     List the workflows that can be run
+  run      Run a workflow
+  status   Show a workflow run
+  resume   Continue a stopped run
+  stop     Stop a run
+  approve  Approve a package's hash so it can run
   help     Print this message or the help of the given subcommand(s)
 
 ===== imperium workflow help resolve =====
 Show the load manifest an agent in a role would get for a task
 
 Usage: imperium workflow help resolve
+
+===== imperium workflow help list =====
+List the workflows that can be run
+
+Usage: imperium workflow help list
+
+===== imperium workflow help run =====
+Run a workflow
+
+Usage: imperium workflow help run
+
+===== imperium workflow help status =====
+Show a workflow run
+
+Usage: imperium workflow help status
+
+===== imperium workflow help resume =====
+Continue a stopped run
+
+Usage: imperium workflow help resume
+
+===== imperium workflow help stop =====
+Stop a run
+
+Usage: imperium workflow help stop
+
+===== imperium workflow help approve =====
+Approve a package's hash so it can run
+
+Usage: imperium workflow help approve
 
 ===== imperium workflow help help =====
 Print this message or the help of the given subcommand(s)
@@ -3986,8 +6380,9 @@ Commands:
   status      Show whether llama-server runs and sees the GPU, and what to do when it does not; also whether a newer llama.cpp is available (looked for at most once a day)
   candidates  List the llama-server executables found on this machine, including unpacked downloads in the home and Downloads folders. None is run until you adopt one with `imperium runtime use <path>` or `imperium config set runtime.llamacpp.custom_path <path>`
   use         Use an existing llama-server (runtime.llamacpp.custom_path), or with `--build` an installed llama.cpp build (a rollback to the one kept before an update); with neither, go back to the installed runtime
+  whisper     The managed `whisper-server` for dictation on this computer, from github.com/ggml-org/whisper.cpp. Nothing is downloaded unless you confirm
   vllm        The managed vLLM environment for Hugging Face model folders (`vllm:<id>`). Nothing is downloaded unless you run `setup` and confirm
-  ncm         The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet: build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH or downloaded
+  ncm         The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -4081,6 +6476,97 @@ Options:
 
   -h, --help
           Print help
+
+===== imperium runtime whisper =====
+The managed `whisper-server` for dictation on this computer, from github.com/ggml-org/whisper.cpp. Nothing is downloaded unless you confirm
+
+Usage: imperium runtime whisper [OPTIONS] <COMMAND>
+
+Commands:
+  install  Install the pinned release, verified against its SHA-256 digest. Shows the source and size and asks first
+  update   Update to the newest release that has a build for this computer
+  status   Show the installed release and the binary in use
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium runtime whisper install =====
+Install the pinned release, verified against its SHA-256 digest. Shows the source and size and asks first
+
+Usage: imperium runtime whisper install [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --yes
+          Approve the download without asking
+
+  -h, --help
+          Print help
+
+===== imperium runtime whisper update =====
+Update to the newest release that has a build for this computer
+
+Usage: imperium runtime whisper update [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --yes
+          Approve the download without asking
+
+  -h, --help
+          Print help
+
+===== imperium runtime whisper status =====
+Show the installed release and the binary in use
+
+Usage: imperium runtime whisper status [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium runtime whisper help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium runtime whisper help [COMMAND]
+
+Commands:
+  install  Install the pinned release, verified against its SHA-256 digest. Shows the source and size and asks first
+  update   Update to the newest release that has a build for this computer
+  status   Show the installed release and the binary in use
+  help     Print this message or the help of the given subcommand(s)
+
+===== imperium runtime whisper help install =====
+Install the pinned release, verified against its SHA-256 digest. Shows the source and size and asks first
+
+Usage: imperium runtime whisper help install
+
+===== imperium runtime whisper help update =====
+Update to the newest release that has a build for this computer
+
+Usage: imperium runtime whisper help update
+
+===== imperium runtime whisper help status =====
+Show the installed release and the binary in use
+
+Usage: imperium runtime whisper help status
+
+===== imperium runtime whisper help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium runtime whisper help help
 
 ===== imperium runtime vllm =====
 The managed vLLM environment for Hugging Face model folders (`vllm:<id>`). Nothing is downloaded unless you run `setup` and confirm
@@ -4183,14 +6669,17 @@ Print this message or the help of the given subcommand(s)
 Usage: imperium runtime vllm help help
 
 ===== imperium runtime ncm =====
-The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet: build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH or downloaded
+The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
 
 Usage: imperium runtime ncm [OPTIONS] <COMMAND>
 
 Commands:
-  use     Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
-  status  Show the approved ncm-server and whether its copy is intact
-  help    Print this message or the help of the given subcommand(s)
+  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+  install  Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+  update   Replace the installed release with the pinned one, at a terminal
+  remove   Remove the installed release, at a terminal. A build you approved with `use` stays
+  status   Show the approved ncm-server and whether its copy is intact
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
       --remote <REMOTE>
@@ -4207,6 +6696,42 @@ Usage: imperium runtime ncm use [OPTIONS] <PATH>
 Arguments:
   <PATH>
           
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium runtime ncm install =====
+Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+
+Usage: imperium runtime ncm install [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium runtime ncm update =====
+Replace the installed release with the pinned one, at a terminal
+
+Usage: imperium runtime ncm update [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium runtime ncm remove =====
+Remove the installed release, at a terminal. A build you approved with `use` stays
+
+Usage: imperium runtime ncm remove [OPTIONS]
 
 Options:
       --remote <REMOTE>
@@ -4233,14 +6758,32 @@ Print this message or the help of the given subcommand(s)
 Usage: imperium runtime ncm help [COMMAND]
 
 Commands:
-  use     Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
-  status  Show the approved ncm-server and whether its copy is intact
-  help    Print this message or the help of the given subcommand(s)
+  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+  install  Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+  update   Replace the installed release with the pinned one, at a terminal
+  remove   Remove the installed release, at a terminal. A build you approved with `use` stays
+  status   Show the approved ncm-server and whether its copy is intact
+  help     Print this message or the help of the given subcommand(s)
 
 ===== imperium runtime ncm help use =====
 Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
 
 Usage: imperium runtime ncm help use
+
+===== imperium runtime ncm help install =====
+Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+
+Usage: imperium runtime ncm help install
+
+===== imperium runtime ncm help update =====
+Replace the installed release with the pinned one, at a terminal
+
+Usage: imperium runtime ncm help update
+
+===== imperium runtime ncm help remove =====
+Remove the installed release, at a terminal. A build you approved with `use` stays
+
+Usage: imperium runtime ncm help remove
 
 ===== imperium runtime ncm help status =====
 Show the approved ncm-server and whether its copy is intact
@@ -4263,8 +6806,9 @@ Commands:
   status      Show whether llama-server runs and sees the GPU, and what to do when it does not; also whether a newer llama.cpp is available (looked for at most once a day)
   candidates  List the llama-server executables found on this machine, including unpacked downloads in the home and Downloads folders. None is run until you adopt one with `imperium runtime use <path>` or `imperium config set runtime.llamacpp.custom_path <path>`
   use         Use an existing llama-server (runtime.llamacpp.custom_path), or with `--build` an installed llama.cpp build (a rollback to the one kept before an update); with neither, go back to the installed runtime
+  whisper     The managed `whisper-server` for dictation on this computer, from github.com/ggml-org/whisper.cpp. Nothing is downloaded unless you confirm
   vllm        The managed vLLM environment for Hugging Face model folders (`vllm:<id>`). Nothing is downloaded unless you run `setup` and confirm
-  ncm         The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet: build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH or downloaded
+  ncm         The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
   help        Print this message or the help of the given subcommand(s)
 
 ===== imperium runtime help install =====
@@ -4292,6 +6836,31 @@ Use an existing llama-server (runtime.llamacpp.custom_path), or with `--build` a
 
 Usage: imperium runtime help use
 
+===== imperium runtime help whisper =====
+The managed `whisper-server` for dictation on this computer, from github.com/ggml-org/whisper.cpp. Nothing is downloaded unless you confirm
+
+Usage: imperium runtime help whisper [COMMAND]
+
+Commands:
+  install  Install the pinned release, verified against its SHA-256 digest. Shows the source and size and asks first
+  update   Update to the newest release that has a build for this computer
+  status   Show the installed release and the binary in use
+
+===== imperium runtime help whisper install =====
+Install the pinned release, verified against its SHA-256 digest. Shows the source and size and asks first
+
+Usage: imperium runtime help whisper install
+
+===== imperium runtime help whisper update =====
+Update to the newest release that has a build for this computer
+
+Usage: imperium runtime help whisper update
+
+===== imperium runtime help whisper status =====
+Show the installed release and the binary in use
+
+Usage: imperium runtime help whisper status
+
 ===== imperium runtime help vllm =====
 The managed vLLM environment for Hugging Face model folders (`vllm:<id>`). Nothing is downloaded unless you run `setup` and confirm
 
@@ -4318,18 +6887,36 @@ Remove the managed environment (its folder, or the Docker image)
 Usage: imperium runtime help vllm remove
 
 ===== imperium runtime help ncm =====
-The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet: build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH or downloaded
+The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
 
 Usage: imperium runtime help ncm [COMMAND]
 
 Commands:
-  use     Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
-  status  Show the approved ncm-server and whether its copy is intact
+  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+  install  Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+  update   Replace the installed release with the pinned one, at a terminal
+  remove   Remove the installed release, at a terminal. A build you approved with `use` stays
+  status   Show the approved ncm-server and whether its copy is intact
 
 ===== imperium runtime help ncm use =====
 Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
 
 Usage: imperium runtime help ncm use
+
+===== imperium runtime help ncm install =====
+Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+
+Usage: imperium runtime help ncm install
+
+===== imperium runtime help ncm update =====
+Replace the installed release with the pinned one, at a terminal
+
+Usage: imperium runtime help ncm update
+
+===== imperium runtime help ncm remove =====
+Remove the installed release, at a terminal. A build you approved with `use` stays
+
+Usage: imperium runtime help ncm remove
 
 ===== imperium runtime help ncm status =====
 Show the approved ncm-server and whether its copy is intact
@@ -4709,11 +7296,46 @@ Ratio harnesses: list the packages and profiles a session can run, check one, ru
 Usage: imperium harness [OPTIONS] <COMMAND>
 
 Commands:
-  list    The packages (built-in, your folders, the ones Imperium ships) and harness profiles, with which one each name runs
-  check   Compile a profile, a package or a .ratio file and print what it is, or why it does not compile
-  test    Run a package's test blocks against Ratio's scripted testing host (no model is called)
-  replay  Run a recorded harness turn of a session again from its tape and say whether it goes as it did (no model is called, no tool runs, and the session does not change)
-  help    Print this message or the help of the given subcommand(s)
+  promotions    Promoted versions, standing ranges and canaried changes, as JSON
+  revert        Go back to a package's previous version. Promoting is only possible in the desktop app
+  list          The packages (built-in, your folders, the ones Imperium ships) and harness profiles, with which one each name runs
+  check         Compile a profile, a package or a .ratio file and print what it is, or why it does not compile
+  test          Run a package's test blocks against Ratio's scripted testing host (no model is called)
+  replay        Run a recorded harness turn of a session again from its tape and say whether it goes as it did (no model is called, no tool runs, and the session does not change)
+  candidates    The candidate changes models proposed to harness packages
+  evidence      One candidate's proposal and the evidence of its newest evaluation
+  evaluate      Ask for a candidate to be evaluated against its package's pinned suite
+  suites        The pinned evaluation suites
+  suite-import  Import and pin an evaluation suite. The file stays where it is, held-out text included
+  help          Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium harness promotions =====
+Promoted versions, standing ranges and canaried changes, as JSON
+
+Usage: imperium harness promotions [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium harness revert =====
+Go back to a package's previous version. Promoting is only possible in the desktop app
+
+Usage: imperium harness revert [OPTIONS] <PACKAGE>
+
+Arguments:
+  <PACKAGE>
+          The package, such as `user:consul`
 
 Options:
       --remote <REMOTE>
@@ -4791,17 +7413,121 @@ Options:
   -h, --help
           Print help
 
+===== imperium harness candidates =====
+The candidate changes models proposed to harness packages
+
+Usage: imperium harness candidates [OPTIONS]
+
+Options:
+      --environment <ENVIRONMENT>
+          The environment's id; without it, the sessions in none
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --json
+          Print the daemon's answer as JSON
+
+  -h, --help
+          Print help
+
+===== imperium harness evidence =====
+One candidate's proposal and the evidence of its newest evaluation
+
+Usage: imperium harness evidence [OPTIONS] <CANDIDATE>
+
+Arguments:
+  <CANDIDATE>
+          The candidate's id
+
+Options:
+      --environment <ENVIRONMENT>
+          
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --json
+          Print the daemon's answer as JSON
+
+  -h, --help
+          Print help
+
+===== imperium harness evaluate =====
+Ask for a candidate to be evaluated against its package's pinned suite
+
+Usage: imperium harness evaluate [OPTIONS] <CANDIDATE>
+
+Arguments:
+  <CANDIDATE>
+          The candidate's id
+
+Options:
+      --environment <ENVIRONMENT>
+          
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium harness suites =====
+The pinned evaluation suites
+
+Usage: imperium harness suites [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium harness suite-import =====
+Import and pin an evaluation suite. The file stays where it is, held-out text included
+
+Usage: imperium harness suite-import [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>
+          The suite file
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
 ===== imperium harness help =====
 Print this message or the help of the given subcommand(s)
 
 Usage: imperium harness help [COMMAND]
 
 Commands:
-  list    The packages (built-in, your folders, the ones Imperium ships) and harness profiles, with which one each name runs
-  check   Compile a profile, a package or a .ratio file and print what it is, or why it does not compile
-  test    Run a package's test blocks against Ratio's scripted testing host (no model is called)
-  replay  Run a recorded harness turn of a session again from its tape and say whether it goes as it did (no model is called, no tool runs, and the session does not change)
-  help    Print this message or the help of the given subcommand(s)
+  promotions    Promoted versions, standing ranges and canaried changes, as JSON
+  revert        Go back to a package's previous version. Promoting is only possible in the desktop app
+  list          The packages (built-in, your folders, the ones Imperium ships) and harness profiles, with which one each name runs
+  check         Compile a profile, a package or a .ratio file and print what it is, or why it does not compile
+  test          Run a package's test blocks against Ratio's scripted testing host (no model is called)
+  replay        Run a recorded harness turn of a session again from its tape and say whether it goes as it did (no model is called, no tool runs, and the session does not change)
+  candidates    The candidate changes models proposed to harness packages
+  evidence      One candidate's proposal and the evidence of its newest evaluation
+  evaluate      Ask for a candidate to be evaluated against its package's pinned suite
+  suites        The pinned evaluation suites
+  suite-import  Import and pin an evaluation suite. The file stays where it is, held-out text included
+  help          Print this message or the help of the given subcommand(s)
+
+===== imperium harness help promotions =====
+Promoted versions, standing ranges and canaried changes, as JSON
+
+Usage: imperium harness help promotions
+
+===== imperium harness help revert =====
+Go back to a package's previous version. Promoting is only possible in the desktop app
+
+Usage: imperium harness help revert
 
 ===== imperium harness help list =====
 The packages (built-in, your folders, the ones Imperium ships) and harness profiles, with which one each name runs
@@ -4822,6 +7548,31 @@ Usage: imperium harness help test
 Run a recorded harness turn of a session again from its tape and say whether it goes as it did (no model is called, no tool runs, and the session does not change)
 
 Usage: imperium harness help replay
+
+===== imperium harness help candidates =====
+The candidate changes models proposed to harness packages
+
+Usage: imperium harness help candidates
+
+===== imperium harness help evidence =====
+One candidate's proposal and the evidence of its newest evaluation
+
+Usage: imperium harness help evidence
+
+===== imperium harness help evaluate =====
+Ask for a candidate to be evaluated against its package's pinned suite
+
+Usage: imperium harness help evaluate
+
+===== imperium harness help suites =====
+The pinned evaluation suites
+
+Usage: imperium harness help suites
+
+===== imperium harness help suite-import =====
+Import and pin an evaluation suite. The file stays where it is, held-out text included
+
+Usage: imperium harness help suite-import
 
 ===== imperium harness help help =====
 Print this message or the help of the given subcommand(s)
@@ -4891,13 +7642,13 @@ Options:
           A text file appended to the root agent's system prompt, after any variant's edits
 
       --flag <KEY=VALUE>
-          A loop flag, `key=value`; repeatable. The flags are listed in docs/03-agent-engine.md: max_steps, effort, auto_compact, auto_compact_at, knowledge, attended, harness, tool_loading, clear_stale_results, result_spill, parallel_reads. For a Ratio harness, `ratio.steps`, `ratio.heap_mb` and `ratio.call_depth` lower a limit of your `ratio.limits` (never raise it), and `ratio.trust` sets what its trust sites do
+          A loop flag, `key=value`; repeatable. The flags are listed in docs/03-agent-engine.md: max_steps, effort, auto_compact, auto_compact_at, knowledge, attended, harness, tool_loading, clear_stale_results, result_spill, parallel_reads, task_scope. For a Ratio harness, `ratio.steps`, `ratio.heap_mb` and `ratio.call_depth` lower a limit of your `ratio.limits` (never raise it), and `ratio.trust` sets what its trust sites do
 
       --subagent-replay <FILE>
           Answer subagents from this recordings file instead of running them (no model calls for subagents). A task file with a `subagent_replay` object is used when this is not given
 
-      --harness <PROFILE|PACKAGE|FILE>
-          Run this Ratio harness as the root agent's loop instead of the native one: a harness profile (`consul`, or one of your agents/ files with `harness: ratio:...`), a package (`user:consul`, `std:default`) or a `.ratio` file. Needs `ratio.enabled` (on by default) in your own configuration. A file under `<config>/harnesses/` has your trust, any other file a project's. With `--print-prompt`, prints the prompt as the harness's entry sees it, its pinned hashes and texts, without calling a model. `--profile` is the same flag
+      --profile <PROFILE|PACKAGE|FILE>
+          Run this Ratio harness as the root agent's loop instead of the native one: a harness profile (`consul`, or one of your agents/ files with `harness: ratio:...`), a package (`user:consul`, `std:default`) or a `.ratio` file. Needs `ratio.enabled` (on by default) in your own configuration. A file under `<config>/harnesses/` has your trust, any other file a project's. With `--print-prompt`, prints the prompt as the harness's entry sees it, its pinned hashes and texts, without calling a model. `--harness` is the old name
 
       --mode <MODE>
           The run's mode, stated explicitly so a scored baseline cannot change with a default: `chat` is the native loop (no `--harness`), `code` runs the Ratio harness `--harness` names, else your code harness (`harness.select`, else `std:default`). Without it the run is a Home run, in chat, unless `--harness` is given. The result's `harness` says which ran: `native` is chat
@@ -4908,10 +7659,10 @@ Options:
       --ratio-tape <FILE>
           Record the harness's turn to this tape file, or replay it from the file (`--ratio-tape-mode`). A replay calls no model and answers every effect from the tape; a tape whose contents changed since it was written is refused
 
-      --subagent-harness <PROFILE|PACKAGE|FILE>
+      --subagent-profile <PROFILE|PACKAGE|FILE>
           The harness every subagent of the run starts with, given as for `--harness` (`native` for the native loop). A harness that `spawn_agent` or an agent file names still wins
 
-      --force-subagent-harness
+      --force-subagent-profile
           Use `--subagent-harness` for every subagent, whatever harness is named for it
 
       --ratio-tape-mode <RATIO_TAPE_MODE>
@@ -4936,6 +7687,9 @@ Options:
           How the agent's tool calls are checked, on top of the user's permission rules and the isolation tier. A call that would ask is always denied: nobody answers. `default` is the most a run gets: `accept_edits` and `full` are lowered to it with a warning
           
           [default: default]
+
+      --allow <RULE>
+          Allow a tool call in this run, in the grammar of `permissions.allow`, for example `Bash(cargo test)` (repeatable). It decides only inside the throwaway sandbox; deny and ask rules still come first
 
       --sandbox <SANDBOX>
           Where the agent's commands run. A headless run never runs a command on this machine, in any permission mode: `auto` runs them in a throwaway sandbox when there is one and refuses them otherwise; `require` refuses the run before any model call when there is none (exit code 4, `sandbox_unavailable`); `none` makes no copy, refuses every command and leaves the folder read-only. The run works in a copy of `--workspace` (secret files left out) that is deleted when the run ends; bubblewrap on Linux is the only backend for commands so far
@@ -4984,6 +7738,26 @@ Options:
       --workflow-pack-dir <PATH>
           Use one trusted local workflow pack for this evaluation
 
+      --escalation <PACKAGE>
+          Let the run ask for escalation (`std:consul_escalation`); never set by configuration
+          
+          [possible values: std:default, std:consul_escalation]
+
+      --fetch-lookup-packs
+          Fetch the lookup packs the run needs; a headless run fetches nothing otherwise
+
+      --suite <FILE>
+          Run a test suite with `--harness` and print its report
+
+      --baseline <FILE>
+          An earlier report to compare with
+
+      --keep-tapes <DIR>
+          Keep the run tapes of the suite here
+
+      --no-wall
+          Leave wall-clock times out of the report
+
   -h, --help
           Print help
 
@@ -5001,6 +7775,614 @@ Options:
 
   -h, --help
           Print help
+
+===== imperium lookup =====
+Manage the offline lookup packs
+
+Usage: imperium lookup [OPTIONS] <COMMAND>
+
+Commands:
+  status   Show the lookup packs and which are installed
+  install  Download and install packs
+  remove   Remove installed packs
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium lookup status =====
+Show the lookup packs and which are installed
+
+Usage: imperium lookup status [OPTIONS]
+
+Options:
+      --json
+          
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium lookup install =====
+Download and install packs
+
+Usage: imperium lookup install [OPTIONS] <PACKS>...
+
+Arguments:
+  <PACKS>...
+          
+
+Options:
+      --accept-licence <LICENCE>
+          A licence you accept, by its name; repeat for each
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium lookup remove =====
+Remove installed packs
+
+Usage: imperium lookup remove [OPTIONS] <PACKS>...
+
+Arguments:
+  <PACKS>...
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium lookup help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium lookup help [COMMAND]
+
+Commands:
+  status   Show the lookup packs and which are installed
+  install  Download and install packs
+  remove   Remove installed packs
+  help     Print this message or the help of the given subcommand(s)
+
+===== imperium lookup help status =====
+Show the lookup packs and which are installed
+
+Usage: imperium lookup help status
+
+===== imperium lookup help install =====
+Download and install packs
+
+Usage: imperium lookup help install
+
+===== imperium lookup help remove =====
+Remove installed packs
+
+Usage: imperium lookup help remove
+
+===== imperium lookup help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium lookup help help
+
+===== imperium cas =====
+Set up the exact calculator
+
+Usage: imperium cas [OPTIONS] <COMMAND>
+
+Commands:
+  status  Show whether the calculator's environment is set up
+  setup   Set up the calculator's environment; asks first and shows the size, source and folder
+  remove  Remove the environment and the approval to set it up
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium cas status =====
+Show whether the calculator's environment is set up
+
+Usage: imperium cas status [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium cas setup =====
+Set up the calculator's environment; asks first and shows the size, source and folder
+
+Usage: imperium cas setup [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --yes
+          Do it without asking
+
+  -h, --help
+          Print help
+
+===== imperium cas remove =====
+Remove the environment and the approval to set it up
+
+Usage: imperium cas remove [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --yes
+          Do it without asking
+
+  -h, --help
+          Print help
+
+===== imperium cas help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium cas help [COMMAND]
+
+Commands:
+  status  Show whether the calculator's environment is set up
+  setup   Set up the calculator's environment; asks first and shows the size, source and folder
+  remove  Remove the environment and the approval to set it up
+  help    Print this message or the help of the given subcommand(s)
+
+===== imperium cas help status =====
+Show whether the calculator's environment is set up
+
+Usage: imperium cas help status
+
+===== imperium cas help setup =====
+Set up the calculator's environment; asks first and shows the size, source and folder
+
+Usage: imperium cas help setup
+
+===== imperium cas help remove =====
+Remove the environment and the approval to set it up
+
+Usage: imperium cas help remove
+
+===== imperium cas help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium cas help help
+
+===== imperium media =====
+Set up local media tools
+
+Usage: imperium media [OPTIONS] <COMMAND>
+
+Commands:
+  setup   Set up the local media sidecar; asks first
+  status  Whether the local media sidecar is set up; downloads nothing
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium media setup =====
+Set up the local media sidecar; asks first
+
+Usage: imperium media setup [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --yes
+          Do it without asking
+
+  -h, --help
+          Print help
+
+===== imperium media status =====
+Whether the local media sidecar is set up; downloads nothing
+
+Usage: imperium media status [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium media help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium media help [COMMAND]
+
+Commands:
+  setup   Set up the local media sidecar; asks first
+  status  Whether the local media sidecar is set up; downloads nothing
+  help    Print this message or the help of the given subcommand(s)
+
+===== imperium media help setup =====
+Set up the local media sidecar; asks first
+
+Usage: imperium media help setup
+
+===== imperium media help status =====
+Whether the local media sidecar is set up; downloads nothing
+
+Usage: imperium media help status
+
+===== imperium media help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium media help help
+
+===== imperium signing =====
+Name the signers of session bundles
+
+Usage: imperium signing [OPTIONS] <COMMAND>
+
+Commands:
+  pin   Name a signer's fingerprint; an empty name removes it
+  pins  List the named signers
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium signing pin =====
+Name a signer's fingerprint; an empty name removes it
+
+Usage: imperium signing pin [OPTIONS] <FINGERPRINT> <NAME>
+
+Arguments:
+  <FINGERPRINT>
+          
+
+  <NAME>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium signing pins =====
+List the named signers
+
+Usage: imperium signing pins [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium signing help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium signing help [COMMAND]
+
+Commands:
+  pin   Name a signer's fingerprint; an empty name removes it
+  pins  List the named signers
+  help  Print this message or the help of the given subcommand(s)
+
+===== imperium signing help pin =====
+Name a signer's fingerprint; an empty name removes it
+
+Usage: imperium signing help pin
+
+===== imperium signing help pins =====
+List the named signers
+
+Usage: imperium signing help pins
+
+===== imperium signing help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium signing help help
+
+===== imperium team =====
+Share settings with a team
+
+Usage: imperium team [OPTIONS] <COMMAND>
+
+Commands:
+  join      Join the team whose repository is at a URL
+  accept    Accept the team's pending changes
+  leave     Leave the team
+  bind      Bind one of the team's environment templates to folders on this computer
+  push      Publish your changes to the team
+  ignore    Turn a team rule off on this computer (see `status` for the rules)
+  unignore  Turn an ignored team rule back on
+  pull      Fetch the team's changes
+  status    Show the team, its rules and notices
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium team join =====
+Join the team whose repository is at a URL
+
+Usage: imperium team join [OPTIONS] <URL>
+
+Arguments:
+  <URL>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium team accept =====
+Accept the team's pending changes
+
+Usage: imperium team accept [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium team leave =====
+Leave the team
+
+Usage: imperium team leave [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium team bind =====
+Bind one of the team's environment templates to folders on this computer
+
+Usage: imperium team bind [OPTIONS] <TEMPLATE>
+
+Arguments:
+  <TEMPLATE>
+          
+
+Options:
+      --folder <NAME=PATH>
+          A folder of the template and where it is here; repeat for each
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium team push =====
+Publish your changes to the team
+
+Usage: imperium team push [OPTIONS] --message <MESSAGE>
+
+Options:
+  -m, --message <MESSAGE>
+          
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --dry-run
+          Show what would be published without publishing it
+
+  -h, --help
+          Print help
+
+===== imperium team ignore =====
+Turn a team rule off on this computer (see `status` for the rules)
+
+Usage: imperium team ignore [OPTIONS] <SPELLING> <ACTION> <TOOL> [PATTERN]
+
+Arguments:
+  <SPELLING>
+          `rules` or `lists`
+
+  <ACTION>
+          `allow`, `ask` or `deny`
+
+  <TOOL>
+          
+
+  [PATTERN]
+          [default: ""]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium team unignore =====
+Turn an ignored team rule back on
+
+Usage: imperium team unignore [OPTIONS] <SPELLING> <ACTION> <TOOL> [PATTERN]
+
+Arguments:
+  <SPELLING>
+          `rules` or `lists`
+
+  <ACTION>
+          `allow`, `ask` or `deny`
+
+  <TOOL>
+          
+
+  [PATTERN]
+          [default: ""]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium team pull =====
+Fetch the team's changes
+
+Usage: imperium team pull [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium team status =====
+Show the team, its rules and notices
+
+Usage: imperium team status [OPTIONS]
+
+Options:
+      --json
+          
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium team help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium team help [COMMAND]
+
+Commands:
+  join      Join the team whose repository is at a URL
+  accept    Accept the team's pending changes
+  leave     Leave the team
+  bind      Bind one of the team's environment templates to folders on this computer
+  push      Publish your changes to the team
+  ignore    Turn a team rule off on this computer (see `status` for the rules)
+  unignore  Turn an ignored team rule back on
+  pull      Fetch the team's changes
+  status    Show the team, its rules and notices
+  help      Print this message or the help of the given subcommand(s)
+
+===== imperium team help join =====
+Join the team whose repository is at a URL
+
+Usage: imperium team help join
+
+===== imperium team help accept =====
+Accept the team's pending changes
+
+Usage: imperium team help accept
+
+===== imperium team help leave =====
+Leave the team
+
+Usage: imperium team help leave
+
+===== imperium team help bind =====
+Bind one of the team's environment templates to folders on this computer
+
+Usage: imperium team help bind
+
+===== imperium team help push =====
+Publish your changes to the team
+
+Usage: imperium team help push
+
+===== imperium team help ignore =====
+Turn a team rule off on this computer (see `status` for the rules)
+
+Usage: imperium team help ignore
+
+===== imperium team help unignore =====
+Turn an ignored team rule back on
+
+Usage: imperium team help unignore
+
+===== imperium team help pull =====
+Fetch the team's changes
+
+Usage: imperium team help pull
+
+===== imperium team help status =====
+Show the team, its rules and notices
+
+Usage: imperium team help status
+
+===== imperium team help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium team help help
+
+===== imperium update =====
+Check for and install a newer Imperium
+
+Usage: imperium update [OPTIONS]
+
+Options:
+      --check
+          Only print the installed and latest versions; change nothing
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --channel <CHANNEL>
+          Release channel; defaults to the `update.channel` setting
+          
+          [possible values: stable, experimental]
+
+      --rollback
+          Go back to the version installed before the last update
+
+  -h, --help
+          Print help
+
+Channels: `stable` and `experimental`. Without --channel the `update.channel` setting applies, and without that the channel the installed version names. Within a channel a lower version is never installed.
+
+Before the swap a running daemon writes its handoff snapshot and stops. The new daemon must answer within 60 seconds, or the previous files are restored, the old daemon is started again and the command fails. `--rollback` goes back to the files the last update replaced.
+
+With --check the exit status is 0 when up to date, 10 when an update is available and 1 on an error.
+
+Only an install from a CLI archive can update itself: update a deb or rpm with the package manager, and a desktop install from the app.
 
 ===== imperium pet =====
 Show the daemon's pet in this terminal, in step with the desktop: `p` pats it, `h` hides or shows it, `q` leaves (where keys are read a line at a time, press Enter after each). When the output is not a terminal, one line is printed for each change
@@ -5081,13 +8463,14 @@ Commands:
   memory       Your global memories. (An environment's notes are its Memory.md.)
   api          The OpenAI-compatible API other tools use your models through
   phone        Paired phones
-  pool         The machine pool: pair your own computers on your local network, list them and revoke them
+  pool         The machine pool: pair your own computers on your local network, see and revoke them, and let this one take work
   cloud        Imperium Cloud: one key and one prepaid balance for hosted models (optional)
   remote       Remote hosts: over SSH, or a server's TLS listener
   server       The server package: facts about this machine's server daemon
   daemon       The daemon itself
   limits       Resource caps on every process Imperium starts
   permissions  What agents may do without asking: how saved permission rules convert to Claude Code's rule lists
+  auto-mode    The rules version 2 of the auto-mode classifier judges by, as JSON
   sandbox      The throwaway sandbox: run one command in a disposable copy of a folder
   env          Environments: named sets of folders sessions work in
   workspaces   Environments' working folders: each one's `Memory.md` and its sessions' scratch folders
@@ -5105,6 +8488,12 @@ Commands:
   harness      Ratio harnesses: list the packages and profiles a session can run, check one, run its tests, or replay a session's recorded turn. Read-only: packages are files under your configuration's harnesses folder
   run          Run one task through the real agent loop without the daemon or the desktop, against any OpenAI-compatible model endpoint, and print the result (transcript, plan, token and cost ledger, exit reason) as JSON: the harness evaluations run through. With `--print-prompt` it prints the resolved system prompt and tool schemas instead, without calling a model. Exit code 0 when the agent finished its turn, 3 when the run stopped early (a ceiling, the step limit, a timeout or a model error), 4 when `--sandbox require` found no throwaway sandbox, 1 when it could not run. A headless run never starts a command on this machine
   resources    CPU, GPU, RAM, and VRAM usage, the local models loaded, and the endpoints sessions use
+  lookup       Manage the offline lookup packs
+  cas          Set up the exact calculator
+  media        Set up local media tools
+  signing      Name the signers of session bundles
+  team         Share settings with a team
+  update       Check for and install a newer Imperium
   pet          Show the daemon's pet in this terminal, in step with the desktop: `p` pats it, `h` hides or shows it, `q` leaves (where keys are read a line at a time, press Enter after each). When the output is not a terminal, one line is printed for each change
   help         Print this message or the help of the given subcommand(s)
 
@@ -5129,6 +8518,14 @@ Commands:
   archive           Archive a session: it stops, keeps its history, and does not resume after a restart
   unarchive         Resume an archived session
   export            Export a session's transcript (messages, tool calls, subagents, files), also an archived session's: Markdown or JSON, to a file or standard output
+  bundle            Preview a session's redacted copy to share and, with --yes, make it: one `.imperium-session` file with secrets, this computer's folders, personal names and saved memories replaced
+  import            Store a bundle as a new, archived, read-only session
+  fork              Start a new session from an imported one, with the environment's folders, permissions and model. The imported session stays read-only
+  continue-on       Hand a session over to another computer connected with `imperium remote connect`
+  bring-back        Bring a handed-over session back to this computer
+  returned-files    Show what the files that came back would change in your folder, and apply them
+  forget-copy       Give up the copy left on a computer that is gone for good. Nothing is erased there
+  bundle-remove     Delete a bundle that is still on the daemon's machine, by its file name
   delete            Stop and forget a session so it does not continue after a restart
 
 ===== imperium help session prepare-envelope =====
@@ -5156,6 +8553,46 @@ Export a session's transcript (messages, tool calls, subagents, files), also an 
 
 Usage: imperium help session export
 
+===== imperium help session bundle =====
+Preview a session's redacted copy to share and, with --yes, make it: one `.imperium-session` file with secrets, this computer's folders, personal names and saved memories replaced
+
+Usage: imperium help session bundle
+
+===== imperium help session import =====
+Store a bundle as a new, archived, read-only session
+
+Usage: imperium help session import
+
+===== imperium help session fork =====
+Start a new session from an imported one, with the environment's folders, permissions and model. The imported session stays read-only
+
+Usage: imperium help session fork
+
+===== imperium help session continue-on =====
+Hand a session over to another computer connected with `imperium remote connect`
+
+Usage: imperium help session continue-on
+
+===== imperium help session bring-back =====
+Bring a handed-over session back to this computer
+
+Usage: imperium help session bring-back
+
+===== imperium help session returned-files =====
+Show what the files that came back would change in your folder, and apply them
+
+Usage: imperium help session returned-files
+
+===== imperium help session forget-copy =====
+Give up the copy left on a computer that is gone for good. Nothing is erased there
+
+Usage: imperium help session forget-copy
+
+===== imperium help session bundle-remove =====
+Delete a bundle that is still on the daemon's machine, by its file name
+
+Usage: imperium help session bundle-remove
+
 ===== imperium help session delete =====
 Stop and forget a session so it does not continue after a restart
 
@@ -5167,11 +8604,16 @@ Inspect configuration
 Usage: imperium help config [COMMAND]
 
 Commands:
-  explain  Show a setting's effective value and which layer set it
-  set      Set a setting in your config file, such as `imperium config set policy.personality luxion`. Keys are those in the desktop Settings window (docs/10-configuration.md). With a daemon running the change goes through it, so settings it applies at once take effect
-  unset    Remove a setting from your config file, so its default applies
-  changes  List the changes agents made to the app config (model cards, installed and removed mods, plugins, and skills), newest first
-  undo     Undo a change listed by `imperium config changes`
+  explain    Show a setting's effective value and which layer set it
+  set        Set a setting in your config file, such as `imperium config set policy.personality luxion`. Keys are those in the desktop Settings window (docs/10-configuration.md). With a daemon running the change goes through it, so settings it applies at once take effect
+  unset      Remove a setting from your config file, so its default applies
+  changes    List the changes agents made to the app config (model cards, installed and removed mods, plugins, and skills), newest first
+  export     Write your shareable settings as text
+  import     Turn exported settings into proposals for you to accept
+  proposals  List the proposals waiting for your yes
+  accept     Accept a proposal
+  decline    Decline a proposal
+  undo       Undo a change listed by `imperium config changes`
 
 ===== imperium help config explain =====
 Show a setting's effective value and which layer set it
@@ -5192,6 +8634,31 @@ Usage: imperium help config unset
 List the changes agents made to the app config (model cards, installed and removed mods, plugins, and skills), newest first
 
 Usage: imperium help config changes
+
+===== imperium help config export =====
+Write your shareable settings as text
+
+Usage: imperium help config export
+
+===== imperium help config import =====
+Turn exported settings into proposals for you to accept
+
+Usage: imperium help config import
+
+===== imperium help config proposals =====
+List the proposals waiting for your yes
+
+Usage: imperium help config proposals
+
+===== imperium help config accept =====
+Accept a proposal
+
+Usage: imperium help config accept
+
+===== imperium help config decline =====
+Decline a proposal
+
+Usage: imperium help config decline
 
 ===== imperium help config undo =====
 Undo a change listed by `imperium config changes`
@@ -5338,6 +8805,7 @@ Usage: imperium help secret [COMMAND]
 Commands:
   set     Store a secret. The value is read from standard input, or prompted for without echo
   delete  Remove a secret
+  rekey   Change the key or passphrase of the encrypted secret file (only where there is no OS keychain)
 
 ===== imperium help secret set =====
 Store a secret. The value is read from standard input, or prompted for without echo
@@ -5349,6 +8817,11 @@ Remove a secret
 
 Usage: imperium help secret delete
 
+===== imperium help secret rekey =====
+Change the key or passphrase of the encrypted secret file (only where there is no OS keychain)
+
+Usage: imperium help secret rekey
+
 ===== imperium help models =====
 Local models: the configured model folders, and downloads from Hugging Face
 
@@ -5356,6 +8829,7 @@ Usage: imperium help models [COMMAND]
 
 Commands:
   local    List GGUF models in models.folders, whether each fits in memory, and what is loaded
+  check    Check a downloaded model: its file, template and a short trial
   unload   Unload an idle local model now, freeing its memory
   files    List the quantisations a Hugging Face repository offers, with sizes and whether each fits this machine
   pull     Download a model from Hugging Face into models.download_dir, showing progress
@@ -5370,6 +8844,11 @@ Commands:
 List GGUF models in models.folders, whether each fits in memory, and what is loaded
 
 Usage: imperium help models local
+
+===== imperium help models check =====
+Check a downloaded model: its file, template and a short trial
+
+Usage: imperium help models check
 
 ===== imperium help models unload =====
 Unload an idle local model now, freeing its memory
@@ -5448,10 +8927,14 @@ Your global memories. (An environment's notes are its Memory.md.)
 Usage: imperium help memory [COMMAND]
 
 Commands:
-  list    List your global memories
-  search  Find memories relevant to a query
-  show    Show one memory
-  forget  Delete a memory
+  list         List your global memories
+  search       Find memories relevant to a query
+  show         Show one memory
+  history      Show the history of an entry
+  restore      Restore an entry to an earlier revision
+  consolidate  Consolidate your memories now
+  overlay      Changes a branch has waiting over your memories
+  forget       Delete a memory
 
 ===== imperium help memory list =====
 List your global memories
@@ -5467,6 +8950,46 @@ Usage: imperium help memory search
 Show one memory
 
 Usage: imperium help memory show
+
+===== imperium help memory history =====
+Show the history of an entry
+
+Usage: imperium help memory history
+
+===== imperium help memory restore =====
+Restore an entry to an earlier revision
+
+Usage: imperium help memory restore
+
+===== imperium help memory consolidate =====
+Consolidate your memories now
+
+Usage: imperium help memory consolidate
+
+===== imperium help memory overlay =====
+Changes a branch has waiting over your memories
+
+Usage: imperium help memory overlay [COMMAND]
+
+Commands:
+  list   List the waiting changes of a branch
+  apply  Apply one change, or every one, to your memory
+  drop   Discard one change, or every one
+
+===== imperium help memory overlay list =====
+List the waiting changes of a branch
+
+Usage: imperium help memory overlay list
+
+===== imperium help memory overlay apply =====
+Apply one change, or every one, to your memory
+
+Usage: imperium help memory overlay apply
+
+===== imperium help memory overlay drop =====
+Discard one change, or every one
+
+Usage: imperium help memory overlay drop
 
 ===== imperium help memory forget =====
 Delete a memory
@@ -5519,6 +9042,7 @@ Usage: imperium help phone [COMMAND]
 
 Commands:
   pair     Show a one-time code for pairing a phone
+  away     Remote access through the relay: off unless you turn it on
   devices  List paired phones
   revoke   Unpair a phone
 
@@ -5526,6 +9050,31 @@ Commands:
 Show a one-time code for pairing a phone
 
 Usage: imperium help phone pair
+
+===== imperium help phone away =====
+Remote access through the relay: off unless you turn it on
+
+Usage: imperium help phone away [COMMAND]
+
+Commands:
+  on      Let paired phones reach this computer through the relay
+  off     Close the relay link
+  status  Say whether remote access is on
+
+===== imperium help phone away on =====
+Let paired phones reach this computer through the relay
+
+Usage: imperium help phone away on
+
+===== imperium help phone away off =====
+Close the relay link
+
+Usage: imperium help phone away off
+
+===== imperium help phone away status =====
+Say whether remote access is on
+
+Usage: imperium help phone away status
 
 ===== imperium help phone devices =====
 List paired phones
@@ -5538,14 +9087,16 @@ Unpair a phone
 Usage: imperium help phone revoke
 
 ===== imperium help pool =====
-The machine pool: pair your own computers on your local network, list them and revoke them
+The machine pool: pair your own computers on your local network, see and revoke them, and let this one take work
 
 Usage: imperium help pool [COMMAND]
 
 Commands:
   pair    Without a code: show one, on the computer that will take work, and wait for it to be used. With the code: enter it, on the computer that will send work
   peers   List paired computers
+  status  Show the computers this one sends work to: whether each is connected, and what it reports
   revoke  Take back a pairing: both directions, or the one named with --right
+  worker  Worker mode: whether this computer answers the paired ones that may send it work
 
 ===== imperium help pool pair =====
 Without a code: show one, on the computer that will take work, and wait for it to be used. With the code: enter it, on the computer that will send work
@@ -5557,10 +9108,52 @@ List paired computers
 
 Usage: imperium help pool peers
 
+===== imperium help pool status =====
+Show the computers this one sends work to: whether each is connected, and what it reports
+
+Usage: imperium help pool status
+
 ===== imperium help pool revoke =====
 Take back a pairing: both directions, or the one named with --right
 
 Usage: imperium help pool revoke
+
+===== imperium help pool worker =====
+Worker mode: whether this computer answers the paired ones that may send it work
+
+Usage: imperium help pool worker [COMMAND]
+
+Commands:
+  on      Listen for the paired computers. Off until you run this
+  off     Stop listening and close the connections
+  pause   Take no work until resumed; paired computers stay connected
+  resume  Take work again
+  status  Show whether worker mode is on and whether this computer takes work now
+
+===== imperium help pool worker on =====
+Listen for the paired computers. Off until you run this
+
+Usage: imperium help pool worker on
+
+===== imperium help pool worker off =====
+Stop listening and close the connections
+
+Usage: imperium help pool worker off
+
+===== imperium help pool worker pause =====
+Take no work until resumed; paired computers stay connected
+
+Usage: imperium help pool worker pause
+
+===== imperium help pool worker resume =====
+Take work again
+
+Usage: imperium help pool worker resume
+
+===== imperium help pool worker status =====
+Show whether worker mode is on and whether this computer takes work now
+
+Usage: imperium help pool worker status
 
 ===== imperium help cloud =====
 Imperium Cloud: one key and one prepaid balance for hosted models (optional)
@@ -5630,12 +9223,56 @@ The server package: facts about this machine's server daemon
 Usage: imperium help server [COMMAND]
 
 Commands:
-  info  Show where this machine's server daemon listens: the socket folder, and whether its endpoint file is there. Reads this machine's files only (so not with --remote); starts nothing
+  info          Show where this machine's server daemon listens: the socket folder, and whether its endpoint file is there. Reads this machine's files only (so not with --remote); starts nothing
+  handover      Settle conversations handed to this server, from its own shell (not with --remote)
+  phone-pair    Pair a phone with this server, from its own shell (not with --remote). The phone listener (`phone.bind`) must be on in the server's configuration file
+  phone-list    List the phones paired with this server
+  phone-unpair  Unpair a phone from this server
 
 ===== imperium help server info =====
 Show where this machine's server daemon listens: the socket folder, and whether its endpoint file is there. Reads this machine's files only (so not with --remote); starts nothing
 
 Usage: imperium help server info
+
+===== imperium help server handover =====
+Settle conversations handed to this server, from its own shell (not with --remote)
+
+Usage: imperium help server handover [COMMAND]
+
+Commands:
+  list   Show the hand-over records
+  keep   Go on with a handed-over conversation here, as a branch with a new id
+  erase  Erase a handed-over conversation here, after typing its id again
+
+===== imperium help server handover list =====
+Show the hand-over records
+
+Usage: imperium help server handover list
+
+===== imperium help server handover keep =====
+Go on with a handed-over conversation here, as a branch with a new id
+
+Usage: imperium help server handover keep
+
+===== imperium help server handover erase =====
+Erase a handed-over conversation here, after typing its id again
+
+Usage: imperium help server handover erase
+
+===== imperium help server phone-pair =====
+Pair a phone with this server, from its own shell (not with --remote). The phone listener (`phone.bind`) must be on in the server's configuration file
+
+Usage: imperium help server phone-pair
+
+===== imperium help server phone-list =====
+List the phones paired with this server
+
+Usage: imperium help server phone-list
+
+===== imperium help server phone-unpair =====
+Unpair a phone from this server
+
+Usage: imperium help server phone-unpair
 
 ===== imperium help daemon =====
 The daemon itself
@@ -5687,6 +9324,31 @@ How the caps are enforced here (`cgroup`, `rlimit + poll`, `job` or `poll`), the
 
 Usage: imperium help limits status
 
+===== imperium help hooks =====
+Approve the hooks whose explicit allow may skip a question
+
+Usage: imperium help hooks [COMMAND]
+
+Commands:
+  approve  Approve a hook's command line as your config.toml has it
+  list     List the approved definitions
+  revoke   Remove approvals by the start of their hash
+
+===== imperium help hooks approve =====
+Approve a hook's command line as your config.toml has it
+
+Usage: imperium help hooks approve
+
+===== imperium help hooks list =====
+List the approved definitions
+
+Usage: imperium help hooks list
+
+===== imperium help hooks revoke =====
+Remove approvals by the start of their hash
+
+Usage: imperium help hooks revoke
+
 ===== imperium help permissions =====
 What agents may do without asking: how saved permission rules convert to Claude Code's rule lists
 
@@ -5699,6 +9361,52 @@ Commands:
 Show how your saved permission rules convert to Claude Code's allow, ask and deny lists, which allow rules are held for review, what each repository's files add, and every change to what runs unasked. Reads your configuration and writes nothing
 
 Usage: imperium help permissions migrate
+
+===== imperium help permissions trust =====
+Show a repository's allow rules and, once you agree, let them decide
+
+Usage: imperium help permissions trust
+
+===== imperium help permissions revoke =====
+Stop trusting a repository's allow rules
+
+Usage: imperium help permissions revoke
+
+===== imperium help permissions list =====
+List the repositories you trust
+
+Usage: imperium help permissions list
+
+===== imperium help auto-mode =====
+The rules version 2 of the auto-mode classifier judges by, as JSON
+
+Usage: imperium help auto-mode [COMMAND]
+
+Commands:
+  defaults  Print the built-in rules
+  config    Print the rules your configuration makes of them, and which version decides
+  replay    Count what versions 1 and 2 would have asked about in recorded calls. Nothing runs
+  eval      Judge labelled cases and print the error rates
+
+===== imperium help auto-mode defaults =====
+Print the built-in rules
+
+Usage: imperium help auto-mode defaults
+
+===== imperium help auto-mode config =====
+Print the rules your configuration makes of them, and which version decides
+
+Usage: imperium help auto-mode config
+
+===== imperium help auto-mode replay =====
+Count what versions 1 and 2 would have asked about in recorded calls. Nothing runs
+
+Usage: imperium help auto-mode replay
+
+===== imperium help auto-mode eval =====
+Judge labelled cases and print the error rates
+
+Usage: imperium help auto-mode eval
 
 ===== imperium help sandbox =====
 The throwaway sandbox: run one command in a disposable copy of a folder
@@ -5796,6 +9504,16 @@ Commands:
   start        Start one of the agent's suggestions as a session
   dismiss      Dismiss one of the agent's suggestions
   review       Ask the agent to review its environment now (it needs initiative turned on)
+  send         Send an agent a message
+  status       Show where an agent stands; exits 1 when it is blocked or not running
+  pause        Stop an agent taking new work
+  resume       Let a paused agent work again
+  restart      Restart an agent
+  restore      Bring back a deleted agent; without a name, list the deleted ones
+  continue     Go on with work of an agent that restarts interrupted
+  discard      Drop work of an agent that restarts interrupted
+  fresh        Start the agent on a fresh conversation
+  notes        An agent's notes
 
 ===== imperium help env agent list =====
 List the environment's persistent agents
@@ -5841,6 +9559,76 @@ Usage: imperium help env agent dismiss
 Ask the agent to review its environment now (it needs initiative turned on)
 
 Usage: imperium help env agent review
+
+===== imperium help env agent send =====
+Send an agent a message
+
+Usage: imperium help env agent send
+
+===== imperium help env agent status =====
+Show where an agent stands; exits 1 when it is blocked or not running
+
+Usage: imperium help env agent status
+
+===== imperium help env agent pause =====
+Stop an agent taking new work
+
+Usage: imperium help env agent pause
+
+===== imperium help env agent resume =====
+Let a paused agent work again
+
+Usage: imperium help env agent resume
+
+===== imperium help env agent restart =====
+Restart an agent
+
+Usage: imperium help env agent restart
+
+===== imperium help env agent restore =====
+Bring back a deleted agent; without a name, list the deleted ones
+
+Usage: imperium help env agent restore
+
+===== imperium help env agent continue =====
+Go on with work of an agent that restarts interrupted
+
+Usage: imperium help env agent continue
+
+===== imperium help env agent discard =====
+Drop work of an agent that restarts interrupted
+
+Usage: imperium help env agent discard
+
+===== imperium help env agent fresh =====
+Start the agent on a fresh conversation
+
+Usage: imperium help env agent fresh
+
+===== imperium help env agent notes =====
+An agent's notes
+
+Usage: imperium help env agent notes [COMMAND]
+
+Commands:
+  show   Show the notes
+  edit   Add a note, or change the one given by `--entry`
+  clear  Delete all of an agent's notes
+
+===== imperium help env agent notes show =====
+Show the notes
+
+Usage: imperium help env agent notes show
+
+===== imperium help env agent notes edit =====
+Add a note, or change the one given by `--entry`
+
+Usage: imperium help env agent notes edit
+
+===== imperium help env agent notes clear =====
+Delete all of an agent's notes
+
+Usage: imperium help env agent notes clear
 
 ===== imperium help workspaces =====
 Environments' working folders: each one's `Memory.md` and its sessions' scratch folders
@@ -5944,18 +9732,84 @@ Scheduled tasks the daemon runs
 Usage: imperium help schedule [COMMAND]
 
 Commands:
-  list  List schedules with their next and last runs
-  run   Run a schedule now
+  list       List schedules with their next and last runs
+  add        Create a schedule
+  edit       Change a schedule
+  show       Show one schedule
+  enable     Turn a schedule on
+  disable    Turn a schedule off
+  delete     Delete a schedule
+  run        Run a schedule now
+  runs       List the runs of a schedule
+  stop       Stop a running scheduled task
+  pause-all  Pause every schedule
+  resume     Resume the schedules after `pause-all`
+  approve    Approve a schedule so it may start
 
 ===== imperium help schedule list =====
 List schedules with their next and last runs
 
 Usage: imperium help schedule list
 
+===== imperium help schedule add =====
+Create a schedule
+
+Usage: imperium help schedule add
+
+===== imperium help schedule edit =====
+Change a schedule
+
+Usage: imperium help schedule edit
+
+===== imperium help schedule show =====
+Show one schedule
+
+Usage: imperium help schedule show
+
+===== imperium help schedule enable =====
+Turn a schedule on
+
+Usage: imperium help schedule enable
+
+===== imperium help schedule disable =====
+Turn a schedule off
+
+Usage: imperium help schedule disable
+
+===== imperium help schedule delete =====
+Delete a schedule
+
+Usage: imperium help schedule delete
+
 ===== imperium help schedule run =====
 Run a schedule now
 
 Usage: imperium help schedule run
+
+===== imperium help schedule runs =====
+List the runs of a schedule
+
+Usage: imperium help schedule runs
+
+===== imperium help schedule stop =====
+Stop a running scheduled task
+
+Usage: imperium help schedule stop
+
+===== imperium help schedule pause-all =====
+Pause every schedule
+
+Usage: imperium help schedule pause-all
+
+===== imperium help schedule resume =====
+Resume the schedules after `pause-all`
+
+Usage: imperium help schedule resume
+
+===== imperium help schedule approve =====
+Approve a schedule so it may start
+
+Usage: imperium help schedule approve
 
 ===== imperium help workflow =====
 Workflow packs and context retrieval
@@ -5964,11 +9818,47 @@ Usage: imperium help workflow [COMMAND]
 
 Commands:
   resolve  Show the load manifest an agent in a role would get for a task
+  list     List the workflows that can be run
+  run      Run a workflow
+  status   Show a workflow run
+  resume   Continue a stopped run
+  stop     Stop a run
+  approve  Approve a package's hash so it can run
 
 ===== imperium help workflow resolve =====
 Show the load manifest an agent in a role would get for a task
 
 Usage: imperium help workflow resolve
+
+===== imperium help workflow list =====
+List the workflows that can be run
+
+Usage: imperium help workflow list
+
+===== imperium help workflow run =====
+Run a workflow
+
+Usage: imperium help workflow run
+
+===== imperium help workflow status =====
+Show a workflow run
+
+Usage: imperium help workflow status
+
+===== imperium help workflow resume =====
+Continue a stopped run
+
+Usage: imperium help workflow resume
+
+===== imperium help workflow stop =====
+Stop a run
+
+Usage: imperium help workflow stop
+
+===== imperium help workflow approve =====
+Approve a package's hash so it can run
+
+Usage: imperium help workflow approve
 
 ===== imperium help pack =====
 Policy pack updates: fetch a pack from a source you added, read what changed in plain words, and accept or reject it. Nothing is applied until you accept
@@ -6030,8 +9920,9 @@ Commands:
   status      Show whether llama-server runs and sees the GPU, and what to do when it does not; also whether a newer llama.cpp is available (looked for at most once a day)
   candidates  List the llama-server executables found on this machine, including unpacked downloads in the home and Downloads folders. None is run until you adopt one with `imperium runtime use <path>` or `imperium config set runtime.llamacpp.custom_path <path>`
   use         Use an existing llama-server (runtime.llamacpp.custom_path), or with `--build` an installed llama.cpp build (a rollback to the one kept before an update); with neither, go back to the installed runtime
+  whisper     The managed `whisper-server` for dictation on this computer, from github.com/ggml-org/whisper.cpp. Nothing is downloaded unless you confirm
   vllm        The managed vLLM environment for Hugging Face model folders (`vllm:<id>`). Nothing is downloaded unless you run `setup` and confirm
-  ncm         The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet: build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH or downloaded
+  ncm         The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
 
 ===== imperium help runtime install =====
 Download llama.cpp's latest release for this machine from github.com/ggml-org/llama.cpp, verified against the release's SHA-256 digests; falls back to the next build (CUDA 13, CUDA 12, Vulkan, CPU) when one does not run here, and to Imperium's pinned release when the latest has no build that runs. Shows the size and asks first
@@ -6057,6 +9948,31 @@ Usage: imperium help runtime candidates
 Use an existing llama-server (runtime.llamacpp.custom_path), or with `--build` an installed llama.cpp build (a rollback to the one kept before an update); with neither, go back to the installed runtime
 
 Usage: imperium help runtime use
+
+===== imperium help runtime whisper =====
+The managed `whisper-server` for dictation on this computer, from github.com/ggml-org/whisper.cpp. Nothing is downloaded unless you confirm
+
+Usage: imperium help runtime whisper [COMMAND]
+
+Commands:
+  install  Install the pinned release, verified against its SHA-256 digest. Shows the source and size and asks first
+  update   Update to the newest release that has a build for this computer
+  status   Show the installed release and the binary in use
+
+===== imperium help runtime whisper install =====
+Install the pinned release, verified against its SHA-256 digest. Shows the source and size and asks first
+
+Usage: imperium help runtime whisper install
+
+===== imperium help runtime whisper update =====
+Update to the newest release that has a build for this computer
+
+Usage: imperium help runtime whisper update
+
+===== imperium help runtime whisper status =====
+Show the installed release and the binary in use
+
+Usage: imperium help runtime whisper status
 
 ===== imperium help runtime vllm =====
 The managed vLLM environment for Hugging Face model folders (`vllm:<id>`). Nothing is downloaded unless you run `setup` and confirm
@@ -6084,18 +10000,36 @@ Remove the managed environment (its folder, or the Docker image)
 Usage: imperium help runtime vllm remove
 
 ===== imperium help runtime ncm =====
-The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet: build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH or downloaded
+The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
 
 Usage: imperium help runtime ncm [COMMAND]
 
 Commands:
-  use     Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
-  status  Show the approved ncm-server and whether its copy is intact
+  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+  install  Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+  update   Replace the installed release with the pinned one, at a terminal
+  remove   Remove the installed release, at a terminal. A build you approved with `use` stays
+  status   Show the approved ncm-server and whether its copy is intact
 
 ===== imperium help runtime ncm use =====
 Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
 
 Usage: imperium help runtime ncm use
+
+===== imperium help runtime ncm install =====
+Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+
+Usage: imperium help runtime ncm install
+
+===== imperium help runtime ncm update =====
+Replace the installed release with the pinned one, at a terminal
+
+Usage: imperium help runtime ncm update
+
+===== imperium help runtime ncm remove =====
+Remove the installed release, at a terminal. A build you approved with `use` stays
+
+Usage: imperium help runtime ncm remove
 
 ===== imperium help runtime ncm status =====
 Show the approved ncm-server and whether its copy is intact
@@ -6190,10 +10124,27 @@ Ratio harnesses: list the packages and profiles a session can run, check one, ru
 Usage: imperium help harness [COMMAND]
 
 Commands:
-  list    The packages (built-in, your folders, the ones Imperium ships) and harness profiles, with which one each name runs
-  check   Compile a profile, a package or a .ratio file and print what it is, or why it does not compile
-  test    Run a package's test blocks against Ratio's scripted testing host (no model is called)
-  replay  Run a recorded harness turn of a session again from its tape and say whether it goes as it did (no model is called, no tool runs, and the session does not change)
+  promotions    Promoted versions, standing ranges and canaried changes, as JSON
+  revert        Go back to a package's previous version. Promoting is only possible in the desktop app
+  list          The packages (built-in, your folders, the ones Imperium ships) and harness profiles, with which one each name runs
+  check         Compile a profile, a package or a .ratio file and print what it is, or why it does not compile
+  test          Run a package's test blocks against Ratio's scripted testing host (no model is called)
+  replay        Run a recorded harness turn of a session again from its tape and say whether it goes as it did (no model is called, no tool runs, and the session does not change)
+  candidates    The candidate changes models proposed to harness packages
+  evidence      One candidate's proposal and the evidence of its newest evaluation
+  evaluate      Ask for a candidate to be evaluated against its package's pinned suite
+  suites        The pinned evaluation suites
+  suite-import  Import and pin an evaluation suite. The file stays where it is, held-out text included
+
+===== imperium help harness promotions =====
+Promoted versions, standing ranges and canaried changes, as JSON
+
+Usage: imperium help harness promotions
+
+===== imperium help harness revert =====
+Go back to a package's previous version. Promoting is only possible in the desktop app
+
+Usage: imperium help harness revert
 
 ===== imperium help harness list =====
 The packages (built-in, your folders, the ones Imperium ships) and harness profiles, with which one each name runs
@@ -6215,6 +10166,31 @@ Run a recorded harness turn of a session again from its tape and say whether it 
 
 Usage: imperium help harness replay
 
+===== imperium help harness candidates =====
+The candidate changes models proposed to harness packages
+
+Usage: imperium help harness candidates
+
+===== imperium help harness evidence =====
+One candidate's proposal and the evidence of its newest evaluation
+
+Usage: imperium help harness evidence
+
+===== imperium help harness evaluate =====
+Ask for a candidate to be evaluated against its package's pinned suite
+
+Usage: imperium help harness evaluate
+
+===== imperium help harness suites =====
+The pinned evaluation suites
+
+Usage: imperium help harness suites
+
+===== imperium help harness suite-import =====
+Import and pin an evaluation suite. The file stays where it is, held-out text included
+
+Usage: imperium help harness suite-import
+
 ===== imperium help run =====
 Run one task through the real agent loop without the daemon or the desktop, against any OpenAI-compatible model endpoint, and print the result (transcript, plan, token and cost ledger, exit reason) as JSON: the harness evaluations run through. With `--print-prompt` it prints the resolved system prompt and tool schemas instead, without calling a model. Exit code 0 when the agent finished its turn, 3 when the run stopped early (a ceiling, the step limit, a timeout or a model error), 4 when `--sandbox require` found no throwaway sandbox, 1 when it could not run. A headless run never starts a command on this machine
 
@@ -6224,6 +10200,160 @@ Usage: imperium help run
 CPU, GPU, RAM, and VRAM usage, the local models loaded, and the endpoints sessions use
 
 Usage: imperium help resources
+
+===== imperium help lookup =====
+Manage the offline lookup packs
+
+Usage: imperium help lookup [COMMAND]
+
+Commands:
+  status   Show the lookup packs and which are installed
+  install  Download and install packs
+  remove   Remove installed packs
+
+===== imperium help lookup status =====
+Show the lookup packs and which are installed
+
+Usage: imperium help lookup status
+
+===== imperium help lookup install =====
+Download and install packs
+
+Usage: imperium help lookup install
+
+===== imperium help lookup remove =====
+Remove installed packs
+
+Usage: imperium help lookup remove
+
+===== imperium help cas =====
+Set up the exact calculator
+
+Usage: imperium help cas [COMMAND]
+
+Commands:
+  status  Show whether the calculator's environment is set up
+  setup   Set up the calculator's environment; asks first and shows the size, source and folder
+  remove  Remove the environment and the approval to set it up
+
+===== imperium help cas status =====
+Show whether the calculator's environment is set up
+
+Usage: imperium help cas status
+
+===== imperium help cas setup =====
+Set up the calculator's environment; asks first and shows the size, source and folder
+
+Usage: imperium help cas setup
+
+===== imperium help cas remove =====
+Remove the environment and the approval to set it up
+
+Usage: imperium help cas remove
+
+===== imperium help media =====
+Set up local media tools
+
+Usage: imperium help media [COMMAND]
+
+Commands:
+  setup   Set up the local media sidecar; asks first
+  status  Whether the local media sidecar is set up; downloads nothing
+
+===== imperium help media setup =====
+Set up the local media sidecar; asks first
+
+Usage: imperium help media setup
+
+===== imperium help media status =====
+Whether the local media sidecar is set up; downloads nothing
+
+Usage: imperium help media status
+
+===== imperium help signing =====
+Name the signers of session bundles
+
+Usage: imperium help signing [COMMAND]
+
+Commands:
+  pin   Name a signer's fingerprint; an empty name removes it
+  pins  List the named signers
+
+===== imperium help signing pin =====
+Name a signer's fingerprint; an empty name removes it
+
+Usage: imperium help signing pin
+
+===== imperium help signing pins =====
+List the named signers
+
+Usage: imperium help signing pins
+
+===== imperium help team =====
+Share settings with a team
+
+Usage: imperium help team [COMMAND]
+
+Commands:
+  join      Join the team whose repository is at a URL
+  accept    Accept the team's pending changes
+  leave     Leave the team
+  bind      Bind one of the team's environment templates to folders on this computer
+  push      Publish your changes to the team
+  ignore    Turn a team rule off on this computer (see `status` for the rules)
+  unignore  Turn an ignored team rule back on
+  pull      Fetch the team's changes
+  status    Show the team, its rules and notices
+
+===== imperium help team join =====
+Join the team whose repository is at a URL
+
+Usage: imperium help team join
+
+===== imperium help team accept =====
+Accept the team's pending changes
+
+Usage: imperium help team accept
+
+===== imperium help team leave =====
+Leave the team
+
+Usage: imperium help team leave
+
+===== imperium help team bind =====
+Bind one of the team's environment templates to folders on this computer
+
+Usage: imperium help team bind
+
+===== imperium help team push =====
+Publish your changes to the team
+
+Usage: imperium help team push
+
+===== imperium help team ignore =====
+Turn a team rule off on this computer (see `status` for the rules)
+
+Usage: imperium help team ignore
+
+===== imperium help team unignore =====
+Turn an ignored team rule back on
+
+Usage: imperium help team unignore
+
+===== imperium help team pull =====
+Fetch the team's changes
+
+Usage: imperium help team pull
+
+===== imperium help team status =====
+Show the team, its rules and notices
+
+Usage: imperium help team status
+
+===== imperium help update =====
+Check for and install a newer Imperium
+
+Usage: imperium help update
 
 ===== imperium help pet =====
 Show the daemon's pet in this terminal, in step with the desktop: `p` pats it, `h` hides or shows it, `q` leaves (where keys are read a line at a time, press Enter after each). When the output is not a terminal, one line is printed for each change

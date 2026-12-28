@@ -19,7 +19,7 @@ use imperium_api::{
 };
 use imperium_config::{HarnessMode, HarnessSettings, MemorySettings, MemoryWrite, WritePolicy};
 use imperium_engine::ratio::{
-    Harness, HarnessTurn, HarnessWatch, Keys, MemoryJournal, Program, compile,
+    AuthoredConfig, Harness, HarnessTurn, HarnessWatch, Keys, MemoryJournal, Program, compile,
 };
 use imperium_engine::{
     LaunchFuture, LoopGuardConfig, Session, SessionConfig, SessionLauncher, SessionMemory,
@@ -37,11 +37,12 @@ use serde_json::{Value, json};
 
 /// The agent's own tools that read, wait, ask or keep its notes: an ask rule asks about them in
 /// every mode, plan mode too.
-const READS: [&str; 14] = [
+const READS: [&str; 15] = [
     "update_plan",
     "update_state",
     "begin_task",
     "end_task",
+    "done_with",
     "await_tasks",
     "list_agents",
     "list_knowledge_agents",
@@ -56,10 +57,12 @@ const READS: [&str; 14] = [
 
 /// The agent's own tools that change something outside the conversation, or run a program: with an
 /// ask rule they are tools that would ask, which plan mode refuses.
-const CHANGES: [&str; 14] = [
+const CHANGES: [&str; 16] = [
     "run_script",
     "spawn_agent",
     "run_board",
+    "write_harness",
+    "run_harness",
     "steer_agent",
     "queue_agent",
     "resume_agent",
@@ -77,6 +80,20 @@ const CHANGES: [&str; 14] = [
 /// offered: a board run's two, and the report a task owes (which no rule decides: it changes
 /// nothing outside the conversation).
 const OF_A_RUN: [&str; 3] = ["board_read", "board_post", "submit_report"];
+
+/// The candidate tools, offered only to an agent that can run no command and start no agent, which
+/// this session's root agent can. `ratio_authored` checks that the rules decide their calls.
+const CANDIDATES: [&str; 5] = [
+    "harness_knobs",
+    "propose_overlay",
+    "propose_tool",
+    "propose_patch",
+    "candidate_status",
+];
+
+/// Offered only in a turn a user client offered it to, which no turn here is. `run_workflow`
+/// (tests/run_workflow.rs) covers its offering; no test yet puts a permission rule on its calls.
+const OF_AN_OFFERED_TURN: [&str; 1] = ["run_workflow"];
 
 /// The loader tools, offered with `harness.tool_loading` on.
 const LOADERS: [&str; 2] = ["tool_search", "call_tool"];
@@ -480,6 +497,7 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
             tools: vec![server as Arc<dyn ToolProvider>],
             extensions: extensions(config.path(), &root),
             memory: Some(SessionMemory {
+                embedder: None,
                 store: Store::new(data.path()),
                 settings: MemorySettings {
                     write: MemoryWrite {
@@ -518,6 +536,11 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
         },
         SessionOptions {
             ratio_harness: program.map(|program| harness(program, &watch)),
+            authored: Some(AuthoredConfig {
+                budget: Default::default(),
+                limits: ratio::Limits::default(),
+                provider_tools: Default::default(),
+            }),
             script: Some(Arc::new(case.script) as Arc<dyn ScriptRunner>),
             ..SessionOptions::default()
         },
@@ -607,6 +630,8 @@ async fn every_tool_of_the_agents_own_is_listed_here() {
         .chain(CHANGES)
         .chain(LOADERS)
         .chain(OF_A_RUN)
+        .chain(CANDIDATES)
+        .chain(OF_AN_OFFERED_TURN)
         .collect();
     let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src/agent")];
     let mut defined = 0;
@@ -637,7 +662,11 @@ async fn every_tool_of_the_agents_own_is_listed_here() {
             }
         }
     }
-    assert!(defined >= listed.len(), "only {defined} specs were found");
+    // The candidate tools are built from the protocol definitions, with no function of their own.
+    assert!(
+        defined >= listed.len() - CANDIDATES.len(),
+        "only {defined} specs were found"
+    );
 }
 
 /// A deny rule added during a turn refuses the next call of each of the agent's own tools, for the
@@ -908,12 +937,13 @@ async fn a_programs_own_mode_holds_for_a_scripts_calls() {
     }
 }
 
-/// The same for every tool that starts something with calls of its own.
+/// The same for every tool that starts something with calls of its own (saving a memory and storing
+/// a harness start nothing).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_frame_with_a_mode_of_its_own_refuses_the_tools_that_run_other_tools() {
     let tools = CHANGES
         .into_iter()
-        .filter(|tool| !tool.starts_with("memory_"));
+        .filter(|tool| !tool.starts_with("memory_") && *tool != "write_harness");
     for (mode, frame) in SHARED_MODES {
         let calls = tools.clone().map(|tool| (tool, arguments())).collect();
         let mut case = Case::new(mode, calls);
@@ -1027,4 +1057,36 @@ pub harness turn(turn: Turn) -> Reply
         .unwrap_or_else(|| panic!("the reply: {seen:?}"));
     assert!(before.contains("plan"), "{seen:?}");
     assert!(after.contains("accept_edits"), "{seen:?}");
+}
+
+/// A move is held by the rules for reading and editing its source, for writing its destination
+/// and by those that name it; plan mode refuses it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_move_is_held_by_the_rules_of_both_its_paths() {
+    // The source need not exist: a rule refuses before the files are looked at.
+    let call = (
+        "move_file",
+        json!({"source": "kept.txt", "destination": "out.txt"}),
+    );
+    for (tool, pattern) in [
+        ("read_file", "kept.txt"),
+        ("edit_file", "kept.txt"),
+        ("write_file", "out.txt"),
+        ("move_file", "kept.txt"),
+    ] {
+        let mut case = Case::new(PermissionMode::Full, vec![call.clone()]);
+        case.rules = vec![PermissionRule {
+            tool: tool.into(),
+            pattern: pattern.into(),
+            action: RuleAction::Deny,
+        }];
+        let seen = run(case).await;
+        let (_, ok, output) = seen.of("move_file");
+        assert!(
+            !ok && output.contains("A permission rule denies this action"),
+            "{tool}: {output}"
+        );
+    }
+    let seen = run(Case::new(PermissionMode::Plan, vec![call])).await;
+    assert!(!seen.of("move_file").1, "{seen:?}");
 }

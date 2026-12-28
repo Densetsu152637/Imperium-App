@@ -39,6 +39,6 @@ Stop on the same rules as triage: (a) converged: a critic round raises no findin
 
 ## Improvement rounds
 
-- The critic returns at most 3 ranked in-scope improvements to the already-sound artifact (e.g. robustness, failure handling, simplicity, testability, risky assumptions, maintainability, hot-path optimisations), each with expected benefit, cost, added risk, and smallest change and check. It lists out-of-scope suggestions separately, judged against the brief's scope and non-goals; they do not count toward the 3.
+- The critic returns at most 3 ranked in-scope improvements to the already-sound artifact (e.g. robustness, failure handling, simplicity, testability, risky assumptions, maintainability, hot-path optimisations), each with expected benefit, cost, added risk, and smallest change and check. It lists out-of-scope suggestions separately, judged against the brief's scope and non-goals; they do not count toward the 3. Return improvements separately from defects; never present an improvement as a defect.
 - Each round the critic first checks the revision for acceptance-changing defects (any found return to triage, and the pass resumes once triage converges again), then proposes the next improvements.
 - Return no further improvement when none is worth proposing; repeating a declined suggestion or reversing an adopted one ends the pass.

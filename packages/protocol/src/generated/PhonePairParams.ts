@@ -5,4 +5,9 @@ export type PhonePairParams = {
  * Replace the phone listener's key and certificate first (when it serves TLS): every paired
  * phone pinned the old key and must pair again.
  */
-new_certificate?: boolean, };
+new_certificate?: boolean, 
+/**
+ * The scopes to grant, from [`PHONE_SCOPES`]; [`PHONE_DEFAULT_SCOPES`] when absent
+ * (protocol 0.131). A daemon refuses one it does not know.
+ */
+scopes?: Array<string>, };

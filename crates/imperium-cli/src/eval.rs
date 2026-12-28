@@ -16,10 +16,14 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use clap::ValueEnum;
 use imperium_api::{Effort, PermissionMode};
-use imperium_client::Client;
+use imperium_client::{Client, ClientError};
 use imperium_config::Paths;
 use imperium_protocol::PROTOCOL_VERSION;
+use imperium_protocol::escalation::EscalationReport;
 use imperium_protocol::jsonrpc::ErrorObject;
+use imperium_protocol::methods::{
+    ESCALATION_FLAG_PROTOCOL, Method, SessionCreateResult, SessionMode,
+};
 use imperium_protocol::methods::{
     EVAL_COMPLETE_PROTOCOL, EVAL_HARNESS_PROTOCOL, EVAL_PLUGIN_DIRS_PROTOCOL,
     EVAL_SANDBOX_PROTOCOL, EVAL_TAPE_PROTOCOL, EVAL_WORKFLOW_PACK_PROTOCOL, EvalModel,
@@ -29,6 +33,7 @@ use imperium_protocol::methods::{
     SessionEvalResult, SessionEvalResultParams, SessionPromptPreview, SessionSend,
     SessionSendParams,
 };
+use imperium_protocol::methods::{LookupInstall, LookupInstallParams};
 use imperium_protocol::session::{
     AgentEvent, Plan, ROOT_AGENT, SESSION_EVENT, SessionEvent, SessionEventParams,
 };
@@ -79,6 +84,11 @@ pub const FLAGS: &[(&str, &str)] = &[
         "on, off or auto: a small fixed tool list with tool_search and call_tool (default off)",
     ),
     (
+        "task_scope",
+        "on, off or auto: let finished tasks' tool results leave the conversation, and report \
+         the context figures as `task_scope` (default off)",
+    ),
+    (
         "result_spill",
         "true or false: save a tool result too large for the conversation to a file and show a preview and the path (default false, unlike the setting, so baselines stay comparable)",
     ),
@@ -89,6 +99,10 @@ pub const FLAGS: &[(&str, &str)] = &[
     (
         "parallel_reads",
         "0 to 8: most read-only calls of one step run at once, results in call order (default 0)",
+    ),
+    (
+        "lookup",
+        "true or false: offer the built-in reference server when `mcp.builtin.lookup.enabled` is on (default false)",
     ),
     (
         "ratio.steps",
@@ -226,16 +240,16 @@ pub struct RunArgs {
     pub print_prompt: bool,
     /// The task: a JSON file with a `prompt` (its other fields are kept in the output), or the
     /// prompt itself.
-    #[arg(long, required_unless_present = "print_prompt")]
+    #[arg(long, required_unless_present_any = ["print_prompt", "suite"])]
     pub task: Option<String>,
     /// The folder the agent works in, as a project of the daemon: the user's permission rules,
     /// grants and isolation tier for it apply. Point it at a copy: the tools can change it where
     /// the permission mode lets them.
-    #[arg(long, required_unless_present = "print_prompt")]
+    #[arg(long, required_unless_present_any = ["print_prompt", "suite"])]
     pub workspace: Option<PathBuf>,
     /// The root model's endpoint: an OpenAI-compatible base URL such as
     /// `http://127.0.0.1:8080/v1`, optionally followed by `#<model id>`.
-    #[arg(long, required_unless_present = "print_prompt")]
+    #[arg(long, required_unless_present_any = ["print_prompt", "suite"])]
     pub root_model: Option<String>,
     /// The root model's id at that endpoint (when `--root-model` has no `#<id>`).
     #[arg(long)]
@@ -277,7 +291,7 @@ pub struct RunArgs {
     pub prompt_overlay: Option<PathBuf>,
     /// A loop flag, `key=value`; repeatable. The flags are listed in docs/03-agent-engine.md:
     /// max_steps, effort, auto_compact, auto_compact_at, knowledge, attended, harness, tool_loading,
-    /// clear_stale_results, result_spill, parallel_reads. For a Ratio harness, `ratio.steps`,
+    /// clear_stale_results, result_spill, parallel_reads, task_scope. For a Ratio harness, `ratio.steps`,
     /// `ratio.heap_mb` and `ratio.call_depth` lower a limit of your `ratio.limits` (never raise
     /// it), and `ratio.trust` sets what its trust sites do.
     #[arg(long = "flag", value_name = "KEY=VALUE")]
@@ -291,8 +305,12 @@ pub struct RunArgs {
     /// (`user:consul`, `std:default`) or a `.ratio` file. Needs `ratio.enabled` (on by default) in your
     /// own configuration. A file under `<config>/harnesses/` has your trust, any other file a
     /// project's. With `--print-prompt`, prints the prompt as the harness's entry sees it, its
-    /// pinned hashes and texts, without calling a model. `--profile` is the same flag.
-    #[arg(long, alias = "profile", value_name = "PROFILE|PACKAGE|FILE")]
+    /// pinned hashes and texts, without calling a model. `--harness` is the old name.
+    #[arg(
+        long = "profile",
+        alias = "harness",
+        value_name = "PROFILE|PACKAGE|FILE"
+    )]
     pub harness: Option<String>,
     /// The run's mode, stated explicitly so a scored baseline cannot change with a default:
     /// `chat` is the native loop (no `--harness`), `code` runs the Ratio harness `--harness`
@@ -313,10 +331,18 @@ pub struct RunArgs {
     pub ratio_tape: Option<PathBuf>,
     /// The harness every subagent of the run starts with, given as for `--harness` (`native` for
     /// the native loop). A harness that `spawn_agent` or an agent file names still wins.
-    #[arg(long, value_name = "PROFILE|PACKAGE|FILE")]
+    #[arg(
+        long = "subagent-profile",
+        alias = "subagent-harness",
+        value_name = "PROFILE|PACKAGE|FILE"
+    )]
     pub subagent_harness: Option<String>,
     /// Use `--subagent-harness` for every subagent, whatever harness is named for it.
-    #[arg(long, requires = "subagent_harness")]
+    #[arg(
+        long = "force-subagent-profile",
+        alias = "force-subagent-harness",
+        requires = "subagent_harness"
+    )]
     pub force_subagent_harness: bool,
     /// What `--ratio-tape` does: `record` the turn, or `replay` it. `full` records a digest of
     /// every output too, which a replay checks. `lenient` replays, but makes an effect live when
@@ -344,6 +370,11 @@ pub struct RunArgs {
     /// most a run gets: `accept_edits` and `full` are lowered to it with a warning.
     #[arg(long, default_value_t = PermissionMode::Default)]
     pub permission_mode: PermissionMode,
+    /// Allow a tool call in this run, in the grammar of `permissions.allow`, for example
+    /// `Bash(cargo test)` (repeatable). It decides only inside the throwaway sandbox; deny and
+    /// ask rules still come first.
+    #[arg(long = "allow", value_name = "RULE")]
+    pub allow: Vec<String>,
     /// Where the agent's commands run. A headless run never runs a command on this machine, in
     /// any permission mode: `auto` runs them in a throwaway sandbox when there is one and
     /// refuses them otherwise; `require` refuses the run before any model call when there is
@@ -393,6 +424,24 @@ pub struct RunArgs {
     /// Use one trusted local workflow pack for this evaluation.
     #[arg(long, value_name = "PATH")]
     pub workflow_pack_dir: Option<PathBuf>,
+    /// Let the run ask for escalation (`std:consul_escalation`); never set by configuration.
+    #[arg(long, value_name = "PACKAGE", value_parser = ["std:default", "std:consul_escalation"])]
+    pub escalation: Option<String>,
+    /// Fetch the lookup packs the run needs; a headless run fetches nothing otherwise.
+    #[arg(long)]
+    pub fetch_lookup_packs: bool,
+    /// Run a test suite with `--harness` and print its report.
+    #[arg(long, value_name = "FILE", requires = "harness")]
+    pub suite: Option<PathBuf>,
+    /// An earlier report to compare with.
+    #[arg(long, value_name = "FILE", requires = "suite")]
+    pub baseline: Option<PathBuf>,
+    /// Keep the run tapes of the suite here.
+    #[arg(long, value_name = "DIR", requires = "suite")]
+    pub keep_tapes: Option<PathBuf>,
+    /// Leave wall-clock times out of the report.
+    #[arg(long, requires = "suite")]
+    pub no_wall: bool,
 }
 
 /// What a run came to: the JSON to print and the process exit code.
@@ -407,6 +456,12 @@ pub struct Outcome {
 /// Runs the command in the daemon `client` is connected to: one task, or the prompt printout.
 pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> {
     let printing = args.print_prompt;
+    if args.suite.is_some() && args.escalation.is_some() {
+        anyhow::bail!("--escalation does not apply to --suite");
+    }
+    if args.suite.is_some() {
+        return run_suite(client, args).await;
+    }
     if matches!(
         args.permission_mode,
         PermissionMode::Full | PermissionMode::AcceptEdits
@@ -419,6 +474,14 @@ pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> 
     }
     let setup = Setup::new(&args)?;
     let protocol = client.daemon().protocol;
+    // `std:default` is unbound; either value needs a daemon that reads the flag.
+    if args.escalation.is_some() && !reads_escalation_flag(protocol) {
+        bail!(
+            "the daemon speaks protocol {protocol}, but --escalation needs \
+             {ESCALATION_FLAG_PROTOCOL} or later: restart or upgrade the daemon"
+        );
+    }
+    let escalation = args.escalation.as_deref() == Some(CONSUL_ESCALATION);
     if setup.options.workflow_pack_dir.is_some()
         && !imperium_protocol::methods::reads_eval_workflow_pack_dir(protocol)
     {
@@ -438,10 +501,21 @@ pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> 
         }
         None => None,
     };
+    // The only time a headless run downloads: the user asked for it with the flag.
+    if args.fetch_lookup_packs && !printing {
+        client
+            .call::<LookupInstall>(LookupInstallParams::default())
+            .await
+            .context("could not fetch the lookup packs")?;
+    }
     let params = SessionEvalCreateParams {
         environment_id: None,
         project_dir,
         options: setup.options.clone(),
+        suite: None,
+        baseline: None,
+        keep_tapes: None,
+        no_wall: false,
     };
     if printing {
         let wants_harness = setup.options.harness.is_some();
@@ -572,7 +646,7 @@ pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> 
             EVAL_HARNESS_PROTOCOL.minor
         );
     }
-    let created = match client.call::<SessionEvalCreate>(params).await {
+    let created = match create(client, params, escalation).await {
         Ok(created) => created,
         Err(imperium_client::ClientError::Rpc(error)) if sandbox_unavailable(&error) => {
             let sandbox = error
@@ -726,12 +800,65 @@ pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> 
         "permission_requests": result.permissions,
         "questions_asked": result.questions,
         "compactions": log.compactions,
+        "task_scope": result.task_scope,
         "notices": log.notices,
         "endpoint_errors": result.errors,
         "sandbox": result.sandbox,
+        "escalation": escalation_json(escalation, result.harness.is_some(), &log.events),
     });
+    let mut json = json;
+    // Only a run with the `code_mode` flag has the block.
+    if let Some(code_mode) = &result.code_mode {
+        json["code_mode"] = json!(code_mode);
+    }
     let code = if exit_reason == "completed" { 0 } else { 3 };
     Ok(Outcome { json, code })
+}
+
+/// The `--escalation` value that binds the takeover; `std:default` binds nothing.
+const CONSUL_ESCALATION: &str = "std:consul_escalation";
+
+/// Whether the daemon reads `--escalation`; an older one would silently ignore it.
+fn reads_escalation_flag(protocol: imperium_protocol::ProtocolVersion) -> bool {
+    (protocol.major, protocol.minor)
+        >= (
+            ESCALATION_FLAG_PROTOCOL.major,
+            ESCALATION_FLAG_PROTOCOL.minor,
+        )
+}
+
+/// `session.eval_create`, with `escalation` beside the typed params (`EvalOptions` has no field
+/// for it).
+async fn create(
+    client: &mut Client,
+    params: SessionEvalCreateParams,
+    escalation: bool,
+) -> Result<SessionCreateResult, ClientError> {
+    if !escalation {
+        return client.call::<SessionEvalCreate>(params).await;
+    }
+    let mut params =
+        serde_json::to_value(params).map_err(|error| ClientError::Protocol(error.to_string()))?;
+    params["escalation"] = Value::Bool(true);
+    let value = client
+        .call_value(<SessionEvalCreate as Method>::NAME, params)
+        .await?;
+    serde_json::from_value(value).map_err(|error| ClientError::Protocol(error.to_string()))
+}
+
+/// The run's `escalation` object, there whether or not anything was bound. A run with a harness
+/// is in work mode; chat never escalates, so it reports `enabled: false`.
+fn escalation_json(asked: bool, work: bool, events: &[AgentEvent]) -> Value {
+    let mode = if work {
+        SessionMode::Code
+    } else {
+        SessionMode::Chat
+    };
+    json!(EscalationReport::from_events(
+        asked && work,
+        Some(mode),
+        events
+    ))
 }
 
 /// Whether the run asks for something only a daemon with the complete harness evaluation options
@@ -819,6 +946,108 @@ fn sandbox_options(args: &RunArgs) -> anyhow::Result<EvalSandboxOptions> {
         max_copy_mb: args.sandbox_max_copy_mb,
         disk_mb: args.sandbox_disk_mb,
     })
+}
+
+/// The first protocol whose daemon carries out a suite's fields.
+const SUITE_PROTOCOL: (u32, u32) = (0, 131);
+
+/// `--suite`: has the daemon run the suite and answers `{"suite": {"report", "comparison",
+/// "error"}}`, the first two as Ratio wrote them. Exit code 0 when the suite completed, 1 on a
+/// package or scorer error, a baseline that does not compare or a cancelled run, 2 for usage or
+/// a file that cannot be read.
+async fn run_suite(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> {
+    match suite_report(client, &args).await {
+        Ok(suite) => {
+            let code = match suite["error"].as_str() {
+                Some(error) => {
+                    eprintln!("error: {error}");
+                    1
+                }
+                None => 0,
+            };
+            // `commands::direct` prints the report's own text, so no number is reformatted.
+            Ok(Outcome {
+                json: json!({ "suite": suite }),
+                code,
+            })
+        }
+        Err((code, error)) => {
+            eprintln!("error: {error:#}");
+            Ok(Outcome {
+                json: Value::Null,
+                code,
+            })
+        }
+    }
+}
+
+/// The finished suite's `{"report", "comparison", "error"}`, or the exit code and why not.
+async fn suite_report(client: &mut Client, args: &RunArgs) -> Result<Value, (i32, anyhow::Error)> {
+    let usage = |error: anyhow::Error| (2, error);
+    let failed = |error: imperium_client::ClientError| (1, anyhow::Error::from(error));
+    if args.harness.is_none() {
+        return Err(usage(anyhow::anyhow!("--suite needs --harness")));
+    }
+    let protocol = client.daemon().protocol;
+    if (protocol.major, protocol.minor) < SUITE_PROTOCOL {
+        return Err(usage(anyhow::anyhow!(
+            "the daemon is too old to run a suite: restart or upgrade the daemon"
+        )));
+    }
+    let absolute = |path: &Option<PathBuf>| {
+        path.as_ref()
+            .map(|path| std::path::absolute(path).map(|path| path.display().to_string()))
+            .transpose()
+            .map_err(|error| usage(error.into()))
+    };
+    let setup = Setup::new(args).map_err(usage)?;
+    let params = SessionEvalCreateParams {
+        environment_id: None,
+        project_dir: absolute(&args.workspace)?,
+        suite: absolute(&args.suite)?,
+        baseline: absolute(&args.baseline)?,
+        keep_tapes: absolute(&args.keep_tapes)?,
+        no_wall: args.no_wall,
+        options: setup.options.clone(),
+    };
+    let created = client
+        .call::<SessionEvalCreate>(params)
+        .await
+        .map_err(|error| usage(error.into()))?;
+    let session_id = created.session_id;
+    let deadline = std::time::Instant::now() + Duration::from_secs(args.timeout_s);
+    let stopped = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    tokio::pin!(stopped);
+    let ended = loop {
+        let asked = client
+            .call::<SessionEvalResult>(SessionEvalResultParams {
+                session_id: session_id.clone(),
+            })
+            .await;
+        match asked {
+            Ok(result) => {
+                if let Some(suite) = result
+                    .last_reply
+                    .and_then(|mut r| r.get_mut("suite").map(Value::take))
+                {
+                    break Ok(suite);
+                }
+            }
+            Err(error) => break Err(failed(error)),
+        }
+        if std::time::Instant::now() >= deadline {
+            break Err((1, anyhow::anyhow!("the suite ran past --timeout-s")));
+        }
+        tokio::select! {
+            () = tokio::time::sleep(POLL) => {}
+            () = &mut stopped => break Err((1, anyhow::anyhow!("the suite was cancelled"))),
+        }
+    };
+    // Deleting the session stops a suite that is still going: no further run starts.
+    let _ = delete(client, &session_id).await;
+    ended
 }
 
 /// The daemon refused a `--sandbox require` run because there is no throwaway sandbox.
@@ -1155,7 +1384,8 @@ struct Setup {
 impl Setup {
     fn new(args: &RunArgs) -> anyhow::Result<Self> {
         let printing = args.print_prompt;
-        let task = if printing {
+        // A suite's tasks are in its own task file.
+        let task = if printing || args.suite.is_some() {
             Task {
                 id: None,
                 prompt: String::new(),
@@ -1256,6 +1486,7 @@ impl Setup {
                 replay,
                 agent: args.agent.clone(),
                 permission_mode: Some(args.permission_mode.as_str().to_string()),
+                allow: args.allow.clone(),
                 cost_ceiling_usd: args.cost_ceiling,
                 token_ceiling: args.token_ceiling,
                 timeout_s: Some(args.timeout_s),
@@ -1461,6 +1692,26 @@ fn engine_json() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_daemon_older_than_the_flag_is_refused() {
+        let older = imperium_protocol::ProtocolVersion {
+            major: 0,
+            minor: ESCALATION_FLAG_PROTOCOL.minor - 1,
+        };
+        assert!(!reads_escalation_flag(older));
+        assert!(reads_escalation_flag(PROTOCOL_VERSION));
+    }
+
+    #[test]
+    fn the_escalation_object_is_present_when_nothing_is_bound() {
+        let unbound = escalation_json(false, true, &[]);
+        assert_eq!(unbound["enabled"], false);
+        assert_eq!(unbound["mode"], json!(SessionMode::Code));
+        // Asked for in chat mode: nothing escalates.
+        assert_eq!(escalation_json(true, false, &[])["enabled"], false);
+        assert_eq!(escalation_json(true, true, &[])["enabled"], true);
+    }
 
     #[test]
     fn a_runs_mode_and_harness_must_agree() {

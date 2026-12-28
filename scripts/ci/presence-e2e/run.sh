@@ -7,7 +7,8 @@
 # runner's own user. Then drive.py runs the release daemon and the release desktop app (through
 # tauri-driver, WebKit's WebDriver) and approves plugins through the app's native dialog, which it
 # answers through the accessibility bus. panes.py then runs the terminal and Files panes on the same
-# display, with a mod frame and a Preview page that try to open a terminal. Run after build.sh. Logs
+# display, with a mod frame and a Preview page that try to open a terminal. editor_lint.py then runs
+# the language tooling scenarios (`editor-lint`). Run after build.sh. Logs
 # go to $E2E_LOGS.
 set -euo pipefail
 
@@ -65,4 +66,6 @@ dbus-run-session -- /usr/bin/python3 "$root/scripts/ci/presence-e2e/drive.py"
 # The live run (presence-live.yml) covers the official marketplace only.
 if [ "${E2E_LIVE:-}" != 1 ]; then
   dbus-run-session -- /usr/bin/python3 "$root/scripts/ci/presence-e2e/panes.py"
+  # `editor-lint`: the language servers the job installed, on the real app.
+  dbus-run-session -- /usr/bin/python3 "$root/scripts/ci/presence-e2e/editor_lint.py"
 fi

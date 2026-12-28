@@ -2,22 +2,26 @@
 // rules for saving and closing with unsaved edits.
 
 import type { DaemonClient } from "@imperium/client";
-import type { EnvironmentInfo, PermissionSet } from "@imperium/protocol";
+import type { EnvironmentDeletePreviewResult, EnvironmentInfo, PermissionSet } from "@imperium/protocol";
 
-import { callGated, wideningCaller } from "../../daemon/userCall";
-import { pickFolder } from "../../daemon/connection";
-import { isRemote, runtimeOf } from "../../panels/EnvironmentRuntimeFields";
-import { closeAction, environmentDirty, footerSaveBlocked, saveTarget, worktreeDirDraft } from "../environmentSections";
-import { sameFolder } from "../projectIcons";
-import { message, type WindowProps, type WindowState } from "./windowState";
+import { callGated, wideningCaller } from "../../daemon/userCall.ts";
+import { pickFolder } from "../../daemon/connection.ts";
+import { isRemote, runtimeOf } from "../../panels/EnvironmentRuntimeFields.tsx";
+import { closeAction, environmentDirty, footerSaveBlocked, saveTarget, worktreeDirDraft } from "../environmentSections.ts";
+import { sameFolder } from "../projectIcons.tsx";
+import { discardThen, type Confirm } from "./drafts.ts";
+import { message, type WindowProps, type WindowState } from "./windowState.ts";
 
 /** The window's actions. */
 export interface WindowActions {
   addFolder: (typed?: string) => Promise<void>;
   removeFolder: (folder: string) => Promise<void>;
   openWorking: (target: "folder" | "memory") => Promise<void>;
-  remove: () => Promise<void>;
-  saveEnvironment: () => void;
+  /** What deleting the environment would remove and keep. */
+  previewDelete: () => Promise<EnvironmentDeletePreviewResult | null>;
+  remove: (choices: { preview: string; keep: string[]; force: string[] }) => Promise<void>;
+  /** Saves; with `stay`, the window of an existing environment stays open. */
+  saveEnvironment: (stay?: boolean) => void;
   saveNow: () => void;
   /** Esc, the backdrop, the X and Cancel: unsaved edits ask first; asking again discards them. */
   requestClose: (fromKey?: boolean) => void;
@@ -129,7 +133,7 @@ function saveRequest(client: DaemonClient, w: WindowState, chosen: ReturnType<ty
 /** Saving and deleting the environment, and Ctrl+S. */
 function saveActions(w: WindowState, props: WindowProps, attempt: Attempt) {
   const { environment, name, busy, client, agentForm, agentsRef, setSection, setError, nameInput } = w;
-  const save = async () => {
+  const save = async (stay: boolean) => {
     const trimmed = name.trim();
     if (!trimmed) {
       setSection("general");
@@ -146,13 +150,23 @@ function saveActions(w: WindowState, props: WindowProps, attempt: Attempt) {
     const env = await attempt((c) => saveRequest(c, w, chosen, trimmed));
     if (env) {
       props.onSaved(env);
-      props.onClose();
+      // A new environment closes: staying would offer to create it again.
+      if (!stay || !environment) return props.onClose();
+      w.setName(trimmed);
+      w.setInitialChoice(w.choice);
     }
   };
 
-  const remove = async () => {
+  const previewDelete = async () => {
+    if (!environment) return null;
+    return attempt((c) =>
+      callGated<EnvironmentDeletePreviewResult>(c, "environments.delete_preview", { id: environment.id }),
+    );
+  };
+
+  const remove = async (choices: { preview: string; keep: string[]; force: string[] }) => {
     if (!environment) return;
-    const done = await attempt((c) => callGated(c, "environments.delete", { id: environment.id }));
+    const done = await attempt((c) => callGated(c, "environments.delete", { id: environment.id, ...choices }));
     if (done !== null) {
       props.onDeleted(environment.id);
       props.onClose();
@@ -160,23 +174,24 @@ function saveActions(w: WindowState, props: WindowProps, attempt: Attempt) {
   };
 
   /** Saves the environment, when it can be saved now. */
-  const saveEnvironment = () => {
-    if (!busy && client && name.trim() && !footerSaveBlocked(agentForm.dirty)) void save();
+  const saveEnvironment = (stay?: boolean) => {
+    // The footer's button passes its click event, which is not `true`.
+    if (!busy && client && name.trim() && !footerSaveBlocked(agentForm.dirty || Object.values(w.drafts).some(Boolean))) void save(stay === true);
   };
 
   /** Ctrl+S: the agent form while it holds changes, else the environment. */
   const saveNow = () => {
     if (busy || !client) return;
     if (saveTarget(agentForm.open, agentForm.dirty) === "agent") agentsRef.current?.save();
-    else saveEnvironment();
+    else saveEnvironment(true);
   };
-  return { remove, saveEnvironment, saveNow };
+  return { remove, previewDelete, saveEnvironment, saveNow };
 }
 
-/** Whether anything is unsaved, and what Esc, the backdrop, the X and Cancel do about it. */
-function closeActions(w: WindowState, props: WindowProps) {
-  const { environment, creating, name, choice, initialChoice, pet, projectWorktrees, worktreeDir, runtime, runtimeChanged, newFolders, permissionsChanged, agentForm, discarding, setDiscarding } = w;
-  const unsaved = environmentDirty({
+/** Whether closing the window would lose anything typed or chosen. */
+function unsavedIn(w: WindowState): boolean {
+  const { environment, creating, name, choice, initialChoice, pet, projectWorktrees, worktreeDir, runtime, runtimeChanged, newFolders, permissionsChanged, agentForm, drafts } = w;
+  return environmentDirty({
     name: name !== (environment?.name ?? ""),
     icon: choice.icon !== initialChoice.icon || choice.color !== initialChoice.color,
     pet: pet !== (environment?.pet ?? ""),
@@ -187,7 +202,22 @@ function closeActions(w: WindowState, props: WindowProps) {
     folders: creating && newFolders.length > 0,
     permissions: permissionsChanged,
     agent: agentForm.dirty,
+    drafts: Object.values(drafts).some(Boolean),
   });
+}
+
+/** Opens a chat from the window, which closes it: asked like any other way out. */
+export function openSession(w: WindowState, props: WindowProps, confirm: Confirm, sessionId: string): void {
+  discardThen(unsavedIn(w), confirm, () => {
+    props.onOpenSession?.(sessionId);
+    props.onClose();
+  });
+}
+
+/** What Esc, the backdrop, the X and Cancel do. */
+function closeActions(w: WindowState, props: WindowProps) {
+  const { discarding, setDiscarding } = w;
+  const unsaved = unsavedIn(w);
   return (fromKey = false) => {
     const action = closeAction(unsaved, discarding, fromKey);
     if (action === "confirm") setDiscarding(true);

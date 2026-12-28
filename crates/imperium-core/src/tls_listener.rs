@@ -611,7 +611,7 @@ pub fn pinned_client_config_for(
 
 /// A client configuration that trusts exactly the certificates whose key has the pin
 /// `sha256/<base64>` ([`spki_pin_of_certificate`]), offering only `versions`: what a remote
-/// client given the pin does. For the machine pool (`pool/pairing.rs`) and tests of a listener.
+/// client given the pin does. For the machine pool (`pool/client.rs`) and tests of a listener.
 #[cfg(any(test, feature = "testing", feature = "pool"))]
 pub fn spki_pinned_client_config(
     pin: &str,

@@ -5,7 +5,19 @@ import type { BrowserTab } from "./BrowserTab";
  * The browser's page: URL, title, and a JPEG screenshot (base64), with the tab it belongs to
  * and every tab that is open.
  */
-export type BrowserPage = { url: string, title: string, screenshot: string, 
+export type BrowserPage = { url: string, 
+/**
+ * The page runs with the cookies shared between sessions.
+ */
+shared_cookies?: boolean, 
+/**
+ * Set after a takeover or a cookie import.
+ */
+signed_in?: boolean, 
+/**
+ * Domains that have a cookie, names only.
+ */
+cookie_sites?: Array<string>, title: string, screenshot: string, 
 /**
  * The tab this page is, as `browser_tabs` and `browser_switch` name it. Absent from a
  * daemon older than protocol 0.35.

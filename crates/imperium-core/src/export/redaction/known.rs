@@ -22,6 +22,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::RedactionError;
+use crate::signing::SIGNING_KEY_SECRET;
 use crate::state::DaemonState;
 
 /// The shortest value searched for: a shorter one would match ordinary text.
@@ -29,18 +30,35 @@ const SHORTEST: usize = 8;
 
 /// The secret the `pool` module keeps this computer's key under.
 const POOL_KEY_SECRET: &str = "imperium.remote.noise";
+/// The secret the `pool` module keeps the digest of its worker mode file under.
+const POOL_WORKER_SECRET: &str = "imperium.pool.worker";
+/// The secret the `pool` module keeps the key it signs with under.
+const POOL_SIGN_SECRET: &str = "imperium.pool.sign";
+/// The key `imperium_config::repository_trust` seals its records with.
+const REPOSITORY_TRUST_SECRET: &str = "imperium.repository-trust-key";
+/// The secrets the `remote` module signs its state and speaks to the relay with.
+const REMOTE_STATE_SECRET: &str = "imperium.remote.state";
+const REMOTE_RELAY_SECRET: &str = "imperium.remote.relay";
 
 /// Every secret with a fixed name that the daemon itself uses. A test collects the workspace's
 /// `*_SECRET` constants and fails when one is missing here.
-pub(super) const FIXED_NAMES: [&str; 6] = [
+pub(super) const FIXED_NAMES: [&str; 12] = [
     CLOUD_KEY_SECRET,
     GITHUB_TOKEN_SECRET,
     REMOTE_TOKEN_SECRET,
     crate::openai::TOKEN_SECRET,
     imperium_local::hf::TOKEN_SECRET,
-    // The machine pool's Noise key: made only by a build with the `pool` feature, searched for in
-    // every build.
+    // The machine pool's Noise key and worker mode digest: made only by a build with the `pool`
+    // feature, searched for in every build.
     POOL_KEY_SECRET,
+    REMOTE_STATE_SECRET,
+    REMOTE_RELAY_SECRET,
+    POOL_WORKER_SECRET,
+    // This install's bundle signing key.
+    SIGNING_KEY_SECRET,
+    // The pool's result signing key and the key that seals repository trust records.
+    POOL_SIGN_SECRET,
+    REPOSITORY_TRUST_SECRET,
 ];
 
 /// Tokens the daemon may have been given in its own environment instead of its store.
@@ -67,6 +85,16 @@ pub(super) struct Known {
 }
 
 impl Known {
+    /// Test switch: the known values alone.
+    #[cfg(all(test, feature = "pool"))]
+    pub(super) fn of(values: &[&str]) -> Known {
+        let mut known = Known::default();
+        for value in values {
+            known.add("test", value);
+        }
+        known
+    }
+
     /// Every secret `state` can reach. `mentioned` are the MCP servers named in the session's own
     /// events: one removed from the configuration since keeps its sign-in in the keychain.
     pub(super) fn collect(
@@ -97,14 +125,25 @@ impl Known {
         for (name, secret) in names(state, session, mentioned, &remotes)? {
             // The store's error is left out: it is about the store, but it is not ours to vouch for.
             match state.secrets().load(&secret) {
-                Ok(value) => known.add_stored(&name, value.as_deref()),
+                Ok(value) => {
+                    // A session might hold the signing key's bytes in another spelling.
+                    if name == SIGNING_KEY_SECRET {
+                        let hex = value.as_deref().and_then(crate::signing::seed_hex);
+                        known.add_stored(&name, hex.as_deref());
+                    }
+                    known.add_stored(&name, value.as_deref());
+                }
                 Err(_) => return Err(RedactionError::Unreadable(name)),
             }
         }
         // The session's Ratio key is in the data folder, sealed under one of the secrets above.
-        match state.ratio_state().session_key_text(session) {
-            Ok(key) => known.add_stored("the session's Ratio key", key.as_deref()),
-            Err(_) => return Err(RedactionError::Unreadable("the session's Ratio key".into())),
+        if !session.is_empty() {
+            match state.ratio_state().session_key_text(session) {
+                Ok(key) => known.add_stored("the session's Ratio key", key.as_deref()),
+                Err(_) => {
+                    return Err(RedactionError::Unreadable("the session's Ratio key".into()));
+                }
+            }
         }
         Ok(known)
     }
@@ -221,6 +260,42 @@ fn remote_records(state: &DaemonState) -> Result<Vec<PathBuf>, RedactionError> {
     Ok(records)
 }
 
+/// The token names of the servers saved in the desktop app (`<config>/desktop/servers`).
+fn desktop_server_names(config: &Path) -> Result<Vec<String>, RedactionError> {
+    let unreadable = || RedactionError::Unreadable("the desktop app's saved servers".into());
+    let entries = match std::fs::read_dir(config.join("desktop").join("servers")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(unreadable()),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|_| unreadable())?.path();
+        let file = file_name(&path);
+        if !(file.starts_with("server-") && file.ends_with(".json")) {
+            continue;
+        }
+        let Some(profile) = read_json(path)? else {
+            continue;
+        };
+        let target = &profile["target"];
+        // An SSH profile stores no token here.
+        if target["kind"] != "tls" {
+            continue;
+        }
+        let name = target["pin"]
+            .as_str()
+            .and_then(|pin| pin.parse::<imperium_client::SpkiPin>().ok())
+            .zip(profile["name"].as_str().zip(target["url"].as_str()))
+            .and_then(|(pin, (name, url))| {
+                imperium_config::desktop_server_secret(name, url, &pin.to_string())
+            })
+            .ok_or_else(unreadable)?;
+        names.push(name.to_string());
+    }
+    Ok(names)
+}
+
 /// A JSON file of the daemon's; `None` when there is none.
 fn read_json(path: PathBuf) -> Result<Option<Value>, RedactionError> {
     let unreadable = || RedactionError::Unreadable(file_name(&path));
@@ -249,6 +324,7 @@ fn names(
             .filter_map(|record| record.file_stem()?.to_str())
             .map(|remote| format!("remote.{remote}.token")),
     );
+    names.extend(desktop_server_names(state.config_dir())?);
     let mut servers = mentioned.clone();
     let mut plugin_dirs = vec![state.config_dir().join("plugins")];
 
@@ -298,8 +374,15 @@ fn names(
         .secrets()
         .stored_names()
         .map_err(|_| RedactionError::Unreadable("the list of stored secrets".into()))?;
-    // Names of Imperium's own, which do not parse.
-    let internal = [crate::openai::TOKEN_SECRET, POOL_KEY_SECRET].map(SecretName::internal);
+    // Names of Imperium's own, which do not parse: every fixed one (the cloud's is removed
+    // below), and the push key of each paired device.
+    let internal = FIXED_NAMES
+        .into_iter()
+        .filter(|name| imperium_config::reserved_secret(name))
+        .map(SecretName::internal)
+        .chain(state.devices().list().into_iter().filter_map(|device| {
+            SecretName::internal_owned(format!("imperium.remote.push.{}", device.id))
+        }));
     for name in crate::ratio_state::key_names(session)
         .chain(internal)
         .chain(listed.into_iter().flatten())

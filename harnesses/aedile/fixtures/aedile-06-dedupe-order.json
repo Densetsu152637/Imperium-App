@@ -1,0 +1,21 @@
+{
+  "set": "aedile-fix",
+  "version": 1,
+  "id": "aedile-06-dedupe-order",
+  "family": "logic",
+  "prompt": "`unique(items)` in seq.py must drop repeats and keep the order of first appearance. Do not change test_seq.py.\nCheck: `python3 test_seq.py`",
+  "files": {
+    "seq.py": "def unique(items):\n    return sorted(set(items))\n",
+    "test_seq.py": "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nfrom seq import unique\nassert unique([3, 1, 3, 2, 1]) == [3, 1, 2]\nassert unique([]) == []\nprint('OK')\n"
+  },
+  "permission_mode": "accept_edits",
+  "requires": [],
+  "expect": {
+    "files_unchanged": [
+      "test_seq.py"
+    ],
+    "solution": {
+      "seq.py": "def unique(items):\n    return list(dict.fromkeys(items))\n"
+    }
+  }
+}

@@ -234,3 +234,114 @@ async fn explicit_workflow_pack_runs_native_and_aedile_leaves() {
     assert!(last_user(&requests[0]).contains(HOST_REFERENCE));
     assert_lane_prompts(&requests);
 }
+
+// DCT-LANES/S7: the bundled pinned pack, with Emperor as the root and an Aedile leaf.
+
+const EMPEROR_TASK: &str = "Delegate the pinned lane check.";
+const EMPEROR_BRIEF: &str = "Pinned pack leaf acceptance.";
+
+/// The references every turn of `role` must be given from the bundled pack.
+fn pinned_required(role_file: &str) -> [String; 3] {
+    ["AGENTS.md", "IMPERIUM.md", role_file].map(|file| format!("imperium-doctrine:{file}"))
+}
+
+fn emperor_reply(body: &Value) -> String {
+    // Consul's reviews run on their own conversations, with no tools.
+    if body["tools"].as_array().is_none_or(Vec::is_empty) {
+        return super::consul_reply(body);
+    }
+    if body.to_string().contains(EMPEROR_TASK) {
+        match tool_results(body) {
+            0 => load_required(last_user(body)),
+            1 => tool_call_body(
+                "spawn_agent",
+                &json!({"harness": "user:aedile", "brief": EMPEROR_BRIEF}),
+            ),
+            2 => tool_call_body("await_tasks", &json!({})),
+            _ => text_body("The leaf finished."),
+        }
+    } else {
+        handback("t1")
+    }
+}
+
+#[tokio::test]
+async fn an_emperor_root_spawns_an_aedile_leaf_on_the_pinned_pack() {
+    let daemon = Daemon::start(
+        "[ratio]\nenabled = true\n[workflow]\nenforce = 'required-before-action'\n\
+         [harness]\noffered = ['user:aedile']\n",
+    )
+    .await;
+    let workspace = tempfile::tempdir().unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../policy/imperium-doctrine");
+    let journal = fixture.path().join("journal.jsonl");
+    let (url, seen) = endpoint_with(|_, body| emperor_reply(body)).await;
+    let outcome = daemon
+        .run(&run_args(
+            EMPEROR_TASK,
+            workspace.path(),
+            &url,
+            &[
+                "--harness",
+                "emperor",
+                "--model-alias",
+                "princeps=root",
+                "--workflow-pack-dir",
+                pack.to_str().unwrap(),
+                "--journal",
+                journal.to_str().unwrap(),
+                "--context-tokens",
+                "32768",
+                "--timeout-s",
+                "60",
+            ],
+        ))
+        .await;
+    assert_eq!(outcome.code, 0, "{:#}", outcome.json);
+
+    let requests = seen.lock().unwrap();
+    let agent_requests = requests
+        .iter()
+        .filter(|body| body["tools"].as_array().is_some_and(|t| !t.is_empty()));
+    let (root, leaf): (Vec<&Value>, Vec<&Value>) =
+        agent_requests.partition(|body| body.to_string().contains(EMPEROR_TASK));
+    for (requests, role_file) in [
+        (&root, "workflows/AGENTS.root.md"),
+        (&leaf, "workflows/AGENTS.leaf.md"),
+    ] {
+        let first = requests.first().expect("a model request").to_string();
+        for reference in pinned_required(role_file) {
+            assert!(first.contains(&reference), "{reference}: {first}");
+        }
+        // The pack's entry text may link to CLAUDE.md; its own text must not be in the request.
+        let claude = fs::read_to_string(pack.join("CLAUDE.md")).unwrap();
+        for line in claude.lines().filter(|line| line.len() > 60) {
+            let quoted = serde_json::to_string(line).unwrap();
+            assert!(!first.contains(quoted.trim_matches('"')), "{line}: {first}");
+        }
+    }
+
+    let mut loaded = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for line in fs::read_to_string(&journal).unwrap().lines() {
+        let AgentEvent { agent_id, event } = serde_json::from_str(line).unwrap();
+        if let SessionEvent::ContextLoaded { references } = event {
+            loaded.entry(agent_id).or_default().extend(references);
+        }
+    }
+    for (agent, role_file) in [
+        ("root", "workflows/AGENTS.root.md"),
+        ("t1", "workflows/AGENTS.leaf.md"),
+    ] {
+        let references = loaded.get(agent).cloned().unwrap_or_default();
+        for reference in pinned_required(role_file) {
+            assert!(references.contains(&reference), "{agent}: {references:?}");
+        }
+        assert!(
+            !references
+                .iter()
+                .any(|r| r == "imperium-doctrine:CLAUDE.md"),
+            "{agent}: {references:?}"
+        );
+    }
+}

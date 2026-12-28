@@ -20,7 +20,7 @@ use std::fmt::Write as _;
 use imperium_api::{PermissionRule, RuleAction};
 
 use crate::permissions::{action_glob, over_broad_command};
-use crate::rules::{Canonical, Rule, RuleKind, canonical_tool};
+use crate::rules::{Canonical, PATH_NAMED_TOOLS, Rule, RuleKind, canonical_tool};
 
 /// Whose rules are being converted, which decides what a relative path pattern means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,6 +167,9 @@ fn convert_one(rule: &PermissionRule, scope: Scope, out: &mut Conversion) {
         Some(Canonical::WebFetch) => web_fetch(&source, pattern, out),
         Some(Canonical::WebSearch) => with_argument(&source, "WebSearch", pattern, false, out),
         Some(Canonical::Agent) => with_argument(&source, "Agent", pattern, true, out),
+        None if source.kind != RuleKind::Allow && PATH_NAMED_TOOLS.contains(&tool) => {
+            path_tool(&source, tool, pattern, out);
+        }
         None => with_argument(&source, tool, pattern, !tool.starts_with("mcp__"), out),
     }
 }

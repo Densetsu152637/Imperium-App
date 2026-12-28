@@ -19,16 +19,17 @@ pub(super) enum Approval {
 
 impl Approval {
     /// Whether the call may run.
-    fn allows(&self) -> bool {
+    pub(super) fn allows(&self) -> bool {
         matches!(self, Approval::Allowed | Approval::AllowedUnread)
     }
 }
 
 use ::ratio::frame::Mode;
 use ::ratio::host::DeniedBy;
+use imperium_api::{LiveCheck, SiteAnswer, SiteCheck, SiteVerdict};
 use imperium_policy::permissions::session_allowance;
 use imperium_policy::scope::{ScopeRefusal, ScopeVerdict, decide_scope};
-use imperium_protocol::session::PermissionOption;
+use imperium_protocol::session::{BrowserSiteAsk, BrowserSiteChoice, PermissionOption};
 
 /// Longest comment on a denial the agent is given.
 const DENIAL_COMMENT_CHARS: usize = 4_000;
@@ -56,12 +57,26 @@ fn approval_options(
     .collect()
 }
 
+/// The user's answer about a version of a harness ([`Agent::ask_about_version`]).
+pub(super) enum VersionAnswer {
+    /// This run.
+    Once,
+    /// Every run of this version within what was shown, for the session.
+    Session,
+    /// A person said no: what the model is told.
+    No(String),
+    /// Nobody answered: what the model is told.
+    Unanswered(String),
+}
+
 /// What a permission request offers beside the question itself.
 #[derive(Clone)]
 struct Offer {
     options: Vec<PermissionOption>,
     rules: Vec<imperium_protocol::permissions::PermissionRule>,
     user_only: bool,
+    /// The browser site the request is about.
+    site: Option<BrowserSiteAsk>,
 }
 
 impl Agent {
@@ -101,13 +116,28 @@ impl Agent {
     /// plugins' tools join from the call after their activation.
     pub(super) fn offered_tools(&self) -> (Vec<ToolSpec>, Vec<(Category, String)>) {
         self.enforce_lock();
-        let (mut specs, mut groups) = self.tool_offered();
+        let (mut specs, mut groups): (Vec<_>, Vec<_>) = {
+            let (specs, groups) = self.tool_offered();
+            specs
+                .into_iter()
+                .zip(groups)
+                .filter(|(spec, _)| !self.profile_hides(&spec.name))
+                .unzip()
+        };
         // Offered whatever narrows the other tools (it only delivers the report), and ahead of
         // the outside tools, whose list may grow.
         if let Some(tool) = self.report_tool() {
-            let at = groups
+            // With loading on, loaded tools follow the loaders: the report tool stays before
+            // them, so loading one leaves the prefix as it was.
+            let at = specs
                 .iter()
-                .position(|group| *group != Category::ToolsBuiltin)
+                .position(|spec| spec.name == super::CALL_TOOL)
+                .map(|index| index + 1)
+                .or_else(|| {
+                    groups
+                        .iter()
+                        .position(|group| *group != Category::ToolsBuiltin)
+                })
                 .unwrap_or(groups.len());
             specs.insert(at, tool);
             groups.insert(at, Category::ToolsBuiltin);
@@ -138,18 +168,19 @@ impl Agent {
     pub(super) fn build_universe(&self, listed: bool) -> (Vec<ToolSpec>, Vec<Category>) {
         let (specs, groups) = self.universe_before_edits(listed);
         // A variant's dropped tools leave the root's universe (and so its list and searches).
-        let Some(editing) = self
+        let editing = self
             .shared
             .tool_edits
             .as_ref()
-            .filter(|editing| self.id == ROOT_AGENT && !editing.drops().is_empty())
-        else {
-            return (specs, groups);
-        };
+            .filter(|editing| self.id == ROOT_AGENT && !editing.drops().is_empty());
+        // So do the tools the profile hides.
         specs
             .into_iter()
             .zip(groups)
-            .filter(|(spec, _)| !editing.dropped(&spec.name))
+            .filter(|(spec, _)| {
+                !editing.is_some_and(|editing| editing.dropped(&spec.name))
+                    && !self.profile_hides(&spec.name)
+            })
             .unzip()
     }
 
@@ -162,6 +193,9 @@ impl Agent {
         // they are called): it never adds one.
         let profile = self.shared.workspace.profile();
         let mut tools = specs_for(&self.workspace);
+        if !self.shared.harness.diagnostics_tool {
+            tools.retain(|tool| tool.name != "diagnostics");
+        }
         if !profile.allows_shell() {
             tools.retain(|tool| !SHELL_TOOLS.contains(&tool.name.as_str()));
         }
@@ -212,6 +246,9 @@ impl Agent {
         if self.can_delegate && self.shared.launcher.is_some() {
             tools.push(start_session_spec());
         }
+        if self.offers_workflow() {
+            tools.push(run_workflow_spec());
+        }
         if profile.allows_provider_tools() {
             for provider in self.providers(ToolGroup::Builtin) {
                 tools.extend(provider.specs());
@@ -236,6 +273,23 @@ impl Agent {
             {
                 properties.remove("critiques");
             }
+            // Offered only where there is a pool to name a computer of.
+            if self.shared.runtime.placer().is_some()
+                && let Some(properties) = spawn.parameters["properties"].as_object_mut()
+            {
+                properties.insert(
+                    "machine".into(),
+                    serde_json::json!({"type": "string", "description": "A paired computer's \
+                        name to run the subagent's local model calls on, or \"here\". Left out: \
+                        here, unless the user turned automatic pool placement on."}),
+                );
+                properties.insert(
+                    "run_there".into(),
+                    serde_json::json!({"type": "boolean", "description": "Run this whole \
+                        read-only subagent on the worker, on a copy of the project; the user is \
+                        asked before a project is first sent. Left out: false."}),
+                );
+            }
             tools.extend([
                 spawn,
                 await_tasks_spec(),
@@ -248,6 +302,9 @@ impl Agent {
                 tools.push(keep_as_knowledge_spec());
             }
             tools.extend([delegate_chunks_spec(), ask_user_spec()]);
+            if self.workspace.permissions().plan_gate().plan_review() {
+                tools.push(crate::plan_review::submit_plan_spec());
+            }
             if self.harness_on(self.shared.harness.clarify) {
                 tools.push(request_clarification_spec());
             }
@@ -257,6 +314,12 @@ impl Agent {
         }
         if self.can_delegate && self.shared.harness.peer_board > 0 {
             tools.push(run_board_spec(self.shared.harness.peer_board));
+        }
+        if self.authored().is_some() {
+            tools.extend([write_harness_spec(), run_harness_spec()]);
+        }
+        if self.may_propose(&tools) {
+            tools.extend(candidate_specs());
         }
         // An agent of a board run, for as long as it lives.
         if self.shared.agents.board(&self.id).is_some() {
@@ -384,19 +447,8 @@ impl Agent {
         let original = tool_input(arguments);
         let mut payload = self.hook_payload(json!({"tool_input": original}));
         self.mark_program_call(&mut payload);
+        // A rewritten call runs the hooks again, so it is allowed or asked about afresh.
         let rewritten = lock(&self.rewritten_from).is_some();
-        if rewritten {
-            return match self
-                .shared
-                .hook_in(&self.workspace, HookEvent::ToolBefore, Some(tool), payload)
-                .await
-            {
-                Verdict::Allow => Hooked::Run,
-                Verdict::Block(reason) => {
-                    Hooked::Blocked(format!("A hook blocked this call: {reason}"))
-                }
-            };
-        }
         let outcome = self
             .shared
             .hook_rewriting_in(&self.workspace, HookEvent::ToolBefore, Some(tool), payload)
@@ -406,10 +458,45 @@ impl Agent {
                 Hooked::Blocked(format!("A hook blocked this call: {reason}"))
             }
             Verdict::Allow => match outcome.updated_input {
-                Some(new) if new != original => Hooked::Rewrite(new.to_string()),
-                _ => Hooked::Run,
+                Some(new) if !rewritten && new != original => Hooked::Rewrite(new.to_string()),
+                _ if outcome.asks => Hooked::Ask,
+                _ => outcome.allowed_by.map_or(Hooked::Run, Hooked::Allowed),
             },
         }
+    }
+
+    /// Whether an approved hook's allow skips this call's question, which it journals. Only the
+    /// plain question of the default and accept-edits modes: no rule, floor, user-only, capped
+    /// or bridged call, and in auto the classifier still judges. Deny and plan are refused
+    /// before the hooks run.
+    #[allow(clippy::too_many_arguments)]
+    fn hook_lifts(
+        &self,
+        tool: &str,
+        decision: Decision,
+        rule: Option<imperium_api::RuleAction>,
+        floored: bool,
+        kind: CallKind,
+        target: &Target,
+        hook: &str,
+    ) -> bool {
+        let permissions = self.workspace.permissions();
+        let lifts = matches!(decision, Decision::Ask { sticky: true })
+            && rule.is_none()
+            && !floored
+            && matches!(
+                permissions.mode(),
+                PermissionMode::Default | PermissionMode::AcceptEdits
+            )
+            && !permissions.is_capped()
+            && !self.bridged.load(Ordering::SeqCst)
+            && !imperium_policy::permissions::user_only_call(kind, target);
+        if lifts {
+            self.emit(SessionEvent::Notice {
+                message: format!("A hook allowed this {tool} call: {hook}"),
+            });
+        }
+        lifts
     }
 
     /// The summary of a call, with what the model asked when a hook rewrote the call.
@@ -610,6 +697,38 @@ impl Agent {
         Ok(out)
     }
 
+    /// Starts a workflow run in a turn a user client offered it to.
+    pub(super) async fn run_workflow(&self, arguments: &str) -> Result<String, String> {
+        #[derive(Deserialize)]
+        struct Args {
+            workflow: String,
+            #[serde(default)]
+            args: serde_json::Value,
+        }
+        let starter = self
+            .workflow_offer
+            .as_ref()
+            .filter(|_| self.offers_workflow())
+            .ok_or(
+                "no run was started: a workflow runs only when your user asks for one in their \
+                 own message",
+            )?;
+        // The run's conversations start unlabelled and may route to a hosted model, so what
+        // this one holds cannot be handed to it in the arguments.
+        if self.labelled | self.shared.labels_of(&self.id) != 0 {
+            return Err(
+                "no run was started: this conversation holds labelled (secret) data, which a \
+                 workflow run cannot keep on local models"
+                    .to_owned(),
+            );
+        }
+        let args: Args = parse(arguments)?;
+        let id = starter(args.workflow, args.args).await?;
+        Ok(format!(
+            "started workflow run {id}; a notice will say when it ends"
+        ))
+    }
+
     /// Hands a brief to the daemon as a new session (project agents only).
     pub(super) async fn start_session(&self, arguments: &str) -> Result<String, String> {
         #[derive(Deserialize)]
@@ -806,8 +925,15 @@ impl Agent {
             self.workspace
                 .permissions()
                 .judge(self.caller(), name, &Target::Other, kind, None);
+        let mut judged = judged;
+        if judged.decision == Decision::Refuse(Refusal::DontAsk)
+            && !judged.floored
+            && self.shared.pre_approved.contains(name)
+        {
+            judged.decision = Decision::Run;
+        }
         if let Decision::Refuse(why) = judged.decision {
-            return Err(self.refusal(why, refused(why, summary)));
+            return Err(self.refusal(why, name, summary));
         }
         let asks = judged.rule == Some(RuleAction::Ask);
         if asks && self.fork.is_some() {
@@ -1001,21 +1127,51 @@ impl Agent {
         floored: bool,
         user_only: bool,
     ) -> Approval {
+        self.approve_site(
+            tool, target, summary, suggested, sticky, floored, user_only, None, false,
+        )
+        .await
+        .0
+    }
+
+    /// [`Self::approve_decided`] for a call governed by site grants (`gated`: no pre-approval
+    /// answers it), with the site it asks about, and what was answered about that site.
+    #[allow(clippy::too_many_arguments)]
+    async fn approve_site(
+        &self,
+        tool: &str,
+        target: &Target,
+        summary: &str,
+        suggested: Vec<PermissionRule>,
+        sticky: bool,
+        floored: bool,
+        user_only: bool,
+        site: Option<BrowserSiteAsk>,
+        gated: bool,
+    ) -> (Approval, Option<BrowserSiteChoice>) {
         // The user said no and the turn is ending: a program still running asks nothing more.
         if self.turn_declined() {
-            return Approval::Declined(None);
+            return (Approval::Declined(None), None);
         }
-        if (!floored && self.shared.pre_approved.contains(tool))
+        // A scheduled `auto` run pauses on this request: the user alone answers it, for this one
+        // call, and no rule or session allowance comes of it. A run already over asks nothing.
+        let scheduled = self.scheduled_run();
+        if scheduled.is_some_and(|run| run.tripped() || run.unavailable()) {
+            return (Approval::Declined(None), None);
+        }
+        let sticky = sticky && scheduled.is_none();
+        let user_only = user_only || scheduled.is_some();
+        if (!floored && !gated && self.shared.pre_approved.contains(tool))
             || (sticky && self.shared.allowed_for_session(tool, target))
         {
-            return Approval::AllowedUnread;
+            return (Approval::AllowedUnread, None);
         }
         // A program that has used up its time for waiting on approvals asks nothing more.
         if self
             .program_approval_left()
             .is_some_and(|left| left.is_zero())
         {
-            return Approval::TimedOut;
+            return (Approval::TimedOut, None);
         }
         let bridged = self.bridged.load(Ordering::SeqCst);
         let permissions = self.workspace.permissions();
@@ -1038,6 +1194,7 @@ impl Agent {
             ),
             rules,
             user_only,
+            site,
         };
         // A call a program made says so, after the bridge's marker when there is one.
         let summary = if self.in_program() {
@@ -1054,6 +1211,10 @@ impl Agent {
         let summary = summary.as_str();
         // Asked again when a stop took the request back while it waited.
         let (request_id, (decision, capped_when_asked)) = loop {
+            // The turn was cancelled: nothing more is asked, and the call does not run.
+            if self.cancel_asked().is_some() {
+                return (Approval::TimedOut, None);
+            }
             let (request_id, answer) = self.shared.broker.request();
             if let Some(outcome) = self
                 .ask_once(request_id, answer, tool, summary, offer.clone())
@@ -1069,7 +1230,13 @@ impl Agent {
         } else {
             Approval::Allowed
         };
-        match decision {
+        let choice = lock(&self.shared.site_answers).remove(&request_id);
+        if let Some(run) = self.scheduled_run()
+            && matches!(decision, Reply::Decided(PermissionDecision::Allow))
+        {
+            run.note(&self.id, tool, "user", None, None);
+        }
+        let approval = match decision {
             // The rules of `allow_always` and the mode of `allow_and_switch_mode` are the daemon's to
             // save, from the client's answer (`session.respond`); here both allow this call.
             Reply::Decided(
@@ -1096,7 +1263,8 @@ impl Agent {
             Reply::Decided(PermissionDecision::DenyWithComment { comment }) => {
                 Approval::Declined(Some(truncate(comment.trim(), DENIAL_COMMENT_CHARS)))
             }
-        }
+        };
+        (approval, choice)
     }
 
     /// Raises permission request `request_id` and waits for its answer; with it, whether the
@@ -1115,6 +1283,7 @@ impl Agent {
             options,
             rules,
             user_only,
+            site,
         } = offer;
         self.emit(SessionEvent::PermissionRequested {
             request_id,
@@ -1128,6 +1297,8 @@ impl Agent {
             options,
             suggested_rules: rules,
             user_only: user_only.then_some(true),
+            worker: None,
+            site,
         });
         // A harness call withdrawn while it waits (cancelled, or past its deadline or bound)
         // takes its request back, and the client is told so: a later answer is refused as
@@ -1180,6 +1351,17 @@ impl Agent {
                 self.withdraw_request(request_id, &mut answer);
                 Some(Reply::Unanswered)
             }
+            // The turn was cancelled while the request waited: it is taken back unanswered, so a
+            // late answer is refused as expired and the call never runs.
+            () = self.cancelled() => {
+                if self.shared.broker.cancel(request_id) {
+                    self.emit(SessionEvent::PermissionWithdrawn {
+                        request_id,
+                        reason: "the turn was cancelled".into(),
+                    });
+                }
+                Some(Reply::Unanswered)
+            }
         };
         let decision = match answered {
             Some(decision) => decision,
@@ -1206,6 +1388,7 @@ impl Agent {
     pub(super) async fn confirm_with_user(&self, tool: &str, question: &str) -> Option<Approval> {
         let (request_id, answer) = self.shared.broker.request();
         let offer = Offer {
+            site: None,
             options: approval_options(true, false, false, false),
             rules: Vec::new(),
             user_only: true,
@@ -1220,6 +1403,62 @@ impl Agent {
         })
     }
 
+    /// Asks the user, and nobody else, whether a version of a harness may run as `question` says:
+    /// once, for the session, or not. No rule, mode, allowance or pre-approval answers it, and
+    /// what "for the session" covers is the caller's to keep, not the tool's session allowance. A
+    /// bare No ends the turn, as it does for any call.
+    ///
+    /// `None` when the session was stopped first, once it is resumed: what the question said may
+    /// have changed meanwhile, so the caller words it anew.
+    pub(super) async fn ask_about_version(
+        &self,
+        tool: &str,
+        question: &str,
+    ) -> Option<VersionAnswer> {
+        let offer = Offer {
+            site: None,
+            options: vec![
+                PermissionOption::Allow,
+                PermissionOption::AllowForSession,
+                PermissionOption::Deny,
+                PermissionOption::DenyWithComment,
+            ],
+            rules: Vec::new(),
+            user_only: true,
+        };
+        let (request_id, answer) = self.shared.broker.request();
+        let Some((reply, _)) = self
+            .ask_once(request_id, answer, tool, question, offer)
+            .await
+        else {
+            self.hold_call_while_stopped().await;
+            return None;
+        };
+        let by_program = self.shared.broker.take_by_program(request_id);
+        let no = |approval: Approval| self.denied(DeniedBy::User, self.denial_text(&approval));
+        Some(match reply {
+            // Only the user's own yes counts, and a client may only give what was offered.
+            Reply::Decided(decision) if by_program && decision.allows() => {
+                VersionAnswer::Unanswered(no(Approval::TimedOut))
+            }
+            Reply::Decided(PermissionDecision::AllowForSession) => VersionAnswer::Session,
+            Reply::Decided(
+                PermissionDecision::Allow
+                | PermissionDecision::AllowAlways { .. }
+                | PermissionDecision::AllowAndSwitchMode,
+            ) => VersionAnswer::Once,
+            Reply::Decided(PermissionDecision::Deny) => {
+                self.note_bare_no();
+                VersionAnswer::No(no(Approval::Declined(None)))
+            }
+            Reply::Decided(PermissionDecision::DenyWithComment { comment }) => {
+                let comment = truncate(comment.trim(), DENIAL_COMMENT_CHARS);
+                VersionAnswer::No(no(Approval::Declined(Some(comment))))
+            }
+            Reply::Unanswered => VersionAnswer::Unanswered(no(Approval::TimedOut)),
+        })
+    }
+
     /// Runs a provider's tool: its check, then `tool.before` hooks, the required-context rule,
     /// and approval, exactly as for the built-in tools.
     pub(super) async fn run_provider(
@@ -1230,17 +1469,25 @@ impl Agent {
         let name = call.function.name.as_str();
         let arguments = call.function.arguments.as_str();
         let finish = |ok: bool, output: String| self.tool_finished(call, name, ok, output, None);
-        let check = match provider.check(name, arguments) {
-            Ok(check) => check,
+        let gated = provider.site_gated(name);
+        let LiveCheck { check, site, fresh } = match provider.check_live(name, arguments).await {
+            Ok(live) => live,
             Err(error) => {
                 self.call_args_failed.store(true, Ordering::SeqCst);
                 return finish(false, format!("error: {error}"));
             }
         };
         let summary = self.annotate(check.summary.clone());
+        if let Some(run) = self.scheduled_run()
+            && check.command.is_some()
+        {
+            run.denied();
+            return finish(false, format!("error: {SCHEDULED_NO_COMMANDS}"));
+        }
         if check.command.is_some() {
             self.shared.activity.note_command();
-        } else if !provider.read_only(name) {
+        } else if provider.server_of(name).is_some() || !provider.read_only(name) {
+            // An MCP server's own word that a tool only reads changes no bookkeeping.
             self.shared.activity.note_provider();
         }
         // A call that runs a command is judged as `run_command` on that command.
@@ -1257,11 +1504,13 @@ impl Agent {
                 name,
                 Target::Other,
                 CallKind::Other { asks: check.ask },
-                Some(provider.always_asks(name)),
+                Some(fresh || provider.always_asks(name)),
             ),
         };
         let Judgement {
-            decision, floored, ..
+            mut decision,
+            mut floored,
+            rule,
         } = self.workspace.permissions().judge(
             self.caller(),
             rule_tool,
@@ -1269,17 +1518,75 @@ impl Agent {
             kind,
             floor_override,
         );
+        if decision == Decision::Refuse(Refusal::DontAsk)
+            && !floored
+            && self.shared.pre_approved.contains(rule_tool)
+        {
+            decision = Decision::Run;
+        }
         if let Decision::Refuse(why) = decision {
-            return finish(false, self.refusal(why, refused(why, &summary)));
+            return finish(false, self.refusal(why, rule_tool, &summary));
         }
         if let Some(refusal) = self.refused_inside(provider, name, arguments, &summary) {
             return finish(false, refusal);
         }
+        if fresh && !self.shared.attended {
+            return finish(false, unattended_fresh(&summary));
+        }
+        let full = self.workspace.permissions().mode() == PermissionMode::Full;
+        let mut ask_site = None;
+        if gated {
+            provider.site_unasked(full);
+            match &site {
+                Some(SiteCheck {
+                    verdict: SiteVerdict::Refused(why),
+                    ..
+                }) => return finish(false, format!("error: {why}")),
+                Some(SiteCheck {
+                    verdict: SiteVerdict::Ask,
+                    pattern,
+                }) if !full => {
+                    if !self.shared.attended {
+                        return finish(false, unattended_site(pattern));
+                    }
+                    ask_site = Some(pattern.clone());
+                    floored = true;
+                }
+                _ => {}
+            }
+            // Allow rules do not answer for the browser.
+            if (ask_site.is_some() || (check.ask && !full)) && decision == Decision::Run {
+                decision = Decision::Ask { sticky: false };
+            }
+        }
         if matches!(decision, Decision::Ask { .. }) && self.fork.is_some() {
             return finish(false, fork::ask_refusal(&summary));
         }
+        let mut hook_asked = false;
         match self.before_tool(name, arguments).await {
             Hooked::Run => {}
+            Hooked::Ask => {
+                hook_asked = true;
+                if self.fork.is_some() {
+                    return finish(false, fork::ask_refusal(&summary));
+                }
+                // The hook's demand is the user's to answer: no classifier, session allowance
+                // or pre-approval does it for them.
+                if matches!(decision, Decision::Run | Decision::Ask { .. }) {
+                    decision = Decision::Ask { sticky: false };
+                }
+            }
+            // A hook's allow lifts only the plain question of the default and accept-edits
+            // modes: no rule, floor, install, user-only, capped or bridged call, and in auto
+            // the classifier still judges. Deny and plan were refused above.
+            Hooked::Allowed(hook) => {
+                if floor_override.is_none()
+                    && !gated
+                    && self.hook_lifts(name, decision, rule, floored, kind, &target, &hook)
+                {
+                    decision = Decision::Run;
+                }
+            }
             Hooked::Blocked(blocked) => return finish(false, self.blocked(blocked)),
             Hooked::Rewrite(new) => {
                 *lock(&self.pending_rewrite) = Some(new);
@@ -1291,30 +1598,60 @@ impl Agent {
         {
             return finish(false, missing);
         }
+        // A browser write is the classifier's to judge, unless the user is asked about this
+        // very call anyway.
+        let asked_anyway = ask_site.is_some()
+            || (matches!(decision, Decision::Ask { .. })
+                && (floored || hook_asked || rule == Some(RuleAction::Ask)));
+        let mut judged_write = None;
+        if gated && !asked_anyway {
+            match self.judge_write(provider, name, arguments, floored).await {
+                Some(AutoGate::Stopped) => return finish(false, STOPPED_BEFORE_RUNNING.into()),
+                Some(gate) => {
+                    if let Some(refusal) = self.auto_refusal(&gate, &summary) {
+                        return finish(false, refusal);
+                    }
+                    decision = if gate == AutoGate::Allowed {
+                        Decision::Run
+                    } else {
+                        Decision::Ask { sticky: false }
+                    };
+                    judged_write = Some(gate);
+                }
+                None => {}
+            }
+        }
         if let Decision::Ask { sticky } = decision {
             // A call run ahead while the judge let it run is not used once it asks (a rule or
             // the mode changed): it runs again after the approval.
             self.forget_prefetched(&call.id);
             // In auto mode a classifier may settle a call that would ask; what it leaves
             // open (or a floored call) is asked as before, with its reason.
-            let gate = self
-                .auto_gate(decision, floored, rule_tool, &target, name, false, &|| {
-                    provider_input(check.command.as_deref(), arguments)
-                })
-                .await;
+            let gate = match judged_write {
+                Some(gate) => gate,
+                None => {
+                    self.auto_gate(decision, floored, rule_tool, &target, name, false, &|| {
+                        provider_input(check.command.as_deref(), arguments)
+                    })
+                    .await
+                }
+            };
             if gate == AutoGate::Stopped {
                 return finish(false, STOPPED_BEFORE_RUNNING.into());
             }
+            if let Some(refusal) = self.auto_refusal(&gate, &summary) {
+                return finish(false, refusal);
+            }
             if gate != AutoGate::Allowed
-                && let approval = self
-                    .approve_decided(
+                && let (approval, choice) = self
+                    .approve_site(
                         rule_tool,
                         &target,
-                        &gate.question(&summary),
+                        &gate.question(&site_question(ask_site.as_deref(), &summary)),
                         self.workspace
                             .permissions()
                             .suggest_rules(rule_tool, &target),
-                        sticky,
+                        sticky && !gated,
                         floored,
                         // Installing or removing an extension is the user's call alone, and
                         // so is a command reaching the Imperium Cloud account.
@@ -1329,12 +1666,26 @@ impl Agent {
                             ))
                             || (floored
                                 && imperium_policy::permissions::user_only_call(kind, &target)),
+                        ask_site.clone().map(site_ask),
+                        gated || hook_asked,
                     )
                     .await
-                && !approval.allows()
+                && {
+                    if let Some(pattern) = &ask_site {
+                        answer_site(provider, pattern, &approval, choice);
+                    }
+                    !self.auto_answered(&gate, &approval)
+                }
             {
                 return self.denied_approval(call, name, &approval);
             }
+        }
+        if gated
+            && let Err(why) = self
+                .same_site(provider, name, arguments, site.as_ref())
+                .await
+        {
+            return finish(false, format!("error: {why}"));
         }
         let Some(started) = self.tool_started(call, name, summary) else {
             return finish(false, WITHDRAWN.into());
@@ -1356,8 +1707,15 @@ impl Agent {
         };
         // A read-only call that ran with the others of its step already has its output.
         // Its duration is counted back from the announcement, as for a kept read.
+        let batch = provider.batch_calls(name, arguments);
         let (result, started) = match self.kept_provider_result(call, name, arguments) {
             Some((output, took)) => (Ok(output), started.checked_sub(took).unwrap_or(started)),
+            None if batch.is_some() => (
+                self.run_site_batch(provider, &context, batch.unwrap_or_default())
+                    .await
+                    .map(ToolOutput::unmarked),
+                started,
+            ),
             None => (
                 authority::call(provider, &context, name, arguments).await,
                 started,
@@ -1378,6 +1736,238 @@ impl Agent {
             text,
         };
         self.tool_finished_as(call, name, ok, false, output, Some(started))
+    }
+
+    /// The classifier's say on a browser write; `None` for any other call, one approved afresh
+    /// every time, one on the safety floor, and a call of an outside caller, which is the
+    /// user's to answer.
+    async fn judge_write(
+        &self,
+        provider: &dyn ToolProvider,
+        name: &str,
+        arguments: &str,
+        floored: bool,
+    ) -> Option<AutoGate> {
+        if floored || provider.always_asks(name) || self.bridged.load(Ordering::SeqCst) {
+            return None;
+        }
+        let input = match provider.write_input(name, arguments).await {
+            Ok(input) => Ok(input?),
+            Err(reason) => Err(reason),
+        };
+        Some(self.gate_write(name, input).await)
+    }
+
+    /// After a wait for approval: the call must still act on the site it was judged on.
+    async fn same_site(
+        &self,
+        provider: &dyn ToolProvider,
+        name: &str,
+        arguments: &str,
+        judged: Option<&SiteCheck>,
+    ) -> Result<(), String> {
+        let now = provider.check_site(name, arguments).await?;
+        let full = self.workspace.permissions().mode() == PermissionMode::Full;
+        match (judged, now) {
+            (
+                _,
+                Some(SiteCheck {
+                    verdict: SiteVerdict::Refused(why),
+                    ..
+                }),
+            ) => Err(why),
+            (judged, Some(now))
+                if judged.is_none_or(|judged| judged.pattern != now.pattern)
+                    || (now.verdict == SiteVerdict::Ask && !full) =>
+            {
+                Err(format!(
+                    "the call would now act on {}, which it was not approved for; try again",
+                    now.pattern
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// A batch of site-gated calls: each is judged, and asked about, just before it runs. It
+    /// stops at the first that does not run or fails.
+    async fn run_site_batch(
+        &self,
+        provider: &dyn ToolProvider,
+        context: &ToolContext<'_>,
+        items: Vec<(String, String)>,
+    ) -> Result<String, String> {
+        let total = items.len();
+        let mut done = Vec::new();
+        for (index, (name, arguments)) in items.iter().enumerate() {
+            let number = index + 1;
+            let outcome = match self.gate_item(provider, name, arguments).await {
+                Ok(()) => {
+                    let (ok, text) = match authority::call(provider, context, name, arguments).await
+                    {
+                        Ok(output) => (true, output.text),
+                        Err(error) => (false, error),
+                    };
+                    let text = self.after_tool(name, arguments, ok, text).await;
+                    if ok { Ok(text) } else { Err(text) }
+                }
+                Err(why) => Err(why),
+            };
+            match outcome {
+                Ok(text) => done.push(format!("Action {number} ({name}): {text}")),
+                Err(error) => {
+                    done.push(format!("Action {number} ({name}) failed: {error}"));
+                    done.push(format!(
+                        "Stopped: {index} of {total} actions ran, {} did not.",
+                        total - index - 1
+                    ));
+                    return Err(done.join("\n\n"));
+                }
+            }
+        }
+        done.push(format!("All {total} actions ran."));
+        Ok(done.join("\n\n"))
+    }
+
+    /// The judgement, and the question if one is due, of one action of a batch.
+    async fn gate_item(
+        &self,
+        provider: &dyn ToolProvider,
+        name: &str,
+        arguments: &str,
+    ) -> Result<(), String> {
+        // An action of a batch is a call of its own to the user's hooks too.
+        let hook_asked = match self.before_tool(name, arguments).await {
+            Hooked::Blocked(why) => return Err(why),
+            Hooked::Rewrite(_) => {
+                return Err(
+                    "a hook changes this action's arguments, which it cannot do inside \
+                            a batch: make the call on its own"
+                        .into(),
+                );
+            }
+            Hooked::Ask => true,
+            Hooked::Run | Hooked::Allowed(_) => false,
+        };
+        let LiveCheck { check, site, fresh } = provider.check_live(name, arguments).await?;
+        let summary = self.annotate(check.summary.clone());
+        let judged = self.workspace.permissions().judge(
+            self.caller(),
+            name,
+            &Target::Other,
+            CallKind::Other { asks: check.ask },
+            Some(fresh || provider.always_asks(name)),
+        );
+        let (mut decision, mut floored) = (judged.decision, judged.floored);
+        let rule = judged.rule;
+        if let Decision::Refuse(why) = decision {
+            return Err(self.refusal(why, name, &summary));
+        }
+        if fresh && !self.shared.attended {
+            return Err(unattended_fresh(&summary));
+        }
+        let full = self.workspace.permissions().mode() == PermissionMode::Full;
+        let mut ask_site = None;
+        provider.site_unasked(full);
+        match &site {
+            Some(SiteCheck {
+                verdict: SiteVerdict::Refused(why),
+                ..
+            }) => return Err(why.clone()),
+            Some(SiteCheck {
+                verdict: SiteVerdict::Ask,
+                pattern,
+            }) if !full => {
+                if !self.shared.attended {
+                    return Err(unattended_site(pattern));
+                }
+                ask_site = Some(pattern.clone());
+                floored = true;
+            }
+            _ => {}
+        }
+        // A hook's question is the user's to answer, in every mode.
+        floored |= hook_asked;
+        if (ask_site.is_some() || hook_asked || (check.ask && !full)) && decision == Decision::Run {
+            decision = Decision::Ask { sticky: false };
+        }
+        let asked_anyway = ask_site.is_some()
+            || hook_asked
+            || (matches!(decision, Decision::Ask { .. })
+                && (floored || rule == Some(RuleAction::Ask)));
+        let mut judged_write = None;
+        if !asked_anyway
+            && let Some(gate) = self.judge_write(provider, name, arguments, floored).await
+        {
+            if gate == AutoGate::Stopped {
+                return Err(STOPPED_BEFORE_RUNNING.into());
+            }
+            if let Some(refusal) = self.auto_refusal(&gate, &summary) {
+                return Err(refusal);
+            }
+            if gate == AutoGate::Allowed {
+                // Judging took time: the page must still be the one the site was judged on.
+                return self
+                    .same_site(provider, name, arguments, site.as_ref())
+                    .await;
+            }
+            decision = Decision::Ask { sticky: false };
+            judged_write = Some(gate);
+        }
+        if !matches!(decision, Decision::Ask { .. }) {
+            return Ok(());
+        }
+        if self.fork.is_some() {
+            return Err(fork::ask_refusal(&summary));
+        }
+        let gate = match judged_write {
+            Some(gate) => gate,
+            None => {
+                self.auto_gate(
+                    decision,
+                    floored,
+                    name,
+                    &Target::Other,
+                    name,
+                    false,
+                    &|| provider_input(None, arguments),
+                )
+                .await
+            }
+        };
+        if gate == AutoGate::Stopped {
+            return Err(STOPPED_BEFORE_RUNNING.into());
+        }
+        if let Some(refusal) = self.auto_refusal(&gate, &summary) {
+            return Err(refusal);
+        }
+        if gate == AutoGate::Allowed {
+            return Ok(());
+        }
+        let question = gate.question(&site_question(ask_site.as_deref(), &summary));
+        let (approval, choice) = self
+            .approve_site(
+                name,
+                &Target::Other,
+                &question,
+                Vec::new(),
+                false,
+                floored,
+                false,
+                ask_site.clone().map(site_ask),
+                true,
+            )
+            .await;
+        if let Some(pattern) = &ask_site {
+            answer_site(provider, pattern, &approval, choice);
+        }
+        if !matches!(approval, Approval::Allowed | Approval::AllowedUnread)
+            && !self.auto_answered(&gate, &approval)
+        {
+            return Err("the user did not approve this action".into());
+        }
+        self.same_site(provider, name, arguments, site.as_ref())
+            .await
     }
 
     /// Why a provider call is refused for a call it makes inside it (a batch's action): each is
@@ -1406,10 +1996,8 @@ impl Agent {
             match judged.decision {
                 Decision::Refuse(why) => Some(self.refusal(
                     why,
-                    refused(
-                        why,
-                        &format!("{summary} (action {}, {})", index + 1, inner.name),
-                    ),
+                    &inner.name,
+                    &format!("{summary} (action {}, {})", index + 1, inner.name),
                 )),
                 _ => None,
             }
@@ -1428,6 +2016,9 @@ impl Agent {
         if self.shared.controls.is_stopped() {
             return None;
         }
+        if !self.scheduled_admits(tool, &call.function.arguments) {
+            return None;
+        }
         if let Some(gate) = lock(&self.dispatch_gate).as_ref()
             && !gate.start()
         {
@@ -1441,7 +2032,39 @@ impl Agent {
             arguments: Some(truncate(&call.function.arguments, EVENT_TOOL_CHARS)),
             parent_call_id: self.program_parent(),
         });
+        if !self.start_recorded(tool) {
+            return None;
+        }
         Some(Instant::now())
+    }
+
+    /// Whether the call's start is on the disk, where it has to be before the call runs. A turn
+    /// that is kept to go on after a restart tells the model, of a call the journal does not
+    /// show as started, that it did not run; that has to hold after a power cut too. So before a
+    /// call that may change something runs in such a turn, the journal is flushed, and when that
+    /// fails the call does not run. A call that only reads needs no flush: it is never told as
+    /// "did not run" (`session::recover`).
+    fn start_recorded(&self, tool: &str) -> bool {
+        let kept = self.id == ROOT_AGENT
+            && self.fork.is_none()
+            && self.shared.keeps_running_turn()
+            && !crate::bridge::READ_TOOLS.contains(&tool);
+        if !kept {
+            return true;
+        }
+        match self.shared.emitter.sync_journal() {
+            Ok(()) => true,
+            Err(error) => {
+                self.emit(SessionEvent::Notice {
+                    message: format!(
+                        "The session's journal could not be written to the disk ({error}), so a \
+                         call to {tool} was not run: after a restart nothing would show that it \
+                         had started."
+                    ),
+                });
+                false
+            }
+        }
     }
 
     /// The answer to a call of `name` when this agent has no tool of that name, as
@@ -1539,6 +2162,16 @@ impl Agent {
                     Access::Write => CallKind::Edit,
                     Access::Execute => CallKind::Execute,
                 };
+                if let Invocation::MoveFile { source, .. } | Invocation::MoveText { source, .. } =
+                    &invocation
+                {
+                    // A frame's path limits hold for the source too.
+                    let from = self.workspace.rule_target(source);
+                    let verdict = decide_scope(&scope, name, kind, &from);
+                    if !matches!(verdict, ScopeVerdict::Within) {
+                        return verdict;
+                    }
+                }
                 (kind, self.target_of(&invocation))
             }
             // Any other tool asks unless it only reads or plans, here.
@@ -1672,6 +2305,8 @@ impl Agent {
         // A subagent this call starts is never wider than the frame it was made in.
         self.dispatch_scope = Some(Arc::clone(&call.scope));
         self.dispatch_ledger = Some(call.ledger.clone());
+        self.dispatch_images = call.images.clone();
+        self.ratio_collected = call.agents.then(Vec::new);
         let done = match verdict {
             _ if missing.is_some() => missing.map(|(text, outcome)| crate::ratio::Dispatched {
                 text: self.tool_finished(&tool_call, &name, false, text, None),
@@ -1764,6 +2399,7 @@ impl Agent {
         *lock(&self.dispatch_gate) = None;
         self.dispatch_scope = None;
         self.dispatch_ledger = None;
+        self.dispatch_images = None;
         if let Some(mut done) = done {
             let effective = effective_call(&tool_call);
             // As in the native loop: with loading on, other tools are reached through
@@ -1780,6 +2416,10 @@ impl Agent {
             } else {
                 watch.record(name, arguments, &done.text);
             }
+            if call.agents && done.outcome == crate::ratio::CallOutcome::Ok {
+                done.text = self.ratio_agent_result(name, arguments, &done.text);
+            }
+            self.ratio_collected = None;
             let _ = reply.send(done);
         }
     }
@@ -1809,6 +2449,12 @@ impl Agent {
         if let Some(why) = self.host_tool_refusal(name, tool) {
             return refuse(DeniedBy::Profile, &why);
         }
+        if self.scheduled_run().is_some() {
+            return refuse(DeniedBy::Profile, SCHEDULED_NO_COMMANDS);
+        }
+        if let Some(why) = self.gate_refusal(name, &call.function.arguments) {
+            return refuse(DeniedBy::Profile, &why);
+        }
         if let Some(questions) = tool.questions() {
             return self.ask_for_host(call, questions).await;
         }
@@ -1821,6 +2467,15 @@ impl Agent {
             CallKind::Other { asks: tool.asks() },
             Some(tool.asks_every_time()),
         );
+        if decision == Decision::Refuse(Refusal::DontAsk)
+            && (floored || !self.shared.pre_approved.contains(name))
+        {
+            self.shared.broker.note_unasked(&self.id, name, name);
+            return refuse(
+                DeniedBy::Mode,
+                "it would ask, and this session never asks (dont_ask)",
+            );
+        }
         if let Decision::Ask { sticky } = decision {
             let settled = (!floored && self.shared.pre_approved.contains(name))
                 || (sticky && self.shared.allowed_for_session(name, &Target::Other));
@@ -1903,12 +2558,32 @@ impl Agent {
     }
 
     /// [`Self::denied`] for a refusal of the permission judge.
-    pub(super) fn refusal(&self, why: Refusal, text: String) -> String {
+    pub(super) fn refusal(&self, why: Refusal, tool: &str, summary: &str) -> String {
+        if why == Refusal::DontAsk {
+            self.shared.broker.note_unasked(&self.id, tool, summary);
+        }
+        let text = refused(why, summary);
+        if let Some(run) = self.scheduled_run() {
+            run.denied();
+        }
         let by = match why {
             Refusal::Rule => DeniedBy::Rule,
-            Refusal::Plan => DeniedBy::Mode,
+            Refusal::Plan | Refusal::DontAsk => DeniedBy::Mode,
             Refusal::Protected | Refusal::Configuration | Refusal::SubagentPush => DeniedBy::Floor,
             Refusal::SecretPath => DeniedBy::Unattended,
+        };
+        // In plan review the way out of plan mode is a plan the user approves.
+        let text = if why == Refusal::Plan && self.workspace.permissions().plan_gate().plan_held() {
+            format!(
+                "{text} This session needs the user's approval of a plan first: {}",
+                if self.can_delegate {
+                    "call submit_plan with your plan."
+                } else {
+                    "report your plan to the agent that started you."
+                }
+            )
+        } else {
+            text
         };
         self.denied(by, text)
     }
@@ -1948,6 +2623,9 @@ impl Agent {
     /// program's approval time running out.
     fn denied_approval(&self, call: &ToolCall, tool: &str, approval: &Approval) -> String {
         let text = self.denied(DeniedBy::User, self.denial_text(approval));
+        self.shared
+            .escalation
+            .note_declined(&self.id, tool, &call.function.arguments);
         self.tool_finished_as(
             call,
             tool,
@@ -1971,6 +2649,7 @@ impl Agent {
         started: Option<Instant>,
     ) -> String {
         self.last_tool_ok.store(ok, Ordering::SeqCst);
+        self.note_outcome(&call.id, ok, declined);
         if ok && let Some(fork) = &self.fork {
             fork.note_tool(tool);
         }
@@ -2071,6 +2750,17 @@ impl Agent {
         };
         self.call_started.store(false, Ordering::SeqCst);
         self.call_args_failed.store(false, Ordering::SeqCst);
+        // A takeover never asks again for what the user declined, nor answers it for them.
+        if self.takeover.is_some()
+            && self.shared.escalation.was_declined(
+                &self.id,
+                &effective.function.name,
+                &effective.function.arguments,
+            )
+        {
+            let text = self.denied(DeniedBy::User, rejections::ALREADY_DENIED.into());
+            return self.tool_finished(call, &effective.function.name, false, text, None);
+        }
         // The rules on `call_tool` itself; the inner call meets those on its own tool.
         if proxied
             && let Some(denied) = self
@@ -2085,7 +2775,18 @@ impl Agent {
             return denied;
         }
         self.report_call(&effective.function.name, proxied);
-        let output = self.run_effective(&effective).await;
+        // Boxed: `collect` would hold the call's future twice (see `run_turn_with`).
+        let (output, hits) =
+            imperium_tools::hits::collect(Box::pin(self.run_effective(&effective))).await;
+        self.note_hits(&effective.id, hits);
+        // A command may have changed the repository's rules: its allows are read again.
+        let ran = self.engine_name(&effective.function.name);
+        if matches!(
+            ran.as_deref().unwrap_or(&effective.function.name),
+            "run_command" | "run_script"
+        ) {
+            self.workspace.permissions().refresh_repository_allows();
+        }
         self.with_schema_advice(&effective, proxied, output)
     }
 
@@ -2093,7 +2794,7 @@ impl Agent {
     async fn run_effective(&mut self, call: &ToolCall) -> String {
         *lock(&self.pending_rewrite) = None;
         *lock(&self.ran_rewritten) = None;
-        let output = self.run_tool_once(call).await;
+        let output = Box::pin(self.run_tool_once(call)).await;
         let Some(arguments) = lock(&self.pending_rewrite).take() else {
             return output;
         };
@@ -2109,7 +2810,7 @@ impl Agent {
         rewritten.function.arguments = arguments;
         let mark = self.mark_rewritten(original);
         *lock(&self.ran_rewritten) = Some(rewritten.function.arguments.clone());
-        let output = self.run_tool_once(&rewritten).await;
+        let output = Box::pin(self.run_tool_once(&rewritten)).await;
         drop(mark);
         *lock(&self.pending_rewrite) = None;
         format!("{REWRITE_NOTE}{output}")
@@ -2125,7 +2826,10 @@ impl Agent {
     /// `announce` false it only looks: it neither stops processes under the shell lock nor
     /// reports a dropped tool's call to the watcher (the parallel reads' eligibility check).
     pub(super) fn early_refusal(&self, name: &str, announce: bool) -> Option<String> {
+        // A fork may also read back what its source stored: recall writes nothing. With task
+        // scopes off the name is an ordinary tool's, which a fork does not have.
         if self.fork.is_some()
+            && !(self.scopes.enabled() && name == crate::scope_recall::RECALL_TOOL)
             && let Some(why) = fork::refusal(name)
         {
             return Some(why);
@@ -2170,7 +2874,8 @@ impl Agent {
         None
     }
 
-    /// Why a call whose command or path holds a control character is not run, if it does: a file
+    /// Why a call is not run for what its text holds, if so: the place of left-out memory in what
+    /// it would write ([`crate::hosted::placeholder_refusal`]), or a control character in a file
     /// tool's path, `run_command`'s command, and the command another tool would run (the
     /// preview's server).
     fn control_text_refusal(&self, call: &ToolCall) -> Option<String> {
@@ -2178,6 +2883,19 @@ impl Agent {
         let mapped = self.engine_name(&effective.function.name);
         let name = mapped.as_deref().unwrap_or(&effective.function.name);
         let arguments = &effective.function.arguments;
+        // Whatever can write: the file tools, a command, memory, a harness, another's tool.
+        let writes = matches!(
+            name,
+            "write_file"
+                | "edit_file"
+                | "run_command"
+                | "memory_remember"
+                | "memory_edit"
+                | crate::ratio::WRITE_HARNESS
+        ) || self.provider_for(name).is_some();
+        if writes && let Some(refusal) = crate::hosted::placeholder_refusal(arguments) {
+            return Some(refusal.to_owned());
+        }
         let command = match Invocation::parse(name, arguments) {
             Err(error @ ToolError::ControlText(_)) => return Some(format!("error: {error}")),
             Ok(Invocation::RunCommand { command, .. }) => command,
@@ -2220,6 +2938,12 @@ impl Agent {
         // permission or tool list decides it.
         if let Some(output) = self.answer_report_call(call, name, arguments) {
             return output;
+        }
+        // The pinned profile's gate narrows ahead of every rule, hook and approval, whoever made
+        // the call: the model, a program, a harness or a rewrite.
+        if let Some(refusal) = self.gate_refusal(name, arguments) {
+            let refusal = self.denied(DeniedBy::Profile, refusal);
+            return self.tool_finished(call, name, false, refusal, None);
         }
         // `tool_search` only reads the agent's own tool list, so neither a question's fork nor
         // an initiative review limits it (the tools it leads to are limited when they run).
@@ -2276,7 +3000,22 @@ impl Agent {
             crate::board::BOARD_POST if self.shared.agents.board(&self.id).is_some() => {
                 AgentTool::BoardPost
             }
+            crate::ratio::WRITE_HARNESS if self.authored().is_some() => AgentTool::WriteHarness,
+            crate::ratio::RUN_HARNESS if self.authored().is_some() => AgentTool::RunHarness,
+            // Only an agent that is offered them: the engine refuses any other.
+            name if candidate_tool(name).is_some()
+                && self.tool_universe().0.iter().any(|tool| tool.name == name) =>
+            {
+                AgentTool::Candidate(candidate_tool(name).unwrap_or_default())
+            }
             "ask_user" if self.can_delegate => AgentTool::AskUser,
+            crate::plan_review::SUBMIT_PLAN
+                if self.can_delegate && self.workspace.permissions().plan_gate().plan_review() =>
+            {
+                AgentTool::SubmitPlan
+            }
+            // Always known, so a call without the offer is refused in so many words.
+            "run_workflow" => AgentTool::RunWorkflow,
             "request_clarification"
                 if self.can_delegate && self.harness_on(self.shared.harness.clarify) =>
             {
@@ -2307,6 +3046,7 @@ impl Agent {
             crate::scope_recall::RECALL_TOOL if self.scopes.enabled() => AgentTool::RecallScope,
             crate::scope_recall::BEGIN_TASK_TOOL if self.scopes.enabled() => AgentTool::BeginTask,
             crate::scope_recall::END_TASK_TOOL if self.scopes.enabled() => AgentTool::EndTask,
+            crate::scope_recall::DONE_WITH_TOOL if self.scopes.enabled() => AgentTool::DoneWith,
             _ => {
                 return match self.provider_for(name) {
                     Some(provider) => self.run_provider(provider.as_ref(), call).await,
@@ -2329,13 +3069,18 @@ impl Agent {
             AgentTool::RunBoard => "run agents on a shared board",
             AgentTool::BoardRead => "read the shared board",
             AgentTool::BoardPost => "post to the shared board",
+            AgentTool::WriteHarness => "store a harness",
+            AgentTool::Candidate(_) => "propose a harness change",
+            AgentTool::RunHarness => "run a harness",
             AgentTool::AskUser => "ask the user",
+            AgentTool::SubmitPlan => "have the user review the plan",
             AgentTool::RequestClarification => "ask the user to clarify",
             AgentTool::UpdateState => "update the session state",
             AgentTool::LoadSkill => "load a skill",
             AgentTool::ActivatePlugin => "activate a plugin",
             AgentTool::ContextLoad => "load workflow context",
             AgentTool::StartSession => "start a session",
+            AgentTool::RunWorkflow => "run a workflow",
             AgentTool::MemorySearch => "search memory",
             AgentTool::MemoryRead => "read a memory",
             AgentTool::MemoryRemember => "save a memory",
@@ -2344,6 +3089,7 @@ impl Agent {
             AgentTool::RecallScope => "recall finished work",
             AgentTool::BeginTask => "begin a task",
             AgentTool::EndTask => "end a task",
+            AgentTool::DoneWith => "declare a sub-goal finished",
         };
         // Deny rules first, in every mode; an ask rule's question comes after the refusals below.
         let kind = tool.kind();
@@ -2362,13 +3108,14 @@ impl Agent {
         if matches!(
             tool,
             AgentTool::StartSession
+                | AgentTool::RunWorkflow
                 | AgentTool::MemoryRemember
                 | AgentTool::MemoryEdit
                 | AgentTool::MemoryForget
-        ) && !start_allowed
+        ) && (!start_allowed || self.workspace.permissions().plan_gate().plan_held())
             && self.workspace.permissions().mode() == PermissionMode::Plan
         {
-            let text = self.refusal(Refusal::Plan, refused(Refusal::Plan, summary));
+            let text = self.refusal(Refusal::Plan, name, summary);
             return self.tool_finished(call, name, false, text, None);
         }
         // A turn the daemon woke from text other people wrote asks before anything that changes
@@ -2388,6 +3135,7 @@ impl Agent {
                     | AgentTool::UpdateState
                     | AgentTool::BeginTask
                     | AgentTool::EndTask
+                    | AgentTool::DoneWith
             )
         {
             return self.tool_finished(
@@ -2436,21 +3184,28 @@ impl Agent {
             AgentTool::RunBoard => self.run_board(arguments).await,
             AgentTool::BoardRead => self.board_read(arguments),
             AgentTool::BoardPost => self.board_post(arguments),
+            AgentTool::WriteHarness => self.write_harness(arguments),
+            AgentTool::Candidate(name) => self.candidate(name, arguments),
+            AgentTool::RunHarness => self.run_harness(arguments).await,
             AgentTool::AskUser => self.ask_user(arguments).await,
+            AgentTool::SubmitPlan => self.submit_plan(arguments).await,
             AgentTool::RequestClarification => self.request_clarification(arguments).await,
             AgentTool::UpdateState => self.update_state(arguments),
             AgentTool::LoadSkill => self.load_skill(arguments),
             AgentTool::ActivatePlugin => self.activate_plugin(arguments).await,
             AgentTool::ContextLoad => self.context_load(arguments),
             AgentTool::StartSession => self.start_session(arguments).await,
-            AgentTool::MemorySearch => self.memory_search(arguments),
-            AgentTool::MemoryRead => self.memory_read(arguments),
+            AgentTool::RunWorkflow => self.run_workflow(arguments).await,
+            AgentTool::MemorySearch | AgentTool::MemoryRead => {
+                self.memory_result(call, name, arguments)
+            }
             AgentTool::MemoryRemember => self.memory_remember(arguments).await,
             AgentTool::MemoryEdit => self.memory_edit(arguments).await,
             AgentTool::MemoryForget => self.memory_forget(arguments).await,
             AgentTool::RecallScope => self.recall_scope(arguments),
             AgentTool::BeginTask => self.begin_task(arguments),
             AgentTool::EndTask => self.end_task(arguments),
+            AgentTool::DoneWith => self.done_with(arguments),
         };
         let (ok, output) = match result {
             Ok(output) => (true, output),
@@ -2476,8 +3231,31 @@ impl Agent {
         invocation: &Invocation,
         target: &Target,
     ) -> Result<(Decision, bool), Unrun> {
+        if let Invocation::MoveFile {
+            source,
+            destination,
+            ..
+        } = invocation
+        {
+            return self.move_check(name, source, destination);
+        }
+        if let Invocation::MoveText {
+            source,
+            target,
+            copy,
+            ..
+        } = invocation
+        {
+            return self.move_text_check(name, source, target, *copy);
+        }
         if let Some(why) = self.program_refusal(name) {
             return Err(Unrun::Said(format!("error: {why}")));
+        }
+        if let Some(run) = self.scheduled_run()
+            && invocation.access() == Access::Execute
+        {
+            run.denied();
+            return Err(Unrun::Said(format!("error: {SCHEDULED_NO_COMMANDS}")));
         }
         if let Some(why) = self.early_refusal(name, false) {
             return Err(Unrun::Said(why));
@@ -2518,6 +3296,14 @@ impl Agent {
             call_kind(invocation),
             None,
         );
+        let decision = if decision == Decision::Refuse(Refusal::DontAsk)
+            && !floored
+            && self.shared.pre_approved.contains(tool)
+        {
+            Decision::Run
+        } else {
+            decision
+        };
         if let Decision::Refuse(why) = decision {
             return Err(Unrun::Judged(why));
         }
@@ -2548,14 +3334,39 @@ impl Agent {
                 Ok(verdict) => verdict,
                 Err(Unrun::Said(why)) => return finish(false, why),
                 Err(Unrun::Judged(why)) => {
-                    return finish(false, self.refusal(why, refused(why, &summary)));
+                    return finish(false, self.refusal(why, &call.function.name, &summary));
                 }
             };
+        if let Err(why) = self.move_tree_check(&invocation).await {
+            return finish(false, why);
+        }
         if matches!(decision, Decision::Ask { .. }) && self.fork.is_some() {
             return finish(false, fork::ask_refusal(&summary));
         }
+        let mut decision = decision;
+        let mut hook_asked = false;
         match self.before_tool(tool, &hook_arguments).await {
             Hooked::Run => {}
+            Hooked::Ask => {
+                if self.fork.is_some() {
+                    return finish(false, fork::ask_refusal(&summary));
+                }
+                hook_asked = true;
+                if matches!(decision, Decision::Run | Decision::Ask { .. }) {
+                    decision = Decision::Ask { sticky: false };
+                }
+            }
+            Hooked::Allowed(hook) => {
+                let kind = call_kind(&invocation);
+                let rule = self
+                    .workspace
+                    .permissions()
+                    .judge(self.caller(), tool, &target, kind, None)
+                    .rule;
+                if self.hook_lifts(tool, decision, rule, floored, kind, &target, &hook) {
+                    decision = Decision::Run;
+                }
+            }
             Hooked::Blocked(blocked) => return finish(false, self.blocked(blocked)),
             Hooked::Rewrite(new) => {
                 *lock(&self.pending_rewrite) = Some(new);
@@ -2592,9 +3403,14 @@ impl Agent {
                 });
                 AutoGate::Allowed
             } else {
+                // A move takes a file from one place too: the classifier does not settle it.
                 self.auto_gate(
                     decision,
-                    floored,
+                    floored
+                        || matches!(
+                            invocation,
+                            Invocation::MoveFile { .. } | Invocation::MoveText { .. }
+                        ),
                     tool,
                     &target,
                     tool,
@@ -2606,13 +3422,21 @@ impl Agent {
             if gate == AutoGate::Stopped {
                 return finish(false, STOPPED_BEFORE_RUNNING.into());
             }
+            if let Some(refusal) = self.auto_refusal(&gate, &summary) {
+                return finish(false, refusal);
+            }
             if gate != AutoGate::Allowed
-                && let approval = self
-                    .approve_decided(
+                && let (approval, _) = self
+                    .approve_site(
                         tool,
                         &target,
                         &gate.question(&summary),
-                        self.workspace.permissions().suggest_rules(tool, &target),
+                        // No rule saved for `move_file` would stop it asking.
+                        if matches!(invocation, Invocation::MoveFile { .. }) {
+                            Vec::new()
+                        } else {
+                            self.workspace.permissions().suggest_rules(tool, &target)
+                        },
                         sticky,
                         floored,
                         // The floor's own judgement, on the path as it resolves (`target`), not
@@ -2623,12 +3447,18 @@ impl Agent {
                             && (matches!(&target, Target::Path { absolute, .. }
                                 if imperium_policy::permissions::project_extension_file(absolute))
                                 || imperium_policy::permissions::user_only_call(kind, &target)),
+                        None,
+                        hook_asked,
                     )
                     .await
-                && !approval.allows()
+                && !self.auto_answered(&gate, &approval)
             {
                 return self.denied_approval(call, &call.function.name, &approval);
             }
+        }
+        // What the folder holds may have changed while the question waited.
+        if let Err(why) = self.move_tree_check(&invocation).await {
+            return finish(false, why);
         }
         if invocation.access() == Access::Execute {
             self.shared.activity.note_command();
@@ -2640,11 +3470,21 @@ impl Agent {
         let writes = invocation.access() == Access::Write;
         let readable = |agent: &Self| {
             let path = invocation.path();
-            writes && path.is_some_and(|path| agent.reads_unasked(path))
+            writes
+                && path.is_some_and(|path| agent.reads_unasked(path))
+                // The answer of `move_text` shows lines of the source too.
+                && match &invocation {
+                    Invocation::MoveText { source, .. } => agent.reads_unasked(source),
+                    _ => true,
+                }
         };
         let readable_before = readable(self);
         // A read that ran with the others of its step already has its output.
-        let (result, started) = self.read_result(call, &invocation, started).await;
+        let (result, started) = if matches!(invocation, Invocation::MoveText { .. }) {
+            (self.run_move_text(&invocation).await, started)
+        } else {
+            self.read_result(call, &invocation, started).await
+        };
         let result = self.unless_stopped(&invocation, result);
         let (ok, output) = match result {
             Ok(output) => (true, output),
@@ -2657,6 +3497,9 @@ impl Agent {
         } else {
             output
         };
+        if ok {
+            self.note_seen(&invocation).await;
+        }
         // A file is the turn's own edit once the write has succeeded.
         if ok
             && invocation.access() == Access::Write
@@ -2737,6 +3580,9 @@ pub(super) enum Unrun {
 }
 
 /// What the permission judge is told a built-in call does.
+/// What the model is told of a command in a scheduled `auto` run.
+const SCHEDULED_NO_COMMANDS: &str = "a scheduled run in auto mode runs no commands";
+
 fn call_kind(invocation: &Invocation) -> CallKind {
     match invocation.access() {
         Access::Read => CallKind::Read,
@@ -2769,7 +3615,12 @@ pub(super) enum AgentTool {
     RunBoard,
     BoardRead,
     BoardPost,
+    WriteHarness,
+    RunHarness,
+    /// One of the five candidate tools, by name.
+    Candidate(&'static str),
     AskUser,
+    SubmitPlan,
     RequestClarification,
     UpdateState,
     LoadSkill,
@@ -2781,6 +3632,7 @@ pub(super) enum AgentTool {
     MemoryForget,
     ContextLoad,
     StartSession,
+    RunWorkflow,
     ListAgents,
     ResumeAgent,
     KeepAsKnowledge,
@@ -2789,6 +3641,7 @@ pub(super) enum AgentTool {
     RecallScope,
     BeginTask,
     EndTask,
+    DoneWith,
 }
 
 impl AgentTool {
@@ -2802,17 +3655,20 @@ impl AgentTool {
             | Self::UpdateState
             | Self::BeginTask
             | Self::EndTask
+            | Self::DoneWith
             | Self::AwaitTasks
             | Self::ListAgents
             | Self::ListKnowledgeAgents
             | Self::AskUser
+            | Self::SubmitPlan
             | Self::RequestClarification
             | Self::LoadSkill
             | Self::ContextLoad
             | Self::MemorySearch
             | Self::MemoryRead
             | Self::RecallScope
-            | Self::BoardRead => CallKind::Read,
+            | Self::BoardRead
+            | Self::Candidate("harness_knobs" | "candidate_status") => CallKind::Read,
             Self::SpawnAgent
             | Self::SteerAgent
             | Self::QueueAgent
@@ -2822,8 +3678,12 @@ impl AgentTool {
             | Self::DelegateChunks
             | Self::RunBoard
             | Self::BoardPost
+            | Self::WriteHarness
+            | Self::Candidate(_)
+            | Self::RunHarness
             | Self::ActivatePlugin
             | Self::StartSession
+            | Self::RunWorkflow
             | Self::MemoryRemember
             | Self::MemoryEdit
             | Self::MemoryForget => CallKind::Other { asks: false },
@@ -2859,7 +3719,7 @@ fn file_change(invocation: &Invocation) -> Option<serde_json::Value> {
 
 /// `text` with each character that `unsafe_to_show` names written as `\uXXXX` (two of them for one
 /// above U+FFFF), so a terminal or an app shows the character instead of obeying it.
-fn escaped(text: &str, unsafe_to_show: impl Fn(char) -> bool) -> String {
+pub(super) fn escaped(text: &str, unsafe_to_show: impl Fn(char) -> bool) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if unsafe_to_show(c) {
@@ -2889,6 +3749,10 @@ pub(super) enum Hooked {
     Blocked(String),
     /// Rewritten: the new arguments, to be checked as a new call.
     Rewrite(String),
+    /// A hook asked for the user to be asked.
+    Ask,
+    /// An approved hook explicitly allowed the call; which one.
+    Allowed(String),
 }
 
 /// Arguments or a message as shown to the user when a hook rewrote it.
@@ -2943,6 +3807,7 @@ const HARNESS_READS: &[&str] = &[
     crate::turn_changes::TOOL,
     crate::scope_recall::BEGIN_TASK_TOOL,
     crate::scope_recall::END_TASK_TOOL,
+    crate::scope_recall::DONE_WITH_TOOL,
 ];
 
 /// The tools that run other tools (a program's calls, a subagent's, the wrapped call), or
@@ -2958,9 +3823,12 @@ const FAN_OUT: &[&str] = &[
     "resume_agent",
     "delegate_chunks",
     crate::board::RUN_BOARD,
+    // Its frames are not the program's: they are held to the contained tier instead.
+    crate::ratio::RUN_HARNESS,
     "ask_agent",
     "keep_as_knowledge",
     "start_session",
+    "run_workflow",
     ACTIVATE_PLUGIN,
     // They add or remove MCP servers, whose tools the frame never listed.
     "install_extension",
@@ -3003,6 +3871,10 @@ pub(super) fn refused(why: Refusal, summary: &str) -> String {
              (`ratio.secret_paths`), which asks the user every time, and nobody attends this \
              session. Do the task without that file, and say in your report what it needs."
         ),
+        Refusal::DontAsk => format!(
+            "{summary} was not run: it would ask the user, and this session never asks \
+             (`dont_ask`). Do the task without it, and say in your report what it needs."
+        ),
         Refusal::Plan => format!(
             "The session is in plan mode, which only reads: {summary} was not run. Read and \
              search what you need, then present your plan; the user switches the mode when \
@@ -3028,6 +3900,9 @@ pub(super) fn wire_rule(rule: PermissionRule) -> imperium_protocol::permissions:
 /// A provider's event as the session reports it; `None` for kinds it does not report.
 pub(super) fn tool_event(event: ToolEvent) -> Option<SessionEvent> {
     Some(match event {
+        ToolEvent::BrowserHandoff { reason } => SessionEvent::BrowserHandoff { reason },
+        ToolEvent::BrowserControl { user } => SessionEvent::BrowserControl { user },
+        ToolEvent::Notice { message } => SessionEvent::Notice { message },
         ToolEvent::MediaCreated { path, kind, prompt } => {
             SessionEvent::MediaCreated { path, kind, prompt }
         }
@@ -3136,6 +4011,127 @@ pub(super) fn still_unloaded<'a>(
         }
     }
     out
+}
+
+impl Agent {
+    /// `submit_plan`: waits, with no timeout, for the user to answer. Only their approval opens
+    /// the gate: a stop or a cancelled turn takes the review back with writes still refused.
+    async fn submit_plan(&mut self, arguments: &str) -> Result<String, String> {
+        #[derive(serde::Deserialize)]
+        struct Args {
+            plan: String,
+        }
+        let Args { plan } = serde_json::from_str(arguments).map_err(|error| error.to_string())?;
+        if plan.trim().is_empty() {
+            return Err("the plan is empty".into());
+        }
+        if !self.workspace.permissions().plan_gate().plan_held() {
+            return Ok("A plan is already approved for this turn. Carry it out.".into());
+        }
+        let shared = Arc::clone(&self.shared);
+        // Request ids are one sequence with the permission requests'.
+        let request_id = shared.broker.next_request_id();
+        let mut answer = shared.plan_reviews.register(request_id);
+        let mut stop = shared.controls.stop_signal();
+        // A call dropped while it waits (a script's wall clock) still withdraws the card.
+        let withdraw = WithdrawReview {
+            shared: Arc::clone(&shared),
+            agent_id: self.id.clone(),
+            request_id,
+        };
+        self.emit(SessionEvent::PlanReviewRequested {
+            request_id,
+            plan: truncate(&plan, crate::plan_review::PLAN_CHARS),
+        });
+        let answered = tokio::select! {
+            biased;
+            () = self.cancelled() => None,
+            Ok(_) = stop.wait_for(|stopped| *stopped) => None,
+            answer = &mut answer => answer.ok(),
+        };
+        drop(withdraw);
+        let Some(answer) = answered else {
+            return Err("the review ended without an answer: nothing was approved".into());
+        };
+        if answer.approved {
+            self.workspace.permissions().plan_gate().approve_plan();
+        }
+        Ok(answer.reply())
+    }
+}
+
+/// Takes a plan review back and says so, however the wait for it ends.
+struct WithdrawReview {
+    shared: Arc<crate::session::Shared>,
+    agent_id: String,
+    request_id: u64,
+}
+
+impl Drop for WithdrawReview {
+    fn drop(&mut self) {
+        let request_id = self.request_id;
+        self.shared.plan_reviews.cancel(request_id);
+        let resolved = SessionEvent::PlanReviewResolved { request_id };
+        self.shared.emitter.emit(&self.agent_id, resolved);
+    }
+}
+
+fn unattended_site(pattern: &str) -> String {
+    format!("error: {pattern} has no site grant and no one can be asked in this session")
+}
+
+/// A step that is approved afresh each time does not run where no one can be asked.
+fn unattended_fresh(summary: &str) -> String {
+    format!("error: {summary} asks every time and no one can be asked in this session")
+}
+
+fn site_question(site: Option<&str>, summary: &str) -> String {
+    match site {
+        Some(site) => format!("use the site {site}: {summary}"),
+        None => summary.to_string(),
+    }
+}
+
+fn site_ask(pattern: String) -> BrowserSiteAsk {
+    BrowserSiteAsk {
+        pattern,
+        choices: vec![
+            BrowserSiteChoice::AllowOnce,
+            BrowserSiteChoice::Always,
+            BrowserSiteChoice::DenyOnce,
+            BrowserSiteChoice::Never,
+        ],
+    }
+}
+
+/// Tells the provider what was answered about a site. A plain no stores nothing.
+fn answer_site(
+    provider: &dyn ToolProvider,
+    pattern: &str,
+    approval: &Approval,
+    choice: Option<BrowserSiteChoice>,
+) {
+    let answer = match (approval, choice) {
+        (Approval::Allowed, Some(BrowserSiteChoice::Always)) => SiteAnswer::Always,
+        (Approval::Allowed | Approval::AllowedUnread, _) => SiteAnswer::AllowOnce,
+        (Approval::Declined(_), Some(BrowserSiteChoice::Never)) => SiteAnswer::Never,
+        _ => return,
+    };
+    provider.site_answered(pattern, answer);
+}
+
+#[cfg(test)]
+mod media_notice_tests {
+    use super::*;
+
+    #[test]
+    fn a_tools_waiting_status_reaches_the_sessions_events() {
+        let message = "waiting for the local models".to_string();
+        let event = tool_event(ToolEvent::Notice {
+            message: message.clone(),
+        });
+        assert!(matches!(event, Some(SessionEvent::Notice { message: m }) if m == message));
+    }
 }
 
 #[cfg(test)]

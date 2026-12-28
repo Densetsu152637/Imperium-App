@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use crate::state::DaemonState;
 
-mod redaction;
+pub(crate) mod redaction;
 
 /// Bumped when the JSON document changes shape.
 const DOCUMENT_VERSION: u32 = 1;
@@ -333,7 +333,9 @@ fn build(session_id: &str, title: &str, events: &[AgentEvent], subagents: bool) 
                         message: message.clone(),
                     })
             }
-            SessionEvent::TurnFailed { message, stopped } => {
+            SessionEvent::TurnFailed {
+                message, stopped, ..
+            } => {
                 let message = message.clone();
                 agents.get_mut(agent_id).unwrap().entries.push(
                     // A turn the user stopped did not fail.
@@ -568,8 +570,8 @@ fn render_markdown(transcript: &Transcript) -> String {
     out
 }
 
-/// A file name for the export: the title (or id) as a short slug.
-fn filename(title: &str, session_id: &str, format: ExportFormat) -> String {
+/// The title (or id) as a short slug, for a file name.
+pub(crate) fn slug(title: &str, session_id: &str) -> String {
     let slug: String = title
         .chars()
         .map(|c| {
@@ -584,7 +586,7 @@ fn filename(title: &str, session_id: &str, format: ExportFormat) -> String {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("-");
-    let stem: String = if slug.is_empty() {
+    if slug.is_empty() {
         session_id.to_string()
     } else {
         slug.chars()
@@ -592,7 +594,12 @@ fn filename(title: &str, session_id: &str, format: ExportFormat) -> String {
             .collect::<String>()
             .trim_end_matches('-')
             .to_string()
-    };
+    }
+}
+
+/// A file name for the export.
+fn filename(title: &str, session_id: &str, format: ExportFormat) -> String {
+    let stem = slug(title, session_id);
     let extension = match format {
         ExportFormat::Markdown => "md",
         ExportFormat::Json => "json",
@@ -776,6 +783,9 @@ mod tests {
                     model: "m".into(),
                     title: "Look around".into(),
                     at_ms: None,
+                    profile: None,
+                    effort: None,
+                    parent_id: None,
                 },
             ),
             at(
@@ -877,6 +887,7 @@ mod tests {
                 SessionEvent::TurnFailed {
                     message: "cut short".into(),
                     stopped,
+                    reason: None,
                 },
             ));
             let transcript = build("s", "t", &events, true);

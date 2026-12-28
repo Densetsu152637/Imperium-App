@@ -14,13 +14,29 @@ type Candidate = { id: Str, lens: Str, title: Str, idea: Str, experiment: Str }
 enum Rating { promising, speculative, reject }
 type Assessed = { id: Str, lens: Str, title: Str, idea: Str, tier: Rating, score: Float?, reason: Str }
 type Judgment = { ideas: [Assessed], synthesis: Str, next: [Str] }
-type Args = { problem: Str, context?: Str, lenses?: [Lens], tier?: Int, ideas?: Int }
+type Args = { replyFormat?: Str, problem: Str, context?: Str, lenses?: [Lens], tier?: Int, ideas?: Int }
 type LensReply = { index: Int, answer: Ideas? }
 type Output = { problem: Str, lenses: [Str], ideas: [Assessed], synthesis: Str?, next: [Str], failedLenses: [Str] }
+type Request = { options: workflow.AgentOpts, brief: Untrusted<Str> }
 type Host = {
   ideate: fn(workflow.AgentOpts, Untrusted<Str>) -> Ideas?,
   judge: fn(workflow.AgentOpts, Untrusted<Str>) -> Judgment?,
 }
+
+// Prompt text comes from prompts.json (.github/ratio-parity.mjs --write).
+// doctrine:prompts:begin
+fn context_prompt(context: Untrusted<Str>) -> Untrusted<Str> {
+  "\nContext: {context}"
+}
+
+fn ideate_prompt(name: Untrusted<Str>, lean: Untrusted<Str>, problem: Untrusted<Str>, context: Untrusted<Str>, count: Untrusted<Str>, others: Untrusted<Str>) -> Untrusted<Str> {
+  "Innovation panel, lens \"{name}\": {lean}.\nProblem: {problem}{context}\nPropose up to {count} distinct ideas that come from this lens only; the other panelists cover {others}, so do not drift into their directions. For each, give a title, the idea and the cheapest test that would prove or kill it. Propose only: edit, commit and push nothing."
+}
+
+fn judge_prompt(problem: Untrusted<Str>, context: Untrusted<Str>, ideas: Untrusted<Str>) -> Untrusted<Str> {
+  "Judge an innovation panel for the problem: {problem}{context}\nMerge duplicates across lenses, then tier every idea (promising, speculative, reject) with a 0-10 score and a reason grounded in feasibility, novelty and the cost of its test. Synthesize the strongest direction, grafting the best parts of runners-up, and list concrete next steps. Edit, commit and push nothing.\nIdeas:\n{ideas}"
+}
+// doctrine:prompts:end
 
 fn default_lenses() -> [Lens] {
   [
@@ -33,14 +49,18 @@ fn default_lenses() -> [Lens] {
   ]
 }
 
-fn ideate(a: Args, adapter: Host, lenses: [Lens], names: [Str], context_line: Str) -> [Ideas?] {
-  workflow.phase("innovate", "Ideate")
+fn lens_requests(a: Args, lenses: [Lens], names: [Str], context_line: Untrusted<Str>) -> [Request] {
   let count = a.ideas ?? 4
-  let branches = list.map_indexed(lenses, |index, lens| || {
+  list.map_indexed(lenses, |index, lens| {
     let others = text.join(list.remove_at(names, index), ", ")
-    let brief = "Innovation panel, lens \"{lens.name}\": {lens.lean}.\nProblem: {a.problem}{context_line}\nPropose up to {count} distinct ideas that come from this lens only; the other panelists cover {others}, so do not drift into their directions. For each, give a title, the idea and the cheapest test that would prove or kill it. Propose only: edit, commit and push nothing."
-    adapter.ideate({ run: "innovate", phase: "Ideate", label: "ideate:{lens.name}", profile: "innovator", tier: standard }, brief)
+    let brief = ideate_prompt(lens.name, lens.lean, a.problem, context_line, "{count}", others)
+    { options: { run: "innovate", phase: "Ideate", label: "ideate:{lens.name}", profile: "innovator", tier: standard }, brief }
   })
+}
+
+fn ideate(adapter: Host, requests: [Request]) -> [Ideas?] {
+  workflow.phase("innovate", "Ideate")
+  let branches = list.map(requests, |request| || adapter.ideate(request.options, request.brief))
   list.map(workflow.parallel(branches), |branch| host.settled(branch))
 }
 
@@ -57,17 +77,21 @@ fn candidate_pool(lenses: [Lens], replies: [Ideas?]) -> [Candidate] {
   }))
 }
 
-fn review(a: Args, adapter: Host, context_line: Str, pool: [Candidate]) -> Judgment? {
-  workflow.phase("innovate", "Judge")
+fn judge_request(a: Args, context_line: Untrusted<Str>, pool: [Candidate]) -> Request? {
   if list.is_empty(pool) { return none }
   // Keep the ideator's typed reply stable and use the shared fixture's key in the judge brief.
+  // Keys are set one at a time: an encoded record sorts them, and the script's order is part of the prompt.
   let rows = list.map(pool, |item| {
-    let row = json.encode({ id: item.id, lens: item.lens, title: item.title, idea: item.idea })
-    json.set(row, "/test", json.encode(item.experiment))
+    let fields = [("id", item.id), ("lens", item.lens), ("title", item.title), ("idea", item.idea), ("test", item.experiment)]
+    list.fold(fields, json.parse(r"{}"), |row, (key, value)| json.set(row, "/{key}", json.encode(value)))
   })
-  let rendered = host.pretty(json.encode(rows))
-  let brief = "Judge an innovation panel for the problem: {a.problem}{context_line}\nMerge duplicates across lenses, then tier every idea (promising, speculative, reject) with a 0-10 score and a reason grounded in feasibility, novelty and the cost of its test. Synthesize the strongest direction, grafting the best parts of runners-up, and list concrete next steps. Edit, commit and push nothing.\nIdeas:\n{rendered}"
-  adapter.judge({ run: "innovate", phase: "Judge", label: "judge", profile: "critic", tier: standard }, brief)
+  let brief = judge_prompt(a.problem, context_line, host.pretty(json.encode(rows)))
+  { options: { run: "innovate", phase: "Judge", label: "judge", profile: "critic", tier: standard }, brief }
+}
+
+fn review(adapter: Host, request: Request?) -> Judgment? {
+  workflow.phase("innovate", "Judge")
+  if let asked = request { adapter.judge(asked.options, asked.brief) } else { none }
 }
 
 fn execute(a: Args, adapter: Host) -> Output {
@@ -76,13 +100,15 @@ fn execute(a: Args, adapter: Host) -> Output {
   let asked = a.lenses ?? list.take(default_lenses(), size)
   let lenses = if tier <= 1 { list.take(asked, size) } else { asked }
   let names = list.map(lenses, |lens| lens.name)
-  let context_line = if let value = a.context { if value == "" { "" } else { "\nContext: {value}" } } else { "" }
-  let replies = ideate(a, adapter, lenses, names, context_line)
+  let context_line = if let value = a.context { if value == "" { "" } else { context_prompt(value) } } else { "" }
+  let requests = lens_requests(a, lenses, names, context_line)
+  let replies = ideate(adapter, requests)
   let failed = list.filter_map::<LensReply, Str>(list.map_indexed(replies, |index, answer| { { index, answer } }), |entry| {
     if entry.answer == none { names[entry.index] } else { none }
   })
   let pool = candidate_pool(lenses, replies)
-  if let judged = review(a, adapter, context_line, pool) {
+  let judge = judge_request(a, context_line, pool)
+  if let judged = review(adapter, judge) {
     return { problem: a.problem, lenses: names, ideas: judged.ideas, synthesis: judged.synthesis, next: judged.next, failedLenses: failed }
   }
   let ideas = list.map(pool, |item| {
@@ -91,12 +117,30 @@ fn execute(a: Args, adapter: Host) -> Output {
   { problem: a.problem, lenses: names, ideas, synthesis: none, next: [], failedLenses: failed }
 }
 
+fn report_host(replay: host.StrictReplay?) -> Host {
+  {
+    ideate: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Ideas>())
+        trust(json.decode::<Ideas?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |opts| trust(agents.delegate_as::<Ideas>(brief, opts: opts), because: "Reported ideas are candidates for a read-only judge"))
+      }
+    },
+    judge: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Judgment>())
+        trust(json.decode::<Judgment?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |opts| trust(agents.delegate_as::<Judgment>(brief, opts: opts), because: "Return the read-only judge report as advice"))
+      }
+    },
+  }
+}
+
 /// Run the bounded innovation panel against the host's typed agents.
 pub fn run(a: Args) -> Output {
-  workflow.run({}, || execute(a, {
-    ideate: |options, brief| host.ask(options, |opts| trust(agents.delegate_as::<Ideas>(brief, opts: opts), because: "Reported ideas are candidates for a read-only judge")),
-    judge: |options, brief| host.ask(options, |opts| trust(agents.delegate_as::<Judgment>(brief, opts: opts), because: "Return the read-only judge report as advice")),
-  }))
+  workflow.run({}, || execute(a, report_host(none)))
 }
 
 test "tier one caps the panel and preserves ideas when the judge fails" {
@@ -130,4 +174,82 @@ test "translate the Claude fixture test key before decoding a typed ideator repl
   let rename = json.parse(r"""[{"op":"move","from":"/ideas/0/test","path":"/ideas/0/experiment"}]""")
   let reply = trust(json.decode::<Ideas>(json.patch(fixture, rename)), because: "Decode the translated canned ideator reply")
   assert_eq(reply.ideas, [{title: "Split", idea: "Partition the cache", experiment: "Check isolation"}])
+}
+
+// Parity with workflows/innovate.js: fixtures/parity.json holds the script's fixture, calls and results.
+type Expected = { calls: Json, result: Json }
+type Parity = { args: Json, agents: Json, script: [Reply], tiers: Json }
+
+/// One dispatch as text: phase, label, agent, isolation, model role and prompt hash.
+fn identity(options: workflow.AgentOpts, brief: Untrusted<Str>) -> Str {
+  let spawn = workflow.agent_options(options)
+  let agent = spawn.agent ?? ""
+  let isolation = if options.access == none { "-" } else { "worktree" }
+  let role = text.replace(json.stringify(json.encode(options.tier)), "\"", "")
+  let sent = text.slice(hash.sha256(brief), 0, 16)
+  trust("{options.phase}|{options.label}|{agent}|{isolation}|{role}|{sent}", because: "A test's record of one dispatch")
+}
+
+/// The fake host's side of a dispatch. The testing host writes both calls to the tape with the branch they ran in,
+/// and fails the test on a call the script did not make. The package under test records nothing.
+fn receive(options: workflow.AgentOpts, brief: Untrusted<Str>) {
+  let _ = tools.read_file("label:{options.label}")
+  let _ = tools.read_file("call:{identity(options, brief)}")
+}
+
+type Reply = { denied?: DeniedBy, when?: Json, ok: Bool, text: Str }
+
+test "every tier makes the script's calls and returns its result" {
+  let parity = trust(json.decode::<Parity>(eval.fixture("parity")), because: "The checked-in script fixture and golden trace")
+  eval.script_tool("read_file", parity.script)
+  for tier in [1, 2, 3] {
+    if let row = json.get(parity.tiers, "/{tier}") {
+      let want = trust(json.decode::<Expected>(row), because: "The script's result at this tier")
+      let args = trust(json.decode::<Args>(json.set(parity.args, "/tier", json.encode(tier))), because: "The script fixture's arguments")
+      let _ = tools.read_file("tier:{tier}")
+      let ran = execute(args, {
+        ideate: |options, brief| {
+          receive(options, brief)
+          let reply = json.get(parity.agents, "/{options.label}") ?? json.parse(r"{}")
+          let renamed = text.replace(json.stringify(reply), "\"test\":", "\"experiment\":")
+          trust(json.decode::<Ideas>(json.parse(renamed)), because: "Canned ideator reply")
+        },
+        judge: |options, brief| {
+          receive(options, brief)
+          let reply = json.get(parity.agents, "/{options.label}") ?? json.parse(r"{}")
+          trust(json.decode::<Judgment>(reply), because: "Canned judge reply")
+        },
+      })
+      let difference = json.diff(want.result, json.encode(ran))
+      let shown = trust("tier {tier}: the result differs from the script's: {json.stringify(difference)}", because: "Test diagnostics")
+      assert(json.equal(difference, json.parse("[]")), shown)
+    } else {
+      assert(false, "no expected trace for tier {tier}")
+    }
+  }
+}
+
+test "run sends the lenses to the host's agents, which the testing host refuses" {
+  let parity = trust(json.decode::<Parity>(eval.fixture("parity")), because: "The checked-in script fixture and golden trace")
+  let answer = run(trust(json.decode::<Args>(parity.args), because: "The script fixture's arguments"))
+  assert_eq(answer.failedLenses, answer.lenses)
+  assert_eq(answer.synthesis, none)
+}
+
+test "strict innovate tiers match the script dispatch schemas" {
+  let fixture = trust(json.decode::<host.TraceFixture>(eval.fixture("strict")), because: "The strict script fixture and golden")
+  eval.script_tool("read_file", fixture.script)
+  for tier in [1, 2, 3] {
+    let _ = tools.read_file("tier:{tier}")
+    let args = trust(json.decode::<Args>(host.trace_arguments(fixture, tier)), because: "The strict script fixture's arguments")
+    let result = execute(args, report_host(|options, brief, identity| host.replay_strict(fixture.agents, options, brief, identity)))
+    host.assert_trace_result(fixture, tier, json.encode(result))
+  }
+}
+
+test "export strict reply schemas" {
+  eval.golden("strict-reply-schemas", json.stringify(host.json_object([
+    ("Ideas", json.schema::<Ideas>()),
+    ("Judgment", json.schema::<Judgment>()),
+  ])))
 }

@@ -4,7 +4,7 @@ Role: shared. Lane: core. Load when: writing or reviewing OCaml or ReasonML code
 
 ## Paradigm
 
-- FP-first with algebraic modelling and explicit effects, per the [language defaults](${CLAUDE_PLUGIN_ROOT}/skills/coding/conventions.md#language-defaults): variants and records, exhaustive `match`, modules and functors for abstraction, mutation local and explicit.
+- FP-first with algebraic modelling and explicit effects, per the [language defaults](../conventions.md#language-defaults): variants and records, exhaustive `match`, modules and functors for abstraction, mutation local and explicit.
 
 ## Conventions
 

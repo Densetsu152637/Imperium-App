@@ -141,6 +141,9 @@ pub enum PeerKind {
     Pairing = 1,
     /// A paired phone with a bound ticket; the handshake is `IK`.
     Bound = 2,
+    /// Another computer of the same account, for the machine pool. A daemon that does not pool
+    /// over the relay closes such a peer.
+    Computer = 3,
 }
 
 impl PeerKind {
@@ -148,6 +151,7 @@ impl PeerKind {
         match value {
             1 => Ok(Self::Pairing),
             2 => Ok(Self::Bound),
+            3 => Ok(Self::Computer),
             other => Err(DecodeError::Unknown {
                 what: "peer kind",
                 value: other.into(),
@@ -344,6 +348,10 @@ impl RelayMessage {
         Self::from_frame(&Frame::decode(bytes)?)
     }
 }
+
+/// The credit each receiver grants when a peer opens. A sender has none before it and may never
+/// send more than it was granted, so the relay closes a peer that does.
+pub const CREDIT_WINDOW: u32 = 64 * 1024;
 
 fn check_credit(bytes: u32) -> Result<(), DecodeError> {
     if bytes == 0 || bytes > MAX_CREDIT_GRANT {

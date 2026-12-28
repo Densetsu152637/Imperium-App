@@ -4,6 +4,7 @@
 
 use ::ratio::CancelToken;
 
+use super::growing_pool::window_change;
 use super::*;
 use crate::loop_guard::{Detection, LoopGuard, LoopGuardConfig, nudge_body, stop_message};
 
@@ -14,6 +15,8 @@ pub(crate) struct RatioLoopWatch {
     cancel: CancelToken,
     /// What the turn's manifest requires, as the agent's gate has it.
     required: Vec<String>,
+    /// Run before each request is fitted ([`Self::before_each_fit`]).
+    before_fit: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 struct State {
@@ -38,6 +41,22 @@ pub(crate) fn turn_token(outer: &CancelToken) -> (CancelToken, tokio::task::Join
     (turn, forward)
 }
 
+impl Agent {
+    /// The watch over a harness's turn on `model`, which `cancel` ends. A window that changes while
+    /// the turn runs is told before a request is fitted to it.
+    pub(super) fn ratio_watch(&self, model: &ResolvedModel, cancel: CancelToken) -> RatioLoopWatch {
+        // The gate was armed as the turn's parts were built.
+        let required = lock(&self.required).clone();
+        let (shared, agent) = (Arc::clone(&self.shared), self.id.clone());
+        let model = model.clone();
+        RatioLoopWatch::new(self.shared.loop_guard, cancel, required).before_each_fit(move || {
+            if let Some(notice) = window_change(&shared, &agent, &model) {
+                shared.emitter.emit(&agent, notice);
+            }
+        })
+    }
+}
+
 impl RatioLoopWatch {
     pub(crate) fn new(config: LoopGuardConfig, cancel: CancelToken, required: Vec<String>) -> Self {
         Self {
@@ -49,7 +68,14 @@ impl RatioLoopWatch {
             }),
             cancel,
             required,
+            before_fit: None,
         }
+    }
+
+    /// Runs `then` before each request of the turn is fitted to its model's window.
+    pub(crate) fn before_each_fit(mut self, then: impl Fn() + Send + Sync + 'static) -> Self {
+        self.before_fit = Some(Box::new(then));
+        self
     }
 
     /// Notes a finished tool call.
@@ -125,6 +151,12 @@ impl crate::ratio::SafePoints for RatioLoopWatch {
         lock(&self.state)
             .left_out
             .extend(references.iter().cloned());
+    }
+
+    fn before_fit(&self) {
+        if let Some(then) = &self.before_fit {
+            then();
+        }
     }
 }
 

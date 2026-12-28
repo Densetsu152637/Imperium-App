@@ -1,18 +1,45 @@
 {
   "name": "implement-node",
   "source": "workflows/implement-node.js",
-  "description": "One plan node delivered by one implementer in its own worktree, then one independent critic on the initial head, with a root handoff for open work; the implementer pushes its own feature branch and opens a draft PR, and nothing marks it ready or merges.",
+  "description": "Start each independent chain in parallel, advance ordered nodes on exact root-recorded completion, and return unfinished nodes for the recorded PR pair.",
   "tiers": [1, 2, 3],
   "phases": ["Implement", "Review", "Handoff"],
   "roles": {
     "implementer": { "profile": "doctrine:implementer", "phases": ["Implement"] },
-    "critic": { "profile": "doctrine:critic", "phases": ["Review"] }
+    "critic": { "profile": "doctrine:critic", "phases": ["Review"] },
+    "auditor": { "profile": "doctrine:auditor", "phases": ["Review"] }
   },
   "args": {
     "type": "object",
+    "description": "Supply chains for an ordered wave, or supply id, brief, acceptance and branch for a single node. Single-node fields that are not shared go inside a chain node.",
     "properties": {
       "owners": { "type": "object" },
       "completion": { "type": "object" },
+      "chains": {
+        "type": "array",
+        "description": "Independent chains. Each node inherits shared defaults and requires a root-verified repoKey and baseSha.",
+        "items": { "type": "array", "items": { "type": "object", "properties": {
+            "id": {"type":"string","description":"node id, e.g. DCT-SWARM/1"},
+            "brief": {"type":"string","description":"the node's goal and scope"},
+            "branch": {"type":"string","description":"branch to create"},
+            "worktree": {"type":"string","description":"absolute path of an existing worktree"},
+            "acceptance": {"type":"array","items":{"type":"string"},"description":"boolean acceptance checks"},
+            "repo": {"type":"string","description":"absolute path of the main checkout"},
+            "repoKey": {"type":"string","description":"stable owner/repository identifier for writer-cap enforcement in writer briefs"},
+            "base": {"type":"string","description":"base ref, default origin/main"},
+            "baseSha": {"type":"string","description":"Root-bound full base commit SHA, required in chains (may be set per node)."},
+            "checks": {"type":"array","items":{"type":"string"},"description":"focused checks to run green before each commit"},
+            "model": {"type":"string","description":"model for the implementer, fixer and documenter, default haiku"},
+            "criticModel": {"type":"string","description":"model for the critic, default haiku"},
+            "criticType": {"type":"string","enum":["critic","auditor"],"description":"Chain reviewer profile."},
+            "branchCase": {"type":"string","enum":["sensitive","insensitive"]},
+            "checkpoint": {"type":"object","description":"Opaque result checkpoint for this node with bound target, current and reviewed heads, owners, validation and review history."},
+            "transition": {"type":"object","description":"Root reports one stage against the exact checkpoint head: implement/fix with recorded writer and written head; review with recorded critic, base, findings with unique IDs and withdrawals; triage with accepted IDs; acceptance with verified answers; proof with verified receipt and covered commands."},
+            "start": {"type":"boolean","description":"Allow an unstarted node to begin in a resumed wave."},
+            "owners": {"type":"object"},
+            "completion": {"type":"object"}
+          }, "required": ["id", "brief", "branch", "worktree"] } }
+      },
       "id": { "type": "string", "description": "node id, e.g. DCT-SWARM/1" },
       "brief": { "type": "string", "description": "the node's goal and scope" },
       "acceptance": { "type": "array", "items": { "type": "string" }, "description": "boolean acceptance checks" },
@@ -23,25 +50,30 @@
       "handoffOnly": { "type": "boolean", "description": "prepare root’s initial assignment without dispatch" },
       "worktree": { "type": "string", "description": "absolute path of an existing worktree" },
       "checks": { "type": "array", "items": { "type": "string" }, "description": "focused checks to run green before each commit" },
-      "noBuilds": { "type": "boolean", "description": "skip builds and heavy tests; rely on CI" },
+      "noBuilds": { "type": "boolean", "description": "skip builds and heavy tests; rely on CI (quick checks still run)" },
+      "commitOnly": { "type": "boolean", "description": "no push or pull request; the local runs the brief names are allowed" },
       "tier": { "type": "integer", "description": "intensity 1 to 3, default 2" },
       "maxRounds": { "type": "integer", "description": "critic rounds" },
       "agentBudget": { "type": "integer", "description": "cap on agents in total" },
       "close": { "type": "boolean", "description": "after the loop, a documenter drafts the PR title and body and a scout lists lesson candidates" },
       "model": { "type": "string", "description": "model for the implementer, fixer and documenter, default haiku" },
+      "branchCase": { "type": "string", "enum": ["sensitive", "insensitive"], "description": "Root-verified ref case rule, default insensitive when unknown." },
+      "baseSha": {"type":"string","description":"Root-bound full base commit SHA, required in chains (may be set per node)."},
+      "criticType": {"type":"string","enum":["critic","auditor"],"description":"Chain reviewer profile."},
       "criticModel": { "type": "string", "description": "model for the critic, default haiku" },
       "improve": { "type": ["boolean", "string"], "description": "after convergence, at most 3 ranked improvements; \"force\" overrides the skip rules" },
       "combined": { "type": "boolean", "description": "needs improve: the critic rounds return improvements in the same call" },
       "diffLines": { "type": "integer", "description": "changed-line count supplied by root or the implementer" },
       "diffKind": { "type": "string", "description": "implementation (default), mechanical, docs or policy; sets the improvement-pass skip rule" }
-    },
-    "required": ["id", "brief", "acceptance", "branch"]
+    }
   },
   "returns": {
     "type": "object",
     "properties": {
       "id": { "type": "string" },
-      "status": { "type": "string", "enum": ["converged", "unconverged", "failed", "handoff"] },
+      "status": { "type": "string", "enum": ["converged", "unconverged", "failed", "handoff", "decision needed"] },
+      "why": { "type": "string" },
+      "chains": {"type":"array","items":{"type":"object","properties":{"status":{"type":"string","enum":["converged","failed","handoff","decision needed"]},"nodes":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"status":{"enum":["converged","failed","handoff","decision needed","not-started"]},"pushed":{"type":"boolean"},"needsProof":{"type":"array","items":{"type":"string"}},"checkpoint":{"type":"object"},"handoff":{"type":"object","description":"Action, bound target and revisions, recorded owners when supplied, worker task/label locators, findings, owed validation and an unverified writer claim bound to its head."}},"required":["id","status"]}}},"required":["status","nodes"]}},
       "branch": { "type": ["string", "null"] },
       "worktree": { "type": ["string", "null"] },
       "commit": { "type": ["string", "null"] },
@@ -96,6 +128,7 @@
       },
       "fixedUnreviewed": { "type": "boolean" },
       "pushed": { "type": "boolean" },
+      "needsProof": { "type": "array", "items": { "type": "string" } },
       "handoff": { "type": "object" },
       "close": { "type": "object" },
       "improvements": {
@@ -120,6 +153,7 @@
     },
     "required": ["id", "status", "rounds", "open", "pushed"]
   },
+  "argsShorthand": "Either chains with root-bound node coordinates, or id, brief, acceptance and branch for one node.",
   "tierRules": {
     "1": "One initial implementer and one independent critic, with required follow-up handed to root.",
     "2": "Same PR pair, with close and improvement settings carried into the handoff.",

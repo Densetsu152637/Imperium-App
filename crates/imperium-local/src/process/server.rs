@@ -35,7 +35,7 @@ pub(super) struct ProcessServer {
     pub(super) wsl: Option<WslGuard>,
     /// The handle the approved `ncm-server` copy was hashed through, held while the server
     /// runs so the file cannot be replaced under it (Windows).
-    pub(super) _held: Option<std::fs::File>,
+    pub(super) _held: Option<(std::fs::File, Vec<std::fs::File>)>,
     /// The server's background health check.
     pub(super) watch: Option<HealthWatch>,
     pub(super) exit_log: Option<ExitLog>,

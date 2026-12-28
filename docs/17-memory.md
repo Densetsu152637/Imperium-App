@@ -19,7 +19,7 @@ works on the folders directly. Earlier sessions are searchable too, by clients a
 ([session search](#session-search-implemented)), on retrieval primitives memory search shares
 (`imperium_memory::retrieval`: one tokenizer, the embedding interface, vector similarity, rank
 fusion, and snippets). Not yet: embeddings for memory entries, `[[links]]` traversal,
-stale-reference checks, consolidation, import/export, applying `memory.cloud` to what a cloud chat model is shown, the desktop Memory panel,
+stale-reference checks, import/export, applying `memory.cloud` to what a cloud chat model is shown, the desktop Memory panel,
 and the `memory.*` protocol methods.
 
 ## Scopes
@@ -300,8 +300,8 @@ search box ([07](07-desktop-ui.md#session-search-implemented)) and the agents'
 `search_sessions` tool both use it. It is built in `imperium_memory::sessions` on the same
 retrieval layer as memory search, and the daemon keeps it current.
 
-- **What is indexed:** every session's journal (`<data>/sessions/<id>.jsonl`), running and
-  archived, split into chunks: the user's messages (and steering messages), the root agent's
+- **What is indexed:** every session's journal (`<data>/sessions/<id>.jsonl`, with its older
+  segments in `<id>.journal/`), running and archived, split into chunks: the user's messages (and steering messages), the root agent's
   replies (split about every 2,000 characters), tool calls by tool and summary (which name the
   files and commands they touched), subagent briefs and follow-ups, and subagent reports. Each
   chunk keeps the index of the history event it starts at (as `session.subscribe` counts them)
@@ -317,7 +317,8 @@ retrieval layer as memory search, and the daemon keeps it current.
   `<id>.chunks.jsonl` (append-only chunks), and `<id>.vec` (append-only vectors). A session whose
   files are missing, do not parse, disagree with each other, or come from another index version
   is indexed again from its journal; damaged vectors alone are dropped and made again. A journal
-  that became shorter (replaced) is read again from the start.
+  that became shorter (replaced) is read again from the start. A journal with a segment
+  missing counts as secret, so none of it goes to the embedding model.
 - **Ranking:** BM25 over the chunks' words (a user message weighs a little more and a tool call
   a little less than a reply; chunks with more of the query's words rank higher), plus the title.
   When `memory.embedding_model` names an embedding model on an OpenAI-compatible endpoint
@@ -420,7 +421,7 @@ max_pointer_tokens = 800       # budget for documentation pointers per manifest
 
 ## Maintenance
 
-- A **consolidation** job (a built-in schedule, weekly by default, or on demand) merges
+- A **consolidation** job (off by default; `memory.consolidate`) merges
   duplicates, fixes contradictions, marks references that no longer resolve, and prunes the
   index. It runs as a normal session whose changes are proposed, not applied silently.
 - Entries are plain files, so users can edit, delete, review in Git (an environment's Memory.md can be kept in a repository), or sync
@@ -430,10 +431,10 @@ max_pointer_tokens = 800       # budget for documentation pointers per manifest
 
 ## Privacy
 
-- Global and environment memory never leave the machine except inside prompts.
+- Global and environment memory leave the machine only inside requests to the hosted models you use (chat models, and an embedding model when you set one).
 - `memory.cloud` says whether a memory may be sent to a hosted service that works on memories, such as a hosted embedding model: `allow` (default), `index-only` (names and descriptions, not bodies) or `deny`. Every such call asks one function, `may_send_off_machine`, which is true only for `allow` and an entry that is not `share: local-only`.
-- Neither `memory.cloud` nor `share` changes what is put into a cloud chat model's prompt yet.
-- Mark a memory private with `private: true` in its front matter, or with `, private` after the type of a `Memory.md` section (`_The door (project, private)_`). A private memory is never put into a prompt unasked. An agent that asks for it by name or searches for it still gets it, unless it runs a Ratio profile with `ratio.secrets.enabled` on: there it is a secret value, which only `memory.read`, `memory.search` and `memory.recall` give, and which reaches no hosted model, command or network tool. The memory tools of the profile's scripts and subagents refuse it, refuse the whole of a `Memory.md` that has a private section (its other sections can be read by name), and leave it out of a search. Memory files read as files, by a file tool or a command, are not covered: list them in `ratio.secret_paths` to have commands that name them ask. An agent's edit keeps the mark.
+- `share: local-only` and `private` also keep an entry out of every request to a hosted chat model: see [What a hosted model is sent](03-agent-engine.md#what-a-hosted-model-is-sent) for how, and for the limits. The main one: what a model wrote about a memory in its own words is sent. `memory.cloud` does not change what a chat model is sent.
+- Mark a memory private with `private: true` in its front matter, or with `, private` after the type of a `Memory.md` section (`_The door (project, private)_`). A private memory is never put into a prompt unasked. An agent that asks for it by name or searches for it still gets it (a hosted model is sent the answer without it), unless it runs a Ratio profile. A harness that can call a hosted model is refused it. With `ratio.secrets.enabled` on it is given it under a label: there it is a secret value, which only `memory.read`, `memory.search` and `memory.recall` give, and which reaches no hosted model, command or network tool. The memory tools of the profile's scripts and subagents refuse it, refuse the whole of a `Memory.md` that has a private section (its other sections can be read by name), and leave it out of a search. Memory files read as files, by a file tool or a command, are not covered: list them in `ratio.secret_paths` to have commands that name them ask. An agent's edit keeps the mark.
 
 ## Interfaces
 
@@ -456,5 +457,145 @@ max_index_tokens = 1500
 max_recall_tokens = 1500
 embedding_model = ""          # a model table id or <endpoint>:<model>; empty means keyword search only
 cloud = "allow"               # allow | index-only | deny
-consolidate = "weekly"        # weekly | monthly | off
+consolidate = "off"           # off | weekly | monthly
 ```
+
+## Links, validity and keywords
+
+All optional; an entry without them behaves as before. A global entry's front matter may hold
+`links:` (a list of `- <kind>: <target>`), `valid-from`, `valid-until`, `superseded-by` (the
+user's to write) and `keywords:`. An environment section says the same on one `Links:` line
+directly under its description, parts separated by `;`, for example
+`Links: supersedes old-name; valid-until: 2027-01-31; keywords: ci, cache`.
+
+The kinds are `supersedes`, `contradicts`, `depends-on`, `applies-to` (a path or glob),
+`derived-from` (`session <id>#<event>`, a reference only) and `related` (a `[[name]]` in a body
+counts as one). Unknown kinds, missing targets and bad dates are ignored.
+
+Superseded and expired entries are left out of the injected index and notes, automatic recall,
+Ratio `memory_recall` and `memory_search`; `memory_read`, `imperium memory show` and
+`memory_search` with `as_of` still show them, marked. An entry supersedes within its own scope,
+a global one in either; a loop of `supersedes` supersedes nothing and is logged. The two sides
+of `contradicts` are returned together. `memory_remember` takes `links`, `valid_until` and
+`keywords`, shown in the permission prompt; a field left out keeps what the entry had.
+
+## Retrieval
+
+Automatic recall and `memory_search` fuse three rankings with reciprocal rank fusion: the term
+score (keywords weighted like the description), exact mentions (names, `applies-to` paths and
+globs, file paths, flags and `code` spans, rarer ones counting more) and, when
+`memory.embedding_model` is set and `memory.cloud` is `allow`, vector similarity. The best hits'
+`depends-on`, `contradicts` and `related` neighbours join them with part of their score.
+
+Private and `share: local-only` entries are never sent to the embedding model, and nothing is
+sent from a conversation that may read secrets. Without a model, or when it fails or takes more
+than three seconds, the other two rankings answer alone. Vectors are cached by content in
+`<data>/memory/vectors.json`. `memory_search` takes `as_of`, `since` and `until`.
+
+## Write rules
+
+An agent's `memory_remember` and `memory_edit` are checked before the permission prompt; a
+refusal names the rule. A lesson has `**Why:**` and `**How to apply:**` lines, a reference names
+a URL, path or command, feedback gives its reason, keywords are at most 10 of 40 characters,
+links point at memories the writer can see, `supersedes` makes no loop, and replacing or
+superseding a confirmed entry needs the user's approval (write policy `ask`). A new entry whose
+name, description and keywords largely repeat a saved one is refused with its name until the
+call says `on_duplicate`: `new` or `supersedes:<name>`. An edit of an entry that already broke a
+rule is allowed with a note unless it breaks another. The user's edits are never checked, and
+neither are lesson candidates the user approves.
+
+## Out-of-date memories
+
+In an environment on this machine, an entry whose `applies-to` path or named file is gone, or
+whose `derived-from` session no longer exists, is marked "may be out of date" by `memory_read`
+and recall and ranks below the others in recall and `memory_search`. Only paths inside the
+session's folders are looked at, links are never followed, and symbols are not resolved.
+
+Session search also indexes the file names and `camelCase` parts of each chunk, and those of the
+user's message with the replies to it. The index rebuilds itself from the journals once.
+
+`search_sessions` takes `since`, `until` and `as_of` too; a bad date is an error.
+
+## History (MG/5)
+
+Every write, edit, forget and restore that goes through Imperium's memory tools is committed to a
+bare git repository under `<data>/memory/history/`: `global`, and `env-<environment id>` for each
+environment's `Memory.md`. Commits carry the tool, time, session and agent. Text the history does
+not know yet (written by hand, by `imperium memory forget`, or before this existed) is committed as
+`external edit` the next time the daemon writes or reads that history. Nothing is added to the
+folder that holds a `Memory.md`, and line endings are not rewritten.
+
+- `imperium memory history <name> [--env <id>]`, `imperium memory show <name> --at <rev>`,
+  `imperium memory restore <name> <rev> [--env <id>]` need the daemon (`memory.history`,
+  `memory.show`, `memory.restore`). Phone and remote clients are refused.
+- With `--env`, `<name>` is `Memory.md` or a section name (history and show). Restore and purge
+  work on the whole `Memory.md`.
+- `imperium memory history <name> --purge` rewrites the history without that entry.
+- The history stays on this computer: it is not sent to a model, exported or synced, agent file
+  tools and sandboxed commands cannot reach it, and a command that names it asks.
+- Without git, or if a commit fails, the write still happens; the daemon logs one warning and
+  `memory.history` returns it.
+
+## Branch overlays (MG/6)
+
+A branched session writes memory to its own overlay (`<data>/sessions/<id>.memory/`), and reads the
+shared memory with its changes on top. Its subagents share it. Other sessions see only the shared
+memory. File tools and commands are refused the folder.
+
+`session.merge` applies the overlay, also for a branch that changed no file, works in its source's
+folders or whose source keeps no checkpoints; undo those with memory history. A file conflict or
+uncommitted files stop the whole merge and the overlay stays. A dry run names the changes. An entry
+changed in the shared memory since the branch read it is left waiting, not overwritten. Deleting the
+branch drops the overlay; archiving keeps it.
+
+`memory.branch_writes = shared` (user only) turns overlays off: a branch then writes straight into
+memory. The user can look at what waits and decide it without merging: `imperium memory overlay
+list <session>`, then `apply <session> [id]` or `drop <session> [id]` (all changes without an id).
+A change whose shared text moved since the branch read it stays waiting. These calls
+(`memory.overlay_*`) are refused for phone and remote clients, and an agent's command line naming
+`overlay apply` or `drop` is refused.
+
+## Consolidation as proposals (MG/8)
+
+A model reads entries and proposes links, keywords, descriptions and stale flags. It gets no tools,
+entry text is given to it as data, private entries are never shown to it, and a hosted model sees
+only what `memory.cloud` and `share: local-only` allow. Bodies are never rewritten.
+
+Nothing it proposes is written to memory. The proposals wait as an overlay named `consolidation`:
+`imperium memory overlay list consolidation`, then `apply` or `drop`. An applied proposal is
+recorded in the history, so it can be restored.
+
+`imperium memory consolidate` (`memory.consolidate`) runs it once with the default model; an agent
+may not call it. `memory.consolidate = off` (default) `| weekly | monthly` (`on` means weekly) also
+runs it on that cadence while the daemon runs. A scheduled run never loads a local model, and a
+used-up budget stops a hosted one. In the reply, `applied` names the entries with a proposal
+waiting.
+
+## PageRank experiment (MG/7)
+
+`fused::retrieve_with(.., Spread::PageRank)` spreads the fused scores by personalized PageRank (damping 0.5, 20 iterations, seeds the top fused hits, edges the typed links and shared mention keys). It is not a setting: the product uses one hop, and the evaluation decides whether this is kept.
+
+## Retrieval evaluation
+
+`cargo test -p imperium-memory --test eval -- --ignored` measures memory, docs and session search
+offline on the committed data in `crates/imperium-memory/tests/eval/data/`: recall@1, recall@5,
+MRR, nDCG@10, complete-recall@5, budgeted recall, superseded leak, contradiction co-retrieval,
+null precision, latency, build time and size, per query type and corpus size (memory at its
+curated size grown by seeded distractors to 600 and 3000 entries). The baseline is the term
+scorer; `cache`, `store`, `fused` and `fused-pagerank` are compared with it by a seeded paired bootstrap. The
+run fails when a query type has fewer than 20 queries in a split or a file's SHA-256 differs from
+`manifest.json`; the test split is frozen. The report goes to `IMPERIUM_EVAL_REPORT`. A new ranking
+is one more implementation of `Arm` in `arms.rs`; the queries do not change.
+
+## Search cache
+
+With `memory.search_cache = true` (off by default, and only you can change it),
+`imperium memory search` ranks with a SQLite FTS5 cache in `<data>/memory/index/`:
+`global.sqlite`, and one file per environment `Memory.md`, named from a hash of its path. The files
+of memory stay the source of truth: each search first brings the cache level with them, so a
+forgotten, trashed or edited memory's old text leaves it (with SQLite's secure delete). Deleting the
+folder loses nothing; a damaged file or an older schema is rebuilt; when the cache cannot be opened
+or written, the term scorer answers and one warning is logged. Private memories are cached too and
+filtered where they always were. It stays off until the retrieval evaluation's dev split shows no
+query type more than 0.02 below the term scorer in nDCG@10 or recall@5, nor a lower null precision.
+The recall agents use (`memory_search` and recall before a message) does not use the cache yet.

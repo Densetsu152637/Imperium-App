@@ -1,0 +1,41 @@
+finish-reserve/3 finish-reserve vectors-3 headroom
+node root - 100,50,50,4,0 5 100
+node group root 100,20,-,-,- 4 -
+node alpha group 55,-,-,-,- - -
+node beta group -,-,-,-,- - -
+node review group -,-,-,-,- - -
+node sibling root -,-,-,-,- - -
+required final review 10,2,3,1,0 8,1,0,0,0 12,1,0,0,0
+subject alpha-open alpha - open - - -
+subject beta-open beta - open - - -
+subject sibling-open sibling - open - - -
+subject review-final-open review final open - - -
+
+event headroom/01 0 grant prior alpha-open 32,3,1,1,0 4,4,4,4 guarded | granted 0
+event headroom/02 0 queue prior | ready 0
+event headroom/03 1 send prior | sent 0
+event headroom/04 2 receipt prior alpha headroom/03 2 32,3,1,1,0 success | settled 1
+event headroom/05 2 grant pending beta-open 18,2,1,1,0 4,4,4,4 guarded | granted 1
+event headroom/06 2 ledger root | ledger:32,3,1,1,0/18,2,1,1,0/30,4,3,1,0/1/1/0 1
+event headroom/07 2 grant excess alpha-open 21,1,1,1,0 4,4,4,4 guarded | denied-cap:group:tokens 1
+event headroom/08 2 grant leaf-excess alpha-open 24,1,1,1,0 4,4,4,4 guarded | denied-cap:alpha:tokens 1
+event headroom/09 2 grant cost-excess alpha-open 1,12,1,1,0 4,4,4,4 guarded | denied-cap:group:cost 1
+event headroom/10 2 grant root-cost sibling-open 1,42,1,1,0 4,4,4,4 guarded | denied-cap:root:cost 1
+event headroom/11 2 grant steps-excess sibling-open 0,0,46,0,0 4,4,4,4 guarded | denied-cap:root:steps 1
+event headroom/12 2 grant tool-excess sibling-open 0,0,0,0,1 4,4,4,4 guarded | denied-cap:root:tool-calls 1
+event headroom/13 2 grant twenty alpha-open 20,1,1,1,0 4,4,4,4 guarded | granted 1
+event headroom/14 2 grant model-excess sibling-open 0,0,0,1,0 4,4,4,4 guarded | denied-cap:root:model-calls 1
+event headroom/15 2 grant rival sibling-open 1,0,0,0,0 4,4,4,4 guarded | denied-cap:root:tokens 1
+event headroom/16 2 grant short review-final-open 29,4,3,1,0 4,4,4,4 guarded | denied-reserve 1
+event headroom/17 2 grant final-review review-final-open 30,4,3,1,0 4,4,4,4 guarded | granted 1
+event headroom/18 2 grant reused review-final-open 30,4,3,1,0 4,4,4,4 guarded | bad-binding 1
+event headroom/19 2 ledger group | ledger:32,3,1,1,0/68,7,5,3,0/0,0,0,0,0/3/0/0 1
+event headroom/20 2 ledger review | ledger:0,0,0,0,0/30,4,3,1,0/0,0,0,0,0/1/0/0 1
+event headroom/21 2 queue final-review | ready 1
+event headroom/22 3 send final-review | sent 1
+event headroom/23 4 receipt final-review review headroom/22 4 25,4,3,1,0 success | settled 2
+event headroom/24 4 cancel twenty | cancelled-unsent 3
+event headroom/25 4 cancel pending | cancelled-unsent 4
+event headroom/26 4 ledger group | ledger:57,7,4,2,0/0,0,0,0,0/0,0,0,0,0/0/0/0 4
+event headroom/27 4 ledger root | ledger:57,7,4,2,0/0,0,0,0,0/0,0,0,0,0/0/0/0 4
+event headroom/28 4 finish | complete 4

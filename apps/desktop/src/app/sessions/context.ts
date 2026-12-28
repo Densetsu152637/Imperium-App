@@ -8,9 +8,9 @@ import type { EnvironmentInfo, LocalModelListResult, ModelListResult, SessionMer
 import type { DaemonClient, SessionState } from "@imperium/client";
 import type { ConfirmOptions } from "@imperium/ui";
 
-import { turnCallerFor, wideningCaller } from "../../daemon/userCall";
-import type { Report } from "../useFailures";
-import type { BudgetPrompt } from "./sendAttempts";
+import { turnCallerFor, wideningCaller } from "../../daemon/userCall.ts";
+import type { Report } from "../useFailures.ts";
+import type { BudgetPrompt } from "./sendAttempts.ts";
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 

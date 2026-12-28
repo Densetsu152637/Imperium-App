@@ -1,0 +1,214 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Imperium escalation report, version 1",
+  "description": "The escalation object of a run's JSON. With nothing bound, enabled is false and every list is empty.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "enabled",
+    "tasks",
+    "takeovers",
+    "handbacks",
+    "skipped"
+  ],
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "chat",
+        "code"
+      ]
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lineage",
+          "task_ids",
+          "counts"
+        ],
+        "properties": {
+          "lineage": {
+            "type": "string"
+          },
+          "task_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "counts": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "approval_declined",
+              "tool_failed",
+              "critic_rejected"
+            ],
+            "properties": {
+              "approval_declined": {
+                "type": "integer"
+              },
+              "tool_failed": {
+                "type": "integer"
+              },
+              "critic_rejected": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    },
+    "takeovers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "lineage",
+          "turn",
+          "rejections",
+          "profile"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "lineage": {
+            "type": "string"
+          },
+          "turn": {
+            "type": "integer"
+          },
+          "rejections": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "approval_declined",
+                "tool_failed",
+                "critic_rejected"
+              ]
+            }
+          },
+          "profile": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "source",
+              "hash"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "hash": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "handbacks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "lineage",
+          "status"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "lineage": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "finished",
+              "failed",
+              "unverified",
+              "cancelled",
+              "error"
+            ]
+          },
+          "cost_usd": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "skipped": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "lineage",
+          "reason"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "lineage": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "unavailable",
+              "cap",
+              "disabled",
+              "no_critic_route"
+            ]
+          },
+          "cap": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scope",
+              "limit",
+              "used"
+            ],
+            "properties": {
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "turn",
+                  "session"
+                ]
+              },
+              "limit": {
+                "type": "integer"
+              },
+              "used": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    },
+    "cost_usd": {
+      "type": "number"
+    }
+  }
+}

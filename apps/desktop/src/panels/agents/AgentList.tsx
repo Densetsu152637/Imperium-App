@@ -1,14 +1,16 @@
 // The Agents section's list: one row per agent with its badges, Edit and Delete.
 
 import { Bot, Pencil, Plus, Trash } from "lucide-react";
-import type { EnvironmentAgent } from "@imperium/protocol";
+import type { EnvironmentAgent, PersistentAgentStatus } from "@imperium/protocol";
 
-import { Badge, EmptyState, Notice } from "@imperium/ui";
-import { IconButton } from "../../components/IconButton";
-import { Row } from "../../components/SettingsRow";
-import { describePermissions, draftOfPermissions, suggestionsLabel } from "../../sessions/agents";
-import { type AgentModels, AgentModelBadge } from "./AgentModel";
-import type { Draft } from "./agentHooks";
+import { Badge, EmptyState, Notice, InfoTip, Tooltip } from "@imperium/ui";
+import { IconButton } from "../../components/IconButton.tsx";
+import { Row } from "../../components/SettingsRow.tsx";
+import { describePermissions, suggestionsLabel } from "../../sessions/agents.ts";
+import { agentDraftOf } from "../../sessions/agentForm.ts";
+import { type AgentModels, AgentModelBadge } from "./AgentModel.tsx";
+import type { Draft } from "./agentHooks.ts";
+import { AgentStatusDisplay } from "./AgentStatusDisplay.tsx";
 
 /** What a row shows and does. */
 interface AgentRowProps {
@@ -21,37 +23,53 @@ interface AgentRowProps {
   onDeleting: (id: string | null) => void;
   onRemove: (agent: EnvironmentAgent) => void;
   onEdit: (draft: Draft) => void;
+  status: PersistentAgentStatus | undefined;
+  onShow: (agentId: string) => void;
+  onOpenSession?: (sessionId: string) => void;
 }
 
 /** One agent's row: name, role, badges, and its edit and delete tools (or the delete question). */
-function AgentRow({ agent, models, suggestions, deleting, busy, disabled, onDeleting, onRemove, onEdit }: AgentRowProps) {
+export function AgentRow({ agent, models, suggestions, deleting, busy, disabled, onDeleting, onRemove, onEdit, status, onShow, onOpenSession }: AgentRowProps) {
   return (
     <li className="environment-list-row">
-      <span className="agent-name">{agent.name}</span>
+      <Tooltip text={`Open ${agent.name}'s page`}>
+        <button type="button" className="agent-name" onClick={() => onShow(agent.id)}>
+          {agent.name}
+        </button>
+      </Tooltip>
+      <AgentStatusDisplay status={agent.start_error ? { state: "not_running", reason: agent.start_error } : status} />
+      {onOpenSession && (
+        <button type="button" disabled={!agent.session_id} onClick={() => agent.session_id && onOpenSession(agent.session_id)}>
+          Open chat
+        </button>
+      )}
       <span className="muted agent-role" title={agent.role}>
         {agent.role || "No role set"}
       </span>
       <AgentModelBadge agent={agent} choices={models} />
       {describePermissions(agent.permissions) && (
-        <Badge title="This agent can only use what its permissions allow, on top of the environment's own.">
-          {describePermissions(agent.permissions)}
-        </Badge>
+        <>
+          <Badge>{describePermissions(agent.permissions)}</Badge>
+          <InfoTip label={`About ${agent.name}: permissions`}>This agent can only use what its permissions allow, on top of the environment's own.</InfoTip>
+        </>
       )}
       {(agent.initiative ?? "off") !== "off" && (
-        <Badge title="What the agent does on its own when idle">Initiative: {agent.initiative}</Badge>
+        <>
+          <Badge>Initiative: {agent.initiative}</Badge>
+          <InfoTip label={`About ${agent.name}: initiative`}>What the agent does on its own when idle.</InfoTip>
+        </>
       )}
       {suggestionsLabel(suggestions) && (
-        <Badge tone="accent" title="Suggestions waiting for you: open Edit to start or dismiss them">
-          {suggestionsLabel(suggestions)}
-        </Badge>
+        <>
+          <Badge tone="accent">{suggestionsLabel(suggestions)}</Badge>
+          <InfoTip label={`About ${agent.name}: suggestions`}>Suggestions waiting for you: open Edit to start or dismiss them.</InfoTip>
+        </>
       )}
       {!agent.session_id && (
-        <span
-          className="muted"
-          title="The agent is not running yet; it starts once the environment can run it."
-        >
-          not running
-        </span>
+        <>
+          <span className="muted">not running</span>
+          <InfoTip label={`About ${agent.name}: not running`}>The agent is not running yet; it starts once the environment can run it.</InfoTip>
+        </>
       )}
       {deleting ? (
         <span className="environment-delete-confirm" role="group" aria-label={`Delete ${agent.name}`}>
@@ -78,14 +96,7 @@ function AgentRow({ agent, models, suggestions, deleting, busy, disabled, onDele
             tooltip="Rename, or change the role, permissions or initiative"
             disabled={disabled || busy}
             onClick={() =>
-              onEdit({
-                id: agent.id,
-                name: agent.name,
-                role: agent.role,
-                model: agent.model ?? "",
-                access: draftOfPermissions(agent.permissions),
-                initial: draftOfPermissions(agent.permissions),
-              })
+              onEdit(agentDraftOf(agent))
             }
           />
           <IconButton
@@ -115,27 +126,23 @@ interface AgentListProps {
   onDeleting: (id: string | null) => void;
   onRemove: (agent: EnvironmentAgent) => void;
   onOpen: (draft: Draft) => void;
+  statusOf: (agent: EnvironmentAgent) => PersistentAgentStatus | undefined;
+  onShow: (agentId: string) => void;
+  onOpenSession?: (sessionId: string) => void;
 }
 
 /** The agents of the environment, with Add agent above. */
-export function AgentList({ agents, models, suggestions, deleting, busy, disabled, error, notice, onDeleting, onRemove, onOpen }: AgentListProps) {
+export function AgentList({ agents, models, suggestions, deleting, busy, disabled, error, notice, onDeleting, onRemove, onOpen, statusOf, onShow, onOpenSession }: AgentListProps) {
   return (
     <>
       <Row
         label="Agents"
-        description="Persistent agents are always-available sessions that keep their conversation across days. An environment has none until you add one."
+        description="Persistent agents are sessions that keep their conversation across days. An environment has none until you add one."
       >
         <button
           type="button"
           onClick={() =>
-            onOpen({
-              id: null,
-              name: "",
-              role: "",
-              model: "",
-              access: draftOfPermissions(undefined),
-              initial: draftOfPermissions(undefined),
-            })
+            onOpen(agentDraftOf(null))
           }
           disabled={disabled || busy}
           title="Add a persistent agent"
@@ -157,6 +164,9 @@ export function AgentList({ agents, models, suggestions, deleting, busy, disable
               onDeleting={onDeleting}
               onRemove={onRemove}
               onEdit={onOpen}
+              status={statusOf(agent)}
+              onShow={onShow}
+              onOpenSession={onOpenSession}
             />
           ))}
         </ul>
@@ -164,7 +174,7 @@ export function AgentList({ agents, models, suggestions, deleting, busy, disable
         <EmptyState
           icon={Bot}
           title="No agents"
-          body="Add one to get an always-available assistant for this environment."
+          body="Add one to get an assistant for this environment that keeps its conversation."
         />
       )}
       {notice && <Notice tone="info">{notice}</Notice>}

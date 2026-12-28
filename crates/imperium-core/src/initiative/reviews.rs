@@ -5,7 +5,11 @@ use imperium_api::time::unix_ms;
 use imperium_protocol::initiative::Initiative;
 use std::collections::HashSet;
 
+use super::Taken;
 use super::{InitiativeBook, REPORT_GRACE_MS, Report, Review, lock};
+
+/// Marked conversations kept per agent; an agent has one chat and one review session at a time.
+const MAX_MARKED_SESSIONS: usize = 32;
 
 impl InitiativeBook {
     /// Starts a review; false when one is already running.
@@ -16,6 +20,27 @@ impl InitiativeBook {
         }
         live.reviews.insert(agent_id.to_string(), review);
         true
+    }
+
+    /// Notes a session that runs a review.
+    pub(crate) fn note_review_session(&self, id: &str) {
+        lock(&self.inner.live)
+            .review_sessions
+            .insert(id.to_string());
+    }
+
+    /// The agent whose review is running in session `id`.
+    pub(crate) fn reviewing_in(&self, id: &str) -> Option<String> {
+        lock(&self.inner.live)
+            .reviews
+            .iter()
+            .find(|(_, review)| review.session_id == id)
+            .map(|(agent_id, _)| agent_id.clone())
+    }
+
+    /// Whether the session ran, or runs, a review.
+    pub(crate) fn is_review_session(&self, id: &str) -> bool {
+        lock(&self.inner.live).review_sessions.contains(id)
     }
 
     /// Ends a review, handing it back to say how.
@@ -34,9 +59,44 @@ impl InitiativeBook {
     }
 
     /// Whether the running review was shown issues or pull requests (even none that passed the
-    /// filters): text other people wrote is then in its context.
+    /// filters), or read back a suggestion written from them: text other people wrote is then
+    /// in its context.
     pub(crate) fn forge_shown(&self, agent_id: &str) -> bool {
-        lock(&self.inner.live).forge.contains_key(agent_id)
+        if lock(&self.inner.live).forge.contains_key(agent_id) {
+            return true;
+        }
+        self.read(agent_id, |agent| {
+            agent
+                .review_session
+                .as_ref()
+                .is_some_and(|session| agent.read_forge_sessions.contains(session))
+        })
+    }
+
+    /// Whether `session`'s conversation has read back a suggestion written from forge text.
+    pub(crate) fn session_read_forge(&self, agent_id: &str, session: &str) -> bool {
+        self.read(agent_id, |agent| {
+            agent
+                .read_forge_sessions
+                .iter()
+                .any(|known| known == session)
+        })
+    }
+
+    /// Notes that `session` is reading suggestion `id` back: one that may have been written
+    /// from forge text puts that text in front of it.
+    pub(crate) fn read_back(&self, agent_id: &str, id: &str, session: &str) {
+        if !self.suggested_from_forge(agent_id, id) || self.session_read_forge(agent_id, session) {
+            return;
+        }
+        self.change(agent_id, |agent| {
+            agent.read_forge_sessions.push(session.to_string());
+            let extra = agent
+                .read_forge_sessions
+                .len()
+                .saturating_sub(MAX_MARKED_SESSIONS);
+            agent.read_forge_sessions.drain(..extra);
+        });
     }
 
     /// Whether `source` is an issue or pull request the running review showed the agent
@@ -78,6 +138,25 @@ impl InitiativeBook {
     }
 
     /// Adds what the agent says in the review's own turn to the review's reply.
+    /// The message the agent's latest review was asked with, to find its turn in the history.
+    pub(super) fn set_review_sent(&self, agent_id: &str, message: &str) {
+        lock(&self.inner.live)
+            .sent
+            .insert(agent_id.to_string(), message.to_string());
+    }
+
+    pub(super) fn review_sent(&self, agent_id: &str) -> Option<String> {
+        lock(&self.inner.live).sent.get(agent_id).cloned()
+    }
+
+    /// Replaces the review's reply with the one read back from the history.
+    pub(super) fn set_review_text(&self, agent_id: &str, text: String) {
+        if let Some(review) = lock(&self.inner.live).reviews.get_mut(agent_id) {
+            review.reply.clear();
+        }
+        self.push_review_text(agent_id, &text);
+    }
+
     pub(super) fn push_review_text(&self, agent_id: &str, text: &str) {
         if let Some(review) = lock(&self.inner.live).reviews.get_mut(agent_id)
             && review.started
@@ -107,7 +186,7 @@ impl InitiativeBook {
     }
 
     /// Whether the message with this id is a report the daemon sent the agent.
-    pub(super) fn is_report(&self, agent_id: &str, message_id: &str) -> bool {
+    pub(crate) fn is_report(&self, agent_id: &str, message_id: &str) -> bool {
         self.read(agent_id, |agent| {
             agent
                 .reports
@@ -166,6 +245,21 @@ impl InitiativeBook {
             .is_some_and(|at| unix_ms().saturating_sub(*at) < within_ms)
     }
 
+    /// How many reviews in a row ran over their limit.
+    pub(crate) fn timeouts(&self, agent_id: &str) -> u32 {
+        self.snapshot(agent_id).timeouts
+    }
+
+    /// Counts one more, and says how many that makes.
+    pub(crate) fn note_timeout(&self, agent_id: &str) -> u32 {
+        if !self.gone(agent_id) {
+            self.change(agent_id, |agent| {
+                agent.timeouts = agent.timeouts.saturating_add(1);
+            });
+        }
+        self.timeouts(agent_id)
+    }
+
     /// Records how a review ended. Nothing is written for an agent that was deleted.
     pub(crate) fn finish_review(
         &self,
@@ -182,6 +276,9 @@ impl InitiativeBook {
             if digest_attempted {
                 agent.last_digest_at = Some(at);
             }
+            if error.is_none() {
+                agent.timeouts = 0;
+            }
             agent.last_error = error;
         });
     }
@@ -196,5 +293,64 @@ impl InitiativeBook {
             agent.last_review_at = Some(at);
             agent.last_digest_at = Some(at);
         });
+    }
+}
+
+impl InitiativeBook {
+    fn slots(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Option<String>>> {
+        self.inner
+            .slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn slots_taken(&self) -> usize {
+        self.slots().len()
+    }
+
+    pub(super) fn take_slot(&self, agent_id: &str, model: Option<String>, limit: usize) -> Taken {
+        let mut slots = self.slots();
+        if slots.contains_key(agent_id) {
+            return Taken::InFlight;
+        }
+        if slots.len() >= limit {
+            return Taken::Full;
+        }
+        if model.is_some()
+            && slots
+                .values()
+                .flatten()
+                .any(|held| Some(held) != model.as_ref())
+        {
+            return Taken::OtherModel;
+        }
+        slots.insert(agent_id.to_string(), model);
+        Taken::Yes
+    }
+
+    pub(super) fn free_slot(&self, agent_id: &str) {
+        self.slots().remove(agent_id);
+    }
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+
+    #[test]
+    fn reviews_on_different_local_models_take_turns() {
+        let folder = tempfile::tempdir().unwrap();
+        let book = InitiativeBook::load(folder.path().join("initiative.json"));
+        let model = |name: &str| Some(name.to_string());
+        assert_eq!(book.take_slot("a", model("x"), 3), Taken::Yes);
+        assert_eq!(book.take_slot("b", model("y"), 3), Taken::OtherModel);
+        assert_eq!(book.take_slot("c", model("x"), 3), Taken::Yes);
+        assert_eq!(book.take_slot("a", None, 3), Taken::InFlight);
+        assert_eq!(book.take_slot("d", None, 2), Taken::Full);
+        book.free_slot("a");
+        book.free_slot("c");
+        assert_eq!(book.take_slot("b", model("y"), 3), Taken::Yes);
     }
 }

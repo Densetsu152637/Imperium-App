@@ -302,7 +302,7 @@ test("an approval on a server is answered over the relay", async ({ page, daemon
   daemon.on("approvals.respond", () => ({ found: true }));
   await openApp(page);
   await switchFromAnotherWindow(page);
-  const approvals = page.getByRole("region", { name: /^Approvals/ });
+  const approvals = page.getByRole("region", { name: /^Waiting on you \(/ });
   await approvals.getByRole("button", { name: "Allow", exact: true }).click();
   await expect(approvals.getByText("Push fix/parser to origin")).toHaveCount(0);
   expect(relayed(native, "approvals.respond")).toEqual([{ id: 9, approve: true }]);
@@ -339,17 +339,16 @@ test("settings a server refuses are read-only and say why, and the others are sa
   await search.fill("");
 
   const sections = settings.getByRole("navigation", { name: "Settings sections" });
-  await sections.getByRole("button", { name: "Permissions", exact: true }).click();
+  await sections.getByRole("button", { name: "Permissions and budgets", exact: true }).click();
   // The folder picker shows this computer's folders, so a path is typed.
   await expect(settings.getByRole("button", { name: "Add folder" })).toHaveCount(0);
   await settings.getByRole("textbox", { name: "Path to grant" }).fill("/srv/shared");
   await settings.getByRole("button", { name: "Add path" }).click();
-  await settings.getByRole("button", { name: "Save", exact: true }).click();
+  await settings.locator('[data-part="permissions"]').getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => relayed(native, "permissions.set")).toEqual([{ grants: [expect.objectContaining({ path: "/srv/shared" })], rules: [] }]);
 
-  await sections.getByRole("button", { name: "Budgets", exact: true }).click();
   await settings.getByRole("button", { name: "Add budget" }).click();
-  await settings.getByRole("button", { name: "Save", exact: true }).click();
+  await settings.locator('[data-part="budgets"]').getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => relayed(native, "budgets.set")).toEqual([expect.objectContaining({ limits: [expect.objectContaining({ window: "monthly" })] })]);
   for (const method of ["config.set", "permissions.set", "budgets.set"]) expect(daemon.called(method)).toEqual(relayed(native, method));
 });
@@ -394,8 +393,8 @@ const localServer: McpServerInfo = {
 };
 
 async function openConnectors(page: Page) {
-  await page.getByRole("banner").getByRole("button", { name: "Connectors" }).click();
-  return page.getByRole("dialog", { name: "Connectors" });
+  await page.getByRole("banner").getByRole("button", { name: "Extensions" }).click();
+  return page.getByRole("dialog", { name: "Extensions" });
 }
 
 test("a connector saved on this computer after a switch to a server is not tested there", async ({ page, daemon, native }) => {

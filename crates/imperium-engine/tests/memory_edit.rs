@@ -63,6 +63,7 @@ fn start_with(
     Session::spawn(SessionConfig {
         model: Some(common::openai_model("model", url.into())),
         memory: Some(SessionMemory {
+            embedder: None,
             store: Store::new(&dir.join("data")),
             settings: MemorySettings {
                 write: MemoryWrite {
@@ -267,7 +268,8 @@ async fn ask_policy_asks_first_and_a_refusal_changes_nothing() {
     assert!(global(dir.path(), "tools").contains("Use pnpm."));
     assert!(!dir.path().join("data/memory/trash").exists());
 
-    // Approved, they go through.
+    // Approved, they go through. The first session ends first: a journal has one holder.
+    drop(session);
     let session = start(&url, dir.path(), None, WritePolicy::Ask);
     let events = turn(&session, PermissionDecision::Allow).await;
     assert!(finished(&events, "memory_edit")[0].0);
@@ -295,6 +297,7 @@ async fn off_policy_and_plan_mode_refuse() {
     }
     assert!(global(dir.path(), "tools").contains("Use pnpm."));
 
+    drop(session);
     let session = start(&url, dir.path(), None, WritePolicy::Auto);
     session.set_permission_mode(imperium_api::PermissionMode::Plan);
     let events = turn(&session, PermissionDecision::Allow).await;
@@ -316,20 +319,43 @@ async fn environment_memory_is_edited_and_forgotten_keeping_the_rest() {
          ## ci\n_CI notes (project)_\n\nRuns on Linux.\n",
     )
     .unwrap();
-    let steps = vec![
-        (
-            "memory_edit",
-            json!({"name": "db", "old_string": "Monday", "new_string": "Sunday"}),
-        ),
-        (
-            "memory_forget",
-            json!({"name": "ci", "scope": "environment"}),
-        ),
-    ];
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    let url = model(steps, Arc::clone(&requests)).await;
+    let steps = || {
+        vec![
+            (
+                "memory_edit",
+                json!({"name": "db", "old_string": "Monday", "new_string": "Sunday"}),
+            ),
+            (
+                "memory_forget",
+                json!({"name": "ci", "scope": "environment"}),
+            ),
+        ]
+    };
+    let asked = |events: &[SessionEvent]| {
+        events
+            .iter()
+            .filter(|event| matches!(event, SessionEvent::PermissionRequested { .. }))
+            .count()
+    };
+    // Both memories are confirmed (no field), so even `auto` asks before changing them, and a
+    // No leaves the file as it was.
+    let before = std::fs::read_to_string(&file).unwrap();
+    let url = model(steps(), Default::default()).await;
     let session = start(&url, dir.path(), Some(&file), WritePolicy::Auto);
     let events = turn(&session, PermissionDecision::Deny).await;
+    assert_eq!(asked(&events), 2);
+    for tool in ["memory_edit", "memory_forget"] {
+        let result = &finished(&events, tool)[0];
+        assert!(!result.0 && result.1.contains("declined"), "{result:?}");
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    drop(session);
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let url = model(steps(), Arc::clone(&requests)).await;
+    let session = start(&url, dir.path(), Some(&file), WritePolicy::Auto);
+    let events = turn(&session, PermissionDecision::Allow).await;
+    assert_eq!(asked(&events), 2);
     assert!(finished(&events, "memory_edit")[0].0);
     assert!(finished(&events, "memory_forget")[0].0);
     let text = std::fs::read_to_string(&file).unwrap();
@@ -367,7 +393,7 @@ enum Allowed {
     ByProgram,
     /// `ask`, and the session was started with the tools pre-approved.
     PreApproved,
-    /// `memory.write = auto`.
+    /// `memory.write = auto`: asked only to change an entry the user confirmed.
     Auto,
 }
 
@@ -379,6 +405,11 @@ async fn write(
     steps: Vec<(&'static str, Value)>,
 ) -> Vec<SessionEvent> {
     let calls = steps.len();
+    // Every edit made here is of an entry the user confirmed.
+    let edits = steps
+        .iter()
+        .filter(|(tool, _)| *tool == "memory_edit")
+        .count();
     let url = model(steps, Default::default()).await;
     let policy = if allowed == Allowed::Auto {
         WritePolicy::Auto
@@ -406,7 +437,8 @@ async fn write(
         .filter(|e| matches!(e, SessionEvent::PermissionRequested { .. }))
         .count();
     let expected = match allowed {
-        Allowed::PreApproved | Allowed::Auto => 0,
+        Allowed::PreApproved => 0,
+        Allowed::Auto => edits,
         _ => calls,
     };
     assert_eq!(asked, expected, "{allowed:?}");
@@ -477,6 +509,12 @@ async fn a_write_is_confirmed_only_when_the_user_read_and_approved_it() {
             ),
         ];
         write(dir.path(), &file, allowed, steps).await;
+        // `auto` asks before it changes a confirmed entry, so that yes is the user's own.
+        let expected = if allowed == Allowed::Auto {
+            Confidence::Confirmed
+        } else {
+            expected
+        };
         let tools = store.get("tools").unwrap();
         assert_eq!(
             (tools.body.as_str(), tools.confidence),

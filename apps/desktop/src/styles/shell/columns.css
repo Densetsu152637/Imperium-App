@@ -355,8 +355,9 @@ button.icon-only.panel-tool .lucide {
    in order, so what comes first shows first. The empty ::before is the first item, so the real
    first one can go too. The column is tight (no padding of its own, 2 px between items): a
    default window's stacked panel then holds a title and a one-line hint. Populated bodies scroll.
-   While something inside holds focus the body scrolls as usual, so focus is never on a hidden
-   control. */
+   While something inside shows keyboard focus the body scrolls as usual, so focus is never on a
+   hidden control. Not on pointer focus: a press would move the button before its release, and the
+   click would be lost. */
 .panel-body > .empty-state.compact,
 .panel-body > :has(> .empty-state.compact) {
   display: flex;
@@ -391,8 +392,8 @@ button.icon-only.panel-tool .lucide {
 
 /* So does a body that holds a notice or a command beside its empty state: the only copy of an
    error or a command is never left out (docs/22), it is scrolled to. */
-.panel-body > .empty-state.compact:focus-within,
-.panel-body > :has(> .empty-state.compact):focus-within,
+.panel-body > .empty-state.compact:has(:focus-visible),
+.panel-body > :has(> .empty-state.compact):has(:focus-visible),
 .panel-body > :has(> .empty-state.compact):has(> .notice-box, > .review-command),
 .panel-body > .preview[data-validation] {
   flex-wrap: nowrap;

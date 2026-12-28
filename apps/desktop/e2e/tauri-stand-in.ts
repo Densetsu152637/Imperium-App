@@ -89,6 +89,13 @@ export function installTauri(options: StandIn): void {
         const send = w.__fakeUserCall as (method: string, params: unknown) => Promise<unknown>;
         return send(String(args.method), args.params);
       }
+      case "files_write": {
+        // The save relay: the fake daemon answers, and a refusal is thrown as the app throws it.
+        const send = w.__fakeUserCall as (method: string, params: unknown) => Promise<unknown>;
+        const answer = (await send("files.write", args.params)) as { refusal?: unknown };
+        if (answer.refusal) throw answer.refusal;
+        return answer;
+      }
       default:
         if (command.startsWith("terminal_")) {
           const send = w.__fakeTerminal as (command: string, args: unknown) => Promise<unknown>;
@@ -104,6 +111,10 @@ export function installTauri(options: StandIn): void {
         }
         // A browser has no native window effect: the window stays solid unless a test says otherwise.
         if (command === "window_glass") return false;
+        // The machine pool's indicator (header and tray): none while nothing is paired.
+        if (command === "pool_indicator") return null;
+        // The Browser panel's live pane; a still page sends no frame.
+        if (command === "browser_pane") return {};
         unhandled.push(command);
         throw new Error(`the harness does not answer the command ${command}`);
     }

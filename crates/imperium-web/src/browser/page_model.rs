@@ -673,10 +673,35 @@ impl Dom {
         for (node, slot) in assigned {
             if let (Some(node), Some(slot)) = (self.by_backend.get(node), self.by_backend.get(slot))
             {
-                map.insert(*node, *slot);
+                // The map and the snapshot are separate readings of a page that can change in
+                // between. An assignment the snapshot does not bear out is dropped: followed,
+                // it could send a walk up the tree round in a circle.
+                if self.in_shadow_of_parent(*node, *slot) {
+                    map.insert(*node, *slot);
+                }
             }
         }
         self.assigned = Some(map);
+    }
+
+    /// Whether `slot` lies in the shadow tree of the host that `node` is a child of.
+    fn in_shadow_of_parent(&self, node: usize, slot: usize) -> bool {
+        let Some(host) = self.parent[node].filter(|&host| self.hosts[host]) else {
+            return false;
+        };
+        let mut at = slot;
+        // Bounded, whatever the parents say.
+        for _ in 0..self.parent.len() {
+            if at == node {
+                return false;
+            }
+            match self.parent[at] {
+                Some(parent) if self.kind[at] == 11 && parent == host => return true,
+                Some(parent) => at = parent,
+                None => return false,
+            }
+        }
+        false
     }
 
     fn from_snapshot(snapshot: &Value) -> Option<Dom> {
@@ -1622,6 +1647,8 @@ pub(crate) fn names_credential(text: &str) -> bool {
         ("debit", "card"),
         ("security", "code"),
         ("social", "security"),
+        ("one", "time"),
+        ("verification", "code"),
         ("cc", "number"),
         ("cc", "num"),
         ("card", "verification"),
@@ -3548,6 +3575,24 @@ hidden words"
                 },
             }],
         })
+    }
+
+    #[test]
+    fn an_assignment_the_snapshot_does_not_bear_out_is_dropped() {
+        let mut dom = Dom::from_snapshot(&nested_hosts()).unwrap();
+        // A node's own parent is no slot of its host's shadow tree.
+        let node = 8;
+        let parent = dom.parent[node].unwrap();
+        let backend = |index: usize| {
+            *dom.by_backend
+                .iter()
+                .find(|(_, at)| **at == index)
+                .unwrap()
+                .0
+        };
+        let map = HashMap::from([(backend(node), backend(parent))]);
+        dom.assign_slots(&map);
+        assert!(dom.assigned.as_ref().unwrap().is_empty());
     }
 
     #[test]

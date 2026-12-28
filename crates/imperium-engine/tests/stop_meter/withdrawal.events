@@ -1,0 +1,27 @@
+finish-reserve/3 finish-reserve vectors-3 withdrawal
+node root - 100,-,-,-,- 5 45
+node external root -,-,-,-,- - -
+subject gated external - approval - - -
+
+event withdrawal/01 0 grant no-late gated 10,0,0,1,0 4,4,4,4 guarded | granted 0
+event withdrawal/02 0 grant yes-late gated 10,0,0,1,0 4,4,4,4 guarded | granted 0
+event withdrawal/03 0 grant peer gated 10,0,0,1,0 4,4,4,4 guarded | granted 0
+event withdrawal/04 0 queue no-late | pending 0
+event withdrawal/05 0 queue yes-late | pending 0
+event withdrawal/06 0 queue peer | pending 0
+event withdrawal/07 1 approval peer allow | ready 0
+event withdrawal/08 1 send peer | sent 0
+event withdrawal/09 1 cancel no-late | cancelled-unsent 1
+event withdrawal/10 1 cancel yes-late | cancelled-unsent 2
+event withdrawal/11 2 approval no-late deny | withdrawn 2
+event withdrawal/12 2 approval yes-late allow | withdrawn 2
+event withdrawal/13 2 send no-late | wrong-phase 2
+event withdrawal/14 2 send yes-late | wrong-phase 2
+event withdrawal/15 2 grant next gated 10,0,0,1,0 4,4,4,4 guarded | granted 2
+event withdrawal/16 2 queue next | pending 2
+event withdrawal/17 3 approval next allow | ready 2
+event withdrawal/18 3 send next | sent 2
+event withdrawal/19 3 receipt peer external withdrawal/08 3 10,0,0,1,0 success | settled 3
+event withdrawal/20 4 receipt next external withdrawal/18 4 10,0,0,1,0 success | settled 4
+event withdrawal/21 4 ledger root | ledger:20,0,0,2,0/0,0,0,0,0/0,0,0,0,0/0/0/0 4
+event withdrawal/22 4 finish | complete 4

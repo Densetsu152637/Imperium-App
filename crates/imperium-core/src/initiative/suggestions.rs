@@ -21,8 +21,16 @@ impl InitiativeBook {
     ) -> Result<WorkSuggestion, String> {
         self.take_share(agent_id)?;
         let now = unix_ms();
+        // Asked first: the book's change holds another lock.
+        let forge = self.forge_shown(agent_id);
         let result = self.change(agent_id, |agent| {
-            record_suggestion(agent, now, title, prompt, reason, source)
+            let added = record_suggestion(agent, now, title, prompt, reason, source)?;
+            let kept: Vec<&String> = agent.suggestions.iter().map(|s| &s.id).collect();
+            agent.own_suggestions.retain(|id| kept.contains(&id));
+            if !forge {
+                agent.own_suggestions.insert(added.id.clone());
+            }
+            Ok(added)
         });
         if result.is_err() {
             // It was not added after all: give the review its share back.
@@ -71,7 +79,9 @@ impl InitiativeBook {
             })?;
             review.digest_given = true;
         }
+        let own = !self.forge_shown(agent_id);
         self.change(agent_id, |agent| {
+            agent.own_digest = own;
             agent.digest = Some(WorkDigest {
                 created_at: unix_ms(),
                 summary,
@@ -137,6 +147,20 @@ pub(super) fn prune(suggestions: &mut Vec<WorkSuggestion>, now: u64) {
     *suggestions = keep;
 }
 
+impl InitiativeBook {
+    /// Whether suggestion `id` is kept from a turn of the agent: one written from forge text,
+    /// in an initiative turn that is not the review that read that text.
+    pub(crate) fn withheld_from(&self, agent_id: &str, id: &str, initiative_turn: bool) -> bool {
+        self.suggested_from_forge(agent_id, id) && !self.forge_shown(agent_id) && initiative_turn
+    }
+
+    /// Whether suggestion `id` may have been written from forge text: any not recorded as
+    /// the agent's own, one kept from before that record included.
+    pub(crate) fn suggested_from_forge(&self, agent_id: &str, id: &str) -> bool {
+        !self.snapshot(agent_id).own_suggestions.contains(id)
+    }
+}
+
 /// Adds the suggestion to the agent's book unless the same work is open or was handled lately,
 /// or too many wait for the user.
 fn record_suggestion(
@@ -195,6 +219,17 @@ mod tests {
             "why".into(),
             "PLAN.md".into(),
         )
+    }
+
+    #[test]
+    fn a_suggestion_recorded_as_own_is_still_own_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("t1.json");
+        let mut agent = AgentBook::default();
+        agent.own_suggestions.insert("s1-0".into());
+        std::fs::write(&file, serde_json::to_vec(&agent).unwrap()).unwrap();
+        let read: AgentBook = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert!(read.own_suggestions.contains("s1-0"));
     }
 
     #[test]

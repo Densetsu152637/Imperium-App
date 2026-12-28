@@ -278,6 +278,37 @@ fn check_submodules_in(top: &Path, prefix: &str, depth: usize) -> Result<(), Str
     Ok(())
 }
 
+/// Git in pool mode, for objects that came from a paired computer: a git folder and a work tree
+/// named outright, no system or user configuration (`empty` is an empty file that stands for the
+/// user's), no hooks or fsmonitor, and links written as plain files. The user's own drivers are
+/// therefore never run on these files. [`command`] is unchanged.
+#[cfg(any(feature = "pool", test))]
+pub(crate) fn pool_command(git_dir: &Path, work_tree: Option<&Path>, empty: &Path) -> Command {
+    let named = |flag: &str, path: &Path| {
+        let mut arg = std::ffi::OsString::from(flag);
+        arg.push(plain(path));
+        arg
+    };
+    // In the work tree when there is one: a path given to git is then relative to it. Run from
+    // inside the work tree's own `.git`, `a.txt` would mean `.git/a.txt`.
+    let mut command = base(work_tree.unwrap_or(git_dir));
+    command.args(["-c", "core.symlinks=false", "-c", "core.autocrlf=false"]);
+    command
+        .arg("-c")
+        .arg(named("core.attributesFile=", empty))
+        .arg(named("--git-dir=", git_dir));
+    if let Some(work_tree) = work_tree {
+        command
+            .args(["-c", "core.bare=false"])
+            .arg(named("--work-tree=", work_tree));
+    }
+    command
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", plain(empty));
+    command
+}
+
 /// The command every daemon git call starts from, before the drivers are neutralised.
 fn base(dir: &Path) -> Command {
     let mut command = Command::new("git");
@@ -374,27 +405,26 @@ fn args_of(command: &Command) -> Vec<String> {
 /// Runs `command` with `input` on its standard input.
 pub(crate) fn run_with_input(command: &mut Command, input: Vec<u8>) -> Result<Vec<u8>, String> {
     let args = args_of(command);
+    finish(&args, output_with_input(command, input))
+}
+
+/// [`output`] with `input` on the standard input, for a caller that reads the exit status itself.
+pub(crate) fn output_with_input(
+    command: &mut Command,
+    input: Vec<u8>,
+) -> std::io::Result<std::process::Output> {
     if let Some(result) = unit(command, Some(&input), None) {
-        return finish(&args, result);
+        return result;
     }
-    let mut child = command
-        .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("could not run git: {error}"))?;
+    let mut child = command.stdin(Stdio::piped()).spawn()?;
     let mut stdin = child.stdin.take().expect("stdin is piped");
     // Written on its own thread, so a full output pipe cannot block the write.
     let writer = std::thread::spawn(move || {
         let _ = stdin.write_all(&input);
     });
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("could not run git: {error}"))?;
+    let output = child.wait_with_output();
     let _ = writer.join();
-    if output.status.success() {
-        Ok(output.stdout)
-    } else {
-        Err(failure(&args, &output.stderr))
-    }
+    output
 }
 
 /// The result of a git run in a unit, as the plain runs report it.
@@ -555,6 +585,31 @@ pub(crate) fn plain(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use crate::checkpoints::{self, HashCache};
+
+    #[test]
+    fn pool_mode_leaves_the_users_driver_to_the_users_own_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let global = dir.path().join("global");
+        std::fs::write(&global, "[filter \"up\"]\n\tclean = tr a-z A-Z\n").unwrap();
+        let empty = dir.path().join("empty");
+        std::fs::write(&empty, "").unwrap();
+        run(command(&repo).args(["init", "--quiet"])).unwrap();
+        std::fs::write(repo.join(".gitattributes"), "*.txt filter=up\n").unwrap();
+        std::fs::write(repo.join("a.txt"), "abc").unwrap();
+        let staged = || run(command(&repo).args(["cat-file", "blob", ":a.txt"])).unwrap();
+        run(command(&repo)
+            .env("GIT_CONFIG_GLOBAL", &global)
+            .args(["add", "a.txt"]))
+        .unwrap();
+        assert_eq!(staged(), b"ABC");
+
+        run(command(&repo).args(["rm", "--cached", "--quiet", "-f", "a.txt"])).unwrap();
+        let mut pool = pool_command(&repo.join(".git"), Some(&repo), &empty);
+        run(pool.args(["add", "a.txt"])).unwrap();
+        assert_eq!(staged(), b"abc");
+    }
 
     #[test]
     fn plain_drops_the_verbatim_prefix() {

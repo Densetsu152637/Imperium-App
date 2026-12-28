@@ -220,7 +220,7 @@ pub fn worker_cases() -> [Bool] {
     ae.asked("QUESTION: which file?") == "which file?",
     ae.asked("Done: fixed it.") == none,
     ae.check_line("cargo test parser", ae.CheckState.passed, 0, true) == "Harness check: `cargo test parser` passed.",
-    text.contains(ae.check_line("cargo test parser", ae.CheckState.failed, 3, true), "still fails after 3 fix rounds"),
+    text.contains(ae.check_line("cargo test parser", ae.CheckState.failed, 4, true), "still fails after 4 fix rounds"),
     text.contains(ae.check_line(none, ae.CheckState.not_run, 0, true), "not verified"),
     text.is_empty(ae.check_line(none, ae.CheckState.not_run, 0, false)),
     text.starts_with(ae.finished(true, "", "Done: x\nVerified: y\nNot done: nothing", false), "Status: ready\nDone: x"),
@@ -241,6 +241,19 @@ pub fn worker_cases() -> [Bool] {
     text.contains(q.report_text("Final answer: 4", "Spent: 1 tokens.", ["Not done: x"]), "Status: partial"),
     // Aedile: a check that fails before any fix round says so 49
     ae.check_line("cargo test parser", ae.CheckState.failed, 0, true) == "Harness check: `cargo test parser` fails, and no fix round ran.",
+  ]
+}
+
+/// The Aedile cases whose result depends on a `tune(evolvable)` knob. They are apart from
+/// `worker_cases`, which reaches a `trust` site: an evolvable tune may not (C0067).
+pub fn aedile_step_cases() -> [Bool] {
+  [
+    // Aedile: one fix round, then at most three candidates 50-54
+    ae.next_step(false, true, false, 0) is fix,
+    ae.next_step(false, true, false, 1) is candidate,
+    ae.next_step(false, true, false, 3) is candidate,
+    ae.next_step(false, true, false, 4) is done,
+    ae.next_step(false, false, false, 1) is done,
   ]
 }
 

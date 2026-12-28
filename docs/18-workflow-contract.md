@@ -230,7 +230,15 @@ for Claude Code in this layout is read as it is; its files are never edited for 
   stops and starts offering, and says plainly when it drops every task-triggered item; a
   dropped item, and an item only the root was offered that the update offers to every role,
   need the separate yes that loosening changes need.
-- **Bundled adapter pack.** When the bundled default pack has an `imperium-adapter` folder
+- **Imperium's adapter is the pack's own host entry.** The bundled Doctrine names `IMPERIUM.md`
+  under `[hosts]`, so no `policy/imperium-adapter/` pack ships and that slot is unused.
+  A skill's file that declares `Role: shared` is served to every role even when its skill is
+  the root's.
+- **The Imperium lane.** A subagent on the bundled pack is required to load `AGENTS.md`,
+  `IMPERIUM.md` and the leaf workflow, and is never offered the Claude-only `CLAUDE.md`;
+  `the_bundled_doctrine_requires_its_imperium_entry_for_every_role` checks this through
+  `imperium workflow resolve`.
+- **Bundled adapter slot (unused).** When the bundled default pack has an `imperium-adapter` folder
   beside it (its own `AGENTS.md` and `imperium-workflow.toml`, roles root and leaf), the adapter
   loads as a second bundled pack. Both stand in together when nothing is listed or pinned, and
   `workflow.default_pack = false` turns both off; a `builtin:imperium-doctrine` entry in
@@ -354,7 +362,7 @@ workflow, so it does not depend on the agent's own model.
   nothing changes for a larger context or a hosted model. A project's files cannot set it.
 
   The core is a list of sections of the pack's own files (`imperium-workflow`,
-  `core_rules.rs`), about 4,430 tokens for the root and 4,970 for a leaf (limit 5,000); the app
+  `core_rules.rs`), about 6,100 tokens for the root and 6,600 for a leaf before links are expanded (limit 8,000); the app
   holds no copy of a rule:
 
   | Section | Rule it is in for |
@@ -554,3 +562,99 @@ A workflow conforms to IWC 1.0 when `imperium workflow validate` passes: the man
 front matter match the schemas, every `ref` and `depends_on` resolves, triggers are
 well-formed, and required token totals fit the declared budgets. The validator also runs in
 the workflow's own CI through a published GitHub Action.
+
+## Ratio harness subagents (`agents.*`)
+
+A Ratio program's `agents.spawn`, `spawn_as`, `join`, `join_as` and `delegate` (and so
+`delegate_as` and `std:workflow`'s `workflow.agent`) run as engine subagents. Each one is a
+`spawn_agent`, `await_tasks` or `resume_agent` call that passes the frame's tool set, the
+permission rules, the mode and hooks, so a writer is refused in plan mode and in a read-only
+session.
+
+- Tiers `basic` and `standard` are the engine's own; `strong` and `frontier` both ask for
+  `frontier`.
+- `join_as` returns the report the engine accepted against the type's schema, never its text.
+  A report that fails the schema goes back to the subagent at most `repairs` times (8 at most),
+  and the join then raises `SchemaMismatch`.
+- With `package:`, the subagent runs that harness; Ratio checks its report's text against the type.
+- A `budget` cap on `wall`, `steps` or `tool_calls`, a join `timeout`, and the other `agents.*`
+  operations (`merge`, `worktree`, `steer`, `map` and the rest) are refused as unsupported.
+
+## Workflow runs (`workflows.*`, protocol 0.131)
+
+`workflows.run` starts a session of kind `workflow` whose root runs the package's `@task` entry;
+`args` are the brief, as JSON. It needs `ratio.enabled` and an environment or a starting session.
+
+- **Authority.** A run started from a session takes its environment, permission mode and
+  read-only state. It is refused when it would reach other folders, when the starter has a
+  permission envelope, or when the starter is itself a run. Options only narrow. It also takes
+  the starter's model and, from a scheduled run, its restriction to the task's allow rules; a
+  conversation holding labelled data starts no run through `run_workflow`.
+- **Caps**, enforced by the daemon for every agent of the run: 8 agents at once, 64 agent
+  starts, 2,000,000 tokens, 4 hours. A request may lower them. Reaching the token or time cap
+  ends the run as `budget_exceeded`.
+- **Hosted models.** Without the user's `hosted_strong` option a `strong` task, or one that
+  names its model, runs only on a local model and is refused when there is none.
+- **Events.** `workflow.event/1` is numbered by the daemon. A program reports only `phase` and
+  `log` (`session.emit("workflow", data)`), cut to 2,000 characters; the text is untrusted.
+- **Stop and restart.** `workflows.stop` cancels the root and its agents; the run can be resumed
+  (below). A run the daemon stopped under resumes by itself.
+- **Listing.** `workflows.list` shows the `std`, user and trusted project packages with a
+  `@task` entry, with `meta` and `args` from their `contract.json` (else null).
+- Not supported yet: board runs inside a run.
+- **`run_workflow`.** A chat session's root has this tool only in the turn that answers a message
+  offered it by a user client; agents and workflow sessions never have it. It returns the run's
+  session id at once, and the run's end reaches the starting session as a background notice. The
+  run inherits the starter's mode, read-only state, schedule mark and unattended and capped
+  limits.
+- **Swarm trigger.** A message is offered the tool by its own words: `session.send` with `typed`,
+  to the root agent, from a person (their own client or a paired device). Text from `mcp-serve`,
+  schedules, agents, tool results, files or web pages never is. The words and tiers come from
+  `orchestrations/triggers.json` of a user-pinned pack, else the bundled one; listed and project
+  folders are not read. Code, quoted text and `>` lines are ignored, and a negated phrase does
+  nothing. A phrase that starts an order, or is followed by "this", "it", "the", "on" or "at",
+  is clear; any other hit asks "Run this as a workflow swarm (tier N)?" before the first model
+  call, and only "Yes" offers the tool. The matched tier (1 to 3) replaces the run's `tier`
+  argument. A match never turns on hosted `strong`. `workflow.triggers = off` or
+  `workflow.enabled = false` turns matching off. Steering messages never match.
+
+- **From a folder or an approval.** `workflows.run` also takes `project_dir` (the folder's
+  environment, temporary when new, judged as `session.create` judges a bare folder), `caller_key`
+  (the run's key, after the same person check) and `permission_envelope_ref` (the user's own
+  connection only, with `project_dir` and no override). An enveloped run gets no key and is not
+  journalled. MCP clients use these through `imperium mcp-serve`
+  ([tools](20-claude-harness.md#tools)).
+
+### Pack packages (`pack:<pack>/<package>`)
+
+A pack's `ratio.packages` load as `pack:<pack>/<package>`. A package's `user:<sibling>` imports
+resolve to the same pack's package, never to the user's folder or a shipped package. It runs only
+at a closure hash the user approved; a changed file is a new hash and needs approval again. The
+approval is kept in the daemon's data folder (`workflow-runs/pack-approvals.json`), so no pack,
+project or environment file can give it.
+
+`workflows.list` gives each one with `meta.pack` (`approved`, `closureHash`, `root`, `trustSites`);
+the protocol has no pack source, so `source` reads `user`. A package that fails `ratio check` is
+not listed, and a new session's notices carry the diagnostic. `ratio.trust` still decides what
+trust sites do.
+
+`imperium workflow approve pack:<pack>/<package> [--hash H]` shows the hash and trust sites and
+asks the user to type the start of the hash. It needs a terminal and refuses `--remote`; there is
+no daemon method for approval, so agents, MCP clients and peers have none to call. Packs that only
+an environment configures are not reachable by the command yet.
+
+Pack profiles such as `critic` are the pack's agent files (`doctrine:critic`), which
+`workflow.agent` names.
+
+  limits. The message flag that offers the tool is not in the protocol yet.
+
+### Run journal and resume
+
+A run writes `<data>/workflow-runs/<session>/`: `run.json` (package hash, tape version, caps,
+permission mode, folders, tokens used) and `tape.jsonl`, the Ratio tape, synced line by line. The
+folder is protected from agents. `workflows.run` with `resume = "<session>"` continues a stopped
+run from it: recorded calls are answered from the tape, an interrupted model call or join is issued
+again, any other interrupted call stays unknown and fails its branch, approvals are asked again,
+and children that were working are continued under their task ids. Caps, tokens and wall time carry
+over (time the daemon was down counts). A changed package, another tape version, a broken tape, or
+a session that now has more than the run started with refuses the resume with the reason.

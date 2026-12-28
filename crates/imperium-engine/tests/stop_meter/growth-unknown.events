@@ -1,0 +1,26 @@
+finish-reserve/3 finish-reserve vectors-3 growth-unknown
+node root - 100,-,-,-,- 3 40
+node tool root -,-,-,-,- - -
+node sibling root -,-,-,-,- - -
+node review root -,-,-,-,- - -
+required final review 10,0,1,1,0 10,0,0,0,0 10,0,0,0,0
+subject sibling sibling - open - - -
+subject look-up tool - open final 50,0,1,1,0 16
+subject direct-review review final open - - -
+
+event growth-unknown/01 0 grant waiting sibling 50,0,0,1,0 6,6,6,6 guarded | granted 0
+event growth-unknown/02 0 queue waiting | ready 0
+event growth-unknown/03 0 grant lookup look-up 0,0,0,0,1 6,6,6,6 guarded | granted 0
+event growth-unknown/04 0 queue lookup | ready 0
+event growth-unknown/05 1 send lookup | sent 0
+event growth-unknown/06 1 forecast final 10,0,1,1,0 10,0,0,0,0 10,0,0,0,0 | forecast-pending 0
+event growth-unknown/07 2 receipt lookup tool growth-unknown/05 2 0,0,0,0,1 success | settled 1
+event growth-unknown/08 2 ledger root | ledger:0,0,0,0,1/50,0,0,1,0/50,0,1,1,0/1/1/1 1
+event growth-unknown/09 2 send waiting | denied-forecast:root 2
+event growth-unknown/10 2 grant after sibling 1,0,0,1,0 6,6,6,6 guarded | denied-forecast:root 2
+event growth-unknown/11 3 forecast final 10,0,1,1,0 30,0,0,0,0 10,0,0,0,0 | forecast 3
+event growth-unknown/12 3 grant review direct-review 50,0,1,1,0 6,6,6,6 guarded | granted 3
+event growth-unknown/13 3 queue review | ready 3
+event growth-unknown/14 4 send review | sent 3
+event growth-unknown/15 5 receipt review review growth-unknown/14 5 50,0,1,1,0 success | settled 4
+event growth-unknown/16 5 finish | complete 4

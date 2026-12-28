@@ -7,6 +7,7 @@ export { WebSocketTransport, type SocketFactory, type SocketLike } from "./webSo
 // `formatElapsed` (different formats), so the wait line's is exported as `formatWaitElapsed`.
 export * from "./sessions/agentView.ts";
 export * from "./sessions/follow.ts";
+export * from "./sessions/harness.ts";
 export * from "./sessions/knowledge.ts";
 export * from "./sessions/preview.ts";
 export * from "./sessions/sessions.ts";

@@ -3,4 +3,4 @@
 /**
  * `moe_context_policy`: what gives way for a mixture-of-experts model's KV pool.
  */
-export type MoeContextPolicy = "speed" | "context";
+export type MoeContextPolicy = "speed" | "context" | "balanced";

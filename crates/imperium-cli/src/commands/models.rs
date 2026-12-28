@@ -12,6 +12,8 @@ use crate::{bench, local, pull, resources};
 pub(crate) enum ModelsCommand {
     /// List GGUF models in models.folders, whether each fits in memory, and what is loaded.
     Local,
+    /// Check a downloaded model: its file, template and a short trial.
+    Check { model: String },
     /// Unload an idle local model now, freeing its memory.
     Unload {
         /// The local model id, as `imperium resources` lists it.
@@ -108,6 +110,7 @@ pub(crate) enum FoldersCommand {
 /// Runs one `imperium models` subcommand.
 pub(crate) fn run(command: ModelsCommand) -> anyhow::Result<()> {
     match command {
+        ModelsCommand::Check { model } => crate::model_check::run(model),
         ModelsCommand::Local => local::list(),
         ModelsCommand::Unload { model } => resources::unload(model),
         ModelsCommand::Files { repo, revision } => pull::files(repo, revision),

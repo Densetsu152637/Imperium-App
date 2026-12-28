@@ -258,6 +258,18 @@ impl AutoSecrets {
         Ok(MigrationReport { moved })
     }
 
+    /// Re-encrypts the fallback file under a new key or passphrase ([`FileSecrets::rekey`]);
+    /// refused while the keychain is the store in use.
+    pub fn rekey(&self, new_passphrase_file: Option<&Path>) -> Result<usize, SecretError> {
+        if self.backend != SecretBackend::EncryptedFile {
+            return Err(SecretError::File(
+                "secrets are kept in the OS keychain, so there is no file key to change"
+                    .to_string(),
+            ));
+        }
+        self.file.rekey(new_passphrase_file)
+    }
+
     /// Adds what to do to an error from the leftover secret file while the keychain is in use.
     fn leftover(&self, error: SecretError) -> SecretError {
         match error {
@@ -293,6 +305,10 @@ pub(super) fn backend_name(backend: SecretBackend) -> &'static str {
 impl crate::secrets::Sealed for AutoSecrets {}
 
 impl SecretStore for AutoSecrets {
+    fn kept_inside(&self, folder: &std::path::Path) -> bool {
+        self.backend == SecretBackend::EncryptedFile && self.file.kept_inside(folder)
+    }
+
     /// The encrypted file's names while it is the store in use, or while a leftover one is still
     /// read before the keychain, which itself cannot list. A leftover file that cannot be read
     /// is ignored, as it is for a load.

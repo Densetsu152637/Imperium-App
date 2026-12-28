@@ -5,7 +5,7 @@
 // centred. Whether the user has seen the tour is kept in the app settings (`tour`), so it is
 // remembered per user and shows once. The tour needs no network.
 
-import type { AppSettings } from "../settings/settings";
+import type { AppSettings } from "../settings/settings.ts";
 
 export type TourStep = {
   id: string;
@@ -14,6 +14,8 @@ export type TourStep = {
   body: string;
   /** A CSS selector for the element to point at; omitted for a step about the app as a whole. */
   target?: string;
+  /** The step also lists the reference packs and offers to install the core set. */
+  lookup?: boolean;
 };
 
 /** How the tour last ended for this user; null while it has never run. */
@@ -71,6 +73,12 @@ export const TOUR_STEPS: TourStep[] = [
     title: "Models on this computer",
     body: "The model browser finds models on Hugging Face and shows which fit this computer. Local models, beside it, holds the model folders, downloads, the llama.cpp runtime, and each model's settings.",
     target: '[data-tour="models"]',
+  },
+  {
+    id: "lookup",
+    title: "Reference packs",
+    body: "Offline dictionaries and API references for agents. Install the core packs listed here now, or press Next and install them later in Connectors.",
+    lookup: true,
   },
   {
     id: "settings",

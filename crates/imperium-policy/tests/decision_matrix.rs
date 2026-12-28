@@ -62,6 +62,13 @@ fn table(mode: PermissionMode) -> [Row; 5] {
             [A, E, R, E, E, E, D, D],
             [R, E, R, E, E, E, D, D],
         ],
+        // What `default` would ask is refused.
+        PermissionMode::DontAsk => table(PermissionMode::Default).map(|row| {
+            row.map(|cell| match cell {
+                Decision::Ask { .. } => Decision::Refuse(Refusal::DontAsk),
+                other => other,
+            })
+        }),
         PermissionMode::Plan => [
             read,
             [P, P, P, P, P, P, D, D],
@@ -81,7 +88,7 @@ fn table(mode: PermissionMode) -> [Row; 5] {
 
 #[test]
 fn every_mode_kind_rule_and_floor_gives_the_tabled_decision() {
-    assert_eq!(PermissionMode::ALL.len(), 6, "a new mode needs table rows");
+    assert_eq!(PermissionMode::ALL.len(), 7, "a new mode needs table rows");
     for mode in PermissionMode::ALL {
         let rows = table(mode);
         for (kind, row) in KINDS.into_iter().zip(rows) {

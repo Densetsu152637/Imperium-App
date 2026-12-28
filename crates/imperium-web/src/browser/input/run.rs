@@ -1,6 +1,7 @@
 //! Doing an input action in the browser: the pointer, the wheel and the keyboard as the
 //! browser's own input events.
 
+use crate::browser::pane::{MousePhase, PaneInput};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -150,7 +151,7 @@ impl Browser {
         if let Some(reference) = into {
             self.focus(reference).await?;
         }
-        self.type_text(text).await?;
+        self.type_strokes(text, true).await?;
         if submit {
             self.press(&plain("enter")).await?;
         }
@@ -163,9 +164,15 @@ impl Browser {
     }
 
     async fn press_chords(&mut self, chords: &[Chord], repeat: u32) -> Result<String, String> {
+        let mut moved = false;
         for _ in 0..repeat {
             for chord in chords {
+                if moved && chord.writes() {
+                    self.check_moved_focus().await?;
+                    moved = false;
+                }
                 self.press(chord).await?;
+                moved |= matches!(chord.name(), "Tab" | "Enter");
             }
         }
         self.settle().await;
@@ -205,7 +212,7 @@ impl Browser {
     }
 
     /// The DOM node a ref stands for, if the tab still shows the page it was made on.
-    pub(super) async fn node_of(&mut self, reference: &str) -> Result<i64, String> {
+    pub(in crate::browser) async fn node_of(&mut self, reference: &str) -> Result<i64, String> {
         let loader = self.loader().await?;
         self.refs_mut().resolve(reference, &loader)
     }
@@ -319,6 +326,40 @@ impl Browser {
     }
 
     /// A left click at a fraction of the visible page (the Browser panel's click).
+    /// The pane's mouse and size: what `click_fraction` cannot say (a drag, the page's size).
+    pub(crate) async fn pane_input(&mut self, input: PaneInput) -> Result<(), String> {
+        match input {
+            PaneInput::Mouse { phase, x, y } => {
+                let (width, height) = self.viewport_size().await?;
+                let (kind, buttons) = match phase {
+                    MousePhase::Down => ("mousePressed", 1),
+                    MousePhase::Move => ("mouseMoved", 1),
+                    MousePhase::Up => ("mouseReleased", 0),
+                };
+                let params = json!({
+                    "type": kind,
+                    "x": x.clamp(0.0, 1.0) * width,
+                    "y": y.clamp(0.0, 1.0) * height,
+                    "button": "left",
+                    "buttons": buttons,
+                    "clickCount": 1,
+                });
+                self.call("Input.dispatchMouseEvent", params).await?;
+            }
+            PaneInput::Resize { width, height } => {
+                let params = json!({
+                    "width": width.clamp(320, 1920),
+                    "height": height.clamp(240, 1200),
+                    "deviceScaleFactor": 1,
+                    "mobile": false,
+                });
+                self.call("Emulation.setDeviceMetricsOverride", params)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn click_fraction(&mut self, x: f64, y: f64) -> Result<(), String> {
         let (width, height) = self.viewport_size().await?;
         let point = (x.clamp(0.0, 1.0) * width, y.clamp(0.0, 1.0) * height);
@@ -434,10 +475,27 @@ impl Browser {
     /// Tab, and a character the keyboard has no key for (anything outside US ASCII) is inserted
     /// as text (see [`strokes`], which the approval reads too).
     pub(crate) async fn type_text(&mut self, text: &str) -> Result<(), String> {
+        self.type_strokes(text, false).await
+    }
+
+    /// [`Self::type_text`]; with `agent`, each field a Tab or Enter moves on to is judged before
+    /// it is written into. The user's own typing is not judged.
+    async fn type_strokes(&mut self, text: &str, agent: bool) -> Result<(), String> {
         if text.chars().count() > MAX_TYPED {
             return Err(format!("type at most {MAX_TYPED} characters in one call"));
         }
+        let mut moved = false;
         for stroke in strokes(text) {
+            let writes = match &stroke {
+                Stroke::Key(chord) => chord.writes(),
+                Stroke::Insert(_) => true,
+                Stroke::Enter | Stroke::Tab => false,
+            };
+            if agent && moved && writes {
+                self.check_moved_focus().await?;
+                moved = false;
+            }
+            moved |= matches!(stroke, Stroke::Enter | Stroke::Tab);
             match stroke {
                 Stroke::Key(chord) => self.press(&chord).await?,
                 Stroke::Enter => self.press(&plain("enter")).await?,

@@ -167,7 +167,7 @@ impl DaemonState {
             let affected = self.sessions_with_scratch(&old);
             let busy: Vec<&str> = affected
                 .iter()
-                .filter(|(_, status)| {
+                .filter(|(id, status)| {
                     matches!(
                         status,
                         SessionStatus::Working
@@ -175,7 +175,9 @@ impl DaemonState {
                             | SessionStatus::Paused
                             | SessionStatus::NeedsModel
                             | SessionStatus::Watching
-                    )
+                    ) || self
+                        .session(id)
+                        .is_some_and(|session| session.turn_message().is_some())
                 })
                 .map(|(id, _)| id.as_str())
                 .collect();
@@ -331,9 +333,25 @@ impl DaemonState {
         let session = if meta["persistent"] == true {
             self.restart_agent_session(id, &meta)?
         } else {
-            self.resume_from_meta(id, &meta, &self.journal_path(id), false)
-                .map_err(|error| stale(error.to_string()))?
-                .0
+            // The new session takes the journal, which one session at a time may hold.
+            let old = self.session(id);
+            if let Some(old) = &old {
+                old.release_journal();
+            }
+            match self.resume_from_meta(id, &meta, &self.journal_path(id), false) {
+                Ok((session, _)) => {
+                    if let Some(old) = old {
+                        old.close_journal();
+                    }
+                    session
+                }
+                Err(error) => {
+                    if let Some(Err(error)) = old.map(|old| old.retake_journal()) {
+                        tracing::warn!(session = %id, %error, "could not take the journal back");
+                    }
+                    return Err(stale(error.to_string()));
+                }
+            }
         };
         self.announce(SESSION_UPDATED, self.summary(&session));
         Ok(())

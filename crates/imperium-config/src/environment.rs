@@ -245,6 +245,10 @@ pub struct EnvironmentConfig {
     budgets: Vec<Budget>,
     /// The `[ratio]` table as written; narrowed key by key against the user's own (D15).
     ratio: Option<Table>,
+    /// A file set `harness.task_scope = "off"`, the one `[harness]` value a repository may set.
+    task_scope_off: bool,
+    /// `agents.max_concurrent`: it may only lower the user's cap, or set one where there is none.
+    max_agents: Option<u32>,
     /// The `[limits]` table as written; checked leaf by leaf against the user's caps.
     limits: Option<Table>,
     refused: Vec<String>,
@@ -298,6 +302,12 @@ impl EnvironmentSettings {
 }
 
 impl EnvironmentConfig {
+    /// The Claude Code style rules the repository's files hold.
+    #[must_use]
+    pub fn repository_permissions(&self) -> &RepositoryPermissions {
+        &self.repository_permissions
+    }
+
     /// Reads the environment's files from `<folder>/.imperium/`. A missing file is not an error;
     /// one that cannot be read or parsed is reported in the result's `refused` and the rest
     /// still applies.
@@ -369,6 +379,8 @@ impl EnvironmentConfig {
         self.apply_routing(base, &mut out);
         self.apply_budgets(&mut out);
         self.apply_ratio(base, &mut out);
+        self.apply_task_scope(&mut out);
+        self.apply_max_agents(&mut out);
         self.apply_limits(base, &mut out);
         if let Err(error) = out.settings.validate() {
             // Narrowing cannot make the settings inconsistent on its own, but the user's own
@@ -406,7 +418,20 @@ impl EnvironmentConfig {
                     .position(|known| *known == mode)
                     .unwrap_or(usize::MAX)
             };
-            if strictness(mode) < strictness(base.permissions.mode) {
+            if let Some(setting) = base.permissions.disabled_by(mode) {
+                out.refused.push(format!(
+                    "permissions.mode = {mode} is turned off by {setting}"
+                ));
+            } else if strictness(mode) < strictness(base.permissions.mode) {
+                // `ask` asks for allow-listed calls and `dont_ask` runs them: only `plan` is
+                // within both.
+                let mode = if (base.permissions.mode, mode)
+                    == (PermissionMode::Ask, PermissionMode::DontAsk)
+                {
+                    PermissionMode::Plan
+                } else {
+                    mode
+                };
                 out.settings.permissions.mode = mode;
                 out.applied.push(format!("permissions.mode = {mode}"));
             } else if mode != base.permissions.mode {
@@ -573,6 +598,34 @@ impl EnvironmentConfig {
         // First match wins, and a local-only rule can only keep work on this machine.
         rules.append(&mut out.settings.routing.rules);
         out.settings.routing.rules = rules;
+    }
+
+    /// A repository may turn task scopes off, never on: off keeps every conversation whole.
+    fn apply_task_scope(&self, out: &mut EnvironmentSettings) {
+        if self.task_scope_off && out.settings.harness.task_scope != crate::HarnessMode::Off {
+            out.settings.harness.task_scope = crate::HarnessMode::Off;
+            out.applied.push("harness.task_scope = \"off\"".into());
+        }
+    }
+
+    fn apply_max_agents(&self, out: &mut EnvironmentSettings) {
+        let Some(requested) = self.max_agents else {
+            return;
+        };
+        let yours = out.settings.agents.max_concurrent;
+        if requested == yours {
+            return;
+        }
+        if requested != 0 && (yours == 0 || requested < yours) {
+            out.settings.agents.max_concurrent = requested;
+            out.applied
+                .push(format!("agents.max_concurrent = {requested}"));
+        } else {
+            out.refused.push(format!(
+                "agents.max_concurrent = {requested} was ignored: an environment can only lower \
+                 it (yours is {yours})"
+            ));
+        }
     }
 
     /// The `[ratio]` keys narrow the user's own and never widen them (RatioHost D15):
@@ -917,6 +970,44 @@ enabled = false",
     /// `harness.offered`, `ratio.trusted_projects` and `ratio.authored` are ignored with a notice
     /// naming each.
     #[test]
+    fn a_project_may_only_lower_the_agent_cap() {
+        let three = project(&[("config.toml", "[agents]\nmax_concurrent = 3")]);
+        for (yours, expected) in [("", 3), ("[agents]\nmax_concurrent = 8", 3)] {
+            assert_eq!(
+                applied(&three, yours).settings.agents.max_concurrent,
+                expected
+            );
+        }
+        let out = applied(&three, "[agents]\nmax_concurrent = 2");
+        assert_eq!(out.settings.agents.max_concurrent, 2);
+        assert!(!out.refused.is_empty());
+        let none = project(&[("config.toml", "[agents]\nmax_concurrent = 0")]);
+        let out = applied(&none, "[agents]\nmax_concurrent = 2");
+        assert_eq!(out.settings.agents.max_concurrent, 2);
+        assert!(!out.refused.is_empty());
+    }
+
+    #[test]
+    fn a_project_may_only_turn_task_scopes_off() {
+        let off = project(&[("config.toml", "[harness]\ntask_scope = \"off\"")]);
+        let out = applied(&off, "");
+        assert_eq!(out.settings.harness.task_scope, crate::HarnessMode::Off);
+        assert!(out.refused.is_empty(), "{:?}", out.refused);
+        for value in ["\"on\"", "\"auto\"", "true"] {
+            let raise = project(&[("config.toml", &format!("[harness]\ntask_scope = {value}"))]);
+            let out = applied(&raise, "[harness]\ntask_scope = \"off\"");
+            assert_eq!(out.settings.harness.task_scope, crate::HarnessMode::Off);
+            assert!(
+                out.refused
+                    .iter()
+                    .any(|r| r.starts_with("harness.task_scope: ignored")),
+                "{:?}",
+                out.refused
+            );
+        }
+    }
+
+    #[test]
     fn an_environment_only_narrows_the_ratio_and_harness_keys() {
         let user = "[ratio]
 enabled = true
@@ -1156,6 +1247,21 @@ tier = "strong"
         assert!(!out.settings.isolation.network);
         assert!(out.applied.is_empty(), "{:?}", out.applied);
         assert_eq!(out.refused.len(), 2, "{:?}", out.refused);
+    }
+
+    #[test]
+    fn a_file_cannot_pick_a_disabled_mode_or_let_an_asking_user_run_without_asking() {
+        let dir = project(&[("config.toml", "[permissions]\nmode = \"dont_ask\"")]);
+        let out = applied(&dir, "[permissions]\nmode = \"ask\"");
+        assert_eq!(out.settings.permissions.mode, PermissionMode::Plan);
+
+        let auto = project(&[("config.toml", "[permissions]\nmode = \"auto\"")]);
+        let out = applied(
+            &auto,
+            "[permissions]\nmode = \"full\"\ndisable_auto_mode = true",
+        );
+        assert_eq!(out.settings.permissions.mode, PermissionMode::Full);
+        assert_eq!(out.refused.len(), 1, "{:?}", out.refused);
     }
 
     #[test]
@@ -1759,5 +1865,25 @@ limits = [
             "{:?}",
             out.refused
         );
+    }
+}
+
+#[cfg(test)]
+mod profile_name_tests {
+    use super::*;
+
+    #[test]
+    fn an_environment_file_cannot_choose_the_profile() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join(".imperium")).unwrap();
+        std::fs::write(
+            folder.path().join(".imperium/config.toml"),
+            "[profile]\nselect = \"consul\"\noffered = [\"*\"]",
+        )
+        .unwrap();
+        let loaded = EnvironmentConfig::load(folder.path(), "e");
+        let shown = loaded.refused.join("\n");
+        assert!(shown.contains("profile.select: ignored"), "{shown}");
+        assert!(shown.contains("profile.offered: ignored"), "{shown}");
     }
 }

@@ -836,7 +836,7 @@ impl SessionCheckpoints {
             .iter()
             .map(|top| self.snapshot(inner, top))
             .collect::<Result<Vec<_>, _>>()?;
-        let offset = std::fs::metadata(&self.journal).map_or(0, |meta| meta.len());
+        let offset = imperium_engine::journal_len(&self.journal);
         let taken = Pending {
             prompt: prompt.to_string(),
             at_unix_ms: unix_ms(),
@@ -885,7 +885,7 @@ impl SessionCheckpoints {
         let taken = Pending {
             prompt: prompt.to_string(),
             at_unix_ms: unix_ms(),
-            journal_offset: std::fs::metadata(&self.journal).map_or(0, |meta| meta.len()),
+            journal_offset: imperium_engine::journal_len(&self.journal),
             messages: None,
             snapshots,
             unwatched: 0,
@@ -1044,7 +1044,7 @@ impl SessionCheckpoints {
 impl imperium_engine::TurnCheckpoints for SessionCheckpoints {
     fn begin_turn(&self) {
         self.turn_active.store(true, Ordering::SeqCst);
-        let journal_offset = std::fs::metadata(&self.journal).map_or(0, |meta| meta.len());
+        let journal_offset = imperium_engine::journal_len(&self.journal);
         let messages = std::fs::read(imperium_engine::messages_path(&self.journal)).ok();
         *self.begun.lock().unwrap_or_else(PoisonError::into_inner) = Some(Begun {
             at_unix_ms: unix_ms(),
@@ -1073,7 +1073,7 @@ impl imperium_engine::TurnCheckpoints for SessionCheckpoints {
             .take()
             .unwrap_or_else(|| Begun {
                 at_unix_ms: unix_ms(),
-                journal_offset: std::fs::metadata(&self.journal).map_or(0, |meta| meta.len()),
+                journal_offset: imperium_engine::journal_len(&self.journal),
                 messages: std::fs::read(imperium_engine::messages_path(&self.journal)).ok(),
             });
         inner.pending = Some(Pending {
@@ -1241,6 +1241,7 @@ impl imperium_engine::TurnCheckpoints for SessionCheckpoints {
                 at: Some(at),
                 title: title.map(str::to_string),
                 worktree: false,
+                environment_id: None,
             })
             .map_err(CheckpointError::Failed)?;
         Ok(imperium_engine::BranchedSession {
@@ -1294,11 +1295,13 @@ fn changed_files(
 
 /// Deletes a session's checkpoints: their refs in each repository and their records.
 pub(crate) fn forget(data_dir: &Path, session_id: &str) {
+    // An imported session's packs.
+    let _ = std::fs::remove_dir_all(crate::bundle::rewind::packs_dir(data_dir, session_id));
     let dir = records_dir(data_dir, session_id);
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
     };
-    let repos: BTreeSet<String> = entries
+    let recorded: Vec<_> = entries
         .flatten()
         .filter_map(|entry| {
             std::fs::read_to_string(entry.path())
@@ -1306,8 +1309,9 @@ pub(crate) fn forget(data_dir: &Path, session_id: &str) {
                 .and_then(|text| serde_json::from_str::<Record>(&text).ok())
         })
         .flat_map(|record| record.checkpoint.repos)
-        .map(|repo| repo.root)
         .collect();
+    delete_imported_refs(data_dir, session_id, &recorded);
+    let repos: BTreeSet<String> = recorded.into_iter().map(|repo| repo.root).collect();
     let prefix = format!("{REF_PREFIX}/{session_id}/");
     // The review's bases: `refs/imperium/review/<session>` and `<session>-<k>`.
     let review = format!("{}/{session_id}", crate::review::REF_PREFIX);
@@ -1331,6 +1335,79 @@ pub(crate) fn forget(data_dir: &Path, session_id: &str) {
     if let Err(error) = std::fs::remove_dir_all(&dir) {
         tracing::warn!(path = %dir.display(), %error, "could not delete the session's checkpoints");
     }
+}
+
+/// Deletes the refs a fork of an imported session took from its bundle, except one that another
+/// fork of the same bundle still records.
+fn delete_imported_refs(data_dir: &Path, session_id: &str, repos: &[CheckpointRepo]) {
+    let imported = format!("{}/", crate::bundle::rewind::IMPORTED_PREFIX);
+    let mut mine: BTreeSet<(&str, &str)> = repos
+        .iter()
+        .filter(|repo| repo.reference.starts_with(&imported))
+        .map(|repo| (repo.root.as_str(), repo.reference.as_str()))
+        .collect();
+    if mine.is_empty() {
+        return;
+    }
+    let own = records_dir(data_dir, session_id);
+    for folder in std::fs::read_dir(data_dir.join("sessions"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| *path != own && path.extension().is_some_and(|e| e == "checkpoints"))
+    {
+        for record in std::fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+            .filter_map(|text| serde_json::from_str::<Record>(&text).ok())
+        {
+            mine.retain(|(root, reference)| {
+                !record
+                    .checkpoint
+                    .repos
+                    .iter()
+                    .any(|repo| repo.root == **root && repo.reference == **reference)
+            });
+        }
+    }
+    for (root, reference) in mine {
+        let _ = run(command(Path::new(root)).args(["update-ref", "-d", reference]));
+    }
+}
+
+/// Records a checkpoint taken from an imported bundle in a fork. Its kind is `rewind`, so
+/// [`commit_after`] does not take it for a turn's, and it has no conversation.
+pub(crate) fn record_imported(
+    data_dir: &Path,
+    session_id: &str,
+    number: u32,
+    at_unix_ms: u64,
+    repos: Vec<CheckpointRepo>,
+    journal_offset: u64,
+) -> Result<(), String> {
+    let dir = records_dir(data_dir, session_id);
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let path = dir.join(format!("{number}.json"));
+    if path.exists() {
+        return Err(format!("the fork already has a checkpoint {number}"));
+    }
+    let record = Record {
+        checkpoint: SessionCheckpoint {
+            number,
+            at_unix_ms,
+            kind: "rewind".to_string(),
+            prompt: format!("imported checkpoint {number}"),
+            repos,
+            conversation: false,
+        },
+        journal_offset,
+        touched: BTreeMap::new(),
+    };
+    let text = serde_json::to_string_pretty(&record).map_err(|error| error.to_string())?;
+    std::fs::write(path, text).map_err(|error| error.to_string())
 }
 
 /// The files a session's repository at `repo` had at journal position `journal_bytes`, when a
@@ -1367,6 +1444,26 @@ pub(crate) fn commit_after(
         .map(|candidate| candidate.commit)
 }
 
+/// The checkpoints session `session_id` has recorded on disk, oldest first, whether it is
+/// running or not.
+pub(crate) fn recorded(data_dir: &Path, session_id: &str) -> Vec<SessionCheckpoint> {
+    let mut checkpoints: Vec<SessionCheckpoint> =
+        std::fs::read_dir(records_dir(data_dir, session_id))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                name.ends_with(".json") && !name.ends_with(".messages.json")
+            })
+            .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+            .filter_map(|text| serde_json::from_str::<Record>(&text).ok())
+            .map(|record| record.checkpoint)
+            .collect();
+    checkpoints.sort_by_key(|checkpoint| checkpoint.number);
+    checkpoints
+}
+
 /// `session.checkpoints`.
 pub(crate) fn list(
     state: &DaemonState,
@@ -1396,6 +1493,34 @@ pub(crate) fn list(
     })
 }
 
+/// How long a rewind waits for the turn it interrupted to end.
+const END_TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Interrupts the running turn and its subagents, as a cancel does (a tool waiting for approval
+/// is cancelled with it), and waits for it to end. Runs on a blocking thread.
+fn end_turn(
+    state: &Arc<DaemonState>,
+    id: &str,
+    checkpoints: &SessionCheckpoints,
+) -> Result<(), String> {
+    let session = state
+        .session(id)
+        .ok_or_else(|| format!("no running session {id}"))?;
+    let runtime =
+        tokio::runtime::Handle::try_current().map_err(|_| "the daemon is stopping".to_string())?;
+    runtime
+        .block_on(session.cancel_turn(imperium_protocol::session::StopCause::User))
+        .map_err(|_| "the session has ended".to_string())?;
+    let started = std::time::Instant::now();
+    while checkpoints.turn_running() {
+        if started.elapsed() > END_TURN_WAIT {
+            return Err("the turn did not stop in time; nothing was rewound".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok(())
+}
+
 /// `session.rewind`: files first (so a failure leaves the conversation alone), then the
 /// conversation, forked into a new session.
 pub(crate) fn rewind(
@@ -1409,9 +1534,6 @@ pub(crate) fn rewind(
     let checkpoints = state
         .checkpoints_of(id)
         .ok_or("this session has no checkpoints")?;
-    if checkpoints.turn_running() {
-        return Err("a turn is running; wait for it to finish or stop it first".into());
-    }
     let record = checkpoints
         .record(params.checkpoint)
         .ok_or_else(|| format!("no checkpoint {}", params.checkpoint))?;
@@ -1422,6 +1544,13 @@ pub(crate) fn rewind(
             "checkpoint {} was taken by a rewind and has no conversation; rewind its files only",
             params.checkpoint
         ));
+    }
+    if conversation && let Some(why) = state.handover_rewind_refusal(id, record.journal_offset) {
+        return Err(why.into());
+    }
+    // Only a rewind that can be done ends the turn, and no file is touched before it has ended.
+    if checkpoints.turn_running() {
+        end_turn(state, id, &checkpoints)?;
     }
     let mut result = SessionRewindResult::default();
     if files {

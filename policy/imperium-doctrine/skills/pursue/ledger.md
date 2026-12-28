@@ -45,6 +45,61 @@ records.
 Historical rows are audit records. They are omitted from brief context, have no supersession or
 pool-policy effect, and leave the local override file untouched.
 
+## Private lane handoff
+
+Prepare a private JSON handoff from the supplied sanitized snapshots for the two assigned
+sessions and root's task-to-lane mapping. Select only the tasks and events needed for the handoff,
+preserving in-scope unresolved references. Record the selection and whether the result is
+complete or partial. Omit free text, transcript content, secrets and host paths. Keep the file
+outside live Pursue state, repositories and published artifacts.
+
+Use the stable session and task IDs together as the task key, and the session and event IDs
+together as the event key. Join each task to its named lane and each event to its referenced
+task. Do not join by display name or infer a lane from an event. Treat missing or conflicting
+mapping as unknown. Keep an event whose named task is absent, with its original reference and
+an orphan result. A lane or a task ID missing from the evidence stays unknown.
+
+Set a single UTC handoff time and record the freshness window used. For each task, event and
+lease observation, calculate its age in seconds from its own source observation time. Keep
+any valid source timestamp, including a future one. Use a null age and unknown freshness for
+absent, invalid or future times. An old event stays stale, including when its task has a fresh
+observation. Keep freshness and reference status in separate fields.
+
+Use the ordinary snapshot's lease section only for session-scoped status and resources at
+collection. To populate a task's lease observation, require separate authorized evidence
+with the matching session and task IDs and its own valid observation time. Carry a supplied
+valid expiry as `expires_at` and compare it with the handoff time. Record freshness and
+expiry independently because a fresh observation may show an expired lease. Missing or conflicting
+task links, unavailable observation times and omitted expiry must leave the corresponding
+details unknown. A session collection time or an absent reservation does not fill those fields.
+
+For example, select both tasks from sessions `west` and `east` and the two related event
+records for a check-in at 10:05 UTC. Root supplies only the `west/A` lane mapping. The
+synthetic result below uses a 120-second window. A separately supplied `west/A` lease
+observation includes an expiry. The `east` snapshot has no task-linked lease evidence.
+Event `e18` names a task missing from the supplied evidence.
+
+```json
+{
+  "as_of": "2030-01-15T10:05:00Z",
+  "max_age_seconds": 120,
+  "scope": { "sessions": ["west", "east"], "complete": false },
+  "tasks": [
+    { "session": "west", "task": "A", "lane": "build", "lane_status": "known", "observed_at": "2030-01-15T10:04:50Z", "age_seconds": 10, "freshness": "current", "lease": { "observed_at": "2030-01-15T10:04:55Z", "age_seconds": 5, "freshness": "current", "expires_at": "2030-01-15T10:04:58Z", "expiry": "expired" } },
+    { "session": "east", "task": "B", "lane": null, "lane_status": "unknown", "observed_at": "2030-01-15T10:04:40Z", "age_seconds": 20, "freshness": "current", "lease": { "observed_at": null, "age_seconds": null, "freshness": "unknown", "expires_at": null, "expiry": "unknown" } }
+  ],
+  "events": [
+    { "session": "east", "event": "e17", "task": "B", "lane": null, "reference": "matched", "observed_at": "2030-01-15T10:01:00Z", "age_seconds": 240, "freshness": "stale" },
+    { "session": "east", "event": "e18", "task": "C", "lane": null, "reference": "orphan", "observed_at": null, "age_seconds": null, "freshness": "unknown" }
+  ]
+}
+```
+
+Read the saved file with a separate JSON parser. Check row counts, unique keys, joins, the
+declared selection and ages against the inputs. If a row is missing, duplicated or made fresh
+by the export time, correct the handoff and read it back again. Partial coverage remains
+explicit. The file is advisory evidence for root's [check-in](check-in.md#reconcile-parallel-assignments).
+
 ## Question queue
 
 Question: `{ id, askedAt, text, blocks, state, surfacedCount }`.

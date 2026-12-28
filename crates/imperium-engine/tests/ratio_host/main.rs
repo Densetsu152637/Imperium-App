@@ -276,7 +276,9 @@ mod consul;
 mod dispatch;
 mod frames;
 mod framing_and_journal;
+mod loop_watch;
 mod prompts_and_operations;
+mod screenshot;
 mod streams;
 mod tokens_and_tapes;
 

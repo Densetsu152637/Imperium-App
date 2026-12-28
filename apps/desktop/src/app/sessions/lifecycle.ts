@@ -6,8 +6,9 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { SessionCreateParams, SessionCreateResult, SessionSendParams, SessionSubscribeResult, SessionSummary, WorktreeInfo } from "@imperium/protocol";
 import { DEFAULT_RESUME_POLICY, newSession } from "@imperium/client";
 import { viewTransition } from "@imperium/ui";
+import { requestEditorLeave } from "../../editor/leave.ts";
 
-import { callAsUser, isAttachedDaemon, userCaller, widensRules, withAttachedDaemon } from "../../daemon/userCall";
+import { callAsUser, isAttachedDaemon, userCaller, wideningCaller, widensRules, withAttachedDaemon } from "../../daemon/userCall";
 import { createWithProfile } from "../../sessions/createWithProfile";
 import { NATIVE, pinnedHarness, profileLabel } from "../../sessions/profiles";
 import { environmentById } from "../../environments/byId";
@@ -78,7 +79,7 @@ export const createSession = (ctx: SessionCtx) => async ({ environmentId, model,
     ...(worktree ? { worktree: true } : {}),
     ...(subfolder ? { subfolder } : {}),
     ...(readOnly ? { read_only: true } : {}),
-    ...(profile !== null ? { harness: profile } : {}),
+    ...(profile !== null ? { profile } : {}),
   };
   // A session in an environment whose own permissions allow more, or on a profile other than
   // native, is the user's own call: the daemon answers it only on the app's own connection, which
@@ -91,7 +92,7 @@ export const createSession = (ctx: SessionCtx) => async ({ environmentId, model,
   if (viaOwn) await client.call<SessionSubscribeResult>("session.subscribe", { session_id: created.session_id });
   if (refused !== null && profile !== null) ctx.report(new Error(`This connection may not choose a Ratio profile, so the session runs without one. Imperium Core said: ${refused}`), `${profileLabel(profile)} was not used`);
   ctx.known.current.add(created.session_id);
-  const summary = createdSummary(ctx, created, env.folders[0], readOnly, wide, params.harness === undefined ? null : refused === null ? params.harness : NATIVE);
+  const summary = createdSummary(ctx, created, env.folders[0], readOnly, wide, params.profile === undefined ? null : refused === null ? params.profile : NATIVE);
   ctx.setSessions((all) => ({ ...all, [created.session_id]: newSession(summary, Date.now()) }));
   ctx.setSelected(created.session_id);
   ctx.setEnvId(env.id);
@@ -99,7 +100,9 @@ export const createSession = (ctx: SessionCtx) => async ({ environmentId, model,
     // `typed`: the user wrote it, so a leading `/<skill>` is expanded.
     const first: SessionSendParams = { session_id: created.session_id, text, mode: "queue", typed: true };
     const restore = () => retainFailedDraft(kept, created.session_id, { text, chips: NO_CHIPS });
-    void sendWithBudget(ctx, client, first).then((delivered) => {
+    // On the app's own connection: the session's summary is not in yet, and the daemon takes a
+    // turn in a permission mode that asks nobody (which this window cannot tell) only there.
+    void sendWithBudget(ctx, client, first, wideningCaller(client)).then((delivered) => {
       if (!delivered) restore();
     }, restore);
   }
@@ -145,7 +148,9 @@ export const exportSessionTranscript = (ctx: SessionCtx) => (sessionId: string, 
  * Opens a session; new sessions then start in its environment. `then` runs with the same update
  * (a search hit to scroll to). The session column cross-fades (docs/22, Motion).
  */
-export const selectSession = (ctx: SessionCtx) => (sessionId: string, then?: () => void) => {
+export const selectSession = (ctx: SessionCtx) => (sessionId: string, then?: () => void) => requestEditorLeave(() => switchTo(ctx, sessionId, then));
+
+const switchTo = (ctx: SessionCtx, sessionId: string, then?: () => void) => {
   viewTransition(() => {
     ctx.setSearchFocus(null);
     ctx.setCompareView(null);

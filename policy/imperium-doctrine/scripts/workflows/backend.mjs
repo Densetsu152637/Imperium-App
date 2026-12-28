@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { tryResult } from '../orchestrations/runtime.mjs'
-import { valueProblems } from '../orchestrations/schema.mjs'
+import { isStrictReply, replyProblems } from '../orchestrations/schema.mjs'
 
 const exec = promisify(execFile)
 
@@ -18,6 +18,9 @@ function strict(schema) {
 
 /** Build shell-free argv for a validated backend and model. A dry run substitutes a directory placeholder. */
 export function command(backend, { model, effort, prompt, schema }, directory = '<private>') {
+  if (isStrictReply(schema) && backend !== 'antigravity') {
+    throw new Error(backend + ' cannot forward strict reply schemas')
+  }
   const selection = model && model !== 'inherit' ? ['--model', model] : []
   if (backend === 'codex') {
     const config = effort ? ['-c', 'model_reasoning_effort=' + JSON.stringify(effort)] : []
@@ -57,6 +60,9 @@ function denied(value) {
 
 /** Run a CLI and validate the payload. Only Gemini retries a malformed response, once. */
 export async function invoke(backend, call, cwd, run = execute) {
+  if (isStrictReply(call.schema) && backend !== 'antigravity') {
+    throw new Error(backend + ' cannot forward strict reply schemas')
+  }
   const attempts = backend === 'gemini-cli' ? 2 : 1
   for (let i = 0; i < attempts; i++) {
     const raw = await run(backend, call, cwd)
@@ -69,7 +75,7 @@ export async function invoke(backend, call, cwd, run = execute) {
     const decoded = tryResult(() => typeof body === 'string' ? JSON.parse(body) : body)
     if (!decoded.ok) continue
     if (denied(decoded.value)) throw new Error(backend + ' refused or failed')
-    if (!valueProblems(call.schema, decoded.value).length) return decoded.value
+    if (!replyProblems(call.schema, decoded.value).length) return decoded.value
   }
   throw new Error(backend + ' returned invalid JSON or schema')
 }

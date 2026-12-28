@@ -1,19 +1,29 @@
 {
   "name": "roadmap-sync",
   "source": "workflows/roadmap-sync.js",
-  "description": "Roadmap sync: reads the plan's node table and each PR cell's state, moves rows forward from those facts in code, recounts, and commits one edit in the roadmap worktree that a critic checks; never pushes, merges or marks a PR ready.",
+  "description": "Read-only proposals for Markdown roadmap updates, with PR evidence and the snapshot root must recheck before applying.",
   "tiers": [1, 2, 3],
-  "phases": ["Facts", "Flip", "Edit", "Verify"],
+  "phases": ["Facts", "Flip"],
   "roles": {
-    "explorer": { "profile": "doctrine:explorer", "phases": ["Facts"] },
-    "documenter": { "profile": "doctrine:documenter", "phases": ["Edit"] },
-    "critic": { "profile": "doctrine:critic", "phases": ["Verify"] }
+    "explorer": { "profile": "doctrine:explorer", "phases": ["Facts"] }
   },
   "args": {
     "type": "object",
     "properties": {
-      "plan": { "type": "string", "description": "path of the plan document with the node table, absolute or relative to worktree" },
-      "worktree": { "type": "string", "description": "absolute path of the roadmap worktree that the one commit is made in" },
+      "plan": { "type": "string", "description": "root-approved repository-relative Markdown roadmap path" },
+      "worktree": { "type": "string", "description": "absolute path of the canonical roadmap's primary Git checkout" },
+      "snapshot": {
+        "type": "object",
+        "description": "Canonical primary main checkout, full Git head, approved relative plan path and SHA-256 of its raw bytes.",
+        "properties": {
+          "checkout": { "type": "string" },
+          "branch": { "type": "string", "enum": ["main"] },
+          "head": { "type": "string" },
+          "plan": { "type": "string" },
+          "planHash": { "type": "string" }
+        },
+        "required": ["checkout", "branch", "head", "plan", "planHash"]
+      },
       "repo": { "type": "string", "description": "name of the plan repo as the PR cells name it; its checkout is worktree" },
       "repos": { "type": "object", "description": "map from other repo names to absolute checkout paths, read for their PR facts" },
       "stale": { "type": "array", "items": { "type": "string" }, "description": "row ids a prior pickup flagged" },
@@ -34,17 +44,16 @@
         "description": "rows to append; an id already in the table is refused"
       },
       "rowFormat": { "type": "string", "description": "expected header line of the node table" },
-      "changelog": { "type": "string", "description": "path of the changelog file that receives one line" },
       "ceiling": { "type": "string", "description": "capability ceiling: light, balanced or heavy (default heavy)" },
       "tier": { "type": "integer", "description": "intensity 1 to 3, default 2" }
     },
-    "required": ["plan", "worktree"]
+    "required": ["plan", "worktree", "snapshot"]
   },
   "returns": {
     "type": "object",
     "properties": {
-      "status": { "type": "string", "enum": ["synced", "no-change", "unverified", "failed"] },
-      "commit": { "type": ["string", "null"] },
+      "status": { "type": "string", "enum": ["proposed", "no-change", "failed"] },
+      "snapshot": { "type": ["object", "null"] },
       "flips": {
         "type": "array",
         "items": {
@@ -58,6 +67,7 @@
           "required": ["id", "from", "to", "evidence"]
         }
       },
+      "added": { "type": "array", "items": { "type": "object" } },
       "notApplied": {
         "type": "array",
         "items": { "type": "object", "properties": { "id": { "type": "string" }, "reason": { "type": "string" } }, "required": ["id", "reason"] }
@@ -85,19 +95,18 @@
         }
       },
       "revisionLine": { "type": "string" },
-      "changelogLine": { "type": "string" },
-      "verified": { "type": "boolean" },
+      "crlf": { "type": "boolean" },
+      "rewriteCounts": { "type": "boolean" },
       "remaining": { "type": "array", "items": { "type": "string" } },
-      "reason": { "type": "string" },
-      "pushed": { "type": "boolean" }
+      "reason": { "type": "string" }
     },
-    "required": ["status", "commit", "flips", "notApplied", "dangling", "formatDrift", "counts", "ready", "blocked", "changelogLine", "revisionLine", "verified", "remaining", "reason", "pushed"]
+    "required": ["status", "snapshot", "flips", "added", "notApplied", "dangling", "formatDrift", "counts", "ready", "blocked", "revisionLine", "crlf", "rewriteCounts", "remaining", "reason"]
   },
   "tierRules": {
-    "1": "One explorer for the plan repo, then one documenter when an edit is needed: at most 2 agents. The critic is left in remaining and the commit is not returned.",
-    "2": "One explorer per repo, one documenter when an edit is needed, then one critic on the commit.",
-    "3": "The tier 2 pattern plus a refuting second critic pass on the same commit, which must also pass."
+    "1": "One read-only explorer for the plan repository. Other repositories remain in remaining.",
+    "2": "One read-only explorer per repository.",
+    "3": "One read-only explorer per repository."
   },
-  "maxAgents": { "1": 2 },
-  "effects": { "writes": "worktree", "pushes": false, "merges": false, "opensPrs": false }
+  "maxAgents": { "1": 1 },
+  "effects": { "writes": "none", "pushes": false, "merges": false, "opensPrs": false }
 }

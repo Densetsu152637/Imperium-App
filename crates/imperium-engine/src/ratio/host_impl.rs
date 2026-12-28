@@ -4,6 +4,26 @@ use super::chat::{check_tool_calls, collect};
 use super::requests::request_labels;
 use super::*;
 
+/// The alias a session's configured `memory.embedding_model` is offered under.
+pub const EMBEDDING_ALIAS: &str = "memory.embedding_model";
+/// Texts in one embedding request, and the longest one may take.
+const EMBED_BATCH: usize = 16;
+const EMBED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn failed(message: String) -> HostError {
+    HostError::ModelFailed {
+        message: Labelled::plain(message),
+    }
+}
+
+/// What a contained harness is refused.
+pub(super) fn contained_refusal(what: &str) -> HostError {
+    HostError::Denied {
+        by: DeniedBy::Attenuation,
+        message: format!("a contained harness has no {what}"),
+    }
+}
+
 impl Host for RatioHost {
     fn generate(
         self: Arc<Self>,
@@ -25,6 +45,14 @@ impl Host for RatioHost {
         let schema_asked = req.schema.is_some();
         let required = req.require_schema;
         let builtin = req.builtin.clone();
+        let contained = self
+            .frames
+            .contained(&frame.path)
+            .then(|| Arc::clone(&self));
+        // A request the watch stopped has no reply to have enforced anything.
+        let stops = req
+            .loop_watch
+            .is_some_and(|w| w.action == ::ratio::host::LoopAction::Stop);
         Box::pin(async move {
             let got = collect(&mut stream, None, None).await?;
             if got.end.finish == ::ratio::host::Finish::Cancelled {
@@ -36,13 +64,19 @@ impl Host for RatioHost {
             }
             // Enforced only when the client wrote the schema to the request: a call that
             // required it gets no unconstrained reply in its place.
-            if required && got.enforced.is_none() {
+            if required && got.enforced.is_none() && !(stops && got.loop_signal.is_some()) {
                 return Err(HostError::unsupported(format!(
                     "`{builtin}` requires the reply schema to be enforced, and the request went \
                      without it"
                 )));
             }
-            Ok(got.into_response(labels, schema_asked))
+            let response = got.into_response(labels, schema_asked);
+            if let Some(host) = contained {
+                let used = &response.usage;
+                host.frames
+                    .contained_used(used.input_tokens.saturating_add(used.output_tokens));
+            }
+            Ok(response)
         })
     }
 
@@ -59,22 +93,31 @@ impl Host for RatioHost {
         }
     }
 
-    fn embed(
-        self: Arc<Self>,
-        _frame: FrameCtx,
-        cx: EffectCtx,
-        _texts: Vec<Labelled<String>>,
-        _model: Option<ModelRef>,
-    ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>> {
-        self.ask(&cx);
-        ready(Err(HostError::unsupported(
-            "`model.embed` is not answered by RatioHost yet (memory, stage 7)",
-        )))
-    }
-
-    fn count_tokens(
+    // A request with images takes the same path: `open_stream` sends them as image parts and
+    // refuses a model that reads none.
+    fn generate_images(
         self: Arc<Self>,
         frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.generate(frame, cx, req)
+    }
+
+    fn stream_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> Box<dyn ModelStream> {
+        self.stream(frame, cx, req)
+    }
+
+    /// Ratio sends images only on an exact count, which the model's own server gives. Where it
+    /// cannot, the answer is the estimate (the text's, and each image by the image), marked so.
+    fn count_image_tokens(
+        self: Arc<Self>,
+        _frame: FrameCtx,
         cx: Option<EffectCtx>,
         model: ModelRef,
         what: Countable,
@@ -82,18 +125,149 @@ impl Host for RatioHost {
         if let Some(cx) = &cx {
             self.ask(cx);
         }
-        let estimated = |text: &str| TokenCount {
-            tokens: estimate_tokens(text),
-            method: CountMethod::Estimated,
+        let entry = match self.model(&model.0) {
+            Ok(entry) => entry.clone(),
+            Err(e) => return ready(Err(e)),
         };
-        // The tokenizer counts bare text. A rendered request goes through no chat template here,
-        // so its count is an estimate however it is made.
-        let (text, labelled, bare) = match what {
+        let Countable::Rendered(rendered) = what else {
+            return ready(Err(HostError::unsupported(
+                "only a rendered request's images can be counted",
+            )));
+        };
+        let estimate = models::estimate_rendered(&rendered);
+        let messages = match models::chat_messages(&rendered) {
+            Ok(messages) => {
+                serde_json::Value::Array(messages.iter().map(|m| m.to_wire()).collect())
+            }
+            Err(e) => return ready(Err(e)),
+        };
+        self.spawn(async move {
+            let counted = entry
+                .input_tokens(&messages, estimate)
+                .await
+                .map_err(failed)?;
+            Ok(match counted {
+                Some(tokens) => TokenCount {
+                    tokens,
+                    method: CountMethod::Exact,
+                },
+                None => TokenCount {
+                    tokens: estimate,
+                    method: CountMethod::Estimated,
+                },
+            })
+        })
+    }
+
+    /// The model's row is tagged `vision`.
+    fn supports_images(&self, _frame: &FrameCtx, model: &ModelRef) -> bool {
+        self.model(&model.0).is_ok_and(|e| e.vision)
+    }
+
+    fn chat_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        conv: ConvId,
+        req: RatioChatRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.chat(frame, cx, conv, req)
+    }
+
+    fn embed(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        texts: Vec<Labelled<String>>,
+        model: Option<ModelRef>,
+    ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>> {
+        self.ask(&cx);
+        let entry = match self.embedder_entry(&frame, &texts, model) {
+            Ok(entry) => entry,
+            Err(e) => return ready(Err(e)),
+        };
+        let texts: Vec<String> = texts.into_iter().map(|t| t.value).collect();
+        self.clone().spawn(async move {
+            let mut vectors: Vec<Vec<f32>> = Vec::with_capacity(texts.len());
+            for batch in texts.chunks(EMBED_BATCH) {
+                self.admit(&frame, &entry)?;
+                let started = std::time::Instant::now();
+                let reply = entry
+                    .calls
+                    .runtime
+                    .filter()
+                    .embed(
+                        &entry.model.endpoint,
+                        &entry.model.model,
+                        batch,
+                        EMBED_TIMEOUT,
+                    )
+                    .await
+                    .map_err(failed)?;
+                if let Some(usage) = &self.usage {
+                    let used = ::ratio::host::Usage {
+                        input_tokens: reply.prompt_tokens,
+                        output_tokens: 0,
+                        cost: super::models::cost_of(&entry.card, reply.prompt_tokens, 0),
+                    };
+                    usage.charge(&entry.spec, &used);
+                }
+                // The session's budgets and the usage page count it as any other model call.
+                let reported = imperium_api::Usage {
+                    prompt_tokens: reply.prompt_tokens,
+                    ..imperium_api::Usage::default()
+                };
+                (entry.calls.emit)(entry.calls.runtime.completed(
+                    &entry.model,
+                    &reported,
+                    started,
+                    None,
+                    None,
+                ));
+                if reply.vectors.len() != batch.len() {
+                    return Err(failed("the embedding reply is short".to_owned()));
+                }
+                for vector in reply.vectors {
+                    let norm = vector.iter().map(|x| x * x).sum::<f32>().sqrt();
+                    if vectors.first().is_some_and(|v| v.len() != vector.len())
+                        || !(norm > 0.0 && norm.is_finite())
+                    {
+                        return Err(failed("the embedding reply has a bad vector".to_owned()));
+                    }
+                    vectors.push(vector.into_iter().map(|x| x / norm).collect());
+                }
+            }
+            Ok(vectors)
+        })
+    }
+
+    fn count_tokens(
+        self: Arc<Self>,
+        _frame: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
+        what: Countable,
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        if let Some(cx) = &cx {
+            self.ask(cx);
+        }
+        // Bare text goes to the tokenizer; a rendered request goes through the server's chat
+        // template first (`/apply-template`), and is only an estimate without one.
+        let (text, labelled, wire) = match what {
             Countable::Text(t) => {
                 let labelled = t.is_labelled();
-                (t.value, labelled, true)
+                (t.value, labelled, None)
             }
-            Countable::Rendered(r) => (models::rendered_text(&r), !r.labels().is_empty(), false),
+            Countable::Rendered(r) => {
+                let wire = models::chat_messages(&r).map(|messages| {
+                    serde_json::Value::Array(messages.iter().map(|m| m.to_wire()).collect())
+                });
+                (
+                    models::rendered_text(&r),
+                    !r.labels().is_empty(),
+                    Some(wire),
+                )
+            }
         };
         // A local model has no tokenizer to ask without taking a slot: its count is the native
         // loop's estimate, margin and overheads included.
@@ -103,28 +277,32 @@ impl Host for RatioHost {
                 method: CountMethod::Estimated,
             }));
         }
-        let Some(entry) = self.frame_model(&frame).cloned() else {
-            return ready(Ok(estimated(&text)));
+        let estimate = TokenCount {
+            tokens: estimate_tokens(&text),
+            method: CountMethod::Estimated,
         };
-        // The tokenizer is the frame's model's: a count for another model is an estimate.
-        let own = self.model(&model.0).is_ok_and(|m| m.name == entry.name);
-        if !bare || !own {
-            return ready(Ok(estimated(&text)));
-        }
+        let Ok(entry) = self.model(&model.0).cloned() else {
+            return ready(Ok(estimate));
+        };
         // A secret is never sent to a hosted model's tokenizer: it is estimated instead.
         if labelled && entry.location != Location::Local {
-            return ready(Ok(estimated(&text)));
+            return ready(Ok(estimate));
         }
         self.spawn(async move {
-            match entry.count_tokens(&text).await {
-                // The model's own tokenizer, through its server.
-                Some(n) => Ok(TokenCount {
-                    tokens: n,
+            // The model's own tokenizer, through its server.
+            let counted = match wire {
+                None => entry.count_tokens(&text).await,
+                Some(Ok(messages)) => entry.template_tokens(&messages).await,
+                Some(Err(_)) => None,
+            };
+            Ok(match counted {
+                Some(tokens) => TokenCount {
+                    tokens,
                     method: CountMethod::Exact,
-                }),
+                },
                 // No tokenizer, or the server could not count: the estimate, as the engine does.
-                None => Ok(estimated(&text)),
-            }
+                None => estimate,
+            })
         })
     }
 
@@ -137,6 +315,9 @@ impl Host for RatioHost {
                 // Imperium ends a local model's thinking at the cap itself. For a hosted model
                 // the cap is advisory, which Ratio logs once per site.
                 thinking_cap: entry.model.local,
+                // A local model's reasoning streams, so a loop watch can read it. A hosted
+                // model's thinking cannot be closed and continued, so it is not watched.
+                reasoning_stream: entry.model.local,
                 ..entry.card
             },
         })
@@ -166,6 +347,17 @@ impl Host for RatioHost {
     /// results are appended without running anything.
     fn offers_ratio_tools(&self) -> bool {
         true
+    }
+
+    /// With `harness.task_scope` on. The culling built-ins it also opens are `Unsupported`.
+    fn offers_scoped_context(&self) -> bool {
+        self.scopes.is_some()
+    }
+
+    /// `agents.spawn_as` and `join_as` hold the subagent to the report's type, where there is
+    /// an agent to run it.
+    fn offers_typed_agent_reports(&self) -> bool {
+        self.dispatcher.is_some()
     }
 
     fn is_secret_path(&self, _frame: &FrameCtx, path: &str) -> bool {
@@ -208,6 +400,7 @@ impl Host for RatioHost {
             Ok(call) => {
                 let host = Arc::clone(&self);
                 let (owner, id, labels) = (call.owner.clone(), call.conv, call.labels);
+                let contained = self.frames.contained(&frame.path);
                 let collected = self.spawn(call.run());
                 // The reply joins the conversation in the poll that hands it to the program:
                 // a call dropped or cancelled before then adds nothing.
@@ -230,6 +423,11 @@ impl Host for RatioHost {
                         host.convs
                             .append_reply(&owner, id, got.text.clone(), calls, labels)?;
                     host.note_labelled(id);
+                    if contained {
+                        let used = &got.end.usage;
+                        host.frames
+                            .contained_used(used.input_tokens.saturating_add(used.output_tokens));
+                    }
                     Ok(got.into_response(labels, false))
                 })
             }
@@ -309,9 +507,30 @@ impl Host for RatioHost {
         if let Err(e) = ops::refuse_secret(&op) {
             return ready(Err(e));
         }
+        // A contained harness reaches nothing of the session but what names and configures a
+        // harness.
+        if self.frames.contained(&frame.path)
+            && !matches!(
+                &*op.builtin,
+                "meta.harness" | "meta.has_harness" | "meta.setting" | "eval.label" | "eval.metric"
+            )
+        {
+            return ready(Err(contained_refusal(&op.builtin)));
+        }
+        // A suite run's task and fixtures are the ones its task file gives.
+        if let Some(task) = &self.suite_task
+            && matches!(&*op.builtin, "eval.task" | "eval.fixture")
+        {
+            return Host::operate(Arc::clone(task), frame, cx, op);
+        }
+        // `agents.merge` and `agents.worktree` are among those refused, by name.
+        if op.builtin.starts_with("agents.") {
+            return self.agents_operation(frame, cx, op);
+        }
         match &*op.builtin {
             "context.load" => return self.load_reference(&frame, &cx, &op),
             "eval.run_tests" => return self.run_tests(&frame, &cx, &op),
+            "meta.evaluate" => return self.evaluate_candidate(&op),
             _ => {}
         }
         match OpFamily::of(&op.builtin) {
@@ -327,6 +546,9 @@ impl Host for RatioHost {
         cx: EffectCtx,
         req: ApprovalRequest,
     ) -> HostFuture<Result<bool, HostError>> {
+        if self.frames.contained(&frame.path) {
+            return ready(Err(contained_refusal("a question to the user")));
+        }
         if self.dispatcher.as_ref().is_some_and(|d| d.decides()) {
             return self.ask_through_agent(&frame, &cx, &req);
         }
@@ -434,6 +656,7 @@ impl Host for RatioHost {
                     ),
                 });
             }
+            ("session.emit", _) => self.workflow_note(&event.args),
             _ => {}
         }
         let mut events = lock(&self.events);
@@ -441,6 +664,24 @@ impl Host for RatioHost {
             events.push(format!("{} {}", event.builtin, shown.join(" ")));
         }
         Ok(())
+    }
+}
+
+impl RatioHost {
+    /// Hands a `session.emit("workflow", data)` to the run's log. Secret data never goes.
+    fn workflow_note(&self, args: &[(Arc<str>, Value)]) {
+        let Some(run) = &self.workflow else {
+            return;
+        };
+        if labelled_args(args) || args.iter().any(|(_, v)| !v.scan().is_empty()) {
+            return;
+        }
+        let texts: Vec<&str> = args.iter().filter_map(|(_, v)| v.as_text()).collect();
+        if let [kind, data] = texts.as_slice()
+            && *kind == "workflow"
+        {
+            run.note(data);
+        }
     }
 }
 
@@ -453,5 +694,76 @@ impl ModelStream for Refused {
             Some(e) => std::task::Poll::Ready(StreamItem::Failed(e, None)),
             None => std::task::Poll::Pending,
         }
+    }
+}
+
+impl RatioHost {
+    /// The model `model.embed` calls: the named one, else the configured embedding model.
+    fn embedder_entry(
+        &self,
+        frame: &FrameCtx,
+        texts: &[Labelled<String>],
+        model: Option<ModelRef>,
+    ) -> Result<ModelEntry, HostError> {
+        let name = model.as_ref().map_or(EMBEDDING_ALIAS, |m| &*m.0);
+        let entry = match self.model(name) {
+            Ok(entry) => entry.clone(),
+            Err(_) if model.is_none() => {
+                return Err(HostError::unsupported(
+                    "`model.embed` has no model: none is named and `memory.embedding_model` \
+                     is not set to one that can be called",
+                ));
+            }
+            Err(e) => return Err(e),
+        };
+        // A configured model the session's table does not have would be pinned to the run's own
+        // endpoint; nothing is sent there instead.
+        let pinned = model.is_none()
+            && entry.name == entry.model.model
+            && self.models.first().is_some_and(|m| m.spec == entry.spec);
+        if pinned || entry.model.local || entry.model.kind == imperium_config::IMPERIUM_KIND {
+            return Err(HostError::unsupported(format!(
+                "the model `{name}` cannot embed"
+            )));
+        }
+        entry.refuse_unavailable()?;
+        let here = imperium_models::is_this_machine(&entry.model.endpoint.base_url);
+        if !here && texts.iter().any(|t| t.is_labelled()) {
+            return Err(HostError::secrecy(format!(
+                "Imperium refuses a secret to the embedder `{name}`, which is not on this machine"
+            )));
+        }
+        let capped = self
+            .frames
+            .scope_of(&frame.path)
+            .is_some_and(|s| s.budget.cost.is_some());
+        if !here && capped && entry.card.prices.is_none() {
+            return Err(HostError::Denied {
+                by: DeniedBy::Rule,
+                message: format!("`{name}` has no configured price, and a cost cap is set"),
+            });
+        }
+        Ok(entry)
+    }
+
+    /// `meta.evaluate`: the held-out totals of one candidate of this session, against the
+    /// suite the user pinned. The candidate is named by its handle only.
+    fn evaluate_candidate(&self, op: &Operation) -> HostFuture<Result<Value, HostError>> {
+        let id = match ::ratio::host::Guard::evaluation_candidate(op) {
+            Ok(id) => id.unsigned_abs(),
+            Err(e) => return ready(Err(e)),
+        };
+        let Some(evaluation) = &self.evaluation else {
+            return ready(Err(HostError::unsupported(
+                "`meta.evaluate`: this session evaluates no candidate",
+            )));
+        };
+        let answer = (evaluation.0)(id);
+        self.spawn(async move {
+            match answer.await {
+                Ok(text) => Ok(Value::text(&text)),
+                Err(message) => Err(HostError::Invalid { message }),
+            }
+        })
     }
 }

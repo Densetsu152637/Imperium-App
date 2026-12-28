@@ -57,6 +57,10 @@ pub fn canonical_tool(name: &str) -> Option<Canonical> {
     })
 }
 
+/// Tools judged by their own name on a path (the others that take one are `Read` or `Edit`). A
+/// deny or ask rule's specifier on one of them is a path pattern.
+pub(crate) const PATH_NAMED_TOOLS: [&str; 3] = ["move_file", "move_text", "diagnostics"];
+
 /// Which tools a rule names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolPattern {
@@ -183,7 +187,7 @@ impl Rule {
         let tool = parse_tool(name, kind)?;
         let specifier = match specifier {
             None => Specifier::None,
-            Some(inner) => parse_specifier(name, &tool, inner)?,
+            Some(inner) => parse_specifier(name, &tool, kind, inner)?,
         };
         let warning = (matches!(name, "Write" | "NotebookEdit" | "MultiEdit")
             && !matches!(specifier, Specifier::None))
@@ -270,7 +274,12 @@ fn parse_tool(name: &str, kind: RuleKind) -> Result<ToolPattern, RuleError> {
     ))
 }
 
-fn parse_specifier(name: &str, tool: &ToolPattern, inner: &str) -> Result<Specifier, RuleError> {
+fn parse_specifier(
+    name: &str,
+    tool: &ToolPattern,
+    kind: RuleKind,
+    inner: &str,
+) -> Result<Specifier, RuleError> {
     let inner = inner.trim();
     if inner.is_empty() {
         return Err(RuleError::EmptySpecifier);
@@ -293,6 +302,14 @@ fn parse_specifier(name: &str, tool: &ToolPattern, inner: &str) -> Result<Specif
         ToolPattern::Canonical(Canonical::WebFetch) => DomainPattern::parse(inner)
             .map(Specifier::Domain)
             .map_err(bad),
+        // An allow rule keeps matching no call on these, as before.
+        ToolPattern::Named(named)
+            if kind != RuleKind::Allow
+                && inner != "*"
+                && PATH_NAMED_TOOLS.contains(&named.as_str()) =>
+        {
+            PathPattern::parse(inner).map(Specifier::Path).map_err(bad)
+        }
         ToolPattern::Canonical(Canonical::WebSearch | Canonical::Agent) | ToolPattern::Named(_) => {
             if inner == "*" {
                 Ok(Specifier::None)

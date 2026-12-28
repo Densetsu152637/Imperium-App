@@ -10,7 +10,7 @@ Steps
 | # | Intent | Action | Expected visible result |
 | 1 | Open the panel | Panel "Browser" | Before any page: "No browser yet - The browser appears here when an agent opens a page."; after: the agent's active tab (aria "the agent's active tab") with address bar (aria "Browser address"), buttons Back, Forward, Reload |
 | 2 | Tabs | Tab strip "Browser tabs" | One tab per page; "Close <title>" and "New tab"; the agent's active tab marked |
-| 3 | Take over | "Take over" | Banner "You are driving. The agent's browser tools are unavailable until you give the browser back."; you can click and type in the page |
+| 3 | Take over | "Take over", or a click on the page ("Click to take over"; that click is not passed to the page) | Banner "You are driving. The agent's browser tools are unavailable until you give the browser back."; you can click and type in the page |
 | 4 | Sign in myself | Enter credentials on the site as the user (the walk uses a test site only) | The agent never sees the values |
 | 5 | Navigate | Type an address in "Browser address", Enter | Only http and https are accepted; else "Enter an http or https address." |
 | 6 | Give back | "Give back to agent" | The banner goes; the agent resumes using the browser |
@@ -43,6 +43,9 @@ Variants
 
 What changed
 
+- 2026-12-27 BR/7: while the panel is on screen the active tab moves live (no interaction needed); a hidden window or closed panel stops it. Scenario `browser-takeover`. Not yet walked.
+- 2026-12-27 BR/5a-1: Settings -> Web and browser lists saved browser sites, each with Remove (the site asks again). Not yet walked.
+- 2026-12-27 BR/8: the panel's "Cookies" menu lists the sites that have a cookie (names only, after the user takes over or acts), opts the session out of saved sign-ins, and clears browsing data after a confirmation. Scenario `browser-shared-indicator` not yet written; not yet walked.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-22 UIX/5: "Take over" and "Give back to agent" read "Taking over…" and "Giving back…" while they work; a titled tab gives its address in a tooltip; the page's title and address wrap under the tabs instead of being cut short. Step 7: "Reload the preview" is absent until a page is shown, not disabled. Not yet walked.
 - 2026-12-22 UIX/5/walk-fix-r1: the address fields of Preview and Browser are the app's field (they were the engine's own grey box), and both panels' text and buttons are the size of the other panels'. Walked in chromium at 1440 px (Preview; Browser's field shows only while the user drives).

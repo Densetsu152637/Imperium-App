@@ -61,6 +61,9 @@ export const projectsPanel = ({ state, actions, workspace }: PanelCtx): PanelSpe
         onDelete={client && client.daemon?.server !== true ? overlays.setDeleting : undefined}
         onRename={renameSession}
         onExport={exportSessionTranscript}
+        onAgentSettings={(id, agentId) => overlays.setEnvWindow({ id, agentId })}
+        onSharing={client ? (sessionId, kind) => overlays.setSharing({ client, sessionId, kind }) : undefined}
+        canImport={client?.daemon?.server !== true}
         client={client}
         onOpenHit={openSearchHit}
         connected={!!client}

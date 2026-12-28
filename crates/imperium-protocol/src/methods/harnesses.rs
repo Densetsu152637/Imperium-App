@@ -402,3 +402,384 @@ pub struct HarnessesReplayResult {
     #[ts(type = "number")]
     pub events_omitted: u64,
 }
+
+/// `harnesses.candidates`: the candidate versions models proposed for an environment.
+#[derive(Debug)]
+pub struct HarnessCandidates;
+
+impl Method for HarnessCandidates {
+    const NAME: &'static str = "harnesses.candidates";
+    type Params = HarnessCandidatesParams;
+    type Result = HarnessCandidatesResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessCandidatesParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub environment_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum HarnessChangeKind {
+    #[default]
+    Overlay,
+    Patch,
+    Thought,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessCandidate {
+    pub id: String,
+    pub package: String,
+    pub kind: HarnessChangeKind,
+    pub base_hash: String,
+    /// Model-written: untrusted.
+    pub hypothesis: String,
+    /// Model-written: untrusted.
+    pub predicted_effect: String,
+    #[serde(default)]
+    pub evaluated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub improved: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessCandidatesResult {
+    #[serde(default)]
+    pub candidates: Vec<HarnessCandidate>,
+}
+
+/// `harnesses.evaluate`: the user's own call: evaluate a candidate against its pinned suite.
+#[derive(Debug)]
+pub struct HarnessEvaluate;
+
+impl Method for HarnessEvaluate {
+    const NAME: &'static str = "harnesses.evaluate";
+    type Params = HarnessCandidateRef;
+    type Result = HarnessEvaluateResult;
+}
+
+/// `harnesses.evaluate_cancel`: stop an evaluation.
+#[derive(Debug)]
+pub struct HarnessEvaluateCancel;
+
+impl Method for HarnessEvaluateCancel {
+    const NAME: &'static str = "harnesses.evaluate_cancel";
+    type Params = HarnessCandidateRef;
+    type Result = Accepted;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessCandidateRef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub environment_id: Option<String>,
+    pub candidate: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessEvaluateResult {
+    #[serde(default)]
+    pub started: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub message: Option<String>,
+}
+
+/// `harnesses.evidence`: what the promotion dialog shows.
+#[derive(Debug)]
+pub struct HarnessEvidence;
+
+impl Method for HarnessEvidence {
+    const NAME: &'static str = "harnesses.evidence";
+    type Params = HarnessCandidateRef;
+    type Result = HarnessEvidenceResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessScore {
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub passed: u64,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub cases: u64,
+    /// Interval bounds, in thousandths.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub low_permille: u64,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub high_permille: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessEvidenceResult {
+    pub candidate: HarnessCandidate,
+    #[serde(default)]
+    pub instructions_changed: bool,
+    #[serde(default)]
+    pub behavior_diff: Vec<String>,
+    /// Untrusted: plain text.
+    pub source_diff: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub baseline: Option<HarnessScore>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub result: Option<HarnessScore>,
+    #[serde(default)]
+    pub canary_passed: bool,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub tokens: u64,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub wall_ms: u64,
+    /// Absent without evidence: promotion is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub digest: Option<String>,
+    /// Why it cannot be promoted.
+    #[serde(default)]
+    pub blocked: Vec<String>,
+}
+
+/// `harnesses.suite_import`: the user's own call: import and pin an evaluation suite.
+#[derive(Debug)]
+pub struct HarnessSuiteImport;
+
+impl Method for HarnessSuiteImport {
+    const NAME: &'static str = "harnesses.suite_import";
+    type Params = HarnessSuiteImportParams;
+    type Result = HarnessSuite;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessSuiteImportParams {
+    pub path: String,
+}
+
+/// `harnesses.suites`: the pinned suites.
+#[derive(Debug)]
+pub struct HarnessSuites;
+
+impl Method for HarnessSuites {
+    const NAME: &'static str = "harnesses.suites";
+    type Params = HarnessSuitesParams;
+    type Result = HarnessSuitesResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessSuitesParams {}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessSuite {
+    pub package: String,
+    pub source: String,
+    pub suite_sha256: String,
+    pub split_sha256: String,
+    pub canary_sha256: String,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub visible_cases: u64,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub held_out_cases: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessSuitesResult {
+    #[serde(default)]
+    pub suites: Vec<HarnessSuite>,
+}
+
+/// `harnesses.promote_challenge`: the desktop app's own call: a single-use challenge for the native dialog.
+#[derive(Debug)]
+pub struct HarnessPromoteChallenge;
+
+impl Method for HarnessPromoteChallenge {
+    const NAME: &'static str = "harnesses.promote_challenge";
+    type Params = HarnessPromoteChallengeParams;
+    type Result = HarnessPromoteChallengeResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessPromoteChallengeParams {
+    pub candidate: HarnessCandidateRef,
+    /// Grant a standing range instead of a promotion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub range: Option<HarnessRange>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessPromoteChallengeResult {
+    pub challenge: String,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub expires_ms: u64,
+    pub package: String,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub version: u64,
+    pub closure_hash: String,
+    pub evidence_digest: String,
+    #[serde(default)]
+    pub instructions_changed: bool,
+}
+
+/// `harnesses.promote`: the desktop app's own call: promote, after the user confirmed.
+#[derive(Debug)]
+pub struct HarnessPromote;
+
+impl Method for HarnessPromote {
+    const NAME: &'static str = "harnesses.promote";
+    type Params = HarnessPromoteParams;
+    type Result = HarnessPromotion;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessPromoteParams {
+    pub candidate: HarnessCandidateRef,
+    pub challenge: String,
+}
+
+/// `harnesses.revert`: go back to the previous version.
+#[derive(Debug)]
+pub struct HarnessRevert;
+
+impl Method for HarnessRevert {
+    const NAME: &'static str = "harnesses.revert";
+    type Params = HarnessRevertParams;
+    type Result = Accepted;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessRevertParams {
+    pub package: String,
+}
+
+/// `harnesses.promotions`: promotions, standing ranges and canaried changes.
+#[derive(Debug)]
+pub struct HarnessPromotions;
+
+impl Method for HarnessPromotions {
+    const NAME: &'static str = "harnesses.promotions";
+    type Params = HarnessPromotionsParams;
+    type Result = HarnessPromotionsResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessPromotionsParams {}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessPromotion {
+    pub package: String,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub version: u64,
+    pub kind: HarnessChangeKind,
+    pub closure_hash: String,
+    pub author_model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number | null", optional)]
+    pub previous_version: Option<u64>,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub at_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessRange {
+    pub package: String,
+    pub knob: String,
+    /// The allowed values; numbers as text.
+    #[serde(default)]
+    pub values: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number | null", optional)]
+    pub expires_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessCanaried {
+    pub package: String,
+    pub knob: String,
+    pub value: String,
+    pub session_id: String,
+    #[serde(default)]
+    pub reverted: bool,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub at_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessPromotionsResult {
+    #[serde(default)]
+    pub promotions: Vec<HarnessPromotion>,
+    #[serde(default)]
+    pub ranges: Vec<HarnessRange>,
+    #[serde(default)]
+    pub canaried: Vec<HarnessCanaried>,
+}
+
+/// `harnesses.range_grant`: the desktop app's own call: grant a standing range, after the user confirmed.
+#[derive(Debug)]
+pub struct HarnessRangeGrant;
+
+impl Method for HarnessRangeGrant {
+    const NAME: &'static str = "harnesses.range_grant";
+    type Params = HarnessRangeGrantParams;
+    type Result = Accepted;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessRangeGrantParams {
+    pub candidate: HarnessCandidateRef,
+    pub range: HarnessRange,
+    pub challenge: String,
+}
+
+/// `harnesses.range_revoke`: revoke a standing range at once.
+#[derive(Debug)]
+pub struct HarnessRangeRevoke;
+
+impl Method for HarnessRangeRevoke {
+    const NAME: &'static str = "harnesses.range_revoke";
+    type Params = HarnessRangeRevokeParams;
+    type Result = Accepted;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessRangeRevokeParams {
+    pub package: String,
+    pub knob: String,
+}

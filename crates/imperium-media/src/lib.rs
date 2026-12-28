@@ -7,7 +7,11 @@
 
 pub mod attachments;
 pub mod image;
+pub mod licenses;
+pub mod pdf_draw;
+mod speech;
 mod tools;
+mod video;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,7 +24,11 @@ pub use image::{
     ComfyUi, ImageConfig, ImageFuture, ImageGenerator, ImageGeneratorBuilder, ImageGenerators,
     OpenAiImages,
 };
-pub use tools::MediaTools;
+pub use speech::{OpenAiSpeech, Speech, SpeechFuture, SpeechGenerator};
+pub use tools::{
+    ClaimFuture, JobScheduler, MediaClaim, MediaJob, MediaTools, NoticeFn, SetupFuture, SetupHook,
+};
+pub use video::{Video, VideoRequest};
 
 const TIMEOUT: Duration = Duration::from_secs(600);
 const COMFY_POLL: Duration = Duration::from_millis(500);
@@ -47,8 +55,9 @@ impl std::fmt::Debug for Service {
 #[derive(Debug, Clone, Default)]
 pub struct Media {
     pub image: Option<Arc<dyn ImageGenerator>>,
-    pub speech: Option<(Service, String)>,
+    pub speech: Option<Arc<dyn SpeechGenerator>>,
     pub transcription: Option<Service>,
+    pub video: Option<Video>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -74,7 +83,25 @@ impl MediaError {
     }
 }
 
-fn service_error(error: reqwest::Error) -> MediaError {
+/// The clients speech is sent with follow no redirect, so one answered is a refusal, never a body
+/// to read.
+fn refuse_redirect(response: reqwest::Response) -> Result<reqwest::Response, MediaError> {
+    if response.status().is_redirection() {
+        return Err(MediaError::Status {
+            status: response.status().as_u16(),
+            message: "the service answered with a redirect, which is not followed".into(),
+        });
+    }
+    Ok(response)
+}
+
+/// The URL's query and user name are left out: either may hold a key.
+fn service_error(mut error: reqwest::Error) -> MediaError {
+    if let Some(url) = error.url_mut() {
+        url.set_query(None);
+        let _ = url.set_username("");
+        let _ = url.set_password(None);
+    }
     match error.status() {
         Some(status) => MediaError::Status {
             status: status.as_u16(),
@@ -86,7 +113,10 @@ fn service_error(error: reqwest::Error) -> MediaError {
 
 impl Media {
     pub fn is_empty(&self) -> bool {
-        self.image.is_none() && self.speech.is_none() && self.transcription.is_none()
+        self.image.is_none()
+            && self.speech.is_none()
+            && self.transcription.is_none()
+            && self.video.is_none()
     }
 
     /// Tool definitions for the configured backends.
@@ -119,7 +149,36 @@ impl Media {
                 parameters: json!({"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}),
             });
         }
+        if self.video.is_some() {
+            specs.push(ToolSpec {
+                name: "media_video".into(),
+                description: "Make a short video from a text prompt, or from a project image and a prompt; it is saved in the project's media folder.".into(),
+                parameters: json!({"type": "object", "properties": {
+                    "prompt": {"type": "string"},
+                    "image": {"type": "string", "description": "PNG, JPEG or WebP in the project to start from"},
+                    "frames": {"type": "integer", "minimum": 1, "maximum": 257},
+                    "fps": {"type": "integer", "minimum": 1, "maximum": 60},
+                    "width": {"type": "integer", "minimum": 64, "maximum": 1920},
+                    "height": {"type": "integer", "minimum": 64, "maximum": 1920},
+                    "name": {"type": "string", "description": "Short file name, without extension"}
+                }, "required": ["prompt"]}),
+            });
+        }
         specs
+    }
+
+    /// Makes a video into `<root>/media/`; returns the saved path relative to `root`.
+    pub async fn video(
+        &self,
+        http: &reqwest::Client,
+        root: &Path,
+        request: VideoRequest<'_>,
+    ) -> Result<String, MediaError> {
+        self.video
+            .as_ref()
+            .ok_or(MediaError::NotConfigured("video generation"))?
+            .generate(http, root, request)
+            .await
     }
 
     /// Generates an image into `<root>/media/`; returns the saved path relative to `root`.
@@ -157,28 +216,37 @@ impl Media {
         voice: Option<&str>,
         name: Option<&str>,
     ) -> Result<String, MediaError> {
-        let (service, default_voice) = self
+        let generator = self
             .speech
             .as_ref()
             .ok_or(MediaError::NotConfigured("speech"))?;
-        let voice = voice.unwrap_or(default_voice);
-        let response = authorized(http.post(format!("{}/audio/speech", service.base_url)), service)
-            .json(&json!({"model": service.model, "input": text, "voice": voice, "response_format": "mp3"}))
-            .timeout(TIMEOUT)
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(service_error)?;
-        let bytes = response.bytes().await.map_err(service_error)?;
+        let voice = voice.unwrap_or_else(|| generator.default_voice());
+        let spoken = generator.speak(http, text, voice).await?;
         save(
             root,
             name.unwrap_or(text),
-            "mp3",
-            &bytes,
+            spoken.extension,
+            &spoken.bytes,
             json!({
-                "kind": "speech", "text": text, "voice": voice, "model": service.model,
+                "kind": "speech", "text": text, "voice": voice, "model": generator.model(),
             }),
         )
+    }
+
+    /// Speech for `text` as MP3 bytes, or WAV with `wav`; nothing is written.
+    pub async fn speech_bytes(
+        &self,
+        http: &reqwest::Client,
+        text: &str,
+        voice: Option<&str>,
+        speed: f64,
+        wav: bool,
+    ) -> Result<Vec<u8>, MediaError> {
+        let generator = self
+            .speech
+            .as_ref()
+            .ok_or(MediaError::NotConfigured("speech"))?;
+        Ok(generator.mp3(http, text, voice, speed, wav).await?.bytes)
     }
 
     /// Transcribes an audio file inside `root`.
@@ -198,32 +266,36 @@ impl Media {
         {
             return Err(MediaError::Outside(path.into()));
         }
-        let file = root.join(relative);
-        let bytes = std::fs::read(&file).map_err(|error| MediaError::Io(path.into(), error))?;
+        let bytes = project_audio(root, path)?;
         let name = relative
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "audio".into());
-        self.transcribe_bytes(http, bytes, &name).await
+        self.transcribe_bytes(http, bytes, &name, None).await
     }
 
     /// Transcribes recorded audio (push-to-talk); `file_name`'s extension tells the service
-    /// the format, such as `speech.webm`.
+    /// the format, such as `speech.webm`. `language` is a language tag, or `None` to let the
+    /// service detect it (the field is then not sent).
     pub async fn transcribe_bytes(
         &self,
         http: &reqwest::Client,
         bytes: Vec<u8>,
         file_name: &str,
+        language: Option<&str>,
     ) -> Result<String, MediaError> {
         let service = self
             .transcription
             .as_ref()
             .ok_or(MediaError::NotConfigured("transcription"))?;
         let part = reqwest::multipart::Part::bytes(bytes).file_name(file_name.to_string());
-        let form = reqwest::multipart::Form::new()
+        let mut form = reqwest::multipart::Form::new()
             .text("model", service.model.clone())
             .part("file", part);
-        let body: Value = authorized(
+        if let Some(language) = language {
+            form = form.text("language", language.to_string());
+        }
+        let response = authorized(
             http.post(format!("{}/audio/transcriptions", service.base_url)),
             service,
         )
@@ -232,10 +304,11 @@ impl Media {
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(service_error)?
-        .json()
-        .await
         .map_err(service_error)?;
+        let body: Value = refuse_redirect(response)?
+            .json()
+            .await
+            .map_err(service_error)?;
         body.get("text")
             .and_then(Value::as_str)
             .map(str::to_string)
@@ -308,6 +381,78 @@ fn save(
     Ok(format!("media/{file_name}"))
 }
 
+/// The most of an audio file that is read to be transcribed.
+const MAX_AUDIO_BYTES: u64 = 100 * 1024 * 1024;
+
+/// The bytes of an audio file inside `root`: a link that leads outside it, anything but a
+/// regular file and anything that does not start like audio are not sent.
+fn project_audio(root: &Path, path: &str) -> Result<Vec<u8>, MediaError> {
+    use std::io::Read;
+    let io = |error| MediaError::Io(path.into(), error);
+    let root = root.canonicalize().map_err(io)?;
+    let file = root.join(path).canonicalize().map_err(io)?;
+    if !file.starts_with(&root) {
+        return Err(MediaError::Outside(path.into()));
+    }
+    let refused = |why: &str| MediaError::Service(format!("{path}: {why}"));
+    if !std::fs::metadata(&file).map_err(io)?.is_file() {
+        return Err(refused("not a file"));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&file)
+        .map_err(io)?
+        .take(MAX_AUDIO_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
+    if bytes.len() as u64 > MAX_AUDIO_BYTES {
+        return Err(refused("the file is larger than 100 MiB"));
+    }
+    if !looks_like_audio(&bytes) {
+        return Err(refused("not an audio file"));
+    }
+    Ok(bytes)
+}
+
+/// Whether `bytes` start like a known audio container (WAV, MP3, AAC, Ogg, FLAC, MP4, WebM,
+/// AIFF, AMR).
+fn looks_like_audio(bytes: &[u8]) -> bool {
+    let at = |from: usize, mark: &[u8]| bytes.get(from..from + mark.len()) == Some(mark);
+    at(0, b"RIFF") && at(8, b"WAVE")
+        || at(0, b"ID3")
+        || matches!(bytes, [0xff, second, ..] if second & 0xe0 == 0xe0)
+        || at(0, b"OggS")
+        || at(0, b"fLaC")
+        || at(4, b"ftyp")
+        || at(0, b"\x1a\x45\xdf\xa3")
+        || at(0, b"FORM")
+        || at(0, b"#!AMR")
+}
+
+#[cfg(test)]
+mod transcribe_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_audio_file_inside_the_project_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("ok.mp3"), b"ID3\x04rest").unwrap();
+        std::fs::write(root.join("text.mp3"), b"-----BEGIN KEY-----").unwrap();
+        assert!(project_audio(&root, "ok.mp3").is_ok());
+        assert!(project_audio(&root, "text.mp3").is_err());
+        #[cfg(unix)]
+        {
+            std::fs::write(dir.path().join("out.mp3"), b"ID3\x04").unwrap();
+            std::os::unix::fs::symlink(dir.path().join("out.mp3"), root.join("link.mp3")).unwrap();
+            assert!(matches!(
+                project_audio(&root, "link.mp3"),
+                Err(MediaError::Outside(_))
+            ));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,7 +476,7 @@ mod tests {
                 assert_eq!(body["size"], "512x256");
                 axum::Json(json!({"data": [{"b64_json": base64::engine::general_purpose::STANDARD.encode(PNG)}]}))
             }))
-            .route("/v1/audio/speech", post(|| async { vec![1u8, 2, 3] }))
+            .route("/v1/audio/speech", post(|| async { b"ID3\x01\x02\x03".to_vec() }))
             .route("/v1/audio/transcriptions", post(|| async { axum::Json(json!({"text": "hello world"})) })))
         .await;
         let service = |model: &str| Service {
@@ -343,8 +488,12 @@ mod tests {
             image: Some(Arc::new(OpenAiImages {
                 service: service("sdxl"),
             })),
-            speech: Some((service("tts-1"), "alloy".into())),
+            speech: Some(Arc::new(OpenAiSpeech {
+                service: service("tts-1"),
+                voice: "alloy".into(),
+            })),
             transcription: Some(service("whisper-1")),
+            ..Media::default()
         };
         assert_eq!(media.tool_specs().len(), 3);
         let root = tempfile::tempdir().unwrap();
@@ -368,7 +517,10 @@ mod tests {
             .speak(&http, root.path(), "Hello", None, Some("greeting"))
             .await
             .unwrap();
-        assert_eq!(std::fs::read(root.path().join(&audio)).unwrap(), [1, 2, 3]);
+        assert_eq!(
+            std::fs::read(root.path().join(&audio)).unwrap(),
+            b"ID3\x01\x02\x03"
+        );
         assert_eq!(
             media.transcribe(&http, root.path(), &audio).await.unwrap(),
             "hello world"
@@ -518,5 +670,46 @@ mod tests {
             generators.build("anything", &configured).unwrap().model(),
             "sdxl"
         );
+    }
+}
+
+#[cfg(test)]
+mod language_tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_hosted_request_carries_the_language_only_when_one_is_chosen() {
+        let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = Arc::clone(&bodies);
+        let app = axum::Router::new().route(
+            "/v1/audio/transcriptions",
+            axum::routing::post(move |body: String| async move {
+                seen.lock().unwrap().push(body);
+                axum::Json(json!({"text": "ok"}))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let media = Media {
+            transcription: Some(Service {
+                base_url,
+                api_key: None,
+                model: "whisper-1".into(),
+            }),
+            ..Media::default()
+        };
+        let http = reqwest::Client::new();
+        for language in [Some("de"), None] {
+            media
+                .transcribe_bytes(&http, vec![1], "speech.wav", language)
+                .await
+                .unwrap();
+        }
+        let bodies = bodies.lock().unwrap();
+        assert!(bodies[0].contains("name=\"language\"\r\n\r\nde"));
+        assert!(!bodies[1].contains("name=\"language\""));
     }
 }

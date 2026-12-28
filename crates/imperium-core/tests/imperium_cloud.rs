@@ -149,6 +149,11 @@ fn daemon(config: &str, key: Option<&str>) -> Daemon {
         "system.handshake",
         json!({"client": {"name": "test", "version": "0"}, "protocol": {"major": 0, "minor": 6}}),
     );
+    // Without caps signed by this computer every Imperium Cloud call is refused; sign-in writes
+    // them, and these daemons start with the key already stored. No amount is capped here.
+    if config.contains("kind = \"imperium\"") {
+        call(&mut connection, 2, "cloud.set_limits", json!({}));
+    }
     Daemon {
         state,
         connection,

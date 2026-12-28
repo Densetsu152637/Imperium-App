@@ -15,6 +15,8 @@ use imperium_protocol::methods::{
 use imperium_tools::runtime::{normalize_posix, wsl_path};
 use serde::{Deserialize, Serialize};
 
+use crate::environment_access::resolved_wsl_folder;
+
 #[derive(Debug, thiserror::Error)]
 pub enum EnvironmentError {
     #[error("no environment {0:?}")]
@@ -515,6 +517,13 @@ impl Environments {
                 permissions: AgentPermissions::default(),
                 model: None,
                 start_error: None,
+                permission_mode: Default::default(),
+                effort: Default::default(),
+                request_expiry_minutes: Default::default(),
+                max_concurrent: Default::default(),
+                max_per_day: Default::default(),
+                status: Default::default(),
+                deleted_at: Default::default(),
             });
             Ok(())
         })?;
@@ -581,6 +590,46 @@ impl Environments {
             .expect("checked above"))
     }
 
+    /// Sets the mode and effort an agent is fixed to; the outer `None` leaves one as it is, the
+    /// inner `None` makes it follow the global setting.
+    pub fn set_agent_run_settings(
+        &self,
+        id: &str,
+        agent_id: &str,
+        mode: Option<Option<String>>,
+        effort: Option<Option<String>>,
+    ) -> Result<EnvironmentAgent, EnvironmentError> {
+        let env = self.change_one(id, |env| {
+            let agent = find_agent(env, agent_id)?;
+            if let Some(mode) = mode {
+                agent.permission_mode = mode;
+            }
+            if let Some(effort) = effort {
+                agent.effort = effort;
+            }
+            Ok(())
+        })?;
+        env.agents
+            .into_iter()
+            .find(|agent| agent.id == agent_id)
+            .ok_or_else(|| EnvironmentError::NotFound(agent_id.to_string()))
+    }
+
+    /// Sets how long the requests of an agent's unattended turns wait; 0 goes back to the
+    /// global setting.
+    pub fn set_agent_request_expiry(
+        &self,
+        id: &str,
+        agent_id: &str,
+        minutes: u32,
+    ) -> Result<(), EnvironmentError> {
+        self.change_one(id, |env| {
+            find_agent(env, agent_id)?.request_expiry_minutes = Some(minutes).filter(|m| *m > 0);
+            Ok(())
+        })?;
+        Ok(())
+    }
+
     /// Sets the model an agent runs on; `None` is the default model. The name is stored as
     /// given (see [`checked_agent_model`]) and looked up when the agent starts.
     pub fn set_agent_model(
@@ -600,6 +649,33 @@ impl Environments {
     }
 
     /// Replaces an agent's permission profile (checked and normalised first).
+    /// Sets an agent's session limits; `None` leaves one as it is and 0 puts the default back.
+    pub fn set_agent_limits(
+        &self,
+        id: &str,
+        agent_id: &str,
+        max_concurrent: Option<u32>,
+        max_per_day: Option<u32>,
+    ) -> Result<EnvironmentAgent, EnvironmentError> {
+        let env = self.change_one(id, |env| {
+            let agent = find_agent(env, agent_id)?;
+            for (kept, new) in [
+                (&mut agent.max_concurrent, max_concurrent),
+                (&mut agent.max_per_day, max_per_day),
+            ] {
+                if let Some(new) = new {
+                    *kept = Some(new).filter(|new| *new > 0);
+                }
+            }
+            Ok(())
+        })?;
+        Ok(env
+            .agents
+            .into_iter()
+            .find(|agent| agent.id == agent_id)
+            .expect("checked above"))
+    }
+
     pub fn set_agent_permissions(
         &self,
         id: &str,
@@ -629,6 +705,29 @@ impl Environments {
                 .iter()
                 .find(|agent| agent.id == agent_id)
                 .map(|agent| (env.clone(), agent.clone()))
+        })
+    }
+
+    /// Puts a deleted agent back with its id and settings. Its name must still be free.
+    pub fn restore_agent(
+        &self,
+        id: &str,
+        mut restored: EnvironmentAgent,
+    ) -> Result<EnvironmentInfo, EnvironmentError> {
+        restored.status = None;
+        restored.start_error = None;
+        restored.deleted_at = None;
+        self.change_one(id, |env| {
+            if let Some(taken) = env.agents.iter().find(|agent| {
+                agent.id == restored.id || folded(&agent.name) == folded(&restored.name)
+            }) {
+                return Err(EnvironmentError::Invalid(format!(
+                    "{} already has an agent named {:?}; rename it before restoring",
+                    env.name, taken.name
+                )));
+            }
+            env.agents.push(restored);
+            Ok(())
         })
     }
 
@@ -756,8 +855,18 @@ impl Environments {
                 EnvironmentRuntime::Wsl { .. } => wsl_path(folder),
                 _ => folder.to_string(),
             };
-            env.folders
-                .retain(|known| !same_in(&runtime, known, &folder));
+            // A WSL folder on a Windows drive is kept as it resolved; one saved before that, as
+            // it was written.
+            let resolved = match runtime {
+                EnvironmentRuntime::Wsl { .. } => resolved_wsl_folder(&folder),
+                _ => None,
+            };
+            env.folders.retain(|known| {
+                !same_in(&runtime, known, &folder)
+                    && !resolved
+                        .as_deref()
+                        .is_some_and(|resolved| same_in(&runtime, known, resolved))
+            });
             if env.folders.len() == before {
                 return Err(EnvironmentError::Invalid(format!(
                     "{folder} is not a folder of {}",
@@ -1034,11 +1143,22 @@ pub(crate) fn narrowed_folder(
             format!("{}/{written}", first.trim_end_matches('/'))
         };
         let resolved = normalize_posix(&joined).ok_or_else(outside)?;
-        let inside = folders.iter().any(|folder| {
-            let folder = folder.trim_end_matches('/');
-            resolved == folder || resolved.starts_with(&format!("{folder}/"))
-        });
-        return if inside { Ok(resolved) } else { Err(outside()) };
+        let inside = |path: &str| {
+            folders.iter().any(|folder| {
+                let folder = folder.trim_end_matches('/');
+                path == folder || path.starts_with(&format!("{folder}/"))
+            })
+        };
+        if inside(&resolved) {
+            return Ok(resolved);
+        }
+        // The environment keeps a WSL folder on a Windows drive as it resolved.
+        return match runtime {
+            EnvironmentRuntime::Wsl { .. } => resolved_wsl_folder(&resolved),
+            _ => None,
+        }
+        .filter(|path| inside(path))
+        .ok_or_else(outside);
     }
     let candidate = if Path::new(sub).is_absolute() {
         PathBuf::from(sub)
@@ -1074,7 +1194,7 @@ fn guard_first_folder(
 }
 
 /// A folder as the environment keeps it: an existing local folder, or for a remote runtime an
-/// absolute path inside it.
+/// absolute path inside it (for WSL, resolved where it is a folder of a Windows drive).
 fn folder_for(runtime: &EnvironmentRuntime, folder: &str) -> Result<String, EnvironmentError> {
     if !runtime.is_remote() {
         return existing_folder(folder);
@@ -1083,11 +1203,16 @@ fn folder_for(runtime: &EnvironmentRuntime, folder: &str) -> Result<String, Envi
         EnvironmentRuntime::Wsl { .. } => wsl_path(folder),
         _ => folder.trim().to_string(),
     };
-    normalize_posix(&written).ok_or_else(|| {
+    let written = normalize_posix(&written).ok_or_else(|| {
         EnvironmentError::Invalid(format!(
             "{folder} is not an absolute path inside the runtime (such as /home/me/project)"
         ))
-    })
+    })?;
+    let resolved = match runtime {
+        EnvironmentRuntime::Wsl { .. } => resolved_wsl_folder(&written),
+        _ => None,
+    };
+    Ok(resolved.unwrap_or(written))
 }
 
 /// Whether two folders are the same: compared as written for a remote runtime.
@@ -1135,6 +1260,13 @@ fn default_agent(session_id: Option<String>) -> Result<EnvironmentAgent, getrand
         permissions: AgentPermissions::default(),
         model: None,
         start_error: None,
+        permission_mode: Default::default(),
+        effort: Default::default(),
+        request_expiry_minutes: Default::default(),
+        max_concurrent: Default::default(),
+        max_per_day: Default::default(),
+        status: Default::default(),
+        deleted_at: Default::default(),
     })
 }
 
@@ -1387,9 +1519,20 @@ fn new_id() -> Result<String, getrandom::Error> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+/// Whether `name` is shaped like an id [`new_id`] makes, in either case (a file system may fold it).
+pub(crate) fn is_generated_id(name: &str) -> bool {
+    name.len() == 12 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_id_is_recognised_as_generated() {
+        assert!(is_generated_id(&new_id().unwrap()));
+        assert!(!is_generated_id("project-name"));
+    }
 
     fn store(dir: &Path) -> Environments {
         Environments::load(dir.join("environments.json"))

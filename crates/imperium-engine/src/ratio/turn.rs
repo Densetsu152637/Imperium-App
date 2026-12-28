@@ -73,8 +73,14 @@ pub struct TurnOutcome {
 }
 
 /// Whether a turn records its effects, or replays them from a tape, and the session's tape key (redaction digests of labelled data are keyed with it).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum TapeMode {
+    /// A workflow run's turn, streamed to its journal or continued from it.
+    Journal {
+        key: [u8; 32],
+        journal: crate::workflow_run::RunJournal,
+        guard: std::sync::Arc<crate::workflow_run::WorkflowGuard>,
+    },
     Record {
         key: [u8; 32],
     },
@@ -234,16 +240,30 @@ pub(super) async fn run_taped(
         Some(taped) => taped.host(),
         None => Arc::clone(host) as Arc<dyn Host>,
     };
-    let mut evaluation = ::ratio::evaluate_with(
-        Arc::clone(&program.prepared),
-        entry,
-        vec![value],
-        limits,
-        cancel,
-        &session,
-        evaluated,
-    )
-    .map_err(|e| format!("{}: the turn could not start: {e}", program.name))?;
+    let prepared = Arc::clone(&program.prepared);
+    let started = match &program.overlay {
+        Some(overlay) => ::ratio::evaluate_with_overlay(
+            prepared,
+            entry,
+            vec![value],
+            limits,
+            cancel,
+            &session,
+            evaluated,
+            overlay,
+        ),
+        None => ::ratio::evaluate_with(
+            prepared,
+            entry,
+            vec![value],
+            limits,
+            cancel,
+            &session,
+            evaluated,
+        ),
+    };
+    let mut evaluation =
+        started.map_err(|e| format!("{}: the turn could not start: {e}", program.name))?;
     if let Some(store) = store {
         evaluation = evaluation.with_store(store);
     }

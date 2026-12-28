@@ -318,6 +318,56 @@ async fn a_caller_that_is_not_the_user_cannot_start_a_session_on_a_protected_fol
     new_session(&mut user(&daemon), mine.path()).await;
 }
 
+/// The server image's layout: `workspaces.root` is a folder of its own (`/workspaces`) in which the
+/// user's projects lie beside the environments' working folders.
+#[tokio::test]
+async fn a_project_beside_the_working_folders_starts_a_session_and_their_memory_stays_closed() {
+    let volume = tempfile::tempdir().unwrap();
+    let root = volume.path().to_path_buf();
+    let daemon = daemon_with(|settings| {
+        settings.daemon.server = true;
+        settings.workspaces.root = Some(root.clone());
+    });
+    assert_eq!(daemon.state.workspaces_root(), root);
+    let (project, second) = (root.join("smoke"), root.join("second"));
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+    new_session(&mut other(&daemon), &project).await;
+    let id = new_environment(&mut other(&daemon), &second).await;
+
+    let own = root.join(&id);
+    std::fs::create_dir_all(own.join("sessions")).unwrap();
+    let data = std::path::PathBuf::from(protected_folder(&daemon));
+    let config = daemon.state.paths().config_dir().to_path_buf();
+    std::fs::create_dir_all(&config).unwrap();
+    let running = daemon.state.sessions().len();
+    for closed in [
+        root.clone(),
+        own.clone(),
+        own.join("sessions"),
+        project.join("..").join(&id),
+        data,
+        config,
+    ] {
+        let what = closed.display().to_string();
+        let session = call(
+            &mut other(&daemon),
+            SessionCreate::NAME,
+            json!({"project_dir": closed, "temporary_environment": true}),
+        )
+        .await;
+        assert_refused(&session, &format!("session.create on {what}"));
+        let environment = call(
+            &mut other(&daemon),
+            "environments.create",
+            json!({"name": "Closed", "folders": [closed], "temporary": true}),
+        )
+        .await;
+        assert_refused(&environment, &format!("environments.create on {what}"));
+    }
+    assert_eq!(daemon.state.sessions().len(), running, "no session started");
+}
+
 // 3. session.attach with a plain path
 
 #[tokio::test]
@@ -426,7 +476,22 @@ async fn destructive_environment_calls_are_the_users() {
     let remove_folder = json!({"id": id, "folder": two.path()});
     let agent_delete = json!({"environment_id": id, "agent_id": agent_id});
     let delete = json!({"id": id});
+    let loosen = |field: &str, value: &str| {
+        let mut params = json!({"environment_id": id, "agent_id": agent_id});
+        params[field] = value.into();
+        params
+    };
+    let mode = loosen("permission_mode", "auto");
+    let effort = loosen("effort", "low");
+    let role = loosen("role", "Other instructions.");
+    let name = loosen("name", "Other");
+    let runtime = json!({"id": id, "runtime": {"kind": "local"}});
     for (method, params) in [
+        ("environments.agent_update", &role),
+        ("environments.agent_update", &name),
+        ("environments.update", &runtime),
+        ("environments.agent_update", &mode),
+        ("environments.agent_update", &effort),
         ("environments.remove_folder", &remove_folder),
         ("environments.agent_delete", &agent_delete),
         ("environments.delete", &delete),
@@ -447,6 +512,39 @@ async fn destructive_environment_calls_are_the_users() {
             .unwrap_or_else(|error| panic!("{method}: {error:?}"));
     }
     assert!(daemon.state.environments().get(&id).is_none());
+}
+
+#[tokio::test]
+async fn pausing_an_agent_is_open_and_resuming_it_is_the_users() {
+    let daemon = daemon();
+    let folder = tempfile::tempdir().unwrap();
+    let mut mine = user(&daemon);
+    let id = new_environment(&mut mine, folder.path()).await;
+    let agent = call(
+        &mut mine,
+        "environments.agent_create",
+        json!({"environment_id": id, "name": "Helper"}),
+    )
+    .await
+    .expect("the user adds an agent");
+    let which = json!({"environment_id": id, "agent_id": agent["id"]});
+
+    call(
+        &mut other(&daemon),
+        "environments.agent_pause",
+        which.clone(),
+    )
+    .await
+    .expect("pausing only takes rights away");
+    for method in [
+        "environments.agent_resume",
+        "environments.agent_restart",
+        "environments.agent_fresh_conversation",
+        "environments.agent_restore",
+    ] {
+        let refused = call(&mut other(&daemon), method, which.clone()).await;
+        assert_refused(&refused, method);
+    }
 }
 
 #[tokio::test]
@@ -819,6 +917,32 @@ async fn a_person_over_ssh_from_another_machine_gives_an_evaluation_its_options(
     assert_refused(&refused, "a protected folder over SSH");
 }
 
+/// `--escalation` is the user's own call, as binding it in the config is.
+#[tokio::test]
+async fn only_the_users_own_process_lets_an_evaluation_escalate() {
+    let daemon = daemon();
+    let folder = tempfile::tempdir().unwrap();
+    let mut params = eval_params(&folder.path().display().to_string(), None);
+    params["escalation"] = json!(true);
+    {
+        let _machine = pretend(FakeMachine::over_ssh(Some(&["127.0.0.1"])));
+        let refused = call(&mut command(&daemon), "session.eval_create", params.clone()).await;
+        // Refused as the `escalation.*` settings are.
+        let code = refused.as_ref().err().map(|error| error.code);
+        assert_eq!(code, Some(codes::USER_ONLY_SETTING), "{refused:?}");
+    }
+    {
+        // The SSH exception of an evaluation's options does not cover it.
+        let _machine = pretend(FakeMachine::over_ssh(REMOTE));
+        let refused = call(&mut command(&daemon), "session.eval_create", params.clone()).await;
+        let code = refused.as_ref().err().map(|error| error.code);
+        assert_eq!(code, Some(codes::USER_ONLY_SETTING), "{refused:?}");
+    }
+    let _machine = pretend(FakeMachine::at_the_terminal());
+    let created = call(&mut command(&daemon), "session.eval_create", params).await;
+    assert!(created.is_ok(), "{created:?}");
+}
+
 #[tokio::test]
 async fn an_evaluations_options_are_refused_to_every_other_ssh_session() {
     let daemon = daemon();
@@ -921,7 +1045,8 @@ async fn nothing_but_an_evaluation_is_opened_to_a_person_over_ssh() {
 }
 
 /// On a server the gate of an evaluation's options stays open to every token holder and the
-/// user-only calls stay closed to all, wherever the SSH session comes from.
+/// user-only calls stay closed to all, wherever the SSH session comes from. The paired phones
+/// alone are also the server operator's, from the server's own shell and never an agent's.
 #[tokio::test]
 async fn a_server_judges_no_ssh_session() {
     let daemon = daemon_with(|settings| settings.daemon.server = true);
@@ -932,7 +1057,290 @@ async fn a_server_judges_no_ssh_session() {
             let admitted = call(&mut command(&daemon), "session.eval_create", params).await;
             assert_admitted(&admitted, &format!("{option} on a server, {clients:?}"));
         }
-        let refused = call(&mut command(&daemon), PhoneDevices::NAME, json!({})).await;
+        let refused = call(&mut command(&daemon), "api.set", json!({"enabled": true})).await;
         assert_refused(&refused, "a user-only call on a server");
+        let listed = call(&mut command(&daemon), PhoneDevices::NAME, json!({})).await;
+        assert_admitted(&listed, "the operator lists the phones");
+    }
+    let _machine = pretend(FakeMachine::over_ssh(REMOTE).marked());
+    let refused = call(&mut command(&daemon), PhoneDevices::NAME, json!({})).await;
+    assert_refused(&refused, "an agent's command lists the phones of a server");
+}
+
+// session bundles
+
+fn bundle_calls() -> [(&'static str, Value); 3] {
+    [
+        (
+            SessionBundle::NAME,
+            json!({"session_id": "none", "dry_run": true}),
+        ),
+        (
+            SessionBundleRead::NAME,
+            json!({"name": "a.imperium-session", "offset": 0, "len": 1}),
+        ),
+        (
+            SessionBundleRemove::NAME,
+            json!({"name": "a.imperium-session"}),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn a_bundle_is_refused_over_loopback_tcp() {
+    let daemon = daemon();
+    for (method, params) in bundle_calls() {
+        let refused = call(&mut other(&daemon), method, params).await;
+        assert_refused(&refused, method);
+    }
+}
+
+#[tokio::test]
+async fn a_bundle_is_refused_to_a_process_an_agent_started_and_not_to_the_user() {
+    let daemon = daemon();
+    for (method, params) in bundle_calls() {
+        {
+            let _machine = pretend(FakeMachine::at_the_terminal().marked());
+            let refused = call(&mut command(&daemon), method, params.clone()).await;
+            assert_refused(&refused, method);
+        }
+        let _machine = pretend(FakeMachine::at_the_terminal());
+        let admitted = call(&mut command(&daemon), method, params).await;
+        assert_admitted(&admitted, method);
+    }
+}
+
+/// Its scopes hold none of the methods (`tests/phone.rs`); the gate refuses it even if they did,
+/// on a server too.
+#[tokio::test]
+async fn a_bundle_is_refused_to_a_paired_phone() {
+    for server in [false, true] {
+        let daemon = daemon_with(|settings| settings.daemon.server = server);
+        let allowed = std::iter::once(Handshake::NAME)
+            .chain(bundle_calls().map(|(method, _)| method))
+            .collect();
+        let mut phone = handshaken(Connection::restricted(Arc::clone(&daemon.state), allowed));
+        for (method, params) in bundle_calls() {
+            let refused = call(&mut phone, method, params).await;
+            assert_refused(&refused, method);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_bundle_is_open_to_a_token_holder_over_the_remote_tls_listener() {
+    let daemon = daemon();
+    let mut remote = handshaken(Connection::new(Arc::clone(&daemon.state)).over_remote_tls());
+    for (method, params) in bundle_calls() {
+        let admitted = call(&mut remote, method, params).await;
+        assert_admitted(&admitted, method);
+    }
+    // The listener opens nothing else that is the user's own.
+    let refused = call(&mut remote, PhoneDevices::NAME, json!({})).await;
+    assert_refused(&refused, PhoneDevices::NAME);
+}
+
+/// On a server an agent's command cannot be told from a person, so it passes too.
+#[tokio::test]
+async fn a_bundle_is_open_to_a_token_holder_on_a_server() {
+    let daemon = daemon_with(|settings| settings.daemon.server = true);
+    for (method, params) in bundle_calls() {
+        let admitted = call(&mut other(&daemon), method, params).await;
+        assert_admitted(&admitted, method);
+    }
+}
+
+/// What `imperium env agent` widens with is refused to an agent's shell (PERSIST-28); `pause` is
+/// open (above).
+#[tokio::test]
+async fn the_cli_agent_changes_that_widen_are_the_users() {
+    let daemon = daemon();
+    let folder = tempfile::tempdir().unwrap();
+    let mut mine = user(&daemon);
+    let id = new_environment(&mut mine, folder.path()).await;
+    let agent = call(
+        &mut mine,
+        "environments.agent_create",
+        json!({"environment_id": id, "name": "Helper"}),
+    )
+    .await
+    .expect("the user adds an agent");
+    let which = json!({"environment_id": id, "agent_id": agent["id"]});
+
+    for (method, params) in [
+        (
+            "environments.agent_update",
+            json!({"environment_id": id, "agent_id": agent["id"], "permission_mode": "full"}),
+        ),
+        (
+            "environments.agent_note_write",
+            json!({"environment_id": id, "agent_id": agent["id"], "text": "x"}),
+        ),
+        ("environments.agent_notes_clear", which.clone()),
+    ] {
+        let refused = call(&mut other(&daemon), method, params).await;
+        assert_refused(&refused, method);
+    }
+    if let Some(session_id) = agent["session_id"].as_str() {
+        let send = json!({"session_id": session_id, "text": "do it"});
+        let refused = call(&mut other(&daemon), "session.send", send).await;
+        assert_refused(&refused, "session.send");
+    }
+}
+
+#[tokio::test]
+async fn an_ask_rule_that_replaces_a_saved_deny_is_the_users() {
+    let daemon = daemon();
+    let mut mine = user(&daemon);
+    let rule = |action: &str| json!({"rule": {"tool": "run_command", "pattern": "make *", "action": action}});
+    call(&mut mine, "permissions.add_rule", rule("deny"))
+        .await
+        .expect("the user denies it");
+    let refused = call(&mut other(&daemon), "permissions.add_rule", rule("ask")).await;
+    assert_refused(&refused, "permissions.add_rule");
+    call(&mut mine, "permissions.add_rule", rule("ask"))
+        .await
+        .expect("the user may soften it");
+}
+
+#[tokio::test]
+async fn a_session_that_runs_without_asking_is_steered_by_the_user_alone() {
+    let daemon = daemon();
+    let folder = tempfile::tempdir().unwrap();
+    let mut mine = user(&daemon);
+    let session = new_session(&mut mine, folder.path()).await;
+    call(
+        &mut mine,
+        "session.control",
+        json!({"session_id": session, "action": "set_permission_mode", "permission_mode": "full"}),
+    )
+    .await
+    .expect("the user chooses full");
+    for (method, params) in [
+        (
+            "session.send",
+            json!({"session_id": session, "text": "go on"}),
+        ),
+        (
+            "workflows.run",
+            json!({"session_id": session, "workflow": "std:none"}),
+        ),
+    ] {
+        let refused = call(&mut other(&daemon), method, params).await;
+        assert_refused(&refused, method);
+    }
+}
+
+#[tokio::test]
+async fn a_paired_phone_that_may_send_keeps_sending_in_a_mode_that_does_not_ask() {
+    let daemon = daemon();
+    let folder = tempfile::tempdir().unwrap();
+    let mut mine = user(&daemon);
+    let session = new_session(&mut mine, folder.path()).await;
+    let send = json!({"session_id": session, "text": "go on"});
+    for mode in ["accept_edits", "auto", "full"] {
+        call(
+            &mut mine,
+            "session.control",
+            json!({"session_id": session, "action": "set_permission_mode", "permission_mode": mode}),
+        )
+        .await
+        .expect("the user chooses the mode");
+        let mut phone = handshaken(Connection::restricted(
+            Arc::clone(&daemon.state),
+            vec![Handshake::NAME, "session.send"],
+        ));
+        let sent = call(&mut phone, "session.send", send.clone()).await;
+        assert_admitted(&sent, &format!("a paired phone in {mode}"));
+        let refused = call(&mut other(&daemon), "session.send", send.clone()).await;
+        assert_refused(&refused, &format!("a token holder in {mode}"));
+    }
+}
+
+// runs and messages that would go on in a mode that asks nobody
+
+/// Without a starting session a run takes the default mode with the caller's own words, so in a
+/// mode that runs calls unasked only the user starts one. Stopping a run stays open.
+#[tokio::test]
+async fn a_run_without_a_starter_in_an_unasked_mode_is_the_users() {
+    let daemon =
+        daemon_with(|settings| settings.permissions.mode = imperium_api::PermissionMode::Full);
+    let project = tempfile::tempdir().unwrap();
+    let params = json!({"workflow": "none", "project_dir": project.path()});
+    // The built-in Home environment is there from the start.
+    let ids = || -> Vec<String> {
+        let all = daemon.state.environments().list();
+        all.into_iter().map(|env| env.id).collect()
+    };
+    let before = ids();
+    let refused = call(&mut other(&daemon), "workflows.run", params.clone()).await;
+    assert_refused(&refused, "a run in full mode");
+    assert_eq!(
+        ids(),
+        before,
+        "the folder's temporary environment is not left"
+    );
+    let admitted = call(&mut user(&daemon), "workflows.run", params).await;
+    assert_admitted(&admitted, "the user's own run");
+    let stopped = call(
+        &mut other(&daemon),
+        "workflows.stop",
+        json!({"session_id": "none"}),
+    )
+    .await;
+    assert_admitted(&stopped, "stopping only narrows");
+}
+
+/// A turn's cap sets the mode to `ask` and gives it back when the turn ends: what is queued
+/// meanwhile runs in the mode given back, so the gate goes on judging that one.
+#[tokio::test]
+async fn a_capped_turn_does_not_open_a_full_mode_session() {
+    let daemon = daemon();
+    let project = tempfile::tempdir().unwrap();
+    let created = call(
+        &mut user(&daemon),
+        "session.create",
+        json!({"project_dir": project.path()}),
+    )
+    .await
+    .unwrap();
+    let id = created["session_id"].as_str().unwrap().to_owned();
+    let session = daemon.state.session(&id).unwrap();
+    session.set_permission_mode(imperium_api::PermissionMode::Full);
+    let cap = crate::permissions::TurnCap::apply(&session).unwrap();
+    assert_eq!(session.permission_mode(), imperium_api::PermissionMode::Ask);
+    assert!(daemon.state.session_reaches_further(&id));
+    let refused = call(
+        &mut other(&daemon),
+        "session.send",
+        json!({"session_id": id, "text": "go", "mode": "queue"}),
+    )
+    .await;
+    assert_refused(&refused, "a message queued behind a capped turn");
+    drop(cap);
+    session.set_permission_mode(imperium_api::PermissionMode::Default);
+    assert!(!daemon.state.session_reaches_further(&id));
+}
+
+/// What an agent starts takes the agent's own fixed mode where that is the stricter one.
+#[test]
+fn a_launched_session_keeps_the_agents_fixed_mode() {
+    use imperium_api::PermissionMode::{Ask, Default};
+    let daemon = daemon();
+    let folder = tempfile::tempdir().unwrap();
+    let (env, _) = daemon
+        .state
+        .environments()
+        .for_folder_marked(&folder.path().to_string_lossy(), true, None)
+        .unwrap();
+    let environments = daemon.state.environments();
+    let agent = environments.add_agent(&env.id, "Planner", None).unwrap();
+    let mode =
+        || crate::project_agent::launched_mode(&daemon.state, Some(&env.id), Some(&agent.id));
+    for (fixed, launched) in [("ask", Ask), ("full", Default), ("accept_edits", Default)] {
+        environments
+            .set_agent_run_settings(&env.id, &agent.id, Some(Some(fixed.into())), None)
+            .unwrap();
+        assert_eq!(mode().unwrap(), launched, "{fixed}");
     }
 }

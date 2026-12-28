@@ -4,8 +4,8 @@ Role: shared. Lane: core. Load when: writing or reviewing C# code.
 
 ## Paradigm
 
-- Object-oriented with cohesive types, interfaces at boundaries and composition, per the [language defaults](${CLAUDE_PLUGIN_ROOT}/skills/coding/conventions.md#language-defaults); use records, pattern matching and LINQ for functional data transformation.
-- Use the [object-oriented](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/object-oriented.md) guide; Unity DOTS code follows the [data-oriented rules](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/data-oriented.md#c-unity-dots).
+- Object-oriented with cohesive types, interfaces at boundaries and composition, per the [language defaults](../conventions.md#language-defaults); use records, pattern matching and LINQ for functional data transformation.
+- Use the [object-oriented](../patterns/object-oriented.md) guide; Unity DOTS code follows the [data-oriented rules](../patterns/data-oriented.md#c-unity-dots).
 
 ## Conventions
 

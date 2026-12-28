@@ -3,13 +3,21 @@ use super::*;
 mod chunks;
 mod controls;
 mod harness;
+mod hooked;
+mod ratio_agents;
+mod remote;
 mod report;
 mod resume;
 mod retry;
 mod spawn;
+mod takeover;
 mod task;
 
-pub(crate) use resume::{cancel_subagent, resume_subagent, resume_subagent_as};
+pub(super) use hooked::TurnSpawns;
+
+pub(crate) use resume::{
+    cancel_subagent, resume_subagent, resume_subagent_as, resume_subagent_held,
+};
 pub(super) use retry::named_agent;
 
 use retry::{Retry, run_escalating};
@@ -20,7 +28,7 @@ impl Agent {
     /// frame whose call is starting it (Imperium's own record of that frame, never what the
     /// program supplied), else this agent's own: its tools, whether anyone
     /// attends, and the caps of the session's harness when this is its root agent.
-    fn delegation_scope(&self) -> ::ratio::frame::Scope {
+    pub(in crate::agent) fn delegation_scope(&self) -> ::ratio::frame::Scope {
         if let Some(scope) = &self.dispatch_scope {
             return (**scope).clone();
         }
@@ -77,12 +85,28 @@ impl Agent {
         brief: String,
         task_id: &str,
         retry: Option<Retry>,
+        slot: Option<crate::workflow_run::WorkflowSlot>,
     ) {
         let spawned = json!({"task_id": task_id, "brief": brief, "model": agent.model.spec});
         // Each subagent is its own task, so subagents run in parallel across the runtime's threads.
         let end = Abandonment::of(&agent);
-        let handle = tokio::spawn(end.or(run_escalating(agent, brief, spawned, retry)));
+        let run = end.or(run_escalating(agent, brief, spawned, retry));
+        let handle = tokio::spawn(async move {
+            // A workflow run's agent counts against its cap for as long as it runs.
+            let _slot = slot;
+            run.await
+        });
         self.tasks.insert(task_id.to_string(), handle);
+        // Spawned while its run was being stopped: it is cancelled like the others.
+        if self
+            .shared
+            .controls
+            .workflow
+            .get()
+            .is_some_and(|run| run.halted())
+        {
+            self.shared.controls.abandon(task_id);
+        }
         self.pausable_tasks.insert(task_id.to_string());
     }
 
@@ -169,9 +193,11 @@ impl Shared {
     /// no task of theirs asks for an exception; a subagent's own is in its record
     /// ([`Shared::keeps_agent_off`]).
     pub(crate) fn keeps_off(&self, model: &str) -> bool {
-        if !self.local_session() {
-            return false;
-        }
+        self.local_session() && self.is_hosted(model)
+    }
+
+    /// Whether `model` (a table id or spec) runs on someone else's machine.
+    fn is_hosted(&self, model: &str) -> bool {
         match self
             .catalog
             .iter()
@@ -185,11 +211,31 @@ impl Shared {
         }
     }
 
+    /// Why the session may not switch to `target` now: it is local and a subagent the user did
+    /// not pick a model for still runs on a hosted one.
+    pub(crate) fn hosted_subagent_in_the_way(&self, target: &ResolvedModel) -> Option<String> {
+        if !target.local {
+            return None;
+        }
+        self.agents
+            .list()
+            .into_iter()
+            .find(|running| {
+                running.agent_id != ROOT_AGENT
+                    && running.status == AgentStatus::Running
+                    && self.is_hosted(&running.model)
+                    && !self.agents.chose(&running.agent_id, &running.model)
+            })
+            .map(|running| format!("{} ({})", running.agent_id, running.model))
+    }
+
     /// Whether nothing new may go to subagent `id`, which runs on `model`, as of now.
     pub(crate) fn keeps_agent_off(&self, id: &str, model: &str) -> bool {
         self.keeps_off(model) && !self.agents.chose(id, model)
     }
 }
+
+pub(crate) use ratio_agents::{report_schema_supported, unmatched_report};
 
 #[cfg(test)]
 mod label_tests {

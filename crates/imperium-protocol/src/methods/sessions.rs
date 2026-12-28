@@ -394,7 +394,7 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(
         optional,
-        type = "\"ask\" | \"default\" | \"auto\" | \"accept_edits\" | \"plan\" | \"full\""
+        type = "\"ask\" | \"default\" | \"auto\" | \"accept_edits\" | \"plan\" | \"dont_ask\" | \"full\""
     )]
     pub permission_mode: Option<String>,
     /// Whether the session's model can reason, so its effort applies (clients show the effort
@@ -486,6 +486,11 @@ pub struct SessionSummary {
     /// client makes it on the user's own connection. Absent from daemons that predate it.
     #[serde(default)]
     pub reaches_further: bool,
+    /// Set when `reaches_further` holds for the permission mode alone. A paired phone that may
+    /// send still steers such a session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub further_by_mode_only: Option<bool>,
     /// What the root agent runs: `{ name: "native" }` or the pinned package. Absent from
     /// daemons before 0.103.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -496,6 +501,23 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mode: Option<super::SessionMode>,
+    /// [`WORKFLOW_SESSION_KIND`](crate::methods::WORKFLOW_SESSION_KIND) for a workflow run; absent for
+    /// an ordinary session. A client lists a kind it does not know as a plain session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<String>,
+    /// The run, when the session is a workflow run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workflow: Option<crate::methods::WorkflowSummary>,
+    /// Set for a session made from a bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub imported_from: Option<super::ImportedFrom>,
+    /// Set while the conversation is on another computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub away: Option<super::SessionAway>,
 }
 
 /// Where a branched session came from.

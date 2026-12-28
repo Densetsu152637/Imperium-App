@@ -5,21 +5,28 @@
 #![warn(unreachable_pub)]
 
 mod caps;
+mod cas;
+pub mod codeq;
 mod command_shell;
 pub mod confine;
 mod control_text;
+pub mod diagnostics;
 mod edit_match;
 mod edit_result;
 mod exec;
 pub mod file_locks;
 mod files;
+pub mod hits;
 pub mod internal;
 mod invocation;
 #[cfg(feature = "test-support")]
 mod landlock_test;
+mod last_read;
 mod mentions;
+mod move_file;
 mod os_probe;
 mod processes;
+mod project_hooks;
 mod project_worktrees;
 mod remote_files;
 pub mod runtime;
@@ -38,6 +45,7 @@ pub use caps::{
     groups_changed as cap_groups_changed, install as install_cap_source, run_capped,
     start_supervised,
 };
+pub use cas::CasTool;
 pub use command_shell::{CommandShell, specs_for};
 pub use control_text::check_host_command;
 pub use exec::{SPAWNED_MARK, program, shell};
@@ -49,8 +57,10 @@ pub use landlock_test::landlock_test_can_run;
 pub use mentions::{
     FileMatch, FileSearch, MAX_MATCHES, find_files, fuzzy_score, mention_withheld, read_remote_file,
 };
+pub use move_file::{MAX_MOVE_ENTRIES, move_entries};
 pub use os_probe::{OsTierUnavailable, probe_landlock_tier, probe_os_tier, probe_os_tier_at};
 pub use processes::{Finished, Processes};
+pub use project_hooks::{ProjectHook, add_project_hook};
 pub use runtime::{ProcessRunner, ProcessSpec, Remote, RunOutput, Runner};
 pub use sandbox::{
     Sandbox, Throwaway, guard_from_commands, guard_from_commands_if_made, hide_from_os_sandbox,
@@ -66,3 +76,6 @@ pub use workspace::{
     no_host_processes_message, plain as plain_path,
 };
 pub use writer_trees::{WriterStart, WriterTrees};
+
+mod move_text;
+pub use move_text::{file_digest, move_text};

@@ -11,6 +11,18 @@ import { DEFAULT_SETTINGS, type AppSettings } from "./settings";
 import type { Field } from "./fields";
 import { GlassPreview } from "./GlassPreview";
 
+/** A field's default, as its control words it. */
+export function defaultText(field: Field): string {
+  const value = DEFAULT_SETTINGS[field.key];
+  const { control } = field;
+  if (control.type === "toggle") return value ? "On" : "Off";
+  if (control.type === "slider") return control.format(Number(value));
+  if (control.type === "select" || control.type === "swatches") {
+    return control.options.find((option) => option.value === value)?.label ?? String(value);
+  }
+  return String(value);
+}
+
 export function FieldRow({
   field,
   value,
@@ -26,7 +38,9 @@ export function FieldRow({
     <button className="ghost reset-link" onClick={() => onChange(field.key, DEFAULT_SETTINGS[field.key])} aria-label={`Reset ${field.label} to its default`}>
       Reset
     </button>
-  ) : null;
+  ) : (
+    <span className="settings-default">Default: {defaultText(field)}</span>
+  );
   return (
     <Row label={field.label} description={field.description} badge={badge}>
       {control.type === "toggle" && (
@@ -49,7 +63,6 @@ export function FieldRow({
               role="radio"
               aria-checked={value === option.value}
               aria-label={option.label}
-              title={option.label}
               className={`swatch${value === option.value ? " selected" : ""}`}
               style={{ "--swatch": option.color, ...(option.fill ? { "--swatch-fill": option.fill } : {}) } as CSSProperties}
               onClick={() => onChange(field.key, option.value as never)}

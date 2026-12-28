@@ -386,6 +386,35 @@ impl BrowserService {
         }
     }
 
+    /// The user clears the shared profile: every open browser closes, the shared process ends
+    /// and its folder is deleted.
+    pub async fn clear_shared(&self) -> Result<(), String> {
+        let instances: Vec<_> = locked(&self.inner.slots)
+            .iter()
+            .filter_map(|slot| slot.instance.upgrade())
+            .collect();
+        for instance in instances {
+            if let Some(mut browser) = instance.lock().await.take() {
+                browser.close_now();
+            }
+        }
+        let _placing = self.inner.launching.lock().await;
+        let removed: Vec<Entry> = {
+            let mut hosts = locked(&self.inner.hosts);
+            let (gone, kept) = std::mem::take(&mut *hosts)
+                .into_iter()
+                .partition(|entry| entry.key == HostKey::Shared);
+            *hosts = kept;
+            gone
+        };
+        let folder = self.inner.profile_dir(&HostKey::Shared);
+        if !end_entries(removed).await || !self.inner.retirements.ready(&folder).await {
+            return Err("the browser is still running; try again".into());
+        }
+        self.inner.retirements.remove(folder).await;
+        Ok(())
+    }
+
     /// `end_session` for a caller that is not async: on the runtime if there is one, else
     /// finished before this returns.
     pub fn end_session_detached(self: &Arc<Self>, session_id: &str, delete_profile: bool) {
@@ -1501,7 +1530,8 @@ mod tests {
         // Positive control: a download A's own page starts is A's.
         a.open(&format!("{base}/link"), false).await.unwrap();
         a.click("#dl").await.unwrap();
-        let notices = a.notices().await;
+        // The browser reports it a moment after the click, later on a busy machine.
+        let notices = notices_until_file(&mut a).await;
         assert!(
             notices
                 .iter()

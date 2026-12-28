@@ -36,6 +36,8 @@ pub struct ProgramTool {
 /// A package ready to run.
 #[derive(Debug, Clone)]
 pub struct Program {
+    /// Tuned values the root turn runs with: only a candidate being evaluated has any.
+    pub overlay: Option<Arc<::ratio::overlay::ApprovedOverlay>>,
     /// The qualified name (`user:consul`).
     pub name: String,
     /// The `version` of its `meta`, when it has one.
@@ -45,6 +47,10 @@ pub struct Program {
     /// The closure hash (the package with everything it imports), in hexadecimal.
     pub closure_hash: String,
     pub prepared: Arc<Prepared>,
+    /// The load `prepared` came from, which a turn composes its declared packages with.
+    pub(super) loaded: Arc<::ratio::Loaded>,
+    /// Where the packages the user's settings name are loaded from, when the host has one.
+    pub(super) registry: Option<super::declared::Declarable>,
     /// Every built-in that makes an effect, by name, over the whole program (imports included).
     pub effects: BTreeSet<String>,
     /// The harnesses declared with `tool`, over the whole program, in source order.
@@ -63,9 +69,16 @@ pub struct Program {
     /// Ratio 0.7.0: an entry is found in the package's own modules (`Prepared::find_in`), so
     /// an imported package's item of the same module path and name never stands in for it.
     pub turn_problem: Option<String>,
+    /// The profile hooks of the entry module ([`super::hooks`]).
+    pub hooks: super::hooks::Hooks,
 }
 
 impl Program {
+    /// The registry `meta.harness` packages named by settings are loaded from.
+    pub fn declare_from(&mut self, registry: super::declared::Declarable) {
+        self.registry = Some(registry);
+    }
+
     /// The `@turn` entry, as the evaluation starts it, and the origin its frame carries.
     pub fn turn_entry(&self) -> Option<(Entry, FrameOrigin)> {
         self.entry_of(self.turn.as_ref()?)
@@ -116,14 +129,14 @@ fn error(name: &str, problems: impl IntoIterator<Item = String>) -> ProgramError
 }
 
 /// The names of the built-ins with effects in a lowered program: every effect node's built-in.
-fn effects_of(program: &::ratio::ir::Program) -> BTreeSet<String> {
+pub(super) fn effects_of(program: &::ratio::ir::Program) -> BTreeSet<String> {
     // The IR's debug form names every effect node as `Effect { builtin: "<name>", .. }`; reading
     // it keeps this independent of the IR's expression forms, which change between releases.
     quoted_after(&format!("{program:?}"), EFFECT_NODE).collect()
 }
 
 /// How the IR's debug form writes an effect node, up to its built-in's name.
-const EFFECT_NODE: &str = "Effect { builtin: \"";
+pub(super) const EFFECT_NODE: &str = "Effect { builtin: \"";
 
 /// Where the IR's debug form writes the name of an engine's tool: in a tool set or typed as one,
 /// and as the fixed first argument of `tools.call_tool`.
@@ -133,7 +146,7 @@ const TOOL_NAMES: [&str; 2] = [
 ];
 
 /// The modules whose built-ins act outside the program.
-const ACTING: [&str; 7] = [
+pub(super) const ACTING: [&str; 7] = [
     "tools.",
     "model.",
     "agents.",
@@ -145,7 +158,10 @@ const ACTING: [&str; 7] = [
 
 /// Each text in `debug` that follows `marker` up to the closing quote. The debug form escapes the
 /// quotes in a program's own strings, so none of those reads as a marker that ends in one.
-fn quoted_after<'a>(debug: &'a str, marker: &'a str) -> impl Iterator<Item = String> + 'a {
+pub(super) fn quoted_after<'a>(
+    debug: &'a str,
+    marker: &'a str,
+) -> impl Iterator<Item = String> + 'a {
     debug.match_indices(marker).filter_map(move |(at, _)| {
         let rest = &debug[at + marker.len()..];
         rest.find('"').map(|end| rest[..end].to_owned())
@@ -153,7 +169,7 @@ fn quoted_after<'a>(debug: &'a str, marker: &'a str) -> impl Iterator<Item = Str
 }
 
 /// The items that `debug`, an item's debug form, refers to.
-fn references(debug: &str) -> impl Iterator<Item = ItemId> + '_ {
+pub(super) fn references(debug: &str) -> impl Iterator<Item = ItemId> + '_ {
     const MARKER: &str = "ItemId { module: ";
     debug.match_indices(MARKER).filter_map(|(at, _)| {
         let rest = &debug[at + MARKER.len()..];
@@ -166,7 +182,9 @@ fn references(debug: &str) -> impl Iterator<Item = ItemId> + '_ {
 }
 
 /// Every lowered item of `program`, by its id.
-fn items(program: &::ratio::ir::Program) -> impl Iterator<Item = (ItemId, &::ratio::ir::Item)> {
+pub(super) fn items(
+    program: &::ratio::ir::Program,
+) -> impl Iterator<Item = (ItemId, &::ratio::ir::Item)> {
     (0u32..).zip(&program.modules).flat_map(|(module, m)| {
         (0u32..)
             .zip(&m.items)
@@ -239,6 +257,14 @@ pub fn compile(registry: &dyn Registry, name: &str) -> Result<Program, ProgramEr
         .map_err(|e| error(name, [format!("not a package name: {e}")]))?;
     let builtin = StdRegistry::embedded();
     let loaded = ::ratio::Loader::new(registry, &builtin).load(&qualified);
+    compile_loaded(&loaded, name)
+}
+
+/// [`compile`] for a package already loaded, as a candidate patch gives one.
+pub(super) fn compile_loaded(
+    loaded: &::ratio::Loaded,
+    name: &str,
+) -> Result<Program, ProgramError> {
     if !loaded.is_clean() {
         let mut problems: Vec<String> =
             loaded.diagnostics.iter().map(ToString::to_string).collect();
@@ -250,7 +276,7 @@ pub fn compile(registry: &dyn Registry, name: &str) -> Result<Program, ProgramEr
         }
         return Err(error(name, problems));
     }
-    let checked = ::ratio::check(&loaded);
+    let checked = ::ratio::check(loaded);
     if !checked.is_clean() {
         return Err(error(
             name,
@@ -261,7 +287,7 @@ pub fn compile(registry: &dyn Registry, name: &str) -> Result<Program, ProgramEr
                 .map(ToString::to_string),
         ));
     }
-    let program = ::ratio::lower(&loaded, &checked).map_err(|e| error(name, [e.to_string()]))?;
+    let program = ::ratio::lower(loaded, &checked).map_err(|e| error(name, [e.to_string()]))?;
     let prepared = ::ratio::prepare(&program).map_err(|e| error(name, [e.to_string()]))?;
     let index = program.packages.iter().position(|p| p.name == name);
     let prompts = index
@@ -312,7 +338,16 @@ pub fn compile(registry: &dyn Registry, name: &str) -> Result<Program, ProgramEr
     let turn = entry("turn");
     let task = entry("task");
     let turn_problem = None;
+    let at = turn
+        .as_ref()
+        .or(task.as_ref())
+        .map_or("main.ratio", |(path, _)| path.as_str());
+    let hooks =
+        super::hooks::load(&program, &prepared, name, at).map_err(|why| error(name, [why]))?;
     Ok(Program {
+        loaded: Arc::new(loaded.clone()),
+        registry: None,
+        overlay: None,
         name: name.to_owned(),
         version,
         hash: package.hash_hex(),
@@ -325,6 +360,7 @@ pub fn compile(registry: &dyn Registry, name: &str) -> Result<Program, ProgramEr
         turn,
         task,
         turn_problem,
+        hooks,
     })
 }
 

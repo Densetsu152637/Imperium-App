@@ -12,11 +12,16 @@
 
 #![warn(unreachable_pub)]
 
+mod auto_mode;
+/// Start at login.
+pub mod autostart;
 mod budgets;
 mod build_profile;
 mod cloud_endpoint;
+mod desktop_servers;
 mod endpoints;
 mod environment;
+pub mod hook_approvals;
 mod layers;
 mod limits;
 mod local_models;
@@ -26,6 +31,7 @@ mod paths;
 mod permissions;
 mod ratio_keys;
 mod registry;
+pub mod repository_trust;
 mod sealed;
 mod secret_owners;
 mod secrets;
@@ -37,6 +43,7 @@ mod settings;
 
 pub mod ssh_server;
 
+pub use auto_mode::{AutoClassifier, AutoModeLists, LIST_DEFAULTS, auto_rule_name};
 pub use budgets::{
     Budget, BudgetAction, BudgetScope, BudgetSettings, BudgetWindow, DEFAULT_THRESHOLDS, SOURCES,
     WeekStart, save_budgets,
@@ -79,6 +86,7 @@ pub use permissions::{
     AutoPermissionSettings, PermissionSettings, save_permission_lists, save_permissions,
 };
 pub use ratio_keys::ratio_key_names;
+pub use registry::set_eval_suite_pins;
 pub use registry::{
     LegacyWorktreeDir, NEVER_SYNC_ROOTS, RuleSpelling, SETTINGS, SYNC_UNITS, SetError, SettingDef,
     SettingKind, SettingState, SyncChange, SyncClass, SyncRule, SyncScope, SyncUnit, describe,
@@ -86,6 +94,9 @@ pub use registry::{
     set_user_settings, setting, sync_class, sync_direction, sync_unit, team_unit,
 };
 pub use sealed::{open_sealed, seal, write_sealed_file};
+mod push_seal;
+pub use desktop_servers::desktop_server_secret;
+pub use push_seal::{PushTitle, open_push, seal_push};
 pub use secret_owners::{
     CLOUD_KEY_SECRET, RESERVED_SECRET_PREFIX, SecretUser, cloud_secret, connector_owns,
     foreign_reference, reserved_secret,
@@ -115,13 +126,26 @@ pub use settings::{
     MediaSettings, MemorySettings, MemoryWrite, ModelPlacement, ModelSettings, NCM_DEFAULT_CONTEXT,
     NCM_ENDPOINT, NcmSettings, OFFICIAL_MARKETPLACE, OFFICIAL_MARKETPLACE_SOURCE,
     OpenAiApiSettings, PetSettings, PhoneSettings, PluginSettings, PolicySettings, Preference,
-    ProjectSettings, RatioAuthored, RatioContainedBudget, RatioLimits, RatioSecrets, RatioSettings,
-    RatioTrust, ResumeSettings, RoutingRule, RoutingSettings, RuntimeSettings, ScheduleSettings,
-    SecretRef, SessionSearchScope, SessionSettings, Settings, TerminalSettings, Tier,
-    TriggerSettings, VLLM_ENDPOINT, VllmSettings, VoiceSettings, VoiceStrength, VoiceTranscription,
-    WebSettings, WorkflowSettings, WorkspacesSettings, WorktreeCleanup, WorktreeLocation,
-    WorktreeMode, WorktreeSettings, WritePolicy, default_workspaces_root, is_local_endpoint,
-    moves_listener, same_marketplace_source,
+    ProjectSettings, ProviderTools, RatioAuthored, RatioContainedBudget, RatioLimits, RatioSecrets,
+    RatioSettings, RatioTrust, ResumeSettings, RoutingRule, RoutingSettings, RuntimeSettings,
+    ScheduleSettings, SecretRef, SessionSearchScope, SessionSettings, Settings, TerminalSettings,
+    Tier, TriggerSettings, VLLM_ENDPOINT, VllmSettings, VoiceSettings, VoiceStrength,
+    VoiceTranscription, WebSettings, WorkflowSettings, WorkspacesSettings, WorktreeCleanup,
+    WorktreeLocation, WorktreeMode, WorktreeSettings, WritePolicy, default_workspaces_root,
+    is_local_endpoint, moves_listener, same_marketplace_source,
+};
+pub use settings::{
+    BrowserCookies, BrowserSettings, CasToolSettings, EvalSettings, EvalSuitePins,
+    HandoverSettings, LOOKUP_SERVER_DEFAULT, McpBuiltinSettings, McpLookupSettings,
+    MediaSidecarSettings, PlanApproval, PlanSettings, ToolsSettings, UpdateChannel, UpdateSettings,
+    VideoSettings,
+};
+pub use settings::{
+    EditorLangSettings, EditorLanguageSettings, EditorServerSettings, EditorSettings,
+    HardwareLockMode, MemoryConsolidate, OnSave, PoolAvailability, PoolCountsAsLocal,
+    PoolDispatchSettings, PoolGpuUse, PoolSettings, PoolWorkerSettings, PoolWriters,
+    ProfileSettings, RustCheck, SchedulerSettings, SemanticHighlighting, VoiceEngine,
+    VoiceInputMode, VoiceInputSettings, VoiceSpeakSettings, WorkflowTriggers,
 };
 pub use settings::{
     GITHUB_TOKEN_SECRET, GithubTokenSource, REMOTE_TOKEN_SECRET, RemoteSettings, RemoteTlsInfo,
@@ -132,3 +156,16 @@ pub use settings::{
     local_search_engines,
 };
 pub use settings::{SuggestionCandidate, check_llama_server, default_suggestions, is_local_spec};
+
+mod sync_write;
+pub use settings::MemoryBranchWrites;
+pub use settings::MemoryCloud;
+mod relay_endpoint;
+pub use relay_endpoint::{CLOUD_HOST, DEFAULT_RELAY_HOST};
+mod team_overlay;
+pub use sync_write::{read_user_document, sync_row_id, sync_rule_id, write_sync_entry};
+pub use team_overlay::{
+    TEAM_PREVIOUS_FILE, TeamAccepted, TeamChange, TeamCopy, TeamMark, TeamOutcome, TeamRuleState,
+    apply_team, apply_team_file, classify_entry, is_rule_list, merged_entry, team_explain,
+    team_rules, team_warnings, unit_entries,
+};

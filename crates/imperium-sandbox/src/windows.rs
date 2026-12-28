@@ -207,13 +207,14 @@ fn is_run_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// Makes the profile `name` (or finds it) and closes the folder Windows gives it to its commands:
+/// Makes the profile `name` (or finds it, or remakes a half-made one) and closes the folder Windows gives it to its commands:
 /// it lies outside the run folder, and in the shared container it would outlive the run.
 fn make_profile(name: &str) -> io::Result<Sid> {
-    let package = appcontainer::make_profile(name, "Imperium throwaway sandbox")?;
+    let (package, folder) =
+        appcontainer::make_profile_with_folder(name, "Imperium throwaway sandbox")?;
     let package_text = package.to_text()?;
     let closed = user_only(&current_user_sid()?);
-    let mut pending = vec![appcontainer::profile_folder(&package)?];
+    let mut pending = vec![folder];
     while let Some(folder) = pending.pop() {
         if labels::access_of(&folder)?.contains(&package_text) {
             appcontainer::set_protected(&folder, &closed).map_err(io::Error::other)?;

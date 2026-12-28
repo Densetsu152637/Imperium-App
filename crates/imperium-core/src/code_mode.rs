@@ -78,7 +78,31 @@ pub fn runner(
             Some(Arc::new(imperium_script::Launcher::new(worker, workers)))
         })
         .clone()?;
-    Some(launcher)
+    Some(Arc::new(AfterLabels(launcher)))
+}
+
+/// Starts a program only once no folder labelling is under way (Windows), so the first program
+/// of a daemon waits for it instead of failing. The program's wall budget bounds the wait.
+#[derive(Debug)]
+struct AfterLabels(Arc<dyn imperium_script::ScriptRunner>);
+
+impl imperium_script::ScriptRunner for AfterLabels {
+    fn start<'a>(
+        &'a self,
+        code: &'a str,
+        limits: &'a imperium_script::Limits,
+    ) -> imperium_script::BoxFuture<
+        'a,
+        Result<Box<dyn imperium_script::ScriptProgram>, imperium_script::ScriptError>,
+    > {
+        Box::pin(async move {
+            #[cfg(windows)]
+            while labels::pending() {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            self.0.start(code, limits).await
+        })
+    }
 }
 
 /// The worker this daemon would start: `named` (`IMPERIUM_SCRIPT_WORKER`) when it is a file, else

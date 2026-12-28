@@ -1,5 +1,6 @@
 use super::pull_requests::forbidden;
 use super::*;
+use imperium_protocol::methods::{RemoteDisable, RemoteEnable, RemoteParams, RemoteStatus};
 
 /// The settings that are ways into this machine (the phone listener and the address a pairing QR
 /// code sends a phone to, the OpenAI-compatible API): only the user changes them through `config.set` ([`Connection::user_only`]), and nobody on a
@@ -21,6 +22,10 @@ pub(super) const WIDENING_SETTINGS: &[&str] = &[
     "permissions",
     "isolation",
     "mcp.trusted_projects",
+    // How many workflow runs spend and occupy the hardware at once.
+    "workflow.max_concurrent_runs",
+    // Whether runs spend again after a restart.
+    "workflow.resume_on_start",
     "extensions.plugin_dirs",
     "extensions.disabled_plugins",
     // Where searches and fetches go and what they may reach without asking.
@@ -34,6 +39,8 @@ pub(super) const WIDENING_SETTINGS: &[&str] = &[
     "ratio",
     "harness.select",
     "harness.offered",
+    "profile.select",
+    "profile.offered",
     "harness.settings",
     // Resource caps: a raised cap, `limits.mode` and the watchdog's switch are the user's own
     // call, never an agent's (its command carries the spawn mark, so it is not the user).
@@ -46,14 +53,19 @@ pub(super) const WIDENING_SETTINGS: &[&str] = &[
 ];
 
 /// The permission changes that are off until the user turns them on (the read-only command set,
-/// redirect targets, `accept_edits` commands, a classifier without refusals): `user_only` settings,
+/// redirect targets, `accept_edits` commands, a classifier without refusals, the classifier's
+/// version and whether it judges every command): `user_only` settings,
 /// so `config.set` of one from anyone but the user's own process (the MCP bridge, a harness client, an agent's command) is
 /// refused with `USER_ONLY_SETTING` (`-32013`), before the older widening gate looks at it.
 pub(super) const OPT_IN_SETTINGS: &[&str] = &[
     "permissions.read_only_commands",
     "permissions.check_redirect_targets",
     "permissions.accept_edits_commands",
+    "permissions.disable_bypass_mode",
+    "permissions.disable_auto_mode",
     "permissions.auto.flagged_model",
+    "permissions.auto.classifier",
+    "permissions.auto.classify_all_shell",
 ];
 
 /// Whether `key` is one of [`OPT_IN_SETTINGS`].
@@ -95,11 +107,175 @@ pub fn treat_every_caller_as_the_user_for_tests(on: bool) {
     EVERY_CALLER_IS_THE_USER.store(on, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// The answer to every `pool.*` call in a build without the machine pool; `None` for any other
+/// method.
+#[cfg(any(test, not(feature = "pool")))]
+fn not_in_this_build(method: &str) -> Option<ErrorObject> {
+    method.starts_with("pool.").then(|| {
+        let message = format!("{method} is not available in this build");
+        ErrorObject::new(codes::METHOD_NOT_FOUND, message)
+    })
+}
+
+/// Methods only a process of the user's own on the local socket may call, on a server nobody
+/// ([`Connection::user_only`]). The gate is applied by name before dispatch, so a method is
+/// gated from the day it is served; its handler may narrow it further, never widen it.
+pub(super) const USER_ONLY_METHODS: &[&str] = &[
+    "config.import",
+    "config.accept",
+    "config.decline",
+    "session.import",
+    "signing.pin",
+    "signing.pins",
+    "team.join",
+    "team.pull",
+    "team.leave",
+    "team.status",
+    "team.ignore",
+    "team.bind",
+    "team.push",
+    "system.handoff",
+    "handover.decide",
+    "remote.enable",
+    "remote.disable",
+    "remote.status",
+    "session.declassify_challenge",
+    "session.declassify",
+    "projects.trust",
+    "projects.untrust",
+    "permissions.trust",
+    "lang.open",
+    "lang.change",
+    "lang.did_save",
+    "lang.close",
+    "lang.resume",
+    "lang.keep_paused",
+    "lang.approve_program",
+    "lang.set_build_code",
+    "lang.consent",
+    "lang.completion",
+    "lang.hover",
+    "lang.actions",
+    "lang.format",
+    "lang.run_action",
+    "lang.semantic_tokens",
+    "memory.history",
+    "memory.show",
+    "memory.restore",
+    "memory.history_purge",
+    "memory.consolidate",
+    "memory.overlay_list",
+    "memory.overlay_apply",
+    "memory.overlay_drop",
+    "pool.dispatch_decide",
+    "pool.audit",
+    "lookup.install",
+    "lookup.remove",
+    "media.setup",
+    "voice.consent_grant",
+    "voice.consent_revoke",
+    "harnesses.evaluate",
+    "harnesses.evaluate_cancel",
+    "harnesses.suite_import",
+    "harnesses.promote_challenge",
+    "harnesses.promote",
+    "harnesses.revert",
+    "harnesses.range_grant",
+    "harnesses.range_revoke",
+    "browser.sites_revoke",
+    "browser.clear_data",
+];
+
+/// Methods that approve or widen, which a server's token holders may call too
+/// ([`Connection::user_only_widening`], never a paired phone).
+pub(super) const WIDENING_METHODS: &[&str] = &[
+    "permissions.scoped_set",
+    "permissions.approve_block",
+    "session.plan_review_respond",
+    "schedules.approve",
+    "schedules.kill_switch",
+    "scope.read",
+    "environments.delete_preview",
+    "runtime.whisper_install",
+    "runtime.whisper_update",
+];
+
+/// Methods a full-scope token may also call over the remote TLS listener or on a server
+/// ([`Connection::bundle_gate`]): the redacted export and moving a conversation between the
+/// user's own computers.
+pub(super) const REMOTE_USER_METHODS: &[&str] = &[
+    "config.export",
+    "handover.preview",
+    "handover.start",
+    "handover.status",
+    "handover.bring_back",
+    "handover.close",
+    "handover.branch_here",
+    "handover.hello",
+    "handover.put",
+    "handover.activate",
+    "handover.state",
+    "handover.cancel",
+    "handover.freeze",
+    "handover.read",
+    "handover.release",
+    "handover.unreturned",
+];
+
+/// On a server, pairing, listing and unpairing phones are the operator's, from its own shell.
+const OPERATOR_PHONE_METHODS: &[&str] = &["phone.pair", "phone.devices", "phone.revoke"];
+
 /// What a refused caller is told to do instead.
 const USE_YOUR_OWN: &str = "run the `imperium` command from your own terminal, or use the \
      desktop app";
 
 impl Connection {
+    /// The gate a method has by its name ([`USER_ONLY_METHODS`], [`WIDENING_METHODS`],
+    /// [`REMOTE_USER_METHODS`]), applied before its params are read. Other methods pass.
+    pub(super) fn method_gate(&self, method: &str) -> Result<(), ErrorObject> {
+        let what = format!("call {method}");
+        // Nobody is "the user" on a server: its operator settles hand-overs from its own shell.
+        if (method == "handover.decide" || OPERATOR_PHONE_METHODS.contains(&method))
+            && self.on_server()
+        {
+            self.operator_gate()
+        } else if USER_ONLY_METHODS.contains(&method) {
+            self.user_only(&what)
+        } else if WIDENING_METHODS.contains(&method) {
+            self.user_only_widening(false, &what)
+        } else if REMOTE_USER_METHODS.contains(&method) {
+            self.bundle_gate(&what)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// `handover.decide` on a server: the operator's local or SSH shell, never a remote token, a
+    /// phone, a forwarded socket or a process an agent ran.
+    fn operator_gate(&self) -> Result<(), ErrorObject> {
+        let operator = self.allowed.is_none()
+            && !self.remote_tls
+            && self
+                .peer
+                .is_some_and(|(pid, at)| crate::peer::may_operate(pid, at));
+        if operator {
+            Ok(())
+        } else {
+            Err(forbidden(
+                "only this server's operator, in the server's own shell, may do this",
+            ))
+        }
+    }
+
+    /// The user's own call, or on a server its operator's.
+    fn owner_or_operator(&self, what: &str) -> Result<(), ErrorObject> {
+        if self.on_server() {
+            self.operator_gate()
+        } else {
+            self.user_only(what)
+        }
+    }
+
     /// The `access` methods: `None` for a method of another group.
     ///
     /// Every one but `api.get` hands out or changes a way into this machine (a pairing code, a
@@ -111,32 +287,78 @@ impl Connection {
         c: &mut Dispatch<'_>,
     ) -> Option<Result<Value, ErrorObject>> {
         Some(match c.method {
-            PhonePair::NAME => call::<PhonePair>(c.params.take(), |params: PhonePairParams| {
-                self.user_only("pair a phone")?;
-                if params.new_certificate == Some(true) {
-                    self.state
-                        .regenerate_phone_certificate()
-                        .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
-                }
-                Ok(PhonePairResult {
-                    pairing: self.state.devices().new_code(),
-                    url: self.state.phone_url(),
-                    fingerprint: self.state.phone_fingerprint(),
-                    spki_sha256: self
-                        .state
-                        .phone_spki_sha256()
-                        .map(|spki| crate::tls_listener::normalise_fingerprint(&spki)),
+            PhonePair::NAME => {
+                // `noise` is the CLI's own addition to the parameters: it asks for what a
+                // version 2 pairing link needs. Only that caller is told the secret.
+                let noise = c
+                    .params
+                    .as_mut()
+                    .and_then(Value::as_object_mut)
+                    .and_then(|params| params.remove("noise"))
+                    == Some(Value::Bool(true));
+                call::<PhonePair>(c.params.take(), |params: PhonePairParams| {
+                    self.owner_or_operator("pair a phone")?;
+                    if self.on_server() && self.state.settings().phone.bind.is_none() {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            "the phone listener is off: set phone.bind in the server's \
+                             configuration file",
+                        ));
+                    }
+                    let scopes = crate::phone::pairing_scopes(params.scopes.as_deref())
+                        .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))?;
+                    if !noise && !crate::phone::code_may_grant(&scopes) {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            "these scopes are paired by the QR link only: `imperium phone pair \
+                             --qr`",
+                        ));
+                    }
+                    if params.new_certificate == Some(true) {
+                        self.state
+                            .regenerate_phone_certificate()
+                            .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
+                    }
+                    Ok(PhonePairResult {
+                        pairing: self.state.devices().new_code_for(scopes),
+                        url: self.state.phone_url(),
+                        fingerprint: self.state.phone_fingerprint(),
+                        spki_sha256: self
+                            .state
+                            .phone_spki_sha256()
+                            .map(|spki| crate::tls_listener::normalise_fingerprint(&spki)),
+                    })
                 })
-            }),
+                .and_then(|mut result| {
+                    if noise {
+                        let devices = self.state.devices();
+                        let key = devices
+                            .noise_key(self.state.secrets().as_ref())
+                            .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
+                        result["noise_key"] =
+                            Value::String(imperium_api::encoding::hex(&key.public().0));
+                        let secret = devices.new_secret();
+                        if let Some(offer) =
+                            crate::remote::link::pairing_offer(&self.state, &secret)
+                        {
+                            result["relay_addr"] = Value::String(offer.addr);
+                            result["relay_host"] = Value::String(offer.host);
+                            result["relay_ticket"] = Value::String(offer.ticket);
+                        }
+                        result["pair_secret"] = Value::String(secret);
+                    }
+                    Ok(result)
+                })
+            }
             PhoneDevices::NAME => call::<PhoneDevices>(c.params.take(), |_: PhoneDevicesParams| {
-                self.user_only("list the paired phones")?;
+                self.owner_or_operator("list the paired phones")?;
                 Ok(PhoneDevicesResult {
                     devices: self.state.devices().list(),
                 })
             }),
             PhoneRevoke::NAME => {
                 call::<PhoneRevoke>(c.params.take(), |params: PhoneRevokeParams| {
-                    self.user_only("unpair a phone")?;
+                    self.owner_or_operator("unpair a phone")?;
                     let found = self
                         .state
                         .devices()
@@ -160,98 +382,25 @@ impl Connection {
                 self.secret_write_gate(params.rotate, "read or rotate the API token")?;
                 crate::openai::token(&self.state, params)
             }),
+            RemoteEnable::NAME => call::<RemoteEnable>(c.params.take(), |_: RemoteParams| {
+                self.refuse_on_server("remote access")?;
+                self.user_only("turn remote access on")?;
+                crate::remote::enable(&self.state)
+            }),
+            RemoteDisable::NAME => call::<RemoteDisable>(c.params.take(), |_: RemoteParams| {
+                self.refuse_on_server("remote access")?;
+                self.user_only("turn remote access off")?;
+                crate::remote::disable(&self.state)
+            }),
+            RemoteStatus::NAME => call::<RemoteStatus>(c.params.take(), |_: RemoteParams| {
+                self.refuse_on_server("remote access")?;
+                self.user_only("read the state of remote access")?;
+                Ok(crate::remote::status(&self.state))
+            }),
             #[cfg(feature = "pool")]
             _ => return self.dispatch_pool(c),
             #[cfg(not(feature = "pool"))]
-            _ => return None,
-        })
-    }
-
-    /// The `pool.*` methods: `None` for any other. Each says who may send work to this machine or
-    /// take it from here, or lists that, so each is the user's own call ([`Self::user_only`]).
-    #[cfg(feature = "pool")]
-    fn dispatch_pool(&self, c: &mut Dispatch<'_>) -> Option<Result<Value, ErrorObject>> {
-        use std::net::{AddrParseError, SocketAddr};
-
-        use crate::pool::{self, PoolError};
-        use imperium_protocol::methods::{
-            PoolPairAccept, PoolPairAcceptResult, PoolPairBegin, PoolPairBeginResult, PoolPeers,
-            PoolPeersParams, PoolPeersResult, PoolRevoke, PoolRevokeResult,
-        };
-        let refused = |error: PoolError| {
-            let code = if error.is_the_callers() {
-                codes::INVALID_PARAMS
-            } else {
-                codes::INTERNAL_ERROR
-            };
-            ErrorObject::new(code, error.to_string())
-        };
-        let state = Arc::clone(&self.state);
-        Some(match c.method {
-            PoolPairBegin::NAME => {
-                call_later::<PoolPairBegin, _>(c.params.take(), c.later, |params| {
-                    let admitted = self.user_only("pair a computer");
-                    async move {
-                        admitted?;
-                        let not_an_address = |_: AddrParseError| {
-                            let message =
-                                "listen is not an address and port such as 192.168.1.20:7700";
-                            ErrorObject::new(codes::INVALID_PARAMS, message)
-                        };
-                        let listen = match params.listen {
-                            Some(listen) => Some(
-                                listen
-                                    .trim()
-                                    .parse::<SocketAddr>()
-                                    .map_err(not_an_address)?,
-                            ),
-                            None => None,
-                        };
-                        let code = pool::begin(&state, listen, pool::CODE_LIFETIME)
-                            .await
-                            .map_err(refused)?;
-                        Ok(PoolPairBeginResult {
-                            code: code.to_string(),
-                            expires_in_s: pool::CODE_LIFETIME.as_secs(),
-                            addresses: code.addresses.iter().map(ToString::to_string).collect(),
-                        })
-                    }
-                })
-            }
-            PoolPairAccept::NAME => {
-                call_later::<PoolPairAccept, _>(c.params.take(), c.later, |params| {
-                    let admitted = self.user_only("pair a computer");
-                    async move {
-                        admitted?;
-                        let peer = pool::accept(&state, &params.code).await.map_err(refused)?;
-                        Ok(PoolPairAcceptResult { peer })
-                    }
-                })
-            }
-            PoolPeers::NAME => call::<PoolPeers>(c.params.take(), |_: PoolPeersParams| {
-                self.user_only("list the paired computers")?;
-                let pool = pool::of(&state).map_err(refused)?;
-                Ok(PoolPeersResult {
-                    peers: pool.peers(),
-                    pairing_open: pool.pairing_open(),
-                })
-            }),
-            PoolRevoke::NAME => call_later::<PoolRevoke, _>(c.params.take(), c.later, |params| {
-                let admitted = self.user_only("unpair a computer");
-                async move {
-                    admitted?;
-                    let pool = pool::of(&state).map_err(refused)?;
-                    let revoked = pool
-                        .revoke(&params.id, params.right)
-                        .await
-                        .map_err(refused)?;
-                    Ok(PoolRevokeResult {
-                        found: revoked.found,
-                        peer_told: revoked.peer_told,
-                    })
-                }
-            }),
-            _ => return None,
+            method => return not_in_this_build(method).map(Err),
         })
     }
 
@@ -288,11 +437,21 @@ impl Connection {
     /// [`Self::user_only_widening`] for a call that starts or steers a turn in session `id`, when
     /// that session reaches further than a plain one
     /// ([`crate::DaemonState::session_reaches_further`]): a persistent or project agent's session,
-    /// one bound to an agent, or one in an environment whose own permissions allow more. A plain
-    /// session stays open, since every answer in it is the user's own.
+    /// one bound to an agent, one in an environment whose own permissions allow more, or one in
+    /// `accept_edits`, `auto` or `full`. A plain session stays open, since every answer in it is
+    /// the user's own. A paired phone that may send keeps sending where only the mode reaches
+    /// further.
     pub(super) fn steering_gate(&self, id: &str, what: &str) -> Result<(), ErrorObject> {
         if self.state.session_reaches_further(id) {
-            self.user_only_widening(false, what)?;
+            // A phone the user paired and allowed to send is the user: a permission mode does
+            // not take that away. Agents, bridged callers, mod pages and plain token holders
+            // are not paired devices.
+            let phone_may = self
+                .allowed
+                .as_ref()
+                .is_some_and(|methods| methods.contains(&SessionSend::NAME))
+                && self.state.further_by_mode_only(id);
+            self.user_only_widening(phone_may, what)?;
         }
         Ok(())
     }
@@ -313,6 +472,18 @@ impl Connection {
             return Ok(());
         }
         self.user_or_phone(phone_may, what)
+    }
+
+    /// The gate of `session.bundle` and of reading and deleting a bundle: what leaves is redacted
+    /// and previewed, so whoever holds a full-scope token may ask for it over the remote TLS
+    /// listener, where [`Self::user_only`] lets nobody in. Refused to a paired phone, to an
+    /// agent's process and over loopback TCP, which a mod's page can open. **On a server** an
+    /// agent's command cannot be told from a person, as in [`Self::user_only_widening`].
+    pub(super) fn bundle_gate(&self, what: &str) -> Result<(), ErrorObject> {
+        if self.allowed.is_none() && (self.remote_tls || self.on_server()) {
+            return Ok(());
+        }
+        self.user_only(what)
     }
 
     /// [`Self::user_only_widening`] for the options of an evaluation session, which a person logged
@@ -493,6 +664,48 @@ mod tests {
         }
     }
 
+    /// This crate's tests are built with the `pool` feature, so this looks at the answer itself;
+    /// `scripts/ci/default-build-pool.py` asks a daemon built without it.
+    #[test]
+    fn a_build_without_the_pool_says_so_for_every_pool_call() {
+        let names = include_str!("../../../imperium-protocol/snapshots/methods.txt");
+        let (pool, others): (Vec<&str>, Vec<&str>) = names
+            .lines()
+            .filter_map(|line| line.strip_prefix("method "))
+            .partition(|name| name.starts_with("pool."));
+        assert!(pool.contains(&"pool.worker.enable"), "{pool:?}");
+        for method in pool {
+            let error = not_in_this_build(method).expect(method);
+            assert!(
+                error.message.ends_with("is not available in this build"),
+                "{}",
+                error.message
+            );
+        }
+        for method in others {
+            assert_eq!(not_in_this_build(method), None);
+        }
+    }
+
+    /// Consolidating memory and deciding on a branch's waiting changes are the user's own calls,
+    /// so an agent cannot approve its own change over the token.
+    #[test]
+    fn memory_consolidation_and_overlays_are_refused_to_a_token_holder() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        let state = DaemonState::new(Paths::under(home.path()), settings, None);
+        let connection = Connection::new(state);
+        for method in [
+            "memory.consolidate",
+            "memory.overlay_list",
+            "memory.overlay_apply",
+            "memory.overlay_drop",
+        ] {
+            let refused = connection.method_gate(method).expect_err(method);
+            assert_eq!(refused.code, codes::FORBIDDEN, "{method}");
+        }
+    }
+
     /// `phone.public_url` is where a pairing QR code sends a phone, so only the user sets or
     /// unsets it: a loopback token holder and a paired phone get `-32005`, and nothing is saved.
     #[test]
@@ -622,6 +835,19 @@ mod tests {
         }
         for key in ["sessions.auto_archive_after_days", "sessions", "worktreesx"] {
             assert!(!user_only_class(key), "{key}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod profile_name_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_user_sets_the_profile_keys() {
+        for key in ["profile.select", "profile.offered"] {
+            assert!(imperium_policy::settings::user_only_class(key), "{key}");
+            assert!(widening_setting(key), "{key}");
         }
     }
 }

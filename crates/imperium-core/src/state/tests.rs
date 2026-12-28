@@ -44,15 +44,30 @@ fn downloads_follow_the_settings() {
     let site = || Some((folder.path().join("downloads"), workspace.clone()));
     // The defaults: the session's own folder, 25 MB, judged by the workspace.
     let state = state_with(home.path(), "");
-    let downloads = state.web_tools("s", site()).unwrap().downloads.unwrap();
+    let downloads = state
+        .web_tools("s", site(), false)
+        .unwrap()
+        .downloads
+        .unwrap();
     assert_eq!(downloads.dir, folder.path().join("downloads"));
     assert_eq!(downloads.max_bytes, 25 * 1024 * 1024);
     assert!(downloads.workspace.is_some());
     // No folder for the session (remote, read-only): no tool.
-    assert!(state.web_tools("s", None).unwrap().downloads.is_none());
+    assert!(
+        state
+            .web_tools("s", None, false)
+            .unwrap()
+            .downloads
+            .is_none()
+    );
     // 0 MB turns downloads off.
     let off = state_with(home.path(), "[web]\ndownload_max_mb = 0\n");
-    assert!(off.web_tools("s", site()).unwrap().downloads.is_none());
+    assert!(
+        off.web_tools("s", site(), false)
+            .unwrap()
+            .downloads
+            .is_none()
+    );
     // A folder the user chose replaces the default and is not judged by the workspace.
     let chosen = folder.path().join("mine");
     let toml = format!(
@@ -60,7 +75,11 @@ fn downloads_follow_the_settings() {
         chosen.display().to_string()
     );
     let own = state_with(home.path(), &toml);
-    let downloads = own.web_tools("s", site()).unwrap().downloads.unwrap();
+    let downloads = own
+        .web_tools("s", site(), false)
+        .unwrap()
+        .downloads
+        .unwrap();
     assert_eq!(downloads.dir, chosen);
     assert_eq!(downloads.max_bytes, 3 * 1024 * 1024);
     assert!(downloads.workspace.is_none());
@@ -549,12 +568,20 @@ fn tls_keys_and_transcripts_are_hidden_from_sandboxed_commands() {
         "sessions",
         "index",
         "attachments",
+        "exports",
         "logs",
         "imperium-core.log",
     ] {
         assert!(private.contains(&paths.data_dir().join(name)), "{name}");
     }
-    for name in ["sessions", "index", "attachments", "logs", "keys"] {
+    for name in [
+        "sessions",
+        "index",
+        "attachments",
+        "exports",
+        "logs",
+        "keys",
+    ] {
         assert!(paths.data_dir().join(name).is_dir(), "{name}");
     }
     // A session's own folders in these stay readable to its commands.
@@ -567,4 +594,18 @@ fn tls_keys_and_transcripts_are_hidden_from_sandboxed_commands() {
         );
     }
     imperium_tools::forget_daemon_paths(private.into_iter().chain(owned));
+}
+
+#[test]
+fn a_browser_opt_out_is_kept_in_the_session_record() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state_with(home.path(), "");
+    let record = state.meta_path("s1");
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(&record, r#"{"model":"m"}"#).unwrap();
+    state.record_browser_opt_out("s1").unwrap();
+    let meta: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    assert_eq!(meta["browser_off"], true);
+    assert_eq!(meta["model"], "m");
 }

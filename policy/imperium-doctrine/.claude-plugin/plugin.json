@@ -1,7 +1,7 @@
 {
   "name": "doctrine",
   "displayName": "Imperium Doctrine",
-  "version": "0.17.1",
+  "version": "0.19.0",
   "description": "Imperium Doctrine agent workflow for Claude Code: workflow skills, plugin agents with a leaf start hook, enforcement hooks (git guards, leaf-only push and spawn denial, root-only skill guard, root intake gate and per-prompt reminder, structured result gate, lesson capture), session-start workflow loading, root-only personality injection, and built-in workflow scripts for efficient agent swarms.",
   "author": {
     "name": "Nicholas Bisset"
@@ -50,6 +50,12 @@
       "description": "Optional personality file name from personalities/ (for example luxion.md). Applied to the main session only. Leave empty for none.",
       "default": ""
     },
+    "merge_evidence": {
+      "type": "string",
+      "title": "Merge evidence",
+      "description": "What an ordinary pull request into a release train needs before it merges: local-proof (default) or hosted-ci, which waits for the hosted gate. Leave empty for the default.",
+      "default": ""
+    },
     "workflowDir": {
       "type": "string",
       "title": "Workflow directory",
@@ -59,7 +65,7 @@
     "trimChars": {
       "type": "number",
       "title": "Tool output trim threshold",
-      "description": "Bash and PowerShell output longer than this many characters is saved to a file and shown to the agent as its head and tail plus the file path. 0 turns trimming off.",
+      "description": "Bash and PowerShell output longer than this many characters is saved to a file and shown to the agent as its head and tail plus the file path. Unset, the limit is 12000, and output over 4096 bytes is also indexed and excerpted. 0 turns both off.",
       "default": 12000,
       "min": 0
     }

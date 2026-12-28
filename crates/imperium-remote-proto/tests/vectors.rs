@@ -225,6 +225,9 @@ fn vectors() -> String {
         &push.encode(),
     );
 
+    let pool = sign::sign(&daemon, SignatureType::PoolDecision, b"pool-decision");
+    lines.push(("signature_pool-decision".into(), hex(&pool)));
+
     for ty in SignatureType::ALL {
         let name = format!("signature_{}", ty.label());
         assert!(
@@ -246,4 +249,31 @@ fn published_vectors_match() {
     let computed = vectors();
     let published = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
     assert_eq!(computed, published);
+}
+
+#[test]
+fn push_registration_messages_have_fixed_bytes() {
+    use imperium_remote_proto::control::PushPlatform;
+    let mut registered = vec![0x17];
+    registered.extend([7; 16]);
+    let mut unregister = vec![0x18];
+    unregister.extend([7; 16]);
+    for (message, bytes) in [
+        (
+            Control::PushRegister {
+                platform: PushPlatform::Fcm,
+                token: b"abc".to_vec(),
+            },
+            vec![0x16, 2, 0, 3, b'a', b'b', b'c'],
+        ),
+        (Control::PushRegistered { handle: [7; 16] }, registered),
+        (Control::PushUnregister { handle: [7; 16] }, unregister),
+    ] {
+        assert_eq!(message.encode(), bytes);
+        let decoded = imperium_remote_proto::control::LinkMessage::decode(&bytes).unwrap();
+        assert_eq!(decoded.encode(), bytes);
+    }
+    for bad in [&[0x16, 3, 0, 1, 1][..], &[0x16, 1, 0, 0], &[0x17, 1]] {
+        assert!(imperium_remote_proto::control::LinkMessage::decode(bad).is_err());
+    }
 }

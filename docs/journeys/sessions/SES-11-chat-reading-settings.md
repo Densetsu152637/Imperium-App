@@ -2,7 +2,7 @@
 
 Persona: reader who tunes how conversations look and behave; mouse and keyboard.
 Goal: set every Chat setting and see each take effect in a live session without reloading.
-Entry state: an open session containing a long Markdown reply with a table, a long code line (over 200 chars) and a tool output; Settings -> Chat open beside it (or reopen between checks).
+Entry state: an open session containing a long Markdown reply with a table, a long code line (over 200 chars) and a tool output; Settings -> General open beside it (or reopen between checks).
 Preconditions: F-DEV with such a transcript (the e2e fake daemon can script it).
 Replaces: none.
 

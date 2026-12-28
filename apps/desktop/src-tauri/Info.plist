@@ -4,6 +4,6 @@
 <dict>
   <!-- Merged into the app bundle's Info.plist by the Tauri bundler: macOS asks before push-to-talk first records. -->
   <key>NSMicrophoneUsageDescription</key>
-  <string>Imperium records your voice while you hold the push-to-talk key, to type what you say into the message box.</string>
+  <string>Imperium records your voice while you hold the push-to-talk key, or between two presses of it or of the microphone button, to type what you say into the message box.</string>
 </dict>
 </plist>

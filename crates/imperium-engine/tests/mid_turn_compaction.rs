@@ -22,6 +22,8 @@ const SUMMARY: &str = "Summary: the agent read a.txt several times.";
 #[derive(Default)]
 struct Fake {
     requests: Mutex<Vec<Value>>,
+    /// The summariser replies with nothing.
+    empty_summaries: bool,
 }
 
 impl Fake {
@@ -73,7 +75,7 @@ async fn serve(fake: Arc<Fake>, finish_on_summary: bool) -> String {
                 let reply = if is_summary(&body) {
                     format!(
                         "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-                        json!({"choices": [{"delta": {"content": SUMMARY}}]}),
+                        json!({"choices": [{"delta": {"content": if fake.empty_summaries { "" } else { SUMMARY }}}]}),
                         json!({"choices": [], "usage": {"prompt_tokens": 700, "completion_tokens": 40}})
                     )
                 } else if (summarised && finish_on_summary) || fake.turns().len() > 8 {
@@ -129,6 +131,12 @@ fn start_in(
         loop_guard: imperium_engine::LoopGuardConfig::off(),
         auto_compact_at,
         budget_gate,
+        // Task scopes (on by default since c62ee2707) would cull the repeated reads and add their
+        // four tools; this test is about the path without them.
+        harness: imperium_config::HarnessSettings {
+            task_scope: imperium_config::HarnessMode::Off,
+            ..Default::default()
+        },
         ..common::session_config(
             "s".into(),
             Workspace::new(dir).unwrap(),
@@ -254,10 +262,9 @@ async fn a_low_threshold_is_clamped_and_compaction_cannot_loop() {
     let url = serve(Arc::clone(&fake), false).await;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "word ".repeat(1_500)).unwrap();
-    const WINDOW: u64 = 15_000;
-    // 0.1 is clamped to 0.5 of the 15,000-token window (the built-in tools alone take about
-    // a third of the old 10,000-token window, and the knowledge questions that are always
-    // listed add to them, so a smaller one would leave nothing worth compacting).
+    const WINDOW: u64 = 16_000;
+    // 0.1 is clamped to 0.5 of the 16,000-token window (the system prompt and the built-in
+    // tools take about 6,200 tokens, so a smaller one would leave nothing worth compacting).
     let session = start_in(&url, dir.path(), Some(0.1), None, WINDOW);
 
     let events = turn(&session, "read a.txt until you are done").await;
@@ -474,4 +481,26 @@ async fn a_stop_during_a_compaction_sends_no_summary_request() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(fake.summaries(), 0);
     assert_eq!(fake.turns().len(), turns, "no call while stopped");
+}
+
+#[tokio::test]
+async fn an_empty_summary_is_asked_again_once_and_the_turn_goes_on() {
+    let fake = Arc::new(Fake {
+        empty_summaries: true,
+        ..Fake::default()
+    });
+    let url = serve(Arc::clone(&fake), false).await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "word ".repeat(1_500)).unwrap();
+    let session = start(&url, dir.path(), Some(0.85));
+
+    let events = turn(&session, "read a.txt until you are done").await;
+
+    // One retry, and never more than the turn's three summary calls.
+    assert!((2..=3).contains(&fake.summaries()), "{}", fake.summaries());
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, SessionEvent::TurnCompleted { .. }))
+    );
 }

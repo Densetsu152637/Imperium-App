@@ -127,7 +127,7 @@ export function ShortcutsSection({ settings, onChange }: { settings: AppSettings
                     {changed && (
                       <button
                         className="ghost reset-link"
-                        title={`Back to ${formatShortcut(action.default)}`}
+                        aria-label={`Reset ${action.label} to ${formatShortcut(action.default)}`}
                         onClick={() => onChange({ ...settings, shortcuts: withoutBinding(settings.shortcuts, action.id) })}
                       >
                         Reset

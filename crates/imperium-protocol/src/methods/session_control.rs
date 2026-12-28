@@ -64,6 +64,18 @@ pub struct BrowserControlResult {
 #[ts(export)]
 pub struct BrowserPage {
     pub url: String,
+    /// The page runs with the cookies shared between sessions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub shared_cookies: bool,
+    /// Set after a takeover or a cookie import.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub signed_in: bool,
+    /// Domains that have a cookie, names only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub cookie_sites: Vec<String>,
     pub title: String,
     pub screenshot: String,
     /// The tab this page is, as `browser_tabs` and `browser_switch` name it. Absent from a
@@ -186,6 +198,11 @@ impl Method for SessionControl {
 #[ts(export)]
 pub struct SessionControlParams {
     pub session_id: String,
+    /// For `add_directory`: the absolute path of the folder to open to this session's file
+    /// tools until it ends. Only the user's own process may ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub directory: Option<String>,
     /// `set_resume_policy` (with `resume_policy`, or none to use the default), `resume_now`,
     /// `watch` (with `repo` and `pull_request`), `unwatch`, `set_model` (with `model`, or none
     /// for `models.default`; refused while a turn runs), `set_effort` (with `effort`; applies
@@ -199,14 +216,23 @@ pub struct SessionControlParams {
     /// `unarchive` (resume an archived session), `stop` (halt the root and every subagent at
     /// their next safe point; queued messages wait; kept across restarts; see `work_stopped`),
     /// `resume` (continue a stopped session; not to be confused with `resume_now`, which ends
-    /// a usage-limit wait), or `set_harness` (with `harness`: `native`, a profile, a package or
+    /// a usage-limit wait), or `set_harness` (with `profile`, formerly `harness`: `native`, a profile, a package or
     /// a `.ratio` file; takes effect at the next turn, refused while a turn runs with `-32006`,
     /// the user's own call; added in 0.103), `release_on_idle` (the calling connection takes
     /// the session over as its task, as `session.create` `release_on_idle` does: for a client
-    /// that connected again; added in 0.110), or `set_mode` (with `mode`: `chat` or `code`; the
-    /// same switch seen as a mode; added in 0.120).
+    /// that connected again; added in 0.110), `set_mode` (with `mode`: `chat` or `code`; the
+    /// same switch seen as a mode; added in 0.120), or `cancel_turn` (end the running turn now,
+    /// where `stop` holds it: its open calls get a result, it ends with one `turn_failed` whose
+    /// `stopped` says who cancelled it, and the session takes its next message without a
+    /// `resume`; answered once the turn has ended, also when none was running; added in
+    /// 0.130), or `recover_previous` and
+    /// `recover_empty` (for a session that could not be loaded because its saved conversation
+    /// cannot be read; `session.list` shows it as `needs_attention` with the reason in
+    /// `status_detail`. The first opens the conversation's previous copy, the second starts
+    /// again with an empty conversation; neither deletes a file, and both are the user's own
+    /// call; added in 0.130).
     #[ts(
-        type = "\"set_resume_policy\" | \"resume_now\" | \"watch\" | \"unwatch\" | \"set_model\" | \"set_effort\" | \"set_permission_mode\" | \"compact\" | \"set_pinned\" | \"rename\" | \"archive\" | \"unarchive\" | \"stop\" | \"resume\" | \"set_harness\" | \"release_on_idle\" | \"set_mode\""
+        type = "\"set_resume_policy\" | \"resume_now\" | \"watch\" | \"unwatch\" | \"set_model\" | \"set_effort\" | \"set_permission_mode\" | \"compact\" | \"set_pinned\" | \"rename\" | \"archive\" | \"unarchive\" | \"stop\" | \"resume\" | \"set_harness\" | \"release_on_idle\" | \"set_mode\" | \"cancel_turn\" | \"recover_previous\" | \"recover_empty\" | \"add_directory\""
     )]
     pub action: String,
     #[serde(default)]
@@ -227,7 +253,7 @@ pub struct SessionControlParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(
         optional,
-        type = "\"ask\" | \"default\" | \"auto\" | \"accept_edits\" | \"plan\" | \"full\""
+        type = "\"ask\" | \"default\" | \"auto\" | \"accept_edits\" | \"plan\" | \"dont_ask\" | \"full\""
     )]
     pub permission_mode: Option<String>,
     /// For `set_pinned`: whether the session is pinned.
@@ -241,11 +267,24 @@ pub struct SessionControlParams {
     /// For `set_harness`: what the root agent runs from its next turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    #[serde(rename = "profile", alias = "harness")]
     pub harness: Option<String>,
     /// For `set_mode`: the mode the session runs from its next turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mode: Option<super::SessionMode>,
+    /// `set_model`: ask the hosted previous model for the summary, once.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub summarize_with_previous: bool,
+    /// `set_model`: only answer with what the switch would send.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub dry_run: bool,
+    /// The `dry_run` answer's token, for a hosted pick after local.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub preview_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -282,7 +321,7 @@ pub struct SessionControlResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(
         optional,
-        type = "\"ask\" | \"default\" | \"auto\" | \"accept_edits\" | \"plan\" | \"full\""
+        type = "\"ask\" | \"default\" | \"auto\" | \"accept_edits\" | \"plan\" | \"dont_ask\" | \"full\""
     )]
     pub permission_mode: Option<String>,
     /// For `set_model` and `set_effort`: whether the session's model can reason.
@@ -295,6 +334,14 @@ pub struct SessionControlResult {
     /// which measures it exactly and compacts the conversation then if it does not fit.
     #[serde(default)]
     pub context: Option<ContextFit>,
+    /// What a hosted model would be sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hosted_preview: Option<HostedPreview>,
+    /// What hosted models were sent so far.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<SentRecord>>")]
+    pub sent: Vec<SentRecord>,
 }
 
 /// A conversation measured against a model's context window, and any compaction it needed.
@@ -326,4 +373,59 @@ pub struct Compaction {
     pub summarised_messages: u32,
     /// The model that wrote the summary.
     pub summary_model: String,
+}
+
+/// `session.plan_review_respond`: approve, edit or reject the plan of a `plan_review_requested`
+/// event. The user's own call.
+#[derive(Debug)]
+pub struct SessionPlanReviewRespond;
+
+impl Method for SessionPlanReviewRespond {
+    const NAME: &'static str = "session.plan_review_respond";
+    type Params = SessionPlanReviewRespondParams;
+    type Result = Accepted;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SessionPlanReviewRespondParams {
+    pub session_id: String,
+    #[ts(type = "number")]
+    pub request_id: u64,
+    pub approved: bool,
+    /// The plan as the user edited it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plan: Option<String>,
+    /// What to change, when not approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub comment: Option<String>,
+}
+
+/// The answer to a `set_model` with `dry_run`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HostedPreview {
+    /// The confirmation the real call must carry.
+    pub token: String,
+    pub provider: String,
+    pub model: String,
+    /// What would leave, one sentence each.
+    #[serde(default)]
+    pub lines: Vec<String>,
+}
+
+/// What one hosted model was sent of this conversation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SentRecord {
+    pub provider: String,
+    pub model: String,
+    pub first_at: String,
+    pub last_at: String,
+    #[ts(type = "number")]
+    pub from_seq: u64,
+    #[ts(type = "number")]
+    pub to_seq: u64,
 }

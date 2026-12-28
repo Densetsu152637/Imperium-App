@@ -3,6 +3,98 @@ use std::path::{Path, PathBuf};
 use imperium_config::{Paths, Settings};
 use imperium_engine::KEYS_DIR;
 
+use super::DaemonState;
+
+/// The team layer's local file (accepted allows, ignored rules), in `<config>`.
+pub(crate) const TEAM_FILE: &str = "team.toml";
+
+/// Signers trusted when `require_signed` is on, in `<config>`.
+pub(crate) const SIGNERS_FILE: &str = "signers";
+
+/// The team repository checkout, in `<data>`.
+pub(crate) const TEAM_CHECKOUT_DIR: &str = "team";
+
+/// Sharing proposals (`proposals.json`), in `<data>`.
+pub(crate) const SYNC_DIR: &str = "sync";
+
+/// Bundle signing pins, in `<data>`.
+pub(crate) const SIGNING_PINS_FILE: &str = "signing-pins.json";
+
+/// Persistent agents' state, inbox and activity, in `<data>`.
+pub(crate) const AGENTS_DIR: &str = "agents";
+
+/// Persistent agents' notes, inside [`AGENTS_DIR`] so its guard covers them.
+#[allow(dead_code)]
+pub(crate) const AGENT_NOTES_DIR: &str = "agents/notes";
+
+/// The voice consent record, in `<data>`.
+pub(crate) const VOICE_CONSENT_FILE: &str = "voice-consent.json";
+
+/// Workflow run journals (caps, args, approval state), in `<data>`.
+pub(crate) const WORKFLOW_RUNS_DIR: &str = "workflow-runs";
+
+/// Harness candidates, evidence and promotions, in `<data>`.
+pub(crate) const HARNESS_CANDIDATES_DIR: &str = "harness-candidates";
+
+/// The harness candidates of an environment (or of the sessions in none).
+pub(crate) fn candidates_dir(paths: &Paths, environment_id: Option<&str>) -> PathBuf {
+    let name = match environment_id {
+        Some(id)
+            if id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) =>
+        {
+            id
+        }
+        _ => "no-environment",
+    };
+    paths.data_dir().join(HARNESS_CANDIDATES_DIR).join(name)
+}
+
+impl DaemonState {
+    /// A deleted environment takes its harness candidates with it; promoted versions live in
+    /// the user's own configuration.
+    pub(crate) fn forget_candidates(&self, environment_id: &str) {
+        let _ = std::fs::remove_dir_all(candidates_dir(&self.paths, Some(environment_id)));
+    }
+}
+
+/// The user's answers about language servers, in `<data>` (`lang::guard` reads and writes it).
+pub(crate) const LANG_APPROVALS_FILE: &str = "lsp-approvals.json";
+
+/// Project folder trust, permission-rule trust, hook and language-program approvals and
+/// browser site grants, in `<data>`: each is an approval the daemon reads back.
+pub(crate) const APPROVAL_FILES: [&str; 5] = [
+    "project-trust.json",
+    "permission-trust.json",
+    "hook-approvals.json",
+    LANG_APPROVALS_FILE,
+    "browser-sites.json",
+];
+
+/// Hand-over records, in `<data>`.
+pub(crate) const HANDOVER_DIR: &str = "handover";
+
+/// The user's own stores that no file tool writes and no command names unasked.
+fn guarded_stores(paths: &Paths) -> Vec<PathBuf> {
+    let config = [TEAM_FILE, imperium_config::TEAM_PREVIOUS_FILE, SIGNERS_FILE]
+        .map(|name| paths.config_dir().join(name));
+    let data = [
+        TEAM_CHECKOUT_DIR,
+        SYNC_DIR,
+        SIGNING_PINS_FILE,
+        AGENTS_DIR,
+        VOICE_CONSENT_FILE,
+        WORKFLOW_RUNS_DIR,
+        HARNESS_CANDIDATES_DIR,
+        HANDOVER_DIR,
+    ]
+    .into_iter()
+    .chain(APPROVAL_FILES)
+    .map(|name| paths.data_dir().join(name));
+    config.into_iter().chain(data).collect()
+}
+
 /// Asks the safety floor to guard the folders whose files the daemon runs or vouches for: the
 /// installed mods (an approval vouches for their files), the plugin folders (the user's own
 /// can carry hooks that rewrite calls) and the user's Ratio harnesses, the pinned policy packs in `<data>/packs`,
@@ -23,10 +115,15 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
         "mods",
         "plugins",
         "harnesses",
+        crate::eval::promote::VERSIONS_DIR,
     ] {
         refuse_writes_under(&paths.config_dir().join(folder));
     }
     refuse_writes_under(&paths.user_config_file());
+    for store in guarded_stores(paths) {
+        refuse_writes_under(&store);
+        imperium_policy::permissions::guard_commands_naming(&store);
+    }
     // `models.toml` is a full settings layer (hooks, MCP servers, plugin folders), `connectors.json`
     // can replace a catalogue connector's command, and personalities are instructions.
     refuse_writes_under(&paths.app_models_file());
@@ -52,6 +149,7 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
         "devices.json",
         "environments.json",
         "initiative.json",
+        "agent-starts.json",
         "schedules",
         "config-changes.json",
     ] {
@@ -60,9 +158,16 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
     // The paired computers and their rights: a write would be a pairing.
     #[cfg(feature = "pool")]
     refuse_writes_under(&paths.data_dir().join("pool"));
+    // Whether remote access is on, and which phones the relay must turn away.
+    refuse_writes_under(&paths.data_dir().join("remote"));
     // The signed-in browser profile (its cookies): no file tool reads or writes it, and a command
     // that names it asks every time.
     imperium_policy::permissions::refuse_access_under(&paths.browser_profile_dir());
+    // The history of memory (MG/5): it keeps what was forgotten, and a rewritten one could be
+    // restored as the user's own text.
+    imperium_policy::permissions::refuse_access_under(
+        &paths.data_dir().join("memory").join("history"),
+    );
     // The scope stores (tool results moved out of a conversation) and the key their files are
     // signed with: an agent that read one would pass by the labels recall checks, and one that
     // wrote one could make text of its own look trusted. A pattern, so the store of a session
@@ -70,6 +175,16 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
     imperium_policy::permissions::refuse_access_with(
         &paths.data_dir().join("sessions").join("*.scopes"),
         imperium_policy::permissions::SCOPE_STORE_ADVICE,
+    );
+    // A branch's waiting memory changes (MG/6): they become the user's memory when it is merged.
+    imperium_policy::permissions::refuse_access_under(
+        &paths.data_dir().join("sessions").join("*.memory"),
+    );
+    // The harnesses a session's model wrote: the daemon checked each version as it was stored, and
+    // reads it back as that version.
+    imperium_policy::permissions::refuse_access_with(
+        &paths.data_dir().join("sessions").join("*.harnesses"),
+        imperium_policy::permissions::AUTHORED_HARNESS_ADVICE,
     );
     imperium_policy::permissions::refuse_access_with(
         &paths.data_dir().join(KEYS_DIR),
@@ -81,6 +196,10 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
     // A command that names the harness folder asks too (`cp x <config>/harnesses/...`), as for
     // the runtimes below: the packages there run with the user's trust.
     imperium_policy::permissions::guard_commands_naming(&paths.config_dir().join("harnesses"));
+    // Promoted harness versions: applied only when they match the daemon's record.
+    let versions = paths.config_dir().join(crate::eval::promote::VERSIONS_DIR);
+    protect_dir(&versions);
+    imperium_policy::permissions::guard_commands_naming(&versions);
     // Pinned policy packs: agents read their files as instructions, so a write is always asked.
     protect_dir(&paths.data_dir().join("packs"));
     // Imperium Cloud's account record, local caps and catalogue: a write, or a command naming
@@ -131,11 +250,12 @@ pub(super) fn guard_plugin_dir(dir: &Path) {
 }
 
 /// What the daemon keeps for itself that no command may read: the sessions' transcripts with the
-/// index built from them, the users' attachments and the daemon's logs, then the keys it signs
+/// index built from them, the users' attachments, the session bundles and the daemon's logs, then the keys it signs
 /// its own files with, the TLS listeners' folders (their private keys) and the daemon's own log
 /// file.
 pub(super) fn daemon_private_paths(paths: &Paths) -> Vec<PathBuf> {
     let mut private = transcript_paths(paths);
+    private.push(paths.data_dir().join("memory").join("history"));
     private.extend(
         [KEYS_DIR, "tls", "phone-tls", "imperium-core.log"].map(|name| paths.data_dir().join(name)),
     );
@@ -149,7 +269,7 @@ pub(super) fn session_owned_parents(paths: &Paths) -> [PathBuf; 2] {
 }
 
 fn transcript_paths(paths: &Paths) -> Vec<PathBuf> {
-    ["sessions", "index", "attachments", "logs"]
+    ["sessions", "index", "attachments", "exports", "logs"]
         .map(|name| paths.data_dir().join(name))
         .into()
 }
@@ -239,5 +359,53 @@ pub(super) fn hide_credentials_from_os_tier(paths: &Paths, settings: &Settings) 
     imperium_tools::leave_writable_in_guards([
         settings.workspaces.root(paths),
         paths.data_dir().join("worktrees"),
+        // A confined language server builds into its cache.
+        paths.data_dir().join("lsp-cache"),
     ]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_guarded_stores_refuse_writes() {
+        let root = tempfile::tempdir().expect("a folder");
+        let paths = Paths::under(root.path());
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .expect("the default settings");
+        protect_extension_dirs(&paths, &settings);
+        assert!(imperium_policy::permissions::refused_write(
+            &paths
+                .data_dir()
+                .join(crate::lang::APPROVALS_FILE)
+                .to_string_lossy()
+        ));
+        let note = paths.data_dir().join(AGENT_NOTES_DIR).join("a1.json");
+        assert!(imperium_policy::permissions::refused_write(
+            &note.to_string_lossy()
+        ));
+        for team in [
+            paths.config_dir().join(TEAM_FILE),
+            paths.data_dir().join(TEAM_CHECKOUT_DIR),
+        ] {
+            assert!(guarded_stores(&paths).contains(&team), "{}", team.display());
+        }
+        let lang = paths.data_dir().join("lsp-approvals.json");
+        assert!(imperium_policy::permissions::refused_write(
+            &lang.to_string_lossy()
+        ));
+        let starts = paths.data_dir().join("agent-starts.json");
+        assert!(imperium_policy::permissions::refused_write(
+            &starts.to_string_lossy()
+        ));
+        for store in guarded_stores(&paths) {
+            let inside = store.join("x").to_string_lossy().into_owned();
+            assert!(
+                imperium_policy::permissions::refused_write(&inside),
+                "{inside}"
+            );
+        }
+    }
 }

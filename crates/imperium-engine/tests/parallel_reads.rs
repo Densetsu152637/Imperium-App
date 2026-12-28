@@ -1232,3 +1232,53 @@ async fn a_failing_web_fetch_among_overlapping_ones_is_reported_on_its_own_resul
         "{failed}"
     );
 }
+
+#[tokio::test]
+async fn a_read_only_command_runs_ahead_and_any_other_ends_the_run() {
+    let show = if cfg!(windows) {
+        "type a.txt"
+    } else {
+        "cat a.txt"
+    };
+    let calls = vec![
+        call("r1", "read_file", json!({"path": "b.txt"})),
+        call("c1", "run_command", json!({ "command": show })),
+        call("c2", "run_command", json!({"command": "mkdir made"})),
+    ];
+    // The read and the listed command wait for each other; the other command never gets here.
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let held = gate(move |_| {
+        let barrier = Arc::clone(&barrier);
+        Box::pin(async move {
+            barrier.wait().await;
+        })
+    });
+    let (fake, url) = serve_calls(calls).await;
+    let dir = tempfile::tempdir().unwrap();
+    files(dir.path());
+    let workspace = Workspace::new(dir.path())
+        .unwrap()
+        .with_permissions(Permissions::new(
+            // The user's own rules: one for every command is never applied.
+            rules(&[
+                (
+                    "run_command",
+                    show.split(' ').next().unwrap(),
+                    RuleAction::Allow,
+                ),
+                ("run_command", "mkdir", RuleAction::Allow),
+            ]),
+            rules(&[]),
+        ));
+    let session = start_gated(&url, workspace, 4, Some(held.clone()));
+    let mut events = session.subscribe();
+    session.send("go".into()).unwrap();
+    tokio::time::timeout(Duration::from_secs(60), to_the_end(&mut events))
+        .await
+        .expect("the listed command ran ahead with the read");
+    assert_eq!(held.entered.load(Ordering::SeqCst), 2);
+    let requests = fake.requests.lock().unwrap();
+    let results = tool_messages(&requests[1]);
+    assert!(results[1].1.contains("alpha"), "{results:?}");
+    assert!(dir.path().join("made").is_dir());
+}

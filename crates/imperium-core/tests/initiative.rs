@@ -104,6 +104,21 @@ async fn fake_model(log: Log, hold: Hold, hold_reports: Hold) -> String {
                         _ => text_body("Read it."),
                     }
                 } else if said.starts_with("Initiative review for the environment")
+                    && said.contains("You are Delegator")
+                {
+                    // Starts a subagent, then does not answer while the test holds it.
+                    if tools_since == 0 {
+                        call_body("spawn_agent", json!({"brief": "look around (part 0)"}))
+                    } else {
+                        for _ in 0..2400 {
+                            if !hold_reports.load(Ordering::SeqCst) {
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_millis(25)).await;
+                        }
+                        text_body("Waited.")
+                    }
+                } else if said.starts_with("Initiative review for the environment")
                     && said.contains("You are Stubborn")
                 {
                     // Does not answer while the test holds it, then, when its turn goes on, tries to
@@ -1264,6 +1279,21 @@ fn initiative_state(fixture: &Fixture, agent: &str) -> Value {
 }
 
 /// A fixture whose environment asks before reading anything, with a second agent that reads.
+/// The session of the review that is running: the only one in plan mode.
+async fn review_session(fixture: &Fixture) -> Arc<imperium_engine::Session> {
+    let mut found = None;
+    until("the review's session", || {
+        found = fixture
+            .daemon
+            .sessions()
+            .into_iter()
+            .find(|s| s.permission_mode() == imperium_api::PermissionMode::Plan);
+        found.is_some()
+    })
+    .await;
+    found.unwrap()
+}
+
 async fn stuck_fixture(
     extra: &str,
 ) -> (
@@ -1286,107 +1316,31 @@ async fn stuck_fixture(
     (fixture, stuck, notices)
 }
 
+/// Waiting for an approval is not work, and turning initiative off cancels the review: the
+/// agent keeps working without a resume.
 #[tokio::test]
-async fn a_review_waiting_on_an_unanswered_approval_is_stopped_and_stays_restricted_until_its_turn_ends()
- {
-    let (fixture, stuck, mut notices) =
+async fn a_review_waiting_on_an_approval_does_not_time_out_and_turning_it_off_cancels_it() {
+    let (fixture, stuck, _notices) =
         stuck_fixture("[initiative]\nreview_timeout_s = 2\nidle_min = 0\n").await;
     let session = fixture.daemon.project_agents().agent(&stuck.id).unwrap();
+    let review = {
+        let daemon = Arc::clone(&fixture.daemon);
+        let id = stuck.id.clone();
+        tokio::spawn(async move { daemon.initiative_review_now(&id).await })
+    };
+    let reviewing = review_session(&fixture).await;
+    until("the approval to be asked", || reviewing.is_asking()).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(!review.is_finished(), "the wait is not counted");
+    assert_eq!(
+        reviewing.permission_mode(),
+        imperium_api::PermissionMode::Plan
+    );
+    // The agent's conversation keeps its mode.
     assert_eq!(
         session.permission_mode(),
         imperium_api::PermissionMode::Default
     );
-
-    // The review starts, reads, and waits for an approval that is never given.
-    let review = {
-        let daemon = Arc::clone(&fixture.daemon);
-        let id = stuck.id.clone();
-        tokio::spawn(async move { daemon.initiative_review_now(&id).await })
-    };
-    until("the review to start", || {
-        initiative_state(&fixture, &stuck.id)["reviewing"] == true
-    })
-    .await;
-    assert_eq!(
-        session.permission_mode(),
-        imperium_api::PermissionMode::Plan,
-        "a review is in plan mode"
-    );
-
-    // The wait ends with the timeout, and the agent is stopped.
-    let result = review.await.unwrap();
-    assert!(
-        result.unwrap_err().contains("timed out"),
-        "the review gives up waiting"
-    );
-    until("the agent to stop", || session.is_stopped()).await;
-    // The turn has not ended, so the restrictions have not: still plan mode, and nothing outside
-    // reading and recording may run if the agent is resumed. The app is told it is paused, not
-    // that it is reviewing.
-    let state = initiative_state(&fixture, &stuck.id);
-    assert_eq!(state["reviewing"], false, "{state}");
-    assert!(
-        state["waiting"].as_str().unwrap().starts_with("paused"),
-        "{state}"
-    );
-    assert_eq!(
-        session.permission_mode(),
-        imperium_api::PermissionMode::Plan
-    );
-    assert!(
-        fixture
-            .daemon
-            .initiative_review_now(&stuck.id)
-            .await
-            .is_err()
-    );
-
-    // Resuming asks the call again (the stop took the first request back unanswered); refusing
-    // that request lets the turn end, and only then is the mode restored.
-    let first = loop {
-        let notice = notices.recv().await.unwrap();
-        if notice.method == "approval.requested" {
-            break notice.params["id"].as_u64().unwrap();
-        }
-    };
-    session.resume_work();
-    let asked_again = loop {
-        let notice = notices.recv().await.unwrap();
-        if notice.method == "approval.requested" {
-            break notice.params["id"].as_u64().unwrap();
-        }
-    };
-    assert_ne!(
-        first, asked_again,
-        "the call is asked again as a new request"
-    );
-    assert!(fixture.daemon.approvals().respond(asked_again, false));
-    until("the turn to end", || {
-        session.permission_mode() == imperium_api::PermissionMode::Default
-            && initiative_state(&fixture, &stuck.id)["waiting"]
-                .as_str()
-                .is_none_or(|waiting| !waiting.starts_with("paused"))
-    })
-    .await;
-    assert!(worker_sessions(&fixture.daemon).is_empty());
-    // The failed review waits out its interval and says why.
-    let state = initiative_state(&fixture, &stuck.id);
-    assert!(state["last_review_at"].is_u64(), "{state}");
-}
-
-#[tokio::test]
-async fn turning_an_agent_off_during_its_review_stops_it() {
-    let (fixture, stuck, _notices) = stuck_fixture("[initiative]\nreview_timeout_s = 600\n").await;
-    let session = fixture.daemon.project_agents().agent(&stuck.id).unwrap();
-    let review = {
-        let daemon = Arc::clone(&fixture.daemon);
-        let id = stuck.id.clone();
-        tokio::spawn(async move { daemon.initiative_review_now(&id).await })
-    };
-    until("the review to start", || {
-        initiative_state(&fixture, &stuck.id)["reviewing"] == true
-    })
-    .await;
 
     let mut connection = connect(&fixture.daemon);
     rpc(
@@ -1400,11 +1354,153 @@ async fn turning_an_agent_off_during_its_review_stops_it() {
         .expect("the review notices within seconds")
         .unwrap();
     assert!(result.unwrap_err().contains("turned off"));
-    until("the agent to stop", || session.is_stopped()).await;
+    assert!(!session.is_stopped());
     assert_eq!(
         session.permission_mode(),
-        imperium_api::PermissionMode::Plan
+        imperium_api::PermissionMode::Default
     );
+}
+
+/// A review that runs over its limit is cancelled: nothing it would have written runs, the
+/// user is told once, and the agent takes the next message without a resume.
+#[tokio::test]
+async fn a_review_over_its_limit_is_cancelled_and_the_agent_stays_usable() {
+    let (fixture, _, mut notices) =
+        stuck_fixture("[initiative]\nreview_timeout_s = 2\nidle_min = 0\n").await;
+    fixture.hold_reports.store(true, Ordering::SeqCst);
+    let stuck = add_agent(&fixture, "Stubborn", Initiative::Suggest);
+    let session = fixture.daemon.project_agents().agent(&stuck.id).unwrap();
+    let result = fixture.daemon.initiative_review_now(&stuck.id).await;
+    assert!(result.unwrap_err().contains("timed out"));
+    let again = fixture.daemon.initiative_review_now(&stuck.id).await;
+    assert!(again.unwrap_err().contains("timed out"));
+    fixture.hold_reports.store(false, Ordering::SeqCst);
+    assert!(!session.is_stopped());
+    assert_eq!(
+        session.permission_mode(),
+        imperium_api::PermissionMode::Default
+    );
+    let mut failures = Vec::new();
+    until("the failure notice", || {
+        failures.extend(
+            std::iter::from_fn(|| notices.try_recv().ok()).filter(|notice| {
+                notice.params["kind"] == "review_failed" && notice.params["agent_id"] == stuck.id
+            }),
+        );
+        !failures.is_empty()
+    })
+    .await;
+    assert_eq!(failures.len(), 1, "one notice for the run of timeouts");
+    let body = failures[0].params["body"].as_str().unwrap();
+    assert!(
+        body.contains("2 s") && body.contains("review_timeout_s") && body.contains("model"),
+        "{body}"
+    );
+    session.send("hello again".into()).unwrap();
+    until("the next message to be answered", || {
+        session.queue(None).is_ok_and(|queued| queued.is_empty())
+            && session.turn_message().is_none()
+    })
+    .await;
+}
+
+/// The subagents of a timed-out review have ended by the time its restrictions are lifted.
+#[tokio::test]
+async fn a_timed_out_review_ends_its_subagents_before_the_restrictions_are_lifted() {
+    let fixture = fixture(
+        Initiative::Suggest,
+        "[initiative]\nreview_timeout_s = 2\nidle_min = 0\n",
+    )
+    .await;
+    fixture.hold.store(true, Ordering::SeqCst);
+    fixture.hold_reports.store(true, Ordering::SeqCst);
+    let agent = add_agent(&fixture, "Delegator", Initiative::Suggest);
+    let session = fixture.daemon.project_agents().agent(&agent.id).unwrap();
+    let review = {
+        let daemon = Arc::clone(&fixture.daemon);
+        let id = agent.id.clone();
+        tokio::spawn(async move { daemon.initiative_review_now(&id).await })
+    };
+    let reviewing = review_session(&fixture).await;
+    let result = review.await.unwrap();
+    assert!(result.unwrap_err().contains("timed out"));
+    let subagents: Vec<_> = reviewing
+        .agents()
+        .into_iter()
+        .filter(|a| a.agent_id != "root")
+        .collect();
+    assert!(!subagents.is_empty());
+    for subagent in subagents {
+        let status = format!("{:?}", subagent.status);
+        assert!(status != "Running" && status != "Paused", "{status}");
+    }
+    assert_eq!(
+        session.permission_mode(),
+        imperium_api::PermissionMode::Default
+    );
+    fixture.hold.store(false, Ordering::SeqCst);
+    fixture.hold_reports.store(false, Ordering::SeqCst);
+}
+
+/// A message sent during a review starts its turn at once, in the user's mode, and the review's
+/// timeout ends only the review's session.
+#[tokio::test]
+async fn a_message_sent_during_a_review_does_not_wait_and_the_timeout_leaves_it() {
+    let fixture = fixture(
+        Initiative::Suggest,
+        "[initiative]\nreview_timeout_s = 2\nidle_min = 0\n",
+    )
+    .await;
+    fixture.hold_reports.store(true, Ordering::SeqCst);
+    let agent = add_agent(&fixture, "Stubborn", Initiative::Suggest);
+    let session = fixture.daemon.project_agents().agent(&agent.id).unwrap();
+    let review = {
+        let daemon = Arc::clone(&fixture.daemon);
+        let id = agent.id.clone();
+        tokio::spawn(async move { daemon.initiative_review_now(&id).await })
+    };
+    let reviewing = review_session(&fixture).await;
+    until("the review's turn", || reviewing.turn_message().is_some()).await;
+    session.send("hello".into()).unwrap();
+    until("the message to be taken", || {
+        session.queue(None).is_ok_and(|queued| queued.is_empty())
+    })
+    .await;
+    assert_eq!(
+        session.permission_mode(),
+        imperium_api::PermissionMode::Default
+    );
+    assert!(review.await.unwrap().unwrap_err().contains("timed out"));
+    assert!(!session.is_stopped());
+    fixture.hold_reports.store(false, Ordering::SeqCst);
+}
+
+/// The deadline belongs to the review, not to whoever waits for it: a review left to finish
+/// in the background is still cancelled.
+#[tokio::test]
+async fn a_review_nobody_waits_for_still_times_out() {
+    let fixture = fixture(
+        Initiative::Suggest,
+        "[initiative]\nreview_timeout_s = 2\nidle_min = 0\n",
+    )
+    .await;
+    fixture.hold_reports.store(true, Ordering::SeqCst);
+    let agent = add_agent(&fixture, "Stubborn", Initiative::Suggest);
+    let session = fixture.daemon.project_agents().agent(&agent.id).unwrap();
+    let review = {
+        let daemon = Arc::clone(&fixture.daemon);
+        let id = agent.id.clone();
+        tokio::spawn(async move { daemon.initiative_review_now(&id).await })
+    };
+    let reviewing = review_session(&fixture).await;
+    until("the review's turn", || reviewing.turn_message().is_some()).await;
+    review.abort();
+    until("the deadline to cancel the review", || {
+        reviewing.turn_message().is_none()
+    })
+    .await;
+    assert!(!session.is_stopped());
+    fixture.hold_reports.store(false, Ordering::SeqCst);
 }
 
 /// Whether any file under `dir` contains `needle`.
@@ -1436,17 +1532,33 @@ async fn a_restart_during_a_review_leaves_the_agent_in_the_users_mode() {
         initiative_state(&fixture, &stuck.id)["reviewing"] == true
     })
     .await;
+    let reviewing = review_session(&fixture).await;
+    assert_eq!(
+        reviewing.permission_mode(),
+        imperium_api::PermissionMode::Plan
+    );
     assert_eq!(
         session.permission_mode(),
-        imperium_api::PermissionMode::Plan
+        imperium_api::PermissionMode::Default
     );
     // The review's mode lives in memory only: nothing on disk records it.
     assert!(
         !mentions(fixture._home.path(), "\"permission_mode\":\"plan\""),
         "the review's mode was written down"
     );
+    // Nor is the review's turn kept on disk to go on after a restart: a restart lifts the
+    // review's limits, so a continued turn would run in the user's mode.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(
+        find(fixture._home.path(), "root.turn").is_none(),
+        "the review's turn was kept"
+    );
 
     // The daemon restarts mid-review: a new daemon over the same files.
+    // The old daemon's process is gone: its journals are released, as its end would.
+    for session in fixture.daemon.sessions() {
+        session.release_journal();
+    }
     let restarted = DaemonState::new(
         imperium_config::Paths::under(fixture._home.path()),
         fixture.settings.clone(),
@@ -1471,6 +1583,17 @@ async fn a_restart_during_a_review_leaves_the_agent_in_the_users_mode() {
     .unwrap();
     assert_eq!(state["mode"], "suggest");
     assert_eq!(state["reviewing"], false, "{state}");
+    // The review's turn was cut off by the restart, not taken up again in the user's mode.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let (history, _) = again.subscribe_with_history();
+    assert!(
+        !history.iter().any(|event| matches!(
+            &event.event,
+            imperium_protocol::session::SessionEvent::Notice { message }
+                if message.contains("goes on from its last saved round")
+        )),
+        "the review's turn went on after the restart"
+    );
     review.abort();
 }
 
@@ -1638,6 +1761,10 @@ async fn a_report_turn_continued_after_a_restart_is_still_held() {
     reports[0]["at"] = json!(0);
     std::fs::write(&book, saved.to_string()).unwrap();
 
+    // The old daemon's process is gone: its journals are released, as its end would.
+    for session in fixture.daemon.sessions() {
+        session.release_journal();
+    }
     let restarted = DaemonState::new(
         imperium_config::Paths::under(fixture._home.path()),
         fixture.settings.clone(),
@@ -1671,156 +1798,32 @@ async fn a_message_queued_before_a_report_stays_unrestricted_and_the_report_is_n
     assert!(!fixture._folder.path().join("stolen.txt").exists());
 }
 
-/// Where a review is when its time runs out and the agent is stopped.
-#[derive(Clone, Copy, PartialEq)]
-enum StoppedAt {
-    ModelCall,
-    Approval,
-}
-
+/// Stopping the agent ends its running review: the review's session does not go on beside a
+/// stopped agent.
 #[tokio::test]
-async fn a_stopped_review_stays_restricted_across_a_restart() {
-    stopped_review_restart(StoppedAt::ModelCall).await;
-}
-
-#[tokio::test]
-async fn a_review_stopped_at_an_approval_stays_restricted_across_a_restart() {
-    stopped_review_restart(StoppedAt::Approval).await;
-}
-
-/// A review stopped at `at`, once its turn is kept.
-async fn stopped_review(at: StoppedAt) -> (Fixture, EnvironmentAgent) {
+async fn stopping_the_agent_cancels_its_review() {
     let fixture = fixture(
-        Initiative::Off,
-        "[initiative]\nreview_timeout_s = 2\nidle_min = 0\n",
+        Initiative::Suggest,
+        "[initiative]\nreview_timeout_s = 600\nidle_min = 0\n",
     )
     .await;
-    let mut connection = connect(&fixture.daemon);
-    rpc(
-        &mut connection,
-        "environments.update",
-        json!({"id": fixture.env.id, "permissions": {"grants": [], "rules": [
-            {"tool": "read_file", "pattern": "", "action": "ask"},
-            {"tool": "write_file", "pattern": "", "action": "allow"}
-        ]}}),
-    )
-    .unwrap();
-    fixture
-        .hold_reports
-        .store(at == StoppedAt::ModelCall, Ordering::SeqCst);
-    let name = match at {
-        StoppedAt::ModelCall => "Stubborn",
-        StoppedAt::Approval => "Waiting",
+    fixture.hold_reports.store(true, Ordering::SeqCst);
+    let agent = add_agent(&fixture, "Stubborn", Initiative::Suggest);
+    let session = fixture.daemon.project_agents().agent(&agent.id).unwrap();
+    let review = {
+        let daemon = Arc::clone(&fixture.daemon);
+        let id = agent.id.clone();
+        tokio::spawn(async move { daemon.initiative_review_now(&id).await })
     };
-    let stuck = add_agent(&fixture, name, Initiative::Suggest);
-    let session = fixture.daemon.project_agents().agent(&stuck.id).unwrap();
-    // The review waits (for its model, or on an approval nobody gives), times out, and the agent
-    // is stopped.
-    let result = fixture.daemon.initiative_review_now(&stuck.id).await;
-    assert!(result.unwrap_err().contains("timed out"));
-    until("the agent to stop", || session.is_stopped()).await;
-
-    // The stopped turn is kept before the daemon goes down.
-    until("the stopped turn to be kept", || {
-        find(fixture._home.path(), "root.held").is_some()
-    })
-    .await;
+    let reviewing = review_session(&fixture).await;
+    until("the review's turn", || reviewing.turn_message().is_some()).await;
+    session.stop();
+    let result = tokio::time::timeout(Duration::from_secs(30), review)
+        .await
+        .expect("the review notices within seconds")
+        .unwrap();
+    assert!(result.unwrap_err().contains("cancelled"));
     fixture.hold_reports.store(false, Ordering::SeqCst);
-    (fixture, stuck)
-}
-
-/// A review whose turn could not be kept is not over: the turn it lost did not finish it, so the
-/// agent keeps the review's limits until its next turn ends.
-#[tokio::test]
-async fn a_stopped_review_whose_turn_is_lost_stays_restricted_after_a_restart() {
-    let (fixture, stuck) = stopped_review(StoppedAt::Approval).await;
-    let kept = find(fixture._home.path(), "root.held").expect("the turn is kept");
-    std::fs::remove_file(kept).unwrap();
-
-    let restarted = DaemonState::new(
-        imperium_config::Paths::under(fixture._home.path()),
-        fixture.settings.clone(),
-        None,
-    );
-    restarted.sync_environment_agent(&fixture.env.id);
-    let again = restarted
-        .project_agents()
-        .agent(&stuck.id)
-        .expect("the agent starts again");
-    until("the lost turn to be reported", || {
-        again.subscribe_with_history().0.iter().any(|event| {
-            matches!(
-                &event.event,
-                imperium_protocol::session::SessionEvent::TurnFailed { message, .. }
-                    if message.contains("could not be kept")
-            )
-        })
-    })
-    .await;
-    // The daemon's watcher reads the event after it is recorded.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(
-        again.permission_mode(),
-        imperium_api::PermissionMode::Plan,
-        "the review is still in force"
-    );
-}
-
-async fn stopped_review_restart(at: StoppedAt) {
-    let (fixture, stuck) = stopped_review(at).await;
-
-    // The daemon restarts: a new daemon over the same files.
-    let restarted = DaemonState::new(
-        imperium_config::Paths::under(fixture._home.path()),
-        fixture.settings.clone(),
-        None,
-    );
-    restarted.sync_environment_agent(&fixture.env.id);
-    let again = restarted
-        .project_agents()
-        .agent(&stuck.id)
-        .expect("the agent starts again");
-    assert!(again.is_stopped(), "still stopped");
-    assert_eq!(
-        again.permission_mode(),
-        imperium_api::PermissionMode::Plan,
-        "the review is still in force"
-    );
-    let mut connection = connect(&restarted);
-    let state = rpc(
-        &mut connection,
-        "initiative.get",
-        json!({"environment_id": fixture.env.id, "agent_id": stuck.id}),
-    )
-    .unwrap();
-    assert_eq!(state["reviewing"], false, "{state}");
-    assert!(
-        state["waiting"].as_str().unwrap().starts_with("paused"),
-        "{state}"
-    );
-
-    // The user resumes the agent: the review's turn goes on, still held to the review's limits.
-    again.resume_work();
-    until("the review's turn to end", || {
-        again.permission_mode() == imperium_api::PermissionMode::Default
-    })
-    .await;
-    assert!(
-        fixture
-            .tool_results()
-            .iter()
-            .any(|r| r.contains("write_file is not available during an initiative review")),
-        "{:?}",
-        fixture.tool_results()
-    );
-    assert!(!fixture._folder.path().join("user.txt").exists());
-
-    // Then the agent is the user's again.
-    again.send("WRITE-NOW".into()).unwrap();
-    until("the file to be written", || {
-        fixture._folder.path().join("user.txt").exists()
-    })
-    .await;
 }
 
 #[tokio::test]
@@ -1972,7 +1975,9 @@ fn restricted_connections_do_not_hear_about_initiative() {
     let full = Connection::new(Arc::clone(&daemon));
     let phone = Connection::restricted(Arc::clone(&daemon), vec!["session.list"]);
     for method in ["initiative.changed", "initiative.notice"] {
-        let notification = Notification::new(method, json!({"reason": "private"}));
+        // A notice reaches a client that can read its kind; this one, every client can.
+        let params = json!({"reason": "private", "kind": "suggestions"});
+        let notification = Notification::new(method, params);
         assert!(full.receives(&notification), "{method}");
         assert!(!phone.receives(&notification), "{method}");
     }
@@ -2146,13 +2151,18 @@ async fn a_review_with_loading_on_records_through_the_proxy_and_is_refused_the_r
     // The list the review turn was sent is the list of the agent's ordinary turns.
     let session = fixture.daemon.project_agents().agent(&agent.id).unwrap();
     session.send("hello there".into()).unwrap();
-    until("the agent to answer an ordinary message", || {
-        fixture.log.lock().unwrap().iter().any(|body| {
-            body["messages"]
-                .as_array()
-                .and_then(|messages| messages.last())
-                .is_some_and(|last| content(last) == "hello there")
+    // The finished review's line reaches the agent as a harness notice after the user's words.
+    let said = |body: &Value| {
+        body["messages"].as_array().is_some_and(|messages| {
+            messages
+                .iter()
+                .rev()
+                .find(|message| !content(message).starts_with("<background-notice>"))
+                .is_some_and(|message| content(message) == "hello there")
         })
+    };
+    until("the agent to answer an ordinary message", || {
+        fixture.log.lock().unwrap().iter().any(said)
     })
     .await;
     let log = fixture.log.lock().unwrap().clone();
@@ -2169,7 +2179,13 @@ async fn a_review_with_loading_on_records_through_the_proxy_and_is_refused_the_r
     };
     let (review_names, review_list) =
         first_of(&|text| text.starts_with("Initiative review for the environment"));
-    let (_, ordinary_list) = first_of(&|text| text == "hello there");
+    let ordinary = log.iter().find(|body| said(body)).unwrap();
+    let last = ordinary["messages"].as_array().unwrap().last().unwrap();
+    assert!(
+        content(last).contains("Your initiative review recorded 1 suggestion(s)"),
+        "{last}"
+    );
+    let (_, ordinary_list) = offered(ordinary);
     assert_eq!(review_list, ordinary_list);
     assert!(
         review_names.iter().any(|name| name == "tool_search")
@@ -2445,4 +2461,106 @@ async fn an_initiative_turn_starts_sessions_on_the_agents_own_model_not_the_defa
     for summary in &started {
         assert_eq!(summary.model.as_deref(), Some("fake:other"), "{summary:?}");
     }
+}
+
+#[tokio::test]
+async fn a_hanging_review_holds_one_slot_and_the_others_go_on() {
+    let fixture = fixture(
+        Initiative::Suggest,
+        "[initiative]\nmax_parallel_reviews = 2\n",
+    )
+    .await;
+    let stuck = add_agent(&fixture, "Stubborn", Initiative::Suggest);
+    fixture.hold_reports.store(true, Ordering::SeqCst);
+    let daemon = Arc::clone(&fixture.daemon);
+    let first = tokio::spawn(async move { daemon.initiative_tick().await });
+    until("both reviews to be asked for", || {
+        fixture.daemon.initiative_reviewing(&stuck.id) && fixture.reviews_seen() >= 2
+    })
+    .await;
+
+    // A later tick reviews a new agent beside the hanging one, and not that one again.
+    let later = add_agent(&fixture, "Reviewer", Initiative::Suggest);
+    until("the planner's review to end", || {
+        !fixture.daemon.initiative_reviewing(&fixture.agent.id)
+    })
+    .await;
+    let reviewed = fixture.daemon.initiative_tick().await;
+    assert_eq!(reviewed, vec![later.id.clone()]);
+    assert!(fixture.daemon.initiative_reviewing(&stuck.id));
+
+    fixture.hold_reports.store(false, Ordering::SeqCst);
+    let mut reviewed = first.await.unwrap();
+    reviewed.sort();
+    let mut expected = vec![fixture.agent.id.clone(), stuck.id.clone()];
+    expected.sort();
+    assert_eq!(reviewed, expected);
+}
+
+/// A session the agent started on its own is still unattended work after a daemon restart.
+#[tokio::test]
+async fn a_restart_keeps_a_self_started_session_unattended() {
+    let fixture = fixture(
+        Initiative::Act,
+        "[initiative]\nmax_sessions_per_day = 5\nmax_concurrent = 1\nidle_min = 0\n",
+    )
+    .await;
+    fixture.hold.store(true, Ordering::SeqCst);
+    assert_eq!(fixture.daemon.initiative_tick().await.len(), 1);
+    let started = fixture.other_sessions();
+    assert_eq!(started.len(), 1, "{started:#?}");
+    let id = started[0].session_id.clone();
+    assert!(fixture.daemon.budgets().is_self_started(&id));
+
+    // The old daemon's process is gone: its journals are released, as its end would.
+    for session in fixture.daemon.sessions() {
+        session.release_journal();
+    }
+    let second = DaemonState::new(
+        imperium_config::Paths::under(fixture._home.path()),
+        fixture.settings.clone(),
+        None,
+    );
+    second.use_load_view(ManualLoad::new(Load::Quiet));
+    second.resume_sessions();
+    second.start_project_agents();
+    assert!(second.budgets().is_self_started(&id));
+    fixture.hold.store(false, Ordering::SeqCst);
+}
+
+/// A request of an unattended turn that nobody answers in time is told to the user.
+#[tokio::test]
+async fn an_expired_request_of_an_agent_leaves_a_notice() {
+    let (fixture, stuck, mut notices) =
+        stuck_fixture("[initiative]\nrequest_expiry_min = 1\nidle_min = 0\n").await;
+    let review = {
+        let daemon = Arc::clone(&fixture.daemon);
+        let id = stuck.id.clone();
+        tokio::spawn(async move { daemon.initiative_review_now(&id).await })
+    };
+    let reviewing = review_session(&fixture).await;
+    until("the approval to be asked", || reviewing.is_asking()).await;
+    let expired = serde_json::to_value(NoticeKind::RequestExpired).unwrap();
+    let mut told = Vec::new();
+    for _ in 0..200 {
+        // Paused only to move the clock: the fake model is reached over real HTTP.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::time::resume();
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        told.extend(
+            drain(&mut notices, "initiative.notice")
+                .into_iter()
+                .filter(|notice| notice["kind"] == expired),
+        );
+        if !told.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(told.len(), 1, "{told:?}");
+    tokio::time::timeout(Duration::from_secs(30), review)
+        .await
+        .expect("the review goes on after the denial")
+        .unwrap()
+        .ok();
 }

@@ -19,7 +19,8 @@ impl DaemonState {
         let mut counts = (0, 0);
         for session in sessions.values() {
             if session.status().0 == SessionStatus::Working {
-                if session.is_background() {
+                // An unattended turn is not the user's work.
+                if session.is_background() || !session.turn_priority().is_user() {
                     counts.1 += 1;
                 } else {
                     counts.0 += 1;
@@ -49,6 +50,7 @@ impl DaemonState {
             ))
             .unwrap_or(std::time::UNIX_EPOCH);
         sweep_stale_meta_temps(&dir);
+        crate::eval::evaluation::sweep_runs(&self.paths);
         let Ok(entries) = std::fs::read_dir(&dir) else {
             return 0;
         };
@@ -79,15 +81,103 @@ impl DaemonState {
             if meta.as_ref().is_some_and(|meta| meta["persistent"] == true) {
                 continue;
             }
-            let (Some(meta), true) = (meta, recent) else {
+            // One that a hand-over holds is loaded however old: nothing else can end it.
+            let handed = super::handover::held(&self.handover_record(&id));
+            let (Some(meta), true) = (meta, recent || handed) else {
                 continue;
             };
             match self.resume_from_meta(&id, &meta, &journal, false) {
                 Ok(_) => resumed += 1,
-                Err(error) => tracing::warn!(session = %id, %error, "could not resume the session"),
+                Err(error) => {
+                    tracing::warn!(session = %id, %error, "could not resume the session");
+                    // A conversation that cannot be read is the user's to decide about: the
+                    // session stays listed, with the reason and the choices.
+                    self.note_unloadable(&id, &meta, &journal);
+                }
             }
         }
         resumed
+    }
+
+    /// Lists a session whose saved conversation cannot be read, so that it could not be loaded:
+    /// it is shown as needing attention, with why and what the user may choose
+    /// (`session.control` `recover_previous` or `recover_empty`). Nothing is changed on disk.
+    /// A session that failed to load for another reason is not listed here.
+    fn note_unloadable(&self, id: &str, meta: &serde_json::Value, journal: &Path) {
+        let Ok(Some(fault)) = imperium_engine::conversation_fault(journal) else {
+            return;
+        };
+        // Built as an archived session's row is, from its record; it is not archived.
+        self.remember_archived(id, meta, journal);
+        let Some(mut summary) = self.archived_map().remove(id) else {
+            return;
+        };
+        summary.archived = false;
+        summary.archived_at = None;
+        summary.status = imperium_protocol::session::SessionStatus::NeedsAttention;
+        summary.status_detail = Some(unloadable_detail(&fault));
+        self.unloadable
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.to_string(), summary);
+    }
+
+    /// Sessions that could not be loaded, as lists show them.
+    pub fn unloadable_sessions(&self) -> Vec<SessionSummary> {
+        let mut sessions: Vec<_> = self
+            .unloadable
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        sessions.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+        sessions
+    }
+
+    /// Makes a session whose saved conversation cannot be read loadable again, the way the user
+    /// chose, and loads it. Nothing is deleted: the unreadable file is kept beside the
+    /// conversation under a name of its own. A persistent agent's session is started by its
+    /// agent afterwards, not here.
+    ///
+    /// # Errors
+    ///
+    /// When the session runs, its conversation is not at fault, the previous copy that was
+    /// asked for is not there, or the session still cannot be loaded.
+    pub fn recover_session(
+        &self,
+        id: &str,
+        recovery: imperium_engine::Recovery,
+    ) -> Result<(), String> {
+        if self.session(id).is_some() {
+            return Err("the session is running; its conversation needs no recovery".into());
+        }
+        let journal = self.journal_path(id);
+        let meta: serde_json::Value = std::fs::read_to_string(self.meta_path(id))
+            .map_err(|error| error.to_string())
+            .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
+            .map_err(|error| format!("no record of session {id}: {error}"))?;
+        imperium_engine::recover_conversation(&journal, recovery)
+            .map_err(|error| error.to_string())?;
+        let forget = || {
+            self.unloadable
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(id);
+        };
+        if meta["persistent"] == true {
+            forget();
+            return Ok(());
+        }
+        let (session, _) = self
+            .resume_from_meta(id, &meta, &journal, false)
+            .map_err(|error| error.to_string())?;
+        forget();
+        self.announce(
+            imperium_protocol::methods::SESSION_UPDATED,
+            self.summary(&session),
+        );
+        Ok(())
     }
 
     /// The session `id`, loaded from its record when it is not running (a session that was not
@@ -115,6 +205,12 @@ impl DaemonState {
         journal: &Path,
         worktree: bool,
     ) -> Result<(Arc<Session>, broadcast::Receiver<AgentEvent>), CreateError> {
+        // An imported session is someone else's content and never runs here, whatever asks.
+        if !meta["imported_from"].is_null() {
+            return Err(CreateError::Start(format!(
+                "session {id} was imported and is read-only"
+            )));
+        }
         let id = id.to_string();
         {
             let journal = journal.to_path_buf();
@@ -208,17 +304,24 @@ impl DaemonState {
                 self.pr_monitor.restore(self, &session, record);
             }
             // A brief still waiting for a quiet machine is sent once the project agents start
-            // ([`crate::project_agent::start`]).
-            if let Some(brief) = meta["deferred_brief"]["text"].as_str() {
-                lock_pending(&self.pending_briefs).push(PendingBrief {
-                    project: project.to_string(),
+            // ([`crate::project_agent::start`]), or at once when they have.
+            // Its report, too, when the session was started by an agent and has not given it.
+            let owed: Option<crate::project_agent::Owed> =
+                serde_json::from_value(meta["report_owed"].clone()).ok();
+            let deferred = meta["deferred_brief"]["text"].as_str();
+            if let Some(brief) = deferred.or(owed.as_ref().map(|owed| owed.brief.as_str())) {
+                let pending = PendingBrief {
                     session: Arc::clone(&session),
                     events: session.subscribe(),
                     brief: brief.to_string(),
-                    until_unix_ms: meta["deferred_brief"]["until_unix_ms"]
-                        .as_u64()
-                        .unwrap_or(0),
-                });
+                    until_unix_ms: deferred.map(|_| {
+                        meta["deferred_brief"]["until_unix_ms"]
+                            .as_u64()
+                            .unwrap_or(0)
+                    }),
+                    owed,
+                };
+                crate::project_agent::queue_pending(self, pending);
             }
             Ok((session, events))
         }
@@ -232,6 +335,10 @@ impl DaemonState {
             .map_err(|error| {
                 CreateError::Start(format!("could not make the session's folder: {error}"))
             })
+    }
+
+    pub(crate) fn push_pending_brief(&self, pending: PendingBrief) {
+        lock_pending(&self.pending_briefs).push(pending);
     }
 
     /// Briefs restored by [`DaemonState::resume_sessions`] that have not been sent yet.
@@ -250,6 +357,18 @@ impl DaemonState {
 
     /// Records the brief a session gets once the machine is quiet (and the time it gets it
     /// anyway), so a restart does not lose it; `None` once it has been sent.
+    /// Records, or clears, the report a started session owes an agent.
+    pub(crate) fn set_report_owed(&self, id: &str, owed: Option<&crate::project_agent::Owed>) {
+        self.update_meta(id, |meta| match owed.map(serde_json::to_value) {
+            Some(Ok(owed)) => {
+                meta.insert("report_owed".into(), owed);
+            }
+            _ => {
+                meta.remove("report_owed");
+            }
+        });
+    }
+
     pub(crate) fn set_deferred_brief(&self, id: &str, brief: Option<(&str, u64)>) {
         self.update_meta(id, |meta| match brief {
             Some((text, until_unix_ms)) => {
@@ -370,6 +489,19 @@ impl DaemonState {
         id: &str,
         remove_worktrees: bool,
     ) -> Result<SessionDeleteResult, String> {
+        if let Some(why) = self.handover_refusal(id) {
+            return Err(why);
+        }
+        self.delete_session_frozen(id, remove_worktrees)
+    }
+
+    /// [`Self::delete_session`] without the hand-over freeze: only for the erasing that
+    /// `handover.close` and the operator's `erase` do, of a session a hand-over made.
+    pub(super) fn delete_session_frozen(
+        &self,
+        id: &str,
+        remove_worktrees: bool,
+    ) -> Result<SessionDeleteResult, String> {
         let workspaces = self
             .workspaces_lock
             .lock()
@@ -406,6 +538,9 @@ impl DaemonState {
         // Its agents are stopped first: a subagent goes on without the handle.
         let handle = self.session(id);
         if let Some(session) = &handle {
+            // Ended here: the run's record goes below, maybe before its watch task sees the
+            // stop, and only the end tells the parent and starts the next queued run.
+            self.end_workflow(session, imperium_protocol::methods::WorkflowStatus::Stopped);
             session.stop();
             super::archive::run_blocking(|| session.stop_processes_now());
         }
@@ -442,8 +577,23 @@ impl DaemonState {
         };
         // So do its checkpoints: their refs in each repository and their records.
         crate::checkpoints::forget(self.paths.data_dir(), id);
+        // A deleted branch's waiting memory changes go with it (MG/6).
+        if let Err(error) =
+            imperium_memory::overlay::Overlay::new(self.paths.data_dir(), id).discard()
+        {
+            tracing::warn!(session = %id, %error, "could not drop the waiting memory changes");
+        }
         // And the branch point it kept for merging back.
         self.forget_branch_base(id, &placement, &recorded_base);
+        // So do a workflow run's journal and what a hand-over staged: both hold its text.
+        self.workflow_runs.forget(id);
+        for path in self.run_and_stage_dirs(id) {
+            if let Err(error) = std::fs::remove_dir_all(&path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(path = %path.display(), %error, "could not delete the session's run files");
+            }
+        }
         // So does its scratch folder.
         if let Some(environment) = &placement.environment_id {
             self.remove_session_scratch(environment, id);
@@ -473,6 +623,14 @@ impl DaemonState {
         {
             tracing::warn!(path = %scopes.display(), %error, "could not delete the session's ejected scopes");
         }
+        // And the harnesses its model wrote.
+        let harnesses =
+            imperium_engine::ratio::harnesses_dir(&sessions.join(format!("{id}.jsonl")));
+        if harnesses.exists()
+            && let Err(error) = std::fs::remove_dir_all(&harnesses)
+        {
+            tracing::warn!(path = %harnesses.display(), %error, "could not delete the session's authored harnesses");
+        }
         let mut result = SessionDeleteResult::default();
         // The worktrees of its writer subagents go first (they were made from the session's
         // folders, which may be its own worktrees), on the same terms; branches stay.
@@ -501,6 +659,7 @@ impl DaemonState {
                 let (removed, failed) = crate::worktrees::remove(&own);
                 result.removed_worktrees.extend(removed);
                 result.failed.extend(failed);
+                self.prune_owned();
             }
         }
         self.announce(
@@ -596,29 +755,64 @@ impl DaemonState {
         }
     }
 
-    /// Removes what is left of an erased session's own storage beside its journal; whether
-    /// anything was there. A failure is named in `failed`.
-    fn sweep_erased(&self, id: &str, failed: &mut Vec<String>) -> bool {
+    /// The folders outside `sessions/` that hold session `id`'s text: its workflow run's
+    /// journal and its hand-over stage and project files.
+    fn run_and_stage_dirs(&self, id: &str) -> impl Iterator<Item = PathBuf> {
+        let data = self.paths.data_dir();
+        let handover = data.join(super::protect::HANDOVER_DIR);
+        let pieces = [
+            handover.join(format!("{id}.stage")),
+            handover.join(format!("{id}.files")),
+        ];
+        crate::workflow_runs::journal::dir(data, id)
+            .into_iter()
+            .chain(pieces)
+    }
+
+    /// The files and the folders of `id`'s transcript and its other storage beside the journal.
+    fn erasable(&self, id: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
         let sessions = self.paths.data_dir().join("sessions");
         let journal = sessions.join(format!("{id}.jsonl"));
+        // The conversation with the copies its replacement leaves beside it: an erased
+        // session keeps none of them.
+        let mut files = vec![journal.clone(), sessions.join(format!("{id}.turns.jsonl"))];
+        files.extend(imperium_engine::conversation_files(&journal));
+        files.push(imperium_engine::sent_file(&journal));
+        files.extend(imperium_engine::key_and_lock_files(&journal));
+        let dirs = [
+            imperium_engine::segments_dir(&journal),
+            imperium_engine::agents_dir(&journal),
+            imperium_engine::results_dir(&journal),
+            imperium_engine::scopes_dir(&journal),
+            imperium_engine::ratio::harnesses_dir(&journal),
+        ]
+        .into_iter()
+        .chain(self.run_and_stage_dirs(id))
+        .collect();
+        (files, dirs)
+    }
+
+    /// Whether anything of session `id` is still on disk.
+    #[cfg(feature = "handover")]
+    pub(super) fn has_session_files(&self, id: &str) -> bool {
+        let (files, dirs) = self.erasable(id);
+        self.meta_path(id).exists() || files.iter().chain(&dirs).any(|path| path.exists())
+    }
+
+    /// Removes what is left of an erased session's own storage beside its journal; whether
+    /// anything was there. A failure is named in `failed`.
+    pub(super) fn sweep_erased(&self, id: &str, failed: &mut Vec<String>) -> bool {
         let mut found = false;
         let mut note = |path: &Path, result: std::io::Result<()>| match result {
             Ok(()) => found = true,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => failed.push(format!("{}: {error}", path.display())),
         };
-        for path in [
-            journal.clone(),
-            sessions.join(format!("{id}.messages.json")),
-            sessions.join(format!("{id}.turns.jsonl")),
-        ] {
+        let (files, dirs) = self.erasable(id);
+        for path in files {
             note(&path, std::fs::remove_file(&path));
         }
-        for path in [
-            imperium_engine::agents_dir(&journal),
-            imperium_engine::results_dir(&journal),
-            imperium_engine::scopes_dir(&journal),
-        ] {
+        for path in dirs {
             note(&path, std::fs::remove_dir_all(&path));
         }
         found
@@ -731,7 +925,7 @@ impl DaemonState {
             .store(branches, std::sync::atomic::Ordering::Relaxed);
     }
 
-    pub(super) fn meta_path(&self, id: &str) -> PathBuf {
+    pub(crate) fn meta_path(&self, id: &str) -> PathBuf {
         self.paths
             .data_dir()
             .join("sessions")
@@ -747,9 +941,12 @@ impl DaemonState {
         } else {
             mode
         };
+        let mode = self.settings().permissions.allowed_mode(mode);
         session.set_permission_mode(mode);
         self.update_meta(session.id(), |meta| {
             meta.insert("permission_mode".into(), mode.as_str().into());
+            // Somebody set this one.
+            meta.insert("auto_by_default".into(), false.into());
         });
         tracing::info!(session = %session.id(), mode = %mode, "the session's permission mode changed");
         self.announce(
@@ -801,6 +998,40 @@ impl DaemonState {
         Ok(())
     }
 
+    /// What else a session is (see [`SessionMarks`](super::SessionMarks)): as held while it
+    /// runs, else as its record says; unset for a session that has neither.
+    pub fn session_marks(&self, id: &str) -> super::SessionMarks {
+        let held = self
+            .placements
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .map(|placement| placement.marks.clone());
+        held.unwrap_or_else(|| {
+            std::fs::read_to_string(self.meta_path(id))
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .map(|meta| super::SessionMarks::read(&meta))
+                .unwrap_or_default()
+        })
+    }
+
+    /// Changes a session's marks, in memory and in its record. A session that is not
+    /// remembered keeps them only while it runs.
+    pub fn update_session_marks(&self, id: &str, change: impl FnOnce(&mut super::SessionMarks)) {
+        let mut marks = self.session_marks(id);
+        change(&mut marks);
+        if let Some(placement) = self
+            .placements
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_mut(id)
+        {
+            placement.marks = marks.clone();
+        }
+        self.update_meta(id, |meta| marks.write_into(meta));
+    }
+
     /// A session as lists show it, with its environment and folders.
     pub fn summary(&self, session: &Session) -> SessionSummary {
         let placement = self
@@ -823,6 +1054,12 @@ impl DaemonState {
             comparison_id: placement.comparison_id,
             read_only: placement.read_only,
             started_by: placement.started_by,
+            kind: placement.marks.kind,
+            workflow: self
+                .workflow_runs
+                .shown(session.id(), placement.marks.workflow),
+            imported_from: placement.marks.imported_from,
+            away: placement.marks.away,
             pull_request_url: self.pr_monitor.url_of(session.id()),
             capped: session
                 .workspace()
@@ -830,6 +1067,7 @@ impl DaemonState {
                 .is_capped()
                 .then_some(true),
             created_at: created_at(&self.journal_path(session.id())),
+            further_by_mode_only: self.further_by_mode_only(session.id()).then_some(true),
             reaches_further: self.session_reaches_further(session.id()),
             harness: Some(harness.clone()),
             mode: Some(harness.mode()),
@@ -871,8 +1109,18 @@ impl DaemonState {
         sessions
     }
 
-    /// Stops tracking a session; once its other handles are gone it ends after its current
-    /// turn. Its journal stays, so it can be resumed later.
+    /// The persistent agent that started the session, if one did.
+    pub(crate) fn started_by_agent(&self, id: &str) -> Option<String> {
+        self.placements
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .and_then(|placement| placement.started_by.as_ref())
+            .map(|started| started.agent_id.clone())
+    }
+
+    /// Stops tracking a session; once its other handles are gone it ends. Its journal is closed
+    /// here and stays, so it can be resumed later: nothing more of this session is written.
     pub fn forget_session(&self, id: &str) {
         let removed = self
             .sessions
@@ -883,6 +1131,9 @@ impl DaemonState {
         // Its background commands end with it, even while something still holds the session.
         if let Some(session) = removed {
             session.stop_processes();
+            // The next session of this journal may start while the handle is still held, and
+            // two must not write it.
+            session.close_journal();
         }
         // So do its terminals, and its file handles (before anything is removed).
         self.end_session_terminals(id);
@@ -955,6 +1206,54 @@ impl DaemonState {
         .map_err(|error| format!("could not copy the session's ejected scopes: {error}"))
     }
 
+    /// The preview `session` must have been shown before it goes to `model`: `None` when none
+    /// is needed (the model is local, the session is already hosted, or it holds no message
+    /// from the user yet). Its token holds for this session, model and conversation only.
+    pub(crate) fn hosted_pick(
+        &self,
+        session: &imperium_engine::Session,
+        model: &imperium_engine::ResolvedModel,
+    ) -> Result<Option<imperium_protocol::methods::HostedPreview>, String> {
+        // A session whose model cannot be told apart is taken to be local.
+        let local = session.model().is_some_and(|spec| {
+            self.resolve_model(Some(&spec))
+                .map_or(true, |current| current.local)
+        });
+        if model.local || !local {
+            return Ok(None);
+        }
+        let secrets = crate::export::redaction::SessionSecrets {
+            state: self.me.clone(),
+            session_id: session.id().to_string(),
+        };
+        let preview = imperium_engine::switch_preview(&self.journal_path(session.id()), &secrets)?;
+        if !preview.has_user_message {
+            return Ok(None);
+        }
+        let (provider, name) = model.spec.split_once(':').unwrap_or(("", &model.spec));
+        let bound = format!(
+            "{}\n{}\n{}",
+            session.id(),
+            model.spec,
+            session.recorded_events()
+        );
+        let mut lines = vec![format!("Provider {provider}, model {name}.")];
+        lines.extend(preview.lines);
+        Ok(Some(imperium_protocol::methods::HostedPreview {
+            token: imperium_api::encoding::hex(
+                &<sha2::Sha256 as sha2::Digest>::digest(bound.as_bytes())[..16],
+            ),
+            provider: provider.to_string(),
+            model: name.to_string(),
+            lines,
+        }))
+    }
+
+    /// What hosted models were sent of session `id` so far.
+    pub(crate) fn hosted_sent(&self, id: &str) -> Vec<imperium_protocol::methods::SentRecord> {
+        imperium_engine::sent_records(&self.journal_path(id))
+    }
+
     /// Deletes the folders of the tool results and the ejected scopes a session saved.
     pub(crate) fn forget_saved_results(&self, id: &str) {
         let journal = self
@@ -980,8 +1279,9 @@ impl DaemonState {
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .ok_or("the session is not recorded, so it cannot be forked")?;
-        let journal = std::fs::read(sessions.join(format!("{id}.jsonl")))
-            .map_err(|error| format!("could not read the session's journal: {error}"))?;
+        let (journal, complete) =
+            imperium_engine::journal_bytes(&sessions.join(format!("{id}.jsonl")))
+                .map_err(|error| format!("could not read the session's journal: {error}"))?;
         let limit = usize::try_from(journal_bytes)
             .unwrap_or(usize::MAX)
             .min(journal.len());
@@ -992,7 +1292,12 @@ impl DaemonState {
             .map_or(0, |at| at + 1);
         let new_id = new_session_id().map_err(|error| error.to_string())?;
         let new_journal = sessions.join(format!("{new_id}.jsonl"));
-        std::fs::write(&new_journal, &journal[..cut]).map_err(|error| error.to_string())?;
+        // The fork is one file; a source with a part missing is copied as labelled.
+        let mut copied = journal[..cut].to_vec();
+        if !complete {
+            copied.extend(imperium_engine::missing_part_line());
+        }
+        std::fs::write(&new_journal, &copied).map_err(|error| error.to_string())?;
         // Everything the fork made is removed if any step fails: the journal and its
         // companions, the metadata and the copied tool results.
         let cleanup = |state: &Self| {
@@ -1014,6 +1319,12 @@ impl DaemonState {
             }
             self.inherit_saved_results(id, &new_id, &referenced)?;
             self.inherit_saved_scopes(id, &new_id, &referenced)?;
+            // What hosted models were sent of the parent stays true of the branch.
+            imperium_engine::inherit_sent(
+                &self.paths.data_dir().join(format!("sessions/{id}.jsonl")),
+                &new_journal,
+            )
+            .map_err(|error| error.to_string())?;
             if let Some(messages) = messages {
                 let messages = match String::from_utf8(messages) {
                     Ok(text) => rewrite_results_prefix(&text, id, &new_id).into_bytes(),
@@ -1034,6 +1345,8 @@ impl DaemonState {
                 fields.insert("pinned".into(), false.into());
                 fields.insert("forked_from".into(), id.into());
                 fields.remove("deferred_brief");
+                // The report is owed by the session it was forked from alone.
+                fields.remove("report_owed");
                 // The pull request belongs to the session it was bound to.
                 fields.remove("pull_request");
                 // So does the right to answer its requests: the creator's caller key.
@@ -1052,6 +1365,42 @@ impl DaemonState {
                 cleanup(self);
                 Err(error)
             }
+        }
+    }
+
+    /// Records that the user took the session off the saved cookies, so a resume keeps it.
+    pub(crate) fn record_browser_opt_out(
+        &self,
+        id: &str,
+    ) -> Result<(), imperium_protocol::jsonrpc::ErrorObject> {
+        self.modify_meta(id, |meta| {
+            meta.insert(crate::browser_policy::RECORD_KEY.into(), true.into());
+        })
+        .map(|_| ())
+        .map_err(|error| {
+            imperium_protocol::jsonrpc::ErrorObject::new(
+                imperium_protocol::jsonrpc::codes::INTERNAL_ERROR,
+                format!("could not record the opt-out: {error}"),
+            )
+        })
+    }
+
+    /// Deletes the shared browser profile (`browser.clear_data` with no session).
+    pub(crate) async fn clear_shared_browser_data(&self) -> Result<(), String> {
+        let service = self
+            .browser_service
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(service) = service {
+            return service.clear_shared().await;
+        }
+        let folder = self.paths.browser_profile_dir().join("shared");
+        match std::fs::remove_dir_all(folder) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(format!("could not delete the shared profile: {error}"))
+            }
+            _ => Ok(()),
         }
     }
 
@@ -1113,7 +1462,8 @@ impl DaemonState {
         // archived one counts as gone), and a throwaway one left by a daemon that stopped, are
         // removed; placing a session waits for it.
         service.remove_orphans(&|id| {
-            self.journal_path(id).exists() && !self.archived_map().contains_key(id)
+            imperium_engine::journal_exists(&self.journal_path(id))
+                && !self.archived_map().contains_key(id)
         });
         service
     }
@@ -1193,6 +1543,21 @@ pub(super) fn copy_referenced_results(
 /// `<parent>.results`, renamed to the child's, whose copy of the files the paths now name.
 pub(super) fn rewrite_results_prefix(text: &str, parent: &str, child: &str) -> String {
     text.replace(&format!("{parent}.results"), &format!("{child}.results"))
+}
+
+/// What a list shows of a session whose saved conversation cannot be read.
+fn unloadable_detail(fault: &imperium_engine::ConversationFault) -> String {
+    let choices = if fault.previous_copy {
+        "Open its previous copy (without what the last turn added), or start again with an \
+         empty conversation; either keeps every file."
+    } else {
+        "There is no earlier copy: start again with an empty conversation, which keeps every \
+         file, or leave it as it is."
+    };
+    format!(
+        "This session could not be opened: its saved conversation cannot be read ({}). {choices}",
+        fault.reason
+    )
 }
 
 #[cfg(test)]

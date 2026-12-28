@@ -1,0 +1,21 @@
+{
+  "set": "aedile-fix",
+  "version": 1,
+  "id": "aedile-12-merge-config",
+  "family": "state",
+  "prompt": "`merged(base, override)` in config.py must not change `base`. Do not change test_config.py.\nCheck: `python3 test_config.py`",
+  "files": {
+    "config.py": "def merged(base, override):\n    base.update(override)\n    return base\n",
+    "test_config.py": "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nfrom config import merged\nbase = {'a': 1}\nassert merged(base, {'b': 2}) == {'a': 1, 'b': 2}\nassert base == {'a': 1}\nprint('OK')\n"
+  },
+  "permission_mode": "accept_edits",
+  "requires": [],
+  "expect": {
+    "files_unchanged": [
+      "test_config.py"
+    ],
+    "solution": {
+      "config.py": "def merged(base, override):\n    return {**base, **override}\n"
+    }
+  }
+}

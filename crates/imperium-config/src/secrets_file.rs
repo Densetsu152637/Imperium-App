@@ -110,28 +110,7 @@ impl FileSecrets {
         passphrase_file: Option<&Path>,
     ) -> Result<Self, SecretError> {
         let source = match passphrase_file {
-            Some(file) => {
-                let bytes = read_private_file(file)?.ok_or_else(|| {
-                    file_error(format!(
-                        "the passphrase file {} does not exist",
-                        file.display()
-                    ))
-                })?;
-                let text = std::str::from_utf8(&bytes).map_err(|_| {
-                    file_error(format!(
-                        "the passphrase file {} is not UTF-8",
-                        file.display()
-                    ))
-                })?;
-                let passphrase = text.trim_end_matches(['\r', '\n']);
-                if passphrase.is_empty() {
-                    return Err(file_error(format!(
-                        "the passphrase file {} is empty",
-                        file.display()
-                    )));
-                }
-                KeySource::Passphrase(Arc::new(Zeroizing::new(passphrase.to_string())))
-            }
+            Some(file) => KeySource::Passphrase(Arc::new(read_passphrase(file)?)),
             None => KeySource::KeyFile(paths.data_dir().join("secrets.key")),
         };
         Ok(FileSecrets::new(
@@ -234,14 +213,56 @@ impl FileSecrets {
             .map_err(|error| io_error("lock", &lock_path, &error))?;
         file.lock()
             .map_err(|error| io_error("lock", &lock_path, &error))?;
+        self.settle_rekey()?;
         Ok(file)
     }
 
     fn read(&self) -> Result<BTreeMap<String, String>, SecretError> {
+        // A reader takes no lock, so a rekey can finish between the file and the key being
+        // read; reading both again settles it.
+        let mut retries = match self.source {
+            KeySource::KeyFile(_) => 2,
+            KeySource::Passphrase(_) => 0,
+        };
+        loop {
+            match self.read_current() {
+                Err(_) if retries > 0 => retries -= 1,
+                result => return result,
+            }
+        }
+    }
+
+    fn read_current(&self) -> Result<BTreeMap<String, String>, SecretError> {
+        let envelope = match self.envelope()? {
+            Some(envelope) => envelope,
+            None => return Ok(BTreeMap::new()),
+        };
+        let current = self
+            .key_for(&envelope.kdf, false)
+            .and_then(|key| self.decrypt(&envelope, &key));
+        match (current, &self.source) {
+            (Err(error), KeySource::KeyFile(path)) => {
+                // An interrupted rekey leaves the file under the key still waiting in `.new`.
+                read_key_file(&rekey::pending_key(path), false)
+                    .and_then(|key| self.decrypt(&envelope, &key))
+                    .map_err(|_| error)
+            }
+            (current, _) => current,
+        }
+    }
+
+    fn read_with(&self, key: &[u8; KEY_LEN]) -> Result<BTreeMap<String, String>, SecretError> {
+        match self.envelope()? {
+            Some(envelope) => self.decrypt(&envelope, key),
+            None => Ok(BTreeMap::new()),
+        }
+    }
+
+    fn envelope(&self) -> Result<Option<Envelope>, SecretError> {
         let text = match fs::read_to_string(&self.path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(BTreeMap::new());
+                return Ok(None);
             }
             Err(error) => return Err(io_error("read", &self.path, &error)),
         };
@@ -253,12 +274,19 @@ impl FileSecrets {
                 envelope.version
             )));
         }
+        Ok(Some(envelope))
+    }
+
+    fn decrypt(
+        &self,
+        envelope: &Envelope,
+        key: &[u8; KEY_LEN],
+    ) -> Result<BTreeMap<String, String>, SecretError> {
         let nonce = decode(&envelope.nonce, "nonce")?;
         let ciphertext = decode(&envelope.ciphertext, "ciphertext")?;
         if nonce.len() != NONCE_LEN {
             return Err(file_error("the secret file's nonce is the wrong length"));
         }
-        let key = self.key_for(&envelope.kdf, false)?;
         let aad = Envelope::associated_data(envelope.version, &envelope.kdf);
         let plain = XChaCha20Poly1305::new_from_slice(&key[..])
             .map_err(|_| file_error("the secret file's key is the wrong length"))?
@@ -294,6 +322,16 @@ impl FileSecrets {
             None => self.new_kdf()?,
         };
         let key = self.key_for(&kdf, may_create)?;
+        self.seal(map, kdf, &key)
+    }
+
+    /// Encrypts the map under `key` and replaces the file atomically.
+    fn seal(
+        &self,
+        map: &BTreeMap<String, String>,
+        kdf: KdfHeader,
+        key: &[u8; KEY_LEN],
+    ) -> Result<(), SecretError> {
         let plain = Zeroizing::new(
             serde_json::to_vec(map)
                 .map_err(|error| file_error(format!("could not encode the secrets: {error}")))?,
@@ -397,9 +435,37 @@ impl FileSecrets {
     }
 }
 
+/// The passphrase in `file`, which must be private and not empty.
+fn read_passphrase(file: &Path) -> Result<Zeroizing<String>, SecretError> {
+    let bytes = read_private_file(file)?.ok_or_else(|| {
+        file_error(format!(
+            "the passphrase file {} does not exist",
+            file.display()
+        ))
+    })?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| {
+        file_error(format!(
+            "the passphrase file {} is not UTF-8",
+            file.display()
+        ))
+    })?;
+    let passphrase = text.trim_end_matches(['\r', '\n']);
+    if passphrase.is_empty() {
+        return Err(file_error(format!(
+            "the passphrase file {} is empty",
+            file.display()
+        )));
+    }
+    Ok(Zeroizing::new(passphrase.to_string()))
+}
+
 impl crate::secrets::Sealed for FileSecrets {}
 
 impl SecretStore for FileSecrets {
+    fn kept_inside(&self, folder: &Path) -> bool {
+        self.path.starts_with(folder)
+    }
+
     fn stored_names(&self) -> Result<Option<Vec<SecretName>>, SecretError> {
         self.names().map(Some)
     }
@@ -432,6 +498,7 @@ impl SecretStore for FileSecrets {
 mod auto;
 mod envelope;
 mod private_file;
+mod rekey;
 #[cfg(test)]
 mod tests;
 

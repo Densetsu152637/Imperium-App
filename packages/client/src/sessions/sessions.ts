@@ -2,6 +2,7 @@
 // subagent's task, the current plan, and the per-call telemetry the panels display.
 
 import type {
+  BrowserSiteAsk,
   AgentEvent,
   Attachment,
   EnvironmentInfo,
@@ -14,6 +15,7 @@ import type {
   QueuedMessage,
   Question,
   ResumePolicy,
+  SessionEvent,
   SessionStatus,
   SessionSummary,
   TokenCountMethod,
@@ -22,6 +24,7 @@ import type {
 import type { AgentSnapshot, SessionSnapshot } from "@imperium/mod-sdk";
 
 import { taskTitle } from "./agentView.ts";
+import { applyLabelled, describeHarnessApproval, type Labelled } from "./harness.ts";
 import { applyKnowledge, emptyKnowledge, type KnowledgeState } from "./knowledge.ts";
 import { applyBrowserView, applyPreviewEvent, type BrowserDriver, type BrowserMirror } from "./preview.ts";
 import { closeThinking, foldThinking, type ThinkingEntry } from "./thinking.ts";
@@ -58,10 +61,16 @@ type EntryBody =
       summary: string;
       /** The rule "Always allow" adds, when the daemon suggests one. */
       suggestedRule?: PermissionRule;
+      /** The paired computer whose task asks; absent for this one. */
+      worker?: string;
       /** The answers the daemon offers, in order; absent from one that predates them. */
       options?: PermissionOption[];
       /** The rules `allow_always` saves. */
       suggestedRules?: PermissionRule[];
+      /** Closed by `permission_resolved` before the tool events said how. */
+      resolved?: boolean;
+      /** Set when the request is about a website: the daemon's site answers it offers. */
+      site?: BrowserSiteAsk;
       answered: boolean;
       /**
        * How it was answered, when known: the user's decision in this window, `allow` once its
@@ -72,11 +81,15 @@ type EntryBody =
     }
   /** `closedReason` is set when the turn that asked failed before they were answered. */
   | { kind: "questions"; requestId: number; questions: Question[]; answered: boolean; closedReason?: string }
+  /** A plan waiting for the user's review; only the root agent submits one. */
+  | { kind: "plan_review"; requestId: number; plan: string; answered: boolean }
   | { kind: "task"; taskId: string; title: string; brief: string; model: string }
   | { kind: "turn"; usage: TokenUsage; costUsd: number | null; steps: number }
   | { kind: "error"; message: string }
   /** `stopped`: it ends a turn the user stopped (a `turn_failed` that is not a failure). */
   | { kind: "notice"; message: string; stopped?: true }
+  /** A harness version a model wrote; `source` is untrusted and shown as plain text. */
+  | { kind: "harness"; name: string; version: number; description: string; source: string; diagnostics: string[] }
   | SuggestionEntry;
 
 /** One tool call, shown as a collapsed row that opens to its arguments and result. */
@@ -135,6 +148,19 @@ export type TaskState = {
   endedAt: number | null;
   /** Index in the session's `calls` where this task's current run (spawn or resume) began. */
   callsFrom: number;
+  /** The named agent or spawn role; absent for a plain subagent. */
+  profile?: string;
+  /** The effort level the spawn asked for. */
+  effort?: string;
+  /** The agent that spawned it. */
+  parent?: string;
+  /** Tokens of its model calls, across resumes. */
+  tokens?: number;
+  /** How full its latest request's context was. */
+  contextFill?: { promptTokens: number; contextWindow: number } | null;
+  /** How often it used each tool, and the calls counted. */
+  toolCounts?: Record<string, number>;
+  countedCalls?: string[];
 };
 
 /** A subagent's name by id, for lines that mention it; the id when it is not known. */
@@ -185,6 +211,8 @@ export type SessionState = {
   /** Each agent's latest context breakdown, by agent id. */
   breakdowns: Record<string, ContextBreakdown>;
   busy: boolean;
+  /** The root conversation holds secret data (`conversation_labelled`). */
+  labelled?: Labelled | null;
   /** Messages waiting for the root agent, in delivery order (steering ones join its turn). */
   queue: QueuedMessage[];
   /** The agent's browser after its latest action. */
@@ -200,6 +228,8 @@ export type SessionState = {
   statusDetail: string | null;
   /** While paused: when the session tries again after a usage limit (0 when it waits for a quiet machine), and why. */
   pause: { untilMs: number; reason: string; cause: PauseCause } | null;
+  /** Finished plans that wait for the user's review. */
+  planReviews?: { requestId: number; plan: string }[];
   /** When this window last saw the session change, for ordering lists. */
   updatedAt: number;
   /** Events applied so far: the index the next one has in the session's history. */
@@ -277,6 +307,23 @@ function programOf(entries: readonly { kind: string }[], callId: string): string
   const isProgram = (entry: { kind: string }) =>
     entry.kind === "tool" && (entry as ToolEntry).callId === parent && (entry as ToolEntry).tool === PROGRAM_TOOL;
   return entries.some(isProgram) ? parent : undefined;
+}
+
+/** A subagent's running totals after `event`; a tool call is counted once. */
+function measure(task: TaskState, event: SessionEvent): TaskState {
+  if (event.type === "model_call_completed") {
+    return { ...task, tokens: (task.tokens ?? 0) + event.usage.prompt_tokens + event.usage.completion_tokens };
+  }
+  if (event.type === "context_breakdown") {
+    const { prompt_tokens: promptTokens, context_window: contextWindow } = event;
+    const contextFill = promptTokens == null || contextWindow == null ? null : { promptTokens, contextWindow };
+    return { ...task, contextFill };
+  }
+  if (event.type === "tool_started" && !task.countedCalls?.includes(event.call_id)) {
+    const toolCounts = { ...task.toolCounts, [event.tool]: (task.toolCounts?.[event.tool] ?? 0) + 1 };
+    return { ...task, toolCounts, countedCalls: [...(task.countedCalls ?? []), event.call_id] };
+  }
+  return task;
 }
 
 /** Applies one event to a transcript; returns a new array (inputs are never mutated). `tasks`
@@ -372,6 +419,19 @@ function applyToEntries(
     case "media_created":
       next.push({ kind: "notice", message: `Created ${event.kind} ${event.path}` });
       break;
+    case "harness_authored":
+      next.push({
+        kind: "harness",
+        name: event.name,
+        version: event.version,
+        description: event.description,
+        source: event.source,
+        diagnostics: event.diagnostics,
+      });
+      break;
+    case "harness_approved":
+      next.push({ kind: "notice", message: describeHarnessApproval(event) });
+      break;
     case "memory_used":
       next.push({ kind: "notice", message: `Recalled ${event.names.join(", ")}` });
       break;
@@ -463,6 +523,14 @@ function applyToEntries(
         message: `Continued ${tasks[event.task_id]?.title ?? event.task_id} on ${shown(event.model)}: ${event.text.split("\n")[0]}`,
       });
       break;
+    // A takeover and a skip already come with the engine's own notice. The question is a
+    // model's words: a notice shows it as plain text.
+    case "escalation_question":
+      next.push({ kind: "notice", message: `Consul asks about ${tasks[event.task_id]?.title ?? event.task_id}: ${event.question}` });
+      break;
+    case "escalation_handback":
+      next.push({ kind: "notice", message: `Consul handed ${tasks[event.task_id]?.title ?? event.task_id} back: ${event.status}` });
+      break;
     case "model_changed":
       next.push({
         kind: "notice",
@@ -507,9 +575,15 @@ export function applyEvent(
     const inferred: PermissionOutcome | undefined =
       event.type === "tool_started" ? "allow" : !event.ok && event.output.startsWith(DENIED_OUTPUT) ? "deny" : undefined;
     entries = entries.map((entry) =>
-      entry.kind === "permission" && entry.agentId === agentId && !entry.answered
+      entry.kind === "permission" && entry.agentId === agentId && (!entry.answered || (entry.resolved && !entry.decision))
         ? { ...entry, answered: true, ...(inferred && !entry.decision ? { decision: inferred } : {}) }
         : entry,
+    );
+  }
+  // Answered or expired, from any client. The decision still comes from the tool events.
+  if (event.type === "permission_resolved") {
+    entries = entries.map((entry) =>
+      entry.kind === "permission" && entry.requestId === event.request_id && !entry.answered ? { ...entry, answered: true, resolved: true } : entry,
     );
   }
   if (event.type === "permission_withdrawn") {
@@ -535,13 +609,34 @@ export function applyEvent(
         suggestedRule: event.suggested_rule,
         options: event.options,
         suggestedRules: event.suggested_rules,
+        site: event.site,
+        ...(event.worker ? { worker: event.worker } : {}),
         answered: false,
       },
     ];
   }
 
+  let planReviews = state.planReviews;
+  if (event.type === "plan_review_requested") {
+    const review = { requestId: event.request_id, plan: event.plan };
+    planReviews = [...(planReviews ?? []).filter((r) => r.requestId !== review.requestId), review];
+  }
+  if (event.type === "plan_review_resolved") {
+    planReviews = planReviews?.filter((r) => r.requestId !== event.request_id);
+  }
+  if (event.type === "turn_failed" && agentId === ROOT) planReviews = undefined;
+
   if (event.type === "questions_asked") {
     entries = [...entries, { kind: "questions", requestId: event.request_id, questions: event.questions, answered: false }];
+  }
+  if (event.type === "plan_review_requested") {
+    entries = [...entries, { kind: "plan_review", requestId: event.request_id, plan: event.plan, answered: false }];
+  }
+  if (event.type === "plan_review_resolved") {
+    const requestId = event.request_id;
+    entries = entries.map((entry) =>
+      entry.kind === "plan_review" && entry.requestId === requestId ? { ...entry, answered: true } : entry,
+    );
   }
   if (event.type === "questions_answered") {
     const requestId = event.request_id;
@@ -598,6 +693,9 @@ export function applyEvent(
     };
   }
 
+  const measured = agentId === ROOT ? undefined : tasks[agentId];
+  if (measured) tasks = { ...tasks, [agentId]: measure(measured, event) };
+
   if (agentId === ROOT) {
     entries = applyToEntries(entries, agentEvent, tasks, options);
     if (event.type === "plan_updated") plan = event.plan;
@@ -624,6 +722,13 @@ export function applyEvent(
           startedAt: event.at_ms ?? null,
           endedAt: null,
           callsFrom: calls.length,
+          profile: event.profile,
+          effort: event.effort,
+          parent: event.parent_id ?? agentId,
+          tokens: 0,
+          contextFill: null,
+          toolCounts: {},
+          countedCalls: [],
         },
       };
     }
@@ -676,8 +781,10 @@ export function applyEvent(
   }
   return {
     ...state,
+    planReviews,
     summary,
     entries,
+    labelled: agentId === ROOT ? applyLabelled(state.labelled ?? null, event, entries) : (state.labelled ?? null),
     tasks,
     plan,
     calls,

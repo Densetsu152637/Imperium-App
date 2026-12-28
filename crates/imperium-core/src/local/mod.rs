@@ -229,7 +229,11 @@ impl LocalRuntime {
         let data = self.ncm_data.as_deref()?;
         match imperium_local::ncm_runtime::approved(data) {
             Ok(Some(_)) => None,
-            Ok(None) => Some(imperium_local::ncm_runtime::HOW_TO_INSTALL.to_string()),
+            Ok(None) => match imperium_local::ncm_release::installed(data) {
+                Ok(Some(_)) => None,
+                Ok(None) => Some(imperium_local::ncm_runtime::HOW_TO_INSTALL.to_string()),
+                Err(problem) => Some(problem),
+            },
             Err(problem) => Some(problem),
         }
     }

@@ -57,6 +57,13 @@ impl Supervisor {
             .is_some_and(|(trial, _)| trial == id)
     }
 
+    /// Whether a tuning run or a tuned profile in use decides how `id` loads.
+    pub(super) fn tuning_decides(&self, id: &str) -> bool {
+        let tuned = lock(&self.tuned);
+        tuned.trial.as_ref().is_some_and(|(trial, _)| trial == id)
+            || (tuned.in_use && tuned.profiles.contains_key(id))
+    }
+
     /// Ends the tuning trial of `id`, so it loads as the settings say again.
     pub fn end_tuning_trial(&self, id: &str) {
         {

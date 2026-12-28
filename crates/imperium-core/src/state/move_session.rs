@@ -25,6 +25,7 @@ use serde_json::Value;
 use super::helpers::{recorded_unattended, same_path};
 use super::move_reach::{Reach, widened};
 use super::{DaemonState, Placement, write_meta};
+use crate::permissions::stricter;
 use crate::workspaces;
 
 /// A session that is being moved; dropping it ends the claim.
@@ -124,14 +125,6 @@ impl MovedScratch {
 
 fn project_name(env: Option<&EnvironmentInfo>) -> &str {
     env.map_or("Unsorted", |env| env.name.as_str())
-}
-
-/// The stricter of two modes ([`PermissionMode::ALL`] goes from the strictest to the loosest).
-fn stricter(a: PermissionMode, b: PermissionMode) -> PermissionMode {
-    PermissionMode::ALL
-        .into_iter()
-        .find(|mode| *mode == a || *mode == b)
-        .unwrap_or(PermissionMode::Plan)
 }
 
 /// The records of the session's own worktrees in `env`: each worktree stands in for the folders of
@@ -322,7 +315,11 @@ impl DaemonState {
 
     /// Refuses to move a session that belongs to its project, or that has something going on which
     /// a move would cut off.
-    fn check_movable(&self, session: &Session, placement: &Placement) -> Result<(), String> {
+    pub(super) fn check_movable(
+        &self,
+        session: &Session,
+        placement: &Placement,
+    ) -> Result<(), String> {
         let id = session.id();
         let refused = |why: &str| Err(why.to_string());
         if placement.persistent || placement.project_agent {
@@ -364,6 +361,12 @@ impl DaemonState {
             .any(|agent| agent.agent_id != ROOT_AGENT && agent.status == AgentStatus::Running)
         {
             return refused("a subagent is still working: wait for it to end, then move it");
+        }
+        // The status is still idle while a message's turn is prepared (a lane, hooks, a model).
+        if session.turn_message().is_some() {
+            return refused(
+                "a message is about to start its turn: wait for it to end, then move it",
+            );
         }
         // A queue that cannot be read may hold something.
         if session.queue(None).map_or(true, |queue| !queue.is_empty()) {
@@ -453,7 +456,9 @@ impl DaemonState {
             .filter(|_| !remote)
             .and_then(|env| env.folders.first())
             .map(|first| {
-                crate::mcp::session_servers(&settings.settings, Path::new(first), |_| Ok(None))
+                let first = Path::new(first);
+                let held = crate::project_trust::verified(&self.paths, &settings.settings, first);
+                crate::mcp::session_servers(&held, first, |_| Ok(None))
                     .0
                     .into_iter()
                     .map(|server| server.name)
@@ -483,7 +488,7 @@ impl DaemonState {
     }
 
     /// The session's record as it is on disk.
-    fn session_record(&self, id: &str) -> Option<Value> {
+    pub(crate) fn session_record(&self, id: &str) -> Option<Value> {
         std::fs::read_to_string(self.meta_path(id))
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
@@ -520,11 +525,16 @@ impl DaemonState {
         session.notify(SessionEvent::Notice {
             message: moved_notice(from, plan.name(), widens),
         });
+        // The new session takes the journal, which one session at a time may hold.
+        session.release_journal();
         let resumed = self.resume_from_meta(&id, &after, &self.journal_path(&id), false);
         let moved = match resumed {
             Ok((moved, _)) => moved,
             Err(error) => {
                 undo();
+                if let Err(error) = session.retake_journal() {
+                    tracing::warn!(session = %id, %error, "could not take the journal back");
+                }
                 session.notify(SessionEvent::Notice {
                     message: format!("The move failed, and this session is still in {from}."),
                 });
@@ -535,6 +545,7 @@ impl DaemonState {
             }
         };
         // The old session ends here; its clients follow the new one.
+        session.close_journal();
         drop(session);
         self.forget_caller_key(&id);
         self.forget_release(&id);

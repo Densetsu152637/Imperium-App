@@ -6,6 +6,7 @@ import type { ScheduleOrigin } from "./ScheduleOrigin";
 import type { ScheduleOverlap } from "./ScheduleOverlap";
 import type { SchedulePermission } from "./SchedulePermission";
 import type { ScheduleTrigger } from "./ScheduleTrigger";
+import type { ScheduleWorkflow } from "./ScheduleWorkflow";
 import type { ScheduleWorktree } from "./ScheduleWorktree";
 import type { SessionMode } from "./SessionMode";
 
@@ -54,4 +55,12 @@ origin: ScheduleOrigin,
  * Set by the daemon when the task is approved, and cleared by every change; absent for a
  * task that is not approved.
  */
-approved_hash?: string, };
+approved_hash?: string, 
+/**
+ * Run this workflow in place of the prompt (action `workflow`).
+ */
+workflow?: ScheduleWorkflow, 
+/**
+ * The id of the persistent agent the prompt is delivered to, in place of a run of its own.
+ */
+to_agent?: string, };

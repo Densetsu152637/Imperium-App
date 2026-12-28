@@ -10,8 +10,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 RATIO="${RATIO:-ratio}"
-VERSION="0.10.0"
-DRAFT="0.55"
+VERSION="0.12.0"
+DRAFT="0.56"
 
 version="$("$RATIO" --version)"
 echo "$version"
@@ -34,12 +34,15 @@ for pkg in aedile apparitor quaestor; do
   "$RATIO" test "$pkg" || { echo "error: $pkg's test blocks failed" >&2; exit 1; }
 done
 
-# The worker eval sets (task files under apparitor/fixtures and quaestor/fixtures): each checker
+# The worker eval sets (task files under aedile/, apparitor/ and quaestor/fixtures): each checker
 # validates its set, and the Quaestor one recomputes every answer from the task's own files.
 if command -v python3 >/dev/null 2>&1; then PY=python3; else PY=python; fi
-for pkg in apparitor quaestor; do
+for pkg in aedile apparitor quaestor; do
   "$PY" -I "$pkg/fixtures/check_sets.py" || { echo "error: the $pkg eval set failed its check" >&2; exit 1; }
 done
+
+# The worker eval scorer, against a fake `imperium` (no model).
+"$PY" -I scripts/test_worker_eval.py || { echo "error: the worker eval scorer's tests failed" >&2; exit 1; }
 
 # Run the harnesses on Ratio's scripted host (the Rust driver, pinned to the same Ratio commit).
 if command -v cargo >/dev/null 2>&1; then

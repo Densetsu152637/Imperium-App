@@ -80,19 +80,23 @@ pub enum HarnessTape {
 /// The agent a session's harness runs as.
 pub(crate) const ROOT: &str = "root";
 
+mod called;
 mod cancel;
 mod carve;
 mod run;
 mod scope;
 mod subagent;
 
+pub(crate) use called::{
+    CalledRun, CallerSide, Tier, caller_scope, contained_scope, provider_tools_off, run_called,
+};
 pub(crate) use cancel::{CancelEntry, RunEntries};
 pub use carve::{Carve, FrameLedger, RunFrame};
 pub(crate) use run::run;
 pub(crate) use scope::authority;
 pub use subagent::{
-    HarnessNamer, RunChoice, SubagentHarness, SubagentHarnesses, scope_meet, subagent_scope,
-    within_caller,
+    CandidateAnswer, HarnessNamer, RunChoice, SubagentHarness, SubagentHarnesses, scope_meet,
+    subagent_scope, within_caller,
 };
 #[cfg(test)]
 mod tests;
@@ -122,11 +126,21 @@ pub(crate) struct HarnessRun {
     pub(crate) usage: Usage,
     /// Whether the entry appended the host-provided turn or task message.
     pub(crate) appended: bool,
+    /// Whether a model call was not sent because its conversation does not fit the window.
+    pub(crate) context_blocked: bool,
+    /// The turn's `model.chat` requests.
+    pub(crate) model_calls: u32,
 }
 
 /// Told how each turn of a session's harness ended.
 pub trait HarnessWatch: std::fmt::Debug + Send + Sync {
     fn turn(&self, turn: &HarnessTurn);
+
+    /// Where a running turn of the root keeps its tape so that it can be resumed after a
+    /// restart (`ratio.resume`); `None` keeps nothing.
+    fn resume_tape(&self) -> Option<std::path::PathBuf> {
+        None
+    }
 
     /// A model request of the harness is about to carry `text`, which is labelled secret.
     fn labelled(&self, _text: &str) {}
@@ -134,6 +148,15 @@ pub trait HarnessWatch: std::fmt::Debug + Send + Sync {
 
 /// What a harness turn needs of its agent.
 pub(crate) struct AgentSide {
+    /// The session, when this agent writes and runs harnesses (`ratio.authored`), which
+    /// `meta.harness` declares its packages from.
+    pub(crate) authored: Option<Arc<crate::session::Shared>>,
+    /// The task scopes of the program, with `harness.task_scope` on.
+    pub(crate) scopes: Option<crate::ratio::ProgramScopes>,
+    /// An interrupted turn this one resumes.
+    pub(crate) resume: Option<crate::ratio::Claimed>,
+    /// Whether the turn is only its message, so a restart can run it again from its tape.
+    pub(crate) resumable: bool,
     pub(crate) runtime: tokio::runtime::Handle,
     pub(crate) spec: String,
     /// The run's own model, and the runtime every model call of the turn goes through.
@@ -153,6 +176,8 @@ pub(crate) struct AgentSide {
     /// The models the program's alias ids resolve to (through the session's model table), by
     /// id. An id not in it stays at the run's own endpoint.
     pub(crate) alias_models: BTreeMap<String, crate::ResolvedModel>,
+    /// The specs of the model table's rows tagged `vision`, whose models may be sent images.
+    pub(crate) vision: std::collections::BTreeSet<String>,
     pub(crate) local: bool,
     /// The session's permission mode as it is now (`session.info`).
     pub(crate) mode: super::ModeNow,
@@ -197,6 +222,8 @@ pub(crate) struct AgentSide {
     pub(crate) preamble: crate::turn_message::TurnPreamble,
     /// What waits for the next safe point before a model call on the main conversation.
     pub(crate) safe_points: Option<Arc<dyn super::SafePoints>>,
+    /// Whether compaction ahead of the fit budget is on (`context.auto_compact_at` above 0).
+    pub(crate) early_compaction: bool,
     /// Whether the session's subagents are answered from recordings (`--subagent-replay`).
     pub(crate) recorded_subagents: bool,
     /// The session's memory, for `memory.*`.
@@ -215,8 +242,12 @@ pub(crate) struct AgentSide {
     pub(crate) classes: crate::ratio::ClassTable,
     /// Whether commands run in a throwaway sandbox.
     pub(crate) throwaway_commands: bool,
+    /// The caps of a workflow run, which takes the program's phase and log lines.
+    pub(crate) workflow: Option<std::sync::Arc<crate::workflow_run::WorkflowGuard>>,
     /// Whether the session has hooks.
     pub(crate) hooked: bool,
+    /// What answers `meta.evaluate`; only the root agent's selected harness has it.
+    pub(crate) evaluation: Option<crate::ratio::CandidateEvaluation>,
 }
 
 /// A harness subagent's budget for one turn: its own carve, and the frame of its run.

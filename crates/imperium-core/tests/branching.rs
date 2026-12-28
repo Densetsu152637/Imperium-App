@@ -658,3 +658,44 @@ async fn a_branch_keeps_its_own_copy_of_the_ejected_scopes_its_conversation_name
     assert!(!parent_scopes.exists());
     assert!(child_scopes.join("1.json").is_file());
 }
+
+#[tokio::test]
+async fn a_branch_owes_no_report_of_the_session_it_came_from() {
+    let url = serve().await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let state = daemon(home.path(), &url);
+    let mut connection = connect(&state).await;
+    let (session, _) = state
+        .create_session(&folder.path().display().to_string(), None)
+        .unwrap();
+    let id = session.id().to_string();
+    session.send("one".into()).unwrap();
+    let history = after_turns(&state, &id, 1).await;
+
+    let sessions = imperium_config::Paths::under(home.path())
+        .data_dir()
+        .join("sessions");
+    let record = |id: &str| -> Value {
+        let text = std::fs::read_to_string(sessions.join(format!("{id}.meta.json"))).unwrap();
+        serde_json::from_str(&text).unwrap()
+    };
+    let mut owing = record(&id);
+    owing["report_owed"] = json!({"parent": "s-parent"});
+    std::fs::write(sessions.join(format!("{id}.meta.json")), owing.to_string()).unwrap();
+
+    let at = index_of_turn(&history, "one");
+    let branched = call(
+        &mut connection,
+        "session.branch",
+        json!({"session_id": id, "at": at}),
+    )
+    .await
+    .unwrap();
+    let branch = branched["session_id"].as_str().unwrap();
+    assert!(
+        record(branch).get("report_owed").is_none(),
+        "{}",
+        record(branch)
+    );
+}

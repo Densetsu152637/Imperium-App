@@ -80,3 +80,30 @@ fn secret_commands_are_refused_when_secrets_are_docker_secrets() {
         assert!(!home.path().join("config").join(stray).exists(), "{stray}");
     }
 }
+
+/// Rekeying is this machine's file only: refused for Docker secrets and with `--remote`, writing
+/// nothing.
+#[test]
+fn secret_rekey_is_refused_for_docker_secrets_and_a_remote_server() {
+    let home = tempfile::tempdir().unwrap();
+    let secrets = tempfile::tempdir().unwrap();
+    for (args, says) in [
+        (vec!["secret", "rekey"], "read-only"),
+        (vec!["--remote", "box", "secret", "rekey"], "--remote"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_imperium"))
+            .env("IMPERIUM_HOME", home.path())
+            .env("IMPERIUM_SECRETS__STORE", "directory")
+            .env("IMPERIUM_SECRETS__DIRECTORY", secrets.path())
+            .env("IMPERIUM_NO_DAEMON_SPAWN", "1")
+            .args(&args)
+            .output()
+            .expect("the imperium binary runs");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?}: {stderr}");
+        assert!(stderr.contains(says), "{args:?}: {stderr}");
+    }
+    for stray in ["secrets.enc", "secrets.key"] {
+        assert!(!home.path().join("data").join(stray).exists(), "{stray}");
+    }
+}

@@ -16,8 +16,66 @@
       "currentHead": { "type": "string" },
       "pr": { "type": "string" },
       "head": { "type": "string" },
+      "validationPush": {
+        "type": "object",
+        "properties": {
+          "ownership": {
+            "type": "object",
+            "properties": {
+              "repository": { "type": "string" },
+              "pr": { "type": "string" },
+              "branch": { "type": "string" },
+              "assignment": { "type": "string" },
+              "critic": { "type": "string" },
+              "failedHead": { "type": "string" },
+              "proposedHead": { "type": "string" },
+              "requiredChecks": { "type": "array", "items": { "type": "string" } },
+              "hostedAfterPush": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["repository", "pr", "branch", "assignment", "critic", "failedHead", "proposedHead", "requiredChecks", "hostedAfterPush"]
+          },
+          "ownershipEvidence": { "type": "string" },
+          "live": {
+            "type": "object",
+            "properties": {
+              "repository": { "type": "string" },
+              "pr": { "type": "string" },
+              "branch": { "type": "string" },
+              "head": { "type": "string" },
+              "ready": { "type": "boolean" },
+              "evidence": { "type": "string" }
+            },
+            "required": ["repository", "pr", "branch", "head", "ready", "evidence"]
+          },
+          "worktreeHead": { "type": "string" },
+          "solePrerequisite": { "type": "boolean" },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "head": { "type": "string" },
+                "status": { "type": "string", "enum": ["missing", "pending", "failed", "passed"] },
+                "evidence": { "type": "string" }
+              },
+              "required": ["name", "head", "status", "evidence"]
+            }
+          },
+          "preliminary": {
+            "type": "object",
+            "properties": {
+              "ownership": { "type": "object", "description": "The recorded ownership and required-check snapshot bound to the clearance." },
+              "clear": { "type": "boolean" },
+              "evidence": { "type": "string" }
+            },
+            "required": ["ownership", "clear", "evidence"]
+          }
+        },
+        "required": ["ownership", "ownershipEvidence", "live", "worktreeHead", "solePrerequisite", "checks"]
+      },
       "repo": { "type": "string", "description": "absolute checkout path" },
-      "range": { "type": "string", "description": "git range, default origin/main...HEAD" },
+      "range": { "type": "string", "description": "two-endpoint Git revision range, default origin/main...HEAD" },
       "brief": { "type": "string", "description": "what the change is meant to do" },
       "dimensions": { "type": "array", "items": { "type": "string" }, "description": "overrides the scout's dimensions" },
       "batch": { "type": "integer", "description": "findings per verifier batch, default 12" },
@@ -37,6 +95,27 @@
     "type": "object",
     "properties": {
       "handoff": { "type": "object" },
+      "analyzerEvidence": {
+        "type": "object",
+        "properties": {
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "analyzer": { "type": "string" },
+                "scope": { "type": "string" },
+                "head": { "type": "string" },
+                "status": { "type": "string", "enum": ["complete", "pending", "unavailable"] },
+                "evidence": { "type": "string" }
+              },
+              "required": ["analyzer", "scope", "head", "status", "evidence"]
+            }
+          },
+          "noApplicable": { "type": "string" }
+        },
+        "required": ["checks", "noApplicable"]
+      },
       "range": { "type": "string" },
       "dimensions": { "type": "array", "items": { "type": "string" } },
       "securityBoundary": { "type": ["boolean", "null"] },

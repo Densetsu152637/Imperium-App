@@ -7,6 +7,10 @@
 // gate stage (label `gate...`) carries a task ID in one of the two usage-report forms.
 import { Script } from 'node:vm';
 import { CONFIG } from './config.mjs';
+import { LINK_RE, body, stripFencedCode } from './markdown.mjs';
+
+const COMMAND_FILE = /^commands\/([a-z0-9-]+)\.md$/;
+const COMMAND_INVOCATION = /(?:^|[\s`"'([{>])(?:\*{1,3}|_{1,3})?\/doctrine:([a-z0-9]+(?:-[a-z0-9]+)*)(?=$|[^\w/-]|_{1,3}(?![\w/-]))/g;
 
 const META_HEAD = /^export const meta = \{/;
 
@@ -285,11 +289,33 @@ export function workflowProblems(file, src, agents) {
   return out;
 }
 
+function checkCommandReferences(repo, scripts) {
+  const commandFiles = repo.files.filter((file) => COMMAND_FILE.test(file));
+  const known = new Set([
+    ...commandFiles.map((file) => COMMAND_FILE.exec(file)[1]),
+    ...scripts.map((file) => file.slice(CONFIG.workflowScriptsDir.length + 1, -3)),
+    ...repo.skills.keys(),
+  ]);
+  for (const file of commandFiles) {
+    const text = repo.read(file);
+    const lines = stripFencedCode(body(text));
+    const offset = text.split('\n').length - lines.length;
+    lines.forEach((line, index) => {
+      if (/^ {0,3}\[[^\]]+\]:/.test(line)) return;
+      const prose = line.replace(LINK_RE, (link) => link.slice(0, link.indexOf('](') + 1));
+      for (const [, command] of prose.matchAll(COMMAND_INVOCATION)) {
+        if (!known.has(command)) repo.add('error', file, offset + index + 1, `unknown Doctrine command \`/doctrine:${command}\``);
+      }
+    });
+  }
+}
+
 /** Rule 16: every workflows/*.js script, and the plugin manifest's `workflows` list. */
 export function checkWorkflowScripts(repo) {
   const scripts = repo.files.filter((f) => new RegExp(`^${CONFIG.workflowScriptsDir}/[^/]+\\.js$`).test(f)).sort();
   const agents = new Set(repo.files.filter((f) => new RegExp(`^${CONFIG.agentsDir}/[^/]+\\.md$`).test(f)).map((f) => f.slice(CONFIG.agentsDir.length + 1, -3)));
   for (const f of scripts) for (const [line, msg] of workflowProblems(f, repo.read(f), agents)) repo.add('error', f, line, msg);
+  checkCommandReferences(repo, scripts);
   const manifest = '.claude-plugin/plugin.json';
   if (!repo.has(manifest)) return;
   let listed;

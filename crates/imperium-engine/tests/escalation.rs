@@ -18,7 +18,7 @@ use imperium_engine::{
     BudgetGate, BudgetVerdict, CatalogModel, LaunchFuture, ResolvedModel, Session, SessionConfig,
     SessionLauncher,
 };
-use imperium_models::Endpoint;
+use imperium_models::{ChatClients, Endpoint, OpenAiCompatible};
 use imperium_protocol::session::SessionEvent;
 use imperium_tools::Workspace;
 
@@ -155,6 +155,10 @@ struct Scenario {
     access: &'static str,
     /// The weak model is a local one, served by a fake runtime.
     weak_local: bool,
+    /// The weak model's calls were placed on a pool worker that does not count as local.
+    weak_pooled: bool,
+    /// The weak model is a local one placed on a paired worker: its row says `local = false`.
+    weak_pool_local: bool,
     gate: Gate,
     /// The session runs an initiative turn.
     initiative: bool,
@@ -189,6 +193,12 @@ async fn run(scenario: Scenario) -> (usize, usize, Vec<String>) {
     let row = |id: &str, spec: &str, endpoint: &Endpoint, tier, local: bool| {
         let mut model = model(spec, endpoint);
         model.local = local;
+        if scenario.weak_pooled && id == "weak" {
+            model.kind = "pool".into();
+        }
+        if scenario.weak_pool_local && id == "weak" {
+            model.kind = "pool-local".into();
+        }
         CatalogModel {
             id: id.into(),
             model,
@@ -218,7 +228,14 @@ async fn run(scenario: Scenario) -> (usize, usize, Vec<String>) {
         .initiative
         .then(|| Arc::new(Initiative) as Arc<dyn SessionLauncher>);
     let dir = tempfile::tempdir().unwrap();
+    let mut clients = ChatClients::default();
+    for kind in ["pool", "pool-local"] {
+        clients.register(kind, |http, endpoint| {
+            Arc::new(OpenAiCompatible::new(http.clone(), endpoint))
+        });
+    }
     let session = Session::spawn(SessionConfig {
+        clients,
         model: Some(model("fake:model", &root)),
         catalog: vec![
             row(
@@ -363,6 +380,24 @@ async fn an_unsure_local_model_is_never_retried_on_a_hosted_one() {
 }
 
 #[tokio::test]
+async fn an_unsure_model_placed_on_a_worker_is_never_retried_on_a_hosted_one() {
+    let (weak, strong, notices) = run(Scenario {
+        attempts: 1,
+        access: "read",
+        weak_pool_local: true,
+        ..Scenario::default()
+    })
+    .await;
+    assert_eq!((weak, strong), (1, 0), "{notices:?}");
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.contains("is hosted, so it is not retried")),
+        "{notices:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_budget_waiting_for_approval_at_the_model_that_ran_stops_the_escalation() {
     let (weak, strong, notices) = run(Scenario {
         attempts: 1,
@@ -421,6 +456,37 @@ async fn a_hosted_model_the_users_escalate_list_names_takes_over_from_a_local_on
         attempts: 1,
         access: "read",
         weak_local: true,
+        listed: true,
+        ..Scenario::default()
+    })
+    .await;
+    assert_eq!((weak, strong), (1, 1), "{notices:?}");
+}
+
+#[tokio::test]
+async fn work_placed_on_a_pool_worker_is_not_retried_on_a_hosted_model() {
+    let (weak, strong, notices) = run(Scenario {
+        attempts: 1,
+        access: "read",
+        weak_pooled: true,
+        ..Scenario::default()
+    })
+    .await;
+    assert_eq!((weak, strong), (1, 0), "{notices:?}");
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.contains("is hosted, so it is not retried")),
+        "{notices:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_listed_hosted_model_takes_over_from_a_pool_worker() {
+    let (weak, strong, notices) = run(Scenario {
+        attempts: 1,
+        access: "read",
+        weak_pooled: true,
         listed: true,
         ..Scenario::default()
     })

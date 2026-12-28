@@ -69,6 +69,18 @@ const matches = (type, value) => {
 
 /** Problems with a value against a subset schema (empty when it conforms). */
 export function valueProblems(schema, value, path = '$') {
+  return checkValue(schema, value, path, false)
+}
+
+/** Native report schemas close records and use an empty schema for an arbitrary JSON field. */
+export const isStrictReply = (schema) => schema?.additionalProperties === false
+
+export function replyProblems(schema, value) {
+  return checkValue(schema, value, '$', isStrictReply(schema))
+}
+
+function checkValue(schema, value, path, strict) {
+  if (strict && Object.keys(schema).length === 0) return []
   if (schema.enum !== undefined) {
     return schema.enum.some((e) => e === value) ? [] : [`${path}: ${JSON.stringify(value)} is not one of ${JSON.stringify(schema.enum)}`]
   }
@@ -78,15 +90,29 @@ export function valueProblems(schema, value, path = '$') {
   if (!type) return [`${path}: expected ${types.join(' or ')}, got ${kindOf(value)}`]
   const out = []
   if (type === 'object') {
+    if (strict && schema.additionalProperties === false) {
+      for (const name of Object.keys(value)) {
+        if (!Object.hasOwn(schema.properties ?? {}, name)) out.push(`${path}.${name}: unknown property`)
+      }
+    }
     for (const name of schema.required ?? []) {
       if (value[name] === undefined) out.push(`${path}.${name}: required`)
     }
     for (const [name, sub] of Object.entries(schema.properties ?? {})) {
-      if (value[name] !== undefined) out.push(...valueProblems(sub, value[name], `${path}.${name}`))
+      if (value[name] !== undefined) out.push(...checkValue(sub, value[name], `${path}.${name}`, strict))
     }
   }
   if (type === 'array' && schema.items !== undefined) {
-    value.forEach((item, i) => out.push(...valueProblems(schema.items, item, `${path}[${i}]`)))
+    value.forEach((item, i) => out.push(...checkValue(schema.items, item, `${path}[${i}]`, strict)))
   }
   return out
+}
+
+/** Supply the same strict validator to room-hosted scripts that cannot import modules. */
+export function strictReplyValidatorSource() {
+  return [
+    `const kindOf = ${kindOf.toString()}`,
+    `const matches = ${matches.toString()}`,
+    checkValue.toString(),
+  ].join('\n')
 }

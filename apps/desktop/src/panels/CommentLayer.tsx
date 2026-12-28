@@ -10,9 +10,9 @@ import { MessageSquarePlus } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
-import { commentableMessage, comments, isCommentable } from "../sessions/comments";
+import { commentableMessage, comments, isCommentable } from "../sessions/comments.ts";
 import { sequence } from "../shared/cell.ts";
-import { canUseCommentTranscript, observeCommentAvailability, observeCommentPosition } from "./commentPlacement";
+import { canUseCommentTranscript, observeCommentAvailability, observeCommentPosition } from "./commentPlacement.ts";
 
 /** Marks an assistant message's element: the only place a selection can be commented on. */
 export const COMMENT_TARGET = "data-comment-message";

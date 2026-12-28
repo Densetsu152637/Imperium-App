@@ -288,6 +288,34 @@ fn caller(machine: &dyn Machine, peer: u32, daemon: u32, accepted_at: Option<u64
     }
 }
 
+#[cfg(feature = "handover")]
+/// Whether the local process `peer` is one an agent ran: it carries the spawn mark, runs below a
+/// daemon or an agent's unit, or is in the daemon's job. A forwarding `sshd` is not.
+pub(crate) fn is_agents(peer: u32) -> bool {
+    let daemon = std::process::id();
+    on_this_machine(|machine| {
+        let climbed = climb(peer, |pid| {
+            let mut entry = machine.process(pid)?;
+            entry.daemon |= pid == daemon;
+            Some(entry)
+        });
+        climbed.agent || machine.jobs(daemon, peer) == Membership::Inside
+    })
+}
+
+/// Whether `peer` is the operator's own shell, at this machine or over SSH, for the calls that
+/// settle a handed-over session on a server: never `sshd` itself (a forwarded socket), a process
+/// an agent ran or one only a system service vouches for.
+pub(crate) fn may_operate(peer: u32, accepted_at: u64) -> bool {
+    let daemon = std::process::id();
+    on_this_machine(|machine| {
+        matches!(
+            caller(machine, peer, daemon, Some(accepted_at)),
+            Caller::Person | Caller::OverSsh(_)
+        )
+    })
+}
+
 /// A machine for tests, in place of the one they run on.
 #[cfg(test)]
 pub(crate) mod testing {
@@ -977,5 +1005,23 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(300));
         assert!(!may_grant_from(pid, some_other_daemon().pid, None));
         let _ = zombie.wait();
+    }
+}
+
+#[cfg(test)]
+mod operator_tests {
+    use super::testing::{FakeMachine, pretend};
+    use super::*;
+
+    #[test]
+    fn the_operators_shell_settles_a_hand_over_and_nothing_an_agent_or_sshd_does() {
+        let may = |machine: FakeMachine| {
+            let _pretending = pretend(machine);
+            may_operate(testing::COMMAND, u64::MAX)
+        };
+        assert!(may(FakeMachine::at_the_terminal()));
+        assert!(may(FakeMachine::over_ssh(None)));
+        assert!(!may(FakeMachine::at_the_terminal().marked()));
+        assert!(!may(FakeMachine::at_the_terminal().forwarded()));
     }
 }

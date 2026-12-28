@@ -2,6 +2,709 @@
 
 ## Releases
 
+### 0.2.560 (unreleased)
+
+#### What you will notice
+
+- **Long sessions.** A turn no longer ends because the context window is full while something can still give way, and a daemon restart in the middle of a turn no longer loses it. Task-scoped context is now on by default, so finished work leaves the conversation and stays recallable.
+- **Persistent agents.** An agent has its own page with status, pause, notes and activity, can be given recurring work, and has a phone tab. Unattended work on hosted models is limited by default to 2,000,000 tokens or US$2.00 per agent per day.
+- **Scheduled tasks and workflows.** Approved scheduled tasks now run, from a new Schedules panel or `imperium schedule`. Tasks that an agent makes or changes, and new or changed `[[schedules]]` entries, wait for your approval first. Workflow runs can be started, watched, stopped and resumed from the desktop app, `imperium workflow` and `imperium mcp-serve`; typing "swarm", "cook" or "ultracode" offers one (`workflow.triggers` turns that off).
+- **The agent's browser.** `browser_open` and `browser_read` are **removed**: use `browser_navigate` and `browser_get_text`. The browser asks per site, "allow for the session" and allow rules no longer answer for it, it cannot fill password or payment fields, and it is now always headless (`web.headless` is ignored). You can take it over, and watch it live in the Browser panel.
+- **Stricter approvals.** Several things that ran or were allowed before now ask or are refused: for example `pip install` asks in auto mode, a consequential browser step in an unattended session is refused, and language servers no longer run a project's build code unless you turn that on. New: a `dont_ask` mode, plan approval, and permission rules you can edit in Settings.
+- **Files and code.** The Files panel now edits and saves files. Language servers add problems, hover text, completions and quick fixes for trusted projects; they stay off unless `editor.lang.enabled` is set.
+- **Voice.** Dictation stays on your computer unless you set up a transcription service, and speech goes to a hosted service only after you allow that host. Every reply has a speaker button.
+- **Claude and hosted models.** An endpoint on `anthropic.com` now uses Claude's own Messages API with no configuration change, so the chosen effort takes effect. Picking a hosted model for a local session shows what would be sent and asks first.
+- **Phone app.** It now pairs only through the link of `imperium phone pair --qr`: older links and typed codes are refused, and phones paired before keep working. An app lock is **on by default**, and there are notifications for waiting approvals.
+- **Sharing and teams.** A session can be shared as a redacted bundle, imported and forked, and a team's settings can be kept in a repository. Team settings that lower budgets or add deny or ask rules apply at once; the rest waits for you.
+- **Server.** The desktop app can attach files to a session on a server, releases publish a signed server image, and there is a guide to running Imperium on a server. The compose overrides for llama.cpp and vLLM now name their endpoints `llama_server` and `vllm_server`.
+- **Command line and updates.** `imperium update` updates a command-line install, keeps running sessions and can roll back; the desktop app follows the same update channel. On Windows the installer now installs **for the whole computer** under Program Files and asks for elevation, also on updates; it removes your earlier per-user copy and keeps your settings and data.
+- **After the update.** The `harness` setting and flags are now called `profile` (the old names still work). Approvals of harnesses you or a model wrote, and tuned overlays, must be accepted again, and old evaluation reports do not compare with new ones.
+- **Off or not available yet.** Auto mode's second version, the offline reference lookup, memory consolidation and Imperium Cloud on the local API are off until you turn them on. The machine pool and starting a hand-over are not in released builds, the relay for phones away from home is not available, and no lookup pack is published.
+
+#### Added
+
+- `imperium team push -m <message>` publishes your team-scope settings after a scan for secrets and paths, and a team can require SSH-signed commits.
+- Settings has a Team page: join a team, decide its proposals, ignore its rules, publish with a preview, and export or import settings.
+- Share as bundle: binary files, memory and personal names can be chosen (all off by default), a server's bundle can be saved to this computer, and Import is not offered on a server.
+- A session bundle can carry the session's checkpoints as git packs (off by default): only what each checkpoint adds, scanned for secrets, with a preview of the files and of what is left out.
+- A fork of an imported session can take the checkpoints of its bundle into picked repositories and rewind to them (`imperium session fork --checkpoint-repository`).
+- A joined team's settings now apply: lower budgets and new deny or ask rules at once, everything
+  else after you accept it in `imperium config proposals`. Dropping a key or leaving the team takes
+  its effect away, and your settings files are never changed.
+- `imperium team join|pull|status|leave`: fetch a team's settings repository over https, ssh or file without checking anything out, keeping the last good copy.
+- `imperium team ignore|unignore` turns single team rules off; `team status` and `config explain` list every team rule and its state.
+- The Files editor shows a running language server's problems, hover text and completions, and lists problems by file. It stays off unless `editor.lang.enabled` is set, and server text is shown as plain elements that cannot run or load anything.
+- The Files editor offers a language server's quick fixes (`Ctrl+.`), reviews edits to other files before anything is written, and can format or fix on save (`editor.lang.<language>.format_on_save` and `fix_on_save`, off by default).
+- Agents have a `diagnostics` tool that reads what the running language servers and built-in parsers report, showing only files the agent may read without asking; it starts no server. `harness.diagnostics_tool` turns it off.
+- The Files editor imports VS Code colour themes as untrusted data (hex colours only) and can adjust them to 4.5:1 contrast. No third-party theme ships yet.
+- The Files editor colours code by the language server's semantic tokens, above the grammar's colours, following an imported theme's semantic rules. `editor.semantic_highlighting` turns it on or off.
+- The Files panel edits and saves writable files (Ctrl+S), with a confirmation before saving a file that holds secrets or configures the agent.
+- The Files editor keeps up to 20 tabs per session (places only, never text), asks before unsaved text is closed or left, creates new files, and has Settings -> Editor (auto save off by default, line wrap, tab width).
+- The Files editor notices changes made outside it: saved text updates in place; unsaved text can be merged, compared, replaced or kept. A busy file is retried once and a deleted one can be saved again.
+- Agents learn about your saves: a write over a file that changed since the agent read it is refused (`harness.stale_write_check`), the next turn is told which files you saved (`harness.user_edit_notes`), and a rewind during a turn now stops the turn first.
+- `imperium lookup status|install|remove` manages the offline reference packs on the daemon's computer. Downloads come only from the addresses pinned in this build, are checked by size and SHA-256, resume after an interruption and are never started by the daemon itself; `imperium run --fetch-lookup-packs` is the flag for a headless run. No pack is published yet, so nothing is installed until one is.
+- A built-in MCP server, `imperium_lookup`, can serve the installed lookup packs to agents. It is off by default (`mcp.builtin.lookup.enabled`), runs confined with its own resource caps or not at all, and its name cannot be taken by a configuration, a project file or a plugin.
+- The desktop shows the reference lookup in Connectors (switch, packs, licences, install and remove) and the first-run tour offers the core packs. Nothing is downloaded until you press Install, and an optional pack asks for its licence first. No pack is published yet.
+- `tools/lookup-eval` holds the item sets and runner that compare a model with and without the built-in reference server. A headless run can ask for that server with `--flag lookup=true` (off by default).
+- An endpoint with `kind = "anthropic"` now calls Claude over Anthropic's own Messages API, where
+  the reasoning effort takes effect and thinking summaries are shown. An endpoint on `anthropic.com` under the default kind is called the same way. Thinking blocks are
+  kept in memory and sent back unchanged on later requests; requests with tools
+  use prompt caching, and the cost counts cache writes and reads at their own prices (#893).
+- Persistent agents report one status (idle, working, waiting for you, paused, blocked or not running), warn after three failed summaries in a row, and keep an activity record of their turns, requests and failures.
+- With `browser.diagnostics` on (your own config only), the agent can read the browser console
+  and request list, with secrets and query values redacted, and run a script in a page that has
+  no sign-ins; every script is shown to you and asked about.
+- The agent's browser input can no longer fill password, code or payment fields or touch a
+  CAPTCHA, and steps such as buying, sending or deleting are asked about every time.
+- `browser_handoff` gives the browser to you for a sign-in or a similar step and waits until you
+  give it back. The browser is now always headless; `web.headless` is ignored.
+- The Browser panel now shows the agent's active tab live while it is on screen.
+- Browser cookies follow `browser.cookies`; background sessions and turns nobody typed cannot use
+  your saved sign-ins; you can opt a session out or clear browsing data, and the Browser panel
+  lists the sites that have a cookie.
+- The Browser panel has a Cookies menu: the sites with cookies, stop using saved sign-ins in a
+  session, and clear browsing data.
+- `browser_download` sends the browser's sign-in cookies for the approved site with the request,
+  to that site only (never after a redirect elsewhere), and the approval says so.
+- Over Anthropic's Messages API (`kind = "anthropic"`), a structured reply's schema is now
+  enforced by the API as `output_config.format`.
+- Imperium Cloud calls are held against local hard caps (by default 1 per session, 5 per day and 25 per month in the account's currency) before they are sent, and settled at the gateway's charge. A missing or altered caps file blocks the calls until the caps are set again.
+- The local OpenAI-compatible API can serve Imperium Cloud models, once you allow it in the caps (off by default). Its calls are held against the caps and booked at the gateway's charge.
+- A repeated `web_search` is answered from the fetch cache, `web_fetch` can fetch a page afresh,
+  and `browser_download` saves a `blob:` file the current page offered.
+- `moe_context_policy = "balanced"` for a large mixture-of-experts model that does not fit whole on
+  the GPU: agents keep the full context window, Imperium reserves GPU memory for what they really
+  use, and the rest goes to the model's experts for faster replies. The model restarts when one
+  call needs more memory than it holds, or while nobody uses it, and never under a running
+  reply. When the memory is not there, the smaller window is said (#889).
+- A model can now see PDF pages that hold no text and are not JPEG scans: they are drawn as images, within limits on size, memory and time.
+- Scheduled runs are bounded by `scheduler.max_running` (default 2) and held back by do not
+  disturb (`scheduler.dnd`). A held run shows as deferred with the reason and who holds what it
+  waits for, and is skipped after its `max_defer`; only your own run now passes. Two local models
+  run scheduled work together only when both fit the video memory.
+- `imperium schedule` can add, edit, show, enable, disable, delete, list the runs of and stop
+  scheduled tasks, from flags or a TOML file, with `--json` for `list`, `show` and `runs`.
+- Scheduled runs on a local model wait while another program holds a machine-wide hardware lease
+  on the GPU, and hold a lease of their own for GPU compute while they run
+  (`scheduler.hardware_lock`).
+- A Schedules panel (Ctrl+Shift+S): create and edit scheduled tasks with what a run may do shown
+  first, review and approve proposed ones, run, stop, pause all, and open each run's session.
+- A window connected to a server can attach files from this computer, by dialog or by dropping
+  them. They are uploaded in chunks with progress and cancel, only the file name is sent, and the
+  server keeps the copy with the session and deletes it with the session.
+- Browser site grants: the agent's browser tools ask per site (allow once, always, deny, never), including each action of a `browser_batch`. Allow rules and "allow for the session" no longer answer for browser tools. `browser.blocked_sites` refuses sites. Your `web.allow_domains` become read-only grants once; after that it only governs `web_fetch`.
+- Browser site grants also cover redirects, popups, frames and workers: an ungranted site is stopped before any request reaches it, and the result names the address to open.
+- `agents.max_concurrent` now limits how many of a session's subagents run at once (0, the default, is no cap). Those over the cap wait for a place; a queued one can be cancelled before it calls a model.
+- Settings → Permissions edits your allow, ask and deny rules as Claude Code strings, lists rules that need review, and has an Auto mode tab with the calls Auto mode blocked, each approvable to run once. The environment window shows its rules as text and its repository's rules with their trust state.
+- Harness packages can declare pure profile hooks (compaction, spawning, review, tool gating) that only narrow
+  what the engine allows; a failing tool hook denies the call. The engine call sites are wired separately.
+- A harness package's `hook_compact` can now have a Ratio session compact its conversation earlier than the
+  fit budget. The budget, and `context.auto_compact_at = 0`, still hold.
+- A harness spawn hook can refuse a subagent or choose its model, within the same checks as a named model,
+  with at most 16 subagents a turn.
+- A harness package's `hook_review` can accept, retry or stop a subagent's report, or ask for a critic pass.
+  Retries it asks for are limited to 3 a task and to `routing.escalation_attempts`.
+- A harness package's `hook_tool` can hide or refuse tools for its agents and their subagents. It only
+  narrows: deny rules, the safety floor and approvals decide as before.
+- Deleting an environment now removes the worktrees made for its sessions, after showing what goes
+  and what stays. Worktrees that hold work are kept unless you choose to remove them, and only
+  merged branches are deleted.
+- The MCP server can create a git worktree of a repository an environment already holds, with
+  `create_worktree`. The daemon chooses the folder from your worktree settings, adds it to the
+  environment, and removes it with the environment under the same safeguards.
+- `consul_model` under `[harness.settings."user:emperor"]` in your own configuration gives Emperor's
+  Consul reviews a different model from Emperor's own; unset, both stay on `princeps`.
+- `skip_method` under `[harness.settings."user:consul"]` leaves one of Consul's critique methods out of
+  a headless review, to measure what it adds. Reviews that gate work are unaffected.
+- Harness candidates can be reviewed and promoted from the desktop app, with a native confirmation and presence check, and reverted in one click (`imperium harness revert`).
+- Standing ranges let a session try named overlay values for 7 days, with a canary, automatic revert and a review list. None is granted by default.
+- With `ratio.enabled` and `ratio.authored` on, an agent that can run no command and start no
+  agent can propose changes to a harness package (`harness_knobs`, `propose_overlay`,
+  `propose_tool`, `propose_patch`, `candidate_status`). Proposals are checked by Ratio, kept per
+  environment in the daemon's data folder and never run or applied by themselves.
+- The evaluator for harness candidates: candidate and baseline over every case of a pinned suite, a second run with a new seed, a token ceiling, cancellation and a stored evidence record. `imperium harness candidates`, `evidence`, `suites` and `suite-import` show and pin what it works with. `imperium harness evaluate` runs one on the default model; it needs `ratio.enabled`.
+- A selected harness can evaluate its session's own candidate with `meta.evaluate`; it gets held-out totals only.
+- Evaluation suites for harness candidates can be imported: the file is sealed under the user's Ratio key and pinned by SHA-256 in the user's own configuration (`harnesses.suite_import`, `harnesses.suites`).
+- A harness candidate that only changes tune values read by model-only thoughts (`effects: model`, `tools: []`, plan mode, a fresh context) is evaluated in sessions with no tools, no delegation and no workspace write, without a sandbox. A suite with write tasks is refused for it. Every other candidate is evaluated as before.
+- Aedile's round counts and context caps are `tune(evolvable)` knobs with fixed ranges (defaults unchanged), and it has a pinned evaluation suite of 24 code and general cases with a visible and held-out split (`harnesses/aedile/suite.toml`).
+- Aedile's verify step is a slot with three shipped variants. They appear among the harness candidates for the user to evaluate, approve and revert; until one is approved Aedile behaves as before.
+- `imperium models check <id>` checks a local GGUF model: what its header says, where it would
+  be placed, and one tool call against the loaded model. A model is loaded only when you ask,
+  and a loaded model is unloaded for the test only after you agree. Results are saved.
+- Local model rows have "Checks": the file's header, its planned placement, and a smoke test that
+  runs only on a click and asks before it unloads another model.
+- `imperium config export` and `imperium config import` move your shareable settings between your own computers. Narrowing changes and personal preferences apply on import; anything else waits as a proposal for `imperium config accept` or `decline`, and can be undone. Secrets travel by name only, and an export stops if it would carry a secret or a folder of this computer.
+- `imperium session bundle <id>` makes a redacted copy of a session to share, as one `.imperium-session` file. It first shows what would be replaced (secrets, this computer's folders, names, saved memories) and writes nothing without `--yes`; `-o <file>` copies it to a file, also from a remote daemon. Binary files are left out unless you name them. A bundle left on the daemon's machine is deleted after a day.
+- `imperium session import <file>` stores a session bundle as a new, archived, read-only session,
+  after checking the whole file. It is searched only with `--searchable`.
+- `imperium session fork <id> --environment <name>` starts a new session from an imported one.
+  Only the conversation is taken from the bundle.
+- Desktop: a session's menu shares it as a redacted bundle (with a preview), imports a bundle
+  and forks an imported session into an environment.
+- Agents have a `move_file` tool that moves or renames a file or folder. It asks and is refused by the rules for reading and editing the source and for writing the destination, so `Edit` rules cover it. It never replaces a folder, and replaces a file only when asked to with `overwrite`.
+- A guide to running Imperium on a server (`docs/24-server.md`) and a README for the server stack.
+- The documentation link check no longer counts an anchor written inside inline code.
+- Releases publish a signed server image for x86-64 and arm64 to `ghcr.io/densetsu152637/imperium-server`, after a smoke test, and attach a compose file pinned to it.
+- Escalation takeovers are now limited (2 a turn, 5 a session, and the step limit or the task's budget), report how they ended, and can be cancelled. A call you declined is not asked for again during a takeover.
+- A finished escalation takeover is now judged by an independent read-only critic on another frontier model (or handed back as unverified when there is none), and a takeover that needs an answer asks the agent that delegated the task.
+- `imperium run --escalation std:consul_escalation` lets a work-mode headless run escalate to
+  Consul, and its JSON reports `escalation`. Chat sessions never escalate and say so once.
+- Settings, Agents has a Consul escalation switch; a takeover's questions and hand-back show in the
+  desktop and terminal conversations.
+- Headless evaluations can use code mode: `--flag code_mode=on` (off by default; `auto` turns it on for a local model) offers the agent `run_script`, with `script_calls`, `script_exec_secs` and `script_output_chars` to set its budgets, and the result lists each program that ran.
+- The first `run_script` program after the daemon starts on Windows now waits for its folders to be labelled instead of failing.
+- Built-in checks in the editor: JSON, JSONC, TOML and `package.json` problems are shown without any language server, in trusted and untrusted projects alike.
+- A language server that is not installed now says which command installs it. Agents are asked every time before installing such tools for the whole user, and a configured server program inside a project starts only once approved.
+- The desktop app can save a session file through its own connection to Imperium Core: only its own pages may ask, and saving, like the terminal, is refused while a trusted mod runs in the app's window or a WebView2 policy changes how the window loads.
+- A project can be trusted from the desktop app's file viewer. Trust is remembered by the folder itself, so another folder put at the same path is not trusted, and git worktrees of a trusted repository are trusted too. Agents cannot trust a project.
+- A Language Server Protocol client (`imperium-lsp`): bounded messages, no edit applied by a server, and files outside the project folder ignored.
+- Language servers for trusted projects, through the daemon's `lang.*` methods: started without a shell or inherited tokens, capped by `limits.lsp`, at the strictest sandbox tier of the project's sessions, and their edits held for review. Project trust and `editor.lang.enabled` govern them.
+- The resource cap documentation now says what stays open, what it takes to enforce caps on local model
+  servers (they still only warn), and lists every place that starts a process with its cap or why it has
+  none. CI prints what a cap unit adds to starting a process and a hook on Linux, Windows and macOS.
+- `imperium-core lookup-serve` serves installed offline reference packs as a read-only MCP server with a `lookup` tool.
+- The built-in reference server has its own resource cap class, `lookup` (1 GiB of memory, 4 processes, below-normal priority), set with `limits.lookup.*`. Other MCP servers keep the `mcp` class.
+- Settings has an "Imperium Cloud" page (balance, spend, caps, data policy, top up, low-balance alert, off by default), you can sign in and out there, sessions on `imperium:` models show a "Cloud" badge, and `imperium cloud status` shows the same amounts. Locally priced amounts in Usage and Budgets read `US$`.
+- The environment of the exact calculator: a pinned `uv`, a managed Python and SymPy under the data folder, verified before use and removed again if a step fails. Nothing is set up by itself.
+- `imperium cas status`, `setup` and `remove`. Setup asks first and shows the size, source and folder.
+- Agents can calculate exactly (algebra and calculus) with the `cas` tool, confined with no network and no user files. It appears only after `imperium cas setup`.
+- The app asks once before setting up the exact calculator, and Settings -> Agents shows its state and reason with Set up and Remove. A phone, a scheduled or headless session never raises the question and cannot answer it.
+- Agents have a `codeq` tool that answers where code is defined, who calls it and which tests reach it, using tree-sitter (labelled heuristic). Turn it off with `harness.code_query`. When a language server is already running for a trusted project, its complete answers are used and labelled proven; it is never started for this.
+- Emperor runs a plan step's `Check:` command before its final reply, looks up `Need:` questions on the web and checks cited URLs.
+- The review pane shows what a session can prove (checks with exit status, screenshots, a reading order) and adds it to the pull request text; keys are masked in the body.
+- The phone app lists the knowledge agents of a session, and a phone paired with `interact` can ask them.
+- `imperium secret rekey` changes the key or passphrase of the encrypted secret file used where there is no OS keychain, and the desktop shows "Secrets in a file" while that fallback is in use.
+- Added an offline replay of the App request accounting against the Ratio completion reserve vectors (test only; findings are listed in the test folder).
+- Added an offline replay of offering one optional reconsideration before a turn stops, over the Ratio deliberation vectors, the review observations and the attempt records (test only; no behaviour change).
+- `scripts/eval/harness-live.mjs` checks the shipped Ratio harnesses against a local model and writes a report of the run.
+- Ratio programs can watch a local model's hidden reasoning for loops (`model.generate_watched`): a
+  loop stops the request or has it answered with thinking off, and a resample changes the seed and
+  temperature. The reasoning stays in memory. `agents.loop_detection` does not turn this off.
+- `imperium sandbox exec --backend container` runs a command in a throwaway container from an image you already have (`isolation.container_image`): nothing is pulled, the network is off unless asked, and it never falls back to the host.
+- The Approvals panel is now "Waiting on you": permission requests, questions, plan reviews and
+  approvals from all sessions, answerable in place.
+- Lictor spike (`extensions/lictor`, not part of the app): observe and act on one Windows window through UI Automation after a fresh consent, with a Stop window and Ctrl+Alt+F12, a confirmation for consequential actions, password and elevated windows refused, and three test fixture apps.
+- Lictor spike: a Ratio profile that proposes one typed action per observation, 30 recorded tasks on the test apps and a measurement runner for a model served on this machine only.
+- Memory recall and `memory_search` now also find entries by the files, flags and names they mention, by their links, and, with an embedding model configured, by meaning; `memory_search` takes `since` and `until`.
+- Memories can carry typed links, a last valid day and keywords; superseded and expired ones are no longer recalled, and `memory_search` takes `as_of`.
+- Memory has a history: `imperium memory history`, `show --at` and `restore`, with a per-entry purge.
+- A branched session's memory changes stay with the branch until it is merged; a deleted branch's are dropped.
+- `imperium memory overlay list|apply|drop` shows and decides waiting memory changes; `memory.branch_writes = shared` turns overlays off.
+- Memory retrieval has a personalized PageRank variant for evaluation; it is off and the product ranks as before.
+- Memory consolidation (`imperium memory consolidate`, or weekly or monthly with `memory.consolidate`; off by default): a model proposes links, keywords, descriptions and stale flags, which wait until you apply them.
+- `memory.search_cache` (off by default) ranks `imperium memory search` with a SQLite cache of the memory files.
+- An offline evaluation of memory, docs and session search (`cargo test -p imperium-memory --test eval -- --ignored`).
+- Agents have a `move_text` tool that moves or copies whole lines of a text file, named by their first and last line, next to an anchor line in the same or another file, without sending the text itself. Both files must have been read first and unchanged since.
+- Speech can run through a managed local media sidecar (`media.speech.backend = "sidecar"` with `media.sidecar.enabled`), off by default. `imperium media setup` asks before it downloads anything, and so does an agent's first speech call. `imperium media status` reports whether it is set up.
+- The local speech recognition server and the media sidecar now each keep their own memory reservation; one no longer replaces the other's.
+- Local speech through the media sidecar: `kokoro-speech` (Kokoro-82M, English voices, default `af_heart`). Setup, only with your consent, downloads PyTorch, the G2P model and the pinned weights and names the size; synthesis then works offline. Unknown voices and paths are refused.
+- Local speech and video jobs are scheduled with the language models: a job claims the memory it needs, asks before unloading an idle model, never unloads a busy one, waits up to 10 minutes and says so in the session. A ComfyUI on another machine is not scheduled.
+- A subagent's profile, effort and parent now reach clients, with its tokens, context fill and tool counts.
+- Phone app: local notifications for waiting approvals, failed scheduled tasks, budget alerts and
+  sessions that stop working, built from the computer's name and the kind only. Android also checks
+  for waiting approvals every 15 minutes while the app is closed. Two switches in Settings turn them
+  off. iOS notifies only while the app is open.
+- Phone app: an app lock, on by default. Answering an approval or a question, sending to a session
+  and starting or controlling one first asks for the phone's fingerprint, face or screen lock; one
+  success counts for five minutes. Nothing is sent when the phone has no screen lock or the prompt
+  is cancelled, and turning the lock off asks too.
+- Machine pool: secrets granted to one task reach its sandbox or container commands as environment variables, are removed (plain, base64 and URL-encoded) from the task's events and commits, are held in memory only until the task or its lease ends, and are audited by name.
+- More groundwork for the machine pool, not in release builds yet: with the `pool` build feature, `imperium pool worker on` lets your paired computers connect to this one over the local network and ask whether it is free. It is off until you turn it on, gives way to your own sessions, and takes no work yet.
+- More groundwork for the machine pool, not in release builds yet: a computer that sends work keeps its connection to each paired one, opens it again when it is lost, also at a new address the other one reported, and `imperium pool status` shows which are connected or lost and what they report.
+- Builds with the `pool` feature can run a session's model on a paired computer with the model spec `pool/<worker>/<model>`; tools still run on your computer. A lost worker falls back to a local model, and `imperium pool status` shows the models a worker offers and its free GPU memory.
+- Builds with the `pool` feature can place a subagent's local model calls on a paired worker (`spawn_agent`'s `machine`, an agent file's `machine`, or `pool.dispatch.auto`, off by default). Workers now stop taking work while their user is at the keyboard, another program uses the GPU, or on battery, on Windows and macOS too.
+- Machine pool: the computer that sends work now builds a filtered, secret-scanned snapshot of the project (a git bundle with no history, or a tar for a plain folder) with the list of what is left out and why. Nothing is sent yet.
+- Machine pool: a computer that takes work keeps the snapshots each paired computer uploads apart, under caps, and checks every one before it is stored or checked out. Nothing from an upload runs, and the user's own git drivers never see these files.
+- Machine pool: a computer that takes work can now run a read-only task from a paired computer, in a throwaway sandbox or container without network, asking that computer before every command. The pool stays off by default.
+- Machine pool: a read-only subagent can run on a paired worker. You are asked before a project is first sent, your rules judge every command the worker asks to run, and its report returns as the subagent's result.
+- Machine pool: a paired computer's task may change a git project. After each command the folder is walked inside the sandbox and committed under `refs/pool/<task>/`, ignored files stay out, and the result is returned as a git bundle.
+- Machine pool: the check and replay of a writer task's returned bundle, which keeps the result under `refs/pool/<task>/` and changes no branch or work tree. Sending writer tasks from this computer is not available yet.
+- Settings → Machine pool in the desktop app: pair your own computers on the local network with a one-time code, see them, revoke one direction, set when this computer offers itself, and turn worker mode on. The header and a tray icon show while it is on. Needs a build of imperium-core with the `pool` feature.
+- The machine pool in the desktop app: a Pool group in Resources, the computer a subagent runs on, the worker named on its permission requests, a preview to approve before anything is sent to a worker, and an audit view with export in Settings → Machine pool. The daemon gains a user-only, read-only, paged `pool.audit` call. The preview appears once the daemon serves it.
+- A repository's permission allow rules can now work, once you trust them: run `imperium permissions trust` in its folder. Trust covers exactly the rules you saw; any change to them turns them off until you trust them again. `imperium permissions list` and `revoke` show and remove it.
+- A hook can now answer `permissionDecision: "allow"` or `"ask"`. An allow skips the question only for a command you approved with `imperium hooks approve`, and never passes a deny or ask rule, the safety floor or plan mode. Editing the command or its script removes the approval.
+- `dont_ask` permission mode: never asks; what `default` would ask is refused (pre-approved tools still run). Headless evaluations now run in it.
+- `permissions.disable_bypass_mode` and `permissions.disable_auto_mode` turn the `full` and `auto` modes off.
+- `permissions.additionalDirectories` now opens those folders to the file tools, from the next call.
+- A turned-off mode is no longer listed by the desktop's mode pickers.
+- An environment file that asks for `dont_ask` while your mode is `ask` now gives `plan`, so nothing runs unasked.
+- `permissions.accept_edits_commands` now works: `accept_edits` runs plain `mkdir`, `touch`, `mv`, `cp`, `rm`, `rmdir` and `sed -i` substitutions inside the working folders without asking (not on Windows). Off by default; Settings, Permissions shows the switch.
+- `/add-dir <folder>` and the session footer's Add folder open a folder to one session's file tools until it ends. Only you can add one; agents, bridges and harnesses are refused.
+- `imperium run --allow <rule>` lets a headless run make calls you allow, inside its throwaway sandbox only.
+- Auto mode has a second version, off until you choose it ("Auto-mode version" in Settings > Permissions, `permissions.auto.classifier = "v2"`). It refuses a risky call instead of asking you, tells the agent why and lets it carry on; it asks you again after 3 refusals in a row or 20 in a session. In this version edits inside the working folders run without the classifier, broad allow rules wait until the session leaves Auto, and you can change the rules it judges by in your `config.toml`. `imperium auto-mode defaults` and `imperium auto-mode config` print them.
+- Auto mode, classifier version 2: a push of the session's own branch and installs of what the
+  project's manifest names reach the classifier instead of asking; downloads piped into an
+  interpreter are stopped. New `imperium auto-mode replay` counts what versions 1 and 2 would ask.
+- `imperium auto-mode eval --cases <file>` measures your auto-mode classifier on labelled cases.
+  Nothing a case names runs.
+- Permissions: a new session can start in Auto by default (attended, confined by a sandbox, classifier version 2 on a model that passed the measurement, no mode set and Auto not disabled), and moves to Default with a notice when it no longer qualifies. The list of measured models is empty, so nothing changes yet.
+- Phone app: pairing by QR code now uses Noise keys (`imperium phone pair --qr`, the app's new scan
+  button), so no token is stored or sent and replies up to 16 MiB arrive whole. Revoking a phone
+  removes its key. Phones paired before keep working.
+- With `[ratio.authored] enabled = true` in your own configuration (off by default), the root agent can
+  write a small Ratio harness for itself with `write_harness` and run it with `run_harness`, for example to
+  put one question to its model several times and take a vote. A run has no tools, files, network or secrets,
+  uses only the session's own model, and stops at `ratio.authored.contained_budget`. On a hosted model it
+  runs only when `provider_tools = false` on the model's row or endpoint says that the provider runs no tools
+  by itself. A harness that needs the agent's own tools asks you first, showing its whole source, and asks
+  again when it changes or would have more. Versions and your answers are in the session's history as
+  `harness_authored` and `harness_approved` events.
+- Approving a harness a model wrote now shows its authority and whole source as scrollable plain text, in the desktop app and the CLI, with control and hidden characters escaped. The conversation also records each harness the model wrote and each approval, and the desktop lists the session's authored harnesses.
+- A conversation that read secret data now shows a banner in the desktop app naming the three ways on: a local model, declassifying it, or forking before the first labelled message. Declassifying works only from the installed desktop app, after you confirm a native dialog, and is recorded in the session.
+- A session that runs a Ratio harness can now open the harness's files as plain text and replay a recorded turn from the desktop app, stepping through its events, with any divergence and redacted count shown.
+- Approved scheduled tasks now run: several triggers, time zones, jitter and catch-up of missed runs, with a run log you can list and runs you can stop. A task in `auto` is still skipped.
+- The ownership record that decides which computer may run a handed-over session (not yet in use).
+- A session that runs on another computer refuses messages, changes and deletion; a restored data
+  folder freezes those sessions until you continue them as branches.
+- A library for sending a project to another computer as a scanned git snapshot without its history, and for applying the commits that come back. Files that hold secrets stay behind, and nothing uses it yet.
+- With task scopes on, the agent can declare a sub-goal finished (`done_with`) and can read stored work back by path or by searching it, not only by id.
+- CI fails a pull request that changes the bounds, assumptions or stubs of the command screen's Kani proofs without the label `kani-review`, and `.doctrine/protected-paths` lists the proof and test files that implementer agents are not to edit.
+- The daemon can turn reply text into speech (`voice.speak`, `voice.stop`) with your system's voices or a hosted speech endpoint you allow.
+- Every reply has a speaker button. Speech stops with that button, Esc, Ctrl+Shift+. (rebindable), a new message or a recording, and `voice.speak.auto_read` (off by default) reads finished replies of the focused session.
+- A worker eval runner and scorer (`harnesses/scripts/worker_eval.py`) for the Apparitor and Quaestor sets and a new Aedile fix-the-test set. Scoring the Aedile set runs code the model wrote, so it needs `--run-checks`.
+- Ratio harnesses can start and await subagents with `agents.spawn`, `spawn_as`, `join`,
+  `join_as`, `delegate` and `std:workflow`, under the same permission checks as `spawn_agent`.
+- Workflow runs: `workflows.list`, `run`, `get` and `stop`, with `workflow.event/1`
+  notifications. A run inherits its starter's authority, only narrows it, and is held by the
+  daemon to caps on agents, tokens and wall time. Hosted `strong` models need the user's option.
+- A `run_workflow` tool for a chat session's root, offered only in a turn whose message a user
+  client flagged; no client sends that flag yet.
+- Saying "swarm", "cook" or "ultracode" in a message you type offers a workflow run of the matching size for that turn, and asks first when it is not plainly an order. Turn it off with `workflow.triggers`.
+- `imperium runtime ncm install`, `update` and `remove`: a released ncm-server is installed only from a pinned, hash-checked release and re-checked file by file at every launch. No release is pinned yet, so `install` refuses.
+- The local models view can offer the approved Princeps package, hash-checked on download and before each load. None is approved yet, so nothing is offered; nothing loads from its package folder without it, while your own model of that name loads as before.
+- A headless evaluation trace now has a checked shape: it binds what a task ran with, counts time, tokens, child calls, retries and spend once, and refuses hidden models, missing or double-billed costs, reused state, stale delivery and unknown fields. A synthetic trace is never a live result. Nothing is run or turned on by it.
+- The phone app shows the pet of the computer it is looking at, and a tap pats it. It goes away with `pets.enabled` off, and a pairing that may not pat sees no button.
+- `media_video`: short videos from a prompt, or from a project image, through your own ComfyUI
+  (`[media.video]`). It is offered only when configured and asks first.
+- Permission rules can be read and saved as `allow`, `ask` and `deny` strings by scope, and a call Auto mode version 2 blocked can be listed (`/blocked`) and approved to run once.
+- Persistent agents can be paused, resumed, restarted and given a fresh conversation, and a deleted agent can be restored for 30 days.
+- Persistent agents keep notes across conversations. You can read, edit and clear them; a note from a conversation that holds outside text is only proposed until you accept it.
+- Persistent agents: usage is counted per agent (its turns, reviews and the sessions it starts), and a budget can have the scope `agent`. An agent that uses up a blocking budget of its own is paused, with the budget named as the reason.
+- Unattended work on hosted models has a default daily limit of 2,000,000 tokens or US$2.00 per agent (`budgets.unattended_daily_tokens`, `budgets.unattended_daily_cost_usd`; 0 turns one off).
+- Each agent has its own limits on started sessions (2 at once and 20 a day unless set). Raising them is the user's own action.
+
+  Note: a release older than this one rejects a configuration that holds a budget with `scope = "agent"`.
+- Persistent agents: notices about an agent are kept until you read them, so one raised while no app was open arrives at the next start. New notices say when an agent is blocked, waits for you, could not be started or cannot summarise its conversation. Answering one opens the agent, and the environment window's Agents row counts the unread ones.
+- A persistent agent has its own page in the environment window: status, Open chat, Pause (with what it stopped), Resume, Restart, a fresh conversation and its activity. Its session's menu has Agent settings and says why Archive and Rename are off.
+- A persistent agent's page shows its notes (with when and by which turn each changed; edit, remove, add, clear), the notes proposed to it (accept or dismiss), and its context by category with the loaded skills.
+- `imperium env agent` takes `--model`, `--mode` and `--effort`, and has status, send, pause, resume, restart, fresh, restore and notes commands. `rm` asks before deleting unless `--yes` is given.
+- A persistent agent can be given recurring work from its page and with `imperium schedule add --to-agent`; the turn such a task starts asks before anything but a read.
+- Phone: an Agents tab lists the persistent agents with status, reason, warning and open suggestions. Pause and Dismiss need the `approve` scope. Resume and starting a suggestion need the new `resume` scope, given on the computer when the phone is paired (`imperium phone pair --qr --scopes read,approve,resume`; a typed code cannot grant it). Phones paired before keep their scopes. With the app lock on these four actions ask for it.
+- A session's running turn can now be cancelled (`session.control` with `cancel_turn`): the turn ends within five seconds instead of being held, every call it had asked for gets a result, the conversation is saved, and the session takes its next message without a resume. A cancelled turn is not continued after a restart.
+- Debug builds: `IMPERIUM_TEST_FAIL_SUMMARY` makes every summary call fail, to try the fallback by hand. Release builds ignore it.
+- `initiative.keep_awake` (off by default) keeps the computer awake while an agent's turn or review runs; the agent page shows the setting and why it cannot work.
+- A persistent agent's journal can be split into 8 MiB segments (off by default; set `IMPERIUM_JOURNAL_ROTATION=1`).
+- Journals split into segments are read, searched, copied and erased as one; a missing segment makes the conversation count as labelled.
+- `imperium phone pair --qr --scopes read,approve,interact` pairs a phone that may drive agents in plain sessions: send messages, answer questions, stop, resume and start a session in an existing environment. It is off unless asked for, is paired by the QR link only, and never approves a tool call without `approve`.
+- Releases attach a signed Android APK and its SHA-256 when the repository holds the signing secrets
+  (Android 7.0 or later). The `Phone` workflow can be run as a signing dry run that publishes nothing.
+- `plan.approval = "review"`: in a session a person watches, nothing is written until you approve
+  the agent's plan (`submit_plan`), which you can edit or refuse from the desktop app or
+  `imperium chat`. The default, `auto`, is unchanged.
+- Machine pool through the relay (cargo feature `pool-relay`, off by default and not in release
+  builds): account-assisted pairing with the same code, a relayed channel that moves to the local
+  network when it can, and a relay switch that is off. No command turns the switch on yet.
+- Relay protocol: a computer connect kind, one-direction pool tickets, pool pairing tickets and a
+  typed "monthly pool cap reached" answer. Phone messages are unchanged.
+- A test runs every shipped Ratio harness on the scripted host, so a package that cannot finish a task, or
+  calls a tool outside its brief, fails CI.
+- Remote channel: optional padding of the encrypted messages to 256-byte steps, off by default.
+- With remote access on, the daemon connects to the relay and serves paired phones over the
+  end-to-end channel: the pairing link carries the relay, phones get tickets that are renewed
+  before they end, and revoking a phone ends its sessions and tells the relay. The phone app does
+  not use the relay yet, and this build names no relay host.
+- Added `imperium phone away on|off|status` and the `remote.enable`, `remote.disable` and
+  `remote.status` calls. Remote access is off unless you turn it on, only you can turn it on,
+  and it needs an Imperium Cloud sign-in. This build names no relay yet, so turning it on says so.
+- Phone: sign in to reach paired computers through the Imperium relay when away from their network (not available on Android yet, and the relay is not yet available).
+- Desktop: an Away from home settings section (relay switch with disclosure, paired phones with revoke) and a title-bar notice while it is on.
+- With remote access on, the daemon sends a push request for a waiting approval to phones that
+  registered for push, with a title only that phone can read and only if it asked for one.
+- Relay protocol: a paired phone can register a platform push token with the relay and gets a
+  random handle for it (`PushRegister`, `PushRegistered`, `PushUnregister`). Older messages are
+  unchanged.
+- A Ratio harness can load another by name with `meta.harness`: the harnesses the model wrote in earlier turns (with `ratio.authored`) and the `user:`, `plugin:` and `project:` packages your harness settings name. Authored, plugin and project ones run with no tools and their results are untrusted.
+- The `critic` setting of `std:consul_escalation` now loads the harness it names, such as `user:consul.critic`; an unusable setting leaves the built-in critic reviewing, with a warning.
+- A Ratio turn a daemon restart cut off is finished from its tape, at most once and without running any tool call again.
+- With `ratio.resume` on (off by default), a running Ratio turn keeps its tape in the session data folder until it ends.
+- A Ratio harness can use `tools.browser_screenshot()`: it gets the page as an `Image` that a model tagged `vision` reads when its server counts the picture's tokens exactly (llama.cpp does; hosted providers are not sent images). The picture is not kept in turn tapes or workflow journals, so replaying such a turn stops with `image not stored`.
+- Ratio programs get exact token counts from a model's own tokenizer: bare text through `/tokenize` (vLLM too) and rendered requests through `/apply-template`; otherwise an estimate.
+- `imperium run --headless --suite <file> --harness <package>` runs a Ratio suite on your endpoint and prints Ratio's report, with `--baseline`, `--keep-tapes` and `--no-wall`.
+- Ratio programs can call `model.embed` with a named model or the configured `memory.embedding_model`. Secrets go only to an embedder on this machine, and embedding requests follow no redirect.
+- Scheduled tasks can run in `auto` mode unattended: calls that are not allowed pause the run for you, commands never run, and every call that runs without your answer is recorded (`imperium schedule runs <id> --calls`). `auto` runs stay unavailable until a classifier model has been measured.
+- Scheduled tasks have written user journeys (`docs/journeys/schedules/`) and end-to-end checks, and the `scheduler.*` settings now show in Settings under "Agents and workflow".
+- Agents connected through `imperium mcp-serve` can list scheduled tasks and their runs, and propose, change or delete tasks. A proposal runs only after you approve it, is held to `scheduler.agent_max_budget_usd`, and no tool can approve, run or resume a task.
+- Session bundles can be signed (`imperium session bundle --sign`, or *Sign with my key*). Importing checks the signature and shows the signer's fingerprint, which `imperium signing pin` can name. A signature identifies who produced a bundle; it does not make its content safe.
+- A server can take a conversation handed to it from another of your computers, when its operator
+  turns on `handover.accept` in the configuration file and sets `handover.marker_file` (off by
+  default, in builds with the `handover` feature).
+  `imperium server handover list|keep|erase` settles records from the server's own shell.
+  It refuses a conversation that its default model, a hosted one that has not read it, would read.
+- `imperium session continue-on <remote> <id> [--yes]` hands a conversation to a saved server that
+  takes hand-overs, after a preview (builds with the `handover` feature). Project files are not
+  sent yet.
+- `imperium session bring-back <id>` brings a handed-over conversation home with what it did there,
+  and asks before erasing the other copy. A notice names the hosted providers used there, and a
+  rewind across the hand-over is refused.
+- A hand-over can take a Git project's files along (`handover.files`, off by default): a scanned snapshot without history goes out, what changed there comes back as the branch `imperium/returned/<session>-<n>`, and it reaches your folder only when you apply it, in the Review panel or with `imperium session returned-files`.
+- Desktop: a session can continue on another computer and be brought back. It previews what would leave, shows where the session runs, opens it there, lists what did not return before the other copy is erased, and warns before a forced branch. Starting a hand-over needs a build with the `handover` feature, which released builds do not have.
+- A server's operator can pair a phone from the server's own shell (`imperium server phone-pair`, `phone-list`, `phone-unpair`); the phone listener must be on in its configuration. The phone app shows a handed-over session as one entry that follows the computer running it.
+- Requests to hosted models now mask stored secrets and certain credentials, leave out private and
+  local-only memory, and are recorded per provider and model. The stored conversation is unchanged.
+  Summaries and stored results are written without that memory, a Ratio harness that can call a
+  hosted model is refused it, and a notice says when its text was left out of something else. What a
+  model wrote about a memory in its own words is still sent.
+- Picking a hosted model for a local session now shows what would be sent and asks first, in the
+  desktop app and the CLI; the model selector says whether a model is local or hosted.
+- Teams can share an extension lock list and environment templates; each entry waits for your yes, and `imperium team bind` makes an environment from a template with your own folders.
+- Context cull: with task scopes on, tool results and write bodies nothing needs any more are stored and replaced by one-line stubs at cull points, readable again with `recall_scope(id="m<N>")`. Text from outside cannot pass for these stubs.
+- Context cull: a cull book and classifier that names tool results no longer needed (superseded, retried, duplicate, consumed, aged).
+- Task scopes: old finished work now leaves the conversation entirely (stored first, still recallable), and summaries past their budget shrink to the scope index, so long sessions need compaction far less often.
+- With task-scoped context on, the desktop lists a session's tasks with Recall (the stored text,
+  shown to you only) and Pin, and the command line says when a task opens, is set aside or is
+  recalled.
+- `scope.list` and `scope.read` answer for the user on this computer only; a client on an older protocol is sent no task-scope events.
+- Task-scoped context: the engine now reports scopes opening, closing and being recalled, can list
+  an agent's scopes and pins and read back a stored scope from the journal and the scope store, and
+  the context breakdown shows finished task summaries and culled results on their own.
+- With `harness.task_scope` on, a Ratio harness program can open, close and recall task scopes of its own (`context.scope_open`, `context.scope_close`, `context.recall`). Recalled text is untrusted data, another agent's or frame's scopes cannot be named, and a frame whose tools lack `recall_scope` is refused.
+- `imperium run` takes `--flag task_scope=on|off|auto` and then reports the run's context figures
+  (tokens, compactions, live context, recalls, re-fetches, culled calls and fallbacks), and
+  culling is now recorded in the session's events. `scripts/eval/task-scope/` holds the paired
+  off/on evaluation suite and script.
+- `imperium update` updates a CLI archive install: `--check`, `--channel stable|experimental` (or the `update.channel` setting) and `--rollback`. Downloads are signed with the desktop updater's key, all shipped programs are replaced together, and a new daemon that does not answer is rolled back.
+- Updating no longer drops what was running: before the daemon stops it records its sessions, names the background commands, terminals and outside MCP clients that will not come back, and the new daemon restores the sessions and tells them what was lost.
+- Desktop journeys for dictation, hosted consent, a refused microphone, read aloud, auto-read interrupted by a
+  recording and switching the personality voice, over one shared microphone and audio stand-in; and
+  `scripts/voice-smoke.mjs`, a by-hand check of real Kokoro to real whisper.
+- Whisper and Kokoro share memory with the language models, never evict one, and show a row each on the Local models page.
+- A licence manifest of the speech and voice models (source, revision, licence, attribution, SHA-256) and
+  a check that refuses any model whose licence is not allowed. No download or voice picker uses it yet.
+- Read-aloud audio can carry a small chain of built-in voice effects (filters, ring modulation,
+  chorus, bitcrush, a light vocoder, a small reverb), the same bytes on every system.
+- Personality voice profiles (`<id>.voice.toml`): a voice, rate, pitch and built-in effects per
+  personality, applied to read-aloud. `voice.speak.personality_voice` turns it off or replaces the
+  voice. A profile holds no recording and no person's name.
+- Voice profiles for several built-in personalities (Luxion has a light synthetic one), and a
+  personality voice row in Settings with Preview, a voice override and an Off switch.
+- Choose the dictation language from the composer (`voice.language`); an English-only whisper model refuses another language before recording and names a multilingual one.
+- Dictation now stays on this computer unless you have set up a transcription endpoint. Nothing is downloaded without asking first; whisper models are listed on the Local models page.
+- Live provisional text while dictating (`voice.partials = "on"`, local transcription only; `auto` is off). It is shown beside the message box and never inserted until the final pass.
+- Dictation: `imperium runtime whisper install|update|status` installs a checked `whisper-server` for you, and a new binary takes effect without a restart.
+- Read aloud can use Kokoro on this computer once `imperium media setup` has run.
+- Settings, Media and voice has a Voice section: engine, voice with its licence, speed, auto-read, code
+  blocks, recording mode and key, language and live transcripts, with a Preview button. New read-only
+  method `voice.voices`.
+- Agents of a workflow run on a local model wait for their model's lane and a GPU lease before they
+  run, and a waiting one says who holds it. `workflow.max_concurrent_runs` (default 1) queues further
+  runs.
+- `imperium workflow list`, `run`, `status`, `resume` and `stop` run and follow workflows from the
+  command line. `--budget` of `workflow run` is a token count and `--wall` limits its time.
+- A workflow run keeps a journal in the data folder and can be resumed: `workflows.run` with
+  `resume`, or automatically after a daemon restart (`workflow.resume_on_start`, on; at most 3
+  times). A resume is refused when the package, the tape version or the tape changed, and never
+  has more permission than the run started with.
+- `imperium mcp-serve` can list, run, watch, stop and resume workflows (`run_workflow` and five more tools), under the same approval rules as its sessions.
+- Workflow packs' Ratio packages (`ratio.packages`, including the bundled Doctrine pack's) can
+  run as `pack:<pack>/<package>` workflows. Each needs your approval of its hash first
+  (`imperium workflow approve`).
+- A scheduled task can run a workflow instead of a prompt, under the task's permissions, allow
+  rules, folders and budget. The approval covers the package's hash: a changed package needs
+  approval again.
+- The Agents panel offers Resume on a stopped workflow run, and the desktop, command-line and MCP
+  workflow journeys are written down and covered by checks.
+- The Agents panel of a workflow run shows its phases and agents live, with the run's caps, each
+  agent's log and Stop. Checked against the UI design principles (docs/22): existing panel, list,
+  status mark and empty state components; one quiet action; states named in text and not by colour
+  alone; untrusted text shown plain and cut. Not yet walked.
+
+#### Changed
+
+- The Windows installer now installs for the whole computer under Program Files and asks for elevation, including on updates. It removes your earlier per-user copy and keeps your settings and data; other users' copies are left alone.
+- Language tooling is tested end to end with real servers on Linux, and the TypeScript server no longer fetches `@types` packages on its own.
+- The Linux end-to-end test now saves a file from the editor through the app's real relay, and checks that a mod frame, a Preview page and an agent's process cannot.
+- The built-in reference server stays off by default. A test now allows its default to be turned on only with a committed, current and passing measurement; a value you set yourself is kept either way.
+- The offline reference `lookup` tool is easier to find with tool search, and its use, the
+  `think.answer_from` example and the `lookup_schema = 1` trace contract are documented.
+- In the Browser panel, clicking the page while the agent drives now takes the browser over.
+- An endpoint on `anthropic.com` now uses Claude's native Messages API with no config change, so
+  the chosen reasoning effort takes effect, also for the effort a Ratio program asks for.
+- Contributor documentation: an ordinary pull request into a release train can merge on verified local evidence instead of hosted checks, which do not start on it. Security and train pull requests still wait for their hosted gates.
+- The phone app pairs only by Noise keys, from the link of `imperium phone pair --qr`; older
+  links and typed codes are refused. The numeric code pairs the browser page only, and `POST
+  /pair` needs the page's `Origin`. Phones paired before keep working until revoked.
+- Turns nobody waits for, including scheduled runs, now share one admission gate: one local model
+  at a time, and your own sessions go first. A scheduled session also waits its turn on a remote
+  model and holds back for up to 15 minutes while the machine is busy.
+- Every browser action that writes on a page is now judged by the auto classifier in all modes: it runs when allowed, is refused and listed when blocked, and asks you when nothing could judge it.
+- The bundled Imperium Doctrine is now release 0.19.0. A skill file that declares itself shared, such as the critic rounds, is served to subagents even when its skill is for the main agent. The short core of rules for small contexts may now take up to 8,000 tokens, so a local model needs a larger context to use it.
+- Subagents in Imperium get the Imperium lane of the bundled Doctrine: its entry, Imperium's own rules and the leaf workflow, and no Claude-only file.
+- Tests now hold the bundled workflow pack to its two lanes: an Emperor root and its Aedile leaf get the Imperium entrance and no Claude-only guidance.
+- Promoting a model-only thought uses the same native dialog, which now shows its behaviour diff, cases passed, baseline and canary as plain text. Evidence is bound to the exact values evaluated, and a candidate that changed afterwards is refused.
+- Headless runs, `imperium sandbox exec` and `status` now use the throwaway sandbox on macOS (Seatbelt) and Windows (AppContainer), not only on Linux. Windows commands run in `cmd`, as unsandboxed ones do; user-profile tool chains need a read grant.
+- With `pets.pet` unset, the pet shown is Imperium's mascot when its package is installed, and the
+  first pet otherwise. The mascot's art is not shipped yet.
+- With tool loading on, the loader lists each deferred built-in tool on one line and MCP and plugin tools by name, and a tool found with `tool_search` (or run with `call_tool`) joins the tool list, so it can be called by its own name.
+- More read-only calls of one step run at the same time: memory reads, plain read-only commands that need no approval, and MCP tools that say they only read.
+- With an escalation profile bound, a subagent task that is started again with the same brief keeps its count of rejections and its one takeover, and so does a session that is resumed after a restart, rewound or branched. Before, a restart or a fresh start of the same task allowed another takeover.
+- The verdict of a critic that reviews a task for escalation is recorded in the session's journal, whatever the agent that asked for it reports.
+- The computer algebra core is now a checked, pinned copy of the CAS package, run as a command (`python -m imperium_cas run`); the unused built-in MCP server and its dependencies are gone.
+- Memories an agent saves are checked first: missing reasons, broken links and near-duplicates are refused before you are asked to approve them.
+- Memories that name files or sessions that are gone are marked "may be out of date"; session search also finds file names and parts of code symbols.
+- The Agents panel shows totals, the main agent, a card for each running subagent and a line for each finished one, and collapses to a strip.
+- Machine pool: a subagent whose worker computer is lost stays interrupted and can be resumed on this computer once the worker's lease has passed. A computer doing pool work that slept past its lease starts no tool call, and being told to forget one task no longer ends the others.
+- Switching back to a local model no longer asks the hosted model for the summary unless you ask
+  (`/model <id> --summarize-with-previous`); a long conversation is summarised in parts that fit
+  the local model. The switch is refused while a subagent still works on a hosted model, and a
+  paused one continues on the local model.
+- Settings now has 16 pages in four groups (App, Agents, Connections, System); related sections share a page under sub-headings, and a row at its default says what the default is.
+- Connectors and Plugins are one Extensions window with tabs Connectors, Plugins, Skills, Marketplaces and Trust; opened from Settings it returns there when closed.
+- The environment window and the model dialog share one save rule: Save and Cancel, a question before unsaved changes are discarded, Ctrl+S or Cmd+S saves and stays, and a disabled Save says why. The Apply button is gone.
+- The phone's browser page uses the navy and white theme, and on a touch screen every control in the
+  phone app and page is at least the touch size.
+- Voice input records WAV, so local transcription no longer needs ffmpeg (`voice.local.convert` is now off by default). The mic button starts and stops with a press, a "toggle" key mode and a time limit are available, a "Recording" indicator shows while the microphone is open, and the microphone now works in the macOS release app and on Linux.
+- Speech is sent to a hosted service only after you allow that host: the app asks with Allow once, Always or Cancel, and Settings lists what you allowed so you can remove it. Hosted speech requests follow no redirects and use no proxy.
+- While a recording is transcribed by a hosted service, the composer names the host.
+- Aedile now gives a failing `Check:` one fix round, then tries at most 3 candidates one after another, each on a fresh fork of the conversation. The candidates share the workspace and build on each other's files. A check that passes after a failure proposes one lesson, shown as a notice and not saved.
+- Messages waiting for a persistent agent are kept in an inbox in its own store, so a restart restores each of them once.
+- Initiative reviews and digests now run in their own short session: your conversation with the agent keeps its mode and tools, and your messages no longer wait behind a review. It receives one short note with the new suggestions, which the agent reads with `read_suggestion`.
+- Agent reviews go to the most overdue agent first, and `initiative.max_parallel_reviews` (default 1) lets reviews of different agents run side by side without one hanging review blocking the rest.
+- A persistent agent is added and edited in one form that saves only with Save and asks before unsaved changes are lost: initiative, permission mode, effort, request expiry, role templates, MCP and plugin pickers, a first task, and a warning when the environment has no existing folder.
+- A shared daemon now stays up while a persistent agent has queued or waiting work (not while it is paused), and an agent's page says what running unattended needs, with a switch to start the daemon at login.
+- Docs: journey ENV-04 now covers the agent page, form, Pause, requests, notes, scheduled work and running unattended with their error branches, and the persistent agent section of the automation docs names the test or walk point behind each statement.
+- A long session no longer keeps its whole history in memory; the older part is read from its journal when a transcript is opened.
+- On a small context window, a persistent agent whose system prompt, tools and load manifest take more than 35% of it now loads rarely used tools on demand, leaves optional references out of the manifest, and warns on its status when that is not enough. Required rules are kept.
+- The daemon's `harness` request parameter is now `profile`, and so are the settings
+  `profile.select` and `profile.offered` and the flags `--profile`, `--subagent-profile` and
+  `--force-subagent-profile`; `/profile` works like `/harness` in chat. The old names still work.
+- The Aedile profile is now version 0.2.0. It behaves as before and still runs only as a subagent. Sessions pinned to the old Aedile resume on the native loop with a notice.
+- The Apparitor and Quaestor profiles are now version 0.2.0. They behave and report as before; Apparitor also states its tool allow list as an obligation that Ratio's checker enforces. Sessions pinned to the old packages resume on the native loop with a notice.
+- The Consul profile is now version 0.2.0. Its critique format and what Emperor imports from it are unchanged. Sessions pinned to the old Consul resume on the native loop with a notice.
+- Ratio harnesses run on Ratio v0.12.0 (Host API 13). Every program's hash changed, so approvals of authored harnesses and tuned overlays made before the update must be accepted again, a tape recorded under a tuned overlay must be recorded again, and evaluation reports from before the update do not compare with new ones. Imperium offers no scoped context, so those built-ins are refused.
+- Test: the native loop and `std:default` are compared on five scripted headless tasks; every excluded difference is named.
+- Scheduled runs get their task's allow rules only, wait for you without approving anything, hold their token, time and cost budgets, and can all be stopped with `imperium schedule pause-all`.
+- Task-scoped context is on by default. A project can turn it off (not on), sessions keep the mode they were created with, and knowledge agents keep their loaded corpus.
+- The desktop app and `imperium update` follow one update channel (`update.channel`), and an app update records what the daemon was running before stopping it.
+- Voice accessibility: screen readers hear "Reading aloud" once per start and no longer the recording clock every second; the consent card takes focus on Cancel and closes with Esc; the dictation language uses the app's own select; hosted-speech consents have distinct "Remove" names.
+- Stopping or archiving a workflow run now cancels every agent of it instead of pausing them.
+
+#### Fixed
+
+- A turn no longer ends because the context window is full while something can still give way (#894). Before, a turn of one instruction and many large tool results failed as soon as the summary could not be written. Now tool results give way round by round, the current turn's included; then the oldest messages are dropped for one note that keeps everything you wrote word for word and the list of files; then the newest results are cut to their first lines and the path of a saved copy. Each drop is one chat entry that names its cause and the amount removed.
+- Every request leaves room for the reply: 15% of the window, or the local model's reply cap when that is smaller.
+- One turn makes at most three summary calls, and stops asking after two that failed or freed too little. A summary call that takes longer than the new setting `harness.summary_timeout_s` (300 seconds) is ended.
+- When a model with a smaller window takes over a conversation and no summary can be written, the next turn fits the conversation without one instead of failing.
+- A turn that cannot fit even so sends nothing and fails with the new reason `context_blocked` on `turn_failed` (protocol 0.130), which says what is left and what helps.
+- A long conversation on a model with a balanced memory (`moe_context_policy = "balanced"`) keeps
+  its context window when another loaded model is idle: the idle one makes room. Sessions run by a
+  Ratio harness are told when the window really changes, a stopped message no longer leaves the
+  model due for a restart, a prompt the local API underestimated is sent again with room for it,
+  and testing a model paused after such a restart begins with the memory that worked (#889).
+- Work an agent does on its own (a scheduled session, the report of a session it started, an initiative review) now gives way to you: it waits while the machine is busy, ranks below your calls to local models and takes turns with other such work, one local model at a time. A message from you makes the running turn yours.
+- An action in an empty stacked panel, such as New schedule, now takes the first click on Windows.
+- Files: the Markdown preview no longer calls a small file too complex on a busy computer, and Esc then Tab leaves the editor even when that Esc closed Find.
+- Settings, Editor: ticking Auto save or Wrap long lines, and choosing or removing an editor theme, now shows and applies at once.
+- Unarchiving a session that something still held after it was archived no longer fails with "another running session holds this journal".
+- A Ratio turn that a restart interrupted and that resumes from its saved tape is no longer reported as failed first.
+- `imperium run` prints the `code_mode` block of a run with that flag again.
+- An input large enough to be stored as an artefact is no longer refused as too big for the window.
+- A Ratio harness no longer sends the whole window as `max_tokens` to a hosted endpoint.
+- Consul: a review on a model whose context window Imperium does not know (such as a separate `consul_model` endpoint) no longer comes back incomplete; its methods now run one at a time there.
+- A very large message is again stored as an artefact instead of being refused as too big for the context window.
+- With tool loading on, a tool found with `tool_search` is in the tool list from the next model call, not only from the next turn.
+- A `done_with` note now shows its brackets as parentheses in the stubs it leaves, as intended, instead of as angle quote characters.
+- The Schedules panel now sits after Preview and Browser, so Preview's address is in view again, and the Browser panel no longer lays out its closed cookie menu's buttons.
+- A fork of an imported session can start again when the conversation has plain replies.
+- The local API says when an Imperium Cloud model waits for your permission in the Cloud settings.
+- Fixed: workflow pack packages with a hyphen in their name, and the `tools.browser_open` and `tools.browser_read` calls of harness programs, work again.
+- Scheduled work stays under its limits: a restart cuts off a scheduled turn, a task's message to an agent is followed to its end and taken back on pause, delete, change or disable, a run's cost counts the calls of harness programs, and a task that asks for a worktree is skipped while worktrees are off.
+- The review of a scheduled task shows its workflow arguments, hosted-model choice and target agent; only you can let a scheduled workflow use hosted models; scheduled work can be added from an agent's page.
+- Workflow runs: `basic` and `standard` agents start, a resumed run collects its agents and survives a half-written journal line, a finished run takes no further message, and `workflow stop` exits successfully.
+- Server: the llama.cpp and vLLM compose overrides start the daemon. Their endpoints are now named `llama_server` and `vllm_server`, since `llamacpp` and `vllm` are reserved for models the daemon runs itself.
+- A configuration with `media.image.backend = "sidecar"` starts again: the image table is ignored with a warning.
+- `imperium config explain` answers when the settings are invalid.
+- A Ratio session asks for its compaction summary in one request when the conversation fits the model's window, instead of splitting it into parts.
+- Cancelling a taken-over subagent now ends its running model call, and the takeover is handed back as cancelled.
+- Scheduled turns, recalled local-only memory, attached files, downloads, batched browser actions and imported rules now follow the same limits as their direct forms.
+- Attached PDFs are read in a capped helper process, and several reads of outside input are bounded.
+- A project language server, a team file address and a memory you confirmed are approved for what they really are.
+- Answer fields of an agent's questions keep their label in the session while Waiting on you shows the
+  same questions.
+- Daily and per-agent limits now cover work nobody started: scheduled messages to persistent agents, sessions an agent starts in such a turn (also after a restart), harness evaluations and embedding calls, and memory consolidation.
+- A scheduled run keeps its budget for every model call, stays "started" until its agent's turn ends, can be stopped, and is not continued after a daemon restart.
+- A scheduled workflow no longer waits on itself for a local model, and agents left behind by a completed run are stopped.
+- Stopping, pausing or cancelling now reaches subagents and tasks on pool workers, and work that ran on a pool worker is not retried on a hosted model unless a routing rule names it.
+- An expired permission request or question of a persistent agent is now reported.
+- The desktop and phone apps declare the current protocol version, so agent notices (waiting for
+  you, blocked, over budget and others) reach them again.
+- In the desktop app, remote status, revoking a browser site, marking agent notices read and
+  pinning a bundle signer work again, and the saved browser sites are listed.
+- An imported or accepted budget or permission rule applies at once, without a restart.
+- Saving budgets no longer writes the team's budgets into your own settings.
+- A `harness.*` setting from a higher layer, such as the environment, is no longer overridden by a
+  `profile.*` setting in a file.
+- `imperium phone pair --scopes` is refused by an older daemon instead of granting its default set.
+- An agent's browser typing stays out of password and payment fields.
+- Older clients and daemons: session history and redaction previews load across versions.
+- The desktop app asks before closing a window or restarting would drop unsaved editor text, an unsaved note or a scheduled task you are writing.
+- Emptying a schedule's folders or choosing the default mode now takes effect, and the schedule review shows everything you approve.
+- Away from home, saved browser sites, signer names and agent notices work from the app again.
+- Saving your permission rules keeps the team's rules in force.
+- "Never allow" and "Always allow" for a site work from the approvals list, the phone only offers answers the computer accepts, and hand-over is not offered where it is unavailable.
+- Settings opens the pane whose rules could not be saved and marks it as unsaved.
+- Language servers: moving files or lines now pauses a server as writing them does, also while it is
+  stopped; the TypeScript compiler and configured plugins are watched; approvals of programs compare
+  the whole file; open tabs keep working after an idle stop, an eviction or an agent's command; a
+  confined server can write its cache; hostile patterns and frames no longer stall the daemon.
+- Workflow runs started from an agent's session keep the agent's profile and limits, completed runs
+  take no more work, and a resumed run is never looser than its session.
+- Harness approvals list every folder the agent reaches, and `dont_ask` no longer approves as full.
+- A promotion or standing range applies only what passed, and never drops a promoted change unsaid.
+- Commands are watched in every folder they can write to.
+- `imperium update` starts the daemon detached, and a failed update or rollback keeps the earlier
+  version.
+- Pool: forgetting one task removes only that task, a cache in use is not evicted, command output is
+  bounded and relayed workers never count as local.
+- Desktop control shows the text it would write before you confirm it.
+- A model of your own called `princeps` loads again; only the house package folder is checked against the approved package.
+- Read aloud offers only the Kokoro voices that work, and another saved voice speaks with the default one. Hosted read aloud now asks for your consent.
+- A failed update or rollback keeps the earlier version to go back to.
+- Only you can consent to the speech setup download, not a paired phone. A stopped setup no longer lets a second one run beside it.
+- Speech runtime and model downloads no longer time out in the app, run once at a time, and check the free disk space first.
+- A damaged or hostile PDF can no longer hang the daemon or fill its memory while its text is read.
+- Local speech is refused with a clear message when the loaded models leave no video memory, and dictation warns about an English-only model before you record.
+- A media job waiting on your answer no longer silently holds up other sessions.
+- Tightened who may widen rights: workflow runs in wider environments, sessions that run without
+  asking, agent names and roles, environment runtimes and saved deny rules are now the user's own.
+- Team rules stay on running sessions after a rule list is saved.
+- A hook's "ask" is answered by the user; hook approvals no longer cover commands that run code
+  outside the covered files.
+- Plan review holds `dont_ask` sessions, resumed runs and started sessions are never wider than
+  their source, and handed-back agent records cannot change rights.
+- Approval records, agent start counts and pool-placed local work are protected as intended.
+- The desktop app can read and change remote access, paired phones, signer names and browser
+  sites again. Blocked calls shown only in part can no longer be approved.
+- A restart no longer loses work that was waiting: queued and just-sent messages, scheduled runs that
+  had not begun, workflow runs waiting for their turn and reports still owed are taken up again.
+- Moving a session or the working folders, branching after journal rotation and keeping what a fork
+  of an imported session saves to memory work again.
+- Erasing a session also removes its workflow run record and its key and lock files. A team's budget
+  limits are no longer saved as your own, and an exported bundle is never larger than one that can be
+  imported.
+- Damaged or unwritable state no longer replaces good data (conversation, schedule history, trust key,
+  remote files), and exports search for every secret Imperium itself keeps.
+- Handing a session to another computer and back works while the daemon keeps running and recovers from interrupted steps; copies left there can be expired and erased.
+- Pairing phones and pooling computers share one key in either order, pausing a pool worker stops its calls, a stopped task no longer stays on the worker, and pool snapshots are searched for the secrets this computer knows.
+- A paired phone keeps its way through the relay, drops it on signing out, and offers Resume when it may.
+- A bundle too large to be opened again is refused when it is written.
+- Secrets and private text are handled more strictly: Imperium's own keys are searched for with an OS keychain too, a labelled conversation is left out of bundles, hosted speech, memory consolidation and pool dispatch are sent no stored secret, deleting a session removes its workflow journal, durable tapes keep labelled values as digests only, and `imperium update --rollback` keeps the earlier version when it fails.
+- A scheduled message to an idle agent is seen as delivered, so its schedule runs again instead of staying busy.
+- A stopped or interrupted workflow run can be resumed with the subagents it was working with, and time spent queued no longer counts against it.
+- Memory consolidation holds each Imperium Cloud call once, and harness evaluations are priced and held to the daily limits.
+- Model calls are booked even when the usage file is slow to write.
+- After a restart, turns you added to a finished scheduled run's session are kept and continue.
+- A stop or cancel reaches a task for a pool worker while its project is still being sent, and a message you send no longer discards the worker's work.
+- On the desktop, notices are marked read, a workflow run can be stopped and resumed, and an agent's activity and schedules load; team budget alerts already sent are not sent again after a settings reload.
+- Desktop fixes: opening the Agents section clears the unread notices again; a quick fix or fix on save never replaces text typed since it was asked for; Cmd+Q on macOS asks about unsaved files; docking a detached panel keeps it in the layout until its window has closed; leaving an agent's page or opening a chat from the environment window asks before a half-written note or task is dropped; and a paired phone no longer offers buttons for the media download question, which only the computer can answer.
+- Language servers stopped for being idle or over the server limit stay stopped until one of their files is used, and large pnpm projects are no longer re-read on every request.
+- A plugin from a team's shared list without hooks or servers now waits for your approval like the rest of the list.
+- A newly paired computer in the pool reports without a restart, and worker mode comes back when its old port is taken.
+- Choosing another verifier variant, or granting a knob range again, works as before.
+- A remote session no longer stops language servers of local projects under a folder of the same path.
+- On a server, a call that needs the local speech sidecar now says at once why it cannot be set up there, and a paired phone can decline its setup request.
+- A rollback that cannot put the earlier version back now keeps it where no later update removes it.
+- Attaching many files at once no longer fails some of them.
+- In the `accept_edits`, `auto` and `full` permission modes, the desktop sends a new session's first message and resumes a workflow run again. Stopping a run needs no confirmation of who asks.
+- A workflow run keeps the limits of what started it: the session's model and scheduled-run allow rules, and only you start one without a session in a mode that runs calls unasked.
+- A turn under a temporary permission limit (a scheduled message, a pull-request wake) is not continued or repeated without it.
+- Fewer forms of hook command can be approved to skip the question; `imperium hooks approve` says why.
+- A session whose message is still being prepared is no longer moved or restarted under it. Such a message now counts as queued: it survives a restart and can be removed.
+- A remote move of text between two names of one file is refused instead of losing the moved lines.
+- A damaged repository trust key is replaced, and a damaged team file no longer switches the team's rules off silently.
+- Bringing a handed-over session back a second time keeps the compacted conversation.
+- Connections through the relay follow its flow control, so pairing, long histories and long prompts get through.
+- Erasing or closing a handed-over session removes its conversation and project files, and a failed erase is reported and can be repeated.
+- A returned session shows the turns done on the other computer, a copy on a computer that is gone can be forgotten, and continuing restored sessions as branches makes each branch once.
+- A secret store that cannot be read at start no longer freezes handed-over sessions; a store inside the data folder now needs `handover.marker_file` for a hand-over.
+- The token of a server saved in the desktop app is masked like other stored secrets.
+- A scheduled task for a stopped or paused agent stays in its queue and runs when the agent is resumed. Pause all also takes back messages of configured schedules, and of project agents.
+- Run now releases a held stored task instead of doing nothing or starting a second run.
+- A stopped workflow run takes up its interrupted agents again when resumed, without counting them as new agents.
+- Changing a workflow argument to `false` or an empty value ends the schedule's approval.
+- Editing a scheduled workflow task keeps its workflow, and the form of an agent task shows what applies to it.
+- Messages waiting for a persistent agent survive a change of its permission mode, effort or runtime.
+- `imperium workflow run` shows requests asked before it listened, and drops those answered or expired elsewhere.
+- After a configured run whose turn failed, its session takes new messages. Turns you start in a finished scheduled session survive a daemon restart.
+- A configured workflow schedule's time limit counts from when its run starts, not while it waits in the queue.
+- Stopped and interrupted workflow runs and Ratio turns can be resumed again. With `ratio.secrets` on they cannot, and Imperium says so.
+- Deleting a running workflow's session starts the next queued run; a team push message may name a slash command; a declassified conversation can be read aloud by a hosted voice.
+- Revoking a pool pairing removes the other computer's uploads and your earlier approvals for it, failed pool checkouts leave nothing behind, and updating a lookup pack deletes the old version.
+- Memory consolidation no longer keeps a second hold against the Imperium Cloud caps.
+- Text written from issues or pull requests stays out of later review facts, and a conversation that read such a suggestion starts no work on its own, also after a restart.
+- A language server is checked again before it loads a project, a replaced server no longer disturbs its successor, and with build code allowed a procedural macro's and a build script's sources count like build files.
+- Long PDFs keep the text read before the time limit and say where it stops; attached source files keep their own `<description>` tags.
+- A team repository in a folder with a space can be joined again, and a reload no longer drops the team's rules for a moment.
+- A one-time browser site answer ends with its download, plugin hook timeouts are capped, and a paired computer can queue no more tasks than it can hold.
+- A stopped workflow run that was interrupted in a model call can be resumed again, where it ended as failed.
+- A permission request or question of an initiative review is shown as its agent's again: it expires after the set time and leaves a notice.
+- On Windows a batch of calculations no longer starts more workers than the calculator's confinement allows, which made the whole call report a missing protection.
+- The exact calculator's package moves from version 0.3.0 to 0.5.1. A calculation started from a virtual environment no longer fails with "the worker exited with status 101": each worker starts as one process from the base interpreter, and at most two run at once under the broker.
+- The calculator's macOS notes now say which layer denies what: Seatbelt denies network use, and the descriptor limit denies socket creation. The protection itself is unchanged.
+- Editing a persistent agent while it works no longer risks two sessions writing its history: a new name or role applies from its next turn without stopping it, and a runtime change waits for the old turn to end before the agent starts again.
+- What persistent and project agents ask now reaches the approvals list from any of their turns,
+  names the agent, and expires after `initiative.request_expiry_min` minutes when nobody is waiting
+  for the turn, so an unattended agent no longer waits forever.
+- A review by a persistent agent that runs too long is now cancelled instead of stopping the agent, time asleep or waiting for you or a model no longer counts toward the limit, and repeated timeouts give one notice and longer gaps.
+- A schedule's message to a stopped or missing agent is now shown as held or not delivered, repeats
+  that wait are merged into one, and an agent's queue takes at most 50 waiting messages.
+- A Ratio turn no longer dies of a full context window while something can give way. A summary that fails is followed by the same steps the native loop takes, applied to the request only, and the window is read from the runtime at every model call. A prompt the server refuses as too large is sent once more, smaller, and never again as it was. A turn that cannot fit says so (`context_blocked`).
+- Compaction summaries no longer fail because the conversation is larger than the summarising model: it is summarised in parts, and an empty reply is asked again once.
+- Text inside messages and tool results is treated as data when it is summarised, a summary never carries approvals, keeps your restrictions, and is marked as written by a model.
+- The notice that compacting would not help is shown again if the condition returns.
+- A hosted or custom model's "context too long" refusal is recovered: the conversation is shrunk and the call sent once more, and the window it reports is remembered for the session.
+- A model with no known window is offered a summary instead of growing until it is refused; nothing is dropped or blocked on that guess.
+- A message the model's context window cannot take is no longer added to the conversation or retried over and over: the turn fails once, the message stays queued, and the queue waits until you change the model or the pins, compact, or resume the session. A turn that ran out of room part way goes on from its finished rounds.
+- Reading a saved tool result that was cut to fit no longer saves another copy each time it is cut again.
+- A session an agent started now reports only its final answer, cut at 8000 characters.
+- A persistent agent keeps its own model, permission mode and effort across restarts, including
+  what you choose in its chat.
+- A persistent agent that cannot start is tried again (after 30 s, doubling to 10 min), says "not running" with the reason on its row and in `imperium env agent list`, sends one notice per failed start, and has "Open chat" on its row.
+- Reviews and waits no longer hang or lose approval requests when events are dropped, and a review
+  does not start while you are talking to the agent.
+- A daemon restart no longer loses the report of a session an agent started, resets the daily count of started sessions, or sends a report to the wrong agent. Agent work that restarts interrupted too often now waits for you: `imperium env agent continue` or `discard`.
+- A daemon restart in the middle of a turn no longer loses the turn: its conversation is kept on disk at every round, and after the restart the turn goes on from there. Nothing it had finished is run again; a call that had started with no saved result is told to the model as "outcome unknown, check before repeating" and is never run again automatically. A turn is taken up twice at most, and a turn that had run a program an agent wrote (`run_harness`) is not taken up by itself.
+- The saved conversation is no longer written in place: it is written beside the file, flushed and renamed over it, with the content before kept as a copy. A session whose conversation file was cut short no longer starts on an empty conversation: it stays listed with the reason, and you choose to open the previous copy or to start again empty. Neither deletes a file.
+- A Ratio harness reply that the program composed itself now appears in the session, and typed subagent reports decode under Ratio 0.12. The bundled Doctrine research pack passes `ratio check` again.
+- A turn run by a Ratio harness reports its model calls as its steps, as the native loop does, instead of always 1.
+- A stored schedule that messages an agent shows again where its last message went, an agent that cannot start because its store is from a newer version still leaves its notice, and a workflow run is no longer titled by a model call outside its caps.
+
+#### Removed
+
+- Removed the `browser_open` and `browser_read` tools. Use `browser_navigate` (or `browser_tab_new`)
+  and `browser_get_text`; calling an old name says so. Saved rules naming them still load.
+
+#### Security
+
+- Global and local `pip install` and `pip uninstall` (also `python -m pip`) now ask in auto mode; version 2 still judges `pip install -r <file in the folder>`.
+- A consequential browser step no longer asks in an unattended session: it is refused.
+- On a server, an agent's notes can no longer be written, cleared or decided on over the protocol.
+- A headless run lists the calls `dont_ask` refused under `permission_requests` again.
+- `done_with` now also covers recently read files.
+- Settings saves the push-to-talk transcription setting again.
+- Secret detection recognises more known keys and tokens, and a pool snapshot leaves out more files that could carry one.
+- Language servers no longer run a project's build code unless you turn it on, and are paused when an agent or command changes the files that decide what they run.
+- Language servers that can run project code are suspended while an agent's command runs (stopped where they cannot be).
+- While a background command runs, the project's build files are checked each second, so a change pauses its language servers.
+- A `lookup` confinement profile runs the reference server with read access to its packs only, no network and no child processes.
+- In `auto` mode, what a harness written by the agent writes or runs with the agent's authority is
+  now put to you, as for any other program the agent wrote.
+- Exported and bundled sessions reveal less about redacted text: each export holds its own stand-ins for task lineages and harness and profile hashes.
+- Scheduled tasks made or changed by an agent now wait for your approval before they can start, and so do new or changed `[[schedules]]` entries (those you already have keep running). Approve them in the approvals queue or with `imperium schedule approve`.
+
+#### Docs
+
+- Docs: the relay is described as hosted, optional and account-bound, not yet available, with no self-hosted relay; CI keeps its default host in one place.
+
 ### 0.2.550 (unreleased)
 
 #### What you will notice

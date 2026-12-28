@@ -277,9 +277,10 @@ async fn changing_the_root_moves_the_folders_and_a_target_that_is_not_empty_is_r
         saved.contains("[workspaces]") && saved.contains("root"),
         "{saved}"
     );
+    let restarted = state.session(&id).expect("the idle session is not lost");
     assert!(
-        state.session(&id).is_some(),
-        "the idle session was restarted, not lost"
+        !Arc::ptr_eq(&restarted, &session),
+        "it goes on in the new folder, taking the journal from the old session"
     );
 
     // New sessions use the new place.

@@ -17,6 +17,8 @@ export function readOwnerOverrides(env = process.env) {
     if (flag) overrides[flag[1]] = flag[2] === 'true';
     const cap = /^implementers_per_repo:[ \t]*([1-9]\d*)[ \t]*$/.exec(line.replace(/^\uFEFF/, ''));
     if (cap && Number.isSafeInteger(Number(cap[1]))) overrides.implementers_per_repo = Number(cap[1]);
+    const evidence = /^merge_evidence:(.*)$/.exec(line.replace(/^\uFEFF/, ''));
+    if (evidence) overrides.merge_evidence = evidence[1].trim();
   }
   return overrides;
 }

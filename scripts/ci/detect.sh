@@ -22,7 +22,7 @@ has() { if [ -e "$1" ]; then echo true; else echo false; fi; }
 server_exists="$(has deploy/server/Dockerfile)"
 server_paths='^('
 server_paths+='deploy/server/|crates/|Cargo\.lock|Cargo\.toml|rust-toolchain\.toml|policy/|pets/|'
-server_paths+='runtimes/llama-cpp\.env|runtimes/vllm\.env|scripts/ci/package-cli\.sh|'
+server_paths+='runtimes/llama-cpp\.env|runtimes/vllm\.env|scripts/ci/package-cli\.sh|scripts/ci/check-glibc-baseline\.sh|scripts/ci/smoke-server\.sh|scripts/ci/smoke-model\.py|'
 server_paths+='scripts/ci/install-linux-deps\.sh|scripts/ci/detect\.sh|\.github/workflows/ci\.yml'
 server_paths+=')'
 
@@ -47,8 +47,13 @@ remote_proto_paths+=')'
 python_cas_exists="$(has sidecars/cas/pyproject.toml)"
 python_cas_paths='^('
 python_cas_paths+='sidecars/cas/|scripts/check-python\.sh|scripts/limited\.sh|'
+python_cas_paths+='sidecars/cas\.lock\.json|scripts/sync-cas(\.test)?\.mjs|'
 python_cas_paths+='scripts/ci/detect\.sh|\.github/workflows/ci\.yml'
 python_cas_paths+=')'
+# - the real speech pipeline's checks (PyTorch and the Kokoro weights) run when the media sidecar,
+#   this script or the workflow change.
+python_media_models_exists="$(has sidecars/media/src/imperium_media/pipelines/kokoro.py)"
+python_media_models_paths='^(sidecars/media/|scripts/ci/detect\.sh|\.github/workflows/ci\.yml)'
 web_exists="$(has package.json)"
 web_paths='^('
 web_paths+='apps/desktop/|packages/|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|'
@@ -67,7 +72,7 @@ web_paths+=')'
 # `security` label (gate-any-os.sh then requires Windows and Linux green). PR_LABELS is the JSON list
 # of the pull request's label names.
 windows_paths='^('
-windows_paths+='crates/imperium-(limits|pty|sandbox|tools|local|script-worker)/|'
+windows_paths+='crates/imperium-(limits|lsp|pty|sandbox|tools|local|script-worker)/|'
 windows_paths+='crates/imperium-policy/(src/(auto_scope/|rules/|read_only\.rs)|tests/(screen_|auto_corpus))|'
 windows_paths+='apps/desktop/src-tauri/|Cargo\.toml|rust-toolchain\.toml|\.cargo/|deny\.toml|'
 windows_paths+='scripts/ci/|scripts/check-rust\.sh|scripts/limited\.sh|\.github/workflows/'
@@ -84,6 +89,9 @@ presence_paths+='crates/imperium-core/src/plugin_install\.rs|crates/imperium-ext
 presence_paths+='crates/imperium-ipc/|'
 presence_paths+='apps/desktop/src-tauri/src/plugin_approval\.rs|apps/desktop/src-tauri/src/main\.rs|'
 presence_paths+='apps/desktop/src-tauri/capabilities/|apps/desktop/src-tauri/tauri\.conf\.json|'
+presence_paths+='apps/desktop/src-tauri/src/(file_write|webview2_policy|mod_latch)\.rs|'
+presence_paths+='apps/desktop/src/(editor|files)/|apps/desktop/src/panels/FilesPanel\.tsx|'
+presence_paths+='crates/imperium-lsp/|crates/imperium-core/src/lang/|crates/imperium-core/src/rpc/lang\.rs|'
 presence_paths+='apps/desktop/src-tauri/linux/|Cargo\.lock'
 presence_paths+=')'
 # Documentation-only changes skip the build and test jobs when their base passed CI: every changed
@@ -96,6 +104,7 @@ presence=true
 server="$server_exists"
 remote_proto="$remote_proto_exists"
 python_cas="$python_cas_exists"
+python_media_models="$python_media_models_exists"
 web="$web_exists"
 windows=true
 code=true
@@ -130,6 +139,9 @@ if [ -n "$base" ] && [ "$base" != 0000000000000000000000000000000000000000 ] &&
     if [ "${BASE_REF:-}" = experimental ]; then
       if [ "$python_cas_exists" = true ] && ! grep -qE "$python_cas_paths" <<< "$names"; then
         python_cas=false
+      fi
+      if [ "$python_media_models_exists" = true ] && ! grep -qE "$python_media_models_paths" <<< "$names"; then
+        python_media_models=false
       fi
       if [ "$web_exists" = true ] && ! grep -qE "$web_paths" <<< "$names"; then
         web=false
@@ -169,6 +181,7 @@ fi
   echo "server=$server"
   echo "remote_proto=$remote_proto"
   echo "python_cas=$python_cas"
+  echo "python_media_models=$python_media_models"
   echo "web=$web"
   echo "windows=$windows"
   echo "docs_only=$docs_only"

@@ -74,6 +74,21 @@ impl DaemonState {
             .ok_or(
                 "this session was not branched from another, so there is nothing to merge into",
             )?;
+        // What the branch saved to memory meanwhile is not lost with a source that cannot
+        // come back: it merges by itself.
+        if self.never_mergeable(&source) {
+            let waiting =
+                imperium_memory::overlay::Overlay::new(self.paths.data_dir(), branch).list();
+            if !waiting.is_empty() {
+                let mut result = nothing("");
+                result.nothing_to_merge = None;
+                result.merged = self.merge_memory(branch, branch, &branch_session, params.dry_run);
+                if result.merged && params.archive_branch {
+                    result.archived = self.archive(branch).is_ok();
+                }
+                return Ok(result);
+            }
+        }
         if self.is_archived(&source) {
             return Err("the session it was branched from is archived; unarchive it first".into());
         }
@@ -99,10 +114,29 @@ impl DaemonState {
                 .iter()
                 .any(|other| other.path == tree.path)
         });
+        // A branch's waiting memory changes merge whatever happens to the files, unless the
+        // files are refused or conflict (MG/6).
+        let waiting = imperium_memory::overlay::Overlay::new(self.paths.data_dir(), branch).list();
+        let memory_only = |mut result: SessionMergeResult| {
+            result.nothing_to_merge = None;
+            result.merged = self.merge_memory(branch, &source, &source_session, params.dry_run);
+            if result.merged && params.archive_branch {
+                result.archived = self.archive(branch).is_ok();
+            }
+            Ok(result)
+        };
         if !own {
+            if !waiting.is_empty() {
+                return memory_only(nothing(""));
+            }
             return Ok(nothing(
                 "the branch works in the same folders as its source, so there is nothing to merge",
             ));
+        }
+        if !waiting.is_empty()
+            && (branch_placement.branch_base.is_empty() || self.checkpoints_of(&source).is_none())
+        {
+            return memory_only(nothing(""));
         }
         if branch_placement.branch_base.is_empty() {
             return Err(
@@ -141,11 +175,15 @@ impl DaemonState {
             return Ok(result);
         }
         if changed == 0 {
+            if !waiting.is_empty() {
+                return memory_only(result);
+            }
             result.nothing_to_merge =
                 Some("the branch changed no file its source does not already have".into());
             return Ok(result);
         }
         if params.dry_run {
+            self.merge_memory(branch, &source, &source_session, true);
             return Ok(result);
         }
 
@@ -169,6 +207,12 @@ impl DaemonState {
             |checked| write_all(&checked),
         )?;
         let Some((checkpoint, ())) = done else {
+            if !waiting.is_empty() {
+                for repo in &mut result.repos {
+                    repo.changed.clear();
+                }
+                return memory_only(result);
+            }
             result.nothing_to_merge =
                 Some("the source already has every file the branch changed".into());
             for repo in &mut result.repos {
@@ -190,6 +234,8 @@ impl DaemonState {
         });
         let reply = last_reply(&branch_session.subscribe_with_history().0);
         source_session.report(&report(&title, &files, reply.as_deref()));
+        // After the files, and before an archive: what is left waiting stays with the branch.
+        self.merge_memory(branch, &source, &source_session, false);
         if params.archive_branch {
             result.archived = self.archive(branch).is_ok();
             if result.archived {
@@ -201,6 +247,98 @@ impl DaemonState {
             }
         }
         Ok(result)
+    }
+
+    /// The shared memory a session's waiting changes are applied to, its history kept under
+    /// `tool`.
+    pub(crate) fn shared_memory(
+        &self,
+        session: &str,
+        tool: &str,
+    ) -> (
+        imperium_memory::Store,
+        Option<imperium_memory::environment::EnvironmentMemory>,
+    ) {
+        let data = self.paths.data_dir();
+        let by = imperium_memory::change::By {
+            tool: tool.to_string(),
+            session: Some(session.to_string()),
+            agent: None,
+        };
+        let store = imperium_memory::Store::new(data)
+            .with_sink(crate::memory_history::sink(data))
+            .by(by.clone());
+        let environment = self
+            .placement(session)
+            .environment_id
+            .filter(|id| crate::workspaces::safe_id(id))
+            .and_then(|id| {
+                let file = crate::workspaces::memory_file(&self.workspaces_root(), &id)?;
+                let memory = imperium_memory::environment::EnvironmentMemory::new(file)
+                    .with_sink(id, crate::memory_history::sink(data));
+                Some(memory.by(by))
+            });
+        (store, environment)
+    }
+
+    /// Applies the waiting memory changes of the branch `branch` to the shared memory, as far as
+    /// they do not conflict, and says so in the source. A dry run only names them. Whether
+    /// anything was applied. Asking to merge is the user's approval; a change that looks like a
+    /// secret is refused by the store.
+    /// Whether nothing can ever be merged into session `id`: it was imported, so it never
+    /// runs, or it has no record any more.
+    pub(super) fn never_mergeable(&self, id: &str) -> bool {
+        self.session_record(id)
+            .is_none_or(|record| !record["imported_from"].is_null())
+    }
+
+    fn merge_memory(
+        &self,
+        branch: &str,
+        source: &str,
+        source_session: &imperium_engine::Session,
+        dry_run: bool,
+    ) -> bool {
+        let data = self.paths.data_dir();
+        let overlay = imperium_memory::overlay::Overlay::new(data, branch);
+        let waiting = overlay.list();
+        if waiting.is_empty() {
+            return false;
+        }
+        let notify = |message: String| source_session.notify(SessionEvent::Notice { message });
+        if dry_run {
+            let names: Vec<&str> = waiting.iter().map(|change| change.name.as_str()).collect();
+            notify(format!(
+                "Merging would apply these memory changes: {}",
+                names.join(", ")
+            ));
+            return false;
+        }
+        let (store, environment) = self.shared_memory(source, "session.merge");
+        match overlay.apply(&store, environment.as_ref(), |_| true) {
+            Ok(done) => {
+                if !done.applied.is_empty() {
+                    notify(format!(
+                        "Merged memory changes: {}",
+                        done.applied.join(", ")
+                    ));
+                }
+                if !done.conflicts.is_empty() {
+                    notify(format!(
+                        "Memory changed since the branch read it, so these were left waiting \
+                         with the branch: {}",
+                        done.conflicts.join(", ")
+                    ));
+                }
+                !done.applied.is_empty()
+            }
+            Err(error) => {
+                notify(format!(
+                    "The branch's memory changes were not all applied: {error}"
+                ));
+                false
+            }
+        }
     }
 
     /// With `worktrees.cleanup = "on-merge"`, removes the worktrees of its own that the branch

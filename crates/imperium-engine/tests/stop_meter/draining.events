@@ -1,0 +1,28 @@
+finish-reserve/3 finish-reserve vectors-3 draining
+node root - 100,-,-,-,- 4 40
+node review root -,-,-,-,- - -
+node peer root -,-,-,-,- - -
+required final review 30,0,0,1,0 0 0
+subject review review final open - - -
+subject peer peer - open - - -
+
+event draining/01 0 grant first review 30,0,0,1,0 6,6,6,6 guarded | granted 0
+event draining/02 0 queue first | ready 0
+event draining/03 0 grant large peer 70,0,0,1,0 6,6,6,6 guarded | granted 0
+event draining/04 0 queue large | ready 0
+event draining/05 1 send first | sent 0
+event draining/06 1 cancel first | draining 0
+event draining/07 1 ledger root | ledger:0,0,0,0,0/100,0,0,2,0/30,0,0,1,0/2/1/0 0
+event draining/08 1 send large | denied-cap:root:tokens 1
+event draining/09 1 grant small peer 40,0,0,1,0 6,6,6,6 guarded | granted 1
+event draining/10 1 queue small | ready 1
+event draining/11 2 send small | sent 1
+event draining/12 3 receipt first review draining/05 2 30,0,0,1,0 success | drained 2
+event draining/13 3 ledger root | ledger:30,0,0,1,0/40,0,0,1,0/30,0,0,1,0/1/1/0 2
+event draining/14 3 grant replacement review 30,0,0,1,0 6,6,6,6 guarded | granted 2
+event draining/15 3 queue replacement | ready 2
+event draining/16 4 send replacement | sent 2
+event draining/17 4 receipt small peer draining/11 3 40,0,0,1,0 success | settled 3
+event draining/18 5 receipt replacement review draining/16 5 30,0,0,1,0 success | settled 4
+event draining/19 5 ledger root | ledger:100,0,0,3,0/0,0,0,0,0/0,0,0,0,0/0/0/0 4
+event draining/20 5 finish | complete 4

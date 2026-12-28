@@ -35,7 +35,7 @@ export const J20: Journey = {
 
     await session.getByLabel("First message").fill("Plan the parser rewrite");
     await session.getByRole("button", { name: "Start session" }).click();
-    await expect.poll(() => daemon.called("session.create")).toEqual([{ environment_id: "env-demo", harness: "emperor" }]);
+    await expect.poll(() => daemon.called("session.create")).toEqual([{ environment_id: "env-demo", profile: "emperor" }]);
     // The pick was for this session: the setting is untouched.
     expect(daemon.called("config.set")).toEqual([]);
 

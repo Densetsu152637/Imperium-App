@@ -1,6 +1,6 @@
 # Imperium Doctrine hooks
 
-The plugin's hooks are in `hooks.json`; the scripts are plain Node (no dependencies) under `scripts/hooks/`, run in exec form as `node ${CLAUDE_PLUGIN_ROOT}/scripts/hooks/<name>.mjs`.
+Hooks in `hooks.json` run as dependency-free Node scripts. See [declaration inspection](../skills/environment-configuration/SKILL.md#inspect-hook-declarations).
 
 **These guards are best-effort.** The Bash and PowerShell guard matches command text; it cannot see aliases, scripts that run `git` internally, `cd` before a command, environment tricks, or commands built at run time. It lowers the chance of a mistake and gives a clear, prefixed reason when a rule is hit. It is not a security boundary. Every script except the git guard ([it fails closed](git-guard-limits.md)) and the [enabled worker policy](../skills/pursue/policy.md) (it denies what it cannot check) fails open: on any error, unreadable input or unknown scope it exits 0 with no output, so a hook bug never blocks work.
 
@@ -27,7 +27,8 @@ Deny reasons start with `DOCTRINE-DENY:<rule>:`. Ask-level rules deny leaves and
 | `leaf-guard.mjs` | PreToolUse `Agent\|Task` | `leaf-spawn`: subagents do not spawn agents | subagents only |
 | `answer-guard.mjs` | PreToolUse `mcp__imperium__respond_permission\|mcp__imperium__answer_questions` | `root-answers`, see [Answer guard](answer-guard.md) | subagents only |
 | `result-gate.mjs` | PreToolUse `SubagentHandback`, `SubagentStop` | `result-gate`: a workflow leaf hands back a pointer line to a valid result file in the [report inbox](report-inbox.md), or an inline report ending with a valid `doctrine-result/1` block after at most 1,200 characters of prose | workflow leaves only |
-| `skill-guard.mjs` | PreToolUse `Skill` | `root-only-skill`: a doctrine skill whose `SKILL.md` role-gate line says `Role: root` (today `implementation-planning`, `review-gates`, `recovery`, `git-publication`, `dispatch`, `pursue`), see [Skill guard](#skill-guard) | subagents only, critic included |
+| `plan-guard.mjs` | Inside `git-guard.mjs` (also matched on `Monitor`) and `intake-gate.mjs --mode pre` (also matched on MCP file writers), Claude Code only; no process of its own | `plan-root`: the plan tool with `--as root` or `--branch-copy`; `plan-files`: a write inside a live plan; `plan-unreadable`: nothing readable to check, or the check failed. Inactive until a live plan exists ([plan tool](../guides/plan-tool.md#live-plan)) | subagents only |
+| `skill-guard.mjs` | PreToolUse `Skill` | `root-only-skill`: a doctrine skill whose `SKILL.md` role-gate line says `Role: root` (today `implementation-planning`, `review-gates`, `recovery`, `git-publication`, `dispatch`, `pursue`, `swarm`), see [Skill guard](#skill-guard) | subagents only, critic included |
 | `subagent-start.mjs` | SubagentStart `^doctrine:` | none: injects the leaf entrance, see [Leaf start](#leaf-start) | Doctrine plugin agents |
 | `lesson-capture.mjs` | PostToolUse `SubagentHandback` | none (silent): appends the block's `lessons` (read through a pointer's file) to the candidates file | subagents |
 | `prompt-reminder.mjs` | UserPromptSubmit | none: restates the intake rule per prompt, see [Intake gate](intake-gate.md) | main session |
@@ -35,6 +36,9 @@ Deny reasons start with `DOCTRINE-DENY:<rule>:`. Ask-level rules deny leaves and
 | `pre-compact.mjs` | PreCompact `manual\|auto` | none: prints compaction instructions, see [Context flush and output trim](#context-flush-and-output-trim) | main session and subagents |
 | `output-trim.mjs` | PostToolUse `Bash\|PowerShell` | none: trims oversized command output, see [Context flush and output trim](#context-flush-and-output-trim) | main session and subagents |
 | `pursue-policy.mjs` | PreToolUse `Agent\|Task\|SendMessage` and Imperium start and send | optional [Pursue rules](../skills/pursue/policy.md), followed by the [writer cap](owner-overrides.md) | covered worker calls |
+| `context-hint.mjs` | PreToolUse reads | none: large-read hint; may deny a blind `Read` ([context output](../guides/context-output.md)) | all |
+| `context-output.mjs` | PostToolUse filesystem MCP reads | none: excerpts large results | all |
+| `writer-cap.mjs` | SubagentStart, PermissionDenied, PostToolUse | [writer cap](owner-overrides.md) slots | worker dispatches |
 | `pursue-ci.mjs` | PostToolUse `Bash\|PowerShell` | none: classifies fetched CI logs by [signature](pursue.md) | root |
 
 Allowed on purpose: see [limits](git-guard-limits.md#allowed-on-purpose).
@@ -52,14 +56,15 @@ Command text handling (quoting, separators, PowerShell script blocks and assignm
 
 ## Session start loader
 
-`hooks.json` runs `session-start.mjs` once per part in this priority order: `persona`, `ledger`, `workflow`, `instructions`, `skills`. Each output stays under 9,500 characters, within the host's 10,000-character cap. An oversized part becomes a file pointer. The combined output fits the precautionary `TOTAL_BUDGET` of 20,000 characters, with later parts shrinking first. No combined host cap is known. All five parts run for the main session. Subagents (`agent_id` present) get none.
+`hooks.json` runs `session-start.mjs` once per part in this priority order: `persona`, `ledger`, `workflow`, `instructions`, `skills`. Each output stays under 9,500 characters, within the host's 10,000-character cap. An oversized part becomes a file pointer. The combined output fits the precautionary `TOTAL_BUDGET` of 21,700 characters, with later parts shrinking first. No combined host cap is known. All five parts run for the main session. Subagents (`agent_id` present) get none.
 
 - **workflow:** injects a directive and full `workflows/AGENTS.root.md`. Before work, it names the intake owners in the owner index, including `root-delegation.md`. On compact, resume and fork it says context resumed, summaries are pointers and to follow `doctrine:recovery`. It applies in every working and added directory and says intake comes before a host-demanded first call. It deletes the [intake marker](intake-gate.md) on compact, clear and resume. Relative links resolve from the folder containing each source file, including `workflows/AGENTS.root.md`. Each full output names the install path at most once.
 - **instructions:** pointer-only because the host loads `CLAUDE.md`; resume skips duplicate entries. Startup is silent when the user's file reaches the workflow through up to five `@` imports. Otherwise it points to workflow `CLAUDE.md` and `AGENTS.md`. Clear, compact, resume and fork add a note under 600 characters that context changed and the user's file and imports govern. If that file is absent or does not reach the workflow, the note includes both pointers. Imports from a different checkout do not count.
 - **Import semantics:** fenced and inline code imports do not count. A standalone import or path-like `@token` at line start or after whitespace does. Path-like tokens contain a slash, end in a file extension, or start with a drive letter, `~/` or `./`. Paths are normalized and matched case-insensitively. Trailing punctuation is ignored. Emails and ordinary mentions do not count. Each file is read once. Unreadable imports are ignored.
-- **persona:** see [Personality selection](#personality-selection), then the lesson-candidates path and the session's [report inbox](report-inbox.md) with its rollup command.
+- **persona:** see [Personality selection](#personality-selection), then the lesson-candidates path, the number waiting and the session's [report inbox](report-inbox.md) with its rollup command.
 - **skills:** sorted one-line `doctrine:<name>: <description>` entries from plugin `SKILL.md` frontmatter under a root-only header. Over budget, least-used skills show only by name so triggers remain visible. Simple quoted descriptions drop trailing comments and collapse whitespace. Missing, unclosed or block-scalar descriptions show the name only. Files without frontmatter are skipped. Over the cap, this part points to the `SKILL.md` files.
 - **Workflow root:** `workflowDir` (`CLAUDE_PLUGIN_OPTION_WORKFLOWDIR`) selects a local checkout instead of the installed plugin. Personality files still come from the plugin root. If its root workflow is unreadable, the workflow part names the path and the persona part still runs.
+- **Merge evidence:** the persona part states the [merge_evidence](../skills/git-publication/SKILL.md#merge-evidence) user's value only (plugin option env `CLAUDE_PLUGIN_OPTION_MERGE_EVIDENCE` and `local-paths/overrides.md`); project lines are resolved per pull request repository by `local-proof.mjs setting`.
 - **Ownership:** this plugin owns session-start loading, including `CLAUDE.md` pointers after clear, compact, resume and fork. No other plugin should inject the workflow or `CLAUDE.md`.
 
 [Owner override hooks](owner-overrides.md) enforce opted-in root edit and writer limits.
@@ -80,7 +85,7 @@ Eligible large text results can also be indexed in the local session scope. The 
 
 ## Personality selection
 
-`session-start.mjs` reads the plugin option `personality` (env `CLAUDE_PLUGIN_OPTION_PERSONALITY`), else the first line of `${CLAUDE_PLUGIN_DATA}/personality.txt`. A selection is valid only if it matches `^[a-z0-9_]+\.md$`, is not `voice.md` or `catalogue.md`, and exists in `personalities/`. Without one only the candidates and inbox notes are injected.
+`session-start.mjs` reads the plugin option `personality` (env `CLAUDE_PLUGIN_OPTION_PERSONALITY`), else the first line of `${CLAUDE_PLUGIN_DATA}/personality.txt`. A selection is valid only if it matches `^[a-z0-9_]+\.md$`, is not `voice.md` or `catalogue.md`, and exists in `personalities/`. Renamed files are aliased in `lib/personality-aliases.mjs`. Without one only the candidates and inbox notes are injected.
 
 ## Debugging and tests
 

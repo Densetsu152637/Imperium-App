@@ -2,7 +2,7 @@
 
 Role: shared. Lane: core. Load when: writing or reviewing React components, hooks or other React code (`.jsx`, `.tsx`, or React in `.js` and `.ts`).
 
-Load with: [typescript-javascript.md](${CLAUDE_PLUGIN_ROOT}/skills/coding/languages/typescript-javascript.md), which applies in full; this guide adds the React rules. Rules marked React 19 apply on React 19 and later.
+Load with: [typescript-javascript.md](typescript-javascript.md), which applies in full; this guide adds the React rules. Rules marked React 19 apply on React 19 and later.
 
 ## Paradigm
 
@@ -27,7 +27,7 @@ Load with: [typescript-javascript.md](${CLAUDE_PLUGIN_ROOT}/skills/coding/langua
 - Presentational components take data and callbacks as props and do no I/O; a container component or custom hook owns loading and state and passes results down. A presentational component renders in a test with plain props.
 - Composition over configuration: accept `children` or named slot props (`header`, `actions` typed `ReactNode`) instead of adding boolean props (`showHeader`, `withIcon`, `compact`) whose combinations go untested.
 - Props are few and typed. Model variants as a discriminated union (`{ kind: 'link'; href: string } | { kind: 'button'; onClick: () => void }`) so invalid combinations fail to type-check. Pass values or IDs, not whole stores; never spread unknown objects onto DOM elements.
-- Size follows the [maintainability limits](${CLAUDE_PLUGIN_ROOT}/skills/coding/maintainability.md#limits): a component file over 400 lines is split, over 800 is a review trigger; a component or hook body over 50 lines is split, over 100 is a review trigger. Long JSX is no exemption; extract subcomponents.
+- Size follows the [maintainability limits](../maintainability.md#limits): a component file over 400 lines is split, over 800 is a review trigger; a component or hook body over 50 lines is split, over 100 is a review trigger. Long JSX is no exemption; extract subcomponents.
 - A component never reaches into its parent or siblings through refs or global DOM queries.
 
 ### Reuse
@@ -43,7 +43,7 @@ Load with: [typescript-javascript.md](${CLAUDE_PLUGIN_ROOT}/skills/coding/langua
 - Express arrangement through a few layout primitives, as components or classes (stack for vertical rhythm, cluster for wrapping inline groups, grid for two dimensions), not per-component margins.
 - Spacing, colour, radius, type scale and breakpoints come from design tokens (CSS custom properties or the theme), never magic numbers.
 - Let CSS do layout: flexbox, grid, `gap`, media queries and container queries (`@container`). Do not measure the window or elements in JS to set layout state; use `ResizeObserver` only when logic, not styling, depends on size.
-- Co-locate and scope styles with the component (CSS Modules, the project's CSS-in-JS or utility classes); no global selectors into a component's internals. Stylesheets follow the [CSS guide](${CLAUDE_PLUGIN_ROOT}/skills/coding/languages/css.md).
+- Co-locate and scope styles with the component (CSS Modules, the project's CSS-in-JS or utility classes); no global selectors into a component's internals. Stylesheets follow the [CSS guide](css.md).
 - No inline `style` objects for static styles; use `style` only for runtime values (a drag offset, a progress width), preferably by setting a CSS custom property.
 
 ### State management

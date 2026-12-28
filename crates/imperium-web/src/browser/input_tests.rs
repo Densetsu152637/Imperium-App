@@ -234,6 +234,34 @@ async fn the_wheel_scrolls_and_scroll_to_brings_an_element_into_view() {
 }
 
 #[tokio::test]
+async fn a_tab_in_typed_text_does_not_reach_a_password_field_without_a_form() {
+    let Some(program) = browser_for_tests() else {
+        return;
+    };
+    let page =
+        r#"<input aria-label="User name" autofocus><input type="password" aria-label="Password">"#;
+    let site = serve(vec![("/login", page.to_string())]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (tools, _grant) = tools_in(&program, dir.path(), &site, None);
+    call(
+        &tools,
+        "browser_navigate",
+        json!({"url": format!("{site}/login")}),
+    )
+    .await
+    .unwrap();
+    let name = ref_of(&tools, "User name").await;
+    let error = call(
+        &tools,
+        "browser_type",
+        json!({"ref": name, "text": "me\thunter2"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("password"), "{error}");
+}
+
+#[tokio::test]
 async fn typing_and_key_chords_go_into_the_focused_input() {
     let Some((tools, _grant, _dir, _site)) = lab().await else {
         return;
@@ -297,6 +325,17 @@ async fn typing_and_key_chords_go_into_the_focused_input() {
     assert!(error.contains("not a key chord"), "{error}");
 }
 
+/// The call as the engine makes it after the user approved it: judged live, then run.
+async fn approved_call(
+    tools: &BrowserTools,
+    name: &str,
+    arguments: Value,
+) -> Result<String, String> {
+    let live = tools.check_live(name, &arguments.to_string()).await?;
+    assert!(live.fresh && live.check.ask, "{name} is asked about");
+    call(tools, name, arguments).await
+}
+
 #[tokio::test]
 async fn form_input_sets_text_checkbox_select_and_range_fields() {
     let Some((tools, _grant, _dir, _site)) = lab().await else {
@@ -327,31 +366,34 @@ async fn form_input_sets_text_checkbox_select_and_range_fields() {
     .unwrap();
     assert_state(&state(&tools).await, "name=");
 
+    // Ticking a box that agrees to something is consequential: without the user's approval of
+    // that very element it is refused, and nothing changes.
     let agree = ref_of(&tools, "Agree").await;
-    call(
-        &tools,
-        "browser_form_input",
-        json!({"ref": agree, "value": true}),
-    )
-    .await
-    .unwrap();
+    let tick = json!({"ref": agree, "value": true});
+    let error = call(&tools, "browser_form_input", tick.clone())
+        .await
+        .unwrap_err();
+    assert!(error.contains("not the one that was approved"), "{error}");
+    assert_state(&state(&tools).await, "agree=false");
+    approved_call(&tools, "browser_form_input", tick.clone())
+        .await
+        .unwrap();
     assert_state(&state(&tools).await, "agree=true");
     // Already so: nothing to do.
-    call(
-        &tools,
-        "browser_form_input",
-        json!({"ref": agree, "value": true}),
-    )
-    .await
-    .unwrap();
+    approved_call(&tools, "browser_form_input", tick)
+        .await
+        .unwrap();
     assert_state(&state(&tools).await, "agree=true");
-    call(
-        &tools,
-        "browser_form_input",
-        json!({"ref": agree, "value": false}),
-    )
-    .await
-    .unwrap();
+    // The approval was spent: unticking is asked about afresh.
+    let untick = json!({"ref": agree, "value": false});
+    let error = call(&tools, "browser_form_input", untick.clone())
+        .await
+        .unwrap_err();
+    assert!(error.contains("not the one that was approved"), "{error}");
+    assert_state(&state(&tools).await, "agree=true");
+    approved_call(&tools, "browser_form_input", untick)
+        .await
+        .unwrap();
     assert_state(&state(&tools).await, "agree=false");
 
     let colour = ref_of(&tools, "Colour").await;

@@ -18,9 +18,9 @@ use clap::{Args, ValueEnum};
 use imperium_config::Paths;
 use imperium_limits::Caps;
 use imperium_sandbox::{
-    ApplyOptions, Backend, Bubblewrap, CopyOptions, EnvSpec, ExecOptions, FinishOptions, HostPaths,
-    Outcome, PrepareOptions, Probe, RunRoot, SandboxSpec, build_environment, canonical_path,
-    default_path_dirs, execute, folder_size, host_limits, sweep,
+    ApplyOptions, Backend, Bubblewrap, Container, CopyOptions, EnvSpec, ExecOptions, FinishOptions,
+    HostPaths, Outcome, PrepareOptions, Probe, RunRoot, SandboxSpec, Seatbelt, build_environment,
+    canonical_path, default_path_dirs, execute, folder_size, host_limits, sweep,
 };
 use serde::Serialize;
 
@@ -37,6 +37,8 @@ pub enum Switch {
 pub enum BackendChoice {
     Auto,
     Bwrap,
+    /// A container made from `isolation.container_image`.
+    Container,
 }
 
 #[derive(Debug, Args)]
@@ -81,7 +83,7 @@ pub struct ExecArgs {
     /// The command's time limit, in seconds.
     #[arg(long, default_value_t = 600)]
     timeout_s: u64,
-    /// Which backend to use (only `bwrap` exists so far).
+    /// Which backend to use (`auto`: the one of this OS).
     #[arg(long, value_enum, default_value = "auto")]
     backend: BackendChoice,
     /// After the command, write the copy's changes back onto the workspace.
@@ -155,13 +157,8 @@ fn caps(memory_mb: Option<u64>, processes: Option<u32>) -> Caps {
     }
 }
 
-/// Whether `sandbox exec` and `status` use the AppContainer on Windows. Off until the backend's
-/// tests have passed there; meanwhile no command runs in it.
-#[cfg(windows)]
-const APPCONTAINER_ON: bool = false;
-
-/// This machine's backend, and the bubblewrap program it runs, if it is that one. On Windows that is
-/// the AppContainer when it is switched on ([`APPCONTAINER_ON`]) and bubblewrap was not asked for.
+/// This machine's backend, and the bubblewrap program it runs, if it is that one. `auto` takes the
+/// backend headless runs use: bubblewrap on Linux, Seatbelt on macOS, the AppContainer on Windows.
 struct Found {
     backend: Box<dyn Backend>,
     bubblewrap: Option<PathBuf>,
@@ -171,7 +168,7 @@ struct Found {
 
 fn discover(root: &RunRoot, choice: BackendChoice, untrusted: &[&Path]) -> anyhow::Result<Found> {
     #[cfg(windows)]
-    if APPCONTAINER_ON && matches!(choice, BackendChoice::Auto) {
+    if matches!(choice, BackendChoice::Auto) {
         // The launcher is this command again: `exec` hands its arguments over first thing.
         let launcher = (
             std::env::current_exe().context("finding this program")?,
@@ -183,7 +180,15 @@ fn discover(root: &RunRoot, choice: BackendChoice, untrusted: &[&Path]) -> anyho
             from_path: false,
         });
     }
-    let (BackendChoice::Auto | BackendChoice::Bwrap) = choice;
+    if cfg!(target_os = "macos") && matches!(choice, BackendChoice::Auto) {
+        return Ok(Found {
+            backend: Box::new(Seatbelt::discover(root.clone())),
+            bubblewrap: None,
+            from_path: false,
+        });
+    }
+    // `exec` makes the container backend itself ([`container`]); `auto` never picks it.
+    let (BackendChoice::Auto | BackendChoice::Bwrap | BackendChoice::Container) = choice;
     // A bubblewrap the project could have put there is never run.
     let backend = Bubblewrap::discover_excluding(root.clone(), untrusted);
     Ok(Found {
@@ -193,10 +198,44 @@ fn discover(root: &RunRoot, choice: BackendChoice, untrusted: &[&Path]) -> anyho
     })
 }
 
+/// The container backend, from the user's own configuration (never the project's), or why it is
+/// refused.
+fn container(paths: &Paths, caps: Caps, untrusted: &[&Path]) -> Result<Found, String> {
+    if cfg!(windows) {
+        return Err("the container sandbox needs Linux or macOS".to_owned());
+    }
+    let config = imperium_config::load(paths, None, std::env::vars())
+        .map_err(|error| format!("reading the configuration: {error}"))?;
+    let settings = config
+        .settings()
+        .map_err(|error| format!("reading the configuration: {error}"))?;
+    if settings.daemon.server {
+        return Err("the container sandbox is refused on a server (daemon.server)".to_owned());
+    }
+    // The built-in default image is not the user's choice of one.
+    let chosen = config
+        .explain("isolation.container_image")
+        .and_then(|explained| explained.source)
+        .is_some_and(|source| !matches!(source, imperium_config::Source::Default));
+    if !chosen || settings.isolation.container_image.is_empty() {
+        return Err("isolation.container_image is not set in your configuration".to_owned());
+    }
+    Ok(Found {
+        backend: Box::new(Container::discover(
+            &settings.isolation.container_runtime,
+            &settings.isolation.container_image,
+            caps,
+            untrusted,
+        )),
+        bubblewrap: None,
+        from_path: false,
+    })
+}
+
 /// `imperium sandbox exec`. Returns the exit code to leave with.
 pub fn exec(args: ExecArgs) -> anyhow::Result<i32> {
     #[cfg(windows)]
-    if APPCONTAINER_ON && let Some(code) = imperium_sandbox::run_if_launcher(&args.command) {
+    if let Some(code) = imperium_sandbox::run_if_launcher(&args.command) {
         return Ok(code);
     }
     let paths = Paths::from_env()?;
@@ -204,7 +243,17 @@ pub fn exec(args: ExecArgs) -> anyhow::Result<i32> {
     let _ = sweep(&root);
     let cwd = std::env::current_dir().context("reading the current folder")?;
     let workspace = args.workspace.clone().unwrap_or_else(|| cwd.clone());
-    let found = discover(&root, args.backend, &[workspace.as_path(), cwd.as_path()])?;
+    let untrusted = [workspace.as_path(), cwd.as_path()];
+    let in_container = matches!(args.backend, BackendChoice::Container);
+    let found = if in_container {
+        let caps = caps(args.memory_mb, args.processes);
+        match container(&paths, caps, &untrusted) {
+            Ok(found) => found,
+            Err(reason) => return Ok(could_not_make(reason)),
+        }
+    } else {
+        discover(&root, args.backend, &untrusted)?
+    };
     if let Probe::Unavailable(reason) = found.backend.probe() {
         return Ok(could_not_make(format!(
             "no sandbox is available here: {reason}"
@@ -308,10 +357,26 @@ pub fn exec(args: ExecArgs) -> anyhow::Result<i32> {
         .enable_all()
         .build()
         .context("starting the runtime")?;
-    let executed = match runtime.block_on(execute(&limits, found.backend.as_ref(), &spec, &options))
-    {
-        Ok(executed) => executed,
-        Err(error) => return Ok(could_not_make(error)),
+    let ended = runtime.block_on(async {
+        let run = execute(&limits, found.backend.as_ref(), &spec, &options);
+        if !in_container {
+            return Some(run.await);
+        }
+        // A container outlives this process, so an interrupt is caught to remove it.
+        tokio::select! {
+            biased;
+            Ok(()) = tokio::signal::ctrl_c() => None,
+            executed = run => Some(executed),
+        }
+    });
+    let executed = match ended {
+        Some(Ok(executed)) => executed,
+        Some(Err(error)) => return Ok(could_not_make(error)),
+        None => {
+            found.backend.stop(&spec);
+            say("interrupted");
+            return Ok(130);
+        }
     };
     if !executed.not_enforced.is_empty() {
         say(format!(

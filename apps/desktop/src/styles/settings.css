@@ -548,3 +548,58 @@
   align-items: center;
   gap: var(--sp-2);
 }
+
+/* Permissions: the tabs, the rule strings and the blocked calls (PP/8b). */
+.permissions-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.permissions-tabs [aria-selected="true"] {
+  font-weight: var(--fw-semibold);
+}
+
+.permission-lists {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.permission-lists label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.permission-blocked li,
+.permission-repository li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* One section of a settings page; merged pages give each its own heading. */
+.settings-part {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-2);
+}
+
+.settings-part[hidden] {
+  display: none;
+}
+
+.settings-part-title {
+  margin: var(--sp-3) 0 0;
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-tight);
+}
+
+.settings-default {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  opacity: var(--opacity-rest);
+}

@@ -1,3 +1,4 @@
+use crate::last_read::LastRead;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -37,6 +38,8 @@ pub struct Workspace {
     extra: Vec<PathBuf>,
     /// Paths outside the folders the tools may also use.
     grants: Vec<GrantedPath>,
+    /// Set by [`Workspace::without_grants`]: the user's added folders stay closed too.
+    own_folders_only: bool,
     sandbox: Sandbox,
     remote: Option<RemoteFolders>,
     /// The permission rules the session's calls are checked against.
@@ -78,6 +81,8 @@ pub struct Workspace {
     cap_scope: CapScope,
     /// No tool may start a process on this machine ([`Workspace::without_host_processes`]).
     no_host_processes: bool,
+    /// The stale-write check of the agent this handle runs, when it is on.
+    last_read: Option<LastRead>,
 }
 
 /// Why a workspace without host processes refuses a command: no throwaway sandbox exists yet.
@@ -158,6 +163,7 @@ impl Workspace {
         Ok(Workspace {
             root,
             extra: Vec::new(),
+            own_folders_only: false,
             grants: Vec::new(),
             sandbox: Sandbox::Policy,
             remote: None,
@@ -176,6 +182,7 @@ impl Workspace {
             owner: None,
             cap_scope: CapScope::default(),
             no_host_processes: false,
+            last_read: None,
         })
     }
 
@@ -208,6 +215,7 @@ impl Workspace {
         Ok(Workspace {
             root: PathBuf::from(first),
             extra: Vec::new(),
+            own_folders_only: false,
             grants: Vec::new(),
             sandbox: Sandbox::Policy,
             remote: Some(RemoteFolders {
@@ -231,6 +239,7 @@ impl Workspace {
             owner: None,
             cap_scope: CapScope::default(),
             no_host_processes: false,
+            last_read: None,
         })
     }
 
@@ -547,6 +556,7 @@ impl Workspace {
     /// headless run's throwaway copy, whose commands cannot reach a host grant either).
     pub fn without_grants(self) -> Self {
         Workspace {
+            own_folders_only: true,
             grants: Vec::new(),
             scratch: None,
             ..self
@@ -599,8 +609,36 @@ impl Workspace {
     pub fn with_owner(&self, owner: &str) -> Self {
         Workspace {
             owner: Some(owner.to_string()),
+            // A new agent has read nothing.
+            last_read: self.last_read.as_ref().map(LastRead::fresh),
             ..self.clone()
         }
+    }
+
+    /// The same workspace refusing a write over a file that changed since this agent read it, and
+    /// saying so when `saves` shows the user made the change.
+    pub fn with_edit_tracking(self, check: bool, notes: bool) -> Self {
+        Workspace {
+            last_read: Some(LastRead::new(check, notes)),
+            ..self
+        }
+    }
+
+    /// The user saved `path` in the editor; it is read back to know what it now holds.
+    pub fn record_user_save(&self, path: &Path) {
+        if let (Some(record), Ok(bytes)) = (&self.last_read, std::fs::read(path)) {
+            record.saves.record(path, &bytes);
+        }
+    }
+
+    /// Which files the user saved since the last call, for the next turn.
+    pub fn take_user_note(&self) -> Option<String> {
+        let record = self.last_read.as_ref().filter(|record| record.notes)?;
+        record.saves.take_note(&self.root)
+    }
+
+    pub(crate) fn last_read(&self) -> Option<&LastRead> {
+        self.last_read.as_ref()
     }
 
     /// The same workspace with the session and environment its commands' resource caps count
@@ -982,6 +1020,25 @@ impl Workspace {
                 .is_some_and(|results| resolved.starts_with(results))
     }
 
+    /// The folders opened beside the roots: `/add-dir` and `permissions.additionalDirectories`.
+    /// The file tools reach them like a root, so whoever shows the reach lists them too.
+    #[must_use]
+    pub fn added_folders(&self) -> Vec<PathBuf> {
+        // A workspace without grants (a headless run's) opens none of them.
+        if self.own_folders_only {
+            return Vec::new();
+        }
+        self.permissions
+            .global_lists
+            .directories()
+            .iter()
+            .map(|folder| PathBuf::from(imperium_policy::permissions::expand_home(folder)))
+            .chain(self.permissions.session_folders())
+            .filter(|folder| folder.is_absolute() && folder.parent().is_some())
+            .filter_map(|folder| folder.canonicalize().ok())
+            .collect()
+    }
+
     /// Whether a canonical path may be written: `None` outside every folder and grant. The
     /// deepest folder or grant containing it decides (a grant wins over a folder at the same
     /// depth). Project worktrees count as folders.
@@ -997,10 +1054,17 @@ impl Workspace {
         {
             return Some(false);
         }
+        // Read on every call. An entry that is not an existing absolute folder opens nothing.
+        let added = self.added_folders();
         self.roots()
             .into_iter()
             .chain(worktrees.iter().map(PathBuf::as_path))
             .map(|root| (root, !self.read_only, false))
+            .chain(
+                added
+                    .iter()
+                    .map(|folder| (folder.as_path(), !self.read_only, false)),
+            )
             .chain(
                 self.grants
                     .iter()
@@ -2032,5 +2096,47 @@ mod tests {
         // Outside the writer's own folders is refused; inside is open.
         assert!(moved.resolve(&at(&layout.first, "x")).is_err());
         assert!(moved.resolve(&at(&tree, "x")).is_ok());
+    }
+
+    #[test]
+    fn additional_directories_apply_from_the_next_call() {
+        let project = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("a.txt"), "a").unwrap();
+        let file = other.path().join("a.txt").display().to_string();
+        let workspace = Workspace::new(project.path()).unwrap();
+        assert!(workspace.resolve(&file).is_err());
+        workspace
+            .permissions()
+            .global_lists
+            .set_directories(vec![other.path().display().to_string()]);
+        assert!(workspace.resolve_writable(&file).is_ok());
+    }
+
+    #[test]
+    fn a_session_folder_opens_from_the_next_call_and_never_without_grants() {
+        let project = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("a.txt"), "a").unwrap();
+        let file = other.path().join("a.txt").display().to_string();
+        let workspace = Workspace::new(project.path()).unwrap();
+        assert!(workspace.resolve(&file).is_err());
+        workspace
+            .permissions()
+            .add_session_folder(other.path().to_path_buf());
+        assert!(workspace.resolve_writable(&file).is_ok());
+        // Another session's permissions are its own.
+        assert!(
+            Workspace::new(project.path())
+                .unwrap()
+                .resolve(&file)
+                .is_err()
+        );
+        // A headless run's workspace opens neither this nor the user's saved folders.
+        workspace
+            .permissions()
+            .global_lists
+            .set_directories(vec![other.path().display().to_string()]);
+        assert!(workspace.without_grants().resolve(&file).is_err());
     }
 }

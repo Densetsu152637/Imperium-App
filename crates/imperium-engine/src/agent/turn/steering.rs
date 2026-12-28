@@ -32,6 +32,9 @@ impl Agent {
         for (index, message) in steering.into_iter().enumerate() {
             let text = steering_text(&message.text);
             let author = self.author(message.user_typed);
+            if message.user_typed {
+                self.shared.controls.hosted.typed(&message.text);
+            }
             let with_status = index == 0 && !stopped.is_empty();
             let listed = if with_status {
                 paused.clone()
@@ -156,11 +159,18 @@ impl Agent {
         if let Some(local) = self.local_models() {
             local.suspend(&self.model.model, holder).await;
         }
-        self.shared.controls.until_resumed(&self.id).await;
+        // A cancel ends the wait as a resume does: the turn then ends instead of going on.
+        tokio::select! {
+            () = self.shared.controls.until_resumed(&self.id) => {}
+            () = self.cancelled() => {}
+        }
         if keeps {
             self.shared.drop_held_turn();
         }
         drop(asleep);
+        if self.cancel_asked().is_some() {
+            return;
+        }
         *attached = self
             .local_models()
             .map(|local| local.attach(&self.model.model, holder));
@@ -174,12 +184,51 @@ impl Agent {
     fn keep_turn(&self, messages: &[ChatMessage]) {
         let permissions = self.workspace.permissions();
         let capped_turn = permissions.is_capped() && !permissions.is_standing();
-        if capped_turn || self.shared.skill_limits.is_limited(&self.id) {
+        // A turn that is being cancelled is not held either: it ends.
+        if capped_turn
+            || self.shared.skill_limits.is_limited(&self.id)
+            || self.cancel_asked().is_some()
+            || self.shared.controls.turn_abandoned()
+        {
             self.shared.drop_held_turn();
         } else {
             self.shared
                 .keep_held_turn(messages, &self.spans, self.gate_record());
         }
+    }
+
+    /// Puts the root's running turn on disk as it stands, so a daemon restart goes on from here
+    /// instead of losing the turn: called when the turn's message has joined the conversation,
+    /// before every model request (so after a compaction, a trim, an ejection or steering),
+    /// before the calls of an answer run and after each of their results. Content that is
+    /// already on disk is not written again. Only a turn of the root's native loop is kept, and
+    /// under the rule a stopped turn is kept by ([`Self::keep_turn`]): not one that runs under a
+    /// limit a restart would lift.
+    pub(in crate::agent) fn keep_progress(&self) {
+        if self.id != ROOT_AGENT || self.fork.is_some() || !self.shared.keeps_running_turn() {
+            return;
+        }
+        if self.turn_outlives_restart() {
+            self.shared
+                .keep_running_turn(&self.messages, &self.spans, self.gate_record());
+        } else {
+            self.shared.drop_running_turn();
+        }
+    }
+
+    /// Whether the root's running turn may go on after a daemon restart. Not one that runs under
+    /// a limit the restart would lift: a skill's tool limit, a cap that holds for this turn only,
+    /// or limits the daemon keeps in memory alone and says so by turning the keeping off (a
+    /// read-only review, a session being archived). Nor one that is being cancelled: it has ended
+    /// for whoever asked, also when the daemon goes down before it has.
+    fn turn_outlives_restart(&self) -> bool {
+        let permissions = self.workspace.permissions();
+        let capped_turn = permissions.is_capped() && !permissions.is_standing();
+        !capped_turn
+            && !self.shared.skill_limits.is_limited(&self.id)
+            && self.shared.controls.keeps_turns()
+            && !self.shared.controls.turn_abandoned()
+            && self.cancel_asked().is_none()
     }
 
     /// [`Self::hold_while_stopped`] for a call the stop caught waiting for approval: waits for the
@@ -212,7 +261,10 @@ impl Agent {
         let _asleep = self
             .local_models()
             .map(|local| local.waiting(&self.model.model, &self.holder()));
-        self.shared.controls.until_resumed(&self.id).await;
+        tokio::select! {
+            () = self.shared.controls.until_resumed(&self.id) => {}
+            () = self.cancelled() => {}
+        }
         if round.is_some() {
             self.shared.drop_held_turn();
         }
@@ -255,23 +307,33 @@ impl Agent {
         attached: &mut Option<LocalPresence>,
         holder: &str,
     ) {
-        let Some(background) = &self.shared.background else {
-            return;
+        let controls = &self.shared.controls;
+        let unattended = !controls.turn_priority().is_user();
+        let load = match (&self.shared.background, controls.unattended_turns()) {
+            (Some(background), _) => std::sync::Arc::clone(&background.load),
+            (None, Some(host)) if unattended => host.load(),
+            _ => return,
         };
-        let run_now = self.shared.controls.run_now();
-        if run_now.released() || background.load.level() == Load::Quiet {
+        let run_now = controls.run_now();
+        if run_now.released() || load.level() == Load::Quiet {
             return;
         }
         self.emit(SessionEvent::Paused {
             until_unix_ms: 0,
             reason: format!(
                 "the machine is {}; waiting for it to be quiet",
-                background.load.level().label()
+                load.level().label()
             ),
             cause: PauseCause::Load,
         });
         *attached = None;
-        crate::wait_for_quiet(&*background.load, run_now, None).await;
+        // A cancelled turn does not wait for a quiet machine: it ends at the safe point.
+        tokio::select! {
+            _ = crate::wait_for_quiet(&*load, run_now, None) => {}
+            // The user came to wait for this turn.
+            () = controls.raised(), if unattended => {}
+            () = self.cancelled() => {}
+        }
         *attached = self
             .local_models()
             .map(|local| local.attach(&self.model.model, holder));

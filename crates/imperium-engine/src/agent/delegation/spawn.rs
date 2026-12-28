@@ -1,9 +1,64 @@
 use crate::agent::*;
 
 use super::harness::{SpawnBudget, SubHarness};
+use super::hooked::Routed;
 use super::retry::{Retry, claude_alias_tier, named_agent, parse_file_tier, task_request};
 
 impl Agent {
+    /// Moves a local model's calls to a pool worker when one was named or placement is
+    /// automatic: the worker's name, and why the calls stayed here when they did.
+    fn place_in_pool(
+        &self,
+        model: &mut ResolvedModel,
+        pin: Option<&str>,
+        writes: bool,
+        confined: Option<Location>,
+    ) -> (Option<String>, Option<String>) {
+        let stays = |why: &str| {
+            let note = pin.map(|_| format!("runs on this computer: {why}"));
+            (None, note)
+        };
+        if pin == Some("here") {
+            return (None, None);
+        }
+        let Some(placer) = self.shared.runtime.placer() else {
+            return stays("this build or daemon has no pool");
+        };
+        if !model.local {
+            return stays("its model is hosted, and a worker runs only its own local models");
+        }
+        // Labelled text stays here.
+        if self.labelled != 0 {
+            return stays("the conversation is labelled");
+        }
+        let asked = placer.place(&imperium_models::PlaceAsk {
+            model: &model.model,
+            machine: pin,
+            writes,
+            confined_local: confined == Some(Location::Local) || self.shared.local_session(),
+        });
+        match asked {
+            None => (None, None),
+            Some(Err(why)) => (None, Some(format!("runs on this computer: {why}"))),
+            Some(Ok(worker)) => {
+                model.spec = format!("pool/{}/{}", worker.id, model.model);
+                // The pool's client reads the worker here; nothing is sent to it as an address.
+                model.endpoint.base_url = worker.id;
+                model.endpoint.api_key = None;
+                model.local = false;
+                model.pricing = None;
+                let kind = if worker.counts_as_local {
+                    "pool-local"
+                } else {
+                    "pool"
+                };
+                model.kind = kind.to_string();
+                let note = format!("its model calls run on the pool worker {}", worker.name);
+                (Some(worker.name), Some(note))
+            }
+        }
+    }
+
     pub(in crate::agent) async fn spawn_agent(
         &mut self,
         arguments: &str,
@@ -44,13 +99,26 @@ impl Agent {
             report_schema: Option<serde_json::Value>,
             #[serde(default)]
             repairs: Option<u32>,
+            #[serde(default)]
+            machine: Option<String>,
+            #[serde(default)]
+            run_there: bool,
         }
         let mut args: Args = parse(arguments)?;
+        // A workflow run's caps, checked before anything starts. Without the user's option for
+        // hosted models, a strong task is confined to a local one.
+        let workflow = self.shared.controls.workflow.get();
+        let slot = workflow.as_ref().map(|run| run.admit()).transpose()?;
+        let local_strong = workflow.as_ref().is_some_and(|run| !run.hosted_strong);
+        if local_strong && matches!(args.tier.as_deref(), Some("strong" | "frontier")) {
+            args.location = Some("local".into());
+        }
         // The structured report the task must end with, checked before anything starts.
         let report = crate::agents::ReportTask::asked(args.report_schema.take(), args.repairs)?;
         if args.brief.trim().is_empty() {
             return Err("brief must not be empty".into());
         }
+        self.turn_spawns.admit(1)?;
         let deadline_s = args
             .deadline_s
             .map(|seconds| {
@@ -155,7 +223,7 @@ impl Agent {
                     .into_iter()
                     .map(|tool| tool.name)
                     .collect();
-                let (named, notes) = named_agent(def, &parent);
+                let (named, notes) = named_agent(def, &self.nameable(parent));
                 (Some(named), notes)
             }
             None => (None, Vec::new()),
@@ -188,7 +256,7 @@ impl Agent {
         // The Ratio harness the subagent runs instead of the native loop (RatioHost stage 6),
         // named by the call or by the agent file, resolved before anything starts, with the
         // authority it may never exceed.
-        let sub_harness = self.subagent_harness(
+        let mut sub_harness = self.subagent_harness(
             args.harness.as_deref(),
             named_def.as_ref(),
             args.single_call,
@@ -385,7 +453,9 @@ impl Agent {
                 if fits {
                     routed.model = self.model.clone();
                     deadline_note(&routed.model.spec, &def.name, &mut file_notes);
-                } else if self.model.local && !routed.model.local {
+                } else if (self.model.local || self.model.kind.starts_with("pool"))
+                    && !routed.model.local
+                {
                     return Err(from_file(named_rule.refusal(
                         &self.model.spec,
                         "it is the session's local model, which the file inherits and which does \
@@ -465,10 +535,59 @@ impl Agent {
                 .to_string());
         }
         let mut route_notes = routed.notes;
-        let model = routed.model;
         route_notes.extend(file_notes);
         route_notes.extend(named_notes);
+        // The harness's spawn hook may refuse, or choose where nobody named a model.
+        let explicit = args.model.is_some()
+            || file_model.is_some()
+            || inherit_model
+            || crate::model::chosen_by_user(
+                &self.shared.catalog,
+                &self.shared.routing,
+                &self.model,
+                request(None),
+                None,
+                &routed.model.spec,
+            );
+        let hooked = self.ask_spawn_hook(Routed {
+            brief: &args.brief,
+            role: &role,
+            requested: args
+                .model
+                .as_deref()
+                .or_else(|| named_def.as_ref().and_then(|def| def.model.as_deref()))
+                .unwrap_or_default(),
+            model: routed.model,
+            explicit,
+            request: request(None),
+            floor: alias_tier.map_or(floor, |alias| floor.max(alias)),
+            tokens: args.budget.as_ref().and_then(|budget| budget.tokens),
+        })?;
+        route_notes.extend(hooked.notes);
+        let mut model = hooked.model;
+        if let Some(tokens) = hooked.tokens {
+            match &mut sub_harness {
+                Some(sub) => sub.narrow_tokens(args.budget.as_ref(), tokens)?,
+                None => route_notes.push(
+                    "the harness's spawn hook asked for a token budget, which only a harness \
+                     subagent has"
+                        .into(),
+                ),
+            }
+        }
         self.refuse_hosted_if_labelled(&model)?;
+        if local_strong
+            && !model.local
+            && (args.model.is_some()
+                || file_model.is_some()
+                || tier >= Tier::Strong
+                || alias_tier.is_some_and(|alias| alias >= Tier::Strong))
+        {
+            return Err(format!(
+                "this workflow run has no option for hosted models, so it does not start {}",
+                model.spec
+            ));
+        }
         // A model whose budget is used up and blocks is not started; one that asks is
         // approved at the subagent's first call.
         if let Some(gate) = &self.shared.budget_gate
@@ -488,6 +607,50 @@ impl Agent {
             &model.spec,
         )
         .then(|| model.spec.clone());
+        // Which computer's model answers. The tools run here either way.
+        let pin = match args.machine.as_deref().map(str::trim) {
+            Some("") => return Err("machine must not be empty".into()),
+            Some(named) => Some(named),
+            // A repository's or a plugin's agent file does not choose where a conversation goes.
+            None => named_def.as_ref().and_then(|def| {
+                let asked = def.machine.as_deref()?;
+                if def.origin == "user" {
+                    return Some(asked);
+                }
+                route_notes.push(format!(
+                    "the machine of the agent {agent_name} was ignored: only your own agent \
+                     files choose one"
+                ));
+                None
+            }),
+        };
+        let (placed, note) = self.place_in_pool(&mut model, pin, writes, confined);
+        route_notes.extend(note);
+        // The whole task on the worker: only one that reads, and only where its model would run.
+        let remote = if args.run_there {
+            // The wire carries neither an agent file's instructions nor its tool list.
+            if writes
+                || named.is_some()
+                || args.single_call
+                || sub_harness.is_some()
+                || report.is_some()
+                || knowledge.is_some()
+                || critiques.is_some()
+            {
+                return Err("run_there takes only an ordinary read-only subagent".into());
+            }
+            let Some(name) = placed.clone() else {
+                return Err(
+                    "run_there needs a pool worker that may run this task's model: name one \
+                     with machine"
+                        .into(),
+                );
+            };
+            Some(((model.endpoint.base_url.clone(), name), model.model.clone()))
+        } else {
+            None
+        };
+        let chosen = chosen.map(|_| model.spec.clone());
         let task_id = self.shared.next_task_id();
         // A writer gets worktrees of its own, so writers running together never edit the same
         // files; a read-only subagent (and a writer outside a repository) shares this agent's
@@ -551,6 +714,9 @@ impl Agent {
             model: model.spec.clone(),
             title: crate::title::task_title(args.title.as_deref(), &args.brief),
             at_ms: Some(imperium_api::time::unix_ms()),
+            profile: spawn_profile(named.as_ref().map(|named| named.name.as_str()), &role),
+            effort: effort.map(|effort| effort.as_str().to_string()),
+            parent_id: Some(self.id.clone()),
         });
         // Why routing chose as it did, or passed models over: shown where the task starts.
         for note in route_notes {
@@ -561,20 +727,22 @@ impl Agent {
         // A failed task is retried on a stronger route, except a writer: its half-finished
         // edits stay in its worktree, and a second model would start over on top of them.
         // A harness subagent is not either: its harness decides how it retries.
-        let retry = (!isolated && !writes && sub_harness.is_none()).then(|| Retry {
-            tier,
-            // Where the task was confined (the call's location, else a rule's) stays so.
-            location,
-            tags: tags.clone(),
-            role: role.clone(),
-            workspace: workspace.clone(),
-            effort,
-            single_call: args.single_call,
-            deadline_s,
-            named: named.clone(),
-            file_model: file_choice.map(str::to_string),
-            labelled: self.labelled,
-        });
+        // A stronger retry could reach a hosted model the run has no option for.
+        let retry =
+            (!local_strong && !isolated && !writes && sub_harness.is_none()).then(|| Retry {
+                tier,
+                // Where the task was confined (the call's location, else a rule's) stays so.
+                location,
+                tags: tags.clone(),
+                role: role.clone(),
+                workspace: workspace.clone(),
+                effort,
+                single_call: args.single_call,
+                deadline_s,
+                named: named.clone(),
+                file_model: file_choice.map(str::to_string),
+                labelled: self.labelled,
+            });
         let mut agent = Agent::new_in(
             task_id.clone(),
             Arc::clone(&self.shared),
@@ -595,6 +763,9 @@ impl Agent {
         if let Some(spec) = &chosen {
             self.shared.agents.set_chosen(&task_id, spec);
         }
+        if let Some(machine) = &placed {
+            self.shared.agents.set_machine(&task_id, machine);
+        }
         if let Some(report) = report {
             // Kept with the subagent's record, as its named agent is.
             self.shared.agents.set_report(&task_id, report);
@@ -612,7 +783,8 @@ impl Agent {
         // it has them (it only decides what a later compaction lists).
         agent.inherit_loaded(&self.loaded_names());
         if let Some(topic) = knowledge {
-            agent.leave_task_scopes();
+            // What it loads now is the corpus it is kept for: none of it enters a scope.
+            agent.keep_corpus();
             self.shared.knowledge.expect(&task_id, topic.to_string());
         }
         let harness_name = sub_harness
@@ -648,9 +820,20 @@ impl Agent {
         if let Some(target) = &critiques {
             // The engine's own record of which task a critic reviews; its verdict is read from
             // its structured result when it finishes.
-            self.shared.escalation.register_critic(&task_id, target);
+            if self.shared.escalation.register_critic(&task_id, target) {
+                self.emit(SessionEvent::CriticStarted {
+                    task_id: task_id.clone(),
+                    critiques: target.clone(),
+                });
+            }
         }
-        self.launch_subagent(agent.pausable(), args.brief, &task_id, retry);
+        match remote {
+            Some((worker, model)) => {
+                self.launch_remote(agent.pausable(), args.brief, &task_id, worker, model, slot);
+            }
+            None => self.launch_subagent(agent.pausable(), args.brief, &task_id, retry, slot),
+        }
+        self.turn_spawns.count(1);
         let mut started = format!("started {task_id}; call await_tasks to collect its report");
         if let Some(named) = &named {
             started.push_str(&format!("; it runs as the agent {}", named.name));
@@ -668,5 +851,27 @@ impl Agent {
             started.push_str(&format!("\nNote: {notice}."));
         }
         Ok(started)
+    }
+}
+
+/// The profile a spawn reports: the named agent's name, else the role when it is not `leaf`.
+fn spawn_profile(named: Option<&str>, role: &str) -> Option<String> {
+    named
+        .or_else(|| (!role.eq_ignore_ascii_case("leaf")).then_some(role))
+        .map(str::to_string)
+}
+
+#[cfg(test)]
+mod spawn_profile_tests {
+    use super::spawn_profile;
+
+    #[test]
+    fn a_named_agent_wins_over_the_role_and_leaf_is_no_profile() {
+        assert_eq!(
+            spawn_profile(Some("reader"), "critic").as_deref(),
+            Some("reader")
+        );
+        assert_eq!(spawn_profile(None, "critic").as_deref(), Some("critic"));
+        assert_eq!(spawn_profile(None, "Leaf"), None);
     }
 }

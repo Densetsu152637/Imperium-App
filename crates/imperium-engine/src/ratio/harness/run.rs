@@ -1,6 +1,9 @@
 //! One turn of a harness: the host built from the agent, the entry run on it, and what it spent.
 
 use super::*;
+use crate::ratio::replay::Taped;
+use crate::ratio::resume::{self, Claimed, ResumeFile};
+use crate::ratio::turn::run_taped;
 
 /// What a card says its backend enforces of a schema and returns, from its client's support (an
 /// `ncm:` row, which has no schema route, enforces none, and returns no log probabilities until
@@ -18,7 +21,10 @@ fn card_support(support: imperium_models::SeamSupport, ncm: bool) -> (Structured
 /// The card of an alias that resolved to a model of its own: the run's card with that model's
 /// prices (micro-units of money per million tokens), reply limit (a local model's), window (a
 /// local model's is the one its launch settings plan) and what its own backend enforces.
-fn alias_card(model: &crate::ResolvedModel, runtime: &crate::runtime::ModelRuntime) -> Card {
+pub(super) fn alias_card(
+    model: &crate::ResolvedModel,
+    runtime: &crate::runtime::ModelRuntime,
+) -> Card {
     let micros = |usd: f64| (usd * 1_000_000.0).round().max(0.0) as u64;
     let (structured, logprobs) =
         card_support(runtime.seam_support(model), model.spec.starts_with("ncm:"));
@@ -44,10 +50,23 @@ fn alias_card(model: &crate::ResolvedModel, runtime: &crate::runtime::ModelRunti
 
 /// The turn's usage, as the stream charged it.
 #[derive(Default)]
-struct Spent {
+pub(super) struct Spent {
     total: Mutex<RatioUsage>,
     /// How many model calls were charged.
     calls: std::sync::atomic::AtomicU64,
+}
+
+impl Spent {
+    /// What the model calls charged so far.
+    pub(super) fn amounts(&self) -> Amounts {
+        let total = *self.total.lock().unwrap_or_else(PoisonError::into_inner);
+        Amounts {
+            tokens: total.input_tokens.saturating_add(total.output_tokens),
+            cost: total.cost,
+            model_calls: self.calls.load(std::sync::atomic::Ordering::Relaxed),
+            ..Amounts::default()
+        }
+    }
 }
 
 impl UsageSink for Spent {
@@ -118,6 +137,7 @@ fn turn_models(harness: &Harness, side: &AgentSide) -> (Vec<ModelEntry>, BTreeMa
                 Arc::clone(&side.emit),
             )
             .with_holders(turn)
+            .with_vision(side.vision.contains(&model.spec))
             .until(Arc::clone(&side.turn_over))
             // Another model id pinned to the run's endpoint has the run's own spec, so what it
             // was sent would be taken for the run's model.
@@ -210,7 +230,10 @@ fn finish_turn(
             reply: outcome.reply,
             notices: outcome.notices,
             record: host.run_record(),
-            tape: outcome.tape,
+            // A picture of a page is not kept with the session.
+            tape: outcome
+                .tape
+                .map(|tape| crate::ratio::journal::without_images(&tape).into_owned()),
             tape_report: outcome.tape_report,
             setup,
         },
@@ -240,26 +263,23 @@ fn finish_turn(
     if let Some(watch) = &harness.watch {
         watch.turn(&turn);
     }
-    let calls = spent.calls.load(std::sync::atomic::Ordering::Relaxed);
-    let spent = *spent.total.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(carved) = carved {
-        carved.complete(Amounts {
-            tokens: spent.input_tokens.saturating_add(spent.output_tokens),
-            cost: spent.cost,
-            model_calls: calls,
-            ..Amounts::default()
-        });
+        carved.complete(spent.amounts());
     }
+    let spent = *spent.total.lock().unwrap_or_else(PoisonError::into_inner);
     HarnessRun {
         turn,
         usage: Usage {
             prompt_tokens: spent.input_tokens,
             completion_tokens: spent.output_tokens,
             cached_tokens: 0,
+            cache_write_tokens: 0,
             charged: None,
             cost_unknown: false,
         },
         appended,
+        context_blocked: host.context_blocked(),
+        model_calls: host.model_calls(),
     }
 }
 
@@ -320,6 +340,76 @@ fn setup_of(
     })
 }
 
+/// What is said when a turn's resume tape could not be written.
+const NOT_KEPT: &str =
+    "This turn's tape could not be kept, so it could not have been resumed after a restart.";
+
+/// What a turn holds on disk until it ends.
+enum Kept {
+    Nothing,
+    Writing(Arc<ResumeFile>),
+    Claimed(Box<Claimed>),
+}
+
+/// The tape of a resumable turn: the claimed one it goes on with, or a new durable one. `None`
+/// for the tape leaves the turn as it is without `ratio.resume`.
+type Resumable = (Option<Result<Taped, String>>, Kept);
+
+/// # Errors
+///
+/// Why a claimed turn cannot be resumed.
+fn resume_taped(
+    harness: &Harness,
+    side: &AgentSide,
+    host: &Arc<RatioHost>,
+    text: &str,
+    index: i64,
+) -> Result<Resumable, String> {
+    let key = harness.keys.tape();
+    let package = (
+        harness.program.hash.as_str(),
+        harness.program.closure_hash.as_str(),
+    );
+    let history = || resume::history_digest(side.history.iter().map(|m| m.text.as_str()));
+    if let Some(claimed) = &side.resume {
+        let taped = claimed
+            .header
+            .check(package, &history())
+            .map_err(str::to_owned)
+            .and_then(|()| Taped::resume(host, claimed, key))
+            .map_err(|why| {
+                format!("the turn was interrupted by a restart and was not resumed: {why}")
+            });
+        return Ok((Some(taped), Kept::Claimed(Box::new(claimed.clone()))));
+    }
+    let path = harness
+        .watch
+        .as_ref()
+        .and_then(|watch| watch.resume_tape())
+        .filter(|_| side.resumable && side.parent.is_none() && side.task.is_none());
+    let Some(path) = path else {
+        return Ok((None, Kept::Nothing));
+    };
+    // Such a tape could never be continued, so none is written.
+    if side.secrecy.is_some() {
+        host.notice(NOT_KEPT.to_owned());
+        return Ok((None, Kept::Nothing));
+    }
+    let header = resume::Header::new(package, text, index, history());
+    // A tape that cannot be written only costs the resume.
+    match ResumeFile::create(&path, key, &header) {
+        Ok(file) => {
+            let taped = Taped::durable(host, key, file.clone());
+            Ok((Some(taped), Kept::Writing(file)))
+        }
+        Err(error) => {
+            tracing::warn!(%error, "a turn's resume tape could not be started");
+            host.notice(NOT_KEPT.to_owned());
+            Ok((None, Kept::Nothing))
+        }
+    }
+}
+
 /// Runs one turn of `harness` for the message `text` (or, for a subagent with a task, its
 /// `@task` entry).
 pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i64) -> HarnessRun {
@@ -364,6 +454,8 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
                 turn,
                 usage: Usage::default(),
                 appended: false,
+                context_blocked: false,
+                model_calls: 0,
             };
         }
     };
@@ -394,10 +486,15 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
     config.plan = side.plan.clone();
     config.preamble = side.preamble.clone();
     config.safe_points = side.safe_points.clone();
+    // A harness runs only where `ratio.enabled` let the engine take it up.
+    config.compact_hook = side
+        .early_compaction
+        .then(|| crate::ratio::PinnedHooks::new(&harness.program, true));
     config.effort = Some(Arc::clone(&side.effort));
     config.watch.clone_from(&harness.watch);
     config.recorded_subagents = side.recorded_subagents;
     config.memory = side.memory.clone();
+    config.scopes = side.scopes.clone();
     config.secrecy = side.secrecy.clone();
     config.checkpoints = side.checkpoints.clone();
     config.aid_state.clone_from(&side.aid_state);
@@ -405,8 +502,34 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
     config.session = Some(Arc::clone(&side.session));
     config.classes = side.classes.clone();
     config.throwaway_commands = side.throwaway_commands;
+    config.workflow = side.workflow.clone();
     config.hooked = side.hooked;
+    config.evaluation = side.evaluation.clone();
     let host = RatioHost::new(config);
+    let authoring = side.authored.as_ref().and_then(|shared| {
+        let store = shared.authored.as_ref()?;
+        Some(crate::ratio::declared::Authoring {
+            store,
+            model_ok: super::called::provider_tools_off(&side.model, &store.config.provider_tools),
+        })
+    });
+    let (declared, left_out) = crate::ratio::declared::declare(
+        &harness.program,
+        &harness.settings,
+        authoring,
+        index,
+        side.resume.is_some(),
+    );
+    for notice in left_out {
+        host.notice(notice);
+    }
+    let program = match declared {
+        Some((program, declaration)) => {
+            host.frames.declare(declaration);
+            std::borrow::Cow::Owned(program)
+        }
+        None => std::borrow::Cow::Borrowed(&harness.program),
+    };
     let input = match side.task.clone() {
         Some(task) => EntryInput::Task(task),
         None => EntryInput::Turn(TurnInput {
@@ -416,20 +539,60 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
         }),
     };
     let (store, opened) = open_store(harness, &side);
-    let tape = tape_mode(harness);
+    let journal = side.workflow.as_ref().and_then(|run| {
+        let journal = run.journal()?;
+        (side.agent == imperium_protocol::session::ROOT_AGENT).then(|| TapeMode::Journal {
+            key: harness.keys.tape(),
+            journal,
+            guard: Arc::clone(run),
+        })
+    });
+    let tape = journal.or_else(|| tape_mode(harness));
+    // A journalled workflow run replays its own journal, not a kept tape.
+    let (taped, kept) = if matches!(tape, Some(TapeMode::Journal { .. })) {
+        (None, Kept::Nothing)
+    } else {
+        match resume_taped(harness, &side, &host, text, index) {
+            Ok(made) => made,
+            Err(why) => (Some(Err(why)), Kept::Nothing),
+        }
+    };
     // Dropped with the turn (its task aborted, its session gone): the evaluation is cancelled,
     // as an explicit cancellation of the token would.
     let mut cancel_on_drop = cancel::CancelOnDrop(Some(side.cancel.clone()));
-    let outcome = crate::ratio::run_entry(
-        &host,
-        &harness.program,
-        &input,
-        harness.limits,
-        side.cancel.clone(),
-        TurnExtras { store, tape },
-    )
-    .await;
+    let outcome = match taped {
+        Some(Ok(taped)) => {
+            run_taped(
+                &host,
+                &program,
+                &input,
+                harness.limits,
+                side.cancel.clone(),
+                store,
+                Some(taped),
+            )
+            .await
+        }
+        Some(Err(why)) => Err(why),
+        None => {
+            crate::ratio::run_entry(
+                &host,
+                &program,
+                &input,
+                harness.limits,
+                side.cancel.clone(),
+                TurnExtras { store, tape },
+            )
+            .await
+        }
+    };
     cancel_on_drop.disarm();
+    let mut opened = opened;
+    match kept {
+        Kept::Writing(file) if !file.finish() => opened.push(NOT_KEPT.to_owned()),
+        Kept::Claimed(claimed) => claimed.done(),
+        _ => {}
+    }
     finish_turn(harness, &host, outcome, opened, &spent, carved, setup)
 }
 

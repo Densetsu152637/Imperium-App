@@ -284,7 +284,8 @@ impl DaemonState {
             .collect();
         // A project's agent files are read only when the user trusts the project, as for its
         // `.mcp.json` servers.
-        let project_trusted = self.settings().mcp.trusts(project_dir);
+        let project_trusted =
+            crate::project_trust::trusts(&self.paths, &self.settings(), project_dir);
         // Folders an agent installed or a marketplace installed hold downloaded content: no
         // daemon `${VAR}`, no rewriting hooks. The record says which; a folder's provenance file
         // can only add to the set.
@@ -380,6 +381,25 @@ impl DaemonState {
         // Imperium's own secrets or a connector's or plugin's (`foreign_reference`): the hook's
         // URL would carry it away.
         let secrets = Arc::clone(&self.secrets);
+        // A hook's allow counts only for a definition the user approved, and only for the
+        // user's own hooks: a plugin's (a repository may suggest one) never allows.
+        let data_dir = self.paths.data_dir().to_path_buf();
+        let approval_secrets = Arc::clone(&self.secrets);
+        extensions.hooks = std::mem::take(&mut extensions.hooks).with_approvals(
+            imperium_extensions::hooks::HookApprovals::new(move |hook, project_dir| {
+                hook.may_rewrite
+                    && hook.plugin_env_root.is_none()
+                    && !hook.origin.starts_with("plugin:")
+                    && imperium_config::hook_approvals::approved(
+                        &data_dir,
+                        approval_secrets.as_ref(),
+                        &hook.command,
+                        hook.args.as_deref(),
+                        hook.cwd.as_deref().unwrap_or(project_dir),
+                        &[project_dir.to_path_buf(), std::env::temp_dir()],
+                    )
+            }),
+        );
         extensions.hooks = std::mem::take(&mut extensions.hooks).with_secrets(
             imperium_extensions::hooks::Secrets::new(move |name| {
                 let name: imperium_config::SecretName = name.parse().ok()?;
@@ -930,5 +950,29 @@ mod refused_configuration_tests {
         }
         let beside = shown(paths.config_dir().join("config.toml.bak"));
         assert!(!refused_write(&beside), "{beside}");
+    }
+}
+
+#[cfg(test)]
+mod pack_profile_tests {
+    use super::*;
+
+    /// `workflow.agent` with profile `critic` names `doctrine:critic`, which is the pack's file.
+    #[test]
+    fn the_bundled_packs_critic_profile_is_an_agent_file() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../policy/imperium-doctrine");
+        let pack = imperium_workflow::Pack::load_local_checked(&root).unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let index = ContextIndex::pack_only(project.path(), pack);
+        let mut extensions = imperium_extensions::Extensions::default();
+        with_pack_agents(&mut extensions, &index);
+        let critic = extensions
+            .agent("doctrine:critic")
+            .expect("the pack's critic");
+        assert!(
+            critic.path.ends_with("agents/critic.md"),
+            "{:?}",
+            critic.path
+        );
     }
 }

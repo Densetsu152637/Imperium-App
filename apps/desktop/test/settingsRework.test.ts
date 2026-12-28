@@ -41,9 +41,12 @@ test("saving every draft reports the panes that failed, a thrown save included",
 });
 
 test("Settings lists the permission modes with the footer's names, in its order, the default marked", () => {
+  // The daemon's own choices, read from the registry, so a mode it does not offer fails here.
+  const table = readFileSync(new URL("../../../crates/imperium-config/src/registry/table.rs", import.meta.url), "utf8");
+  const offered = /choice\("permissions\.mode", "Permission mode", &\[([^\]]*)\]/.exec(table)?.[1] ?? "";
   const options = enumOptions({
     key: "permissions.mode",
-    options: ["ask", "default", "auto", "accept_edits", "plan", "full"],
+    options: [...offered.matchAll(/"([a-z_]+)"/g)].map((match) => match[1]),
     default: "default",
   } as Parameters<typeof enumOptions>[0]);
   assert.deepEqual(
@@ -59,7 +62,7 @@ test("Settings lists the permission modes with the footer's names, in its order,
 
 test("the footer's mode picker takes its names from the same list", () => {
   const footer = readFileSync(new URL("../src/panels/ModelSelect.tsx", import.meta.url), "utf8");
-  assert.match(footer, /from "\.\.\/settings\/permissionModes"/);
+  assert.match(footer, /from "\.\.\/settings\/permissionModes\.ts"/);
   assert.doesNotMatch(footer, /label: "Ask every time"/);
 });
 
@@ -98,9 +101,9 @@ test("Agents and Models get sub-headings in their keys' order; a pane of one gro
   );
 });
 
-test("the permission switch that does nothing yet is shown in no pane", () => {
-  assert.ok(HIDDEN_KEYS.has("permissions.accept_edits_commands"));
-  assert.equal(paneOf({ key: "permissions.accept_edits_commands", section: "permissions" }), undefined);
+test("the accept_edits file command switch shows in Permissions, a deprecated key in no pane", () => {
+  assert.ok(HIDDEN_KEYS.has("sessions.worktree_dir"));
+  assert.equal(paneOf({ key: "permissions.accept_edits_commands", section: "permissions" }), "permissions");
   assert.equal(paneOf({ key: "permissions.mode", section: "permissions" }), "permissions");
 });
 

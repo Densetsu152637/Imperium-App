@@ -40,6 +40,18 @@ pub struct SessionEvalCreateParams {
     #[serde(default)]
     pub project_dir: Option<String>,
     pub options: EvalOptions,
+    /// A test suite to run, by file path. This and the three fields below are declared for
+    /// suite evaluation; a daemon that does not carry it out refuses a request that sets one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suite: Option<String>,
+    /// A report to compare the suite's with, by file path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<String>,
+    /// A folder to keep the suite's run tapes in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_tapes: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_wall: bool,
 }
 
 /// `session.eval_result`: what an evaluation session's model calls, subagent answers and
@@ -114,6 +126,11 @@ pub struct EvalOptions {
     /// when unset. `auto` is refused: it asks a classifier model.
     #[serde(default)]
     pub permission_mode: Option<String>,
+    /// Allow rules for this run alone (`imperium run --allow`), in the grammar of
+    /// `permissions.allow`. They decide only inside the throwaway sandbox, and only the user's
+    /// own process may send them; a daemon that does not know the field allows less.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<String>,
     /// Stop before the next model call once this much has been spent (needs prices).
     #[serde(default)]
     pub cost_ceiling_usd: Option<f64>,
@@ -140,6 +157,7 @@ pub struct EvalOptions {
     /// the user's own configuration sets `ratio.enabled = false`. Added in protocol 0.79; an
     /// older daemon ignores it.
     #[serde(default)]
+    #[serde(rename = "profile", alias = "harness")]
     pub harness: Option<String>,
     /// The run's mode (`imperium run --mode`): `chat` runs the native loop, `code` the harness
     /// `harness` names, else the user's code harness (`harness.select`, else `std:default`).
@@ -175,9 +193,11 @@ pub struct EvalOptions {
     /// names still wins, unless `force_subagent_harness`. Added in [`EVAL_COMPLETE_PROTOCOL`],
     /// with that field; the CLI refuses an older daemon when either is given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "subagent_profile", alias = "subagent_harness")]
     pub subagent_harness: Option<String>,
     /// `subagent_harness` replaces the harness a call or an agent file names, too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(rename = "force_subagent_profile", alias = "force_subagent_harness")]
     pub force_subagent_harness: bool,
 }
 
@@ -731,6 +751,12 @@ pub struct EvalReply {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EvalResult {
     pub variant_config_hash: String,
+    /// What the `code_mode` flag ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_mode: Option<EvalCodeMode>,
+    /// Context figures of a run with the `task_scope` flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_scope: Option<EvalTaskScope>,
     /// `sha256:` over the first request's system prompt (working folder as `{workspace}`) and
     /// tools; `None` before the root agent made a request.
     pub prompt_hash: Option<String>,
@@ -878,6 +904,61 @@ pub struct EvalQuestion {
     pub agent: String,
     pub questions: Vec<String>,
     pub answered_with: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvalCodeMode {
+    pub mode: String,
+    #[serde(default)]
+    pub programs: Vec<EvalProgram>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvalProgram {
+    pub call: String,
+    #[serde(default)]
+    pub inner: Vec<EvalInnerCall>,
+    /// `done`, `error`, `budget`, `stopped` or `crashed`.
+    pub outcome: String,
+    #[serde(default)]
+    pub exec_ms: u64,
+    #[serde(default)]
+    pub wall_ms: u64,
+    #[serde(default)]
+    pub output_chars: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvalInnerCall {
+    pub name: String,
+    #[serde(default)]
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvalTaskScope {
+    pub mode: String,
+    #[serde(default)]
+    pub prompt_tokens: u64,
+    #[serde(default)]
+    pub cached_tokens: u64,
+    #[serde(default)]
+    pub compactions: u64,
+    #[serde(default)]
+    pub peak_context: u64,
+    #[serde(default)]
+    pub p95_context: u64,
+    #[serde(default)]
+    pub recalls: u64,
+    #[serde(default)]
+    pub refetches: u64,
+    #[serde(default)]
+    pub culled_calls: u64,
+    /// By reason.
+    #[serde(default)]
+    pub fallbacks: std::collections::BTreeMap<String, u32>,
 }
 
 #[cfg(test)]

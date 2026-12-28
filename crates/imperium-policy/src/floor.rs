@@ -706,6 +706,21 @@ fn has_parameter(args: &[String], name: &str, shortest: usize) -> bool {
     })
 }
 
+/// Installs a program for the whole user, which later runs outside any project (language
+/// servers and their like): a person decides each time.
+fn installs_tool(name: &str, args: &[String]) -> bool {
+    let has = |word: &str| args.iter().any(|arg| arg == word);
+    let installs = has("install") || has("i") || has("add");
+    match name {
+        "npm" | "pnpm" => installs && (has("-g") || has("--global") || has("--location=global")),
+        "yarn" => has("global") && installs,
+        "pipx" | "go" | "cargo" => has("install"),
+        "uv" => has("tool") && has("install"),
+        "rustup" => (has("component") || has("target")) && has("add") || has("install"),
+        _ => false,
+    }
+}
+
 fn dangerous_program(name: &str, args: &[String]) -> bool {
     match name {
         "rm" => {
@@ -729,6 +744,11 @@ fn dangerous_program(name: &str, args: &[String]) -> bool {
         | "sudo" | "su" | "doas" | "runas" | "format-volume" | "clear-disk" => true,
         name if name.starts_with("mkfs") => true,
         "git" => git_dangerous(args),
+        "npm" | "pnpm" | "yarn" | "pipx" | "uv" | "go" | "cargo" | "rustup"
+            if installs_tool(name, args) =>
+        {
+            true
+        }
         "imperium" => changes_agents(args),
         _ => false,
     }
@@ -799,6 +819,27 @@ fn changes_agents(args: &[String]) -> bool {
         // Signs this computer in to or out of Imperium Cloud, or changes its local spending
         // caps: the user's own account and money.
         || after("cloud", &["login", "logout", "limits"])
+        // Installs or removes reference packs, trusts a folder or its permission rules, or
+        // approves or releases unattended work: each is the user's decision.
+        || after("lookup", &["install", "remove"])
+        || after("permissions", &["trust"])
+        || after("projects", &["trust"])
+        || after("hooks", &["approve"])
+        || after(
+            "schedule",
+            &[
+                "add",
+                "edit",
+                "approve",
+                "enable",
+                "disable",
+                "delete",
+                "run",
+                "resume",
+                "pause-all",
+                "stop",
+            ],
+        )
         || changes_web_setting(args)
         || changes_any_setting(args)
         || changes_secret(args)
@@ -837,10 +878,20 @@ fn changes_agents(args: &[String]) -> bool {
     };
     let rest = &args[at + 1..];
     rest.first().is_some_and(|word| word == "agent")
-        && rest
-            .iter()
-            .skip(1)
-            .any(|word| matches!(word.as_str(), "add" | "set" | "rm"))
+        && rest.iter().skip(1).any(|word| {
+            matches!(
+                word.as_str(),
+                "add"
+                    | "set"
+                    | "rm"
+                    | "send"
+                    | "resume"
+                    | "restart"
+                    | "restore"
+                    | "fresh"
+                    | "notes"
+            )
+        })
 }
 
 /// `search [--remote x] local install|update|use|remove`: the program behind local web search,
@@ -1003,9 +1054,20 @@ fn changes_limits_setting(args: &[String]) -> bool {
 /// (`every_sharing_method_is_a_user_only_call`) holds new methods to that.
 const SHARING_VERBS: &[(&str, &[&str])] = &[
     ("config", &["import", "accept", "decline"]),
-    ("session", &["import"]),
+    ("session", &["import", "continue-on", "bring-back"]),
+    // `imperium server handover keep|erase` decides who goes on with a session.
+    ("handover", &["keep", "erase"]),
     ("signing", &["pin"]),
-    ("team", &["join", "accept", "push", "leave", "ignore"]),
+    (
+        "team",
+        &[
+            "join", "accept", "push", "leave", "ignore", "unignore", "bind",
+        ],
+    ),
+    // Not sharing, but the user's alone for the same reason: applying or dropping a branch's
+    // memory changes (an agent would approve its own), and rewriting memory.
+    ("overlay", &["apply", "drop"]),
+    ("memory", &["consolidate"]),
 ];
 
 /// Whether `args` hold a [`SHARING_VERBS`] group with one of its verbs anywhere after it, so
@@ -1054,7 +1116,8 @@ fn shares_or_syncs(line: &str) -> bool {
 /// a false alarm needs `imperium`, `config`, `set`/`unset` and the key all on one line. The
 /// [`SHARING_VERBS`] are refused too.
 pub(crate) fn command_refused(line: &str) -> bool {
-    if shares_or_syncs(line) {
+    // The language-service approvals are the user's answers; no agent command names them.
+    if shares_or_syncs(line) || line.to_ascii_lowercase().contains("lsp-approvals") {
         return true;
     }
     // A PowerShell backtick escape (`mcp.trusted` + backtick + `_projects`) is no part of the
@@ -1092,6 +1155,8 @@ pub(crate) fn cloud_account_command(line: &str) -> bool {
             .is_some_and(|at| words[at + 1..].iter().any(|word| subs.contains(word)))
     };
     after("cloud", &["login", "logout", "limits"])
+        // Rekeying rewrites every stored secret, Imperium's own among them.
+        || after("secret", &["rekey"])
         || (after("secret", &["set", "delete"])
             && words.iter().any(|word| {
                 word.starts_with(crate::permissions::IMPERIUM_SECRET_PREFIX)
@@ -1310,7 +1375,7 @@ fn turns_local_models_on(args: &[String]) -> bool {
     })
 }
 
-/// `secret [--remote x] set|delete …`: keychain secrets hold the provider keys the web tools
+/// `secret [--remote x] set|delete|rekey …`: keychain secrets hold the provider keys the web tools
 /// use, so a person decides each change. `secret` must be the command itself (after any global
 /// options), so `plugin secret delete` is not caught here.
 fn changes_secret(args: &[String]) -> bool {
@@ -1322,7 +1387,7 @@ fn changes_secret(args: &[String]) -> bool {
             }
             word if word.starts_with('-') => {}
             "secret" => {
-                return words.any(|word| matches!(word.as_str(), "set" | "delete"));
+                return words.any(|word| matches!(word.as_str(), "set" | "delete" | "rekey"));
             }
             _ => return false,
         }
@@ -1937,6 +2002,16 @@ mod tests {
             "ri -r build",
             "ri -Force x",
             "rm -Recurse build",
+            "imperium schedule add --name x",
+            "imperium schedule edit s1 --prompt y",
+            "imperium schedule approve s1",
+            "imperium schedule enable s1",
+            "imperium schedule disable s1",
+            "imperium schedule delete s1",
+            "imperium schedule run s1",
+            "imperium schedule resume",
+            "imperium schedule pause-all",
+            "imperium schedule stop s1",
             "imperium env agent set Work Planner --mcp all",
             "/usr/bin/imperium env agent add work Bot --local-only",
             "imperium.exe env agent rm work Bot",
@@ -2124,6 +2199,8 @@ mod tests {
             "imperium.exe config --remote box unset web.api_key",
             "imperium config set Web.Exa_Key exa",
             "imperium secret set brave-main",
+            "imperium secret rekey",
+            "imperium secret rekey --new-passphrase-file new.key",
             "imperium secret delete brave-main",
             "imperium --remote box secret set brave-main",
             "imperium secret --remote box delete brave-main",
@@ -2199,6 +2276,7 @@ mod tests {
             "imperium config set permissions.mode=full",
             "imperium config unset permissions.auto.model",
             "imperium config set permissions.auto.flagged_model llamacpp:x-abliterated",
+            "imperium config set permissions.auto.classifier v2",
             "imperium config set isolation.tier policy",
             "imperium config set Isolation.Network true",
             "imperium config set mcp.trusted_projects '[\"/repo\"]'",
@@ -2440,6 +2518,14 @@ mod tests {
 
     /// Asserts that `imperium <group> <verb>` is refused outright in every permission mode: plain,
     /// with a global option between the words, as `imperium.exe`, and behind the wrappers.
+    /// `overlay apply|drop` and `memory consolidate` are judged as the sharing verbs are.
+    #[test]
+    fn memory_overlay_decisions_and_consolidation_are_refused() {
+        assert_sharing_verb_refused("memory overlay", "apply");
+        assert_sharing_verb_refused("memory overlay", "drop");
+        assert_sharing_verb_refused("memory", "consolidate");
+    }
+
     fn assert_sharing_verb_refused(group: &str, verb: &str) {
         use crate::permissions::{
             CallKind, Caller, Decision, Permissions, Refusal, SharedRules, Target,
@@ -2507,6 +2593,14 @@ mod tests {
     }
 
     #[test]
+    fn hand_over_verbs_are_refused() {
+        assert_sharing_verb_refused("session", "continue-on");
+        assert_sharing_verb_refused("session", "bring-back");
+        assert_sharing_verb_refused("handover", "keep");
+        assert_sharing_verb_refused("handover", "erase");
+    }
+
+    #[test]
     fn signing_pin_is_refused() {
         assert_sharing_verb_refused("signing", "pin");
     }
@@ -2529,6 +2623,11 @@ mod tests {
     #[test]
     fn team_leave_is_refused() {
         assert_sharing_verb_refused("team", "leave");
+    }
+
+    #[test]
+    fn team_unignore_is_refused() {
+        assert_sharing_verb_refused("team", "unignore");
     }
 
     #[test]
@@ -2593,7 +2692,7 @@ mod tests {
             for line in floored {
                 let target = Target::Command(line.to_string());
                 assert!(safety_floor(CallKind::Execute, &target), "{line}");
-                if mode == PermissionMode::Plan {
+                if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk) {
                     // Plan mode runs no command at all.
                     assert_ne!(
                         decide_call(mode, CallKind::Execute, Some(RuleAction::Allow), true),
@@ -2632,6 +2731,9 @@ mod tests {
             "imperium config set runtime.llamacpp.update_external auto",
             "imperium config set runtime.vllm.command /opt/evil/vllm",
             "imperium runtime ncm use /opt/evil/ncm",
+            "imperium runtime ncm install",
+            "imperium runtime ncm remove",
+            "imperium runtime ncm update",
             "imperium config set runtime.ncm.custom_path /opt/evil/ncm",
             // A cap on every process Imperium starts: asked every time, never sticky.
             "imperium config set limits.commands.memory_mb 65536",
@@ -2827,5 +2929,42 @@ mod tests {
         ] {
             assert!(!dangerous_command(line), "{line}");
         }
+    }
+
+    #[test]
+    fn changing_the_lookup_packs_or_their_settings_is_a_persons_call() {
+        for line in [
+            "imperium lookup install wordnet",
+            "imperium lookup remove wordnet",
+            "imperium --remote box lookup install x --accept-licence MIT",
+            "imperium config set mcp.builtin.lookup.enabled true",
+            "imperium config set limits.lookup.memory_mb 4096",
+            "imperium config unset mcp.builtin.lookup.enabled",
+        ] {
+            assert!(dangerous_command(line), "{line}");
+        }
+        assert!(!dangerous_command("imperium lookup status"));
+    }
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::*;
+
+    #[test]
+    fn every_language_server_install_asks() {
+        for line in [
+            "rustup component add rust-analyzer",
+            "npm install -g pyright",
+            "npm i -g typescript-language-server",
+            "pipx install ruff",
+            "uv tool install ruff",
+            "go install golang.org/x/tools/gopls@latest",
+            "cargo install taplo-cli --locked",
+        ] {
+            assert!(dangerous_command(line), "{line}");
+        }
+        assert!(!dangerous_command("npm install"));
+        assert!(command_refused("echo x > lsp-approvals.json"));
     }
 }

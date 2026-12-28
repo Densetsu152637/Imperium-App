@@ -24,7 +24,7 @@ fn refusals() -> MutexGuard<'static, Option<Refusals>> {
 }
 
 /// Whether the server at `base_url` is known to refuse `effort` for `model`.
-pub(super) fn knows_effort(base_url: &str, model: &str, effort: Effort) -> bool {
+pub(crate) fn knows_effort(base_url: &str, model: &str, effort: Effort) -> bool {
     let key = (base_url.to_owned(), model.to_owned(), effort);
     refusals()
         .as_ref()
@@ -32,13 +32,13 @@ pub(super) fn knows_effort(base_url: &str, model: &str, effort: Effort) -> bool 
 }
 
 /// Keeps that the server at `base_url` refused `effort` for `model`.
-pub(super) fn remember_effort(base_url: &str, model: &str, effort: Effort) {
+pub(crate) fn remember_effort(base_url: &str, model: &str, effort: Effort) {
     let key = (base_url.to_owned(), model.to_owned(), effort);
     refusals().get_or_insert_default().efforts.insert(key);
 }
 
 /// Whether the server at `base_url` is known to refuse a high reply limit for `model`.
-pub(super) fn knows_limit(base_url: &str, model: &str) -> bool {
+pub(crate) fn knows_limit(base_url: &str, model: &str) -> bool {
     let key = (base_url.to_owned(), model.to_owned());
     refusals()
         .as_ref()
@@ -46,7 +46,7 @@ pub(super) fn knows_limit(base_url: &str, model: &str) -> bool {
 }
 
 /// Keeps that the server at `base_url` refused a high reply limit for `model`.
-pub(super) fn remember_limit(base_url: &str, model: &str) {
+pub(crate) fn remember_limit(base_url: &str, model: &str) {
     let key = (base_url.to_owned(), model.to_owned());
     refusals().get_or_insert_default().limits.insert(key);
 }
@@ -64,19 +64,27 @@ fn rejection(error: &ModelError) -> Option<(u16, String)> {
 
 /// Whether `error` may be a refusal of the request's effort: it speaks of reasoning or thinking
 /// (`reasoning_effort`, `reasoningEffort`, `thinking.budget_tokens`).
-pub(super) fn is_of_effort(error: &ModelError) -> bool {
+pub(crate) fn is_of_effort(error: &ModelError) -> bool {
     !error.is_context_overflow()
         && rejection(error)
             .is_some_and(|(_, said)| said.contains("reasoning") || said.contains("thinking"))
 }
 
+/// [`is_of_effort`] for the Messages API, which speaks of `output_config.effort` or thinking.
+pub(crate) fn is_of_messages_effort(error: &ModelError) -> bool {
+    !error.is_context_overflow()
+        && rejection(error).is_some_and(|(status, said)| {
+            status == 400 && (said.contains("effort") || said.contains("thinking"))
+        })
+}
+
 /// Whether `error` may be a refusal of the request's reply limit: it names `max_tokens`.
-pub(super) fn is_of_limit(error: &ModelError) -> bool {
+pub(crate) fn is_of_limit(error: &ModelError) -> bool {
     rejection(error).is_some_and(|(status, said)| status == 400 && said.contains("max_tokens"))
 }
 
 /// Whether `error` is about what the prompt leaves of the context, as older Claude models have it
 /// (`input length and max_tokens exceed context limit`).
-pub(super) fn is_of_context(error: &ModelError) -> bool {
+pub(crate) fn is_of_context(error: &ModelError) -> bool {
     rejection(error).is_some_and(|(_, said)| said.contains("context"))
 }

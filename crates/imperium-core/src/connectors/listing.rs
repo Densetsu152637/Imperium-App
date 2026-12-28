@@ -2,9 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
-use imperium_protocol::methods::{AgentFileInfo, McpListResult, PluginInfo, SkillInfo};
+use imperium_config::McpServerSettings;
+use imperium_protocol::methods::{
+    AgentFileInfo, McpListResult, McpServerInfo, McpStatus, PluginInfo, SkillInfo,
+};
 
-use super::{DaemonState, Duration, current, info};
+use super::{DaemonState, Duration, current, info, to_wire};
 
 /// `mcp.list`.
 pub(crate) fn list(state: &DaemonState) -> McpListResult {
@@ -49,7 +52,9 @@ fn inventory(state: &DaemonState, runtime: Option<&imperium_mcp::McpRuntime>) ->
             }
             row
         })
-        .collect();
+        .collect::<Vec<_>>();
+    let mut servers = servers;
+    servers.push(builtin(state, settings.mcp.builtin.lookup.enabled));
 
     let config_dir = state.paths().config_dir();
     let mut plugin_dirs = vec![config_dir.join("plugins")];
@@ -198,4 +203,31 @@ fn count(dir: &Path, keep: impl Fn(&PathBuf) -> bool) -> u32 {
         })
         .unwrap_or(0);
     u32::try_from(found).unwrap_or(u32::MAX)
+}
+
+/// The row of the server Imperium ships, which no `[mcp.servers]` entry holds.
+fn builtin(state: &DaemonState, enabled: bool) -> McpServerInfo {
+    let config: McpServerSettings = serde_json::from_value(serde_json::json!({
+        "command": "imperium-core",
+        "args": ["lookup-serve"],
+        "enabled": enabled,
+    }))
+    .expect("a fixed server entry");
+    McpServerInfo {
+        name: imperium_mcp::BUILTIN_LOOKUP.into(),
+        config: to_wire(&config),
+        status: McpStatus {
+            state: if enabled { "untested" } else { "disabled" }.into(),
+            tools: Vec::new(),
+            error: None,
+            checked_at: None,
+            missing_secrets: Vec::new(),
+            sign_in: None,
+        },
+        builtin: true,
+        builtin_state: Some(crate::lookup_server::state(
+            state.paths().data_dir(),
+            enabled,
+        )),
+    }
 }

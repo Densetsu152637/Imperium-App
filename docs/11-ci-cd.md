@@ -8,7 +8,7 @@ updates.
 
 | Workflow            | Trigger                                              | Purpose                                       |
 | ------------------- | ---------------------------------------------------- | --------------------------------------------- |
-| `ci.yml`            | Pull requests (drafts run detect, lint and docs only), pushes to `train/**`, merge queue, nightly on `experimental`; no push to `main` or `experimental` | Required checks; `CI gate`, `CI gate (experimental)`, `CI gate (release train)` or `CI gate (staging)`, depending on the event |
+| `ci.yml`            | Pull requests (none into `release/<version>`; drafts run detect, lint and docs only), pushes to `train/**`, merge queue, nightly on `experimental`; no push to `main` or `experimental` | Required checks; `CI gate`, `CI gate (experimental)` or `CI gate (staging)`, depending on the event |
 | `build.yml`         | Called by release workflows and `bundle-check.yml` only | Builds desktop bundles and CLI archives (all OSes, or the ones its `os` input names; `arch: x64` limits it to the x86-64 bundles) |
 | `release.yml`       | Tags `v*` (for example `v0.4.0`, `v0.5.0-beta.1`)    | Main-channel GitHub Release                   |
 | `experimental.yml`  | A push to `experimental` (docs-only commits build nothing), manual run on it | Experimental-channel GitHub pre-release, each OS built and published on its own once the release pull request's CI passed it; the stability markers |
@@ -46,7 +46,7 @@ commit on `experimental` is a pull request merged after its gate passed. No fini
 none, one still running, or only cancelled ones. Pushes to `experimental` do not cancel a running
 CI (`cancel-in-progress` is false), but a queued run is cancelled when a newer push supersedes it,
 and a gate that was only cancelled never reached a verdict, so the pull request's gate decides.
-Only `CI gate` and `CI gate (experimental)` count. `CI gate (release train)` covers node checks.
+Only `CI gate` and `CI gate (experimental)` count. `CI gate (release train)`, on older commits, covers node checks only.
 `CI gate (staging)` applies only to temporary merge-train pushes. A gate with any run not yet
 completed counts as pending. A failed or timed-out gate (even beside a passed one), a cancelled or
 pending pull request gate, no single matching pull request and any API error give
@@ -93,12 +93,12 @@ into `experimental` only some of them gate (below); on every other event all of 
 **macOS legs run for main, the main merge queue, tags and temporary merge-train branches.**
 
 `needs:` waits for every leg of a matrix job, so a stuck macOS runner would hold a gate that needs
-`rust`. The gate jobs have distinct names, with the full gate using a separate name on release-node PRs:
+`rust`. The gate jobs have distinct names:
 
 | Event | `CI gate` (`gate`) | `CI gate (experimental)` (`gate-any-os`) |
 | ----- | ------------------ | ---------------------------------------- |
 | Pull request into `experimental` | skipped | runs |
-| Pull request into `release/<version>` | runs as `CI gate (release train)` | skipped |
+| Pull request into `release/<version>` | no run | no run |
 | Push to `train/**` | runs as `CI gate (staging)` with every applicable job and OS leg | skipped |
 | Everything else (pull request into `main`, push, merge queue) | runs: needs every job, every leg (`scripts/ci/gate.sh`) | skipped |
 
@@ -121,6 +121,28 @@ and the presence headless probes. The Linux-only presence end-to-end test (`pres
 minutes) is not a leg of that family but a required job that must succeed. `scripts/ci/test-gate-any-os.sh`
 (no network, no `jq`) and the `OS_FAMILIES` cases of `test-gate.sh` check both halves.
 
+### Kani proofs and protected paths
+
+`kani.yml` proves the command screen's form readers (`scripts/ci/kani-mutants.sh`); it informs and
+does not gate. A proof says little if the bounds or assumptions under it can be narrowed unseen, so
+two guards protect them.
+
+- **CI gate.** The `source branch` job fails a pull request whose `kani::unwind`, `kani::assume`,
+  `kani::stub` or `kani::stub_verified` constructs, or `use` lines naming kani, differ from the
+  base, in any Rust file, unless it has the label `kani-review`. `scripts/ci/kani-guard.sh` compares
+  each construct whole (all its lines, without comments and layout) with the name of its function,
+  so moving a harness to another file is no change. The base branch's copy of the script runs;
+  `scripts/ci/test-kani-guard.sh` tests it. Pushes, the merge queue and scheduled runs have no pull
+  request and skip it. The workflow file itself comes from the pull request, so a change to this
+  step in `ci.yml` needs a reviewer's eye. Bounds set outside Rust source (Kani options in the
+  script or a manifest) and the bodies of stub functions are not compared.
+- **Path guard.** `.doctrine/protected-paths` lists the proofs, the screen's property, oracle and
+  corpus tests, the fuzz targets, both Kani scripts and itself, one glob per line. It is read by
+  Imperium Doctrine's `PreToolUse` hook, which is to refuse `Edit`, `Write`, `NotebookEdit` and
+  `apply_patch` on a matching path by implementer subagents; the root agent and other roles are not
+  affected. The hook does not see writes made by shell commands, so it prevents accidents only: CI
+  and review are the real gate. A repository without the file has no guard.
+
 ### Temporary merge-train pushes
 
 Doctrine pushes the combined commit to a temporary `train/**` branch. Every push runs
@@ -131,34 +153,36 @@ stability markers still run on their existing events.
 
 ### Node PRs into a release train
 
-A PR targeting `release/<version>` uses `CI gate (release train)`. Every one runs the same light
-checks, whether or not it carries the `security` label or touches a sensitive path: change
-detection, Markdown and workflow checks, Rust format and clippy, web lint and typechecking, and
-the dependency-pin checks, as applicable. The Ratio rule still requires the released tag to agree
-with the workspace lock and harness pin. Build, test, bundle and optional live suites run on the
-train's own pull request. Manual bundle runs remain available.
+A node pull request into `release/<version>` starts no hosted CI, and the train's own pull request
+into `experimental` or `main` runs the full tests; a push of a release branch starts and publishes
+nothing. The workflows do this with `branches-ignore: ['release/**']` or a job condition. A pull
+request moved from a release train to another branch starts `ci.yml` for its new base (`edited`).
 
 This repository's release trains hold up to 64 pull requests.
 
-One test run is the exception: **the protocol check**. A node pull request that changes Rust code
-(`.rs` files, Cargo manifests and lockfile, the toolchain file, `.cargo/`), the generated protocol
-types (`packages/protocol`), the protocol crate's files or `scripts/check-rust.sh` also runs
-`bash scripts/check-rust.sh protocol`, so stale generated types are caught on the pull request that
-caused them. It removes `packages/protocol/src/generated`, runs the tests of the `imperium-protocol`
-crate only (they write the types, tool schemas and method names; they compare nothing) and fails on
-any difference from what is checked in, including a file whose type no longer exists. It is a step of
-the `lint` job on one Linux runner, so it needs no second runner or toolchain setup (it builds the
-crate and its dependencies again: clippy's output is of little use to a test build), and
-`CI gate (release train)` requires its pass: a failed, cancelled, skipped or missing run does not
-pass, and neither does a diff that cannot be read (the check runs).
+**What merges an ordinary node pull request.** With no hosted CI on it, the evidence is local: under
+`merge_evidence: local-proof`, a verified local-proof receipt plus a converged critic, both on the
+exact head being merged. The maintainer merging checks the receipt; no workflow does. The setting and
+its full conditions are in Doctrine's merge evidence rule
+(`policy/imperium-doctrine/skills/git-publication/SKILL.md`); `hosted-ci` requires a hosted gate,
+which these pull requests do not start. A check that has already failed on that head blocks the
+merge. A failure reported after the merge is fixed forward or reverted on the train.
 
-The reason: nothing in a release train reaches `experimental` or `main` except through the train's
-own pull request, which runs and gates the full suites on the combined change. Running them on each
-node as well repeats that work without protecting either branch.
+A pull request into a release train starts no hosted gates, a security change included. A security
+change therefore enters the train only after an independent review and local proof on its exact
+head; the hosted gates run on the train's own pull request, which does not merge until they are
+read. A security change outside a train targets `experimental` and waits for its own gates on the
+exact head.
+
+The train's pull request also runs **the protocol check**, `bash scripts/check-rust.sh protocol`, a
+step of the `lint` job: it removes `packages/protocol/src/generated`, runs the tests of the
+`imperium-protocol` crate (they write the types, tool schemas and method names) and fails on any
+difference from what is checked in, including a file whose type no longer exists, which the full Rust
+suite alone would not notice.
 
 `scripts/ci/detect-train.sh` (the base branch's copy) still recognises paths that decide or enforce
-authority. It only tells people: when a pull request into a train, or a train's pull request into
-`experimental`, touches such a path (or its changes cannot be read) and has no `security` label, the
+authority. It only tells people: when a train's pull request into
+`experimental` touches such a path (or its changes cannot be read) and has no `security` label, the
 gate raises a warning and the job summary says that it needs a security review and a merge by hand.
 The gate does not fail and no further suites start. Maintainers merge security PRs by hand after
 critic review.
@@ -197,11 +221,11 @@ macOS included.
 | --- | --- |
 | `detect`, `lint`, `docs`, `workflows`, `source branch` | Gate |
 | `rust`, `script-worker` (the family: one green leg), `python-cas` (when its paths change) | Gate; Linux only, plus Windows when the paths or the label call for it |
-| `web` (lint, typecheck, unit tests, build, when the interface changes), `python` (media sidecar tests), `harnesses` (harness tests) | Gate |
+| `web` (lint, typecheck, unit tests, build, when the interface changes), `python` (media sidecar tests), `python-media-models` (the real speech pipeline, when the media sidecar changes), `harnesses` (harness tests) | Gate |
 | `limits`, `confine (ubuntu-24.04)`, `sandbox-noble`, `limits-dbus`, `presence-e2e`, `deny`, `remote-proto-fuzz`, `server image`, `web-e2e`, the bundle check | Run and report; do not gate and are not waited for |
 
-`gate-any-os` therefore needs only `detect`, `lint`, `docs`, `workflows`, `web`, `python`, `harnesses` and
-`source`; `gate.sh` is given the others as `OS_FAMILIES` (judged by `gate-any-os.sh`) and `INFORMATIONAL`
+`gate-any-os` therefore needs only `detect`, `lint`, `docs`, `workflows`, `web`, `python`,
+`python-media-models`, `harnesses` and `source`; `gate.sh` is given the others as `OS_FAMILIES` (judged by `gate-any-os.sh`) and `INFORMATIONAL`
 (not judged). The gate's last step (`scripts/ci/gate-report.sh`) names in its job summary, and as
 warnings, every job of the run that failed, was cancelled or hit its time limit, and those that had not
 finished when the gate decided; it changes no result.
@@ -230,19 +254,18 @@ the new ones appear, among them a skipped `CI gate (experimental)`, which is not
 `edited` also fires on title and body edits, which therefore restart the run, a train's full suites
 included. They are not filtered out, because a skipped `CI gate` would satisfy `main`'s protection.
 
-**Draft pull requests** run `detect`, `lint`, `docs`, `workflows` and `source branch`. Ordinary
-release nodes also run the web lint/typecheck and pin checks, as applicable. The gate passes a draft
+**Draft pull requests** run `detect`, `lint`, `docs`, `workflows` and `source branch`. The gate passes a draft
 on those, since a draft cannot merge; marking it ready for review (`ready_for_review`) starts the full run, which
 replaces the draft's. The bundle check does not run on drafts either.
 
-**Lint first.** On a pull request `lint` (`scripts/check-rust.sh lint`: `cargo fmt --check` and clippy on Linux)
+**Lint first.** On a pull request `lint` (`scripts/check-rust.sh lint`: `cargo fmt --check` package by package, since one command for the whole workspace is too long for Windows, and clippy on Linux)
 runs first; `rust`, `limits` and `script-worker` wait for it (`success` or `skipped`, the latter on pushes), so a lint
 failure is reported in minutes and the long legs are skipped. It is the fast-fail stage of PR #525
 (`ci/speed-merge-queue`) without its affected-crate detection, sccache, nextest or local-runner routing; the
 owner's PC takes no jobs.
 
 **Path filters on a pull request into `experimental`** (merge groups, the nightly run and pull requests into `main` run every job whose code exists):
-`python-cas` runs only for `sidecars/cas/`, `scripts/check-python.sh`, `scripts/limited.sh`, `scripts/ci/detect.sh` and
+`python-cas` runs only for `sidecars/cas/`, `sidecars/cas.lock.json`, `scripts/sync-cas.mjs` (and its test), `scripts/check-python.sh`, `scripts/limited.sh`, `scripts/ci/detect.sh` and
 `ci.yml`; `web` and `web-e2e` only for `apps/desktop/`, `packages/`, `package.json`, `pnpm-lock.yaml`,
 `pnpm-workspace.yaml`, `scripts/check-web.sh`, `scripts/ci/detect.sh` and `ci.yml`, with Chromium **and** WebKit
 both kept (WebKit is Tauri's engine on Linux and macOS). `remote-proto-fuzz` runs for the crate, its fuzz script,
@@ -290,6 +313,10 @@ After a release train merges, nothing is tested again; these runs say which job 
   carry no proof: nothing checks their commit.
 - **Nightly** (above).
 
+The bundle check, the macOS CLI PATH check and the Kani proofs have no `paths:` filter, because GitHub reads a
+limited number of changed files and a release train has more: `scripts/ci/paths-changed.sh` decides in their
+`changes` job, and a train's own pull request runs them all.
+
 The bundle check (`bundle-check.yml`) on a pull request into `experimental` builds Linux x64 and Windows x64 only (arm
 and macOS bundles are built by the Experimental push run, macOS only for `main`); into `main`, or by hand, it
 builds the full set.
@@ -322,7 +349,7 @@ another platform. The updater does not read the markers yet (a later node).
 | `web-e2e`   | As `web` | The end-to-end journeys (`scripts/check-web.sh e2e`) in Chromium and WebKit, in four parts (`--shard`); informational on a pull request into `experimental` |
 | `web`       | `package.json` exists; on a pull request only when `apps/desktop/`, `packages/`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `scripts/check-web.sh`, `scripts/ci/detect.sh` or `ci.yml` change | pnpm install (frozen), lint (ESLint from the root, `eslint.config.mjs`: `prefer-const`, `no-var`, `no-param-reassign`, `array-callback-return` and no module-level `let`), typecheck, test, build (`SKIP_E2E=1`; the end-to-end checks are `web-e2e`) |
 | `python`    | `sidecars/media/pyproject.toml` exists | uv sync (locked; the media sidecar, no PyTorch in the default group), ruff, pytest over its stdio protocol with the `fake` pipelines (`scripts/check-python.sh media`) |
-| `python-cas` | `sidecars/cas/pyproject.toml` exists; on a pull request only when `sidecars/cas/`, `scripts/check-python.sh`, `scripts/limited.sh`, `scripts/ci/detect.sh` or `ci.yml` change | uv sync (locked, no build), ruff check and format, pytest on Linux, Windows, macOS |
+| `python-cas` | `sidecars/cas/pyproject.toml` exists; on a pull request only when `sidecars/cas/`, `sidecars/cas.lock.json`, `scripts/sync-cas.mjs` (and its test), `scripts/check-python.sh`, `scripts/limited.sh`, `scripts/ci/detect.sh` or `ci.yml` change | `sidecars/cas/` is a pinned copy from [Imperium-Tools](https://github.com/Densetsu152637/Imperium-Tools) with no tests of its own: the pin check (`node scripts/sync-cas.mjs --check`), uv sync (locked, no build, no dev group) and one `python -I -B -m imperium_cas run` calculation with a worker process, on Linux, Windows, macOS |
 
 The `docs` job also reports lines of code: `node scripts/ci/loc-report.mjs` counts the tracked Rust
 and Markdown files per crate (src, inline tests, tests, doc comments, Markdown) and appends the table
@@ -332,7 +359,25 @@ to the job summary. All counts are physical lines. "src + doc comments" is the n
 The `server` job also starts the compose stack with the TLS override and
 `deploy/server/docker-compose.ci.yml`, waits until the daemon is healthy and removes it. Before the
 build it runs `check-compose.py` on those merged files, which fails on a port published beyond
-loopback or an isolation tier other than `os`.
+loopback or an isolation tier other than `os`. The stack is started by `scripts/ci/smoke-server.sh`,
+which also pings the server over SSH and completes a headless run against a stand-in model.
+
+### Server image
+
+`release.yml` and `experimental.yml` call `image.yml` after the release has its Linux bundles. Each
+architecture builds the image from the release archive, runs the smoke test and only then pushes by
+digest, with a provenance attestation. A last job makes the index, signs it keyless with cosign,
+verifies the signature and both attestations, tags it and attaches a digest-pinned
+`docker-compose.yml` to the release. Tags of `ghcr.io/densetsu152637/imperium-server`: `X.Y.Z` and
+`latest` (stable), `X.Y.Z-beta.N` (pre-release, never `latest`), `X.Y.<run>-experimental` and
+`experimental`. `latest` and `experimental` never move to an older version. A `staging-<version>`
+tag holds an index until it is verified; do not run it. To check an image by hand:
+
+```sh
+cosign verify ghcr.io/densetsu152637/imperium-server:<version> \
+  --certificate-identity-regexp '^https://github.com/Densetsu152637/Imperium-App/\.github/workflows/image\.yml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
 
 The `web-e2e` job's end-to-end checks (`pnpm --filter @imperium/desktop e2e`, run by `scripts/check-web.sh e2e`;
 the `web` job sets `SKIP_E2E=1`) serve the Vite build and drive the interface in Chromium and WebKit against a
@@ -373,17 +418,25 @@ action that is not installed, which must be unavailable. On macOS and Windows th
 runs only on CI (the `CI` variable), since elsewhere it would prompt whoever runs the tests.
 
 **Resource caps.** The `limits` job runs `imperium-limits`' tests on the three systems (on Linux
-in a delegated cgroup that `sudo` creates). The `limits-dbus` job runs the daemon's cgroup
+in a delegated cgroup that `sudo` creates) and then the ignored `spawn_time` test, which prints
+`MEASURE spawn_time` lines for a process and a hook with and without a unit and sets no bound.
+The `limits-dbus` job runs the daemon's cgroup
 setup against a real systemd user manager (`scripts/ci/limits-dbus.sh`): from a root-owned cgroup, from a
-`systemd-run --scope` and with `busctl` failing or slow. The check scripts run their tests in a
+`systemd-run --scope` and with `busctl` failing or slow. It first asks that daemon, built with default
+features, for the machine pool (`scripts/ci/default-build-pool.py`): every `pool.*` call must answer
+"not available in this build", and no pool listener or folder may appear. The check scripts run their tests in a
 cap unit (`scripts/limited.sh`; see [resource caps](05-tools-and-isolation.md#resource-caps-implemented-in-part)).
 
 ### Presence end-to-end (`presence-e2e.yml`)
 
+After the pane scenarios the Linux job installs pinned language servers and runs `editor-lint`
+([Language servers](language-servers.md#tested-end-to-end)).
+
 `ci.yml` calls it as its `presence-e2e` job when the change touches any of: in `imperium-core`,
 `app_identity/`, `plugin_records.rs`, `rpc/config.rs`, `server.rs` and `plugin_install.rs`;
 `imperium-extensions`' `plugins.rs` and `plugins/`; `imperium-ipc`; the app's `plugin_approval.rs`, `main.rs`,
-`capabilities/`, `tauri.conf.json` and `linux/` (the polkit action); `scripts/ci/presence-e2e/`,
+`capabilities/`, `tauri.conf.json` and `linux/` (the polkit action); the editor's files, `imperium-lsp` and
+`imperium-core`'s `lang/` and `rpc/lang.rs`; `scripts/ci/presence-e2e/`,
 `scripts/ci/detect.sh` and `scripts/ci/install-linux-deps.sh`; `presence-e2e.yml` and `ci.yml`; and
 `Cargo.lock`. `scripts/ci/detect.sh` compares the change with its base (the pull request's base,
 the merge group's base or the pushed-over commit) without rename detection, so moving a watched
@@ -425,7 +478,14 @@ its Linux job builds the release daemon, CLI and desktop app.
   then starts the app without a driver, reads its window through the accessibility bus and gives it
   real clicks and keys: a terminal opened through the real relay answers a typed command, and a mod
   frame and a Preview page each try `terminal_open` through Tauri's bridge and by a direct request
-  to its IPC address. None may be accepted, and the daemon must run no second terminal. tauri-driver
+  to its IPC address. None may be accepted, and the daemon must run no second terminal. The frame
+  and the page try `files_write` the same three ways, with the daemon's own token, and no file may
+  appear. Under WebDriver the save relay must refuse too.
+  `editor.py` then starts the app without a driver once more: real keys type into a file in the
+  Files panel and save it, the file on disk must hold what was typed, and a `files.write` from a
+  process carrying the daemon's spawn mark (`marked_write.py`) must be refused. This runs on Linux
+  only: Windows is a gap, because the app gate refuses unsigned builds there, so no CI build could
+  save. tauri-driver
   only creates and ends the WebDriver session; the other calls go straight to WebKitWebDriver, and
   a lost one fails the job and says whether the app runs. A failed run on a `train/` branch keeps
   its logs too.
@@ -664,6 +724,36 @@ not that repository's commit. The script reruns when `HEAD`, the branch's ref or
 changes; it names only paths that exist, because Cargo treats a missing one as always stale (a
 `git gc` or `git pack-refs` removes the loose branch ref) and would otherwise rebuild every time.
 
+### `imperium update`
+
+A CLI archive install updates itself with `imperium update`; a deb or rpm install is updated with
+the package manager and a desktop install from the app, and the command refuses both.
+
+- `--check` prints the installed and the latest version and changes nothing. Exit status: 0 up to
+  date, 10 update available, 1 error.
+- **Channels:** `--channel stable|experimental`, else the `update.channel` setting, else the channel
+  the installed version names. A lower version is never installed within a channel; moving to the
+  other channel's lower version needs `--channel`.
+- **Feed:** each release carries `cli.json` (`scripts/ci/cli-manifest.sh`), a platform to archive
+  URL and signature. `package-cli.sh` signs the archives with the desktop updater's
+  `TAURI_SIGNING_PRIVATE_KEY`, and the download is checked against the public key in
+  `tauri.conf.json`. An unsigned or altered download is refused. The signature does not cover the
+  version, so every new program must report the manifest's version before anything is replaced.
+- **Install:** `imperium`, `imperium-core`, `imperium-script`, `policy/` and `pets/` are swapped
+  together or not at all. Running files are renamed aside into `.imperium-previous/`.
+- **Daemon:** a running daemon writes its handoff snapshot and stops first. The new one must answer
+  the protocol handshake within 60 seconds, or the previous files and daemon come back and the
+  command fails.
+- **Handoff:** `system.handoff` (the user's own local process only, so not on a server: stop the
+  daemon there first) writes `handoff.json` in the data folder, readable by the owner only. It names
+  the running sessions, whether each waits for an answer, its model, the daemon's own work, outside
+  MCP clients, and the background commands and terminals that will be lost, which the command
+  prints. It holds no prompts, command lines, approvals or tokens. The next start loads those
+  sessions, tells them what was lost and deletes the file; one older than an hour is ignored.
+  Cut-off turns, queued messages and agents come back as after any restart, and an open permission
+  request or question is asked again when the resumed turn repeats the call.
+- **Rollback:** `imperium update --rollback` goes back to the files the last update replaced.
+
 ### Desktop updates
 
 The desktop app updates itself. It checks on a schedule, downloads a newer build in the
@@ -672,7 +762,11 @@ install it at once. **Settings → Updates** (also opened by the version button 
 shows the installed version, when it last checked and when it checks next, and has two buttons:
 **Check for updates** (checks now; a newer build downloads and waits for a restart) and **Check
 and install** (checks now and, when a newer build exists, downloads it, installs it, and
-restarts). It also chooses the channel (main or experimental) and the schedule:
+restarts). It also chooses the channel (main or experimental) and the schedule.
+The channel is the `update.channel` setting that `imperium update` reads (main is `stable`), so
+changing it in either place changes both; a choice saved by an earlier version is carried over once.
+Before an update stops the bundled daemon it asks for the same handoff snapshot as
+`imperium update`:
 
 - **Check automatically:** every day (the default), every 7 days, or every 28 days. The interval
   runs from the last *successful* check, whose time is saved (`update.json` in the app's config
@@ -758,6 +852,16 @@ Losing the key means installed apps can no longer update, so keep a copy outside
   new tool set.
   `scripts/ci/check-nsis-hooks.sh` (tested by `test-check-nsis-hooks.sh` in CI) fails when a
   sidecar in `build-desktop.sh` is missing from the hooks.
+  Both Windows installers install for the whole computer, under `Program Files`, so an ordinary user
+  cannot change the app or `imperium-core`; installing and each update ask for elevation, and
+  declining leaves the installed version working. Settings, sessions, keys and models stay in the
+  user's own folders. An earlier per-user `-setup.exe` install is moved by the next `-setup.exe`
+  install (`src-tauri/windows/migrate.nsh`): once the new files are in place, the old copy's own
+  uninstaller removes its programs, shortcuts, PATH and uninstall entry, without elevated rights
+  (unless UAC is off), and login entries are pointed at the new folder. The old folder keeps `data`.
+  Only the account the installer runs as is moved: other users' per-user copies, and yours if another
+  account's administrator password is used, stay until removed in Settings. The `.msi` installs under
+  `Program Files` over such a copy too, but does not remove it.
   The Windows `-setup.exe` installer adds its install folder to your user PATH, so a terminal opened
   after the install finds `imperium`. The `.msi` installer does not. Uninstalling removes that entry.
   A PATH entry you added yourself is left alone. The `.deb` and `.rpm` packages install `imperium` in
@@ -766,7 +870,9 @@ Losing the key means installed apps can no longer update, so keep a copy outside
   (`scripts/ci/test-installer-path.ps1`). The Fedora smoke test leaves out weak dependencies.
   It retries DNF repository and dependency download failures up to twice and reports other
   install failures immediately.
-- Linux builds use Ubuntu 22.04 for an older glibc baseline.
+- Linux builds use Ubuntu 22.04 for an older glibc baseline (2.35), and so does the `server` job, which packages
+  the same archives. `scripts/ci/check-glibc-baseline.sh` stops `package-cli.sh` in CI before it compiles when
+  the builder's glibc is newer. The server image's Debian base, pinned by digest, has a newer one.
 - The deb and rpm install polkit's action for plugin approvals' presence check
   (`/usr/share/polkit-1/actions/org.imperium.plugins.approve.policy`, from
   `apps/desktop/src-tauri/linux/`); `scripts/ci/check-linux-packages.sh` fails the Linux bundle job
@@ -800,7 +906,7 @@ vLLM is never packaged (see [04](04-models-and-routing.md#runtimes)).
 
 `phone.yml` builds `apps/phone` (Tauri 2 mobile) for every change under the paths it lists, so
 other pull requests do not pay for it. Pull requests into `release/<version>` skip these jobs; the
-train's own pull request runs them. Four jobs, none signed:
+train's own pull request runs them. Pull requests sign nothing:
 
 - `android-build` builds the debug APK for arm64 and x86_64 and uploads it
   (`imperium-phone-debug-apk`).
@@ -813,9 +919,20 @@ train's own pull request runs them. Four jobs, none signed:
 
 The Android project is committed under `apps/phone/src-tauri/gen/android`; its manifest turns
 backup off and excludes all app data from cloud backup and device transfer
-(`apps/phone/test/android-manifest.test.ts`). Release signing and the store builds come later:
-`build.yml` gains Android (APK/AAB) and iOS (TestFlight) jobs, with signing material stored as
-repository secrets.
+(`apps/phone/test/android-manifest.test.ts`). The store builds (Play, TestFlight) come later.
+
+### Signed Android APK
+
+`release.yml` has a `phone` job that no other job needs. With the four signing secrets
+(`apps/phone/signing/README.md`) it builds the release APK (arm64 and x86_64, Android 7.0 / API 24 or
+later), checks its certificate against the repository variable `IMPERIUM_ANDROID_CERT_SHA256`,
+attaches the APK and its SHA-256 to the release and names the oldest Android in the release notes.
+The version name is the release's version and the version code `major * 1000000 + minor * 1000 +
+patch`. Without the secrets the job does nothing.
+
+Running `phone.yml` by hand with `dry_run` builds and checks the same APK, looks for the end-to-end
+entry point in it, and uploads it as a workflow artifact only; it checks that the list of releases
+did not change.
 
 ## Secrets
 
@@ -825,6 +942,7 @@ no update feed).
 | Secret                                                    | Used for                       |
 | --------------------------------------------------------- | ------------------------------ |
 | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Updater signatures     |
+| `IMPERIUM_ANDROID_KEYSTORE_B64`, `IMPERIUM_ANDROID_KEYSTORE_PASSWORD`, `IMPERIUM_ANDROID_KEY_ALIAS`, `IMPERIUM_ANDROID_KEY_PASSWORD` | Android APK signing |
 | `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` | macOS code signing |
 | `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`             | macOS notarisation             |
 | Windows signing (Azure Trusted Signing, to be decided)    | Windows code signing           |

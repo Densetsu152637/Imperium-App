@@ -1,0 +1,510 @@
+{
+ "args": {
+  "id": "EX-NODE/1",
+  "brief": "Add a worked example of the trace harness to the example module.",
+  "acceptance": [
+   "the example check passes",
+   "the example module has no unused export"
+  ],
+  "repoKey": "example/example-project",
+  "branch": "node/example-1",
+  "base": "origin/main",
+  "checks": [
+   "the example focused check"
+  ],
+  "noBuilds": true,
+  "commitOnly": true
+ },
+ "agents": {
+  "implement:EX-NODE/1": {
+   "worktree": "/example/worktrees/example-1",
+   "branch": "node/example-1",
+   "commit": "aaaaaaa",
+   "pr": "",
+   "summary": "Adds the example module and its check.",
+   "acceptance": [
+    {
+     "check": "the example check passes",
+     "pass": true
+    },
+    {
+     "check": "the example module has no unused export",
+     "pass": true
+    }
+   ]
+  },
+  "critic:EX-NODE/1:r1": {
+   "findings": [
+    {
+     "id": "R1-1",
+     "severity": "medium",
+     "title": "The example check does not assert the output",
+     "location": "example/check.mjs:12",
+     "evidence": "The check only asserts that the call does not throw.",
+     "fix": "Assert the returned value equals the expected string.",
+     "class": "weak assertion | searched every check for a bare call | none found"
+    }
+   ]
+  }
+ },
+ "script": [
+  {
+   "when": {
+    "path": "tier:1"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:1"
+  },
+  {
+   "when": {
+    "path": "label:implement:EX-NODE/1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Implement|implement:EX-NODE/1|doctrine:implementer|worktree|basic|a1b12ea319855032"
+   },
+   "ok": true,
+   "text": "PARITY:Implement|implement:EX-NODE/1|doctrine:implementer|worktree|basic|a1b12ea319855032"
+  },
+  {
+   "when": {
+    "path": "label:critic:EX-NODE/1:r1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Review|critic:EX-NODE/1:r1|doctrine:critic|-|basic|58bdd653865ab6ea"
+   },
+   "ok": true,
+   "text": "PARITY:Review|critic:EX-NODE/1:r1|doctrine:critic|-|basic|58bdd653865ab6ea"
+  },
+  {
+   "when": {
+    "path": "tier:2"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:2"
+  },
+  {
+   "when": {
+    "path": "label:implement:EX-NODE/1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Implement|implement:EX-NODE/1|doctrine:implementer|worktree|basic|a1b12ea319855032"
+   },
+   "ok": true,
+   "text": "PARITY:Implement|implement:EX-NODE/1|doctrine:implementer|worktree|basic|a1b12ea319855032"
+  },
+  {
+   "when": {
+    "path": "label:critic:EX-NODE/1:r1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Review|critic:EX-NODE/1:r1|doctrine:critic|-|basic|58bdd653865ab6ea"
+   },
+   "ok": true,
+   "text": "PARITY:Review|critic:EX-NODE/1:r1|doctrine:critic|-|basic|58bdd653865ab6ea"
+  },
+  {
+   "when": {
+    "path": "tier:3"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:3"
+  },
+  {
+   "when": {
+    "path": "label:implement:EX-NODE/1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Implement|implement:EX-NODE/1|doctrine:implementer|worktree|basic|a1b12ea319855032"
+   },
+   "ok": true,
+   "text": "PARITY:Implement|implement:EX-NODE/1|doctrine:implementer|worktree|basic|a1b12ea319855032"
+  },
+  {
+   "when": {
+    "path": "label:critic:EX-NODE/1:r1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Review|critic:EX-NODE/1:r1|doctrine:critic|-|basic|58bdd653865ab6ea"
+   },
+   "ok": true,
+   "text": "PARITY:Review|critic:EX-NODE/1:r1|doctrine:critic|-|basic|58bdd653865ab6ea"
+  }
+ ],
+ "tiers": {
+  "1": {
+   "calls": [
+    {
+     "id": "Implement|implement:EX-NODE/1|doctrine:implementer|worktree|basic|a1b12ea319855032",
+     "label": "implement:EX-NODE/1",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "Review|critic:EX-NODE/1:r1|doctrine:critic|-|basic|58bdd653865ab6ea",
+     "label": "critic:EX-NODE/1:r1",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "id": "EX-NODE/1",
+    "status": "unconverged",
+    "branch": "node/example-1",
+    "worktree": "/example/worktrees/example-1",
+    "commit": "aaaaaaa",
+    "pr": null,
+    "acceptance": [
+     {
+      "check": "the example check passes",
+      "pass": true
+     },
+     {
+      "check": "the example module has no unused export",
+      "pass": true
+     }
+    ],
+    "rounds": [
+     {
+      "round": 1,
+      "raw": 1,
+      "confirmed": []
+     }
+    ],
+    "open": [
+     {
+      "id": "R1-1",
+      "severity": "medium",
+      "title": "The example check does not assert the output",
+      "location": "example/check.mjs:12",
+      "evidence": "The check only asserts that the call does not throw.",
+      "fix": "Assert the returned value equals the expected string.",
+      "class": "weak assertion | searched every check for a bare call | none found"
+     }
+    ],
+    "fixedUnreviewed": false,
+    "pushed": false,
+    "handoff": {
+     "action": "triage-pr-findings",
+     "id": "EX-NODE/1",
+     "repo": null,
+     "repoKey": "example/example-project",
+     "base": "origin/main",
+     "branch": "node/example-1",
+     "worktree": "/example/worktrees/example-1",
+     "head": "aaaaaaa",
+     "pr": null,
+     "owners": null,
+     "workerTasks": {
+      "implementer": "EX-NODE/1",
+      "critic": "EX-NODE/1/gate-impl-r1"
+     },
+     "workerLabels": {
+      "implementer": "implement:EX-NODE/1",
+      "critic": "critic:EX-NODE/1:r1"
+     },
+     "implementerBrief": null,
+     "reviewBrief": "Add a worked example of the trace harness to the example module.",
+     "acceptance": [
+      "the example check passes",
+      "the example module has no unused export"
+     ],
+     "reportedAcceptance": [
+      {
+       "check": "the example check passes",
+       "pass": true
+      },
+      {
+       "check": "the example module has no unused export",
+       "pass": true
+      }
+     ],
+     "findings": [
+      {
+       "id": "R1-1",
+       "severity": "medium",
+       "title": "The example check does not assert the output",
+       "location": "example/check.mjs:12",
+       "evidence": "The check only asserts that the call does not throw.",
+       "fix": "Assert the returned value equals the expected string.",
+       "class": "weak assertion | searched every check for a bare call | none found"
+      }
+     ],
+     "options": {
+      "maxRounds": 1,
+      "agentBudget": null,
+      "improve": false,
+      "diffLines": null,
+      "combined": false,
+      "diffKind": "implementation",
+      "close": false,
+      "model": "haiku",
+      "criticModel": "haiku"
+     },
+     "next": "Record the actual host worker handles. Task IDs and labels are locators, not resume handles. Use the same pair for fixes and delta review. Resubmit the recorded owners or completion, without rerunning initial dispatch. If the host cannot resume a role, hold the PR until root can establish a safe recorded transfer.",
+     "initialReview": {
+      "head": "aaaaaaa",
+      "findingCount": 1
+     }
+    }
+   }
+  },
+  "2": {
+   "calls": [
+    {
+     "id": "Implement|implement:EX-NODE/1|doctrine:implementer|worktree|basic|a1b12ea319855032",
+     "label": "implement:EX-NODE/1",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "Review|critic:EX-NODE/1:r1|doctrine:critic|-|basic|58bdd653865ab6ea",
+     "label": "critic:EX-NODE/1:r1",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "id": "EX-NODE/1",
+    "status": "unconverged",
+    "branch": "node/example-1",
+    "worktree": "/example/worktrees/example-1",
+    "commit": "aaaaaaa",
+    "pr": null,
+    "acceptance": [
+     {
+      "check": "the example check passes",
+      "pass": true
+     },
+     {
+      "check": "the example module has no unused export",
+      "pass": true
+     }
+    ],
+    "rounds": [
+     {
+      "round": 1,
+      "raw": 1,
+      "confirmed": []
+     }
+    ],
+    "open": [
+     {
+      "id": "R1-1",
+      "severity": "medium",
+      "title": "The example check does not assert the output",
+      "location": "example/check.mjs:12",
+      "evidence": "The check only asserts that the call does not throw.",
+      "fix": "Assert the returned value equals the expected string.",
+      "class": "weak assertion | searched every check for a bare call | none found"
+     }
+    ],
+    "fixedUnreviewed": false,
+    "pushed": false,
+    "handoff": {
+     "action": "triage-pr-findings",
+     "id": "EX-NODE/1",
+     "repo": null,
+     "repoKey": "example/example-project",
+     "base": "origin/main",
+     "branch": "node/example-1",
+     "worktree": "/example/worktrees/example-1",
+     "head": "aaaaaaa",
+     "pr": null,
+     "owners": null,
+     "workerTasks": {
+      "implementer": "EX-NODE/1",
+      "critic": "EX-NODE/1/gate-impl-r1"
+     },
+     "workerLabels": {
+      "implementer": "implement:EX-NODE/1",
+      "critic": "critic:EX-NODE/1:r1"
+     },
+     "implementerBrief": null,
+     "reviewBrief": "Add a worked example of the trace harness to the example module.",
+     "acceptance": [
+      "the example check passes",
+      "the example module has no unused export"
+     ],
+     "reportedAcceptance": [
+      {
+       "check": "the example check passes",
+       "pass": true
+      },
+      {
+       "check": "the example module has no unused export",
+       "pass": true
+      }
+     ],
+     "findings": [
+      {
+       "id": "R1-1",
+       "severity": "medium",
+       "title": "The example check does not assert the output",
+       "location": "example/check.mjs:12",
+       "evidence": "The check only asserts that the call does not throw.",
+       "fix": "Assert the returned value equals the expected string.",
+       "class": "weak assertion | searched every check for a bare call | none found"
+      }
+     ],
+     "options": {
+      "maxRounds": 3,
+      "agentBudget": null,
+      "improve": false,
+      "diffLines": null,
+      "combined": false,
+      "diffKind": "implementation",
+      "close": false,
+      "model": "haiku",
+      "criticModel": "haiku"
+     },
+     "next": "Record the actual host worker handles. Task IDs and labels are locators, not resume handles. Use the same pair for fixes and delta review. Resubmit the recorded owners or completion, without rerunning initial dispatch. If the host cannot resume a role, hold the PR until root can establish a safe recorded transfer.",
+     "initialReview": {
+      "head": "aaaaaaa",
+      "findingCount": 1
+     }
+    }
+   }
+  },
+  "3": {
+   "calls": [
+    {
+     "id": "Implement|implement:EX-NODE/1|doctrine:implementer|worktree|basic|a1b12ea319855032",
+     "label": "implement:EX-NODE/1",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "Review|critic:EX-NODE/1:r1|doctrine:critic|-|basic|58bdd653865ab6ea",
+     "label": "critic:EX-NODE/1:r1",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "id": "EX-NODE/1",
+    "status": "unconverged",
+    "branch": "node/example-1",
+    "worktree": "/example/worktrees/example-1",
+    "commit": "aaaaaaa",
+    "pr": null,
+    "acceptance": [
+     {
+      "check": "the example check passes",
+      "pass": true
+     },
+     {
+      "check": "the example module has no unused export",
+      "pass": true
+     }
+    ],
+    "rounds": [
+     {
+      "round": 1,
+      "raw": 1,
+      "confirmed": []
+     }
+    ],
+    "open": [
+     {
+      "id": "R1-1",
+      "severity": "medium",
+      "title": "The example check does not assert the output",
+      "location": "example/check.mjs:12",
+      "evidence": "The check only asserts that the call does not throw.",
+      "fix": "Assert the returned value equals the expected string.",
+      "class": "weak assertion | searched every check for a bare call | none found"
+     }
+    ],
+    "fixedUnreviewed": false,
+    "pushed": false,
+    "handoff": {
+     "action": "triage-pr-findings",
+     "id": "EX-NODE/1",
+     "repo": null,
+     "repoKey": "example/example-project",
+     "base": "origin/main",
+     "branch": "node/example-1",
+     "worktree": "/example/worktrees/example-1",
+     "head": "aaaaaaa",
+     "pr": null,
+     "owners": null,
+     "workerTasks": {
+      "implementer": "EX-NODE/1",
+      "critic": "EX-NODE/1/gate-impl-r1"
+     },
+     "workerLabels": {
+      "implementer": "implement:EX-NODE/1",
+      "critic": "critic:EX-NODE/1:r1"
+     },
+     "implementerBrief": null,
+     "reviewBrief": "Add a worked example of the trace harness to the example module.",
+     "acceptance": [
+      "the example check passes",
+      "the example module has no unused export"
+     ],
+     "reportedAcceptance": [
+      {
+       "check": "the example check passes",
+       "pass": true
+      },
+      {
+       "check": "the example module has no unused export",
+       "pass": true
+      }
+     ],
+     "findings": [
+      {
+       "id": "R1-1",
+       "severity": "medium",
+       "title": "The example check does not assert the output",
+       "location": "example/check.mjs:12",
+       "evidence": "The check only asserts that the call does not throw.",
+       "fix": "Assert the returned value equals the expected string.",
+       "class": "weak assertion | searched every check for a bare call | none found"
+      }
+     ],
+     "options": {
+      "maxRounds": 5,
+      "agentBudget": null,
+      "improve": false,
+      "diffLines": null,
+      "combined": false,
+      "diffKind": "implementation",
+      "close": false,
+      "model": "haiku",
+      "criticModel": "haiku"
+     },
+     "next": "Record the actual host worker handles. Task IDs and labels are locators, not resume handles. Use the same pair for fixes and delta review. Resubmit the recorded owners or completion, without rerunning initial dispatch. If the host cannot resume a role, hold the PR until root can establish a safe recorded transfer.",
+     "initialReview": {
+      "head": "aaaaaaa",
+      "findingCount": 1
+     }
+    }
+   }
+  }
+ }
+}

@@ -14,6 +14,7 @@ fn row(id: &str, tier: Tier, location: Location, price: f64) -> CatalogModel {
                 input_usd_per_mtok: price,
                 output_usd_per_mtok: price,
                 cached_input_usd_per_mtok: None,
+                cache_write_usd_per_mtok: None,
             }),
             local: false,
             context_window: None,
@@ -201,4 +202,18 @@ fn a_configured_knowledge_model_is_preferred_and_falls_back_like_a_missing_emper
         "{:?}",
         routed.notes
     );
+}
+
+#[test]
+fn a_princeps_row_is_preferred_and_emperor_is_still_honoured() {
+    let routing = RoutingSettings::default();
+    let mut both = rows(Some(Tier::Standard));
+    both.push(row("princeps", Tier::Standard, Location::Cloud, 9.0));
+    let routed = pick(&both, &routing, &["knowledge"], Tier::Standard);
+    assert_eq!(routed.model.model, "princeps");
+    // A Princeps row below the task's tier gives way to Emperor's.
+    let mut weak = rows(Some(Tier::Strong));
+    weak.push(row("princeps", Tier::Standard, Location::Cloud, 9.0));
+    let routed = pick(&weak, &routing, &["knowledge"], Tier::Strong);
+    assert_eq!(routed.model.model, "emperor");
 }

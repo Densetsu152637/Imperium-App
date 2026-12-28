@@ -8,6 +8,7 @@
 //! | a bare name | `std`, then `user` | as found |
 //! | `plugin:<plugin>/<name>` | `harnesses/<name>/` of an enabled, approved plugin ([`Sources`]) | `plugin` |
 //! | `project:<name>` | `.imperium/harnesses/<name>/` of a project in `ratio.trusted_projects` ([`Sources`]) | `project` |
+//! | `pack:<pack>/<name>` | a workflow pack's `ratio.packages`, once approved ([`pack`]) | `pack` |
 //! | a path ending `.ratio` | the file's own folder, the file its entry | `user` under `<config>/harnesses/`, else `project` |
 //!
 //! A path is judged on its canonical form, so `<config>/harnesses/../x.ratio` is outside the
@@ -15,9 +16,9 @@
 //! link, the file and its folder, any folder on the path given that resolves into
 //! `<config>/harnesses`, and every component of every file a package reads (the registry's
 //! duties of Ratio's `Registry` trait). A package reads only its entry file and what that imports,
-//! through the loader, once, and is compiled from what was read. Authored packages arrive in a
-//! later stage and are refused by name until then. A plugin's or a project's package is found
-//! only through [`Sources`], which the daemon fills with what it has already vetted (a plugin the
+//! through the loader, once, and is compiled from what was read. Authored packages are the
+//! engine's (`imperium_engine::ratio`, the session's own area): no name resolves to one here. A
+//! plugin's or a project's package is found only through [`Sources`], which the daemon fills with what it has already vetted (a plugin the
 //! load-time gate let through, a project folder in `ratio.trusted_projects`); a name that
 //! `Sources` does not cover resolves to nothing, whatever is on disk.
 //!
@@ -42,6 +43,8 @@ use imperium_engine::ratio::lang::{
 };
 use imperium_engine::ratio::{Program, compile};
 
+pub mod pack;
+
 /// The packages this build ships: `(package, file, source)`, from `harnesses/` at build time.
 const SHIPPED: &[(&str, &str, &str)] = include!(concat!(env!("OUT_DIR"), "/shipped_harnesses.rs"));
 
@@ -65,6 +68,9 @@ pub struct Sources {
     plugins: BTreeMap<String, PathBuf>,
     /// The project folder whose `.imperium/harnesses/` loads.
     project: Option<PathBuf>,
+    /// The workflow packs' packages, and what the user approved of them.
+    packs: Vec<pack::PackSource>,
+    approvals: pack::Approvals,
 }
 
 impl Sources {
@@ -77,6 +83,18 @@ impl Sources {
     #[must_use]
     pub fn with_plugins(mut self, plugins: impl IntoIterator<Item = (String, PathBuf)>) -> Sources {
         self.plugins.extend(plugins);
+        self
+    }
+
+    /// Adds workflow packs' packages; one runs only at a hash in `approvals`.
+    #[must_use]
+    pub fn with_packs(
+        mut self,
+        packs: impl IntoIterator<Item = pack::PackSource>,
+        approvals: pack::Approvals,
+    ) -> Sources {
+        self.packs.extend(packs);
+        self.approvals = approvals;
         self
     }
 
@@ -425,6 +443,22 @@ fn shipped_registry() -> Result<MemoryRegistry, String> {
     Ok(registry)
 }
 
+/// The registry an evaluation builds a candidate from: only `user:` packages take candidates.
+pub(crate) struct UserCandidates(pub(crate) PathBuf);
+
+impl imperium_engine::ratio::CandidateTargets for UserCandidates {
+    fn registry(
+        &self,
+        name: &str,
+    ) -> Result<Box<dyn imperium_engine::ratio::lang::Registry>, String> {
+        if !name.starts_with("user:") {
+            return Err(format!("`{name}` takes no candidates"));
+        }
+        let registry = UserRegistry::new(&self.0, None, &Sources::none())?;
+        Ok(Box::new(registry))
+    }
+}
+
 /// The registry a package is compiled from: the package itself when it is a file of its own
 /// root, and every `user:` package, from `<config>/harnesses/<name>/` when the user has that
 /// folder, else the one this build ships. A user's folder replaces the shipped package of its
@@ -617,6 +651,43 @@ fn path_package(path: &Path, config_dir: &Path, sources: &Sources) -> Result<Res
     compiled(&registry, &format!("{label}:{stem}"), label, Some(real))
 }
 
+/// Loads the package of the scorer file `real` (canonical), as a run's suite names it.
+///
+/// # Errors
+///
+/// A file whose folder name is no package name, or a package that does not load.
+pub(crate) fn load_scorer(
+    real: &Path,
+    config_dir: &Path,
+) -> Result<imperium_engine::ratio::lang::Loaded, String> {
+    use imperium_engine::ratio::lang::{Loader, QualifiedName, StdRegistry};
+    let stem = real
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .ok_or("a scorer file has a name")?;
+    let entry = real
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = match real.parent().and_then(Path::file_name) {
+        Some(folder) if stem == "main" => folder.to_string_lossy().into_owned(),
+        _ => stem,
+    };
+    let disk = DiskPackage {
+        id: package_id(Source::Project, &stem)?,
+        root: real
+            .parent()
+            .ok_or("a scorer file has a folder")?
+            .to_path_buf(),
+        entry: RelPath::parse(&entry).map_err(|e| format!("{entry}: {e:?}"))?,
+    };
+    let registry = UserRegistry::new(config_dir, Some(disk), &Sources::none())?;
+    let name = QualifiedName::parse(&format!("project:{stem}"))
+        .map_err(|e| format!("the scorer folder's name `{stem}`: {e}"))?;
+    let loaded = Loader::new(&registry, &StdRegistry::embedded()).load(&name);
+    Ok(loaded)
+}
+
 /// Resolves what a run names as its harness: a package or the absolute path of a `.ratio` file.
 /// Only `std:` and `user:` packages and files resolve; see [`resolve_in`] for plugins' and
 /// projects'.
@@ -636,6 +707,18 @@ pub fn resolve(spec: &str, config_dir: &Path) -> Result<Resolved, String> {
 /// in `ratio.trusted_projects`, a refused link, or a package that does not compile, with its
 /// diagnostics.
 pub fn resolve_in(spec: &str, config_dir: &Path, sources: &Sources) -> Result<Resolved, String> {
+    let mut resolved = resolve_package(spec, config_dir, sources)?;
+    // What `meta.harness` loads of the user's, a plugin's or a trusted project's packages.
+    if resolved.program.effects.contains("meta.harness") {
+        let registry = UserRegistry::new(config_dir, None, sources)?;
+        resolved
+            .program
+            .declare_from(imperium_engine::ratio::Declarable::new(registry));
+    }
+    Ok(resolved)
+}
+
+fn resolve_package(spec: &str, config_dir: &Path, sources: &Sources) -> Result<Resolved, String> {
     let spec = spec.trim();
     if spec.ends_with(".ratio") {
         return path_package(Path::new(spec), config_dir, sources);
@@ -647,6 +730,7 @@ pub fn resolve_in(spec: &str, config_dir: &Path, sources: &Sources) -> Result<Re
         Some(("user", name)) => user_package(name, config_dir, sources)?
             .ok_or_else(|| format!("no package `user:{name}` in your harnesses or Imperium's")),
         Some(("plugin", rest)) => plugin_package(spec, rest, config_dir, sources),
+        Some(("pack", rest)) => pack::resolve(spec, rest, sources),
         Some(("project", name)) => project_package(spec, name, config_dir, sources),
         Some((source, _)) => Err(format!(
             "`{spec}`: packages from `{source}` load in a later RatioHost stage; use a `std:`, \
@@ -838,6 +922,31 @@ pub fn escalation(
         profiles,
         hook: None,
     })
+}
+
+/// What `--escalation std:consul_escalation` binds for a headless run: the built-in Consul
+/// profile, all three rejection kinds and a threshold of 2. Nothing of the user's configuration
+/// or agent files counts, so two runs differ only by their flags.
+pub(crate) fn flag_escalation(
+    config_dir: &Path,
+) -> Option<imperium_engine::escalation::EscalationConfig> {
+    use imperium_protocol::session::RejectionKind;
+    let fixed = imperium_config::EscalationSettings {
+        profile: "consul".into(),
+        kinds: [
+            RejectionKind::ApprovalDeclined,
+            RejectionKind::ToolFailed,
+            RejectionKind::CriticRejected,
+        ]
+        .map(|kind| kind.as_str().to_string())
+        .into(),
+        threshold: 2,
+    };
+    let mut config = escalation(&fixed, config_dir)?;
+    // A user's own agent file may not stand in for the built-in one here.
+    let (builtin, _) = profiles(&config_dir.join("no-user-agents"), &[]);
+    config.profiles = builtin;
+    Some(config)
 }
 
 /// What a profile carries that applies only when a session starts (its `model`, its `tools`
@@ -1052,6 +1161,8 @@ pub struct Listed {
     pub hash: Option<String>,
     pub closure_hash: Option<String>,
     pub has_turn: bool,
+    /// Whether it has a `@task` entry, so it can run as a workflow.
+    pub has_task: bool,
     /// Why it does not compile.
     pub diagnostics: Option<String>,
     pub offered: bool,
@@ -1075,6 +1186,7 @@ fn listed(
             hash: Some(resolved.program.hash.clone()),
             closure_hash: Some(resolved.program.closure_hash.clone()),
             has_turn: resolved.program.turn_entry().is_some(),
+            has_task: resolved.program.has_task(),
             diagnostics: resolved.program.turn_problem.clone(),
             name,
             source: source.to_owned(),
@@ -1090,6 +1202,7 @@ fn listed(
             hash: None,
             closure_hash: None,
             has_turn: false,
+            has_task: false,
             diagnostics: Some(error),
             offered,
             active,
@@ -1150,6 +1263,10 @@ pub fn list(config_dir: &Path, offered_by: &[String], sources: &Sources) -> Vec<
             offered_by,
             active,
         ));
+    }
+    for (name, result) in pack::every(sources) {
+        let path = result.as_ref().ok().and_then(|found| found.path.clone());
+        out.push(listed(name, "pack", path, result, offered_by, true));
     }
     for (source, label) in sources.sources() {
         let Some(folder) = sources.folder(&source) else {
@@ -1339,6 +1456,10 @@ pub(crate) fn trust_sites(
         Some(path) if !path.is_dir() => Some(file_package(path, name)?),
         _ => None,
     };
+    if resolved.source == "pack" {
+        // Its imports resolve in its pack alone, so a `user:` registry cannot read it again.
+        return pack::trust_sites(resolved, sources);
+    }
     let registry = UserRegistry::new(config_dir, primary, sources)?;
     let qualified = lang::QualifiedName::parse(name).map_err(|e| format!("{name}: {e:?}"))?;
     let checked = lang::harnesses_check(&registry, &lang::StdRegistry::embedded(), &qualified);
@@ -1510,11 +1631,29 @@ pub struct SubagentRegistry {
     pub offered: Vec<String>,
     /// `[harness.settings]` of the user's own configuration.
     pub settings: BTreeMap<String, BTreeMap<String, String>>,
+    /// Where the user's approved versions are recorded.
+    pub paths: imperium_config::Paths,
     pub base: HarnessBase,
     /// What an evaluation run chose for its subagents (`--subagent-harness`).
     pub(crate) run: Option<crate::eval::RunSubagents>,
     /// In an evaluation run: `ratio.trust`, which nobody is there to be asked about.
     pub(crate) trust: Option<crate::eval::RunTrust>,
+    /// The daemon, the session's environment and the session, for `meta.evaluate`. An evaluation's own
+    /// sessions have none, so a candidate never evaluates another.
+    pub(crate) evaluator: Option<(
+        std::sync::Weak<crate::state::DaemonState>,
+        Option<String>,
+        String,
+    )>,
+}
+
+/// Stops an evaluation whose caller went away.
+struct StopOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl SubagentRegistry {
@@ -1551,6 +1690,30 @@ impl SubagentRegistry {
 }
 
 impl imperium_engine::ratio::SubagentHarnesses for SubagentRegistry {
+    fn evaluate_candidate(&self, id: &str) -> imperium_engine::ratio::CandidateAnswer {
+        let evaluator = self.evaluator.clone();
+        let id = id.to_owned();
+        Box::pin(async move {
+            let (daemon, environment, caller) =
+                evaluator.ok_or("this session evaluates no candidate")?;
+            let state = daemon.upgrade().ok_or("the daemon is stopping")?;
+            let (running, cancel) =
+                state.spawn_evaluation(environment.as_deref(), &id, Some(&caller))?;
+            // A cancelled turn drops this future, which stops the evaluation.
+            let _stop = StopOnDrop(cancel);
+            let record = running.await.map_err(|e| e.to_string())??;
+            let view = record.proposer_view();
+            serde_json::to_string(&serde_json::json!({
+                "held_out_baseline": view.held_out_baseline,
+                "held_out_candidate": view.held_out_candidate,
+                "improved": record.improved,
+                "tokens": record.tokens,
+                "wall_ms": record.wall_ms,
+            }))
+            .map_err(|e| e.to_string())
+        })
+    }
+
     fn of_run(&self, named: bool) -> Result<imperium_engine::ratio::RunChoice, String> {
         use imperium_engine::ratio::RunChoice;
         let Some(run) = self.run.as_ref().filter(|run| run.force || !named) else {
@@ -1623,13 +1786,69 @@ impl imperium_engine::ratio::SubagentHarnesses for SubagentRegistry {
         if let Some(trust) = &self.trust {
             trust.check(&resolved, &self.config_dir, &Sources::none())?;
         }
-        self.started(resolved.program, resolved.source, settings, notices)
+        let mut program = resolved.program;
+        crate::eval::promote::apply_program(&self.paths, &mut program, &mut notices);
+        self.started(program, resolved.source, settings, notices)
+    }
+
+    fn candidate_registry(
+        &self,
+        name: &str,
+        selected: Option<&str>,
+    ) -> Result<Box<dyn imperium_engine::ratio::lang::Registry>, String> {
+        let allowed = self.enabled
+            && name.starts_with("user:")
+            && (selected == Some(name) || offered(name, &self.offered));
+        if !allowed {
+            return Err(format!(
+                "`{name}` takes no candidates: only this session's package and offered `user:` \
+                 packages do"
+            ));
+        }
+        let registry = UserRegistry::new(&self.config_dir, None, &Sources::none())?;
+        Ok(Box::new(registry))
+    }
+
+    fn offered(&self, name: &str) -> Result<Program, String> {
+        if !self.enabled {
+            return Err("`ratio.enabled` is off, so no harness runs".to_owned());
+        }
+        let resolved = resolve_offered(name, &self.offered, &self.config_dir, &Sources::none())?;
+        if let Some(trust) = &self.trust {
+            trust.check(&resolved, &self.config_dir, &Sources::none())?;
+        }
+        Ok(resolved.program)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Candidates are data under the daemon's data folder: a proposed tool package resolves to
+    /// nothing a live session can select, and only `user:` packages the session may change are
+    /// bases to propose against.
+    #[test]
+    fn an_unpromoted_candidate_is_not_selectable_and_std_takes_none() {
+        use imperium_engine::ratio::SubagentHarnesses as _;
+        let home = tempfile::tempdir().unwrap();
+        let registry = subagents(home.path(), true, &["std:*", "user:*", "authored:*"]);
+        assert!(
+            resolve_offered(
+                "user:tool0",
+                &registry.offered,
+                home.path(),
+                &Sources::none()
+            )
+            .is_err()
+        );
+        assert!(
+            registry
+                .candidate_registry("std:consul", Some("std:consul"))
+                .is_err()
+        );
+        assert!(registry.candidate_registry("user:mine", None).is_ok());
+    }
 
     /// A folder link where `at` is, to `target`: a symbolic link on Unix, a junction (which
     /// needs no privilege) on Windows.
@@ -1725,7 +1944,7 @@ mod tests {
             let file = folder.join(path);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             let mut text =
-                text.replacen("version: \"0.1.0\"", &format!("version: \"{version}\""), 1);
+                text.replacen("version: \"0.2.0\"", &format!("version: \"{version}\""), 1);
             if *path == "main.ratio" {
                 text.push_str(&format!("\nconst RH4_MARK = \"{version}\"\n"));
             }
@@ -1832,6 +2051,29 @@ Take care.
                 .values()
                 .all(|origin| *origin == "user" || *origin == imperium_extensions::BUILTIN_ORIGIN),
             "{origins:?}"
+        );
+    }
+
+    /// `--escalation` binds the built-in Consul whatever the user's own files say.
+    #[test]
+    fn the_escalation_flag_binds_the_built_in_consul_alone() {
+        let home = tempfile::tempdir().unwrap();
+        let agents = home.path().join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(
+            agents.join("consul.md"),
+            "---\nname: consul\ndescription: mine\nharness: native\n---\nOther.\n",
+        )
+        .unwrap();
+        let config = flag_escalation(home.path()).expect("bound");
+        assert_eq!(config.binding.profile, "consul");
+        assert_eq!(config.binding.kinds.len(), 3);
+        assert_eq!(config.binding.threshold, 2);
+        assert!(
+            config
+                .profiles
+                .iter()
+                .all(|profile| profile.origin == imperium_extensions::BUILTIN_ORIGIN)
         );
     }
 
@@ -2094,7 +2336,9 @@ Take care.
                 .settings()
                 .unwrap();
         SubagentRegistry {
+            evaluator: None,
             config_dir: home.to_path_buf(),
+            paths: imperium_config::Paths::in_one_folder(home),
             enabled,
             offered: offered.iter().map(|p| (*p).to_owned()).collect(),
             settings: BTreeMap::new(),
@@ -2102,6 +2346,14 @@ Take care.
             run: None,
             trust: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_registry_without_a_daemon_evaluates_nothing() {
+        use imperium_engine::ratio::SubagentHarnesses as _;
+        let home = tempfile::tempdir().unwrap();
+        let registry = subagents(home.path(), true, &[]);
+        assert!(registry.evaluate_candidate("anything").await.is_err());
     }
 
     fn file_named<'a>(

@@ -26,6 +26,7 @@
 #![warn(unreachable_pub)]
 
 mod backend;
+mod container;
 mod copy;
 mod disk;
 mod env;
@@ -47,12 +48,13 @@ mod walk;
 #[cfg(windows)]
 mod windows;
 
-pub use backend::{Backend, Probe, ProbeReason, SandboxSpec};
+pub use backend::{Backend, Probe, ProbeReason, SandboxSpec, SecretEnv};
+pub use container::Container;
 pub use copy::{
     CopyOptions, CopyReport, ExcludeReason, Excluded, HardLink, LinkNote, Skipped, copy_workspace,
 };
 pub use disk::{BLOCK_BYTES, DISK_POLL_INTERVAL, DiskLimit, DiskWatcher, FolderSize, folder_size};
-pub use env::{EnvSpec, build_environment, refuse_env_name};
+pub use env::{EnvSpec, build_environment, refuse_env_name, refuse_granted_name};
 pub use error::SandboxError;
 pub use exec::{CAPTURE_LIMIT, ExecOptions, Executed, Outcome, execute, host_limits};
 pub use extract::{
@@ -63,12 +65,13 @@ pub use host_program::{
     BWRAP_FIXED_PATHS, PROBE_TIME_LIMIT, bubblewrap_program, output_within, trusted_program,
 };
 pub use linux::{BWRAP_ENV, Bubblewrap, BubblewrapVersion};
-pub use macos::Seatbelt;
+pub use macos::{SEATBELT_PROCESS_ARGUMENTS, SEATBELT_PROCESS_LIST, Seatbelt};
 pub use manifest::{Manifest, ManifestEntry};
 pub use names::HostRules;
 pub use paths::{HostPaths, check_read_grant, check_workspace};
 pub use programs::{default_path_dirs, system_program_folders};
 pub use run::{Run, RunPaths, RunRoot, Swept, sweep};
+pub use seccomp::no_process_filter;
 pub use throwaway::{FinishOptions, Finished, PrepareOptions, Prepared, prepare};
 #[cfg(windows)]
 pub use windows::{AppContainer, allow_read, run_if_launcher};

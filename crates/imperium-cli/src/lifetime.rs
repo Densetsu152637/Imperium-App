@@ -41,7 +41,7 @@ fn work(kind: WorkKind) -> &'static str {
     match kind {
         WorkKind::Turn => "running turns",
         WorkKind::Schedule => "schedules",
-        WorkKind::Initiative => "agents with initiative",
+        WorkKind::Initiative => "agents with work",
         WorkKind::Github => "GitHub responders",
         WorkKind::Job => "long jobs",
         WorkKind::Approval => "requests waiting for a phone",

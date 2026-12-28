@@ -10,7 +10,8 @@ pub(super) fn queue_error(error: QueueError) -> ErrorObject {
         QueueError::UnknownAgent(_)
         | QueueError::UnknownMessage(_)
         | QueueError::Empty
-        | QueueError::Steering(_) => codes::INVALID_PARAMS,
+        | QueueError::Steering(_)
+        | QueueError::Starting(_) => codes::INVALID_PARAMS,
     };
     ErrorObject::new(code, error.to_string())
 }
@@ -19,9 +20,10 @@ pub(super) fn archive_error(error: crate::state::ArchiveError) -> ErrorObject {
     use crate::state::ArchiveError;
     let code = match &error {
         ArchiveError::NotFound(_) => codes::SESSION_NOT_FOUND,
-        ArchiveError::Persistent(_) | ArchiveError::Cleaning(_) | ArchiveError::Moving(_) => {
-            codes::INVALID_PARAMS
-        }
+        ArchiveError::Persistent(_)
+        | ArchiveError::Cleaning(_)
+        | ArchiveError::Moving(_)
+        | ArchiveError::Imported(_) => codes::INVALID_PARAMS,
         ArchiveError::Record(_) | ArchiveError::Resume(_) => codes::INTERNAL_ERROR,
     };
     ErrorObject::new(code, error.to_string())
@@ -29,7 +31,7 @@ pub(super) fn archive_error(error: crate::state::ArchiveError) -> ErrorObject {
 
 pub(super) fn switch_error(error: SwitchError) -> ErrorObject {
     let code = match &error {
-        SwitchError::Busy => codes::SESSION_BUSY,
+        SwitchError::Busy | SwitchError::HostedSubagent(_) => codes::SESSION_BUSY,
         SwitchError::TooLarge { .. } | SwitchError::NoFit { .. } => codes::CONTEXT_TOO_LARGE,
         SwitchError::UnknownWindow(_) | SwitchError::NoModel => codes::INVALID_PARAMS,
         SwitchError::Unavailable(_) | SwitchError::Summary(_) => codes::MODEL_UNAVAILABLE,
@@ -110,6 +112,18 @@ pub(super) fn secret_refusal(failure: crate::plugin_install::SecretFailure) -> E
             codes::INVALID_PARAMS,
             format!("could not change the secret: {error}"),
         ),
+    }
+}
+
+/// The reply for a bundle that was not made: `-32010` when the signing key would have had to be
+/// written to a read-only store.
+pub(super) fn bundle_failure(error: &crate::bundle::BundleError) -> ErrorObject {
+    use crate::signing::{SIGNING_KEY_SECRET, SigningError};
+    match error {
+        crate::bundle::BundleError::Signing(SigningError::ReadOnly) => {
+            secret_write_refused(SIGNING_KEY_SECRET)
+        }
+        error => ErrorObject::new(codes::INVALID_PARAMS, error.to_string()),
     }
 }
 

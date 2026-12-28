@@ -623,6 +623,11 @@ impl TerminalLink {
         }
     }
 
+    /// What queues a notification for this connection alone (`voice.audio` goes this way too).
+    pub(super) fn outbox(&self) -> mpsc::UnboundedSender<(Notification, usize)> {
+        self.shared.outbox.clone()
+    }
+
     pub(super) fn take_frames(&mut self) -> Option<TerminalFrames> {
         self.frames.take()
     }

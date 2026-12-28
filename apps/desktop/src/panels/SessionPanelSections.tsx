@@ -1,16 +1,18 @@
 import { Bot, GitBranch, Play, Square } from "lucide-react";
+import { DispatchPreviews } from "../pool/DispatchPreview";
 import { ProjectIcon } from "../environments/projectIcons";
 import { Notice, ToolGroup, Tooltip } from "@imperium/ui";
 import { ProgramCard } from "./ProgramCard";
 import type { useFollowScroll } from "../sessions/useFollowScroll";
 import { WaitLine } from "../components/WaitLine";
-import { agentName, sessionTitle, type groupToolRuns, type describeWait } from "@imperium/client";
+import { agentName, authoredPackages, escapeHidden, sessionTitle, type groupToolRuns, type describeWait } from "@imperium/client";
 import { BudgetSendPrompts } from "./BudgetSendPrompts";
 import { ModelSuggestionCard } from "./ModelSuggestionCard";
 import { StatusBadge } from "./StatusBadge";
 import { ToolFailureCounter } from "./ToolFailureCounter";
 import { startedByNote } from "../sessions/agents";
 import { branchNote } from "../sessions/branches";
+import { SignerNote } from "../sessions/SignerNote";
 import { EntryView } from "./SessionEntries";
 import type { SessionPanelProps } from "./SessionPanel";
 
@@ -28,6 +30,11 @@ export function SessionHeader({ session, icons, onStop, onResumeNow, stoppable, 
           </Tooltip>
         </h3>
         <StatusBadge session={session} />
+        {session.summary.model?.startsWith("imperium:") && (
+          <Tooltip text="This session's conversation is sent to Imperium Cloud and the model's provider.">
+            <span className="badge" tabIndex={0}>Cloud</span>
+          </Tooltip>
+        )}
         <ToolFailureCounter session={session} />
         {stoppable && (
           <Tooltip text={`Stop: pause the agent and its subagents at their next safe point (${stopKeys})`}>
@@ -120,6 +127,7 @@ export function SessionTranscript({ session, client = null, onSetModel, onRespon
   rendered, archived, wait, stoppable }: SessionTranscriptProps) {
   return (
     <div className="conversation" aria-live="polite" ref={conversation}>
+      <AuthoredPackages entries={session.entries} />
       {items.map((item) =>
         item.kind === "tools" ? (
           <ToolGroup key={item.index} calls={item.calls} />
@@ -161,6 +169,7 @@ export function SessionTranscript({ session, client = null, onSetModel, onRespon
         session.busy && <p className="working">Working…</p>
       )}
       {!archived && <BudgetSendPrompts prompts={budgetPrompts} client={offline ? null : client} />}
+      {!archived && <DispatchPreviews client={offline ? null : client} sessionId={session.summary.session_id} busy={session.busy} />}
     </div>
   );
 }
@@ -173,8 +182,14 @@ export function SessionNotices({ session, onUnarchive, onStop, archived, stopped
     <>
       {archived && (
         <div className="archived-note" role="status">
-          <span>This session is archived: it is not running and keeps its history. Unarchive it to continue.</span>
-          {onUnarchive && (
+          <span>
+            {session.summary.imported_from?.signer ? (
+              <SignerNote signer={session.summary.imported_from.signer} />
+            ) : session.summary.imported_from
+              ? "Imported, unsigned: who made this session cannot be checked. It is read-only."
+              : "This session is archived: it is not running and keeps its history. Unarchive it to continue."}
+          </span>
+          {onUnarchive && !session.summary.imported_from && (
             <button className="primary" onClick={onUnarchive}>
               Unarchive
             </button>
@@ -201,5 +216,16 @@ export function SessionNotices({ session, onUnarchive, onStop, archived, stopped
         </div>
       )}
     </>
+  );
+}
+
+/** The harness packages this session's model wrote; nothing when it wrote none. */
+function AuthoredPackages({ entries }: { entries: readonly { kind: string }[] }) {
+  const packages = authoredPackages(entries);
+  if (packages.length === 0) return null;
+  return (
+    <p className="muted">
+      Authored harnesses: {packages.map((item) => `${escapeHidden(item.name)} v${item.version}`).join(", ")}
+    </p>
   );
 }

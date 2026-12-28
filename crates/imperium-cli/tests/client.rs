@@ -50,6 +50,27 @@ fn daemon_with(config: &str, data: &std::path::Path) -> Arc<DaemonState> {
     DaemonState::new(Paths::under(data), settings, None)
 }
 
+/// A model endpoint that answers every chat request with "Hi there".
+///
+/// It reads the request body as a real server does. A handler that leaves it unread lets hyper
+/// close the connection after the reply whenever part of a large request has not arrived yet,
+/// and the daemon's next request, on that pooled connection, then fails its turn.
+fn fake_model() -> Router {
+    Router::new().route(
+        "/v1/chat/completions",
+        post(|_body: String| async {
+            (
+                [("content-type", "text/event-stream")],
+                concat!(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Hi there\"}}]}\n\n",
+                    "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\n",
+                    "data: [DONE]\n\n",
+                ),
+            )
+        }),
+    )
+}
+
 #[tokio::test]
 async fn ping_round_trips_through_the_daemon() {
     let data = tempfile::tempdir().unwrap();
@@ -62,19 +83,7 @@ async fn ping_round_trips_through_the_daemon() {
 
 #[tokio::test]
 async fn a_chat_turn_streams_events_to_the_client() {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(|| async {
-            (
-                [("content-type", "text/event-stream")],
-                concat!(
-                    "data: {\"choices\":[{\"delta\":{\"content\":\"Hi there\"}}]}\n\n",
-                    "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\n",
-                    "data: [DONE]\n\n",
-                ),
-            )
-        }),
-    );
+    let app = fake_model();
     let model_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base_url = format!("http://{}/v1", model_listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(model_listener, app).await });
@@ -138,19 +147,7 @@ async fn a_chat_turn_streams_events_to_the_client() {
 
 #[tokio::test]
 async fn a_topic_choice_stops_and_restores_session_events() {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(|| async {
-            (
-                [("content-type", "text/event-stream")],
-                concat!(
-                    "data: {\"choices\":[{\"delta\":{\"content\":\"Hi there\"}}]}\n\n",
-                    "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\n",
-                    "data: [DONE]\n\n",
-                ),
-            )
-        }),
-    );
+    let app = fake_model();
     let model_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base_url = format!("http://{}/v1", model_listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(model_listener, app).await });
@@ -207,16 +204,23 @@ async fn a_topic_choice_stops_and_restores_session_events() {
         .await
         .unwrap();
     client.call::<SessionSend>(send("second")).await.unwrap();
-    loop {
-        let notification = client.next_notification().await.unwrap();
-        if notification.method != SESSION_EVENT {
-            continue;
+    // A failed turn, or none at all, fails the test instead of leaving it waiting forever.
+    tokio::time::timeout(std::time::Duration::from_secs(120), async {
+        loop {
+            let notification = client.next_notification().await.unwrap();
+            if notification.method != SESSION_EVENT {
+                continue;
+            }
+            let params: SessionEventParams = serde_json::from_value(notification.params).unwrap();
+            match params.agent_event.event {
+                SessionEvent::TurnCompleted { .. } => break,
+                SessionEvent::TurnFailed { message, .. } => panic!("turn failed: {message}"),
+                _ => {}
+            }
         }
-        let params: SessionEventParams = serde_json::from_value(notification.params).unwrap();
-        if matches!(params.agent_event.event, SessionEvent::TurnCompleted { .. }) {
-            break;
-        }
-    }
+    })
+    .await
+    .expect("no turn completed after subscribing again");
 }
 
 #[tokio::test]

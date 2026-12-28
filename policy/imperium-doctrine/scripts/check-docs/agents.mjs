@@ -1,7 +1,22 @@
 // Rule 9 of the docs checker: agents/*.md frontmatter, preloaded skills and Role line.
 import { CONFIG } from './config.mjs';
-import { body, parseFrontmatter } from './markdown.mjs';
+import { FRONTMATTER_FIELD, body, parseFrontmatter } from './markdown.mjs';
 import { scanRoleRefs } from './skills.mjs';
+
+/** Report duplicate keys using raw declarations, including each repeated key’s first source line. */
+function checkDuplicateKeys(repo, file, raw, end) {
+  const firstDeclaration = new Map();
+  for (let i = 1; i < end; i++) {
+    const key = FRONTMATTER_FIELD.exec(raw[i])?.[1];
+    if (!key) continue;
+    const firstLine = firstDeclaration.get(key);
+    if (firstLine) {
+      repo.add('error', file, i + 1, `duplicate agent frontmatter key \`${key}\` (first declared on line ${firstLine})`);
+    } else {
+      firstDeclaration.set(key, i + 1);
+    }
+  }
+}
 
 /** Name, description and key checks of an agent's frontmatter; returns the description length. */
 function checkAgentHead(repo, f, fm, raw, end) {
@@ -63,6 +78,7 @@ export function checkAgents(repo) {
     if (!fm) { repo.add('error', f, 1, 'missing YAML frontmatter'); continue; }
     const raw = text.split('\n');
     const end = raw.indexOf('---', 1);
+    checkDuplicateKeys(repo, f, raw, end);
     descriptionTotal += checkAgentHead(repo, f, fm, raw, end);
     checkPreloads(repo, f, raw, end);
     checkAgentRole(repo, f, b);

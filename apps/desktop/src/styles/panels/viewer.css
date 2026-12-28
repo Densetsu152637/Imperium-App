@@ -137,7 +137,7 @@
 .files-viewer .tok-operator,
 .files-viewer .tok-meta,
 .files-viewer .tok-link {
-  color: var(--accent-text);
+  color: var(--syntax-keyword);
 }
 
 .files-viewer .tok-keyword {
@@ -152,12 +152,12 @@
 .files-viewer .tok-atom,
 .files-viewer .tok-bool,
 .files-viewer .tok-deleted {
-  color: var(--warn);
+  color: var(--syntax-string);
 }
 
 .files-viewer .tok-comment,
 .files-viewer .tok-punctuation {
-  color: var(--text-muted);
+  color: var(--syntax-comment);
 }
 
 .files-viewer .tok-comment {
@@ -168,9 +168,105 @@
 .files-viewer .tok-className,
 .files-viewer .tok-heading,
 .files-viewer .tok-strong {
+  color: var(--syntax-type);
   font-weight: var(--fw-semibold);
 }
 
 .files-viewer .tok-emphasis {
   font-style: italic;
+}
+
+/* A language server's semantic tokens (66/E14b), above the grammar's colours whichever way the two
+   spans nest. */
+.files-viewer .sem.sem-parameter,
+.files-viewer .sem.sem-parameter span {
+  color: var(--syntax-parameter);
+  font-style: italic;
+}
+
+.files-viewer .sem.sem-type,
+.files-viewer .sem.sem-type span {
+  color: var(--syntax-type);
+}
+
+.files-viewer .sem.sem-keyword,
+.files-viewer .sem.sem-keyword span {
+  color: var(--syntax-keyword);
+}
+
+.files-viewer .sem.sem-string,
+.files-viewer .sem.sem-string span {
+  color: var(--syntax-string);
+}
+
+.files-viewer .sem.sem-comment,
+.files-viewer .sem.sem-comment span {
+  color: var(--syntax-comment);
+}
+
+.files-viewer .sem.sem-rule,
+.files-viewer .sem.sem-rule span {
+  color: var(--syntax-token, var(--text));
+}
+
+/* The editor's notices, view and status line, in the open file's column. */
+.files-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  min-height: 0;
+}
+
+.files-diff {
+  max-height: calc(160 * var(--px));
+  overflow: auto;
+  font-family: var(--font-code);
+  font-size: var(--fs-code);
+}
+
+/* The editor's tabs. */
+.files-tabs,
+.files-tablist,
+.files-tabs form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.files-tabs [role="tablist"] {
+  display: contents;
+}
+
+.files-tabs [role="tab"][aria-selected="true"] {
+  background: var(--accent-soft);
+  font-weight: var(--fw-semibold);
+}
+
+/* An imported theme sets these two on the viewer itself. */
+.files-viewer[style] .cm-editor {
+  background: var(--code-bg);
+  color: var(--text);
+}
+
+/* Quick fixes, over the editor (66/E12). */
+.files-quickfix {
+  position: absolute;
+  bottom: 0.5rem;
+  left: 0.5rem;
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  max-height: 60%;
+  max-width: 90%;
+  overflow: auto;
+  padding: 0.25rem;
+  background: Canvas;
+  border: 1px solid GrayText;
+  border-radius: var(--radius-xs);
+}
+.files-quickfix button {
+  text-align: left;
 }

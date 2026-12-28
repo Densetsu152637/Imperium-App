@@ -1,9 +1,12 @@
 meta {
   name: "quaestor",
-  version: "0.1.0",
+  version: "0.2.0",
   description: "Quaestor, Imperium's data and audit subagent: answers quantitative questions with tools, recomputes every reported figure, and reports what the work cost",
 }
 
+// Harness language: the package offers no tool of its own (the engine's and MCP tools stay
+// named), states no `obligation`, and is not a Lite file. It has no `@turn` entry.
+//
 // The model proposes
 // queries and copies out the arithmetic behind its answer; Ratio recomputes that arithmetic, so a
 // reported number never rests on the model's word. Every report ends with the frame's spend, the

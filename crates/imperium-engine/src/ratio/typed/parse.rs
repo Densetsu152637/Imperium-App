@@ -373,7 +373,7 @@ fn attribute<'a>(attributes: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// `PageView`: a page the browser read, without its frame and tab list. An action's own answer
-/// (a click's) is no page: it is the view's text, and `tools.browser_read` reads the page.
+/// (a click's) is no page: it is the view's text, and `tools.browser_get_text` reads the page.
 pub(super) fn page_view(text: &str) -> Json {
     let Some((attributes, body)) = framed_page(text) else {
         return json!({ "tab": "", "url": "", "title": "", "text": text });

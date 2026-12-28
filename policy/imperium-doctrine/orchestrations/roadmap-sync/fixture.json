@@ -2,9 +2,15 @@
   "args": {
     "plan": "roadmap.md",
     "worktree": "F:/Git-Worktrees/example/roadmap",
+    "snapshot": {
+      "checkout": "F:/Git-Worktrees/example/roadmap",
+      "branch": "main",
+      "head": "1111111111111111111111111111111111111111",
+      "plan": "roadmap.md",
+      "planHash": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
     "repo": "roadmap",
-    "rowFormat": "| ID | Status | Depends on | Owner | Paths | PR |",
-    "changelog": "changelog.d/roadmap-sync.md"
+    "rowFormat": "| ID | Status | Depends on | Owner | Paths | PR |"
   },
   "agents": {
     "facts:roadmap": {
@@ -34,25 +40,6 @@
         { "repo": "roadmap", "number": 12, "state": "MERGED", "draft": false, "headRef": "node/n2", "headOid": "2222222" },
         { "repo": "roadmap", "number": 15, "state": "OPEN", "draft": true, "headRef": "node/n3", "headOid": "3333333" }
       ]
-    },
-    "edit": {
-      "changed": ["roadmap.md", "changelog.d/roadmap-sync.md"],
-      "changelogLine": "Roadmap sync: flipped N2 to done and N3 to in progress; added no rows.",
-      "skipped": []
-    },
-    "verify": {
-      "head": "4444444",
-      "files": ["roadmap.md", "changelog.d/roadmap-sync.md"],
-      "verdict": "pass",
-      "violations": [],
-      "reason": "Every flip has its PR fact, the counts match and the changelog line lists the flipped rows."
-    },
-    "refute": {
-      "head": "4444444",
-      "files": ["roadmap.md", "changelog.d/roadmap-sync.md"],
-      "verdict": "pass",
-      "violations": [],
-      "reason": "No flip lacks its PR fact and no other line changed."
     }
   },
   "workflows": {},

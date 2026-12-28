@@ -86,6 +86,13 @@ static STATE: OnceLock<Arc<LimitsState>> = OnceLock::new();
 /// Where `resource.limited` goes: every connected client.
 static ANNOUNCE: OnceLock<broadcast::Sender<Notification>> = OnceLock::new();
 
+/// Sends `notification` to the connected clients, when anything listens.
+pub(crate) fn announce(notification: Notification) {
+    if let Some(announcements) = ANNOUNCE.get() {
+        let _ = announcements.send(notification);
+    }
+}
+
 /// Connects the notices to the daemon's clients.
 pub(crate) fn connect(announcements: broadcast::Sender<Notification>) {
     let _ = ANNOUNCE.set(announcements);
@@ -584,6 +591,8 @@ impl imperium_tools::CapSource for LimitsState {
             Class::Hook => &effective.hooks,
             Class::Browser => &effective.browser,
             Class::Search => &SEARCH_CAPS,
+            Class::Lookup => &effective.lookup,
+            Class::Lsp => &effective.lsp,
             Class::Internal => &effective.internal,
             // The other classes get their units in later stages.
             _ => return None,
@@ -607,7 +616,12 @@ impl imperium_tools::CapSource for LimitsState {
     }
 
     fn requires_unit(&self, class: Class) -> bool {
-        self.limits.is_none() && matches!(class, Class::Mcp | Class::Browser) && self.enforcing()
+        self.limits.is_none()
+            && matches!(
+                class,
+                Class::Mcp | Class::Browser | Class::Lookup | Class::Lsp
+            )
+            && self.enforcing()
     }
 
     fn notice(&self, notice: LimitNotice) {
@@ -695,6 +709,11 @@ pub fn state() -> Option<&'static Arc<LimitsState>> {
     STATE.get()
 }
 
+/// Whether this daemon can put a program in a cap unit of its own.
+pub(crate) fn units_available() -> bool {
+    current().is_some_and(|state| state.limits.is_some())
+}
+
 /// What a test installs in place of [`install`]'s global state.
 #[cfg(feature = "testing")]
 static OVERRIDE: Mutex<Option<Arc<LimitsState>>> = Mutex::new(None);
@@ -769,6 +788,44 @@ mod tests {
                 cpu_percent: None,
             }
         );
+    }
+
+    #[test]
+    fn the_reference_server_unit_has_the_lookup_caps() {
+        let state = start(Outcome {
+            mechanism: Mechanism::RlimitPoll,
+            root: None,
+            via: None,
+            reasons: Vec::new(),
+        });
+        let plan = imperium_tools::CapSource::plan(&*state, Class::Lookup, &CapScope::default())
+            .expect("a unit for the reference server");
+        assert_eq!(
+            plan.caps,
+            Caps {
+                memory_bytes: Some(1 << 30),
+                processes: Some(4),
+                tasks: Some(256),
+                cpu_percent: None,
+            }
+        );
+    }
+
+    /// The keys are in the settings table and in the user-only class, as every `limits.*` is.
+    #[test]
+    fn the_lookup_limits_are_registered_and_the_users_alone() {
+        use imperium_policy::settings::{agent_settable, user_only};
+        for key in [
+            "limits.lookup.memory_mb",
+            "limits.lookup.processes",
+            "limits.lookup.cpu_percent",
+        ] {
+            assert!(
+                imperium_config::SETTINGS.iter().any(|def| def.key == key),
+                "{key}"
+            );
+            assert!(user_only(key) && !agent_settable(key), "{key}");
+        }
     }
 
     #[test]

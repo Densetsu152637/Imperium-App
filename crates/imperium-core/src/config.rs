@@ -96,7 +96,8 @@ pub(crate) fn set(
     }
     crate::onboarding::apply_setting(state, &params.key);
     Ok(ConfigSetResult {
-        restart: updated.def.restart,
+        // The new name of `harness.select` is applied at once, as the old one is.
+        restart: updated.def.restart && updated.def.key != "profile.select",
         overridden: updated.overridden(),
         entry: applied_entry(state, &updated),
     })
@@ -147,9 +148,8 @@ fn local_model_result(
 /// `personalities.list`: what `policy.personality` may name, each id as the file that wins.
 pub(crate) fn personalities(state: &DaemonState) -> PersonalitiesListResult {
     let mut warnings = Vec::new();
-    let listed = state
-        .personality_sources()
-        .list_with_warnings(&mut warnings);
+    let sources = state.personality_sources();
+    let listed = sources.list_with_warnings(&mut warnings);
     // The list has nowhere to show these; the daemon log does.
     for warning in warnings {
         tracing::warn!("{warning}");
@@ -163,6 +163,7 @@ pub(crate) fn personalities(state: &DaemonState) -> PersonalitiesListResult {
                     Origin::Pack(name) => Some(name),
                     Origin::Local | Origin::BuiltIn => None,
                 },
+                has_voice: crate::voice_profile::find(&sources, &info.id).is_some(),
                 id: info.id,
                 name: info.name,
                 overrides: info.overrides,
@@ -185,6 +186,17 @@ fn applied_entry(daemon: &DaemonState, state: &SettingState) -> ConfigEntry {
         && let Some(reason) = crate::code_mode::unavailable(daemon.settings().harness.code_mode)
     {
         entry.description = format!("{} {reason}", entry.description);
+    }
+    // A mode the user turned off is offered by no picker.
+    if state.def.key == "permissions.mode" {
+        let settings = daemon.settings();
+        entry.options.retain(|option| {
+            option
+                .parse::<imperium_api::PermissionMode>()
+                .map_or(true, |mode| {
+                    settings.permissions.disabled_by(mode).is_none()
+                })
+        });
     }
     entry
 }

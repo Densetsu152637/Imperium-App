@@ -1,5 +1,10 @@
 use super::*;
 
+/// Every scope a paired phone can hold.
+pub const PHONE_SCOPES: [&str; 4] = ["read", "approve", "interact", "resume"];
+/// What a pairing grants when none are named.
+pub const PHONE_DEFAULT_SCOPES: [&str; 2] = ["read", "approve"];
+
 /// `phone.pair`: a one-time code a phone enters to pair with this computer.
 #[derive(Debug)]
 pub struct PhonePair;
@@ -18,6 +23,11 @@ pub struct PhonePairParams {
     #[serde(default)]
     #[ts(optional)]
     pub new_certificate: Option<bool>,
+    /// The scopes to grant, from [`PHONE_SCOPES`]; [`PHONE_DEFAULT_SCOPES`] when absent
+    /// (protocol 0.131). A daemon refuses one it does not know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scopes: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

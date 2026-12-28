@@ -160,7 +160,7 @@ fn the_usage_report_runs_offline() {
     let pack = Pack::new();
     let help = pack.ok("usage-report.mjs", &["--help"]);
     assert!(
-        help.contains("usage: node scripts/usage-report.mjs"),
+        help.contains("usage: node tools/usage-report.mjs"),
         "{help}"
     );
 

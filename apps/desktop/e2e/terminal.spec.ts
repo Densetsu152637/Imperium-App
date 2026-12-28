@@ -26,7 +26,7 @@ test.use({
       ],
       // The app puts every panel a layout does not name into the middle: left there, they squeeze the
       // terminal out of view, where the emulator does not draw.
-      hidden: ["agents", "review", "models", "telemetry", "resources", "usage", "worktrees", "preview", "browser", "files"],
+      hidden: ["agents", "review", "models", "telemetry", "resources", "usage", "worktrees", "schedules", "preview", "browser", "files"],
       introduced: ["files", "terminal"],
     },
   },

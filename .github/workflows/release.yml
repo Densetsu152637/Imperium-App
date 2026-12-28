@@ -70,3 +70,81 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
         run: bash scripts/ci/publish-release.sh "$GITHUB_REF_NAME" "$PRERELEASE"
+
+  # The signed Android APK, attached to the published release. Nothing needs this job: without the
+  # signing secrets it does nothing, and the desktop release carries no APK.
+  phone:
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - id: signing
+        name: Look for the signing secrets
+        env:
+          PRESENT: ${{ secrets.IMPERIUM_ANDROID_KEYSTORE_B64 != '' && secrets.IMPERIUM_ANDROID_KEYSTORE_PASSWORD != '' && secrets.IMPERIUM_ANDROID_KEY_ALIAS != '' && secrets.IMPERIUM_ANDROID_KEY_PASSWORD != '' }}
+        run: echo "present=$PRESENT" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.signing.outputs.present == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.signing.outputs.present == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        if: steps.signing.outputs.present == 'true'
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.signing.outputs.present == 'true'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.signing.outputs.present == 'true'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.signing.outputs.present == 'true'
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        if: steps.signing.outputs.present == 'true'
+      - run: pnpm --filter @imperium/protocol run generate
+        if: steps.signing.outputs.present == 'true'
+      - name: Build the signed APK and check its certificate
+        if: steps.signing.outputs.present == 'true'
+        env:
+          IMPERIUM_ANDROID_KEYSTORE_B64: ${{ secrets.IMPERIUM_ANDROID_KEYSTORE_B64 }}
+          IMPERIUM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.IMPERIUM_ANDROID_KEYSTORE_PASSWORD }}
+          IMPERIUM_ANDROID_KEY_ALIAS: ${{ secrets.IMPERIUM_ANDROID_KEY_ALIAS }}
+          IMPERIUM_ANDROID_KEY_PASSWORD: ${{ secrets.IMPERIUM_ANDROID_KEY_PASSWORD }}
+          IMPERIUM_ANDROID_CERT_SHA256: ${{ vars.IMPERIUM_ANDROID_CERT_SHA256 }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: bash apps/phone/signing/build-signed.sh "$VERSION" signed
+      - name: Attach the APK and name the oldest Android it runs on
+        if: steps.signing.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" signed/*.apk signed/*.sha256
+          gh release view "$GITHUB_REF_NAME" --json body --jq .body > "$RUNNER_TEMP/notes.md"
+          printf '\n\nAndroid: the APK needs Android 7.0 (API 24, minSdk 24) or later.\n' >> "$RUNNER_TEMP/notes.md"
+          gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+
+  # The server image, once the release exists. Only this job may push packages or sign.
+  image:
+    needs: [prepare, build, publish]
+    if: ${{ !github.event.repository.fork }}
+    concurrency:
+      group: release-image
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/image.yml
+    with:
+      channel: ${{ needs.prepare.outputs.prerelease == 'true' && 'prerelease' || 'stable' }}
+      version: ${{ needs.prepare.outputs.version }}
+      commit: ${{ github.sha }}

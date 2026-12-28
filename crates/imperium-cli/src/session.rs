@@ -1,10 +1,16 @@
 //! Daemon session commands.
 
+pub(crate) mod bundle;
+pub(crate) mod handover;
 pub(crate) mod prepare_envelope;
 
 use imperium_protocol::methods::{
     ExportFormat, SessionControl, SessionControlParams, SessionExport, SessionExportParams,
     SessionList, SessionListParams, SessionSummary,
+};
+use imperium_protocol::methods::{
+    Method as _, SessionBranch, SessionBranchParams, SessionBranchResult, SessionImport,
+    SessionImportParams,
 };
 
 use crate::rpc::{block_on, connect};
@@ -71,6 +77,7 @@ pub fn set_archived(session_id: String, archived: bool) -> anyhow::Result<()> {
         client
             .call::<SessionControl>(SessionControlParams {
                 session_id: session_id.clone(),
+                directory: None,
                 action: if archived { "archive" } else { "unarchive" }.into(),
                 resume_policy: None,
                 repo: None,
@@ -82,12 +89,65 @@ pub fn set_archived(session_id: String, archived: bool) -> anyhow::Result<()> {
                 title: None,
                 harness: None,
                 mode: None,
+                summarize_with_previous: false,
+                dry_run: false,
+                preview_token: None,
             })
             .await?;
         println!(
             "{} session {session_id}",
             if archived { "archived" } else { "unarchived" }
         );
+        Ok(())
+    })
+}
+
+/// Stores a bundle as a new, archived, read-only session.
+pub fn import(file: &std::path::Path, searchable: bool) -> anyhow::Result<()> {
+    // The daemon reads the file, so it needs the whole path.
+    let path = std::path::absolute(file)?.to_string_lossy().into_owned();
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let imported = client
+            .call::<SessionImport>(SessionImportParams { path, searchable })
+            .await?;
+        println!("Imported as session {}", imported.session_id);
+        if let Some(notice) = imported.notice {
+            println!("{notice}");
+        }
+        Ok(())
+    })
+}
+
+/// Forks an imported session into an environment.
+pub fn fork(session_id: String, environment: &str, repositories: &[String]) -> anyhow::Result<()> {
+    // The daemon reads the folders, so it needs the whole paths.
+    let picks = repositories
+        .iter()
+        .map(|folder| match folder.as_str() {
+            "-" => Ok(None),
+            folder => {
+                std::path::absolute(folder).map(|path| Some(path.to_string_lossy().into_owned()))
+            }
+        })
+        .collect::<std::io::Result<Vec<_>>>()?;
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let environment = crate::env::resolve(&mut client, environment).await?;
+        let mut params = serde_json::to_value(SessionBranchParams {
+            session_id,
+            at: None,
+            title: None,
+            worktree: false,
+            environment_id: Some(environment.id),
+        })?;
+        if !picks.is_empty() {
+            // Not a field of the typed params.
+            params["checkpoint_repositories"] = serde_json::json!(picks);
+        }
+        let forked: SessionBranchResult =
+            serde_json::from_value(client.call_value(SessionBranch::NAME, params).await?)?;
+        println!("Forked into session {}", forked.session_id);
         Ok(())
     })
 }

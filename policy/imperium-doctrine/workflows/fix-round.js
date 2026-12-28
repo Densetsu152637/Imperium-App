@@ -51,7 +51,8 @@ const TIERS = (typeof tiers !== 'undefined' && tiers) || {"economy":"haiku","spe
  *   commit, head: (standalone fix revision or null for a handoff), worktree,
  *   rounds: [{ round, confirmed: [{ id, severity, title, location, fix }] }],
  *   open: [finding], rerun: [check name], registerEntry: (a proposed new flake entry, unwritten, or null),
- *   ciMustCover: pending checks after a standalone preflight lease refusal,
+ *   ciMustCover: pending checks after a standalone lease refusal,
+ *   needsProof: optional commands a refused lease left unrun,
  *   pushed: false, handoff: (optional root action, PR/head identity and concise evidence),
  * }
  */
@@ -82,9 +83,13 @@ const pick = (want) => {
 }
 const CLASSIFY_AT = pick(a.known ? 0 : 1)
 
-const HW = a.noBuilds
-  ? 'The machine is CPU-bound: do not run builds, test suites or linters locally; rely on CI.'
-  : 'Do not run builds, test suites or linters locally unless a CI-first checks exception applies (skill ci-and-hardware): the failing job log cannot explain the failure, the hosted CI is recorded as down, the repository is private, or the check needs hardware the hosted runners lack. For a CI failure, run only the focused reproduction. Local-model runs take a hardware lock lease (CPU, RAM, disk; GPU and VRAM for local models), queue on refusal and never bypass it.'
+const QUICK = "Before each push, or before handing back a commit you may not push, run the repository's quick checks (format, docs, changelog, golden files, single-file lint: the cheap CI job's commands that need no build, seconds; a linter that compiles, such as clippy, is not one) and report them."
+const HW = QUICK + ' ' + (a.noBuilds
+  ? 'The machine is CPU-bound: run no builds or test suites; CI judges them.'
+  : 'Do not run builds, test suites or compiling linters locally unless a CI-first checks exception applies (skill ci-and-hardware): the failing job log cannot explain the failure, the hosted CI is recorded as down, the repository is private, or the check needs hardware the hosted runners lack. For a CI failure, run only the focused reproduction. Local-model runs take a hardware lock lease (CPU, RAM, disk; GPU and VRAM for local models), queue on refusal and never bypass it.')
+// Merge evidence (skill git-publication): the receipt an ordinary pull request into a release train needs.
+const RUST_CACHE = ' Any independently authorized local Rust check must use the installed scripts/local-rust-cache.mjs gate (doctrine:ci-and-hardware, Local Rust CI cache), including nested Cargo. Leave unsupported routes unverified.'
+const PROOF = a.noBuilds ? '' : ' Compile or run the narrowest test while a lease is free; if a lease is refused, commit and return "needs proof": the head, and in needsProof the commands to run. Merge evidence: if this change goes into a release train, is not security work and merge_evidence is local-proof (the plugin\'s scripts/local-proof.mjs setting, run in the repository), the local run it needs is allowed. For authorized local Rust checks, follow doctrine:ci-and-hardware (Local Rust CI cache) and classify the exact routes for the local-proof.mjs run invocation and use the independently approved file with --approved-plan. Write the acceptance checks before the code, see each new test fail against a broken version, then on the final committed head, under a hardware lock lease, run scripts/local-proof.mjs run --out <file outside the repository> --base <train> --affected "<part: why>" -- <program> <args> over the affected parts (edited, their dependents, readers of changed data). Report the receipt path, the affected list and how each new test was seen failing.'
 const NOACT = 'Never push, rerun CI, merge, comment on the PR or write the flake register.'
 const logOf = (c) => (c.log ? `Log excerpt:\n${String(c.log).slice(-12000)}` : c.logPath ? `Read the saved log at ${c.logPath} (tail and error matches first).` : c.url ? `Fetch the job log from ${c.url} (tail and error matches first).` : 'No log was given: classify unknown.')
 const prior = (a.prior || []).length ? `\nEarlier gate findings the fix must not reopen:\n${a.prior.map((p) => `- ${typeof p === 'string' ? p : JSON.stringify(p)}`).join('\n')}` : ''
@@ -118,7 +123,9 @@ const DONE = {
     branch: { type: 'string' },
     commit: { type: 'string' },
     summary: { type: 'string' },
+    receipt: { type: 'string', description: 'path of the local-proof receipt, where merge evidence applies' },
     intent: { type: 'string' },
+    needsProof: { type: 'array', items: { type: 'string' }, description: 'commands a refused lease left unrun, for root to queue' },
     leaseRefused: { type: 'boolean', description: 'true when a hardware lock lease for the preflight checks was refused' },
     notRun: { type: 'array', items: { type: 'string' }, description: 'preflight checks that were not run' },
     slotLeftovers: { type: 'integer', description: 'matches of the replaced slot string still in the worktree after the rename' },
@@ -274,7 +281,7 @@ const SLOT_CHECK = slots.map((slot) =>
   `\nFor the slot assignment, search ${slot.file} and its affected paths for "${slot.from}"; any remaining match is a finding.`
 ).join('')
 const TEXT_RULE = 'Pull request text and commit messages go on standard input (git commit -F -, --body-file -) or in a file named after the repository, pull request (the branch until a number exists) and task, never a common name: parallel leaves share a temp folder. After every pull request create or edit, read the body back (gh pr view --json title,body), check that it describes this pull request, and report a mismatch.'
-const RULES = `${prior}${PREFLIGHT_RULE}${SLOT_RULE}\nFollow your Doctrine implementer profile. Commit at each working milestone; ${NOACT} ${HW} Report the commit SHA. Root pushes the reviewed SHA and CI judges it. ${TEXT_RULE}`
+const RULES = `${prior}${PREFLIGHT_RULE}${SLOT_RULE}\nFollow your Doctrine implementer profile. Commit at each working milestone; ${NOACT} ${HW}${RUST_CACHE}${PROOF} Report the commit SHA. Root pushes the reviewed SHA and CI judges it. ${TEXT_RULE}`
 
 if (!standalone) {
   return handoff('resume-pr-fix', cls?.class || null, {
@@ -282,11 +289,18 @@ if (!standalone) {
     securityBoundary: Boolean(a.securityBoundary),
     ceiling: a.ceiling || null,
     implementerBrief: `${repoLine}${brief}\n${where}${RULES}`,
-    criticBrief: `Review only the fix diff since ${a.head || 'the failing head'} on the exact new SHA. Read-only; do not edit, commit or run builds. Check the cause, whether tests or controls were weakened, whether earlier findings reopened, and whether the fix stays in scope.${prior}${SLOT_CHECK} ${NOACT}`,
+    criticBrief: `Review only the fix diff since ${a.head || 'the failing head'} on the exact new SHA. Read-only; do not edit, commit or run builds. Check the cause, whether tests or controls were weakened, whether earlier findings reopened, and whether the fix stays in scope.${a.noBuilds ? '' : ' Where merge evidence applies to the new head, run the plugin\'s scripts/local-proof.mjs verify on the implementer\'s receipt for it, append --expect rust and --approved-plan <approved file> for Rust or --expect non-rust for independently verified non-Rust, check its affected list and the shown failures; a missing or rejected receipt is a finding, unless the implementer returned needs proof (then the proof is pending).'}${prior}${SLOT_CHECK} ${NOACT}`,
     preflight: a.noBuilds ? [] : PREFLIGHT,
     slotAssignment: a.slotAssignment || null,
     maxRounds: MAX,
-    next: 'Resume the recorded PR implementer, then the same independent critic on the exact fix head. Verify the failed SHA still identifies the relevant change before writing. Root pushes only the reviewed head after checking preflight and slot evidence.',
+    ...(KIND === 'ci' && a.pr ? {
+      hostedValidation: {
+        workflow: 'review-changes',
+        failedHead: a.head || null,
+        next: 'For a ready PR held solely by post-push hosted analysis, submit verified live PR and ownership records, the complete required check set, and the exact proposed fix using validationPush. The recorded critic may substitute matching preliminary clearance solely for pre-push final review and the named hosted checks stay pending. Keep other preflight and authority in force.',
+      },
+    } : {}),
+    next: 'Resume the recorded PR implementer, then the same independent critic on the exact fix head. Verify the failed SHA still identifies the relevant change before writing. Root checks preflight and slot evidence. Use final review for an ordinary push or the matched preliminary clearance for the validation-only push. Await the exact-head required results and final review before acceptance.',
   })
 }
 
@@ -298,6 +312,7 @@ let converged = false
 let head = null
 let leaseRefused = false
 let notRun = []
+let needsProof = []
 let slotFailed = false
 for (let round = 1; round <= MAX; round++) {
   phase('Fix')
@@ -319,6 +334,7 @@ for (let round = 1; round <= MAX; round++) {
   head = fixed
   if (fixed.leaseRefused) leaseRefused = true
   notRun = unique([...notRun, ...(Array.isArray(fixed.notRun) ? fixed.notRun : [])])
+  needsProof = unique([...needsProof, ...(fixed.needsProof || [])])
   if (slots.length && fixed.slotLeftovers !== 0) {
     log(`fix round ${round}: a slot value is left or was not checked`)
     open = [{ id: `slot-leftover-r${round}`, severity: 'high', title: `an old slot string is left or was not reported`, location: slots.map((slot) => slot.file).join(", "), evidence: `slotLeftovers: ${fixed.slotLeftovers === undefined ? 'missing' : fixed.slotLeftovers}`, fix: 'apply the slot assignment at every place it names' }]
@@ -332,7 +348,7 @@ Task the fix answers: ${brief}${KIND === 'conflict' ? `\nThe implementer recorde
 Check:
 1. The fix addresses the cause the log shows, not only the symptom.
 2. No test is skipped, weakened or loosened, no tolerance widened and no check turned off, unless the commit explains why the old expectation was wrong; otherwise that is an acceptance-changing finding. A security control relaxed to pass is a finding for root, never accepted.
-3. The fix does not reopen the earlier findings and does not change behaviour beyond the failure.${prior}${SLOT_CHECK}
+3. The fix does not reopen the earlier findings and does not change behaviour beyond the failure.${prior}${SLOT_CHECK}${a.noBuilds ? '' : needsProof.length ? `\nMerge evidence is pending: a lease was refused and root will run ${needsProof.map((c) => `\`${c}\``).join(', ')}. A missing receipt, or a new test not yet seen failing, is not by itself a finding.` : `\nMerge evidence: where it applies (release train, not security work, merge_evidence local-proof), the implementer's receipt is ${head.receipt || 'not reported'}. Confirm the change is ordinary (doubt means security), run the plugin's scripts/local-proof.mjs verify <receipt> --head ${head.commit}, append --expect rust and --approved-plan <approved file> for Rust or --expect non-rust for independently verified non-Rust, check its affected list for missed dependents and readers of changed data, and that each new test was seen failing; a missing or rejected receipt is a finding.`}
 Return the findings (empty when none) and no improvements: this is a CI fix round, not an improvement pass.`,
     { label: `critic:r${round}`, phase: 'Review', schema: FINDINGS, agentType: 'doctrine:critic', model: REVIEW_AT.model, effort: REVIEW_AT.effort }
   )
@@ -347,8 +363,9 @@ Return the findings (empty when none) and no improvements: this is a CI fix roun
 }
 
 if (!head) return out({ class: cls ? cls.class : null, status: 'failed', open })
-const coverList = unique([...checks.map((c) => c.name), ...PREFLIGHT, ...notRun])
-const status = slotFailed ? 'failed' : !converged ? 'unconverged' : leaseRefused ? 'unverified' : 'fixed'
+const pending = leaseRefused || needsProof.length > 0
+const coverList = unique([...checks.map((c) => c.name), ...PREFLIGHT, ...notRun, ...needsProof])
+const status = slotFailed ? 'failed' : !converged ? 'unconverged' : pending ? 'unverified' : 'fixed'
 return out({
   class: cls ? cls.class : null,
   status,
@@ -357,5 +374,6 @@ return out({
   worktree: head.worktree,
   rounds,
   open,
-  ciMustCover: leaseRefused ? (coverList.length ? coverList : ['every required check on the PR head']) : [],
+  ...(needsProof.length ? { needsProof } : {}),
+  ciMustCover: pending ? (coverList.length ? coverList : ['every required check on the PR head']) : [],
 })

@@ -138,6 +138,10 @@ const SECRETS: &[&str] = &[
     "get-credential",
 ];
 
+fn pip(args: &[String]) -> Option<Stop> {
+    matches!(operand(args, &[]).0, Some("install" | "uninstall")).then_some(Stop::Install)
+}
+
 /// The first word after the options, skipping the values of `valued` options.
 fn operand<'a>(args: &'a [String], valued: &[&str]) -> (Option<&'a str>, &'a [String]) {
     let mut at = 0;
@@ -269,19 +273,13 @@ pub(super) fn check(name: &str, args: &[String]) -> Result<(), Stop> {
             .any(|arg| arg.to_ascii_lowercase().starts_with("publish"))
             .then_some(Stop::Publish),
         "dotnet" => dotnet(args),
-        "pip" | "pip3" => (matches!(operand(args, &[]).0, Some("install" | "uninstall"))
-            && has(
-                args,
-                &[
-                    "--user",
-                    "--break-system-packages",
-                    "--target",
-                    "--prefix",
-                    "--root",
-                    "-t",
-                ],
-            ))
-        .then_some(Stop::Install),
+        // Any install: a package's own code runs as it is installed, and nothing in the line
+        // says where it goes. Version 2 lets `-r <file in the folder>` reach the classifier.
+        "pip" | "pip3" => pip(args),
+        "python" | "python3" | "py" => match args {
+            [flag, module, rest @ ..] if flag == "-m" && module == "pip" => pip(rest),
+            _ => None,
+        },
         "go" => matches!(operand(args, &[]).0, Some("install" | "get")).then_some(Stop::Install),
         "rustup" => (!matches!(
             operand(args, &[]).0,

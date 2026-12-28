@@ -1,0 +1,13 @@
+[package]
+name = "lictor-profile"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "LicenseRef-AGPL-3.0-No-AI"
+description = "The Lictor Ratio profile, its task set and measurement runner"
+
+[dependencies]
+lictor = { path = ".." }
+serde_json = "1"
+# The same revision as harnesses/RATIO_REV.
+ratio = { package = "ratio-lang", git = "https://github.com/Densetsu152637/Ratio", rev = "67fc5c1f585c47187fa00f60c68e534dc28becfa" }

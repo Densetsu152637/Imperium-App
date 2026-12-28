@@ -4,15 +4,17 @@
 //! tools read-only (local workspaces). A file inside the session's folders or path grants is
 //! referenced where it is; a pasted, uploaded, or outside file is copied into the folder.
 
+pub(crate) mod uploads;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine;
-use imperium_config::VoiceTranscription;
 use imperium_engine::Session;
 use imperium_media::attachments::{self, AttachmentError, Source, Staging};
 use imperium_protocol::jsonrpc::{ErrorObject, codes};
+use imperium_protocol::methods::VoiceKind;
 use imperium_protocol::methods::{
     SessionAttachParams, SessionAttachResult, SessionFile, SessionFilesParams, SessionFilesResult,
     VoiceTranscribeParams, VoiceTranscribeResult,
@@ -113,16 +115,25 @@ pub(crate) async fn attach(
         _ => params.name.clone(),
     };
     let attachment = attachments::stage(&staging, &next_id(), &name, source).map_err(invalid)?;
+    Ok(staged_result(state, session, attachment))
+}
+
+/// What a client is told about a newly staged file.
+fn staged_result(
+    state: &DaemonState,
+    session: &Session,
+    attachment: Attachment,
+) -> SessionAttachResult {
     let image_data = attachments::image_data(&attachment);
     let vision = session_vision(state, session);
     // The session's own snapshot decides, as it does when the message is sent.
     let describe = describe_flag(attachment.kind, vision, || session.describer_available());
-    Ok(SessionAttachResult {
+    SessionAttachResult {
         vision,
         attachment,
         image_data,
         describe,
-    })
+    }
 }
 
 /// Where an `@` mention's file comes from. A mention is held to what the file tools allow: the
@@ -214,7 +225,20 @@ pub(crate) async fn transcribe(
     state: Arc<DaemonState>,
     params: VoiceTranscribeParams,
 ) -> Result<VoiceTranscribeResult, ErrorObject> {
-    let local = state.settings().voice.transcription == VoiceTranscription::Local;
+    let settings = state.settings();
+    let local = crate::voice::runs_locally(&settings);
+    // A provisional pass is served on this machine only, and only when the user turned it on.
+    let partial = params.partial;
+    if partial.is_some() && !crate::voice::partials_on(&settings.voice) {
+        return Err(ErrorObject::new(
+            codes::INVALID_PARAMS,
+            "live transcripts are off: they need voice.partials = \"on\" and local transcription",
+        ));
+    }
+    let language = crate::voice::dictation_language(&settings.voice.language).map(str::to_string);
+    if local {
+        crate::voice::check_language(&settings.voice.local, language.as_deref())?;
+    }
     let media = if local {
         None
     } else {
@@ -251,14 +275,40 @@ pub(crate) async fn transcribe(
     }
     let name = imperium_media::recording_name(&params.mime);
     let text = match media {
-        Some(media) => media
-            .transcribe_bytes(&reqwest::Client::new(), audio, name)
-            .await
-            .map_err(|error| ErrorObject::new(codes::INTERNAL_ERROR, error.to_string()))?,
-        None => crate::voice::transcribe(&state, audio, name).await?,
+        Some(media) => {
+            // The gate sees the endpoint as it is configured now, and hands out the only client
+            // the audio may be sent with.
+            let endpoint = state
+                .settings()
+                .media
+                .transcription
+                .as_ref()
+                .map(|t| t.endpoint.clone());
+            let (Some(endpoint), Some(service)) = (endpoint, media.transcription.as_ref()) else {
+                return Err(ErrorObject::new(
+                    codes::INVALID_PARAMS,
+                    "speech-to-text is not set up",
+                ));
+            };
+            let http = crate::voice_consent::gate(
+                state.data_dir(),
+                &endpoint,
+                &service.base_url,
+                VoiceKind::Audio,
+            )?;
+            media
+                .transcribe_bytes(&http, audio, name, language.as_deref())
+                .await
+                .map_err(|error| ErrorObject::new(codes::INTERNAL_ERROR, error.to_string()))?
+        }
+        None => {
+            crate::voice::transcribe(&state, audio, name, language.as_deref(), partial.is_some())
+                .await?
+        }
     };
     Ok(VoiceTranscribeResult {
         text: text.trim().to_string(),
+        partial,
     })
 }
 

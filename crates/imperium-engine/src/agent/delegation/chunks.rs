@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::agent::*;
 
 use super::task::{Abandonment, run_subagent};
@@ -22,6 +24,9 @@ impl Agent {
             model: model.spec.clone(),
             title: crate::title::task_title(None, &shown),
             at_ms: Some(imperium_api::time::unix_ms()),
+            profile: None,
+            effort: None,
+            parent_id: Some(self.id.clone()),
         });
         let mut agent = Agent::new(
             task_id.clone(),
@@ -46,7 +51,7 @@ impl Agent {
                 None => None,
             };
             let brief = brief.await;
-            run_subagent(agent, brief, Some(spawned), false).await
+            Box::pin(run_subagent(agent, brief, Some(spawned), false)).await
         }));
         (task_id, handle)
     }
@@ -74,12 +79,15 @@ impl Agent {
 
     /// The window a local server's own refusal reported for `model`, if this agent has had one
     /// and the runtime still plans the window it did then (a restart with a new pool starts
-    /// afresh).
+    /// afresh). For a hosted model, the window its provider reported, kept for the session.
     pub(in crate::agent) fn learned_for(&self, model: &ResolvedModel) -> Option<u64> {
+        if !model.local {
+            return self.hosted_windows.get(&model.spec).copied();
+        }
         let planned = self.planned_for(model);
         self.learned_window
             .as_ref()
-            .filter(|(id, _, then)| model.local && *id == model.model && *then == planned)
+            .filter(|(id, _, then)| *id == model.model && *then == planned)
             .map(|(_, window, _)| *window)
     }
 
@@ -126,6 +134,19 @@ impl Agent {
         handle_message(&id, &text)
     }
 
+    /// What a message `text` would add to the conversation, storing nothing: the handle and
+    /// outline [`Agent::guard_input`] gives an input the native loop keeps out, else the text.
+    /// A harness's own turn does not guard its input, so there it is the text.
+    pub(in crate::agent) fn as_it_joins<'a>(&self, text: &'a str, window: u64) -> Cow<'a, str> {
+        let harness = self.ratio.is_some()
+            || (self.id == ROOT_AGENT && lock(&self.shared.ratio_harness).is_some());
+        if harness || !self.fills_window(text, window) {
+            return Cow::Borrowed(text);
+        }
+        // An id as long as the store's, so the estimate is that of the real handle.
+        Cow::Owned(handle_message("a0000-0000", text))
+    }
+
     /// Whether `text` is past the share of the window that makes it an artefact: only the root
     /// can chunk, so only its inputs are.
     fn fills_window(&self, text: &str, window: u64) -> bool {
@@ -165,8 +186,11 @@ impl Agent {
         if !spill::worth_saving(dir, &output, threshold) {
             return output;
         }
-        match spill::save(dir, &name, &output) {
-            Ok(path) => spill::notice(&path, &output, threshold),
+        // What is saved is read again by lines, which say nothing of where they come from.
+        let arguments = effective_call(call).function.arguments.clone();
+        let saved = crate::hosted::settled(&name, &arguments, &output);
+        match spill::save(dir, &name, &saved) {
+            Ok(path) => spill::notice(&path, &saved, threshold),
             Err(error) => {
                 tracing::warn!(%error, tool = %name, "could not save a large tool result");
                 output
@@ -199,7 +223,31 @@ impl Agent {
                 args.artefact_id
             ));
         };
-        let (model, user_chose_model) = self.chunk_model()?;
+        let (routed, mut user_chose_model) = self.chunk_model()?;
+        // The harness's spawn hook is asked once, for all the chunk agents of the call.
+        let hooked = self.ask_spawn_hook(super::hooked::Routed {
+            brief: &args.brief,
+            role: "leaf",
+            requested: "",
+            model: routed.clone(),
+            explicit: user_chose_model,
+            request: TaskRequest {
+                named: None,
+                tier: Tier::default(),
+                location: None,
+                tags: &[],
+                session: Some(&self.shared.session_id),
+                needs_tools: false,
+                deadline_s: None,
+            },
+            floor: Tier::Basic,
+            tokens: None,
+        })?;
+        for message in hooked.notes {
+            self.emit(SessionEvent::Notice { message });
+        }
+        let model = hooked.model;
+        user_chose_model &= model.spec == routed.spec;
         self.refuse_hosted_if_labelled(&model)?;
         let window = self.known_window(&model);
         // A chunk must leave the chunk agent room for its brief and its answer.
@@ -214,7 +262,11 @@ impl Agent {
         };
         let chunks = artefacts::split(&text, chunk_tokens);
         let total = chunks.len();
+        let reducer = args.reduce.as_deref().is_some_and(|r| !r.trim().is_empty());
+        let agents = total + usize::from(reducer);
+        self.turn_spawns.admit(agents)?;
         self.reserve_chunks(total)?;
+        self.turn_spawns.count(agents);
         let artefact = args.artefact_id;
         let mut started = Vec::new();
         for (index, chunk) in chunks.into_iter().enumerate() {

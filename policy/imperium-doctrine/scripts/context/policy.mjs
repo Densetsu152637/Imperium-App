@@ -71,7 +71,7 @@ function safeFile(meta) {
   return !meta || (meta.isFile() && meta.nlink === 1 && owned(meta));
 }
 
-function safeDirectory(dir, create) {
+function safeDirectory(dir, create, reportPermissionFailure) {
   const { root } = path.parse(dir);
   let current = root;
   // Create one segment at a time to reject symlinks before touching their targets.
@@ -89,7 +89,14 @@ function safeDirectory(dir, create) {
       return false;
     }
   }
-  return process.platform !== 'win32' || privateWindowsDirectory(dir);
+  if (process.platform !== 'win32') return true;
+  return privateWindowsDirectory(dir, (status) => {
+    if (status === 'private') return;
+    const reason = status === 'timeout'
+      ? 'the Windows permissions check timed out.'
+      : 'Windows could not verify private index permissions.';
+    reportPermissionFailure?.(`Doctrine skipped output indexing because ${reason}`);
+  });
 }
 
 function contains(parent, candidate) {
@@ -205,8 +212,8 @@ function pruneExpired(dir, claims, now) {
   }
 }
 
-function locateScope(dir, key, create) {
-  if (!safeDirectory(dir, create)) return null;
+function locateScope(dir, key, create, reportPermissionFailure) {
+  if (!safeDirectory(dir, create, reportPermissionFailure)) return null;
   const file = databaseFile(dir, key);
   const meta = stats(file);
   if ((!create && !meta) || !safeFile(meta) || !safeSidecars(file)) return null;
@@ -227,8 +234,11 @@ function locateScope(dir, key, create) {
   return { file, key };
 }
 
-/** Resolve an isolated scope. Capture may create the private directory and prune stale rows. Unsafe storage returns null. */
-export function resolveScope(input, env = process.env, host = 'codex', { create = true } = {}) {
+/**
+ * Resolve an isolated scope. Capture may create the private directory and prune stale rows.
+ * Unsafe storage returns null. The optional reporter receives a fixed Windows permissions warning.
+ */
+export function resolveScope(input, env = process.env, host = 'codex', { create = true, reportPermissionFailure } = {}) {
   if (disabled(env) || !HOSTS.has(host) || !identity(input?.session_id)) return null;
   const agent = input.agent_id ?? '';
   if (agent !== '' && !identity(agent)) return null;
@@ -238,7 +248,7 @@ export function resolveScope(input, env = process.env, host = 'codex', { create 
     const dir = indexRoot(env, host);
     if (!dir || insideWorkspace(cwd, dir)) return null;
     const key = createHash('sha256').update(JSON.stringify([host, input.session_id, agent, cwd])).digest('hex');
-    return locateScope(dir, key, create);
+    return locateScope(dir, key, create, reportPermissionFailure);
   });
   return located.ok ? located.value : null;
 }

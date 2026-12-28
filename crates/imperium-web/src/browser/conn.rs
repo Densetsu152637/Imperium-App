@@ -14,9 +14,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
-use super::log_tail;
+use super::diagnostics::{self, Log};
+use super::screencast::Slot;
+use super::{fetch_guard, log_tail};
 use crate::cdp::{Pipe, PipeSender};
 
 /// Downloads the browser reported and nobody has taken yet; the oldest go first when a page
@@ -57,6 +59,16 @@ struct Shared {
     /// which debugger session, the numeric id, the frame, the world's name and the id that is
     /// never reused.
     contexts: Mutex<Vec<Context>>,
+    /// Who may load what, and where the events that need an answer go (once guarding began).
+    guards: Mutex<fetch_guard::State>,
+    events: Mutex<Option<mpsc::UnboundedSender<Value>>>,
+    /// The screencasts that are running, by the tab's debugger session.
+    casts: Mutex<Vec<(String, Arc<Slot>)>>,
+    /// Where the console and request events of a tab go (`browser.diagnostics`), by its
+    /// debugger session, with the tab's label.
+    diagnostics: Mutex<Vec<(String, u32, Log)>>,
+    /// Frames taken in for a running screencast.
+    frames: AtomicU64,
 }
 
 /// An execution context a tab reported.
@@ -114,6 +126,22 @@ impl Conn {
         })
     }
 
+    pub(crate) fn guards(&self) -> &Mutex<fetch_guard::State> {
+        &self.shared.guards
+    }
+
+    /// Starts answering pauses and guarding targets; false when that had already begun.
+    pub(crate) fn start_guarding(self: &Arc<Self>) -> bool {
+        let mut events = locked(&self.shared.events);
+        if events.is_some() {
+            return false;
+        }
+        let (sender, receiver) = mpsc::unbounded_channel();
+        *events = Some(sender);
+        tokio::spawn(fetch_guard::run(Arc::downgrade(self), receiver));
+        true
+    }
+
     pub(crate) fn log_path(&self) -> &Path {
         &self.log_path
     }
@@ -152,10 +180,51 @@ impl Conn {
             .unwrap_or_default()
     }
 
+    /// Keeps the events of tab `tab`, on debugger session `session`, in its browser's `log`.
+    pub(crate) fn watch_diagnostics(&self, session: &str, tab: u32, log: Log) {
+        let mut watched = locked(&self.shared.diagnostics);
+        watched.retain(|(known, ..)| known != session);
+        if watched.len() >= ATTACHED_SESSIONS {
+            watched.remove(0);
+        }
+        watched.push((session.to_string(), tab, log));
+    }
+
     /// Forgets what attached under a tab's session, which has ended; frames that attach later
     /// under it are ignored.
     pub(crate) fn forget_attached(&self, session: &str) {
         locked(&self.shared.attached).retain(|(known, _)| known != session);
+        locked(&self.shared.diagnostics).retain(|(known, ..)| known != session);
+    }
+
+    /// Where the screencast frames of a tab go from now on; one already there is ended.
+    pub(crate) fn cast(&self, session: &str) -> Arc<Slot> {
+        let slot = Arc::new(Slot::default());
+        let mut casts = locked(&self.shared.casts);
+        casts.retain(|(known, old)| {
+            if known == session {
+                old.end();
+            }
+            known != session
+        });
+        casts.push((session.to_string(), Arc::clone(&slot)));
+        if self.closed() {
+            slot.end();
+        }
+        slot
+    }
+
+    /// Forgets a screencast; false if another one has taken its tab over.
+    pub(crate) fn uncast(&self, session: &str, slot: &Arc<Slot>) -> bool {
+        let mut casts = locked(&self.shared.casts);
+        let before = casts.len();
+        casts.retain(|(known, other)| known != session || !Arc::ptr_eq(other, slot));
+        casts.len() < before
+    }
+
+    #[cfg(test)]
+    pub(crate) fn frames_taken_in(&self) -> u64 {
+        self.shared.frames.load(Ordering::SeqCst)
     }
 
     /// Whether the browser closed the pipe.
@@ -297,6 +366,7 @@ impl Drop for LiveGuard {
 /// Reads the browser's messages: answers go to their callers, downloads are kept. Ends when the
 /// browser closes the pipe or the connection is dropped.
 async fn read_loop(mut pipe: Pipe, shared: Arc<Shared>, mut stopped: oneshot::Receiver<()>) {
+    let sender = pipe.sender();
     loop {
         let frame = tokio::select! {
             frame = pipe.next() => frame,
@@ -309,6 +379,24 @@ async fn read_loop(mut pipe: Pipe, shared: Arc<Shared>, mut stopped: oneshot::Re
         let Ok(value) = serde_json::from_slice::<Value>(&frame) else {
             continue;
         };
+        let method = value["method"].as_str().unwrap_or_default();
+        if matches!(
+            method,
+            "Fetch.requestPaused" | "Target.attachedToTarget" | "Target.detachedFromTarget"
+        ) {
+            let delivered = locked(&shared.events)
+                .as_ref()
+                .is_some_and(|events| events.send(value.clone()).is_ok());
+            // A pause nothing will answer is failed. Id 0 is no call's, so its answer is let go.
+            if !delivered && method == "Fetch.requestPaused" {
+                let _ = sender.send(&json!({
+                    "id": 0,
+                    "sessionId": value["sessionId"],
+                    "method": "Fetch.failRequest",
+                    "params": fetch_guard::fail(&value["params"]["requestId"]),
+                }));
+            }
+        }
         if let Some(id) = value["id"].as_u64() {
             let waiter = locked(&shared.pending).remove(&id);
             if let Some(waiter) = waiter {
@@ -321,6 +409,15 @@ async fn read_loop(mut pipe: Pipe, shared: Arc<Shared>, mut stopped: oneshot::Re
                     None => Ok(value["result"].clone()),
                 };
                 let _ = waiter.reply.send(answer);
+            }
+        } else if value["method"] == "Page.screencastFrame" {
+            let casts = locked(&shared.casts);
+            let slot = casts
+                .iter()
+                .find(|(known, _)| value["sessionId"].as_str() == Some(known.as_str()));
+            if let Some((_, slot)) = slot {
+                slot.push(&value["params"]);
+                shared.frames.fetch_add(1, Ordering::SeqCst);
             }
         } else if value["method"] == "Target.attachedToTarget" {
             if let (Some(parent), Some(target)) = (
@@ -374,6 +471,14 @@ async fn read_loop(mut pipe: Pipe, shared: Arc<Shared>, mut stopped: oneshot::Re
             if let Some(session) = value["sessionId"].as_str() {
                 locked(&shared.contexts).retain(|context| context.session != session);
             }
+        } else if let Some(method) = value["method"].as_str()
+            && diagnostics::kept(method)
+        {
+            let session = value["sessionId"].as_str().unwrap_or_default();
+            let watched = locked(&shared.diagnostics);
+            if let Some((_, tab, log)) = watched.iter().find(|(known, ..)| known == session) {
+                locked(log).event(*tab, method, &value["params"]);
+            }
         } else if value["method"] == "Browser.downloadWillBegin" {
             let mut downloads = locked(&shared.downloads);
             downloads.push((Instant::now(), value["params"].clone()));
@@ -383,6 +488,10 @@ async fn read_loop(mut pipe: Pipe, shared: Arc<Shared>, mut stopped: oneshot::Re
         }
     }
     shared.closed.store(true, Ordering::SeqCst);
+    drop(locked(&shared.events).take());
+    for (_, slot) in locked(&shared.casts).iter() {
+        slot.end();
+    }
     let waiting: Vec<Waiter> = locked(&shared.pending).drain().map(|(_, w)| w).collect();
     for waiter in waiting {
         let _ = waiter.reply.send(Err("the browser closed".into()));

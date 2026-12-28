@@ -68,6 +68,7 @@ export const commandListings = (ctx: CommandCtx) => {
       title: sessionTitle(session),
       model: session.summary.model,
       archived: session.summary.archived,
+      imported: !!session.summary.imported_from,
       pinned: session.summary.pinned,
     },
     environments: envs.environments,
@@ -75,7 +76,7 @@ export const commandListings = (ctx: CommandCtx) => {
     localModels: data.localModels?.models ?? [],
     modelMarks: settings.modelMarks,
     panels: panelRows(ctx),
-    approvalsWaiting: approvalCounts(data.approvals).waiting,
+    approvalsWaiting: approvalCounts(data.approvals, store.sessions).waiting,
     // Saved servers belong to the desktop app; a browser preview has no such pane.
     settingsSections: insideTauri() ? SETTINGS_SECTIONS : SETTINGS_SECTIONS.filter(({ id }) => id !== SERVERS_SECTION.id),
     theme: resolvedTheme(settings.theme),
@@ -113,14 +114,13 @@ const sessionHandlers = ({ state, actions, workspace }: CommandCtx) => {
 const windowHandlers = ({ state, openPanel, goToApprovals, startTour }: CommandCtx) => {
   const { layout, updates } = state;
   const { settings, updateSettings } = state.settingsModel;
-  const { setSettingsRequest, setShowSettings, setShowConnectors, setShowPlugins, setModelDialog, openLocalModels, setShowModelBrowser } = state.overlays;
+  const { setSettingsRequest, setShowSettings, setShowExtensions, setModelDialog, openLocalModels, setShowModelBrowser } = state.overlays;
   return {
     openSettings: (section?: string) => {
       setSettingsRequest(section ? { section } : null);
       setShowSettings(true);
     },
-    openConnectors: () => setShowConnectors(true),
-    openPlugins: () => setShowPlugins(true),
+    openExtensions: () => setShowExtensions(true),
     configureModels: () => setModelDialog({ tab: "table" }),
     openLocalModels,
     openModelBrowser: () => setShowModelBrowser(true),

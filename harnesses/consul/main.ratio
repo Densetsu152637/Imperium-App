@@ -1,9 +1,12 @@
 meta {
   name: "consul",
-  version: "0.1.0",
+  version: "0.2.0",
   description: "Consul, Imperium's critic: reviews a plan, a diff or a report with separate critique methods, each in its own frame",
 }
 
+// Harness language: the package offers no tool of its own (the engine's and MCP tools stay
+// named), states no `obligation`, and no file of it is Lite (it runs methods in parallel).
+//
 // Consul is one model, Princeps, behind a harness that supplies what a critic needs: a
 // fresh frame per method, checks that rest on tools rather than the model's word, and a debate
 // against the strongest rival. The read-only critic never does the work; a takeover after
@@ -42,6 +45,19 @@ pub const FALLBACK_WINDOW = 8192
 
 /// How many method frames run at once.
 const METHOD_WIDTH = 4
+
+/// How many method frames run at once on the frame's model: `METHOD_WIDTH`, and one at a time when
+/// Imperium does not know the model's window. A call to such a model has no reply limit, so it holds
+/// all the budget left until it answers, and a method frame opened meanwhile gets none of it and is
+/// refused. Those calls wait for one another anyway, so nothing is lost by it.
+fn method_width() -> Int {
+  if let Ok { value } = result(|| model.current()) {
+    if value.window != none {
+      return METHOD_WIDTH
+    }
+  }
+  1
+}
 
 /// The temperature of a method's second try. At 0.0 a small model can fall into a loop that
 /// repeats the same malformed reply, so a method that failed is asked again a little warmer.
@@ -88,6 +104,7 @@ pub harness consul(
   persona: Bool = true,
   only: [Method]? = none,
   light: Bool = false,
+  skip: Method? = none,
 ) -> ConsulCritique
   with {
     model: PRINCEPS,
@@ -107,7 +124,7 @@ pub harness consul(
   // A report is shown with its structured result block parsed.
   let shown = if kind is report { report_artifact(artifact) } else { artifact }
   let f = features(shown)
-  let methods = narrowed(triage(kind, f, prior != none, can), only)
+  let methods = without(narrowed(triage(kind, f, prior != none, can), only), skip)
   for why in skipped(kind, methods, f, can) {
     log.info("consul skipped {why}")
   }
@@ -121,7 +138,8 @@ pub harness consul(
   // improvements (`advisory`): its loss changes no verdict, so it is logged and named in the summary,
   // and the critique stays complete.
   let first = [x for x in methods if not (x is delta)]
-  let settled = par_map_settled(first, |x: Method| if light { timeout(METHOD_TIME, || run(x, b)) } else { run(x, b) }, limit: METHOD_WIDTH)
+  let width = method_width()
+  let settled = par_map_settled(first, |x: Method| if light { timeout(METHOD_TIME, || run(x, b)) } else { run(x, b) }, limit: width)
   var found: [Finding] = []
   var dropped = 0
   var gone: [Method] = []
@@ -145,7 +163,7 @@ pub harness consul(
       },
     }
   }
-  let second = par_map_settled(again, |x: Method| if light { timeout(METHOD_TIME, || rerun(x, b)) } else { rerun(x, b) }, limit: METHOD_WIDTH)
+  let second = par_map_settled(again, |x: Method| if light { timeout(METHOD_TIME, || rerun(x, b)) } else { rerun(x, b) }, limit: width)
   for (x, r) in list.zip(again, second) {
     match r {
       Ok { value } => {
@@ -235,6 +253,41 @@ fn narrowed(chosen: [Method], only: [Method]?) -> [Method] {
     }
   }
   chosen
+}
+
+/// The chosen methods but the skipped one, which only the headless `@turn` entry ever names.
+fn without(chosen: [Method], skip: Method?) -> [Method] {
+  if let s = skip {
+    return [x for x in chosen if not list.contains([s], x)]
+  }
+  chosen
+}
+
+/// The method the `skip_method` setting of `user:consul` names, from the user's own configuration
+/// (eval H2b). Delta review cannot be skipped. A name that is none of these fails the run, so a
+/// misspelt one never passes for a measurement.
+fn skip_setting() -> Method? {
+  let s = text.trim(meta.setting("skip_method").unwrap_or(""))
+  if s == "" {
+    return none
+  }
+  let skippable: [{ name: Str, method: Method }] = [
+    { name: "critical_questions", method: Method.critical_questions },
+    { name: "warrant", method: Method.warrant },
+    { name: "defeaters", method: Method.defeaters },
+    { name: "counter_model", method: Method.counter_model },
+    { name: "reproduce", method: Method.reproduce },
+    { name: "grounding", method: Method.grounding },
+    { name: "rivals", method: Method.rivals },
+    { name: "coherence", method: Method.coherence },
+    { name: "granularity", method: Method.granularity },
+    { name: "precedent", method: Method.precedent },
+  ]
+  if let entry = list.find(skippable, |e| e.name == s) {
+    return entry.method
+  }
+  let names = text.join([e.name for e in skippable], ", ")
+  raise fail("consul_skip_method", "`skip_method` names no method of Consul: \"{s}\"; it takes one of {names}")
 }
 
 /// What the summary says about findings whose own quote refuted them (`think.verify`), so a drop
@@ -446,19 +499,21 @@ pub fn reply_text(c: ConsulCritique) -> Untrusted<Str> {
 
 /// Consul as a root harness, for headless runs (eval H2): one turn is one review, and the reply
 /// is the critique as one JSON object in the format of `consul/schema.py`. The persona is on
-/// unless the headless task's `persona` field is false.
+/// unless the headless task's `persona` field is false. The `skip_method` setting leaves one method
+/// out, here only: no review that gates real work reads it.
 @turn
 pub harness turn(turn: Turn) -> Reply
   with { context: main }
 {
   let conv = context.main()
   context.append_turn(conv, turn)
+  let skip = skip_setting()
   let req = parse_request(turn.message)
   let persona = if let t = eval.task() { json.get(t.raw, "/persona") != json.parse("false") } else { true }
   eval.label("consul_persona", if persona { "on" } else { "off" })
   let window = model.window(PRINCEPS).unwrap_or(FALLBACK_WINDOW)
   let light = on_local(PRINCEPS)
-  let c = consul(req.artifact, req.kind, req.goals, sources: req.sources, persona: persona, light: light) with { budget: review_budget(window), thinking: { off: light } }
+  let c = consul(req.artifact, req.kind, req.goals, sources: req.sources, persona: persona, light: light, skip: skip) with { budget: review_budget(window), thinking: { off: light } }
   if not list.is_empty(c.failed) {
     // An incomplete review is a failed run, never an answer to score (the H2 runner counts it in
     // tasks_failed).
@@ -620,6 +675,37 @@ test "the persona slot reaches every model-pass method's prompt" {
   eval.script_tool("web_search", [{ ok: true, text: "[]" }])
   let off = consul(req.artifact, req.kind, req.goals, sources: req.sources, persona: false)
   assert(not list.any(off.findings, _.impact == "Marker."), "no request held the persona text")
+}
+
+/// Like `script_quiet`, but no request matches two different replies: `ratio test` refuses that
+/// in concurrent methods, which `script_quiet` leaves to the scripted-host tests.
+fn script_quiet_per_method() -> [ScriptedReply] {
+  let empty = json.parse(r"""{"findings": []}""")
+  [
+    { when: "Copy out what can be re-checked", json: json.parse(r"""{"arithmetic": []}""") },
+    { when: "Copy out each claim in the artifact that cites a URL", json: json.parse(r"""{"claims": []}""") },
+    { when: "Name the strongest alternative", text: "none" },
+    { when: "Write one web search query", text: "dual write migration experience" },
+    { when: "for each step or claim, what kind of", json: empty },
+    { when: "does a rule actually license", json: empty },
+    { when: "what defeats the artifact's conclusions", json: empty },
+    { when: "in what concrete situation does this fail", json: empty },
+    { when: "which steps or claims rest only", json: empty },
+    { when: "is each step small enough", json: empty },
+    { when: "when others tried this approach", json: empty },
+  ]
+}
+
+test "a skipped method does not run and every other triaged one does" {
+  eval.script_model(script_quiet_per_method())
+  eval.script_tool("web_search", [{ when: json.parse(r"""{"query": "dual write migration experience"}"""), ok: true, text: "[]" }])
+  let req = fixture_request("h2-plan-clean")
+  let all = consul(req.artifact, req.kind, req.goals, sources: req.sources)
+  eval.script_model(script_quiet_per_method())
+  eval.script_tool("web_search", [{ when: json.parse(r"""{"query": "dual write migration experience"}"""), ok: true, text: "[]" }])
+  let c = consul(req.artifact, req.kind, req.goals, sources: req.sources, skip: Method.warrant)
+  assert_eq(c.methods, [x for x in all.methods if not (x is warrant)])
+  assert(list.any(all.methods, _ is warrant), "it was triaged")
 }
 
 test "a delta review keeps standing findings and never reuses a resolved id" {

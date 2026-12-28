@@ -13,7 +13,8 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use imperium_api::{
-    Effort, LocalLease, LocalModels, LocalRequest, Pricing, Priority, Usage, holder,
+    BillingCurrency, Charged, Effort, LocalLease, LocalModels, LocalRequest, Pricing, Priority,
+    Usage, holder,
 };
 use imperium_engine::ResolvedModel;
 use imperium_local::supervisor::Supervisor;
@@ -21,10 +22,13 @@ use imperium_models::{DataLines, ReasoningStyle, stream_failure};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
+use self::resend::answer;
 use super::error::ApiError;
 use super::{ApiState, models};
 use crate::DaemonState;
 use crate::budgets::{self, CallUsage, SOURCE_API};
+
+mod resend;
 
 /// Request fields relayed to the model server as the client sent them. Everything else is
 /// dropped: the server-specific fields of llama.cpp (such as `id_slot` or `grammar`) are the
@@ -87,6 +91,7 @@ async fn handle(api: &ApiState, body: &[u8]) -> Result<Response, ApiError> {
         .ok_or_else(|| ApiError::invalid("The body must be a JSON object."))?;
     let (served, resolved) = resolve_request(&daemon, request)?;
     let options = RequestOptions::parse(request)?;
+    let mut cloud = CloudCall::hold(&daemon, api, request, &resolved, options.client_cap)?;
     let prompt_estimate = estimate_tokens(
         request.get("messages").unwrap_or(&Value::Null),
         request.get("tools").unwrap_or(&Value::Null),
@@ -98,43 +103,47 @@ async fn handle(api: &ApiState, body: &[u8]) -> Result<Response, ApiError> {
         prompt_tokens: u64::from(prompt_estimate),
         completion_tokens: options.client_cap.unwrap_or(DEFAULT_REPLY_RESERVE),
         cached_tokens: 0,
+        cache_write_tokens: 0,
         charged: None,
         cost_unknown: false,
+    };
+    // A Cloud call is admitted at its worst case, which the hard caps hold too.
+    let cost = match &cloud {
+        Some(cloud) => crate::cloud::caps::held(&daemon, cloud.hold) as f64 / 1_000_000.0,
+        None => resolved
+            .pricing
+            .map_or(0.0, |pricing| pricing.cost_usd(&expected)),
     };
     let reservation = budgets::reserve_api_call(
         &daemon,
         &served.id,
         expected.prompt_tokens + expected.completion_tokens,
-        resolved
-            .pricing
-            .map_or(0.0, |pricing| pricing.cost_usd(&expected)),
+        cost,
     )
-    .map_err(ApiError::budget)?;
-    let (base_url, api_key, lease) = if resolved.local {
-        let lease = take_slot(&daemon, api, &resolved, prompt_estimate).await?;
-        (lease.base_url.clone(), None, Some(lease))
+    .map_err(|stop| {
+        // Nothing is sent, so nothing stays held.
+        if let Some(cloud) = cloud.take() {
+            crate::cloud::caps::release(&daemon, cloud.hold, Some(0));
+        }
+        ApiError::budget(stop)
+    })?;
+    let lease = if resolved.local {
+        Some(take_slot(&daemon, api, &resolved, prompt_estimate).await?)
     } else {
-        (
-            resolved.endpoint.base_url.clone(),
-            resolved.endpoint.api_key.clone(),
-            None,
-        )
+        None
     };
-    let upstream = prepare_upstream(
+    let outgoing = Outgoing {
+        api,
         request,
-        &resolved,
-        &options,
-        lease.as_ref(),
-        &base_url,
-        options.effort.is_some() && daemon.model_reasons(&served.id),
-    );
-    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
-    let mut sending = api.http.post(url).json(&upstream);
-    if let Some(key) = &api_key {
-        sending = sending.bearer_auth(key);
-    }
+        resolved: &resolved,
+        options: &options,
+        reasons: options.effort.is_some() && daemon.model_reasons(&served.id),
+        cloud: cloud
+            .as_ref()
+            .map(|cloud| (cloud.request_id.clone(), cloud.max_tokens)),
+    };
     // From here the call counts, whether it ends or the client goes away first (see `Call`).
-    let call = Call {
+    let mut call = Call {
         local: resolved
             .local
             .then(|| {
@@ -152,10 +161,102 @@ async fn handle(api: &ApiState, body: &[u8]) -> Result<Response, ApiError> {
         finished: AtomicBool::new(false),
         _reservation: reservation,
         _permit: permit,
+        hold: cloud.map(|cloud| cloud.hold),
     };
     let limit = start_limit(&call.daemon, &resolved);
-    let response = begin(&call, limit, sending.send()).await?;
+    let (response, lease) = answer(&mut call, &outgoing, limit, lease).await?;
     relay_response(call, response, lease, options).await
+}
+
+/// The request as it goes to the model's server, which may be asked twice ([`answer`]).
+struct Outgoing<'a> {
+    api: &'a ApiState,
+    request: &'a Map<String, Value>,
+    resolved: &'a ResolvedModel,
+    options: &'a RequestOptions,
+    /// The model takes the effort the client asked for.
+    reasons: bool,
+    /// For an Imperium Cloud call: its request id and the reply cap it was held for.
+    cloud: Option<(String, u32)>,
+}
+
+/// What an Imperium Cloud call is sent with, its worst case held under the hard caps.
+struct CloudCall {
+    request_id: String,
+    max_tokens: u32,
+    hold: u64,
+}
+
+impl CloudCall {
+    /// Numbers and holds a call to an Imperium Cloud model; `None` for any other model. Nothing
+    /// is sent unless the stored key goes to the Imperium host.
+    fn hold(
+        daemon: &DaemonState,
+        api: &ApiState,
+        request: &Map<String, Value>,
+        resolved: &ResolvedModel,
+        client_cap: Option<u64>,
+    ) -> Result<Option<Self>, ApiError> {
+        if resolved.kind != imperium_config::IMPERIUM_KIND {
+            return Ok(None);
+        }
+        imperium_api::cloud_host::check(&resolved.endpoint.base_url)
+            .map_err(|refusal| ApiError::unavailable(refusal.message().to_string()))?;
+        // Two bytes to a token errs on the large side; the caps bound it by the context window.
+        let bytes: usize = ["messages", "tools", "response_format"]
+            .iter()
+            .filter_map(|key| request.get(*key))
+            .map(|value| value.to_string().len())
+            .sum();
+        // Each API call is its own "session" for the per-session cap.
+        let session = format!("{SOURCE_API}:{}", api.next_request());
+        let held = crate::cloud::caps::reserve(
+            daemon,
+            &session,
+            &resolved.spec,
+            (bytes / 2) as u64,
+            client_cap.map(|cap| u32::try_from(cap).unwrap_or(u32::MAX)),
+        )
+        .map_err(ApiError::budget)?;
+        let (Some(hold), Some(max_tokens)) = (held.hold, held.max_tokens) else {
+            return Err(ApiError::unavailable(
+                "This Imperium Cloud model cannot be held against the caps.".to_string(),
+            ));
+        };
+        Ok(Some(Self {
+            request_id: imperium_models::new_request_id().as_str().to_string(),
+            max_tokens,
+            hold,
+        }))
+    }
+}
+
+impl Outgoing<'_> {
+    /// To the server of the slot `lease`, or to the model's endpoint without one.
+    fn on(&self, lease: Option<&LocalLease>) -> reqwest::RequestBuilder {
+        let endpoint = &self.resolved.endpoint;
+        let base_url = lease.map_or(&endpoint.base_url, |lease| &lease.base_url);
+        let mut upstream = prepare_upstream(
+            self.request,
+            self.resolved,
+            self.options,
+            lease,
+            base_url,
+            self.reasons,
+        );
+        if let Some((_, max_tokens)) = &self.cloud {
+            upstream["max_tokens"] = json!(max_tokens);
+        }
+        let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+        let mut sending = self.api.http.post(url).json(&upstream);
+        if let Some((request_id, _)) = &self.cloud {
+            sending = sending.header(imperium_cloud_client::policy::REQUEST_ID_HEADER, request_id);
+        }
+        match endpoint.api_key.as_ref().filter(|_| lease.is_none()) {
+            Some(key) => sending.bearer_auth(key),
+            None => sending,
+        }
+    }
 }
 
 fn resolve_request(
@@ -186,14 +287,12 @@ fn resolve_request(
     daemon
         .check_selectable(&resolved)
         .map_err(ApiError::unavailable)?;
-    // The local API relays with the model's key and no gateway client, so a call to Imperium
-    // Cloud would spend the user's wallet unnumbered and unbooked, for any program holding an
-    // API token. It is refused until the Cloud opt-in exists.
-    if resolved.kind == imperium_config::IMPERIUM_KIND {
-        return Err(ApiError::unavailable(
-            "Imperium Cloud models are not available through the local API: a program holding an API token must not spend the Imperium Cloud wallet. Use a session instead."
-                .to_string(),
-        ));
+    // An API token holder spends the Imperium Cloud wallet only once the user has said so
+    // (`allow_local_api`, set through the gate, in the signed caps).
+    if resolved.kind == imperium_config::IMPERIUM_KIND
+        && !crate::cloud::limits(daemon).allow_local_api
+    {
+        return Err(ApiError::unavailable(models::CLOUD_NOT_ALLOWED.to_string()));
     }
     let wants_tools = request
         .get("tools")
@@ -296,18 +395,6 @@ async fn relay_response(
     lease: Option<LocalLease>,
     options: RequestOptions,
 ) -> Result<Response, ApiError> {
-    let status = response.status();
-    if !status.is_success() {
-        call.abandon();
-        let text = response.text().await.unwrap_or_default();
-        let recovery = lease
-            .as_ref()
-            .and_then(|lease| lease.failure_reporter.as_ref())
-            .filter(|_| status.is_server_error())
-            .and_then(|report| report(&text));
-        let detail = recovery.unwrap_or_else(|| failure_detail(&text));
-        return Err(ApiError::upstream(status.as_u16(), &detail));
-    }
     if options.streaming {
         return Ok(stream(call, response, lease, options.wants_usage));
     }
@@ -322,7 +409,7 @@ async fn relay_response(
         }
     };
     drop(lease);
-    let usage = read_usage(&answer);
+    let usage = call.read_usage(&answer);
     let reply_chars = answer["choices"]
         .as_array()
         .into_iter()
@@ -395,6 +482,7 @@ async fn take_slot(
         prompt_tokens: Some(prompt_estimate),
         uncapped: false,
         extra_reply: 0,
+        expected_prompt: None,
     };
     local
         .supervisor
@@ -469,6 +557,8 @@ struct Call {
     _reservation: budgets::ApiReservation,
     /// The call's place among the calls in flight.
     _permit: tokio::sync::OwnedSemaphorePermit,
+    /// An Imperium Cloud call's hold under the hard caps.
+    hold: Option<u64>,
 }
 
 impl Drop for Call {
@@ -486,6 +576,33 @@ impl Call {
         self.finished.store(true, Ordering::SeqCst);
     }
 
+    /// Frees the hold of a call the gateway refused. Only a refusal that cannot have been
+    /// charged frees it: a conflict or a server error keeps the worst case.
+    fn refused(&self, status: StatusCode) {
+        if let Some(hold) = self.hold
+            && status.is_client_error()
+            && status != StatusCode::CONFLICT
+        {
+            crate::cloud::caps::release(&self.daemon, hold, Some(0));
+        }
+    }
+
+    /// The usage an answer reports, with the gateway's charge for an Imperium Cloud call (no
+    /// other server's `cost_micro` is believed).
+    fn read_usage(&self, value: &Value) -> Option<Usage> {
+        let mut usage = read_usage(value)?;
+        if self.hold.is_some() {
+            usage.charged = read_charge(&value["usage"]);
+        }
+        Some(usage)
+    }
+
+    /// A call given up is sent once more, with a prompt of `prompt` tokens by the server's count.
+    fn sent_again(&mut self, prompt: u32) {
+        self.prompt_estimate = prompt;
+        self.finished.store(false, Ordering::SeqCst);
+    }
+
     /// Counts the call against the budgets as an `api` call, once, and, for a local model,
     /// records how fast it generated. Without usage from the server, the call counts by
     /// estimate.
@@ -497,9 +614,25 @@ impl Call {
             prompt_tokens: u64::from(self.prompt_estimate),
             completion_tokens: (reply_chars as u64).div_ceil(3),
             cached_tokens: 0,
+            cache_write_tokens: 0,
             charged: None,
             cost_unknown: false,
         });
+        let charged = usage.charged;
+        // With no charge known the hold stays at its worst case.
+        if let Some(hold) = self.hold {
+            crate::cloud::caps::release(&self.daemon, hold, charged.map(|charged| charged.micro));
+        }
+        let (cost_usd, currency) = match charged {
+            Some(charged) => (
+                Some(charged.micro as f64 / 1_000_000.0),
+                Some(match charged.currency {
+                    BillingCurrency::Aud => "AUD".to_string(),
+                    BillingCurrency::Usd => "USD".to_string(),
+                }),
+            ),
+            None => (self.pricing.map(|pricing| pricing.cost_usd(&usage)), None),
+        };
         budgets::record(
             &self.daemon,
             &CallUsage {
@@ -507,8 +640,9 @@ impl Call {
                 source: Some(SOURCE_API.into()),
                 spec: self.id.clone(),
                 tokens: usage.prompt_tokens.saturating_add(usage.completion_tokens),
-                cost_usd: self.pricing.map(|pricing| pricing.cost_usd(&usage)),
-                currency: None,
+                cost_usd,
+                currency,
+                ..Default::default()
             },
             None,
         );
@@ -610,7 +744,7 @@ async fn pump(
                 break 'relay;
             }
             let carries_usage = value.get("usage").is_some_and(|usage| !usage.is_null());
-            if let Some(read) = read_usage(&value) {
+            if let Some(read) = call.read_usage(&value) {
                 usage = Some(read);
             }
             let produced: usize = value["choices"]
@@ -678,6 +812,18 @@ fn text_length(message: &Value) -> usize {
         .sum()
 }
 
+/// The gateway's charge in a `usage` object: `cost_micro` in `currency`.
+fn read_charge(usage: &Value) -> Option<Charged> {
+    Some(Charged {
+        micro: usage["cost_micro"].as_i64()?,
+        currency: match usage["currency"].as_str()? {
+            "AUD" => BillingCurrency::Aud,
+            "USD" => BillingCurrency::Usd,
+            _ => return None,
+        },
+    })
+}
+
 /// The usage a response or stream chunk reports, if it does.
 fn read_usage(value: &Value) -> Option<Usage> {
     let usage = value.get("usage")?.as_object()?;
@@ -685,6 +831,7 @@ fn read_usage(value: &Value) -> Option<Usage> {
     Some(Usage {
         prompt_tokens: usage.get("prompt_tokens").and_then(Value::as_u64)?,
         completion_tokens: count(usage.get("completion_tokens")),
+        cache_write_tokens: 0,
         cached_tokens: count(
             usage
                 .get("prompt_tokens_details")
@@ -796,6 +943,7 @@ mod tests {
                 prompt_tokens: 30,
                 completion_tokens: 5,
                 cached_tokens: 10,
+                cache_write_tokens: 0,
                 charged: None,
                 cost_unknown: false,
             })
@@ -844,6 +992,7 @@ mod tests {
             finished: AtomicBool::new(false),
             _reservation: budgets::reserve_api_call(daemon, "llamacpp:m", 100, 0.0).unwrap(),
             _permit: daemon.openai().try_permit(4).unwrap(),
+            hold: None,
         }
     }
 
@@ -930,5 +1079,26 @@ mod tests {
         );
         assert_eq!(failure_detail(r#"{"error":"nope"}"#), "nope");
         assert_eq!(failure_detail("plain text"), "plain text");
+    }
+}
+
+#[cfg(test)]
+mod charge_tests {
+    use super::*;
+
+    #[test]
+    fn a_charge_needs_an_amount_and_a_known_currency() {
+        let charge = read_charge(&json!({"cost_micro": 1500, "currency": "AUD"})).unwrap();
+        assert_eq!(
+            (charge.micro, charge.currency),
+            (1500, BillingCurrency::Aud)
+        );
+        for unknown in [
+            json!({}),
+            json!({"cost_micro": 1500}),
+            json!({"cost_micro": 1500, "currency": "EUR"}),
+        ] {
+            assert!(read_charge(&unknown).is_none(), "{unknown}");
+        }
     }
 }

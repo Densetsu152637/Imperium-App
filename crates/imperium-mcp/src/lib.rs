@@ -17,6 +17,9 @@ mod tools;
 pub use client::{Client, McpError, PROTOCOL_VERSION, TokenFuture, TokenSource};
 pub use extras::ToolKind;
 pub use sampling::Sampling;
+/// The server Imperium ships. No configuration, project file or plugin may take the name.
+pub const BUILTIN_LOOKUP: &str = "imperium_lookup";
+
 pub use servers::{
     Failed, Launch, McpConnections, McpRuntime, McpServers, McpTool, NEEDS_SIGN_IN, RuntimeStatus,
     ServerSpec, qualified_name,

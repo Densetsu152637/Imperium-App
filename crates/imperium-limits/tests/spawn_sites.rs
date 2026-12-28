@@ -29,17 +29,28 @@ const TEST_PROCESS: &str =
 const TERMINAL: &str = "terminal panes: 68/7";
 const BROWSER: &str = "Unix uses the browser cap unit. Windows adopts the real suspended browser \
      into its job before resume; the suspended pipe-handle holder is never run";
+const CONTAINER_CLIENT: &str = "a container runtime's client: the work runs in the container, \
+     which has its own memory, CPU and pid caps and is removed however its command ends; a unit \
+     would hold the client only. The image check and the removal are one-shots";
+const KEEP_AWAKE: &str = "the system's own sleep inhibitor (caffeinate, systemd-inhibit) with \
+     fixed arguments, not agent-driven; held while an agent works and killed on drop, so a unit \
+     cap must not end it";
 
 const ALLOWED: &[(&str, usize, &str)] = &[
     ("apps/desktop/src-tauri/src/browser.rs", 5, ONE_SHOT),
     ("apps/desktop/src-tauri/src/daemon.rs", 2, USER),
     ("apps/desktop/src-tauri/src/remote_servers/ssh.rs", 2, USER),
     ("apps/desktop/src-tauri/src/reveal.rs", 7, ONE_SHOT),
-    ("crates/imperium-cli/src/autostart.rs", 2, USER),
     ("crates/imperium-cli/src/pack.rs", 1, USER),
     // `stty`, for the keys of `imperium pet` in the user's own terminal.
     ("crates/imperium-cli/src/pet.rs", 1, USER),
     ("crates/imperium-cli/src/remote.rs", 4, USER),
+    // `imperium update` asks each binary it just downloaded for `--version`.
+    (
+        "crates/imperium-cli/src/commands/update/install.rs",
+        2,
+        USER,
+    ),
     ("crates/imperium-client/src/launch.rs", 3, USER),
     (
         "crates/imperium-core/src/autofix/git_fixture.rs",
@@ -52,11 +63,25 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         TEST_FIXTURE,
     ),
     ("crates/imperium-core/src/checkpoints.rs", 1, BUILDS),
+    // `reg.exe`, for the Windows login entry.
+    ("crates/imperium-config/src/autostart.rs", 3, ONE_SHOT),
     ("crates/imperium-core/src/cloud/mod.rs", 4, ONE_SHOT),
     // The type in the signature of the backend that refuses every command.
     ("crates/imperium-core/src/eval/throwaway.rs", 1, BUILDS),
     ("crates/imperium-core/src/extension_install.rs", 1, BUILDS),
     ("crates/imperium-core/src/files/open.rs", 1, ONE_SHOT),
+    ("crates/imperium-core/src/lang/launch.rs", 1, BUILDS),
+    ("crates/imperium-core/src/lang/mod.rs", 1, BUILDS),
+    // Git in the memory history: `safe_git` runs it.
+    ("crates/imperium-core/src/memory_history.rs", 1, BUILDS),
+    // `ioreg` and `xprintidle`, asking how long the user has been idle.
+    ("crates/imperium-core/src/pool/activity.rs", 2, ONE_SHOT),
+    (
+        "crates/imperium-core/src/pool/isolation.rs",
+        4,
+        CONTAINER_CLIENT,
+    ),
+    ("crates/imperium-core/src/pool/result.rs", 1, BUILDS),
     (
         "crates/imperium-core/src/llama_runtime/update.rs",
         1,
@@ -78,6 +103,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ("crates/imperium-github/src/lib.rs", 1, BUILDS),
     ("crates/imperium-github/src/secret.rs", 1, BUILDS),
     ("crates/imperium-ipc/src/inherited_fds.rs", 3, BUILDS),
+    ("crates/imperium-ipc/src/keep_awake.rs", 2, KEEP_AWAKE),
     ("crates/imperium-ipc/src/landlock_exec.rs", 2, BUILDS),
     (
         "crates/imperium-ipc/src/windows/confine/spawn.rs",
@@ -107,6 +133,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ("crates/imperium-pty/src/supervisor.rs", 3, TERMINAL),
     ("crates/imperium-pty/src/terminate.rs", 1, TERMINAL),
     ("crates/imperium-sandbox/src/backend.rs", 1, BUILDS),
+    ("crates/imperium-sandbox/src/container.rs", 1, BUILDS),
     ("crates/imperium-sandbox/src/exec.rs", 2, BUILDS),
     ("crates/imperium-sandbox/src/linux.rs", 3, BUILDS),
     ("crates/imperium-sandbox/src/macos.rs", 2, BUILDS),
@@ -125,6 +152,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ("crates/imperium-script/src/windows/launch.rs", 2, OWN_UNIT),
     ("crates/imperium-tools/src/caps.rs", 1, BUILDS),
     ("crates/imperium-tools/src/caps/groups.rs", 3, BUILDS),
+    ("crates/imperium-tools/src/cas.rs", 1, BUILDS),
     ("crates/imperium-tools/src/confine/linux.rs", 1, BUILDS),
     ("crates/imperium-tools/src/confine/macos.rs", 1, BUILDS),
     ("crates/imperium-tools/src/confine/mod.rs", 2, BUILDS),
@@ -349,4 +377,17 @@ mod tests;
     let _ = std::fs::remove_dir_all(&root);
     assert!(!names.contains(&"gated/tests.rs".to_string()), "{names:?}");
     assert!(names.contains(&"ungated/tests.rs".to_string()), "{names:?}");
+}
+
+/// The review record in docs/05 names every entry with its class or its reason for no cap.
+#[test]
+fn every_listed_site_is_in_the_review_record() {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/05-tools-and-isolation.md");
+    let text = std::fs::read_to_string(docs).unwrap();
+    let missing: Vec<&str> = ALLOWED
+        .iter()
+        .map(|(path, _, _)| *path)
+        .filter(|path| !text.contains(&format!("| `{path}` |")))
+        .collect();
+    assert!(missing.is_empty(), "not in the review record: {missing:?}");
 }

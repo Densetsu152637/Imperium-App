@@ -2,8 +2,9 @@
 # Classify release train PRs, from BASE_REF, HEAD_REF and DIFF_BASE, as GitHub Actions step outputs.
 # `detect-train.sh coverage` prints `light` (a pull request into a release train runs the light
 # checks, whatever it touches or is labelled) and `full` (the train's own pull request into
-# experimental or main runs the full suites, whatever changed). It also prints `protocol`: whether a
-# pull request into a release train touches Rust code or the generated protocol types (or the check
+# experimental or main runs the full suites, whatever changed). It also prints `protocol`: true for
+# that train pull request (only this mode removes the generated types first, so a stale file for a
+# deleted type fails), and whether a pull request into a release train touches Rust code or the generated protocol types (or the check
 # itself), so CI regenerates them with imperium-protocol's tests and compares; a diff it cannot read
 # counts as touching them. Without an argument it prints
 # `security`: whether the change touches a sensitive path, which only makes the gate say that it
@@ -21,7 +22,7 @@ if [[ "${1:-}" == coverage ]]; then
   if [[ ( "${BASE_REF:-}" == experimental || "${BASE_REF:-}" == main ) && "${HEAD_REF:-}" == release/* ]]; then
     full=true
   fi
-  protocol=false
+  protocol="$full"
   if [[ "$train" == true ]]; then
     # Rust sources and manifests, the lockfile and toolchain, .cargo/ (where ts-rs writes), the
     # protocol crate's exported schemas and snapshots, the generated types and the check itself.
@@ -44,6 +45,8 @@ if [[ "$train" == true || ( "${BASE_REF:-}" == experimental && "${HEAD_REF:-}" =
   sensitive='^(\.github/(workflows|actions)/|\.cargo/|policy/|scripts/ci/|scripts/(check-rust|limited)\.sh$'
   sensitive+='|deny\.toml$|rust-toolchain\.toml$|harnesses/RATIO_REV$|packs/lookup\.lock$'
   sensitive+='|runtimes/([^/]+\.env|searxng/requirements\.lock)$|sidecars/cas/'
+  sensitive+='|sidecars/cas\.lock\.json$|scripts/sync-cas(\.test)?\.mjs$'
+  sensitive+='|sidecars/cas\.lock\.json$|scripts/sync-cas(\.test)?\.mjs$'
   # Crates that are wholly policy, containment, IPC or pairing.
   sensitive+='|crates/imperium-(policy|sandbox|limits|pty|tools|script|script-worker|ipc|remote-proto|phone-link)/'
   # Mixed crates: the files that hold authority.

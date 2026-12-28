@@ -24,7 +24,16 @@ pub(super) async fn local_user(
     .unwrap_or(false)
 }
 use imperium_protocol::jsonrpc::server_features;
+use imperium_protocol::methods::{
+    Accepted, ConfigAccept, ConfigDecline, ConfigExport, ConfigExportResult, ConfigImport,
+    ConfigProposals, ConfigProposalsResult, TeamBind, TeamBindResult, TeamIgnore, TeamJoin,
+    TeamLeave, TeamPull, TeamPush, TeamStatus,
+};
 use imperium_protocol::methods::{ModLoadTrusted, ModLoadTrustedParams};
+
+fn refused_params(message: String) -> ErrorObject {
+    ErrorObject::new(codes::INVALID_PARAMS, message)
+}
 
 /// Whether `key` is `terminal` or inside it.
 fn is_terminal_setting(key: &str) -> bool {
@@ -228,6 +237,13 @@ impl Connection {
                 // Ways into this machine and settings that widen what agents may do: setting or
                 // unsetting one is the user's own call (`access::USER_ONLY_SETTINGS`, judged on
                 // the decoded key; `workspaces.root`, routed above, is none of them).
+                // Taking hand-overs is the operator's choice in the file alone.
+                if params.key == "handover.accept" {
+                    return Err(ErrorObject::new(
+                        codes::INVALID_PARAMS,
+                        "handover.accept can only be set in this daemon's configuration file",
+                    ));
+                }
                 if super::access::user_only_setting(&params.key) {
                     self.user_only(&format!("change {}", params.key))?;
                 }
@@ -561,6 +577,64 @@ impl Connection {
             // Checks 1 to 5 now, on this connection, which holds the challenge; the presence
             // check can wait minutes for the user, so it and the record run off the connection.
             PluginsApprove::NAME => self.plugins_approve(c),
+            ConfigExport::NAME => {
+                // The desktop section is not part of the declared params.
+                let desktop = c.params.as_ref().and_then(|p| p.get("desktop")).cloned();
+                call::<ConfigExport>(c.params.take(), |_| {
+                    self.bundle_gate("export your settings")?;
+                    crate::sync::export(&self.state, desktop.as_ref())
+                        .map(|text| ConfigExportResult { text })
+                        .map_err(refused_params)
+                })
+            }
+            ConfigImport::NAME => {
+                let dry_run =
+                    c.params.as_ref().and_then(|p| p.get("dry_run")) == Some(&Value::Bool(true));
+                self.user_only("import settings").and_then(|()| {
+                    let params = decode::<ConfigImport>(c.params.take())?;
+                    let (result, desktop) = crate::sync::import(&self.state, &params.text, dry_run)
+                        .map_err(refused_params)?;
+                    let mut result = to_value(&result);
+                    if let (Some(map), Some(desktop)) = (result.as_object_mut(), desktop) {
+                        map.insert("desktop".into(), desktop);
+                    }
+                    Ok(result)
+                })
+            }
+            ConfigProposals::NAME => call::<ConfigProposals>(c.params.take(), |_| {
+                self.user_only("read the waiting proposals")?;
+                crate::sync::proposals(&self.state)
+                    .map(|proposals| ConfigProposalsResult { proposals })
+                    .map_err(refused_params)
+            }),
+            ConfigAccept::NAME
+                if c.params
+                    .as_ref()
+                    .and_then(|params| params.get("id"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| crate::sync::pending_team(&self.state, id).is_ok()) =>
+            {
+                self.user_only("accept a proposal")
+                    .and_then(|()| self.team_content_accept(c))
+            }
+            TeamBind::NAME => call::<TeamBind>(c.params.take(), |params| {
+                self.user_only("bind a team template")?;
+                crate::team_content::bind(&self.state, &params.template, &params.folders)
+                    .map(|environment_id| TeamBindResult { environment_id })
+                    .map_err(refused_params)
+            }),
+            ConfigAccept::NAME => call::<ConfigAccept>(c.params.take(), |params| {
+                self.user_only("accept a proposal")?;
+                crate::sync::accept(&self.state, &params.id)
+                    .map(|()| Accepted {})
+                    .map_err(refused_params)
+            }),
+            ConfigDecline::NAME => call::<ConfigDecline>(c.params.take(), |params| {
+                self.user_only("decline a proposal")?;
+                crate::sync::decline(&self.state, &params.id)
+                    .map(|()| Accepted {})
+                    .map_err(refused_params)
+            }),
             ConfigChanges::NAME => {
                 call::<ConfigChanges>(c.params.take(), |_: ConfigChangesParams| {
                     Ok(ConfigChangesResult {
@@ -571,11 +645,106 @@ impl Connection {
             // Undoing an agent's change can put back what was removed: the user's own call.
             ConfigUndo::NAME => call::<ConfigUndo>(c.params.take(), |params: ConfigUndoParams| {
                 self.user_only_widening(false, "undo a change to the config")?;
+                if crate::config_changes::is_setting(&self.state, params.id) {
+                    self.user_only("undo a shared setting")?;
+                }
                 crate::config_changes::undo(&self.state, params.id)
                     .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
             }),
+            TeamJoin::NAME => self.user_only("join a team").and_then(|()| {
+                let params = decode::<TeamJoin>(c.params.take())?;
+                self.team_fetch(c, Some(params.url))
+            }),
+            TeamPull::NAME => self.user_only("pull the team's settings").and_then(|()| {
+                decode::<TeamPull>(c.params.take())?;
+                self.team_fetch(c, None)
+            }),
+            TeamPush::NAME => self.user_only("publish to the team").and_then(|()| {
+                let params = decode::<TeamPush>(c.params.take())?;
+                let state = Arc::clone(&self.state);
+                *c.later = Some(Box::pin(async move {
+                    tokio::task::spawn_blocking(move || {
+                        let scan = crate::export::redaction::FinalScan::without_session(&state)
+                            .map_err(|_| "the known secrets cannot be read".to_string())?;
+                        let pushed = crate::team_push::push(
+                            &crate::team::system_git,
+                            &crate::team::folders(&state),
+                            &crate::team_push::own_values(&state)?,
+                            &scan,
+                            &params.message,
+                            params.dry_run,
+                        )?;
+                        if pushed.commit.is_some() {
+                            crate::team::refresh(&state)?;
+                        }
+                        Ok::<_, String>(pushed)
+                    })
+                    .await
+                    .map_err(|error| refused_params(error.to_string()))?
+                    .map(|pushed| to_value(&pushed))
+                    .map_err(refused_params)
+                }));
+                Ok(Value::Null)
+            }),
+            TeamIgnore::NAME => call::<TeamIgnore>(c.params.take(), |params| {
+                self.user_only("change which team rules apply")?;
+                crate::team::set_ignored(&crate::team::folders(&self.state), params)
+                    .and_then(|()| crate::team::refresh(&self.state))
+                    .map(|()| Accepted {})
+                    .map_err(refused_params)
+            }),
+            TeamStatus::NAME => call::<TeamStatus>(c.params.take(), |_| {
+                self.user_only("read the team")?;
+                crate::team::status(&crate::team::folders(&self.state)).map_err(refused_params)
+            }),
+            TeamLeave::NAME => call::<TeamLeave>(c.params.take(), |_| {
+                self.user_only("leave the team")?;
+                crate::team::leave(&crate::team::folders(&self.state))
+                    .and_then(|()| crate::team::refresh(&self.state))
+                    .map(|()| Accepted {})
+                    .map_err(refused_params)
+            }),
             _ => return None,
         })
+    }
+
+    /// Accepting a team's extension fetches it, so it runs off the connection.
+    fn team_content_accept(&mut self, c: &mut Dispatch<'_>) -> Result<Value, ErrorObject> {
+        let params = decode::<ConfigAccept>(c.params.take())?;
+        let state = Arc::clone(&self.state);
+        *c.later = Some(Box::pin(async move {
+            crate::team_content::accept(&state, &params.id)
+                .await
+                .map(|()| to_value(&Accepted {}))
+                .map_err(refused_params)
+        }));
+        Ok(Value::Null)
+    }
+
+    /// `team.join` (with a URL) and `team.pull`: git can wait on the network, so it runs off
+    /// the connection.
+    fn team_fetch(
+        &mut self,
+        c: &mut Dispatch<'_>,
+        join: Option<String>,
+    ) -> Result<Value, ErrorObject> {
+        let folders = crate::team::folders(&self.state);
+        let state = Arc::clone(&self.state);
+        *c.later = Some(Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                let status = match &join {
+                    Some(url) => crate::team::join(&crate::team::system_git, &folders, url),
+                    None => crate::team::pull(&crate::team::system_git, &folders),
+                }?;
+                crate::team::refresh(&state)?;
+                Ok::<_, String>(status)
+            })
+            .await
+            .map_err(|error| refused_params(error.to_string()))?
+            .map(|status| to_value(&status))
+            .map_err(refused_params)
+        }));
+        Ok(Value::Null)
     }
 
     /// `plugins.approve`: refused at once over anything but the local socket or for a name that

@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Install | Run the installer | Installs the desktop app together with `imperium-core` and `imperium`; no daemon runs yet; a Start menu / Applications entry exists |
+| 1 | Install | Run the installer | Installs the desktop app together with `imperium-core` and `imperium`; no daemon runs yet; a Start menu / Applications entry exists. On Windows it asks for elevation and installs under `Program Files`, moving your earlier per-user copy and keeping its data; declining elevation changes nothing |
 | 1a | Enable the CLI on macOS | After copying Imperium into Applications, run [Install CLI](../../../README.md#enable-the-cli-on-macos), confirm the paths, and open a new login shell | `command -v imperium` reports the launcher inside Imperium.app and `imperium --version` reports the bundled CLI version |
 | 2 | Launch | Open Imperium | ONB-01: window connected; the app started the bundled daemon |
 | 3 | Command works | Terminal: `imperium ping` | Prints a reply from the running daemon (it was started by the app); with no daemon running the command starts one |
@@ -16,12 +16,12 @@ Steps
 | 5 | Endpoint for a browser preview or remote client | `imperium daemon endpoint` | JSON with the WebSocket URL and token (the same values the preview's "Daemon URL" and "Token" fields take; treat as a secret) |
 | 6 | Start and stop by hand | `imperium daemon start`, `imperium daemon stop`, `imperium daemon autostart enable|disable|status` | Daemon starts in the background, stops gracefully, and (un)registers to start when you log in |
 | 7 | Runtime | `imperium runtime install`, `imperium runtime update` | Shows what it would download (source and size) and asks before downloading, as the desktop does (MOD-03) |
-| 8 | Update the app | Settings -> Updates (SHL-08); there is no `imperium update` command | The desktop updater installs the new app and CLI together |
+| 8 | Update the app | Settings -> Updates and about (SHL-08); for a CLI archive install, `imperium update --check`, `imperium update`, `imperium update --rollback` | The desktop updater installs the new app and CLI together. `imperium update` refuses a desktop or package install and says how to update it; a failed new daemon restores the previous version |
 | 9 | Uninstall | On macOS, run [Remove CLI](../../../README.md#enable-the-cli-on-macos) with the same profile and confirm before moving the app to the Trash. On Windows and Linux, remove the app through the OS. | A new login shell drops the app's CLI entry. Unrelated PATH entries and the data folder and keychain secrets remain. |
 
 Success criteria
 
-- App, CLI and daemon agree on one data folder (`IMPERIUM_HOME` or the default) and one daemon; versions in `imperium --version` and Settings -> About match.
+- App, CLI and daemon agree on one data folder (`IMPERIUM_HOME` or the default) and one daemon; versions in `imperium --version` and Settings -> Updates and about match.
 
 Edge and error branches
 | Step | Condition | Expected result and recovery |

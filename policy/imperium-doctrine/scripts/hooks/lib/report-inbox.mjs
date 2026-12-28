@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir, safeSegment, str } from './hook-io.mjs';
-import { validateResultText } from './result-block.mjs';
+import { resultExample, validateResultText } from './result-block.mjs';
 
 /** Longest pointer line accepted (the path alone is often 100 to 150 characters). */
 export const POINTER_MAX_CHARS = 400;
@@ -215,6 +215,7 @@ export function pointerReason(error, dir) {
     `Your pointer hand-back failed: ${error}. ` +
     `Write your full report (prose, then the doctrine-result/1 block as the last fenced json block) to ${slashed(dir)}/<task-id>.r<N>.md ` +
     `(N the round, from 1), then hand back exactly one line: RESULT <task_id> | <status> | <passed>/<total> pass | <file>, ` +
-    `adding " | open: <first false or null goal>" only when a verdict is false or null or the status is blocked.`
+    `adding " | open: <first false or null goal>" only when a verdict is false or null or the status is blocked.` +
+    (error.includes(' is invalid: ') ? resultExample() : '')
   );
 }

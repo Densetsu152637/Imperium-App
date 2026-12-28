@@ -1,6 +1,6 @@
 # Owner override hooks
 
-The optional [owner overrides](../guides/owner-overrides.md) add two controls. Intake denies root code edits even after the intake marker is set. The Claude writer-cap hook uses a shared SQLite registry in the Doctrine plugin data directory, with Node 24 as used by CI. Admission checks and reservations run in one transaction so concurrent hook processes see the same cap. Read-only profiles and Imperium sessions with `read_only: true` occupy no writer slot.
+The optional [owner overrides](../guides/owner-overrides.md) add two controls. Intake denies root code edits even after the intake marker is set. The Claude writer-cap hook uses a shared SQLite registry in the Doctrine plugin data directory, with Node 24 as used by CI. Admission checks and reservations run in one transaction so concurrent hook processes see the same cap. The registry enforces only an explicit `implementers_per_repo` setting. Read-only profiles and Imperium sessions with `read_only: true` occupy no writer slot.
 
 Claude's SubagentStart event carries an agent ID and profile but no brief, so Agent and Task reserve capacity before dispatch. SubagentStart binds that reservation to the agent. One unresolved dispatch of the same profile per parent keeps that binding unambiguous. A confirmed permission denial releases the corresponding pending reservation. Ambiguous tool errors leave capacity occupied because the writer may have started before the error. An accepted SubagentStop releases a live slot unless a native send intent remains unresolved.
 

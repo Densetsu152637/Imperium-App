@@ -15,7 +15,7 @@ use crate::{ContextIndex, Item, LoadManifest, MAX_POINTERS, PROJECT, ROOT, SKILL
 /// The most tokens (four characters each) the core of one role may take. A test holds the
 /// bundled pack to it. The rules come first: a safety rule that needs more room raises this
 /// number, never the other way round.
-pub const CORE_TOKENS: u32 = 5_000;
+pub const CORE_TOKENS: u32 = 8_000;
 
 /// What starts the list of every other rule in a manifest ([`ContextIndex::catalogue`]).
 pub const CATALOGUE_HEAD: &str = "Other rules of this workflow, by name and when you need them. \

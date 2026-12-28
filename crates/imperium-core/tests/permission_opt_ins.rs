@@ -144,3 +144,38 @@ fn the_flagged_classifier_setting_is_the_users_alone() {
         Some("llamacpp:x-abliterated")
     );
 }
+
+/// The classifier's version and whether it judges every command are off until the user's own
+/// process sets them; nobody else may, in either direction.
+#[test]
+fn the_classifiers_version_is_the_users_alone_and_version_1_until_they_change_it() {
+    let home = tempfile::tempdir().unwrap();
+    let state = daemon(home.path());
+    let auto = state.settings().permissions.auto.clone();
+    assert_eq!(auto.classifier, imperium_config::AutoClassifier::V1);
+    assert!(!auto.classify_all_shell);
+    let settings = [
+        ("permissions.auto.classifier", json!("v2")),
+        ("permissions.auto.classify_all_shell", json!(true)),
+    ];
+    let mut stranger = handshake(Connection::new(Arc::clone(&state)));
+    let mut user = handshake(Connection::new(Arc::clone(&state)).as_desktop_app_for_tests());
+    for (key, wanted) in settings {
+        for value in [wanted.clone(), Value::Null] {
+            let set = json!({"key": key, "value": value});
+            let refused = try_call(&mut stranger, "config.set", set).unwrap_err();
+            assert_eq!(refused.code, -32013, "{key}: {}", refused.message);
+        }
+        try_call(
+            &mut user,
+            "config.set",
+            json!({"key": key, "value": wanted}),
+        )
+        .unwrap_or_else(|error| panic!("{key}: {}", error.message));
+    }
+    let file = imperium_config::Paths::under(home.path()).user_config_file();
+    let saved: toml::Table = std::fs::read_to_string(file).unwrap().parse().unwrap();
+    let auto = &saved["permissions"]["auto"];
+    assert_eq!(auto["classifier"].as_str(), Some("v2"));
+    assert_eq!(auto["classify_all_shell"].as_bool(), Some(true));
+}

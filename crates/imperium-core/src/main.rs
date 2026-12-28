@@ -130,9 +130,23 @@ fn main() -> anyhow::Result<()> {
             std::env::args_os().skip(2),
         ));
     }
+    // The built-in reference server (`imperium-core lookup-serve --pack ...`): an MCP server on
+    // stdin and stdout over the named packs. Like the launcher it starts nothing of the daemon.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "lookup-serve")
+    {
+        std::process::exit(imperium_lookup::run_serve(std::env::args_os().skip(2)));
+    }
+    // Before anything reads the environment: a confined command starts through this program.
+    imperium_core::run_sandbox_launcher_if_asked();
     imperium_core::run_pty_supervisor_if_asked();
     imperium_core::run_limit_if_asked();
     imperium_core::run_runtime_promote_if_asked();
+    // The hidden child that draws a PDF's pages, started from this program.
+    if let Some(code) = imperium_media::pdf_draw::serve_page_drawing() {
+        std::process::exit(code);
+    }
     let (log, log_error) = open_log();
     let writer = Arc::clone(&log);
     tracing_subscriber::fmt()
@@ -300,9 +314,12 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
 
     let (stop, _) = watch::channel(false);
     let local = imperium_core::LocalRuntime::start(&paths, &settings);
-    let secrets = open_secret_store(&paths, &settings)?;
+    let (secrets, secrets_fallback) = open_secret_store(&paths, &settings)?;
     let daemon = DaemonState::with_secrets(paths.clone(), settings, local, secrets);
     daemon.remember_config(&config);
+    if let Some(warning) = secrets_fallback {
+        daemon.set_secrets_fallback(warning);
+    }
     // An unset `isolation.tier` becomes `os` where the OS sandbox works here, else `policy` with
     // a notice in each session; before any session starts or resumes.
     daemon.resolve_isolation_default(imperium_tools::probe_os_tier);
@@ -314,7 +331,11 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
     daemon.migrate_plugins();
     // Before a resumed session can search: stops the search server a killed daemon left running.
     daemon.sweep_local_search();
+    // Before any session runs: a restored data folder freezes the sessions it had handed over.
+    daemon.check_handover_restore();
     let resumed = daemon.resume_sessions();
+    // After the sessions are open: a run goes on in its own.
+    daemon.resume_workflows();
     // Temporary environments (made for an MCP agent's task) whose sessions ended while the
     // daemon was down.
     let swept = daemon.sweep_temporary_environments();
@@ -355,12 +376,29 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
         .await
         .ok()
         .flatten();
+    // Off unless the user turned worker mode on.
+    #[cfg(feature = "pool")]
+    match imperium_core::pool::resume(&daemon).await {
+        Ok(Some(address)) => tracing::info!(%address, "paired computers can connect"),
+        Ok(None) => {}
+        Err(error) => tracing::error!(%error, "worker mode did not start"),
+    }
+    // Connects only to computers the user paired as ones to send work to, on the local network.
+    #[cfg(feature = "pool")]
+    if let Err(error) = imperium_core::pool::start(&daemon) {
+        tracing::error!(%error, "the machine pool is off");
+    }
     daemon.start_load_monitor();
     daemon.start_project_agents();
+    // After the sessions and agents are back: what an update's snapshot adds to them.
+    daemon.restore_handoff();
     daemon.start_initiative();
+    daemon.start_team();
     // After the agents started, so their sessions are known.
     daemon.sweep_orphan_scratch();
+    daemon.sweep_partial_uploads();
     daemon.start_scheduler();
+    daemon.start_memory_consolidation();
     daemon.start_cloud();
     // Pull-request data over the API with `gh`'s token; failed-check logs still through `gh`.
     match imperium_core::daemon_github(
@@ -371,6 +409,7 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
         Err(error) => tracing::warn!(%error, "GitHub auto-fix did not start"),
     }
     daemon.start_auto_archive();
+    daemon.start_bundle_sweep();
     daemon.start_terminal_sweeper();
     daemon.start_session_index();
     // A daemon a client started for itself exits when no client and no work uses it. The clock
@@ -492,7 +531,11 @@ impl Terminate {
 /// The store the daemon keeps secrets in: the read-only folder of Docker secrets with
 /// `secrets.store = "directory"` (recorded in the data folder for `imperium secret` to follow,
 /// and never written), else the OS keychain or, where there is none, the encrypted file.
-fn open_secret_store(paths: &Paths, settings: &Settings) -> anyhow::Result<Arc<dyn SecretStore>> {
+/// With it, the warning to show when that is the encrypted file.
+fn open_secret_store(
+    paths: &Paths,
+    settings: &Settings,
+) -> anyhow::Result<(Arc<dyn SecretStore>, Option<String>)> {
     if settings.secrets.store == SecretsStore::Directory {
         let directory = &settings.secrets.directory;
         if let Err(error) = imperium_config::record_directory_backend(paths) {
@@ -503,11 +546,12 @@ fn open_secret_store(paths: &Paths, settings: &Settings) -> anyhow::Result<Arc<d
         } else {
             tracing::warn!(directory = %directory.display(), "the secrets folder does not exist, so no secret is stored");
         }
-        return Ok(Arc::new(DirectorySecrets::new(directory.clone())));
+        return Ok((Arc::new(DirectorySecrets::new(directory.clone())), None));
     }
     imperium_config::forget_directory_backend(paths);
     let auto_secrets =
         AutoSecrets::open_daemon(paths).context("could not open the secret store")?;
+    let mut fallback = None;
     match auto_secrets.backend() {
         SecretBackend::Keychain => match auto_secrets.migrate() {
             Ok(report) if report.moved > 0 => tracing::info!(
@@ -519,9 +563,13 @@ fn open_secret_store(paths: &Paths, settings: &Settings) -> anyhow::Result<Arc<d
                 tracing::warn!(%error, "could not move the encrypted secret file into the keychain")
             }
         },
-        SecretBackend::EncryptedFile => tracing::warn!("{}", auto_secrets.fallback_warning()),
+        SecretBackend::EncryptedFile => {
+            let warning = auto_secrets.fallback_warning();
+            tracing::warn!("{warning}");
+            fallback = Some(warning);
+        }
     }
-    Ok(Arc::new(auto_secrets))
+    Ok((Arc::new(auto_secrets), fallback))
 }
 
 async fn wait_for_stop(mut signal: watch::Receiver<bool>) {

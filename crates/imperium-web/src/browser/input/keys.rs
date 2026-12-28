@@ -130,6 +130,21 @@ pub(crate) struct Chord {
     pub(super) key: Key,
 }
 
+impl Chord {
+    pub(in crate::browser) fn name(&self) -> &str {
+        &self.key.key
+    }
+
+    /// Whether pressing it puts characters, or the clipboard, into the focused field.
+    pub(in crate::browser) fn writes(&self) -> bool {
+        let name = self.name();
+        let shortcut = self.modifiers & (CTRL | ALT | META) != 0;
+        let paste = (name.eq_ignore_ascii_case("v") && self.modifiers & (CTRL | META) != 0)
+            || (name == "Insert" && self.modifiers & SHIFT != 0);
+        paste || (!shortcut && !self.key.text.is_empty() && !matches!(name, "Enter" | "Tab"))
+    }
+}
+
 /// The modifier a name stands for, with the key events that press it.
 fn modifier(name: &str) -> Option<u32> {
     match name.to_ascii_lowercase().as_str() {

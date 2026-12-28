@@ -11,7 +11,8 @@ use imperium_protocol::session::{Plan, SessionEvent};
 use super::Agent;
 use crate::breakdown::Category;
 use crate::plan::PlanIds;
-use crate::scope::{self, PlanStepView, ScopeBook, ScopeChange, ScopeEvent, ScopeId};
+use crate::scope::{self, PlanStepView, ScopeBook, ScopeChange, ScopeEvent, ScopeId, ScopeKind};
+use crate::scope_eject::clean_line;
 use crate::session::lock;
 
 /// The tool results that stay in the conversation, by message index.
@@ -50,7 +51,8 @@ impl Agent {
             });
         }
         let event = ScopeEvent::PlanChanged(PlanStepView::of(&self.plan_ids));
-        self.scopes.handle(&event, at);
+        let changes = self.scopes.handle(&event, at);
+        self.announce_scopes(&changes);
         for title in self.scopes.follow_plan(&self.plan_ids) {
             self.emit(SessionEvent::Notice {
                 message: format!(
@@ -251,6 +253,7 @@ impl Agent {
             let changes = self
                 .scopes
                 .handle(&ScopeEvent::SubagentFinished { task_id, title }, at);
+            self.announce_scopes(&changes);
             if let Some(ScopeChange::Opened(id)) = changes.first() {
                 last = Some(*id);
             }
@@ -296,5 +299,41 @@ impl Agent {
         self.scopes.set_index(index);
         self.scopes.follow_plan(&self.plan_ids);
         self.sync_pins();
+        self.raise_cull_floor();
+    }
+
+    /// Tells clients of the scopes that opened or closed. The events name the scope and say no
+    /// more of it than its title.
+    pub(super) fn announce_scopes(&self, changes: &[ScopeChange]) {
+        for change in changes {
+            let (ScopeChange::Opened(id) | ScopeChange::Closed(id)) = *change;
+            let Some(scope) = self.scopes.scope(id) else {
+                continue;
+            };
+            let name = crate::scope_store::ScopeRef::new(self.scope_agent(), id).to_string();
+            if matches!(change, ScopeChange::Opened(_)) {
+                self.emit(SessionEvent::ScopeOpened {
+                    agent: self.id.clone(),
+                    id: name.clone(),
+                    title: clean_line(&scope.title, 120),
+                    kind: match scope.kind {
+                        ScopeKind::PlanStep { .. } => "plan_step",
+                        ScopeKind::Subagent { .. } => "subagent",
+                        ScopeKind::Explicit => "explicit",
+                        ScopeKind::Turn => "turn",
+                    }
+                    .into(),
+                });
+                // A scope that opened and closed at once has no `Closed` change of its own.
+                if scope.state == crate::scope::ScopeState::Open || changes.len() > 1 {
+                    continue;
+                }
+            }
+            self.emit(SessionEvent::ScopeClosed {
+                id: name,
+                ejected_tokens: 0,
+                summary_tokens: 0,
+            });
+        }
     }
 }

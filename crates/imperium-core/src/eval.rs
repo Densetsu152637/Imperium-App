@@ -8,10 +8,18 @@
 //! machines: the user's models, memory, skills, hooks, MCP servers, personality and project
 //! instructions.
 
+pub mod evaluation;
+pub(crate) mod promote;
 mod ratio;
 mod record;
 mod replay;
+pub(crate) mod review;
+pub(crate) mod scored_suite;
+pub mod suite;
+mod task_scope;
 mod throwaway;
+pub mod trace;
+pub use throwaway::{run_sandbox_launcher_if_asked, set_sandbox_launcher};
 pub(crate) mod variant;
 mod workflow;
 
@@ -76,6 +84,8 @@ pub(crate) struct EvalRun {
     subagent_harness: Mutex<Option<EvalSubagentHarness>>,
     /// What the harness's requests carried that is labelled secret.
     secrets: Mutex<Secrets>,
+    /// A `--suite` run's state.
+    pub(crate) suite: scored_suite::Slot,
 }
 
 /// A run's Ratio harness and its last turn.
@@ -139,6 +149,8 @@ pub(crate) fn sandbox_refusal(
 struct Progress {
     ended: Option<EvalEnd>,
     plan: Option<serde_json::Value>,
+    /// The context figures of a run with the `task_scope` flag.
+    tally: task_scope::Tally,
 }
 
 #[derive(Debug, Default)]
@@ -147,10 +159,37 @@ struct Asks {
     questions: Vec<EvalQuestion>,
 }
 
+/// The root of a thought's evaluation: the engine offers it no tool, so it can call none, start
+/// no agent and write nothing.
+pub(crate) fn tool_less_agent() -> imperium_extensions::AgentDef {
+    imperium_extensions::AgentDef {
+        machine: None,
+        name: "thought-evaluation".into(),
+        description: String::new(),
+        tools: None,
+        no_tools: true,
+        model: None,
+        tier: None,
+        skills: Vec::new(),
+        namespace: None,
+        prompt: String::new(),
+        harness: None,
+        harness_settings: BTreeMap::new(),
+        origin: imperium_extensions::BUILTIN_ORIGIN.into(),
+        path: std::path::PathBuf::new(),
+    }
+}
+
 /// An evaluation request checked and turned into what the session is built from.
 #[derive(Debug)]
 pub(crate) struct Prepared {
     pub run: Arc<EvalRun>,
+    /// The harness this run's root runs instead of the resolved one: a candidate being
+    /// evaluated. Never set from the wire.
+    pub candidate: Option<imperium_engine::ratio::Program>,
+    /// The root has no tools at all, so no delegation either: the evaluation of a thought.
+    /// Never set from the wire.
+    pub tool_less: bool,
     pub model: ResolvedModel,
     extra_body: Option<serde_json::Value>,
     placeholders: Placeholders,
@@ -159,8 +198,13 @@ pub(crate) struct Prepared {
     pub tools: Vec<Arc<dyn ToolProvider>>,
     pub flags: LoopFlags,
     pub permission_mode: PermissionMode,
+    /// `--allow`, parsed: the run's own allow rules, for its sandbox.
+    pub allows: Arc<imperium_policy::rules::RuleSet>,
     pub effort: Option<Effort>,
     pub agent: Option<String>,
+    /// `--escalation std:consul_escalation`: bind the fixed Consul escalation for this run. Off
+    /// unless the request asked; the user's config never turns it on for an evaluation.
+    pub escalation: bool,
     /// `--plugin-dir`: the plugin folders whose skills (and nothing else) the session has.
     pub plugin_dirs: Vec<std::path::PathBuf>,
     /// The single explicit workflow pack for this run, loaded before session creation.
@@ -189,6 +233,17 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
+    #[cfg(test)]
+    pub(crate) fn pricing(&self) -> Option<&Pricing> {
+        self.pricing.as_ref()
+    }
+
+    /// Runs on `model`, a resolved one, priced as it is priced.
+    pub(crate) fn use_model(&mut self, model: ResolvedModel) {
+        self.pricing = model.pricing;
+        self.model = model;
+    }
+
     /// The model clients for the session: the endpoint's own, wrapped to record and to apply
     /// the variant.
     pub(crate) fn clients(&self) -> ChatClients {
@@ -223,12 +278,23 @@ impl Prepared {
             })
         });
         clients.register("openai", move |http, endpoint| {
-            let mut real = OpenAiCompatible::new(http.clone(), endpoint);
-            if let Some(extra) = &extra_body {
-                real = real.with_extra_body(extra.clone());
-            }
+            // Extra body fields are Chat Completions fields, so a run that sets them stays on
+            // that API; otherwise the run reaches a model as a session does.
+            let real: Arc<dyn ChatClient> = match &extra_body {
+                Some(extra) => Arc::new(
+                    OpenAiCompatible::new(http.clone(), endpoint).with_extra_body(extra.clone()),
+                ),
+                None if imperium_models::uses_messages_api(
+                    imperium_models::DEFAULT_KIND,
+                    &endpoint.base_url,
+                ) =>
+                {
+                    Arc::new(imperium_models::AnthropicMessages::new(endpoint))
+                }
+                None => Arc::new(OpenAiCompatible::new(http.clone(), endpoint)),
+            };
             Arc::new(Recorder {
-                inner: (!preview).then(|| -> Arc<dyn ChatClient> { Arc::new(real) }),
+                inner: (!preview).then_some(real),
                 record: Arc::clone(&record),
                 variant: Arc::clone(&variant),
                 placeholders,
@@ -282,6 +348,7 @@ impl Prepared {
                 input_usd_per_mtok: input.unwrap_or(0.0),
                 output_usd_per_mtok: output.unwrap_or(0.0),
                 cached_input_usd_per_mtok: None,
+                cache_write_usd_per_mtok: None,
             }),
         };
         if options.cost_ceiling_usd.is_some() && pricing.is_none() {
@@ -310,7 +377,7 @@ impl Prepared {
             return Err("the model's base_url must be an http or https URL".into());
         }
         let record: Shared = Shared::default();
-        if permission_mode != asked_mode {
+        if permission_mode != asked_mode && asked_mode != PermissionMode::Default {
             record::lock(&record).warnings.push(format!(
                 "the permission mode {asked_mode} was lowered to {permission_mode}: an evaluation \
                  run never allows more, and a call that would ask is denied"
@@ -404,7 +471,18 @@ impl Prepared {
         let subagent_replay = replay
             .clone()
             .map(|replay| -> Arc<dyn SubagentReplay> { replay });
+        if flags.code_mode != HarnessMode::Off {
+            let on = flags.code_mode == HarnessMode::On || options.model.local;
+            record::lock(&record).code_mode = Some(imperium_protocol::methods::EvalCodeMode {
+                mode: if on { "on" } else { "auto" }.to_string(),
+                programs: Vec::new(),
+            });
+        }
         let flags = LoopFlags {
+            code_mode: match flags.code_mode {
+                HarnessMode::Auto if options.model.local => HarnessMode::On,
+                other => other,
+            },
             // `auto` means on for a model that runs on this machine, which the engine cannot
             // tell here (it has no local runtime), so the request says it.
             harness: match flags.harness {
@@ -417,15 +495,36 @@ impl Prepared {
                 HarnessMode::Auto => HarnessMode::Off,
                 other => other,
             },
+            // And for task scopes; its default is `off`.
+            task_scope: match flags.task_scope {
+                HarnessMode::Auto if options.model.local => HarnessMode::On,
+                HarnessMode::Auto => HarnessMode::Off,
+                other => other,
+            },
             ..flags
         };
+        let task_scope = variant.flags.contains_key("task_scope").then_some(
+            if flags.task_scope == HarnessMode::On {
+                "on"
+            } else {
+                "off"
+            },
+        );
+        let allows = run_allows(&options.allow)?;
         Ok(Prepared {
+            escalation: false,
+            allows,
+            candidate: None,
+            tool_less: false,
             run: Arc::new(EvalRun {
                 record,
                 replay,
                 variant,
                 asks: Mutex::new(Asks::default()),
-                progress: Mutex::new(Progress::default()),
+                progress: Mutex::new(Progress {
+                    tally: task_scope::Tally::new(task_scope),
+                    ..Progress::default()
+                }),
                 ephemeral_env: Mutex::new(None),
                 sandbox: options.sandbox,
                 sandbox_options: options.sandbox_options.clone(),
@@ -433,6 +532,7 @@ impl Prepared {
                 harness: Mutex::new(None),
                 subagent_harness: Mutex::new(None),
                 secrets: Mutex::default(),
+                suite: scored_suite::Slot::default(),
             }),
             model,
             extra_body,
@@ -519,7 +619,7 @@ impl Prepared {
         user_tape_key: Option<&[u8; 32]>,
     ) -> Result<Harness, String> {
         let limits = self.limits(settings)?;
-        let program = resolved.program;
+        let program = self.candidate.clone().unwrap_or(resolved.program);
         *self
             .run
             .harness
@@ -561,14 +661,25 @@ impl Prepared {
     }
 }
 
-/// The mode a run is held to: one that allows more than `default` becomes `default`, a stricter
-/// one stays. So a call that would ask is denied, whatever the request named.
+/// `--allow`, parsed; an entry that cannot be used refuses the run.
+fn run_allows(rules: &[String]) -> Result<Arc<imperium_policy::rules::RuleSet>, String> {
+    let (set, skipped) = imperium_policy::permissions::parse_lists(rules, &[], &[]);
+    if skipped.is_empty() {
+        Ok(Arc::new(set))
+    } else {
+        Err(format!("--allow: {}", skipped.join("; ")))
+    }
+}
+
+/// The mode a run is held to: nobody is there to answer, so `default` and every wider mode
+/// become `dont_ask`, and a stricter one stays. A call that would ask is denied.
 pub(crate) fn at_most_default(mode: PermissionMode) -> PermissionMode {
     match mode {
-        PermissionMode::Plan | PermissionMode::Ask | PermissionMode::Default => mode,
-        PermissionMode::Auto | PermissionMode::AcceptEdits | PermissionMode::Full => {
-            PermissionMode::Default
-        }
+        PermissionMode::Plan | PermissionMode::DontAsk | PermissionMode::Ask => mode,
+        PermissionMode::Default
+        | PermissionMode::Auto
+        | PermissionMode::AcceptEdits
+        | PermissionMode::Full => PermissionMode::DontAsk,
     }
 }
 
@@ -636,6 +747,13 @@ impl EvalRun {
     /// boundary.
     pub(crate) fn tool_edits(&self) -> ToolEdits {
         self.variant.tools.clone()
+    }
+
+    /// Adds a line to the result's warnings.
+    pub(crate) fn warn(&self, message: &str) {
+        record::lock(&self.record)
+            .warnings
+            .push(message.to_string());
     }
 
     /// What the engine reports about the root agent's tools.
@@ -706,7 +824,7 @@ impl EvalRun {
                 .map(|(name, passed)| EvalExpectation { name, passed })
                 .collect(),
             trust_sites: record.trust_sites,
-            // `write_harness` is not here yet, so a run writes no package.
+            // An evaluation session is never given `write_harness`, so a run writes no package.
             authored: Vec::new(),
             tape_report: tape_report.map(|report| EvalTapeReport {
                 mode: report.mode.to_owned(),
@@ -765,16 +883,22 @@ impl EvalRun {
         };
         let asks = self.asks.lock().unwrap_or_else(PoisonError::into_inner);
         let progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
+        let task_scope = progress.tally.report(
+            record.root.prompt_tokens + record.subagents.prompt_tokens,
+            record.root.cached_tokens + record.subagents.cached_tokens,
+        );
         EvalResult {
             variant_config_hash: variant::config_hash(&self.variant),
             prompt_hash,
             system_prompt_template: template,
             first_request: record.first_root.as_ref().map(|r| secrets.request(r)),
             last_request: record.last_root.as_ref().map(|r| secrets.request(r)),
-            last_reply: record
-                .last_reply
-                .as_ref()
-                .map(|reply| secrets.reply(record.last_root.as_ref(), reply)),
+            last_reply: self.suite.reply().unwrap_or_else(|| {
+                record
+                    .last_reply
+                    .as_ref()
+                    .map(|reply| secrets.reply(record.last_root.as_ref(), reply))
+            }),
             effort_sent: record.effort_sent.clone(),
             root: record.root,
             subagents: record.subagents,
@@ -801,15 +925,20 @@ impl EvalRun {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone(),
+            code_mode: record.code_mode.clone(),
+            task_scope,
         }
     }
 
     /// Takes in one of the session's events: how the root's turn ended, and its plan.
     pub(crate) fn observe(&self, event: &AgentEvent) {
-        if event.agent_id != ROOT_AGENT && !matches!(event.event, SessionEvent::Paused { .. }) {
+        let mut progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
+        let root = event.agent_id == ROOT_AGENT;
+        // The figures count every agent of the run; the end and the plan are the root's.
+        progress.tally.observe(event, root);
+        if !root && !matches!(event.event, SessionEvent::Paused { .. }) {
             return;
         }
-        let mut progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
         let end = |reason: &str, message: Option<String>| EvalEnd {
             reason: reason.to_string(),
             message,
@@ -1120,6 +1249,19 @@ async fn answer(session: &Arc<Session>, run: &Arc<EvalRun>, event: AgentEvent) {
     }
     run.observe(&event);
     let mut asks = run.asks.lock().unwrap_or_else(PoisonError::into_inner);
+    // `dont_ask` refuses without a request: recorded as the denied requests they stand for.
+    // Each is kept before its `ToolFinished` is sent, so none is left when the run ends.
+    asks.permissions.extend(
+        session
+            .take_unasked()
+            .into_iter()
+            .map(|call| EvalPermission {
+                agent: call.agent,
+                tool: call.tool,
+                summary: call.summary,
+                decision: "denied".into(),
+            }),
+    );
     match event.event {
         SessionEvent::PermissionRequested {
             request_id,
@@ -1200,6 +1342,7 @@ mod tests {
             harness: Mutex::default(),
             subagent_harness: Mutex::default(),
             secrets: Mutex::default(),
+            suite: scored_suite::Slot::default(),
         }
     }
 
@@ -1220,6 +1363,7 @@ mod tests {
             SessionEvent::TurnFailed {
                 message: "a subagent".into(),
                 stopped: None,
+                reason: None,
             },
         ));
         assert!(run.result("/w").ended.is_none());
@@ -1237,6 +1381,7 @@ mod tests {
             SessionEvent::TurnFailed {
                 message: "later".into(),
                 stopped: None,
+                reason: None,
             },
         ));
         let ended = run.result("/w").ended.unwrap();
@@ -1299,14 +1444,20 @@ mod tests {
     }
 
     #[test]
+    fn a_run_refuses_an_allow_rule_it_cannot_use() {
+        assert!(super::run_allows(&["Bash(cargo test)".to_string()]).is_ok());
+        assert!(super::run_allows(&["Bash(".to_string()]).is_err());
+    }
+
+    #[test]
     fn an_evaluation_is_held_to_the_default_permission_mode() {
         for (asked, held, lowered) in [
-            (None, PermissionMode::Default, false),
+            (None, PermissionMode::DontAsk, false),
             (Some("plan"), PermissionMode::Plan, false),
             (Some("ask"), PermissionMode::Ask, false),
-            (Some("default"), PermissionMode::Default, false),
-            (Some("accept_edits"), PermissionMode::Default, true),
-            (Some("full"), PermissionMode::Default, true),
+            (Some("default"), PermissionMode::DontAsk, false),
+            (Some("accept_edits"), PermissionMode::DontAsk, true),
+            (Some("full"), PermissionMode::DontAsk, true),
         ] {
             let options: EvalOptions = serde_json::from_value(serde_json::json!({
                 "model": {"base_url": "http://127.0.0.1:1/v1", "model_id": "m"},
@@ -1329,6 +1480,7 @@ mod tests {
             SessionEvent::TurnFailed {
                 message: "stopped".into(),
                 stopped: None,
+                reason: None,
             },
         ));
         assert_eq!(run.result("/w").ended.unwrap().reason, "timeout");

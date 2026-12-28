@@ -1,20 +1,23 @@
 //! `imperium env`: environments, the named sets of folders sessions work in.
 
+pub(crate) mod agents;
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use imperium_cli::client::Client;
 use imperium_protocol::agents::{
-    AgentPermissions, EnvironmentAgent, EnvironmentAgentCreate, EnvironmentAgentCreateParams,
-    EnvironmentAgentDelete, EnvironmentAgentList, EnvironmentAgentListParams, EnvironmentAgentRef,
-    EnvironmentAgentUpdate, EnvironmentAgentUpdateParams, ToolAccess,
+    AgentItemParams, AgentPermissions, EnvironmentAgent, EnvironmentAgentCreate,
+    EnvironmentAgentCreateParams, EnvironmentAgentDelete, EnvironmentAgentItemContinue,
+    EnvironmentAgentItemDiscard, EnvironmentAgentList, EnvironmentAgentListParams,
+    EnvironmentAgentRef, EnvironmentAgentUpdate, EnvironmentAgentUpdateParams, ToolAccess,
 };
 use imperium_protocol::methods::{
     EnvironmentAddFolder, EnvironmentConfigGet, EnvironmentConfigResult, EnvironmentCreate,
-    EnvironmentCreateParams, EnvironmentDelete, EnvironmentFolderParams, EnvironmentInfo,
-    EnvironmentList, EnvironmentListParams, EnvironmentRef, EnvironmentRemoveFolder,
-    EnvironmentRuntime, EnvironmentTestRuntime, EnvironmentUpdate, EnvironmentUpdateParams,
-    SessionDelete, SessionDeleteParams,
+    EnvironmentCreateParams, EnvironmentDelete, EnvironmentDeleteParams, EnvironmentFolderParams,
+    EnvironmentInfo, EnvironmentList, EnvironmentListParams, EnvironmentRef,
+    EnvironmentRemoveFolder, EnvironmentRuntime, EnvironmentTestRuntime, EnvironmentUpdate,
+    EnvironmentUpdateParams, SessionDelete, SessionDeleteParams,
 };
 
 use crate::rpc::{block_on, connect};
@@ -186,16 +189,30 @@ pub fn agent_list(env: String) -> anyhow::Result<()> {
         let (mut client, _) = connect().await?;
         let environment_id = resolve(&mut client, &env).await?.id;
         let result = client
-            .call::<EnvironmentAgentList>(EnvironmentAgentListParams { environment_id })
+            .call::<EnvironmentAgentList>(EnvironmentAgentListParams {
+                environment_id: environment_id.clone(),
+                include_deleted: Default::default(),
+            })
             .await?;
         if result.agents.is_empty() {
             println!("No persistent agents. Add one with: imperium env agent add <env> <name>");
         }
         for agent in &result.agents {
             print!("{}", describe_agent(agent));
+            let last = agents::last_activity(&mut client, &environment_id, &agent.id).await;
+            print!("{}", agents::describe_state(agent, last));
         }
         Ok(())
     })
+}
+
+/// The model, permission mode and effort flags of `add` and `set`; "follow" for the mode or effort
+/// follows the global setting again.
+#[derive(Debug, Default)]
+pub struct Overrides {
+    pub model: Option<String>,
+    pub mode: Option<String>,
+    pub effort: Option<String>,
 }
 
 /// Permission profile flags of `imperium env agent add` and `set`. A flag not given keeps the
@@ -269,6 +286,7 @@ pub fn agent_add(
     name: String,
     role: Option<String>,
     initiative: Option<String>,
+    overrides: Overrides,
     profile: ProfileArgs,
 ) -> anyhow::Result<()> {
     let initiative = parse_initiative(initiative)?;
@@ -287,7 +305,12 @@ pub fn agent_add(
                 role,
                 initiative,
                 permissions,
-                model: None,
+                model: overrides.model,
+                permission_mode: overrides.mode,
+                effort: overrides.effort,
+                request_expiry_minutes: Default::default(),
+                max_concurrent: Default::default(),
+                max_per_day: Default::default(),
             })
             .await?;
         print!("{}", describe_agent(&agent.agent));
@@ -308,6 +331,7 @@ pub fn agent_set(
     name: Option<String>,
     role: Option<String>,
     initiative: Option<String>,
+    overrides: Overrides,
     profile: ProfileArgs,
 ) -> anyhow::Result<()> {
     let initiative = parse_initiative(initiative)?;
@@ -328,7 +352,12 @@ pub fn agent_set(
                 role,
                 initiative,
                 permissions,
-                model: None,
+                model: overrides.model,
+                permission_mode: overrides.mode,
+                effort: overrides.effort,
+                request_expiry_minutes: Default::default(),
+                max_concurrent: Default::default(),
+                max_per_day: Default::default(),
             })
             .await?;
         print!("{}", describe_agent(&agent.agent));
@@ -343,13 +372,13 @@ pub fn agent_set(
 }
 
 /// Deletes an agent; its session is archived.
-pub fn agent_remove(env: String, agent: String) -> anyhow::Result<()> {
+pub fn agent_remove(env: String, agent: String, yes: bool) -> anyhow::Result<()> {
     block_on(async {
         let (mut client, _) = connect().await?;
         let environment_id = resolve(&mut client, &env).await?.id;
-        let agent_id = resolve_agent(&mut client, &environment_id, &agent)
-            .await?
-            .id;
+        let found = resolve_agent(&mut client, &environment_id, &agent).await?;
+        agents::confirm_delete(&found.name, yes)?;
+        let agent_id = found.id;
         client
             .call::<EnvironmentAgentDelete>(EnvironmentAgentRef {
                 environment_id,
@@ -357,6 +386,30 @@ pub fn agent_remove(env: String, agent: String) -> anyhow::Result<()> {
             })
             .await?;
         println!("Deleted. Its session is archived.");
+        Ok(())
+    })
+}
+
+/// Continues or discards work of an agent that waits for the user.
+pub fn agent_item(env: String, agent: String, item: String, discard: bool) -> anyhow::Result<()> {
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let environment_id = resolve(&mut client, &env).await?.id;
+        let agent_id = resolve_agent(&mut client, &environment_id, &agent)
+            .await?
+            .id;
+        let params = AgentItemParams {
+            environment_id,
+            agent_id,
+            item_id: item,
+        };
+        if discard {
+            client.call::<EnvironmentAgentItemDiscard>(params).await?;
+            println!("Discarded.");
+        } else {
+            client.call::<EnvironmentAgentItemContinue>(params).await?;
+            println!("The agent goes on with it.");
+        }
         Ok(())
     })
 }
@@ -380,6 +433,7 @@ pub(crate) async fn resolve_agent(
     let result = client
         .call::<EnvironmentAgentList>(EnvironmentAgentListParams {
             environment_id: environment_id.to_string(),
+            include_deleted: Default::default(),
         })
         .await?;
     result
@@ -404,8 +458,25 @@ fn describe_agent(agent: &EnvironmentAgent) -> String {
             crate::initiative::plain(&agent.role)
         ));
     }
+    if let Some(waiting) = agent
+        .status
+        .as_ref()
+        .and_then(|status| status.waiting_item.as_ref())
+    {
+        text.push_str(&format!(
+            "    waiting for you: {} {}\n",
+            crate::initiative::plain(&waiting.item_id),
+            crate::initiative::plain(&waiting.summary)
+        ));
+    }
     if let Some(limits) = describe_permissions(&agent.permissions) {
         text.push_str(&format!("    limited to: {limits}\n"));
+    }
+    if let Some(reason) = &agent.start_error {
+        text.push_str(&format!(
+            "    not running: {}\n",
+            crate::initiative::plain(reason)
+        ));
     }
     text
 }
@@ -490,8 +561,9 @@ pub fn delete(env: String) -> anyhow::Result<()> {
         let (mut client, _) = connect().await?;
         let found = resolve(&mut client, &env).await?;
         client
-            .call::<EnvironmentDelete>(EnvironmentRef {
+            .call::<EnvironmentDelete>(EnvironmentDeleteParams {
                 id: found.id.clone(),
+                ..Default::default()
             })
             .await?;
         println!(
@@ -634,10 +706,22 @@ mod tests {
                 permissions: AgentPermissions::default(),
                 model: None,
                 start_error: None,
+                permission_mode: Default::default(),
+                effort: Default::default(),
+                request_expiry_minutes: Default::default(),
+                max_concurrent: Default::default(),
+                max_per_day: Default::default(),
+                status: Default::default(),
+                deleted_at: Default::default(),
             });
         let shown = describe(&remote);
         assert!(shown.contains("runtime: wsl Ubuntu") && shown.contains("agent Planner"));
         assert_eq!(absolute(Path::new("/srv/app")).unwrap(), "/srv/app");
+
+        let mut failed = remote.agents[0].clone();
+        failed.session_id = Some("s1".into());
+        failed.start_error = Some("the model is unavailable".into());
+        assert!(describe_agent(&failed).contains("not running: the model is unavailable"));
     }
 
     #[test]

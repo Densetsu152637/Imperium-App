@@ -6,7 +6,9 @@
 //   node scripts/refresh.mjs [session-id]
 //
 // The newest install comes from <config>/plugins/installed_plugins.json, not from this file's own
-// plugin root: a session keeps the root it started with, so this script may be an older copy.
+// plugin root: a session keeps the root it started with, so this script may be an older copy. A
+// marketplace added from a local directory is read in place, so there that directory wins over the
+// cached copy that installed_plugins.json names.
 // Options (workflowDir, personality) come from <config>/settings.json, as the host would pass them.
 // The loader runs as a `resume`, which resets the intake gate: root reads the delegation default
 // again before editing, as after any context change.
@@ -15,6 +17,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isMain } from './hooks/lib/hook-io.mjs';
 
 export const PLUGIN_KEY = 'doctrine@imperium-doctrine';
 
@@ -43,16 +46,35 @@ const within = (dir, root) => {
   return d === r || d.startsWith(r.endsWith('\\') || r.endsWith('/') ? r : `${r}${process.platform === 'win32' ? '\\' : '/'}`);
 };
 
+const [PLUGIN_NAME, MARKETPLACE_NAME] = PLUGIN_KEY.split('@');
+
+/**
+ * The folder Claude Code reads in place for a `directory` marketplace with a relative plugin source, as
+ * { installPath, version }, or null for every other marketplace.
+ */
+function directoryPlugin(config) {
+  const marketplace = readJson(join(config, 'plugins', 'known_marketplaces.json'))?.[MARKETPLACE_NAME]?.source;
+  if (marketplace?.source !== 'directory' || typeof marketplace.path !== 'string') return null;
+  const plugins = readJson(join(marketplace.path, '.claude-plugin', 'marketplace.json'))?.plugins;
+  const source = Array.isArray(plugins) ? plugins.find((p) => p?.name === PLUGIN_NAME)?.source : null;
+  if (typeof source !== 'string') return null;
+  const installPath = resolve(marketplace.path, source);
+  const manifest = readJson(join(installPath, '.claude-plugin', 'plugin.json'));
+  return manifest ? { installPath, version: String(manifest.version ?? 'unknown') } : null;
+}
+
 /**
  * { installPath, version } of the installed Doctrine plugin the host would use in `cwd`, or null:
  * a project-scope install whose projectPath contains cwd wins, then user scope, and within a
- * tier the highest version (then the newest lastUpdated). Entries whose folder is gone are skipped.
+ * tier the highest version (then the newest lastUpdated). Entries whose folder is gone are skipped,
+ * unless a directory marketplace supplies the folder.
  */
 export function installedDoctrine(config, cwd = process.cwd()) {
   const installed = readJson(join(config, 'plugins', 'installed_plugins.json'));
   const entries = installed?.plugins?.[PLUGIN_KEY] ?? installed?.[PLUGIN_KEY];
+  const local = directoryPlugin(config);
   const list = (Array.isArray(entries) ? entries : entries ? [entries] : []).filter(
-    (e) => e && typeof e.installPath === 'string' && existsSync(e.installPath),
+    (e) => e && typeof e.installPath === 'string' && (local || existsSync(e.installPath)),
   );
   const tier = (e) => (e.scope === 'project' || e.scope === 'local' ? (e.projectPath && within(cwd, e.projectPath) ? 0 : 9) : e.scope === 'user' || !e.scope ? 1 : 2);
   const usable = list.filter((e) => tier(e) < 9);
@@ -60,7 +82,7 @@ export function installedDoctrine(config, cwd = process.cwd()) {
     || versionKey(b.version).localeCompare(versionKey(a.version))
     || String(b.lastUpdated ?? '').localeCompare(String(a.lastUpdated ?? '')));
   const entry = usable[0];
-  return entry ? { installPath: entry.installPath, version: String(entry.version ?? 'unknown') } : null;
+  return entry ? local ?? { installPath: entry.installPath, version: String(entry.version ?? 'unknown') } : null;
 }
 
 /** The data folder the hooks use: CLAUDE_PLUGIN_DATA, else <config>/plugins/data/doctrine-imperium-doctrine. */
@@ -115,6 +137,6 @@ export async function refresh(sessionId, env = process.env) {
   return `${head.join('\n')}\n\n${text}`.trim();
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (isMain(import.meta.url)) {
   process.stdout.write(`${await refresh(process.argv[2])}\n`);
 }

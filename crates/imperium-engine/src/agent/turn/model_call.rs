@@ -31,6 +31,9 @@ pub(super) struct Called {
     pub(super) reserved_output: Option<u32>,
 }
 
+/// The smallest window believed from a hosted refusal.
+const MIN_LEARNED_WINDOW: u64 = 4_096;
+
 /// How often one step's call has been sent again, and why.
 #[derive(Default)]
 struct Retries {
@@ -43,6 +46,9 @@ struct Retries {
     uncapped: bool,
     /// Thinking that used up its room is answered by one resend with thinking off.
     resume: Option<Resume>,
+    /// A refusal at the size of a KV pool that can grow is answered by a larger pool once per
+    /// call.
+    pool_grew: bool,
     /// A local server's context-overflow refusal is answered by compaction once per call.
     compacted: bool,
 }
@@ -113,10 +119,17 @@ impl Agent {
         step: u32,
         retries: &Retries,
     ) -> ControlFlow<TurnOutcome, Option<Sent>> {
+        // A cancelled turn sends nothing more (a request the cancel ended comes back here).
+        if let Some(cause) = self.cancel_asked() {
+            return ControlFlow::Break(self.cancel_turn(cause, run.total));
+        }
         // A used-up budget stops spend here, before each call, mid-turn included.
         if let Some(message) = self.budget_stop().await {
             return ControlFlow::Break(self.fail_turn(message, run.total));
         }
+        // What the request is about to read is on disk first: the conversation as steering, a
+        // compaction, a trim or an ejection left it.
+        self.keep_progress();
         // A local model's slot is held for this one request, not for the turn: tool
         // calls, `await_tasks`, and usage-limit pauses run without one. The model is
         // loaded here if needed.
@@ -140,6 +153,8 @@ impl Agent {
         let opened = tokio::select! {
             biased;
             Ok(_) = stop.wait_for(|stopped| *stopped) => None,
+            // Cancelled while it waited for a slot: it leaves the queue, as for a stop.
+            () = self.cancelled() => None,
             opened = self.client(&run.holder, prompt_tokens, retries.uncapped, extra_reply) => Some(opened),
         };
         let ticket = match opened {
@@ -148,8 +163,11 @@ impl Agent {
             // Stopped while it waited for a slot (or for room in the KV pool): it leaves the
             // queue, nothing was sent, and it asks again on resume.
             None => {
-                self.hold_while_stopped(&mut run.attached, &run.holder)
-                    .await;
+                // A cancel is seen as the request is tried again; only a stop is waited out.
+                if self.cancel_asked().is_none() {
+                    self.hold_while_stopped(&mut run.attached, &run.holder)
+                        .await;
+                }
                 return ControlFlow::Continue(None);
             }
         };
@@ -168,6 +186,10 @@ impl Agent {
             Streamed::Done(result) => result,
             Streamed::Paused => {
                 return ControlFlow::Break(self.pause_turn(run.total, step - 1, &run.reply));
+            }
+            // The turn was cancelled, not the session stopped: the request is not sent again.
+            Streamed::Stopped if self.cancel_asked().is_some() => {
+                return ControlFlow::Continue(None);
             }
             Streamed::Stopped => {
                 self.emit(SessionEvent::Notice {
@@ -212,6 +234,10 @@ impl Agent {
         if let Some(resume) = resume {
             let base = shown_messages.as_deref().unwrap_or(&self.messages);
             shown_messages = Some(resume_messages(base, "", resume.notes.as_deref()));
+        }
+        if let Some(block) = self.framed_context() {
+            let base = shown_messages.as_deref().unwrap_or(&self.messages);
+            shown_messages = Some(super::super::notes::with_context(base, &block));
         }
         let request = ChatRequest {
             model: &self.model.model,
@@ -274,6 +300,8 @@ impl Agent {
             }
         };
         let mut stop = self.shared.controls.stop_signal();
+        // The root's own turn, or a takeover's.
+        let cancelled = self.cancel_signalled();
         let streamed = tokio::select! {
             result = ticket.client.stream_seam(request, &seam, &mut on_delta) => {
                 if let (Ok(sent), Some(effort), None) = (&result, plan.effort, resume) {
@@ -285,6 +313,8 @@ impl Agent {
             () = thought_out.notified() => Streamed::Done(Ok(no_answer())),
             () = maybe_signalled(self.pause.as_mut()) => Streamed::Paused,
             Ok(_) = stop.wait_for(|stopped| *stopped) => Streamed::Stopped,
+            // Dropping the request ends the generation here too; the turn then ends.
+            () = cancelled => Streamed::Stopped,
         };
         Streaming {
             streamed,
@@ -367,9 +397,15 @@ impl Agent {
         let Err(error) = &result else {
             return Some((called, result));
         };
+        // The server refused the prompt as larger than its KV pool, which is not the window: the
+        // call is sent again with its real size, and the model restarts with a larger pool.
+        if self.model.local && !retries.pool_grew && self.grows_for_refusal(error) {
+            retries.pool_grew = true;
+            return None;
+        }
         // The server refused the prompt as larger than its context: learn the size it
         // reports, compact the conversation to it, and send the call again once.
-        if self.model.local && !retries.compacted && error.is_context_overflow() {
+        if !retries.compacted && error.is_context_overflow() {
             retries.compacted = true;
             if self.shrink_to_server(run, error).await {
                 return None;
@@ -404,7 +440,7 @@ impl Agent {
         None
     }
 
-    /// Answers a local server's context-overflow refusal: takes the `n_ctx` it reported as this
+    /// Answers a context-overflow refusal: takes the `n_ctx` it reported as this
     /// model's window (when it is smaller than what was planned) and the prompt size it counted
     /// as the conversation's, then compacts or trims the conversation against them. True when the conversation got smaller, so the call is worth
     /// sending again.
@@ -416,11 +452,23 @@ impl Agent {
             }
             let current = self.learned_for(&self.model);
             if current.is_none_or(|current| limit < current) {
-                self.learned_window = Some((
-                    self.model.model.clone(),
-                    limit,
-                    self.planned_for(&self.model),
-                ));
+                if self.model.local {
+                    self.learned_window = Some((
+                        self.model.model.clone(),
+                        limit,
+                        self.planned_for(&self.model),
+                    ));
+                } else if limit >= MIN_LEARNED_WINDOW {
+                    // A smaller figure from a remote endpoint is not believed.
+                    self.hosted_windows.insert(self.model.spec.clone(), limit);
+                    self.emit(SessionEvent::Notice {
+                        message: format!(
+                            "{} holds {limit} tokens, as its refusal says; that is planned with \
+                             for the rest of the session",
+                            self.model.spec
+                        ),
+                    });
+                }
             }
         }
         // The server counted the refused prompt: size the conversation by that, not by the
@@ -433,18 +481,23 @@ impl Agent {
         self.compact_mark = None;
         self.compact_stalled = false;
         self.compact_near_limit(&run.tool_texts).await;
+        // With or without a summary, the conversation is fitted to what the server holds. One
+        // that cannot be fitted stays as it is, and the refusal ends the turn.
+        let _ = self.fit_without_model(&run.tool_texts);
         let mut after = self.context_tokens(&run.tool_texts);
-        if after >= before
-            && let Some(window) = self.known_window(&self.model)
-        {
-            self.trim_to(after, window * 80 / 100);
+        let room = self.context_room();
+        if after >= before && (room.is_some() || !self.model.local) {
+            // The estimate may be under the limit where the server's count was not.
+            let target = after * 80 / 100;
+            self.trim_to(after, room.map_or(target, |room| room.target.min(target)));
             after = self.context_tokens(&run.tool_texts);
         }
         let smaller = after < before;
         if smaller {
             self.emit(SessionEvent::Notice {
                 message: format!(
-                    "the local server refused the request as larger than its context{}; the conversation was shrunk from about {before} to about {after} tokens and the call starts again",
+                    "the {} refused the request as larger than its context{}; the conversation was shrunk from about {before} to about {after} tokens and the call starts again",
+                    if self.model.local { "local server" } else { "provider" },
                     error
                         .context_limit()
                         .map_or(String::new(), |limit| format!(" ({limit} tokens)")),

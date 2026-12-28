@@ -19,7 +19,11 @@ pub fn score(entries: &[Entry], query: &str) -> Vec<f64> {
         .map(|entry| {
             [
                 terms(&entry.name.replace('-', " ")),
-                terms(&entry.description),
+                terms(&format!(
+                    "{} {}",
+                    entry.description,
+                    entry.meta.keywords.join(" ")
+                )),
                 terms(&entry.body),
             ]
         })

@@ -123,3 +123,38 @@ fn bad_specs_are_explained() {
         Err(ModelError::NoDefault)
     ));
 }
+
+#[test]
+fn an_anthropic_endpoint_prices_cache_writes_and_reads() {
+    let settings = settings(
+        r#"
+        [endpoints.claude]
+        base_url = "https://api.anthropic.com/v1"
+        kind = "anthropic"
+        pricing."claude-opus-5-6" = { input_usd_per_mtok = 4.0, output_usd_per_mtok = 20.0 }
+        "#,
+    );
+    let pricing = resolve_model(&settings, Some("claude:claude-opus-5-6"), |_| Ok(None))
+        .unwrap()
+        .pricing
+        .unwrap();
+    assert_eq!(pricing.cache_write_usd_per_mtok, Some(5.0));
+    assert!((pricing.cached_input_usd_per_mtok.unwrap() - 0.2).abs() < 1e-9);
+}
+
+#[test]
+fn only_a_pool_spec_resolves_to_a_pool_worker() {
+    let settings = settings(ENDPOINTS);
+    let pooled = resolve_model(&settings, Some("pool/desk/qwen:7b"), |_| Ok(None)).unwrap();
+    assert_eq!(
+        (
+            pooled.kind.as_str(),
+            pooled.endpoint.base_url.as_str(),
+            pooled.model.as_str()
+        ),
+        ("pool", "desk", "qwen:7b")
+    );
+    let local = resolve_model(&settings, Some("local:qwen"), |_| Ok(None)).unwrap();
+    assert!(!local.kind.starts_with("pool"));
+    assert!(resolve_model(&settings, Some("pool/desk"), |_| Ok(None)).is_err());
+}

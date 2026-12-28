@@ -1,0 +1,5 @@
+{
+  "context": "\nContext: {context}",
+  "ideate": "Innovation panel, lens \"{name}\": {lean}.\nProblem: {problem}{context}\nPropose up to {count} distinct ideas that come from this lens only; the other panelists cover {others}, so do not drift into their directions. For each, give a title, the idea and the cheapest test that would prove or kill it. Propose only: edit, commit and push nothing.",
+  "judge": "Judge an innovation panel for the problem: {problem}{context}\nMerge duplicates across lenses, then tier every idea (promising, speculative, reject) with a 0-10 score and a reason grounded in feasibility, novelty and the cost of its test. Synthesize the strongest direction, grafting the best parts of runners-up, and list concrete next steps. Edit, commit and push nothing.\nIdeas:\n{ideas}"
+}

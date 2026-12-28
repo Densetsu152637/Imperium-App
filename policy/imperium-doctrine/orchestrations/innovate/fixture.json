@@ -57,5 +57,66 @@
       "agents": { "judge": null },
       "expect": { "labels": ["ideate:cross-domain analogy","ideate:failure-mode first","ideate:first principles","ideate:inversion","ideate:minimal viable","judge"], "return": {"synthesis":null,"next":[],"failedLenses":[]} }
     }
+  },
+  "strictAgents": {
+    "ideate:first principles": {
+      "ideas": [
+        {
+          "title": "Key the cache on content hashes",
+          "idea": "Derive every cache key from the input bytes, so two checkouts never share a stale output.",
+          "experiment": "Build twice from identical inputs and confirm one cache hit."
+        },
+        {
+          "title": "Separate read and write roots",
+          "idea": "Let checkouts read a shared store but write only their own partition.",
+          "experiment": "Write from one checkout and confirm the other cannot overwrite it."
+        }
+      ]
+    },
+    "ideate:cross-domain analogy": {
+      "ideas": [
+        {
+          "title": "Borrow content-addressed storage",
+          "idea": "Store artifacts by digest, as package managers do, so identical outputs are stored once.",
+          "experiment": "Store two identical artifacts and count the bytes on disk."
+        }
+      ]
+    },
+    "ideate:inversion": {
+      "ideas": [
+        {
+          "title": "Share the inputs, not the outputs",
+          "idea": "Share only the resolved dependency set and let each checkout compile its own outputs.",
+          "experiment": "Measure the build time saved against a cold build."
+        }
+      ]
+    },
+    "ideate:minimal viable": {
+      "ideas": [
+        {
+          "title": "A read-only seed directory",
+          "idea": "Copy a verified seed into each checkout at start and never share writes.",
+          "experiment": "Start two checkouts from one seed and diff their caches after a build."
+        }
+      ]
+    },
+    "ideate:failure-mode first": {
+      "ideas": [
+        {
+          "title": "Fence every entry with its branch",
+          "idea": "Record the branch and commit in each entry and refuse a hit from another branch.",
+          "experiment": "Build branch A, then branch B, and check that B never reuses A."
+        }
+      ]
+    },
+    "ideate:user and operator": {
+      "ideas": [
+        {
+          "title": "A cache report for operators",
+          "idea": "Print the hit rate and the bytes shared at the end of each build, so operators can see the effect.",
+          "experiment": "Run two builds and check the printed hit rate."
+        }
+      ]
+    }
   }
 }

@@ -84,16 +84,13 @@ const ROLE_RULES: [(&str, &str); 8] = [
         "Leaves never push to `main`, the default branch or the integration branch",
     ),
     ("root", "Normal fast-forward pushes only"),
-    (
-        "root",
-        "Report resulting behavior, goal status, relevant evidence and material blockers",
-    ),
+    ("root", "Report behavior, evidence and blockers"),
     (
         "leaf",
-        "Work only in the assigned checkout, write paths and external resources",
+        "Use only assigned checkouts, write paths and external resources",
     ),
-    ("leaf", "get revised ownership before out-of-scope writes"),
-    ("leaf", "Never spawn subagents"),
+    ("leaf", "Wider writes must have revised ownership"),
+    ("leaf", "Never spawn agents"),
     ("leaf", "Root handles publication in this lane."),
     (
         "leaf",

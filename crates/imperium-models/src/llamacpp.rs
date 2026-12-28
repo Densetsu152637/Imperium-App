@@ -40,6 +40,27 @@ pub async fn count_tokens(
     Ok(tokens.tokens.len() as u64)
 }
 
+/// vLLM's count of `text` for `model` (`POST /tokenize` at the server root), with no BOS.
+pub(crate) async fn vllm_count_tokens(
+    http: &reqwest::Client,
+    endpoint: &Endpoint,
+    model: &str,
+    text: &str,
+) -> Result<u64, ModelError> {
+    #[derive(Deserialize)]
+    struct Count {
+        count: u64,
+    }
+    let url = format!("{}/tokenize", server_root(&endpoint.base_url));
+    let body = json!({"model": model, "prompt": text, "add_special_tokens": false});
+    let response = send(authorize(http.post(url).json(&body), endpoint)).await?;
+    let count: Count = response
+        .json()
+        .await
+        .map_err(|error| ModelError::Decode(format!("tokenize response: {error}")))?;
+    Ok(count.count)
+}
+
 /// The number of tokens the server's chat template renders for `messages` and `tools` (in the
 /// OpenAI wire shapes), from `POST /apply-template` and the tokenizer. Templates rewrite tool
 /// definitions (their own instructions, differently spaced JSON), so this is what the model
@@ -65,6 +86,31 @@ pub async fn template_tokens(
         .await
         .map_err(|error| ModelError::Decode(format!("apply-template response: {error}")))?;
     count_tokens(http, endpoint, &rendered.prompt).await
+}
+
+/// The tokens llama-server reads for `messages` (in the OpenAI wire shapes), from
+/// `POST /v1/chat/completions/input_tokens`. Unlike [`template_tokens`], it runs images through
+/// the model's multimodal projector, so their tokens are counted exactly.
+pub async fn input_tokens(
+    http: &reqwest::Client,
+    endpoint: &Endpoint,
+    messages: &Value,
+) -> Result<u64, ModelError> {
+    #[derive(Deserialize)]
+    struct Count {
+        input_tokens: u64,
+    }
+    let url = format!(
+        "{}/v1/chat/completions/input_tokens",
+        server_root(&endpoint.base_url)
+    );
+    let body = json!({ "messages": messages });
+    let response = send(authorize(http.post(url).json(&body), endpoint)).await?;
+    let count: Count = response
+        .json()
+        .await
+        .map_err(|error| ModelError::Decode(format!("input_tokens response: {error}")))?;
+    Ok(count.input_tokens)
 }
 
 /// The context window one request gets (the per-slot context), if the server reports it.
@@ -164,6 +210,35 @@ mod tests {
             "http://127.0.0.1:8080"
         );
         assert_eq!(server_root("http://host:1/"), "http://host:1");
+    }
+
+    #[tokio::test]
+    async fn image_input_is_the_servers_count_and_never_an_estimate() {
+        let app = Router::new().route(
+            "/v1/chat/completions/input_tokens",
+            post(|Json(body): Json<Value>| async move {
+                let parts = body["messages"][0]["content"]
+                    .as_array()
+                    .map_or(0, Vec::len);
+                Json(json!({"input_tokens": 300 + parts, "object": "response.input_tokens"}))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = Endpoint {
+            base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
+            api_key: None,
+        };
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let messages =
+            json!([{"role": "user", "content": [{"type": "text"}, {"type": "image_url"}]}]);
+        let http = reqwest::Client::new();
+        assert_eq!(
+            input_tokens(&http, &endpoint, &messages).await.unwrap(),
+            302
+        );
+        // A server without the route (an older one, or not llama-server) gives no count.
+        let older = fake_server(json!({})).await;
+        assert!(input_tokens(&http, &older, &messages).await.is_err());
     }
 
     #[tokio::test]

@@ -2,7 +2,7 @@
 
 Persona: power user tuning how long agents run and when they stop themselves; mouse and keyboard.
 Goal: set the step cap, loop guard, resume window, compaction point and escalation rules, and see each take effect in a session.
-Entry state: Settings -> "Agents" pane open on a connected app with default values (fixture F-DEV).
+Entry state: Settings -> "Agents and workflow" pane open on a connected app with default values (fixture F-DEV).
 Preconditions: A model that can loop cheaply (or the fake daemon `live(sessionId)` scripting repeated identical calls). Desktop dev build: every key not marked "user or agent" below is user-only and is saved through the app's own connection, so it fails in the browser preview (README S-01).
 Replaces: none.
 
@@ -14,13 +14,20 @@ Steps (apply the Settings row protocol, README SRP, to every row in the table)
 | 4 | Reset | Click "Reset" on each changed row | The row returns to its default (shown as placeholder or "Default" in a select) and the button disappears |
 | 5 | Persist | Restart the daemon (Restart now) and reload the app | Values and sources persist; no row falls back silently |
 
+The "Consul escalation" switch (above the rows, not yet walked)
+
+| # | Intent | Action | Expected visible result |
+| C1 | Turn it on | Tick "Consul escalation" | A confirmation names what a takeover may spend and do, in every permission mode. Cancel writes nothing; "Turn on" sets profile consul, all three kinds and threshold 2 |
+| C2 | See it work | After restarting imperium-core, let a work-mode subagent task be rejected twice | A takeover notice, any question as plain text, and "Consul handed <task> back: <status>"; the task's cancel control stops it. A chat session says once that it does not escalate |
+| C3 | Turn it off | Untick | The profile is unset without a question |
+
 Effects to confirm
 
 - `agents.max_steps` = 3: a turn that needs more stops after 3 model calls with a clear notice; 0 means no cap.
 - `agents.loop_detection` on with `agents.loop_repeat_limit` 2 and `agents.loop_window` 6: the same call repeated shows the "change approach" notice, a second detection ends the turn as "needs attention".
 - `agents.resume_days` 1: a session idle for longer is not resumed after a daemon restart.
 - `context.auto_compact_at`: a long session compacts at that fraction/point and the conversation shows a compaction notice.
-- `escalation.profile`/`kinds`/`threshold`: after repeated failures the task escalates to the named profile (check the Agents panel row).
+- `escalation.profile`/`kinds`/`threshold`: after repeated failures the task escalates to the named profile (check the Agents panel row). A finished takeover is judged by a read-only critic on another frontier model (listed as its own task) or handed back unverified; a takeover that asks a question shows it in the delegating agent's report, and in a headless session it ends as an error.
 
 Settings in this journey
 
@@ -38,7 +45,7 @@ Settings in this journey
 
 Success criteria
 
-- Every row above was changed, observed, reset and re-checked after restart; the daemon file (shown under Settings -> Data and storage "Config file") contains exactly the changed keys while set and none after reset.
+- Every row above was changed, observed, reset and re-checked after restart; the daemon file (shown under Settings -> Data and changes "Config file") contains exactly the changed keys while set and none after reset.
 
 Edge and error branches
 | Step | Condition (SRP) | Expected result and recovery |
@@ -46,7 +53,7 @@ Edge and error branches
 | 2 | Empty text/number | Sends null: default returns |
 | 2 | Environment variable or project file sets the key | Badge "set by an environment variable" / "set by the project" / "set in the model configuration"; after editing a notice "<key> is set by an environment variable, a project file, or the model configuration, which wins." |
 | 2 | Daemon not connected | Pane shows "Connect to imperium-core to change these settings." and rows are disabled |
-| 2 | Agent-settable key changed by an agent | Appears in Settings -> Changes by agents when logged (POL-04); the row updates on reload |
+| 2 | Agent-settable key changed by an agent | Appears in Settings -> Data and changes when logged (POL-04); the row updates on reload |
 | 5 | Browser preview | User-only keys fail with an error from the app bridge (S-01) |
 
 Accessibility per step

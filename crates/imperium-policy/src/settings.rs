@@ -43,6 +43,34 @@ pub const USER_ONLY_ROOTS: &[&str] = &[
     "gpu",
     "ratio",
     "harness",
+    "profile",
+    // Where conversations move to and what is taken in from another computer.
+    "handover",
+    "pool",
+    // Unattended runs, project language servers and the media sidecar and video workflows.
+    "scheduler",
+    "editor.lang",
+    "media.sidecar",
+    "media.video",
+    // What starts unasked and what it may spend, how many agents run at once, and what a
+    // recording or spoken answer does.
+    "initiative",
+    "budgets.unattended_daily_tokens",
+    "budgets.unattended_daily_cost_usd",
+    "eval.token_ceiling",
+    "agents.max_concurrent",
+    "tools.cas",
+    "voice.language",
+    "voice.input",
+    "voice.speak",
+    "voice.partials",
+    "media.speech",
+    // Whether plans wait for approval, how memory is rewritten, how updates arrive.
+    "plan",
+    "memory.consolidate",
+    "memory.branch_writes",
+    "update",
+    "editor.semantic_highlighting",
     "secrets",
     "trust",
     // A binary the voice service launches, and its arguments.
@@ -52,6 +80,8 @@ pub const USER_ONLY_ROOTS: &[&str] = &[
     "voice.local.model_repo",
     "voice.local.model_file",
     "voice.local.download",
+    // Local or hosted: an agent must not send the microphone to a server.
+    "voice.transcription",
     "media.image.comfyui_url",
     "media.image.endpoint",
     "media.image.workflow",
@@ -80,6 +110,8 @@ pub const USER_ONLY_ROOTS: &[&str] = &[
     // What agents remember across sessions and environments, and what they search.
     "memory.write",
     "memory.session_search_scope",
+    // Whether a second copy of memory text is kept on disk.
+    "memory.search_cache",
     // The workflow packs agents follow, and whether they are enforced.
     "workflow",
     // Whether the pack's voice rules reach every session's personality.
@@ -125,7 +157,6 @@ pub const AGENT_SETTABLE: &[&str] = &[
     "github.automerge.default_method",
     "media.image.backend",
     "media.image.model",
-    "voice.transcription",
     "voice.local.model",
     "voice.local.gpu",
     "voice.local.threads",
@@ -203,6 +234,8 @@ mod tests {
             "permissions.auto.model",
             "files.write_enabled",
             "permissions.auto.flagged_model",
+            "permissions.auto.classifier",
+            "permissions.auto.hard_deny",
             "isolation.tier",
             "hooks",
             "mcp.servers.x",

@@ -259,7 +259,10 @@ const LOOSE_PREFIXES: &[(&str, &str)] = &[
 fn in_word(start: usize, word: &str) -> Option<Finding> {
     let whole = start..start + word.len();
     for &(prefix, what, shortest, shape, exact) in PREFIXES {
+        // The first `.`-separated part decides, so the end of a sentence or a file's extension
+        // cannot hide a token. What follows a `.` may still be secret, so it is covered too.
         if let Some(body) = word.strip_prefix(prefix)
+            && let Some(body) = body.split('.').next()
             && body.len() >= shortest
             && exact.is_none_or(|len| body.len() == len)
             && body.bytes().all(|b| match shape {
@@ -268,7 +271,7 @@ fn in_word(start: usize, word: &str) -> Option<Finding> {
                 Body::Upper => b.is_ascii_uppercase() || b.is_ascii_digit(),
             })
         {
-            return Some(certain_at(whole, what));
+            return Some(certain_at(start..start + dotted_token_end(word), what));
         }
     }
     // A JWT: three base64url parts, the first a JSON header ("eyJ").
@@ -295,6 +298,21 @@ fn in_word(start: usize, word: &str) -> Option<Finding> {
     token_like(word).then(|| heuristic("a long token-like string"))
 }
 
+/// Where a prefixed token ends in its word: the whole word, but for the dots that end a sentence
+/// and a short plain file extension.
+fn dotted_token_end(word: &str) -> usize {
+    let token = word.trim_end_matches('.');
+    match token.rsplit_once('.') {
+        Some((stem, extension))
+            if (1..=5).contains(&extension.len())
+                && extension.bytes().all(|b| b.is_ascii_alphabetic()) =>
+        {
+            stem.len()
+        }
+        _ => token.len(),
+    }
+}
+
 /// A long unbroken run of key-like characters with both letters and digits. Never a 40 or 64
 /// character hex hash (a git commit, a checksum).
 fn token_like(word: &str) -> bool {
@@ -310,3 +328,62 @@ fn token_like(word: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// What stands in for a secret in a request to a hosted model.
+pub const HOSTED_MASK: &str = "[redacted]";
+
+/// `text` with every certain finding, and every span `known` names (the secrets this daemon
+/// holds), replaced by [`HOSTED_MASK`], and how many places were replaced. The same text always
+/// gives the same result, so a provider's prompt cache stays valid. A passage that only looks
+/// like a secret is left as it is. The engine's request filter and a preview of it both use this.
+pub fn mask_hosted<'a>(
+    text: &'a str,
+    known: &dyn Fn(&str) -> Vec<Range<usize>>,
+) -> (Cow<'a, str>, usize) {
+    let mut spans: Vec<Range<usize>> = find(text)
+        .into_iter()
+        .filter(|finding| finding.certainty == Certainty::Certain)
+        .map(|finding| finding.span)
+        .chain(known(text))
+        .filter(|span| !span.is_empty() && text.get(span.clone()).is_some())
+        .collect();
+    if spans.is_empty() {
+        return (Cow::Borrowed(text), 0);
+    }
+    spans.sort_by_key(|span| (span.start, span.end));
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(spans.len());
+    for span in spans {
+        match merged.last_mut() {
+            Some(last) if span.start < last.end => last.end = last.end.max(span.end),
+            _ => merged.push(span),
+        }
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for span in &merged {
+        out.push_str(&text[at..span.start]);
+        out.push_str(HOSTED_MASK);
+        at = span.end;
+    }
+    out.push_str(&text[at..]);
+    (Cow::Owned(out), merged.len())
+}
+
+#[cfg(test)]
+mod hosted_tests {
+    use super::*;
+
+    #[test]
+    fn known_values_are_masked_the_same_way_every_time() {
+        let known = |text: &str| -> Vec<Range<usize>> {
+            text.match_indices("hunter2-hunter2")
+                .map(|(at, value)| at..at + value.len())
+                .collect()
+        };
+        let text = "a hunter2-hunter2 b";
+        let (masked, count) = mask_hosted(text, &known);
+        assert_eq!((&*masked, count), ("a [redacted] b", 1));
+        assert_eq!(mask_hosted(text, &known).0, masked);
+        assert_eq!(text, "a hunter2-hunter2 b");
+    }
+}

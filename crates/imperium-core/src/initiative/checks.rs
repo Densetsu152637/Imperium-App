@@ -112,6 +112,7 @@ pub(crate) fn permit_start(
     agent: &EnvironmentAgent,
     reason: Option<&str>,
     source: Option<&str>,
+    chat: Option<&str>,
 ) -> Result<Ticket, String> {
     let settings = daemon.settings();
     let book = daemon.initiative();
@@ -134,6 +135,16 @@ pub(crate) fn permit_start(
     if book.forge_shown(&agent.id) {
         return Err(
             "this review was shown issues or pull requests, which are text other people wrote, so you cannot start a session in it; record the work with suggest_work and the user starts it".to_string(),
+        );
+    }
+    // The follow-up to a report runs in the chat, where a suggestion written from forge text
+    // may have been read back.
+    if chat.is_some_and(|session| book.session_read_forge(&agent.id, session)) {
+        return Err(
+            "this conversation has read a suggestion written from issues or pull requests, so \
+             you cannot start a session from it; record the work with suggest_work in a review \
+             and the user starts it"
+                .to_string(),
         );
     }
     check_source(daemon, env, source.unwrap_or_default())?;
@@ -184,14 +195,15 @@ pub(crate) fn review_restriction(
     daemon: &DaemonState,
     agent_id: &str,
     tool: &str,
+    review: bool,
 ) -> Option<String> {
-    let review = daemon.initiative().is_reviewing(agent_id);
     if !review && !follow_up_turn(daemon, agent_id) {
         return None;
     }
     // The follow-up to a report is held to the same tools, except that it records nothing:
     // `start_session` is its only way to act, through the same checks and limits.
     let recording = matches!(tool, "suggest_work" | "work_digest");
+    // `review` is true for a call made in the review's own session.
     if REVIEW_TOOLS.contains(&tool) && (review || !recording) {
         return None;
     }

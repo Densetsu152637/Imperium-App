@@ -1,17 +1,11 @@
 {
   "1": [
-    {"phase":"Facts","label":"facts:roadmap","profile":"doctrine:explorer","tier":1,"isolation":null,"schema":"b68d864dfd3b","promptHash":"a92d95f3b5f04fef"},
-    {"phase":"Edit","label":"edit","profile":"doctrine:documenter","tier":1,"isolation":null,"schema":"dd6383b08fd6","promptHash":"aac45ee88105ef11"}
+    {"phase":"Facts","label":"facts:roadmap","profile":"doctrine:explorer","tier":1,"isolation":null,"schema":"b68d864dfd3b","promptHash":"a92d95f3b5f04fef"}
   ],
   "2": [
-    {"phase":"Facts","label":"facts:roadmap","profile":"doctrine:explorer","tier":2,"isolation":null,"schema":"b68d864dfd3b","promptHash":"a92d95f3b5f04fef"},
-    {"phase":"Edit","label":"edit","profile":"doctrine:documenter","tier":2,"isolation":null,"schema":"dd6383b08fd6","promptHash":"aac45ee88105ef11"},
-    {"phase":"Verify","label":"verify","profile":"doctrine:critic","tier":2,"isolation":null,"schema":"656c182da83e","promptHash":"6b96c36b45414943"}
+    {"phase":"Facts","label":"facts:roadmap","profile":"doctrine:explorer","tier":2,"isolation":null,"schema":"b68d864dfd3b","promptHash":"a92d95f3b5f04fef"}
   ],
   "3": [
-    {"phase":"Facts","label":"facts:roadmap","profile":"doctrine:explorer","tier":3,"isolation":null,"schema":"b68d864dfd3b","promptHash":"a92d95f3b5f04fef"},
-    {"phase":"Edit","label":"edit","profile":"doctrine:documenter","tier":3,"isolation":null,"schema":"dd6383b08fd6","promptHash":"aac45ee88105ef11"},
-    {"phase":"Verify","label":"verify","profile":"doctrine:critic","tier":3,"isolation":null,"schema":"656c182da83e","promptHash":"6b96c36b45414943"},
-    {"phase":"Verify","label":"refute","profile":"doctrine:critic","tier":3,"isolation":null,"schema":"656c182da83e","promptHash":"d56f8d437096dfe7"}
+    {"phase":"Facts","label":"facts:roadmap","profile":"doctrine:explorer","tier":3,"isolation":null,"schema":"b68d864dfd3b","promptHash":"a92d95f3b5f04fef"}
   ]
 }

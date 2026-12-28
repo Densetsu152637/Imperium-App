@@ -142,8 +142,12 @@ impl Paths {
             // Forwarded remote daemons: their tokens and loopback ports (`imperium remote`).
             self.data_dir.join("remotes"),
             self.data_dir.join("secrets.key"),
+            // The key a rekey is moving to, the live one after a crash in the middle of it.
+            self.data_dir.join("secrets.key.new"),
             self.data_dir.join("secrets.enc"),
             self.data_dir.join("secrets.lock"),
+            // The sites the user granted the browser tools.
+            self.data_dir.join("browser-sites.json"),
             // The browser's cookies and saved sign-ins.
             self.browser_profile_dir(),
         ]
@@ -173,6 +177,17 @@ pub fn system_machine_dir() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_browser_grants_are_a_daemon_credential() {
+        let paths = Paths::under(Path::new("/opt/imperium"));
+        assert!(
+            paths
+                .daemon_credential_paths()
+                .iter()
+                .any(|path| path.ends_with("browser-sites.json"))
+        );
+    }
 
     #[test]
     fn a_self_contained_home_has_no_machine_folder() {

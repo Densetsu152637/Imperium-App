@@ -153,3 +153,70 @@ async fn shutting_down_kills_every_sessions_background_commands() {
     }
     assert_eq!(workspace.processes().running(), 0);
 }
+
+#[tokio::test]
+async fn a_disabled_mode_is_refused_by_create_and_control() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let settings = common::config::settings(
+        r#"
+[models]
+default = "a:gpt-4o"
+
+[endpoints.a]
+base_url = "http://127.0.0.1:9/v1"
+
+[permissions]
+disable_bypass_mode = true
+
+[workflow]
+enabled = false
+
+[memory]
+enabled = false
+"#,
+    );
+    let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+    let (session, _) = state
+        .create_session(&project.path().display().to_string(), None)
+        .unwrap();
+    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    let mut connection = Connection::new(Arc::clone(&state));
+    let handshake = json!({"client": {"name": "test", "version": "0"},
+                           "protocol": {"major": 0, "minor": 17}});
+    result(call(&mut connection, 1, "system.handshake", handshake).await);
+    let dir = project.path().display().to_string();
+    // `session.create` takes no mode: one sent with it is not applied.
+    let params = json!({"project_dir": dir, "permission_mode": "full"});
+    let created = result(call(&mut connection, 5, "session.create", params).await);
+    let made = state
+        .session(created["session_id"].as_str().unwrap())
+        .unwrap();
+    assert_ne!(made.permission_mode(), PermissionMode::Full);
+    let requests = [(
+        "session.control",
+        json!({"session_id": session.id(), "action": "set_permission_mode",
+                   "permission_mode": "full"}),
+    )];
+    for (id, (method, params)) in (2..).zip(requests) {
+        match call(&mut connection, id, method, params).await.outcome {
+            Outcome::Error(error) => assert!(
+                error.message.contains("permissions.disable_bypass_mode"),
+                "{method}: {}",
+                error.message
+            ),
+            Outcome::Result(value) => panic!("{method} took a disabled mode: {value}"),
+        }
+    }
+    assert_ne!(session.permission_mode(), PermissionMode::Full);
+    // Pickers take their options from here.
+    let described = result(call(&mut connection, 4, "config.describe", json!({})).await);
+    let entries = described["entries"].as_array().unwrap();
+    let mode = entries
+        .iter()
+        .find(|e| e["key"] == "permissions.mode")
+        .unwrap();
+    let options = mode["options"].as_array().unwrap();
+    assert!(!options.contains(&json!("full")), "{options:?}");
+    assert!(options.contains(&json!("auto")), "{options:?}");
+}

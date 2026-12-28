@@ -22,7 +22,11 @@ use crate::rpc::{block_on, connect};
 const POLL: Duration = Duration::from_secs(1);
 
 /// `imperium cloud login [--device]`.
-pub fn login(device: bool) -> anyhow::Result<()> {
+pub fn login(device: bool, accept_disclosure: bool) -> anyhow::Result<()> {
+    println!("{DISCLOSURE}");
+    if !accept_disclosure && !disclosure_accepted()? {
+        anyhow::bail!("Not signed in: the disclosure was not accepted.");
+    }
     block_on(async {
         let (mut client, _) = connect().await?;
         let flow = if device {
@@ -31,7 +35,10 @@ pub fn login(device: bool) -> anyhow::Result<()> {
             CloudSignInFlow::Loopback
         };
         let started = client
-            .call::<CloudSignInStart>(CloudSignInStartParams { flow })
+            .call::<CloudSignInStart>(CloudSignInStartParams {
+                flow,
+                accepted_disclosure: true,
+            })
             .await?;
         match flow {
             CloudSignInFlow::Loopback => {
@@ -134,6 +141,32 @@ fn provider(name: &str) -> &str {
     }
 }
 
+/// What the user accepts before the first sign-in.
+const DISCLOSURE: &str = "\
+Before you sign in to Imperium Cloud:
+- Imperium Cloud is optional. Local models stay the default and never use it.
+- When you pick an `imperium:` model, everything in that conversation's context (your messages,
+  files and tool output the agent read, images) is sent to Imperium Cloud and to the provider
+  that serves the model. The route's provider is shown on the model's row.
+- Imperium Cloud does not store the content. It stores usage metadata and payment records; see the
+  privacy policy in the web portal.
+- What the provider does with it follows the data policy you choose in the web portal.
+- Spending is limited by your caps, which only you can raise.
+";
+
+/// A typed `yes`; without a terminal only `--accept-disclosure` accepts.
+fn disclosure_accepted() -> anyhow::Result<bool> {
+    if !std::io::stdin().is_terminal() {
+        println!("No terminal to accept at: pass --accept-disclosure to accept it.");
+        return Ok(false);
+    }
+    print!("Type yes to accept: ");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(answer.trim().eq_ignore_ascii_case("yes"))
+}
+
 /// `imperium cloud logout`.
 pub fn logout() -> anyhow::Result<()> {
     block_on(async {
@@ -180,6 +213,25 @@ pub fn status() -> anyhow::Result<()> {
                  until you revoke it in the web portal."
             );
         }
+        if status.signed_in {
+            // Balance, spend and caps: `cloud.usage`'s account view.
+            match client
+                .call::<CloudUsage>(CloudUsageParams {
+                    from: None,
+                    to: None,
+                    group_by: Some("account".to_string()),
+                })
+                .await
+            {
+                Ok(view) => {
+                    let rows: Vec<&str> = view.rows.iter().map(|row| row.group.as_str()).collect();
+                    for line in account_lines(&rows) {
+                        println!("{line}");
+                    }
+                }
+                Err(error) => println!("Balance unavailable: {error}"),
+            }
+        }
         for notice in &status.notices {
             println!("Notice ({}): {}", notice.created_at, notice.message);
         }
@@ -214,4 +266,49 @@ pub fn usage(from: Option<String>, to: Option<String>, by: Option<String>) -> an
         println!("Total charged: {}", report.total_charged_display);
         Ok(())
     })
+}
+
+/// The lines `imperium cloud status` prints for the account view (`name\tdisplay text` rows).
+/// Every amount arrives already formatted by the daemon.
+fn account_lines(rows: &[&str]) -> Vec<String> {
+    rows.iter()
+        .filter_map(|row| row.split_once('\t'))
+        .map(|(name, text)| match name {
+            "balance" => format!("Balance: {text}"),
+            "spent_today" => format!("Spent today: {text}"),
+            "spent_week" => format!("Spent this week: {text}"),
+            "spent_month" => format!("Spent this month: {text}"),
+            "cloud_per_request" => format!("Cloud cap per request: {text}"),
+            "cloud_daily" => format!("Cloud cap per day: {text}"),
+            "cloud_monthly" => format!("Cloud cap per month: {text}"),
+            "local_session" => format!("Local cap per session: {text}"),
+            "local_daily" => format!("Local cap per day: {text}"),
+            "local_monthly" => format!("Local cap per month: {text}"),
+            "data_policy" => format!("Data policy: {text}"),
+            "gap" => format!("Notice: {text}"),
+            "unavailable" => format!("Balance unavailable: {text}"),
+            _ => format!("{name}: {text}"),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::account_lines;
+
+    #[test]
+    fn status_prints_the_daemons_strings_and_no_bare_dollar() {
+        for symbol in ["A$", "US$"] {
+            let balance = format!("balance\t{symbol}12.00");
+            let cap = format!("local_daily\t{symbol}2.00");
+            let lines = account_lines(&[&balance, &cap, "unavailable\tno answer"]);
+            assert_eq!(lines[0], format!("Balance: {symbol}12.00"));
+            assert_eq!(lines[1], format!("Local cap per day: {symbol}2.00"));
+            assert_eq!(lines[2], "Balance unavailable: no answer");
+            for line in lines {
+                let without = line.replace("A$", "").replace("US$", "");
+                assert!(!without.contains('$'), "{line}");
+            }
+        }
+    }
 }

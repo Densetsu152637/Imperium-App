@@ -71,6 +71,8 @@ pub enum PermissionMode {
     AcceptEdits,
     /// Read and plan only: writes, edits, commands, and tools that would ask are refused.
     Plan,
+    /// Never asks: what would ask is refused.
+    DontAsk,
     /// Everything runs without asking, except what deny rules, ask rules, or the safety floor
     /// stop.
     Full,
@@ -90,8 +92,9 @@ pub enum SubagentPush {
 
 impl PermissionMode {
     /// Every mode, most cautious first.
-    pub const ALL: [PermissionMode; 6] = [
+    pub const ALL: [PermissionMode; 7] = [
         PermissionMode::Plan,
+        PermissionMode::DontAsk,
         PermissionMode::Ask,
         PermissionMode::Default,
         PermissionMode::Auto,
@@ -107,6 +110,7 @@ impl PermissionMode {
             PermissionMode::Auto => "auto",
             PermissionMode::AcceptEdits => "accept_edits",
             PermissionMode::Plan => "plan",
+            PermissionMode::DontAsk => "dont_ask",
             PermissionMode::Full => "full",
         }
     }
@@ -126,7 +130,7 @@ impl std::fmt::Display for UnknownMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "unknown permission mode {:?}; use ask, default, auto, accept_edits, plan or full",
+            "unknown permission mode {:?}; use ask, default, auto, accept_edits, plan, dont_ask or full",
             self.0
         )
     }
@@ -144,6 +148,7 @@ impl std::str::FromStr for PermissionMode {
             "auto" => Ok(PermissionMode::Auto),
             "accept_edits" | "edits" => Ok(PermissionMode::AcceptEdits),
             "plan" => Ok(PermissionMode::Plan),
+            "dont_ask" => Ok(PermissionMode::DontAsk),
             "full" | "full_access" => Ok(PermissionMode::Full),
             _ => Err(UnknownMode(text.to_string())),
         }

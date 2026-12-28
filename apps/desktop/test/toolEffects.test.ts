@@ -10,6 +10,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { agentEffects, approvalEffects, effectsFor, effectsKey, effectsReader, effectWords, toolEffects, toRead, type ToolEffects } from "../src/sessions/toolEffects.ts";
+import { waitingItems } from "../src/sessions/waiting.ts";
 
 // Node strips types but does not compile JSX: the shared components' own hook does.
 register("../../../packages/ui/test/tsx-hooks.mjs", import.meta.url);
@@ -33,7 +34,7 @@ const checked = (changes: Partial<HarnessesCheckResult> = {}): HarnessesCheckRes
 const approval = { id: 1, kind: "tool", summary: "write_file in session s1: write notes.txt", requested_at: "2026-01-01T00:00:00Z" };
 
 const panel = (effects?: ToolEffects): string =>
-  renderToStaticMarkup(createElement(ApprovalsPanel, { approvals: [approval], onRespond: () => {}, onDismiss: () => {}, effectsOf: () => effects }));
+  renderToStaticMarkup(createElement(ApprovalsPanel, { approvals: [approval], items: waitingItems({}, [approval]), onOpenSession: () => {}, onSessionRespond: () => {}, onSessionAlwaysAllow: () => {}, onSessionAnswer: () => {}, onRespond: () => {}, onDismiss: () => {}, effectsOf: () => effects }));
 
 test("the card says what each tool can do, above its buttons", () => {
   const html = panel(toolEffects(harness, "ask", checked()));

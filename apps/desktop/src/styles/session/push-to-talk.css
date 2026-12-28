@@ -26,3 +26,11 @@
   background: var(--danger);
   animation: pulse var(--dur-pulse) var(--ease-standard) infinite;
 }
+
+.recording-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+}

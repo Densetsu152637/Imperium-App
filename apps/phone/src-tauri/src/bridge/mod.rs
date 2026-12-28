@@ -23,6 +23,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::computers::{Computer, ComputerStore};
+use crate::lock::AppLock;
 use crate::pairing::{PairRequest, PairingEntry};
 
 pub use error::{BridgeError, ErrorKind};
@@ -42,6 +43,10 @@ pub trait Dialer: Send + Sync {
         request: &'a PairRequest,
         device: &'a str,
     ) -> BoxFuture<'a, Result<Paired, LinkError>>;
+    /// Records what the last pairing learned about `computer`, once it has its id.
+    fn adopted(&self, _computer: &mut Computer) {}
+    /// Deletes what the dialer keeps for a computer that is being forgotten.
+    fn forget(&self, _id: &str) {}
 }
 
 /// Where a computer's link stands.
@@ -70,6 +75,9 @@ pub struct ComputerView {
     /// Why it is not connected, in words for the user.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// What the computer granted this phone, from the last handshake.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<Vec<String>>,
 }
 
 /// What the page is told without asking.
@@ -95,6 +103,7 @@ struct Link {
     generation: u64,
     status: LinkStatus,
     message: Option<String>,
+    scopes: Option<Vec<String>>,
     commands: mpsc::Sender<Command>,
     task: JoinHandle<()>,
 }
@@ -121,6 +130,7 @@ impl Registry {
             address: computer.url.clone(),
             status: link.map_or(LinkStatus::Offline, |link| link.status),
             message: link.and_then(|link| link.message.clone()),
+            scopes: link.and_then(|link| link.scopes.clone()),
         }
     }
 
@@ -171,6 +181,13 @@ impl Shared {
         registry.emit_status(id);
     }
 
+    /// Records the scopes of the handshake; the status that follows tells the page.
+    fn set_scopes(&self, id: &str, generation: u64, scopes: Option<Vec<String>>) {
+        if let Some(link) = self.registry().current(id, generation) {
+            link.scopes = scopes;
+        }
+    }
+
     /// Passes a notification on, unless the link it came over was replaced.
     fn notify(&self, id: &str, generation: u64, method: String, params: Value) {
         let mut registry = self.registry();
@@ -206,6 +223,7 @@ impl Shared {
 
 pub struct Bridge {
     shared: Arc<Shared>,
+    lock: Arc<AppLock>,
 }
 
 impl Bridge {
@@ -213,8 +231,10 @@ impl Bridge {
         dialer: Arc<dyn Dialer>,
         credentials: Arc<dyn Credential>,
         computers: ComputerStore,
+        lock: Arc<AppLock>,
     ) -> Self {
         Bridge {
+            lock,
             shared: Arc::new(Shared {
                 dialer,
                 credentials,
@@ -244,6 +264,7 @@ impl Bridge {
             generation,
             status: LinkStatus::Connecting,
             message: None,
+            scopes: None,
             commands,
             task: tokio::spawn(task.run()),
         };
@@ -306,7 +327,8 @@ impl Bridge {
 
     fn adopt(&self, request: &PairRequest, token: Token) -> Result<ComputerView, BridgeError> {
         let mut registry = self.shared.registry();
-        let computer = record_for(&registry.computers, request);
+        let mut computer = record_for(&registry.computers, request);
+        self.shared.dialer.adopted(&mut computer);
         self.shared
             .credentials
             .store(&computer.id, token)
@@ -328,6 +350,7 @@ impl Bridge {
             return Ok(());
         };
         registry.links.remove(id);
+        self.shared.dialer.forget(id);
         if let Err(error) = self.shared.credentials.delete(id) {
             self.start(&mut registry, computer);
             return Err(storage_failed(error));
@@ -336,6 +359,18 @@ impl Bridge {
             .computers
             .remove(id)
             .map_err(|error| BridgeError::new(ErrorKind::Storage, error))
+    }
+
+    /// Replaces every running link, so that each takes its way to its computer afresh from the
+    /// credential store. Links that never ran stay so.
+    pub fn restart_all(&self) {
+        let mut registry = self.shared.registry();
+        let computers = registry.computers.all().to_vec();
+        for computer in computers {
+            if registry.links.contains_key(&computer.id) {
+                self.start(&mut registry, computer);
+            }
+        }
     }
 
     /// Tries a computer again now: at once when the link waits, with a check when it seems
@@ -360,13 +395,27 @@ impl Bridge {
         Ok(())
     }
 
-    /// Calls `method` on a computer and returns its result.
+    /// The switch of the app lock.
+    pub fn lock(&self) -> &AppLock {
+        &self.lock
+    }
+
+    /// Calls `method` on a computer and returns its result. A call that acts on the computer
+    /// first waits for the app lock.
     pub async fn call(
         &self,
         id: &str,
         method: String,
         params: Value,
     ) -> Result<Value, BridgeError> {
+        // Before the call is queued: its time limit must not run while the prompt is open.
+        if !self.shared.registry().links.contains_key(id) {
+            return Err(BridgeError::unknown_computer());
+        }
+        self.lock.check(&method).await?;
+        if method == "session.agent_ask" {
+            return link::ask(&self.shared, id, params).await;
+        }
         let (reply, answer) = oneshot::channel();
         {
             let registry = self.shared.registry();
@@ -394,11 +443,20 @@ impl Bridge {
 
 /// The record a pairing by `request` belongs to: a known computer's, or a new one.
 fn record_for(computers: &ComputerStore, request: &PairRequest) -> Computer {
-    computers.record_for(
+    let mut computer = computers.record_for(
         request.address.host(),
         &request.address.url(),
         &request.pin.to_hex(),
-    )
+    );
+    computer.daemon_key = Some(
+        request
+            .noise
+            .daemon_key
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    );
+    computer
 }
 
 fn storage_failed(error: CredentialError) -> BridgeError {

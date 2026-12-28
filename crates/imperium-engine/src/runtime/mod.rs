@@ -27,6 +27,14 @@ use imperium_protocol::session::SessionEvent;
 
 use crate::ResolvedModel;
 
+/// Whether `model` is served by the configured vLLM endpoint, whose tokenizer route differs.
+fn is_vllm(model: &ResolvedModel) -> bool {
+    model
+        .spec
+        .split_once(':')
+        .is_some_and(|(endpoint, _)| endpoint == imperium_config::VLLM_ENDPOINT)
+}
+
 pub(crate) use estimate::{content_tokens, message_tokens, prompt_tokens, text_tokens, whole};
 pub(crate) use holders::{Held, Route, TurnHolders};
 #[cfg(test)]
@@ -47,6 +55,9 @@ pub(crate) struct CallSpec<'a> {
     pub uncapped: bool,
     /// Tokens to reserve beyond the model's reply cap, for a call that may think for long.
     pub extra_reply: u32,
+    /// The estimated prompt of a call that reserves the whole context (`prompt_tokens` is
+    /// `None`), for a model whose KV pool grows ([`LocalModels::pool_grows`]).
+    pub expected_prompt: Option<u32>,
     /// Where the call ranks in a local model's queue.
     pub priority: Priority,
     /// The agent id events about the call carry.
@@ -103,17 +114,43 @@ impl CallTicket {
 /// Makes the session's model calls: local ones through the supervised runtime, the rest to their
 /// endpoints.
 pub struct ModelRuntime {
+    /// The session's budgets, for the hard caps every Imperium Cloud call is held against.
+    gate: Option<Arc<dyn crate::BudgetGate>>,
     clients: ChatClients,
     http: reqwest::Client,
+    /// How calls to models not on this computer are filtered and recorded.
+    hosted: Arc<crate::hosted::Hosted>,
     local: Option<Arc<dyn LocalModels>>,
     /// The session's cap on one model's concurrent Ratio calls, made when a turn first uses
     /// the model.
     caps: Mutex<std::collections::HashMap<String, Arc<tokio::sync::Semaphore>>>,
     /// The holders of Ratio turns' pools, whose saved slots go when the session ends.
     pooled: Mutex<std::collections::BTreeSet<String>>,
+    /// The model and window each agent last planned with on a model whose KV pool grows, so a
+    /// window that really changed is told once.
+    windows: Mutex<std::collections::HashMap<String, (String, u64)>>,
 }
 
 impl ModelRuntime {
+    /// Holds the calls this runtime opens against `gate`'s hard caps.
+    #[must_use]
+    pub fn gated(mut self, gate: Option<Arc<dyn crate::BudgetGate>>) -> Self {
+        self.gate = gate;
+        self
+    }
+
+    /// Filters and records the calls to hosted models with `hosted`.
+    #[must_use]
+    pub(crate) fn hosted(mut self, hosted: Arc<crate::hosted::Hosted>) -> Self {
+        self.hosted = hosted;
+        self
+    }
+
+    /// What requests to hosted models are filtered with.
+    pub(crate) fn filter(&self) -> &Arc<crate::hosted::Hosted> {
+        &self.hosted
+    }
+
     /// A runtime that builds clients with `clients` over `http`, and runs local models on
     /// `local` (none: a local model's call fails).
     pub fn new(
@@ -122,12 +159,20 @@ impl ModelRuntime {
         local: Option<Arc<dyn LocalModels>>,
     ) -> Self {
         ModelRuntime {
+            gate: None,
+            hosted: Arc::default(),
             clients,
             http,
             local,
             caps: Mutex::default(),
             pooled: Mutex::default(),
+            windows: Mutex::default(),
         }
+    }
+
+    /// The pool's placement, where this daemon has a pool.
+    pub(crate) fn placer(&self) -> Option<&Arc<dyn imperium_models::PoolPlacer>> {
+        self.clients.placer()
     }
 
     /// Where to send one call and the slot to hold while it runs. For a local model it waits for
@@ -143,9 +188,23 @@ impl ModelRuntime {
             let client = endpoint::client(
                 &self.clients,
                 &self.http,
-                &model.kind,
+                model,
                 model.endpoint.clone(),
-            )?;
+                &self.hosted,
+            )
+            .map_err(|error| {
+                if model.kind.starts_with("pool") {
+                    CallError(format!("`{}`: not available in this build", model.spec))
+                } else {
+                    error
+                }
+            })?;
+            if let Some(message) = client.first_use_notice() {
+                emit(SessionEvent::Notice { message });
+            }
+            // Every call of a session gets its client here, so none can skip the hold; the filter
+            // is on it already.
+            let client = crate::capped::capped(client, self.gate.as_ref(), &model.spec);
             return Ok(CallTicket {
                 client,
                 lease: None,
@@ -159,7 +218,7 @@ impl ModelRuntime {
             base_url: lease.base_url.clone(),
             api_key: None,
         };
-        let client = endpoint::client(&self.clients, &self.http, &model.kind, endpoint)?;
+        let client = endpoint::client(&self.clients, &self.http, model, endpoint, &self.hosted)?;
         let client = recovery::observe(client, lease.failure_reporter.clone());
         Ok(CallTicket {
             client,
@@ -234,6 +293,24 @@ impl ModelRuntime {
         }
     }
 
+    /// Notes that `agent` plans its next call to `model` with a window of `window` tokens;
+    /// returns the window it planned with before when that was another one on the same model.
+    pub(crate) fn window_was(
+        &self,
+        agent: &str,
+        model: &ResolvedModel,
+        window: u64,
+    ) -> Option<u64> {
+        let before = self
+            .windows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(agent.to_owned(), (model.model.clone(), window));
+        before
+            .filter(|(id, was)| *id == model.model && *was != window)
+            .map(|(_, was)| was)
+    }
+
     /// Whether a local `model` can be called at all: the runtime is there and knows the model.
     pub(crate) fn local_available(&self, model: &ResolvedModel) -> Result<(), String> {
         let Some(local) = self.local.as_deref() else {
@@ -281,8 +358,9 @@ impl ModelRuntime {
         endpoint::client(
             &self.clients,
             &self.http,
-            &model.kind,
+            model,
             model.endpoint.clone(),
+            &self.hosted,
         )
         .map(|client| client.seam_support())
         .unwrap_or_default()
@@ -309,14 +387,59 @@ impl ModelRuntime {
         if model.local {
             return None;
         }
-        let client = endpoint::client(
-            &self.clients,
-            &self.http,
-            &model.kind,
-            model.endpoint.clone(),
-        )
-        .ok()?;
+        let client = self.endpoint_client(model).ok()?;
         client.tokenizer()?.count_tokens(text).await.ok()
+    }
+
+    /// The tokens `model`'s server reads for `messages` (OpenAI wire shapes), images included;
+    /// `Ok(None)` where it has no such count, never an estimate. A local model's server has to
+    /// be running to say, so this takes a slot for the request, loading the model if needed.
+    pub(crate) async fn input_tokens(
+        &self,
+        spec: CallSpec<'_>,
+        messages: &serde_json::Value,
+        emit: &(dyn Fn(SessionEvent) + Send + Sync),
+    ) -> Result<Option<u64>, CallError> {
+        let model = spec.model;
+        let (client, _lease) = if model.local {
+            let local = self.local.as_deref().ok_or_else(|| {
+                CallError(
+                    "local models are not available: no llama.cpp runtime is configured".into(),
+                )
+            })?;
+            let lease = local::acquire(local, &spec, emit).await?;
+            let endpoint = imperium_models::Endpoint {
+                base_url: lease.base_url.clone(),
+                api_key: None,
+            };
+            let client =
+                endpoint::client(&self.clients, &self.http, model, endpoint, &self.hosted)?;
+            (client, Some(lease))
+        } else {
+            (self.endpoint_client(model)?, None)
+        };
+        let Some(tokenizer) = client.tokenizer() else {
+            return Ok(None);
+        };
+        Ok(tokenizer.input_tokens(messages).await.ok())
+    }
+
+    /// The tokens `model`'s chat template renders for `messages` (OpenAI wire shapes) and its
+    /// tokenizer counts; `None` where either is missing. Never takes a slot or loads a model.
+    pub(crate) async fn template_tokens(
+        &self,
+        model: &ResolvedModel,
+        messages: &serde_json::Value,
+    ) -> Option<u64> {
+        if model.local || is_vllm(model) {
+            return None;
+        }
+        let client = self.endpoint_client(model).ok()?;
+        client
+            .tokenizer()?
+            .template_tokens(messages, &[])
+            .await
+            .ok()
     }
 
     /// A client for `model`'s endpoint with no lease, to ask a hosted server about itself.
@@ -327,8 +450,9 @@ impl ModelRuntime {
         endpoint::client(
             &self.clients,
             &self.http,
-            &model.kind,
+            model,
             model.endpoint.clone(),
+            &self.hosted,
         )
     }
 

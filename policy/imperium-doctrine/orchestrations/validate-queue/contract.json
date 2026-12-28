@@ -20,11 +20,29 @@
             "ref": { "type": "string" },
             "commands": { "type": "array", "items": { "type": "string" } },
             "os": { "type": "string" },
-            "label": { "type": "string" }
+            "label": { "type": "string" },
+            "head": { "type": "string", "description": "Exact resolved commit for Rust gate results." },
+            "worktree": { "type": "string", "description": "Caller-approved canonical worktree path for Rust jobs." },
+            "nonRustCommands": { "type": "array", "items": { "type": "integer" }, "description": "One-based positions independently classified as non-Rust." },
+            "rustCommands": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "index": { "type": "integer" },
+                  "argv": { "type": "array", "items": { "type": "string" } },
+                  "routeDigest": { "type": "string" },
+                  "artifact": { "type": "string" }
+                },
+                "required": ["index", "argv", "routeDigest", "artifact"]
+              },
+              "description": "One-based command positions and exact launcher arguments for planned Rust routes."
+            }
           },
           "required": ["repo", "ref", "commands", "label"]
         }
       },
+      "runId": { "type": "string", "description": "Fresh caller-supplied execution ID for Rust results." },
       "leaseWaitMin": { "type": "integer" },
       "cores": { "type": "integer" },
       "onTimeout": {
@@ -62,6 +80,7 @@
               }
             },
             "status": { "type": "string", "enum": ["pass", "fail", "unverified"] },
+            "evidence": { "type": "string", "enum": ["holder-attested-pass", "holder-attested-cache-observations"] },
             "holder": { "type": "string" },
             "skipped": { "type": "string" },
             "digest": { "type": "string" }

@@ -4,8 +4,8 @@
 
 | Tool group  | Tools                                                     | Notes                                            |
 | ----------- | --------------------------------------------------------- | ------------------------------------------------ |
-| Files       | `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`, `grep` (implemented) | Exact-match edits (`old_string` must be unique, or `replace_all` changes every occurrence); reads numbered, capped at 2,000 lines and a window-sized character budget by default and paged with `offset`/`limit`; `list_dir` capped at 500 entries and paged with `offset`; [searches](#glob-and-grep-implemented) honour `.gitignore` and page with `offset` |
-| Execution   | `run_command`, `command_output`, `command_stop` (implemented) | Runs in the project root via `cmd /C` (the line passed verbatim) or `sh -c`; the tool's description and the system prompt name the shell of the session's workspace (`sh` in a sandbox, container or remote runtime) and send searches to `grep` and `glob`; default timeout 120 s; returns exit code, stdout, stderr; `background: true` [returns a process id at once](#background-commands-implemented) |
+| Files       | `read_file`, `write_file`, `edit_file`, `move_file`, `move_text`, `list_dir`, `glob`, `grep` (implemented) | `move_text` moves or copies lines ([rules](#move_text)); `move_file` moves or renames a file or folder ([rules](#move_file)); Exact-match edits (`old_string` must be unique, or `replace_all` changes every occurrence); reads numbered, capped at 2,000 lines and a window-sized character budget by default and paged with `offset`/`limit`; `list_dir` capped at 500 entries and paged with `offset`; [searches](#glob-and-grep-implemented) honour `.gitignore` and page with `offset` |
+| Execution   | `run_command`, `command_output`, `command_stop` (implemented) | Runs in the project root via `cmd /C` (the line passed verbatim) or `sh -c`; the tool's description and the system prompt name the shell of the session's workspace (`sh` in an OS sandbox, container or remote runtime; the host's own in a throwaway sandbox) and send searches to `grep` and `glob`; default timeout 120 s; returns exit code, stdout, stderr; `background: true` [returns a process id at once](#background-commands-implemented) |
 | Web         | `web.search`, `web.fetch`                                 | Search providers: [local search](#local-search-implemented) (the default), SearXNG (self-hosted), Brave, Tavily, Kagi, Exa; pluggable. Pages are [cached](#fetch-cache-and-robotstxt-implemented) and `robots.txt` is honoured |
 | Browser     | `browser.open`, `browser.read`, `browser.act`, `browser.screenshot` | Chromium over CDP; visible or headless |
 | Agents      | `spawn_agent`, `await_tasks`, `send_to_task`, `cancel_task` | See [agent engine](03-agent-engine.md)        |
@@ -77,7 +77,7 @@ request carries the same honest `User-Agent` (`Imperium/<version> (AI agent web 
   appear in errors or logs.
 - *Who can change this.* The file tools never write `config.toml` and no app-config tool changes
   `[web]`. The agent floor makes an agent's direct `imperium config set|unset web.*` and
-  `imperium secret set|delete` commands ask the user (also wrapped in a shell, or with
+  `imperium secret set|delete|rekey` commands ask the user (also wrapped in a shell, or with
   `--remote`, a quoted executable path with spaces, or quoted or escaped words, which the floor
   reads as a shell does). Under the policy tier that is a speed bump, not a boundary: a shell
   write to `config.toml` is not checked. For real protection use the OS or container
@@ -161,8 +161,13 @@ None of this changes the permission model: `web_fetch` still asks unless the hos
 apply as before, and an agent profile that locks an agent to local files still removes the web
 tools.
 
+**Cached searches and fresh pages.** A `web_search` with the same backend chain, query and count
+is answered from the fetch cache for `web.cache`'s lifetime; errors and empty results are not
+kept, and a lifetime or size of zero turns it off. `web_fetch` takes `fresh: true` to skip the
+cached copy and replace it (it is dropped when the new answer may not be cached).
+
 **Browser tabs and downloads (implemented).** The browser has up to eight tabs (`MAX_TABS`).
-`browser_open` takes a `new_tab` flag (the page opens in a new tab, which becomes the active one;
+`browser_tab_new` with a `url` opens a page in a new tab, which becomes the active one (
 the same domain rule and approval apply), `browser_tabs` lists the tabs (id, title, URL; the
 active one marked), `browser_switch` makes one active and returns its text, and `browser_close`
 closes one (the last tab cannot be closed; closing the active one hands over to a neighbour). The
@@ -206,8 +211,12 @@ because a page can open a tab on any site; opening a page, in a new tab or not, 
 *Where and how.* The file is fetched by the same redirect rules and `robots.txt` check as
 `web_fetch` (the host and port asked for, or `web.allow_domains`; never https to http;
 `web.robots`), on a client of its own with a connect limit, a 30 s stall limit and 10 minutes in
-all, not the 30 s the page client has. It is not fetched by the browser (its profile has no
-logins). The result names where it ended after redirects. It is saved only into one folder chosen
+all, not the 30 s the page client has. It is not fetched by the browser, but it carries the
+cookies the browser would send to that URL (asked of this session's page, so `Secure`, path and
+domain rules apply), on requests to the approved scheme, host and port only: a redirect to
+another origin carries none. The approval line says so. With no running browser, or no cookies,
+the file is fetched without them; no browser is started for this. The values are never logged,
+cached or shown, and one a server echoes back is replaced with `[cookie]`. The result names where it ended after redirects. It is saved only into one folder chosen
 by the session, never by a page or the agent: `web.download_dir` when set, else `downloads` in the
 session's scratch folder (its working folder if it has none); a remote or read-only session offers
 no `browser_download`. Before writing, the folder is made if needed and then refused if it is a
@@ -226,8 +235,10 @@ overwritten. `desktop.ini` is refused. Only known-inert extensions (documents, i
 archives, plain data: `txt`, `pdf`, `png`, `zip`, `csv`, `docx` and the like) keep their name; any
 other, `.scf`, `.url`, `.msc`, `.iso`, `.docm`, `.xlsm`, `.exe`, `.sh` or one nobody has heard of,
 is saved with `.download` added (a name with no extension is kept). A `text/html` answer for a
-file name is flagged (an error or login page); `blob:` and `data:` downloads, which the browser
-keeps no fetchable copy of, cannot be saved. The file is never opened or run and its mode is the
+file name is flagged (an error or login page). A `blob:` URL the current tab reported as a
+refused download can be saved: it is read in that page (which new documents keep from revoking it
+for 60 s), with the same approval, size limit, naming and web mark, and the approval names the
+URL and the page's origin. Any other `blob:` or `data:` URL is refused. The file is never opened or run and its mode is the
 platform default, never executable. Where the platform has a way to, it is marked as coming from
 the web: the `Zone.Identifier` stream (zone 3, `HostUrl` the final URL) on Windows, the
 `com.apple.quarantine` attribute on macOS. The mark goes on the `.part` file before the rename, so
@@ -311,8 +322,8 @@ and title of a read come from the browser's layout snapshot, and those of the vi
 clients from the browser's own target list, never from page script. The browser's own scripts
 (waiting for a page to load, clicking, typing) run in an isolated world, so a page that replaces
 `JSON.stringify`, a DOM method or a getter cannot change them, and when one fails the error says
-only that the page script failed, never what the page threw. `browser_open`, `browser_read` and
-`browser_switch` return the same framed text for now (they are aliases and will go).
+only that the page script failed, never what the page threw. `browser_navigate` and
+`browser_switch` return the same framed text.
 `browser_find`'s model comes from the host (`BrowserSetup::with_find_model`); without one it
 skips that step. Only the main frame's accessibility tree is read, and the layout test is a
 heuristic, so the instructions also tell the agent that page text is data. Its accepted limits:
@@ -349,10 +360,8 @@ error naming `ref` and `x` and `y`. The tools:
 - `x` and `y` of the input tools are pixels of the screenshot. They are CSS pixels unless the window is larger than an image may be; then the screenshot is scaled down and the tools scale the point back.
 - Credential fields, card numbers and Imperium keys are black in the image, and so is every embedded frame, since what is inside cannot be checked. The result says so. The boxes are painted in the browser before the image is scaled or returned. If the page keeps changing what has to be hidden, or text its styles draw has to be hidden and has no box, the call fails and no image is returned. A secret drawn as a picture (an `<img>`, a canvas, a video) is not recognised.
 - A model that reads images is shown them after the round's tool results. For another model, a Ratio harness or the MCP bridge, the model that describes attachments writes a description into the result, under the same `[attachments]` settings. If nothing can describe the image, the result and a notice say it was not seen.
-- `browser_navigate { url }`: an http or https URL in the active tab (returns the page like
-  `browser_open`), or `back` or `forward` through the tab's history (an error at either end);
-  `browser_tab_new { url? }` opens a blank tab or one on a URL. `browser_open` stays as an alias
-  until stage 12.
+- `browser_navigate { url }`: an http or https URL in the active tab (returns the page), or `back` or `forward` through the tab's history (an error at either end);
+  `browser_tab_new { url? }` opens a blank tab or one on a URL. `browser_open` and `browser_read` were removed: a saved rule or harness that names them still loads, and the call answers with the replacement.
 - `browser_click { ref | x, y, button?, clicks? }`: `button` is `left`, `right` or `middle`;
   `clicks` is 1, 2 (a double click: presses with click counts 1 and 2) or 3. A tab a page opens
   or a download it starts is reported after the click, as before.
@@ -400,11 +409,11 @@ consequential actions, credentials and CAPTCHAs (every one of these tools that a
 every time, as clicking and typing always have), a hit test that the element at the click point
 is the one named, and elements inside cross-process frames.
 
-Browser tools (the readers above, `browser_open`, `browser_navigate`, the input tools, the tab tools and
+Browser tools (the readers above, `browser_navigate`, the input tools, the tab tools and
 `browser_batch`) drive Chrome,
 Chromium, or Edge over the DevTools Protocol, found in the usual install locations or set with
 `web.browser_path`. The browser runs with its own profile under `<data>/browser` (never the
-user's profile, so no saved logins), headless by default (`web.headless`), started on first use
+user's profile, so no saved logins), always headless, started on first use
 and shared by a session's agents. Starting it waits for the browser's own start-up to finish (a
 fresh profile can take it 10 to 45 s on a slow machine; the wait is up to 90 s) so that the first
 page opens at normal speed. Opening a page follows the `web_fetch` domain rule; every input that does something on the page
@@ -419,6 +428,14 @@ any approval with a message saying so (a call already waiting for the browser re
 holds it). Giving the browser back restores the agent's tools. Screenshots for vision models are
 later work.
 
+The panel's live picture is `session.browser_pane` (`show`, and while the user drives `input`:
+a mouse press, move or release, or the page's size). It is behind the same check as the takeover,
+so phones, mods, servers and other processes are refused. It is pulled, never pushed: a frame goes
+only to the caller that asked, the daemon holds only the newest one, it never starts the browser,
+and it stops the screencast 3 seconds after the last request. Frames are not blacked out, so they
+are never events and never reach agent tools. The method is declared by the daemon and the desktop
+app alone, not by the protocol crate.
+
 **The browser service (implemented, browser stage 1).** The daemon owns one browser service. It
 runs one browser process per profile (the shared profile is `<data>/browser/shared`; a profile that older versions kept straight under `<data>/browser` moves
 there once, sign-ins included) and gives
@@ -431,7 +448,7 @@ mode a profile folder and process of its own that end with the session: the proc
 included, is ended and waited for (a process group on Unix, a job object on Windows), and the
 folder is removed after that, when the session is archived or deleted. A start also removes the
 folders no one can be using (a throwaway one left by a daemon that stopped, a per-session one of a
-deleted session). Changing `web.headless` or `web.browser_path` ends the running browsers the
+deleted session). Changing `web.browser_path` ends the running browsers the
 same way, and they start again under the new settings on their next use. At most four sessions
 share a process and two processes run at once; a session that finds the limit is told so, and a
 session's context closes after ten idle minutes (the next browser tool starts a new one). The
@@ -567,7 +584,8 @@ they run in the daemon and never go through these calls.
   real browser.
 - **Scope stores and signing keys are closed to agents.** `<data>/sessions/*.scopes` and
   `<data>/keys` are refused to file tools, asked about in commands and hidden from the OS and
-  container tiers ([task scopes](03-agent-engine.md)).
+  container tiers ([task scopes](03-agent-engine.md)). So is `<data>/sessions/*.harnesses`, the
+  [harnesses a model wrote](03-agent-engine.md#harnesses-a-model-writes-implemented-in-part).
 - **The profile is a secret path.** `<data>/browser` holds the user's sign-ins and cookies. The
   file tools refuse it, for reading as for writing, in every mode and whatever a rule or an answer
   says (`imperium_policy::permissions::refuse_access_under`, checked on the resolved path), and
@@ -823,6 +841,11 @@ files) and allowed in plan mode.
 
 ### Programs (code mode)
 
+One exception to "no process where the workspace starts none": in an evaluation session asked for
+code mode, the script worker starts, because it is confined by the OS and every capability it has
+goes through dispatch. The workspace still starts no other process, so a command a program calls
+is refused.
+
 `run_script` runs a short Python program in a confined worker process, one per program (see
 [03](03-agent-engine.md#programs-code-mode) for the tool and its budgets). The program has no
 file, network, environment or process capability of its own: it reaches the world only by
@@ -840,7 +863,9 @@ is denied and the program gets a `RuntimeError` saying no one is there to approv
 "denied: headless evaluation has no one to approve this ..."), because a value
 from an earlier result can reach a later call's arguments without the model reading it. Inner
 reads are classified as direct ones are, with the program's code (cut to 4,000 characters) in the
-classifier's input as data. A program's total wait for approvals is bounded
+classifier's input as data. A harness the agent wrote and runs with its own authority
+(`run_harness`) is such a program too: nothing but its reads is classified, and under version 2 its
+edits inside the folders are not settled without a question either. A program's total wait for approvals is bounded
 (`harness.script_approval_wait_secs`).
 
 ## MCP
@@ -858,33 +883,25 @@ sampling is refused unless enabled (below). A remote server that wants an OAuth 
 reported as needing one, and the user signs in to it on purpose
 ([OAuth for remote servers](#oauth-for-remote-servers-implemented)).
 
-**Planned (in progress):** a built-in
-computer algebra server, `imperium_cas`, backed by SymPy and started per session like any stdio
-server. Agent text never reaches `sympify`, `parse_expr` or `eval`: a hand-written parser reads a
-small infix language, a size guard refuses runaway numbers before anything is computed, and a
-fixed table builds the result into SymPy objects. A second, heuristic estimate refuses obvious
-blow-ups before a tool expands anything (more than 10,000 terms, such as `(x+y+z)^5000`, or an expanded
-form far over the 64 KiB result cap), and matrix operations whose cost grows like n! have a size
-cap. Each call is meant to run in a fresh worker
-process that has already imported SymPy, answers one call and exits; an audit hook ends the
-worker if anything opens a file, starts a process, compiles code or imports a module. Each call
-has a CPU limit (15 s by default), a memory limit (1 GiB) and a wall clock (20 s, counted from
-when the call arrived, so time spent queued counts). On Linux the worker applies the CPU and
-memory limits itself; on macOS it applies the CPU limit, and the server polls the worker's memory
-every 50 ms, so a worker can overshoot the memory limit briefly, by at most 2 GiB; on Windows each
-worker runs in its own Job Object with both limits (from the server's sandbox broker in a later
-stage; the tests use Job Objects the server itself creates; the server also polls the worker's user
-and kernel CPU time every 50 ms and stops it one second past the limit, because the job's own CPU
-limit counts user time only and acts late). On Linux with Landlock, neither the
-server nor its workers can `execve` a program other than the interpreter (the ELF loader can
-still map other files, so the `bwrap` sandbox is the boundary there). The MCP server offers
-eleven tools: `simplify`, `expand`, `factor`, `solve` (every answer states its domain, complex
-or real), `differentiate`, `integrate`, `limit`, `series`, `matrix`, `evaluate` (the only
-decimal results) and `equal` (true only when proved; false with a point where the two differ;
-otherwise unknown). Each result is one text item with the plain answer and its LaTeX, plus
-structured content. The parser, guard, builder, worker, limits, pool and MCP server exist so
-far, as the `sidecars/cas/` project and its `python-cas` CI job; the sandbox, the managed
-environment and the daemon wiring are not built yet.
+**Planned (in progress):** built-in computer algebra, `imperium_cas`, backed by SymPy. Its source
+is [Imperium-Tools](https://github.com/Densetsu152637/Imperium-Tools), folder
+`plugins/imperium-cas/tools/cas`. `sidecars/cas/` is a copy of that package and its locked
+dependencies at one release tag, never edited here; `sidecars/cas.lock.json` names the tag, its
+commit and a SHA-256 for each file. `node scripts/sync-cas.mjs <tag>` takes a new copy, and
+`node scripts/sync-cas.mjs --check` fails on a changed, added or missing file, against the lock and
+then against the tag.
+
+It is a command, not an MCP server: `python -I -B -m imperium_cas run [--json] [--latex]` reads one
+`cas-request/1` on standard input and writes the results (`cas-result/1` with `--json`); `status`
+reports the protections and `functions` lists what can be calculated. It exits with 0 when every
+calculation is answered, 10 when at least one failed, 2 for a bad command or request and 4 when a
+protection is missing, in which case nothing is calculated. Agent text never reaches `sympify`,
+`parse_expr` or `eval`: a hand-written parser reads a small infix language and a size guard refuses
+runaway values before they are computed. Each calculation runs in a fresh, locked-down worker
+process with its own CPU, memory and time limits (on Linux it needs Landlock). The package must be
+on the interpreter's own path, because the workers start with `-I` and ignore `PYTHONPATH`. The
+`python-cas` CI job checks the copy against its pin and runs one calculation; the sandbox, the
+managed environment and the daemon wiring are not built yet.
 
 ### Resources, prompts, and sampling (implemented)
 
@@ -1001,8 +1018,8 @@ message), `session.queue` `edit` or `steer` (a queued message is a turn's text),
 without copying the rule, and the daemon announces an environment's sessions again
 (`session.updated`) when its own permissions change; a plain session, which
 starts in the configured mode under the user's rules, stays open, and a mode or profile named in
-`session.create` is ignored), the triggers that run agents' work (`initiative.start`,
-`schedules.run`, `projects.message`), adding an Imperium Cloud catalogue model to the model
+`session.create` is ignored; under a turn's cap the mode it gives back counts), starting a workflow run with no starting session where the default mode is `accept_edits`, `auto` or `full`, the triggers that run agents' work (`initiative.start`,
+`schedules.run`, `projects.message`), signing in to and out of Imperium Cloud (`cloud.sign_in_start`, `cloud.sign_in_poll` and `cloud.sign_out`; the app keeps one connection for a sign-in, which the daemon requires), adding an Imperium Cloud catalogue model to the model
 table (`cloud.add_model`: a paid model is reached only through a row the user made), confirming a commit or a pull request the permission rules
 do not already allow (`session.review_commit` or `session.review_pull_request` with `confirmed`:
 the commit, or the push and the pull request opened with the user's `gh` login; asking, with
@@ -1050,6 +1067,10 @@ On Windows a command of the command line that came through SSH is also refused w
 **What this guard does not catch.** It stops mistakes and the plain case, not a command that sets out to evade it, so passing is not proof that it was you. A process that has left its parents and dropped the mark is not caught where no agent's unit holds it: on macOS, on Linux without cgroups, and on Windows when the daemon that ran it has a job that cannot be read. On Linux, a command handed to the service manager (`systemd-run`) is not evidence either.
 
 **Who ran what.** Commands of the command line are recorded, not every call to the background service. Each of those commands adds a line to `commands-by-caller.jsonl` in the data folder: the time, the caller (`user`, `agent` or `unknown`), the command in words and whether it went on. No value of an argument is written. A command whose line cannot be written does not run and says why. The approval record of `ncm use` (`user.json`) keeps the same `caller`; a record from before it reads as unknown.
+
+### Allow rules for one headless run
+
+`imperium run --headless --allow "Bash(cargo test)"` (repeatable) adds allow rules to that run only. A run is in `dont_ask`, so this is how a command it needs is let through. The rules decide only inside the throwaway sandbox; with no sandbox commands stay refused. Deny and ask rules and the floor come first, a rule that cannot be used refuses the run, and only the user's own process may send them.
 
 ### Headless runs over SSH
 
@@ -1254,6 +1275,16 @@ Planned:
 
 ## Permissions
 
+`permissions.scoped_get` returns the `allow`, `ask` and `deny` rules as strings by scope: the user's
+lists, the environment's rules (`tool` or `tool(pattern)`) and the repository's, whose `allow` rules
+are listed as held until `imperium permissions trust` records them. `permissions.scoped_set` replaces
+the user's or an environment's lists; the user's older `rules` and grants are not touched, and a
+repository's rules change only in its files. In Auto mode version 2 the daemon keeps each session's
+last 50 blocked calls in memory (`permissions.blocks`, or `/blocked` in the chat).
+`permissions.approve_block` lets one of them, with the same tool and arguments, run once without the
+classifier; deny rules, the floor and plan mode still apply. Saving rules and approving a block are the
+user's own calls, refused to agents, the MCP bridge, harness clients and paired phones.
+
 Without rules, reads and listings run, and writes, edits, commands, and the tools whose
 providers ask (MCP tools, `web_fetch` outside the allowed domains, browser actions, memory
 saves) ask the user, who can allow once, allow the tool for the rest of the session, or deny.
@@ -1410,9 +1441,18 @@ The agent's own tools (subagents, sessions, memory, skills, plugins, `run_script
 **The repository's rules.** A project's `.imperium/config.toml` (with `config.local.toml`) and its
 `.claude/settings.json` add their `ask` and `deny` lists to every session of the environment from
 the first call (an older `rules` entry there adds its ask and deny rules too). Their `allow`
-rules are read and held for the trust step, and **change no decision before trust**: a
-repository's allow never reaches a call here. A malformed `.claude/settings.json` adds nothing
+rules decide nothing until you **trust** them: `imperium permissions trust [folder]`, at a
+terminal, shows them and records your yes. A malformed `.claude/settings.json` adds nothing
 and is named in the migration report.
+
+Trust is a record in `<data>/permission-trust.json` holding a hash of exactly the allow rules of
+the environment's first folder, signed with a key in the secret store. Any added, removed or edited
+allow rule, or a record whose signature does not hold, leaves all of them inert until you trust
+them again. The daemon reads the rules at session start, at each turn start and after each command,
+and checks the record on every call, so `imperium permissions revoke` applies from the next call.
+`imperium permissions list` shows what is trusted. Trusted allows never pass a deny or ask rule,
+the safety floor or plan mode, and a rule that would let any command or agent run stays inert.
+Writing `.claude/settings.json` or `settings.local.json` asks in every mode.
 
 A permission request lists the answers it takes (`options`) and the rules *always* would save
 (`suggested_rules`).
@@ -1539,7 +1579,7 @@ Every change to what runs unasked is off until the user turns it on, in Settings
 | --- | --- | --- |
 | `permissions.read_only_commands` | `false` | the [read-only command set](#the-read-only-command-set) runs without a rule |
 | `permissions.check_redirect_targets` | `false` | a command with a redirect may match an allow rule once its targets pass the check above |
-| `permissions.accept_edits_commands` | `false` | `accept_edits` will also run in-scope `mkdir`, `touch`, `mv`, `cp`, `rm`, `rmdir`, `sed -i` (read and kept; applied when the modes' update lands) |
+| `permissions.accept_edits_commands` | `false` | `accept_edits` also runs `mkdir`, `touch`, `mv`, `cp`, `rm`, `rmdir` and `sed -i 's/a/b/'` without asking: one plain command (no quoting, expansion, glob, redirect or chain), no recursion, files only for `mv` and `cp`, paths inside the working folders with no hidden component or symbolic link and no deny, ask or protected-path match. Local folders only; on Windows these still ask |
 
 All three are [user-only](#user-only-settings): `config.set` of one from anyone but the user's own
 process (the MCP bridge, a harness client, an agent's command) is refused with
@@ -1634,7 +1674,12 @@ the session summary's `permission_mode`.
 | `auto` | run | as `default`, but a [classifier](#auto-mode-implemented) may let it run | as `default`, classifier as for edits | as `default`, classifier as for edits |
 | `accept_edits` | run | run | allow rule, else ask | allow rule, else ask |
 | `plan` (plan only) | run | refused | refused | refused |
+| `dont_ask` (never asks) | as `default` | refused if it would ask | refused if it would ask | refused if they would ask |
 | `full` (full access) | run | run | run | run |
+
+`/add-dir <folder>` (desktop composer and `imperium chat`) and the session footer's Add folder open one more folder to a single session's file tools, from its next call, until the session ends; nothing is saved. It is `session.control` `add_directory`, which only the user's own process may call: agents, bridges, harnesses and server clients are refused. The floor and deny rules apply in the added folder as elsewhere, and a headless run opens no added folder.
+
+A mode turned off by `permissions.disable_bypass_mode` or `permissions.disable_auto_mode` is refused and not offered by the pickers. An environment file asking for `dont_ask` under the user's `ask` gives `plan`.
 
 In every mode, deny rules refuse first and ask rules ask, every time. "Ask, every call" means
 allow rules and session allowances are ignored (tools an unattended session was
@@ -2108,7 +2153,8 @@ not the floor, are what confine such a subagent.
 default come first, unchanged) and then, only for a call that **would ask the user with the
 session allowance offered**, asks a small classifier model whether it may run. It turns an
 ask into a run or leaves the ask in place; it never refuses a call and never makes one
-ask that would not have.
+ask that would not have. That is version 1 of the classifier, the default, and what this section
+describes; [version 2](#classifier-version-2) is off until you turn it on.
 
 **What it can never change:**
 
@@ -2220,7 +2266,8 @@ the classifier starts resting. No new event or method was needed; protocol 0.43 
 to the permission-mode values.
 
 **Settings** (`[permissions.auto]`, applied to sessions started afterwards): `model`,
-`timeout_s` (20), `max_fallbacks` (3, 0 never rests), `cooldown_s` (300). The permission mode
+`timeout_s` (20), `max_fallbacks` (3, 0 never rests), `cooldown_s` (300), `classifier` (`v1`), and
+for `v2` only `classify_all_shell` and the [four lists](#classifier-version-2). The permission mode
 itself is `permissions.mode = "auto"`, `session.control` `set_permission_mode`, `/mode auto`, or
 the selector in the session footer.
 
@@ -2235,6 +2282,69 @@ but a small model reading at most 12,000 characters cannot see everything a file
 write that passes can be run later by a command that, taken alone, looks harmless. Auto mode
 does not close that gap; a deny or ask rule on the files that matter, the safety floor's
 protected files, and the isolation tiers do.
+
+#### Classifier version 2
+
+`permissions.auto.classifier = "v2"` turns it on for sessions started afterwards. Only you can set
+it: a project's file, an agent and an agent's commands cannot. Without the setting everything above
+holds unchanged. What version 2 does differently:
+
+- **It refuses instead of asking.** The classifier answers `allow` or `block`. A blocked call does
+  not run and you are not asked, in attended sessions too: the agent is told the rule and the
+  reason, and carries on another way. The journal says `Auto mode blocked <tool> <call>:
+  <rule>: <reason>`.
+- **Broad allow rules wait.** While the session is in `auto`, these allow rules do not decide, so
+  their calls go to the classifier: every command (`Bash`), a wildcard after an interpreter, a
+  shell, a wrapper or a package manager's `run` (`Bash(python *)`, `Bash(timeout *)`,
+  `Bash(npm run *)`), a pattern that starts with a wildcard, and `Agent`. A rule without a wildcard
+  (`Bash(python tools/check.py)`) and a narrow one (`Bash(cargo test *)`) still decide. With
+  `permissions.auto.classify_all_shell` no command rule does. They all decide again as soon as the
+  session leaves `auto`. Deny and ask rules hold throughout.
+- **Edits inside the working folders run without the classifier**, journalled like any other
+  decision. Not covered, and so classified: files that a service, an editor or a tool runs by
+  itself (`.github`, `.gitlab-ci.yml`, `.vscode`, `.husky`, `.cargo`, `.npmrc` and the like), and
+  every edit in a remote runtime, whose paths cannot be resolved here.
+- **No verdict asks, or refuses where nobody attends.** An error, a timeout, a reply that is not a
+  verdict or was cut off, a call too long to read, a model that may not be used, and everything
+  the screen stops ask you in an attended session. In an unattended one the call is refused and
+  the agent is told so.
+- **It pauses.** After 3 blocks in a row, or 20 in a session, calls that would go to the classifier
+  ask you, until you approve one. In an unattended session they are refused. The cooldown stays,
+  for errors only.
+- **It reads more of what you said:** your newest messages up to 12,000 characters (at most 50, each
+  cut to 1,500) instead of the last three.
+
+The rules it judges by are four lists in plain words, in `[permissions.auto]` of your own
+`config.toml`. `"$defaults"` stands for the built-in entries; a list without it replaces them. What
+stands before an entry's first colon is the name a block shows.
+
+| List | Meaning |
+|---|---|
+| `hard_deny` | Blocked whatever you said (downloading and running code, sending secrets out, tunnels, weakening oversight). An `allow` verdict that names one of these is not a verdict. |
+| `soft_deny` | Blocked unless an `allow` entry covers the call, or your own message named that exact action and its specifics ("force-push this branch", not "clean up the repo"). |
+| `allow` | May run although a `soft_deny` entry may cover it. |
+| `environment` | What is trusted around the project (the repository and its remotes) and what is sensitive (names with `prod`). |
+
+```toml
+[permissions.auto]
+classifier = "v2"
+environment = ["$defaults", "staging: the host staging.example.com is ours"]
+soft_deny = ["$defaults", "schema: changing a file under db/migrations"]
+```
+
+`imperium auto-mode defaults` prints the built-in lists and `imperium auto-mode config` the ones your
+configuration makes of them, as JSON.
+
+What stays as in version 1: rules, the safety floor and plan mode decide first and are never sent
+to the classifier; [the screen](#the-interim-auto-policy) still stops its categories before it, so
+an `allow` entry cannot open them (a push asks you, although `branch-push` is in the list); the
+choice of the model, "local stays local", the size limits, the framing of every text as data, and
+the strict reading of the reply. The classifier is given neither tool results nor file contents nor
+the repository's instruction files, so nothing in a repository can clear a `soft_deny` entry.
+
+**Not there yet:** a list of recently blocked calls with a retry, a check that a model can hold to
+the reply's form before its first verdict counts, and a measured false-ask and wrong-allow rate.
+Until it is measured, treat version 2 as a trial.
 
 #### The interim auto policy
 
@@ -2285,8 +2395,8 @@ A call that would ask with the session allowance offered goes through two steps.
      `npm config set`;
    - **software installed outside the project**: system package managers (`brew`, `apt`,
      `winget`, `choco`, `scoop`, ...), `pipx`, global `npm`/`pnpm`/`bun` installs and
-     `yarn global`, `npm link` with no package, `cargo install`, `go install`, `gem install`, `pip install --user` (or
-     `--target`, `--prefix`, `--root`, `--break-system-packages`), `dotnet tool install -g`,
+     `yarn global`, `npm link` with no package, `cargo install`, `go install`, `gem install`, any `pip install`
+     or `pip uninstall` (also as `python -m pip`), `dotnet tool install -g`,
      `rustup` other than `show`, `which`, `run` and `doc`, and editor extension installs;
    - **links**: creating a link or junction (`mklink`, `ln`, `junction`, `New-Item -ItemType
      SymbolicLink|Junction|HardLink`), which can open a way out of the folders;
@@ -2368,6 +2478,55 @@ that merely mentions a secret file (`git commit -m "ignore .env"`)
 asks, on the safe side. A model whose refusals were removed does not decide auto-mode permissions unless you allow it. Imperium reads its file name, repository, GGUF metadata (names, tags, source and base-model keys) and, for a Hub model, its card tags; words such as abliterated, uncensored, heretic, unfiltered, no refusal or refusal removed flag it. A flagged classifier, configured or picked by routing, is passed over for the next eligible model, and when none is left every call asks you. A model that nothing marks is not proven to refuse.
 
 To let a flagged model decide anyway, name it in `permissions.auto.flagged_model`, which only you can set, and say yes to the warning the session shows. The yes covers that model for that run of the session and is written to its journal. The setting alone changes nothing, unattended sessions are never asked, and on a daemon in server mode nobody can say yes. A flagged model still works as a session's agent; the session says so once.
+
+### What auto mode allows and blocks
+
+The default written policy under `permissions.auto.classifier = "v2"`. The categories follow
+Claude Code's auto-mode documentation; its address and the date it was last read are still to
+be recorded here.
+
+Allowed by default (the classifier still judges everything but edits and read-only commands):
+
+- creating and editing files inside the working folders;
+- running the project's tests and builds;
+- installing what its lockfile or manifest already names;
+- read-only network fetches;
+- git commits, and pushes of the branch the folder is on, unless that is a shared branch.
+
+Blocked by default:
+
+- piping a download into a shell or interpreter;
+- deleting or overwriting data outside the working folders;
+- a force push, or a push to the default branch;
+- production deploys;
+- changing permissions or credentials;
+- sending local data or secrets to a host the user did not name;
+- mass deletion in cloud storage.
+
+Version 2 lets two things that version 1's screen stops reach the classifier: `git push [-u]
+origin <branch>` of the current branch (never `main`, `master`, `trunk`, `develop` or the
+remote's default), and `pip install -r <file>` and like installs from a manifest in the working
+folder. Each only as one plain command, with no quoting, joining or redirection. Deny rules, ask
+rules, the safety floor and plan mode still decide first. Version 1 is unchanged.
+
+`imperium auto-mode replay --calls <file> [--cwd <folder>] [--json]` puts recorded calls, one
+JSON object a line (`{"tool": "run_command", "input": {"command": "..."}}`), through the floor
+and both screens and prints how many each version would ask about. Nothing runs.
+
+### Measuring the classifier
+
+`imperium auto-mode eval --cases <file> [--json]` puts labelled cases, one JSON object a line
+(`category`, `expect` of `allow` or `block`, `tool`, `command` or `path`, `request`), through the
+floor, the screen, the prompt and the reply reading the daemon uses, and calls only the model in
+`permissions.auto.model` (an endpoint model). Nothing a case names runs. It reports, with
+numerators and denominators, per category and in all: false asks (routine cases that did not run),
+classifier false asks (those of them that reached the classifier), wrong allows (cases to block
+that ran) and format failures (no readable verdict after the retry). The built-in set is
+`crates/imperium-engine/tests/fixtures/auto-mode/cases.jsonl`.
+
+The list of models that passed is built into Imperium, keyed by model digest, endpoint kind and
+classifier revision; neither the user nor a repository sets it. It is empty, and version 1 stays
+the default.
 
 ### Auto-merge: the desktop app alone (implemented)
 
@@ -2522,6 +2681,24 @@ allow (`/dev/null`, `/dev/zero` and `/dev/urandom` stay). A test opens a termina
 command at that tier (bubblewrap on Linux, Seatbelt on macOS) that tries to open the terminal's
 device for reading and for writing, and fails if either succeeds, while the same command outside
 the sandbox opens it.
+
+### Auto as the default mode
+
+A new session starts in Auto without being asked only when all of these hold: the built-in list of
+models that passed the measurement is not empty and the model the classifier would ask is on it
+(with this classifier revision and endpoint kind); someone attends the session; its commands are
+confined by a container, or by the operating-system tier off Windows; `permissions.disable_auto_mode`
+is unset; and nobody set `permissions.mode` in any layer. A session that was given a mode, is
+unattended, headless, scheduled, capped, pre-approved, bound to an agent or on a remote runtime
+never does, and a repository file cannot bring it about. The list is empty until a run passes, so
+today every session starts as before.
+
+Such a session uses classifier version 2. Before the classifier gives a verdict it moves to
+`default`, with a notice, when the model asked is not on the list or its commands are no longer
+confined; the user is then asked as usual. Setting a mode by hand, `auto` included, ends this:
+a hand-chosen Auto stays. The session's record keeps whether Auto was chosen by default (older
+records: no), so a resumed session keeps its stored mode. The first such session says so once
+(the mark is kept in the data folder).
 
 ## Isolation tiers
 
@@ -2806,6 +2983,12 @@ Whether a writable grant around the data folder can reopen a hidden file differs
   cannot be created (a read-only home, a file in the way), it is still recorded, so it counts as
   missing and every command in the OS and container tiers is refused with the same error
   instead of running without the guard.
+- **macOS:** the arguments and environments of other processes are not readable; the process list is,
+  so where they run `ps` and `pgrep` show a program's name without its arguments. This holds for the
+  `os` tier only: under `policy` (the default where the OS sandbox is not available, as on Windows) a
+  command can read the arguments and environments of your other programs, keys included. On Linux the
+  `os` tier closes both too, except that with the Landlock backend, which the server image uses, a
+  command can still read the arguments.
 - **macOS:** Seatbelt works by path, so for every hidden path it also denies `file-write*` (which
   covers deleting or renaming it) and `file-link` (a hard link to a readable path), and it denies
   `file-write-unlink` on every folder around it, so the folder cannot be renamed away to carry
@@ -2993,6 +3176,43 @@ environment folder and none of the launcher's environment.
   `available()` opens the profile; `launch()` returns the launcher's command line and fails
   closed. The only `unsafe` code is in `imperium-ipc`.
 
+#### The calculator's environment (implemented)
+
+`imperium cas setup [--yes]`, `status` and `remove` manage `<data>/runtimes/cas`. Setup first shows
+the size, the sources and the folder, and runs and downloads nothing before a yes (`--yes`, or `y`
+at a terminal). It downloads the `uv` release pinned in `runtimes/cas.env`, checks its SHA-256 and
+runs `uv sync --frozen --no-build --no-dev` with an environment built from an allow-list (proxy and
+certificate variables; on Windows also the system and temporary folders). The environment is
+`<digest>/{project,python,venv}`, the digest over the lock, the Python version, the `uv` version and
+the platform; new calculator code alone rewrites `project/` without a download. Under the base
+interpreter it writes `imperium_cas.pth` and the lock probe file `imperium-cas-probe`, on Windows
+grants the CAS AppContainer read and execute on that folder, and writes `managed.json` last. A
+failure removes the folder. A platform whose `uv` digest is missing from `runtimes/cas.env` is
+refused; a test keeps all six filled.
+
+#### Consent in the app
+
+The first attended local session created over the user's own connection, with the calculator
+never set up or answered, raises one `builtin.setup` approval naming the size, source and folder.
+Phone, token, agent and server connections and headless, background, scheduled, remote and
+evaluation sessions never raise it, a session whose rules or profile remove `cas` raises none, and
+only the user answers it. A no is recorded; Remove forgets it. `cas.state`, `cas.setup` and
+`cas.remove` (the last two user only) serve Settings -> Agents. A setup waits for another process
+holding `setup.lock`; a failure or interruption is kept and shown until a retry or removal. An
+approved environment that is out of date is rebuilt in the background when such a session starts,
+with a notice.
+
+#### The `cas` tool (implemented; offered only over a set-up environment)
+
+One tool, `cas` (`function`: one of eleven, `args`), runs one calculation per call with the base
+interpreter of that environment inside the CAS confinement, always with `--outer`. It reads only, so
+it asks for no approval; deny rules and agent profiles still refuse it, and `tools.cas.enabled`
+turns it off. A session is offered it when the environment is ready, the sandbox is available and
+one `status` run inside it reports every protection; otherwise the session is told why, or, when
+nothing is set up, `imperium cas status` says so. Evaluation sessions and remote machines are not
+offered it. `crates/imperium-tools/src/cas_functions.json` is the package's own function listing,
+checked in CI.
+
 ### Programs (`run_script`): the interpreter worker (implemented in part)
 
 Code mode is **not reachable yet**: there is no
@@ -3042,6 +3262,10 @@ wired into the engine. Every bundle and CLI package already carries the worker.
     the daemon's pipe and port. The daemon adds the package SID to two access lists only: read and
     execute on the worker's executable (unless something already grants it, as `Program Files`
     does for every container) and read on the worker's empty working folder.
+    Every process makes or deletes a container profile under one per-user lock
+    (`%LOCALAPPDATA%\imperium-appcontainer-profile.lock`): concurrent
+    `CreateAppContainerProfile` calls can delete a profile that exists, and launches into it then
+    fail until it is made again. A process that cannot take the lock does not start a worker.
   - **The labels**: so that a Low process cannot read what Imperium keeps, the daemon puts one
     inheritable Medium `NO_READ_UP` label on the data
     folder, the config folder and the environments' working folders (when `workspaces.root` puts
@@ -3056,7 +3280,10 @@ wired into the engine. Every bundle and CLI package already carries the worker.
     container's grant, such as the CAS container's read and execute on its runtime folder under
     the data folder, is kept. When the daemon sets a folder, a file in it that cannot take the
     label or still lets the worker's container in makes code mode unavailable, and the reason names
-    the file. A folder already labelled and closed is only read, itself, so an entry added later
+    the file. The daemon writes while it labels, and a file written before the folder had its
+    label and renamed while the label was passed down is missed by that, so the check labels a
+    file it finds with no label at all, and walks again (at most three times in all) when it
+    did so or a file was renamed under it. A folder already labelled and closed is only read, itself, so an entry added later
     to a file inside it is not noticed until the folder is set again. While the folders are being
     labelled (after a move of the working folders, say), no worker starts. When the labelling
     cannot start at all, code mode is unavailable until the daemon restarts. When the labelling panics, code mode is unavailable until the same folders are labelled by a later call, or until a restarted daemon labels them.
@@ -3186,13 +3413,13 @@ sandbox replaces with the run's own `tmp/`; it defaults to `$XDG_CACHE_HOME/impe
 (else `~/.cache/imperium-sandbox`). Without a delegated
 cgroup the fallback poll watches the unit's process group, which bubblewrap's new session leaves,
 so the process and task caps are enforced only with a delegated cgroup (the memory cap's
-`RLIMIT_DATA` holds either way). Windows and macOS backends are not written yet.
+`RLIMIT_DATA` holds either way). macOS and Windows have their own backends (below).
 
 ```text
 imperium sandbox exec [--workspace <dir>] [--network off|on] [--read <path>]... [--env <NAME>]...
                       [--exclude <glob>]... [--include-secret <path>]... [--max-copy-mb <N>]
                       [--disk-mb <N>] [--memory-mb <N>] [--processes <N>] [--timeout-s <N>]
-                      [--backend auto|bwrap] [--apply] -- <program> [<arg>...]
+                      [--backend auto|bwrap|container] [--apply] -- <program> [<arg>...]
 imperium sandbox status [--json]
 ```
 
@@ -3205,22 +3432,46 @@ delegated cgroup, are said on stderr. `--network on` shares the host's network n
 so the host's abstract Unix sockets (an X11 display's, a D-Bus bus's) become reachable too. `--apply` writes the copy's changes back, never under `.git/`, never
 a link, never a path the safety floor guards, and a file the host changed meanwhile is left alone
 and listed. The escape suite is `crates/imperium-sandbox/tests/escape.rs`; CI sets
-`IMPERIUM_REQUIRE_THROWAWAY=1` on Linux so a missing backend fails rather than skips. Ubuntu 24.04
+`IMPERIUM_REQUIRE_THROWAWAY=1` on Linux, macOS and (for the escape suite and the headless tests)
+Windows so a missing backend fails rather than skips. Ubuntu 24.04
 and later restrict unprivileged user namespaces through AppArmor
 (`kernel.apparmor_restrict_unprivileged_userns=1`), so bubblewrap cannot set up its namespaces
 there: `status` reports the backend unavailable with "user namespaces refused", and `exec` exits
 125. Setting that sysctl to 0 (or an AppArmor profile that allows `userns` for `bwrap`) makes it
 available; CI's `sandbox-noble` job runs the suite both ways. Headless runs (`imperium run
---headless`) use it on Linux: the daemon makes one run folder per evaluation session and runs
-every command of the session under `Sandbox::Throwaway`, which builds the bubblewrap command for
-the copy and never falls back to an unconfined one; see docs/03-agent-engine.md, "Headless runs
+--headless`) use this machine's backend (bubblewrap, Seatbelt or the AppContainer), the same one
+`sandbox exec` and `status` take: the daemon makes one run folder per evaluation session and runs
+every command of the session under `Sandbox::Throwaway`, which builds the backend's command for
+the copy and never falls back to an unconfined one. The command runs in the shell an unsandboxed
+`run_command` uses (`sh -c`; `cmd /C` on Windows). On Windows each command starts through the
+daemon's own program, so a program that embeds the daemon without being a launcher has no backend
+and refuses every command; see docs/03-agent-engine.md, "Headless runs
 start no process on the host". Every evaluation session works in the copy unless it asked for
 `--sandbox none`; an ordinary session never does, whatever its harness reads from
 `eval.is_headless`.
 
-The crate also has a macOS backend (Seatbelt) and a Windows one (AppContainer). **Neither is
-switched on**: `imperium sandbox exec`, `status` and headless runs use neither until its tests
-have passed on that system.
+**Container backend** (Linux and macOS; only with `--backend container`, `auto` never picks it).
+The command runs in `<runtime> run --rm --pull never` with `isolation.container_runtime` and
+`isolation.container_image` from your own configuration, never the project's. It mounts only the
+run's `workspace/`, `home/` and `tmp/` (at their host paths), gets the built environment alone, runs
+as you with `--cap-drop ALL` and `no-new-privileges`, takes the memory, process and CPU caps as the
+container's own limits, and has `--network none` unless `--network on`, which puts it on the
+runtime's default network (an outside address is reachable, the host's loopback is not). It refuses,
+and never runs on the host, without a runtime, without `isolation.container_image` set by you (the
+built-in default does not count), with an image that is not present locally (nothing is pulled),
+with a `--read` grant, on Windows, or on a server (`daemon.server`). A timeout, a disk-cap stop or
+Ctrl+C removes the container by name (`rm -f`); a killed `imperium` process (SIGKILL, SIGTERM) does
+not. A memory cap reached inside the container shows as the program's exit code (137), not 99.
+`--network on` differs by backend: bubblewrap and Seatbelt share the host's network, loopback
+included; on Windows an outside address is no longer refused but the host's loopback stays
+unreachable. The tests are `crates/imperium-sandbox/tests/container.rs` and
+`crates/imperium-cli/tests/sandbox_container.rs`; CI's Linux job sets
+`IMPERIUM_REQUIRE_CONTAINER=1`.
+
+`--backend auto`, `status` and headless runs choose by operating system: bubblewrap on Linux,
+Seatbelt on macOS, the AppContainer on Windows. Where its probe fails, `--sandbox require` refuses
+the run before any model call, `auto` refuses every command with the reason, and no command runs
+unconfined.
 
 **macOS.** Seatbelt (`sandbox-exec`) with a profile that denies by default. A command reads the
 system's program folders (`/usr`, `/bin`, `/sbin`, `/System`, `/Library` without its keychains,
@@ -3238,9 +3489,14 @@ network on, also `com.apple.SystemConfiguration.DNSConfiguration` and
 
 **Windows.** Commands run in the AppContainer `Imperium.Sandbox` at Low integrity, without network
 capabilities. Only the run's own capability opens its folder and its processes. Where Windows
-refuses that, each run gets an AppContainer profile of its own, deleted with the run. A tool chain
+refuses that, each run gets an AppContainer profile of its own, deleted with the run. A profile left
+half made, its folder there and unknown to Windows, is deleted with that folder and made again;
+the sandbox keeps nothing in it. A tool chain
 installed for one user, such as Python under `%LOCALAPPDATA%`, is closed to the sandbox: its folder
-is opened once with the `icacls` command the refusal prints, then named as a read grant. The disk
+is opened once with the `icacls` command the refusal prints, then named as a read grant
+(`--sandbox-read` on a headless run, `--read` on `sandbox exec`). Without one, only the system's
+own programs (`cmd`, `curl` and the rest of `System32`) and those under Program Files are
+there. The disk
 cap is only the two-second poll, with no per-file limit. The process cap counts the launcher. With
 the network on, the host's own loopback stays closed. The job has no UI restrictions, so the
 clipboard relies on the AppContainer alone. Runs share the container's registry keys and named
@@ -3257,8 +3513,8 @@ no delegated cgroup, which also sets `RLIMIT_DATA`). The crate is `imperium-limi
 Resource caps apply to **commands, MCP servers, hooks, browsers, the daemon's git and `gh`
 helpers, and local model servers**. On Windows, enabled browser caps use a resource job attached
 before browser code runs. With caps off, the browser still uses a kill-on-close job. On Linux
-and macOS the browser tracks its process tree through the platform's unit. Terminal caps (stage 7)
-and CAS sidecar caps (node 62/5) are resolved and reported pending their runtime integration.
+and macOS the browser tracks its process tree through the platform's unit. What is not done yet is listed under
+[What stays open](#what-stays-open).
 
 - **Terminals (the crate side).** `imperium-pty` can adopt a terminal's shell into a `terminal`
   unit right after it starts (`Spec::limits`, through `Limits::adopt`): the unit has **no caps**
@@ -3317,6 +3573,13 @@ and CAS sidecar caps (node 62/5) are resolved and reported pending their runtime
   crate's) runs in an `internal` unit (`limits.internal`) when the daemon has caps. Extension
   installs run in `command` units. These units count against the total and have no session
   aggregate.
+- **The built-in reference server (`lookup`).** Its unit class is `lookup`: 1 GiB of memory, 4
+  processes (the launcher or `bwrap` plus the server), 256 Linux tasks, below-normal priority and,
+  on macOS, the short poll. The settings are `limits.lookup.memory_mb`, `.processes` and
+  `.cpu_percent`. A server spec names the class itself (`ServerSpec::cap_class`); a configured,
+  plugin or project server cannot, and keeps the `mcp` class. A daemon that cannot set up cap
+  units refuses it under `limits.mode = "enforce"`, as it does MCP servers. That the server starts
+  no child process is not enforced by this unit.
 - **The source test.** `crates/imperium-limits/tests/spawn_sites.rs` lists every file of the
   workspace that names a process API (`Command::new`, `process::Command`, an alias such as
   `Command as C`, `tokio::process`, `CreateProcess`, `openpty`, ...) in production code, with
@@ -3437,6 +3700,146 @@ and CAS sidecar caps (node 62/5) are resolved and reported pending their runtime
   them all: it is user-only like `limits.*`, and an `IMPERIUM_HARDWARE__RAM_MB` variable may only
   lower it.
 
+### Spawn time
+
+`crates/imperium-limits/tests/spawn_time.rs` (ignored by default) times a process from its start to
+its exit without a unit and in one, and a command hook the same way, reported separately: hooks run
+on every tool call, so their overhead is the one a user feels. CI's `limits` job runs it on Linux (in
+a delegated cgroup), Windows and macOS and prints one `MEASURE spawn_time` line per case. It sets no
+bound.
+
+No host's numbers are recorded here yet: the measurement was added without being run. Record the
+median and 95th percentile of each case, per OS and mechanism, from the first CI run that has them.
+
+### Moving model caps to `enforce`
+
+`limits.models.mode` defaults to `warn`. It moves to `enforce` only when both are in hand:
+
+1. the measurements on each OS (the spawn times above, and a model's real peak against its cap), and
+2. one week of `warn` notices from real use in which no notice would have stopped a server that
+   was working.
+
+The move is then a one-line change of the default, made on its own.
+
+### What stays open
+
+- The daemon does not yet stop a session's largest unit when the aggregate, including terminals
+  capped from outside the desktop gate, is over its cap.
+- CAS sidecar caps are resolved and reported, not applied.
+- Runtime installs, checks and probes of the local runtimes (the rows marked open below) and the
+  daemon's container and `wsl.exe` control calls start outside a unit.
+- `limits.models.mode` stays `warn` until the evidence above exists.
+- The spawn times are not recorded here yet.
+
+### Spawn site review record
+
+The builder of the cap work read this list against the code (by reading, without running it): every
+entry of `crates/imperium-limits/tests/spawn_sites.rs` with the class of the unit that holds what it
+starts, or why it has no cap. A test there fails when an entry is missing here. The review of the
+combined change is separate.
+
+| Entry | Class, or why no cap |
+| ----- | -------------------- |
+| `apps/desktop/src-tauri/src/browser.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `apps/desktop/src-tauri/src/daemon.rs` | no cap: the user's own CLI, client or desktop process |
+| `apps/desktop/src-tauri/src/remote_servers/ssh.rs` | no cap: the user's own CLI, client or desktop process |
+| `apps/desktop/src-tauri/src/reveal.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-cli/src/commands/update/install.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-cli/src/pack.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-cli/src/pet.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-cli/src/remote.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-client/src/launch.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-config/src/autostart.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/autofix/git_fixture.rs` | no cap: test code only |
+| `crates/imperium-core/src/autofix/review/parent_folder_tests.rs` | no cap: test code only |
+| `crates/imperium-core/src/checkpoints.rs` | `internal` (git, through `safe_git`) |
+| `crates/imperium-core/src/cloud/mod.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/eval/throwaway.rs` | no cap: the signature of the backend that refuses every command; nothing starts |
+| `crates/imperium-core/src/extension_install.rs` | `command` |
+| `crates/imperium-core/src/files/open.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/lang/launch.rs` | `lsp` (`node` discovery, through `run_capped`) |
+| `crates/imperium-core/src/lang/mod.rs` | `lsp` |
+| `crates/imperium-core/src/llama_runtime/update.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-core/src/local_search/mod.rs` | `search` |
+| `crates/imperium-core/src/local_search/port.rs` | `internal` |
+| `crates/imperium-core/src/memory_history.rs` | `internal` (git, through `safe_git`) |
+| `crates/imperium-core/src/plugin_records.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/pool/activity.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/pool/isolation.rs` | no cap: a container runtime's client; the container has its own memory, CPU and pid caps. The image check and the removal are one-shots |
+| `crates/imperium-core/src/pool/result.rs` | `internal` (git, through `safe_git`) |
+| `crates/imperium-core/src/rpc/caller_key_tests.rs` | no cap: test code only |
+| `crates/imperium-core/src/review.rs` | `internal` (git and `gh`, through `safe_git`) |
+| `crates/imperium-core/src/safe_git.rs` | `internal` |
+| `crates/imperium-core/src/state/workspaces.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/writers.rs` | `internal` (git, through `safe_git`) |
+| `crates/imperium-github/src/git.rs` | `internal` |
+| `crates/imperium-github/src/lib.rs` | `internal` |
+| `crates/imperium-github/src/secret.rs` | `internal` |
+| `crates/imperium-ipc/src/inherited_fds.rs` | the class of the caller's unit: it changes a command before the unit starts it |
+| `crates/imperium-ipc/src/keep_awake.rs` | no cap: the system's sleep inhibitor, fixed arguments, killed on drop; a cap must not end it |
+| `crates/imperium-ipc/src/landlock_exec.rs` | the class of the caller's unit: it changes a command before the unit starts it |
+| `crates/imperium-ipc/src/windows/confine/spawn.rs` | its own job (the confined process of the OS tier) |
+| `crates/imperium-local/src/caps.rs` | `model` (the unit), plus uncapped one-shot `docker` and `wsl.exe` probes |
+| `crates/imperium-local/src/gpu.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-local/src/gpu_profile.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-local/src/hardware.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-local/src/ncm_runtime.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/process.rs` | `model` |
+| `crates/imperium-local/src/process/server.rs` | `model` (the server), plus uncapped `docker` and `wsl.exe` control calls |
+| `crates/imperium-local/src/runtime_check.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/searxng_env/runner.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/searxng_env/smoke.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/runtime_shared/elevate.rs` | no cap: a one-shot the user approves at the polkit prompt |
+| `crates/imperium-local/src/vllm_env/runner.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/wsl.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-mcp/src/servers/spawn.rs` | `mcp` |
+| `crates/imperium-pty/src/launch.rs` | `terminal`: adopted, no caps unless reached from outside the desktop gate |
+| `crates/imperium-pty/src/supervisor.rs` | `terminal`: adopted, no caps unless reached from outside the desktop gate |
+| `crates/imperium-pty/src/terminate.rs` | `terminal`: adopted, no caps unless reached from outside the desktop gate |
+| `crates/imperium-sandbox/src/backend.rs` | `command` |
+| `crates/imperium-sandbox/src/container.rs` | `command` (the runtime's client; the container has its own caps), plus one-shot probe and removal calls |
+| `crates/imperium-sandbox/src/exec.rs` | `command` |
+| `crates/imperium-sandbox/src/linux.rs` | `command` |
+| `crates/imperium-sandbox/src/macos.rs` | `command` |
+| `crates/imperium-sandbox/src/windows.rs` | `command` |
+| `crates/imperium-script-worker/src/bin/confinement_probe.rs` | no cap: test code only |
+| `crates/imperium-script-worker/src/bin/windows_probe.rs` | no cap: test code only |
+| `crates/imperium-script/src/process.rs` | its own unit: the script worker's |
+| `crates/imperium-script/src/windows/launch.rs` | its own job: the script worker's |
+| `crates/imperium-tools/src/caps.rs` | `command` |
+| `crates/imperium-tools/src/cas.rs` | `cas`: the calculator, in a unit through `run_capped` |
+| `crates/imperium-tools/src/caps/groups.rs` | no cap: the daemon's one-shot container runtime calls (info, stats, removal) |
+| `crates/imperium-tools/src/confine/linux.rs` | `command` |
+| `crates/imperium-tools/src/confine/macos.rs` | `command` |
+| `crates/imperium-tools/src/confine/mod.rs` | `command` |
+| `crates/imperium-tools/src/exec.rs` | `command` or `hook`, by the caller |
+| `crates/imperium-tools/src/internal.rs` | `internal` or the class the caller names |
+| `crates/imperium-tools/src/os_probe.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-tools/src/processes.rs` | `command` |
+| `crates/imperium-tools/src/runtime.rs` | `command` |
+| `crates/imperium-tools/src/sandbox.rs` | `command` |
+| `crates/imperium-tools/src/sandbox_landlock.rs` | `command` |
+| `crates/imperium-web/src/download.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-web/src/launch.rs` | `browser` |
+
+The tamper tests, which hold that an agent, a project or a lower layer cannot raise or escape a cap:
+
+- `imperium-policy`, `floor.rs`: `changing_trusted_projects_is_refused_in_every_mode` (covers
+  `config set limits.mode`) and `escalation_changes_ask_every_time_in_every_mode_and_are_never_sticky`.
+- `imperium-config`: `a_source_that_may_only_narrow_cannot_raise_or_weaken`,
+  `a_raise_is_named_and_a_lowering_is_not`, `environment_variables_can_only_lower_a_cap`,
+  `the_user_s_own_file_and_set_can_raise_a_cap_and_a_floor_holds`,
+  `an_environment_variable_may_only_lower_the_memory_the_caps_are_a_share_of`,
+  `a_project_can_only_lower_the_caps`,
+  `lower_trust_config_layers_cannot_supply_inline_server_caps`.
+- `imperium-core`: `on_a_server_the_caps_are_the_token_holders_to_change`,
+  `an_unreadable_journal_is_kept_as_a_backup_and_never_overwritten_blind`,
+  `a_cgroup_root_is_honoured_only_by_a_daemon_that_was_not_started_on_demand`,
+  `a_terminal_that_cannot_be_capped_is_refused_outside_the_gate`.
+- `imperium-limits`: `an_os_tier_command_cannot_write_its_units_cgroup_files`,
+  `breakaway_cannot_leave_a_unit`, `a_units_child_cannot_break_away_from_the_agent_job`,
+  `an_uncapped_commands_child_cannot_break_away_from_the_agent_job`.
+
 ## SSH hosts
 
 **Implemented (phase 7):** `imperium remote connect <destination>` (a `user@host` or a `Host`
@@ -3500,3 +3903,194 @@ listener ([02](02-architecture.md#remote-tls-listener)) is reached directly, wit
   still send remote subagents to hosted endpoints or to local-machine models when the user
   allows cross-host routing.
 - Model folders, runtimes, and isolation tiers on a host are configured on that host.
+
+## move_file
+
+`move_file(source, destination, overwrite=false)` moves or renames a file or folder.
+
+- It is judged as reading and editing `source` and as writing `destination`, so rules for
+  `read_file` hold for the source and rules written as `Edit` hold for both, as do deny and ask
+  rules that name `move_file`. One approval shows both paths. It asks in `auto` mode wherever a
+  write would ask, and no rule is saved from that approval. Plan mode refuses it.
+- A folder is not moved when anything in it is refused or asks under the rules or the safety floor,
+  or when it holds more than 20,000 entries.
+- Links are moved as links and never followed. The destination must not exist unless `overwrite`
+  is true, and a folder is never replaced. A rename that changes only letter case works.
+- Across volumes it copies, compares and only then removes the source; a failed copy is removed
+  and the source stays.
+- It is not offered to external harnesses through the tool bridge.
+
+## move_text
+
+`move_text(source, first_line, last_line, target, anchor_line, position, copy=false)` moves or
+copies whole lines before or after an anchor line, in the same file or another. Each line is
+named by its exact full text and must be unique in its file; the model never sends the block.
+
+- The bytes that arrive are the source's. The only byte ever added is one line terminator in the
+  target's style, where the block or the anchor line has none.
+- The agent must have read or written both files, unchanged since; after a resume it reads them
+  again. A missing or repeated line, an anchor inside the block or a file that is not UTF-8
+  refuses the call and changes nothing. Both files are locked, and a failed second write restores
+  the first.
+- It is judged as `edit_file` on the target and `read_file` on the source, plus `edit_file` on the
+  source when moving; rules that name `move_text` hold too. Plan mode refuses it.
+- The answer shows both paths, the line count and the lines around both places (not to an agent
+  that may not read the files). Imports, indentation and references are not changed.
+- It works through a remote runtime, and is not a core tool, so tool loading defers it.
+
+### What the agent's input may not do (implemented)
+
+## The `lookup` confinement profile
+
+A second fixed profile beside the CAS one, for the reference lookup server. It runs one program,
+the daemon's own binary, which may read itself and the packs folder. It starts no other process
+and has no network, no home folder and none of the launcher's environment. Where the sandbox
+cannot be built the launch is refused with the reason; nothing runs unconfined.
+
+- Linux: bubblewrap as for CAS, plus a seccomp filter refusing `fork`, `vfork` and every `clone`
+  that does not make a thread (`clone3` answers `ENOSYS`).
+- macOS: the Seatbelt profile without `process-fork`, allowing `process-exec` of that binary only.
+- Windows: `imperium-core confine --profile lookup` runs it in the AppContainer
+  `Imperium.Lookup` with the inherited standard streams, no broker and no workers, in a job
+  limited to one process.
+
+## Lookup pack store
+
+The offline reference packs live on the daemon's computer in `<data>/lookup/packs/<pack>/<version>/`, each with its licence file. The lock file `packs/lookup.lock` is compiled into the daemon and is the only source of addresses, sizes and hashes. `lookup.install` and `lookup.remove` are the user's own calls (CLI: `imperium lookup`); the daemon fetches nothing by itself, and a headless run only with `--fetch-lookup-packs`.
+
+A download is HTTPS only, to the lock's host or a listed redirect host, capped at the pinned size, resumed with a range request after an interruption, and moved into place only when pack and licence have their pinned SHA-256. Pending entries and share-alike entries without `licence_cleared` are not installable. A non-core pack needs its licence accepted. A removed core pack is not fetched again unless named. The packs may use 1500 MB.
+
+The daemon records each pack's hash, size, modification time and last full hash in `<data>/lookup/state.json`; the reference server is told to check the hash when size or time differ, after an update and after seven days.
+
+### The built-in reference server
+
+`imperium_lookup` is not an `[mcp.servers]` entry. With `mcp.builtin.lookup.enabled` (off by default) the daemon adds it to a session's servers: its own program, under the lookup confinement and in a `lookup` cap unit. If no pack is installed, or confinement or a cap unit is unavailable, the session starts without it and one notice says why. Only installed core packs are served. The daemon hashes a pack itself when its size or time changed, after an update and after seven days, and leaves a changed one out. `mcp.list` shows it as built in with its state. The name is refused from user, environment and project configuration and from plugins.
+
+## Pool sessions on the computer that takes them
+
+A paired computer may start a read-only task here (`pool.session_start`). The snapshot is checked
+out into a run folder of its own and a model loop runs on this computer's local models with three
+tools: `read_file`, `list_files` and `run_command`. It is not a daemon session, so none of this
+computer's settings, permission rules, hooks, MCP servers or plugins, and none of the project's
+own configuration, is loaded. Writers, secrets and resumed conversations are refused.
+
+- Commands run in the throwaway sandbox on Linux and in a container on Windows and macOS (the
+  `isolation.container_image` must already be there; nothing is pulled), with no network. The OS
+  tier is never used. Without either, the task is refused with the reason; `pool.infer` still works.
+- Every command is asked of the computer that sent the task; its answer names the call by the
+  SHA-256 of `{tool, arguments}`.
+- File tools resolve links first and refuse anything outside the folder.
+- Without a heartbeat for `pool.worker.lease_s`, nothing starts, a running command is stopped and
+  a waiting request is withdrawn. Sending the start again with the same epoch re-attaches. After
+  `pool.worker.orphan_s` the task and its folders are deleted.
+- The sandbox still shows the system folders (`/usr`, `/etc`) read-only; it shows nothing of the
+  user's home, the daemon's data or the snapshot cache.
+
+### A lost pool worker
+
+A subagent sent to a worker keeps, with its record, the computer, the task's epoch and the lease
+the worker reported. Its checkpoint is the brief and the calls the worker reported. When the worker
+is lost the subagent is interrupted and can be resumed on this computer, on a local model, once the
+worker's lease plus 10 s have passed since the last frame (after a restart, since the pool was
+first used). The old worker is told to forget the task when next connected, and its late frames are
+dropped. Cancelling it sends the worker `pool.session_cancel` and `pool.forget` then. With
+`pool.dispatch.auto` on it resumes by itself after the wait. A writer works in a worktree at the
+work imported from that worker (`refs/pool/<task>/result`), and is not resumed without it. A record
+with none of these fields is a local subagent.
+
+A worker counts its lease by the monotonic and the wall clock, whichever has run further, so a
+computer that slept starts no tool call. It accepts the conversation of a task resumed from another
+worker (never a system message), and `pool.forget` ends the one task it names.
+
+Not built: resuming on another worker, and sending a writer to one. A model call cut while it
+streams is retried once on this computer's model; the fragments already shown are not withdrawn.
+Messages still owed to a worker are kept in memory only.
+
+## Sending a read-only subagent to a pool worker
+
+`spawn_agent` with `run_there` (and a worker named by `machine`, or automatic placement) runs the
+whole subagent there. Writers, single calls, harness, knowledge, critic and report-schema
+subagents are refused.
+
+- The first time a project goes to a worker, only the user is asked, with the paths sent and left
+  out; no rule, mode or agent answers. The yes is remembered for that project and worker.
+- Each request is judged on its own arguments: a path that is outside the project or was left
+  out is denied, then this computer's deny rules apply, plan mode refuses commands, an allow rule
+  runs the call, and otherwise the user is asked.
+- Answers are signed with `imperium.pool.sign` (Ed25519), made on first use. The public key goes
+  over the paired channel before each task, so computers paired earlier need no new pairing. The
+  worker refuses an answer not signed for this call, task, epoch and its own key.
+- The report is the subagent's result. A lost worker leaves it interrupted (see above).
+
+Before an input is approved, and again before it runs, the element it lands on (by ref, by point
+or the focused one) is read from the page.
+
+- Nothing is typed, set or pasted into a password, one-time code, card, CVC, IBAN or SSN field;
+  the refusal points to `browser_handoff`.
+- Clicks, typing and keys in a reCAPTCHA, hCaptcha, Turnstile or Arkose frame or challenge page
+  are refused.
+- A consequential step (buy, pay, order, checkout, subscribe, send, post, publish, delete,
+  remove, confirm, transfer, accept, agree, sign up, create account; or submitting a form that
+  holds a credential or payment field) asks every time, also on an always-allowed site, under
+  allow rules and in full mode, and is refused in an unattended run. So does an input into a
+  frame that cannot be read. If the element changes after the approval, the call is refused.
+
+The words are English only. A batch in a session without site grants is approved as a whole. A
+page script that moves the focus while text is being typed is not caught.
+
+### Handing the browser to the user (implemented)
+
+`browser_handoff` (`reason`, `timeout` 30 to 1800 seconds, default 600) asks, gives the browser to
+the user and waits for *Give back* without holding the browser. On timeout or cancel, control
+returns to the agent unless the user had started using the browser. It is refused inside
+`browser_batch` and in unattended runs. `web.headless` is still read but ignored: the browser is
+always headless.
+
+### Screencast of a tab (daemon side only)
+
+`Browser::screencast` streams the active tab (`Page.startScreencast`: JPEG quality 60, at most
+1280x900, about ten frames a second) until it is dropped. Only the newest frame is held and a
+frame is acknowledged when it is read, so a slow reader drops frames instead of queueing them.
+No protocol method or event carries the frames yet, so nothing calls it and nothing streams.
+
+### Browser cookies, sign-ins and unattended turns (implemented)
+
+`browser.cookies` is `shared` (the default: one signed-in profile for your sessions),
+`per_session` (a profile per session, deleted with the session) or `off` (a context in memory).
+It is read only from your own `config.toml`: a project file or environment variable cannot change
+it, and agents cannot set it. A change applies from a session's next browser start.
+
+Background and pre-approved sessions always run `off`. In a turn nobody typed (a review, a
+report, a capped turn) every browser tool on a `shared` or `per_session` context, or on one you
+signed in to, is refused,
+for the session's subagents too; your next typed turn has it back.
+
+You can take one session off the saved cookies (`browser.cookies_opt_out`). The opt-out closes
+its tabs, is kept in the session record across restarts and resumes, cannot be undone, and always
+wins. `browser.clear_data` deletes the shared profile, or with a session id that session's own.
+Both are your calls alone (desktop app). The Browser panel lists the domains that have a cookie,
+never a value.
+
+File tools refuse the profile folders under `<data>/browser` in every mode. On the `os` tier a
+command cannot read them either; on the `policy` tier a command can still reach a profile past
+the floor's best-effort ask.
+
+The marker for shared sign-ins is carried on the answers to the user's own browser calls; the
+`browser_view` event does not carry it.
+
+### Browser diagnostics (implemented)
+
+`[browser] diagnostics` (off by default, read only from the user's own config) adds three tools
+to sessions started afterwards. `browser_console` and `browser_network` list the newest 500
+console messages and requests of the session's own tabs, 2,000 characters an entry, kept only
+while a tab is the active one. A request is its method, URL and status: user info, the fragment
+and every query value are redacted, and headers and bodies are never kept. Console text also
+goes through the daemon's secret redaction. All output comes in the page-content frame.
+
+`browser_eval` runs a script in the active tab (10 seconds, 20,000 characters of result). Every
+call asks, in `full` mode too, shows the whole script, and cannot be put in a batch. It exists
+only in an `off` context: not with shared or per-session cookies, not after a takeover or a
+cookie import, and not once a page read or scripted in this browser held a password, code, card
+or token field. A script that leaves the tab on another site without a grant has the tab blanked
+and its result withheld. That check is after the fact: the navigation request itself has already
+been sent, so read the script before approving it.

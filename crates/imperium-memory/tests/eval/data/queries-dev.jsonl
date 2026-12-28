@@ -1,0 +1,184 @@
+{"id": "dev-direct-0", "type": "direct", "corpus": "memory", "text": "package manager pnpm", "relevant": ["package-manager"], "superseded": []}
+{"id": "dev-paraphrase-1", "type": "paraphrase", "corpus": "memory", "text": "which tool installs the javascript dependencies", "relevant": ["package-manager"], "superseded": []}
+{"id": "dev-path-2", "type": "path", "corpus": "memory", "text": "what applies to apps/desktop/package.json", "relevant": ["package-manager"], "superseded": []}
+{"id": "dev-multi-3", "type": "multi", "corpus": "memory", "text": "pnpm only, never npm and also quote paths with spaces in PowerShell", "relevant": ["package-manager", "windows-quoting"], "superseded": []}
+{"id": "dev-direct-4", "type": "direct", "corpus": "memory", "text": "windows quoting quote", "relevant": ["windows-quoting"], "superseded": []}
+{"id": "dev-paraphrase-5", "type": "paraphrase", "corpus": "memory", "text": "my script breaks on a folder name containing blanks", "relevant": ["windows-quoting"], "superseded": []}
+{"id": "dev-path-6", "type": "path", "corpus": "memory", "text": "what applies to scripts/dev/run.ps1", "relevant": ["windows-quoting"], "superseded": []}
+{"id": "dev-multi-7", "type": "multi", "corpus": "memory", "text": "quote paths with spaces in PowerShell and also run one test binary at a time", "relevant": ["windows-quoting", "test-runner"], "superseded": []}
+{"id": "dev-direct-8", "type": "direct", "corpus": "memory", "text": "test runner run", "relevant": ["test-runner"], "superseded": []}
+{"id": "dev-paraphrase-9", "type": "paraphrase", "corpus": "memory", "text": "the machine runs out of ram while testing everything", "relevant": ["test-runner"], "superseded": []}
+{"id": "dev-path-10", "type": "path", "corpus": "memory", "text": "what applies to crates/core/tests/all.rs", "relevant": ["test-runner"], "superseded": []}
+{"id": "dev-multi-11", "type": "multi", "corpus": "memory", "text": "run one test binary at a time and also imperative commit subjects under 70 characters", "relevant": ["test-runner", "commit-style"], "superseded": []}
+{"id": "dev-direct-12", "type": "direct", "corpus": "memory", "text": "commit style imperative", "relevant": ["commit-style"], "superseded": []}
+{"id": "dev-paraphrase-13", "type": "paraphrase", "corpus": "memory", "text": "how long may the first line of a git message be", "relevant": ["commit-style"], "superseded": []}
+{"id": "dev-path-14", "type": "path", "corpus": "memory", "text": "what applies to docs/contributing.md", "relevant": ["commit-style"], "superseded": []}
+{"id": "dev-multi-15", "type": "multi", "corpus": "memory", "text": "imperative commit subjects under 70 characters and also releases are cut from the stable branch", "relevant": ["commit-style", "release-branch"], "superseded": []}
+{"id": "dev-direct-16", "type": "direct", "corpus": "memory", "text": "release branch releases", "relevant": ["release-branch"], "superseded": []}
+{"id": "dev-paraphrase-17", "type": "paraphrase", "corpus": "memory", "text": "where do version tags get made", "relevant": ["release-branch"], "superseded": []}
+{"id": "dev-path-18", "type": "path", "corpus": "memory", "text": "what applies to scripts/release/cut.sh", "relevant": ["release-branch"], "superseded": []}
+{"id": "dev-multi-19", "type": "multi", "corpus": "memory", "text": "releases are cut from the stable branch and also structured logs with a request id", "relevant": ["release-branch", "log-format"], "superseded": []}
+{"id": "dev-direct-20", "type": "direct", "corpus": "memory", "text": "log format structured", "relevant": ["log-format"], "superseded": []}
+{"id": "dev-paraphrase-21", "type": "paraphrase", "corpus": "memory", "text": "how can I correlate messages belonging to one call", "relevant": ["log-format"], "superseded": []}
+{"id": "dev-path-22", "type": "path", "corpus": "memory", "text": "what applies to crates/server/src/logging.rs", "relevant": ["log-format"], "superseded": []}
+{"id": "dev-multi-23", "type": "multi", "corpus": "memory", "text": "structured logs with a request id and also migrations are append only", "relevant": ["log-format", "db-migrations"], "superseded": []}
+{"id": "dev-direct-24", "type": "direct", "corpus": "memory", "text": "db migrations migrations", "relevant": ["db-migrations"], "superseded": []}
+{"id": "dev-paraphrase-25", "type": "paraphrase", "corpus": "memory", "text": "may I change an old schema script", "relevant": ["db-migrations"], "superseded": []}
+{"id": "dev-path-26", "type": "path", "corpus": "memory", "text": "what applies to db/migrations/0001_init.sql", "relevant": ["db-migrations"], "superseded": []}
+{"id": "dev-multi-27", "type": "multi", "corpus": "memory", "text": "migrations are append only and also errors return a stable code and a sentence", "relevant": ["db-migrations", "api-errors"], "superseded": []}
+{"id": "dev-direct-28", "type": "direct", "corpus": "memory", "text": "api errors errors", "relevant": ["api-errors"], "superseded": []}
+{"id": "dev-paraphrase-29", "type": "paraphrase", "corpus": "memory", "text": "what should a failed request give back", "relevant": ["api-errors"], "superseded": []}
+{"id": "dev-path-30", "type": "path", "corpus": "memory", "text": "what applies to crates/api/src/error.rs", "relevant": ["api-errors"], "superseded": []}
+{"id": "dev-multi-31", "type": "multi", "corpus": "memory", "text": "errors return a stable code and a sentence and also dark theme is the default", "relevant": ["api-errors", "ui-theme"], "superseded": []}
+{"id": "dev-direct-32", "type": "direct", "corpus": "memory", "text": "ui theme dark", "relevant": ["ui-theme"], "superseded": []}
+{"id": "dev-paraphrase-33", "type": "paraphrase", "corpus": "memory", "text": "which colour scheme does a new install start with", "relevant": ["ui-theme"], "superseded": []}
+{"id": "dev-path-34", "type": "path", "corpus": "memory", "text": "what applies to apps/desktop/src/theme.ts", "relevant": ["ui-theme"], "superseded": []}
+{"id": "dev-multi-35", "type": "multi", "corpus": "memory", "text": "dark theme is the default and also compiler cache keyed by lockfile", "relevant": ["ui-theme", "ci-cache"], "superseded": []}
+{"id": "dev-direct-36", "type": "direct", "corpus": "memory", "text": "ci cache compiler", "relevant": ["ci-cache"], "superseded": []}
+{"id": "dev-paraphrase-37", "type": "paraphrase", "corpus": "memory", "text": "why are pipeline builds slow after dependency updates", "relevant": ["ci-cache"], "superseded": []}
+{"id": "dev-path-38", "type": "path", "corpus": "memory", "text": "what applies to .github/workflows/build.yml", "relevant": ["ci-cache"], "superseded": []}
+{"id": "dev-multi-39", "type": "multi", "corpus": "memory", "text": "compiler cache keyed by lockfile and also secrets stay in the keychain", "relevant": ["ci-cache", "secrets-rule"], "superseded": []}
+{"id": "dev-direct-40", "type": "direct", "corpus": "memory", "text": "secrets rule secrets", "relevant": ["secrets-rule"], "superseded": []}
+{"id": "dev-paraphrase-41", "type": "paraphrase", "corpus": "memory", "text": "where should an access token be stored", "relevant": ["secrets-rule"], "superseded": []}
+{"id": "dev-path-42", "type": "path", "corpus": "memory", "text": "what applies to crates/config/src/secrets.rs", "relevant": ["secrets-rule"], "superseded": []}
+{"id": "dev-multi-43", "type": "multi", "corpus": "memory", "text": "secrets stay in the keychain and also the repository uses LF", "relevant": ["secrets-rule", "line-endings"], "superseded": []}
+{"id": "dev-direct-44", "type": "direct", "corpus": "memory", "text": "line endings the", "relevant": ["line-endings"], "superseded": []}
+{"id": "dev-paraphrase-45", "type": "paraphrase", "corpus": "memory", "text": "carriage returns appear in my diff", "relevant": ["line-endings"], "superseded": []}
+{"id": "dev-path-46", "type": "path", "corpus": "memory", "text": "what applies to .gitattributes", "relevant": ["line-endings"], "superseded": []}
+{"id": "dev-multi-47", "type": "multi", "corpus": "memory", "text": "the repository uses LF and also keep pull requests under 400 lines", "relevant": ["line-endings", "review-size"], "superseded": []}
+{"id": "dev-direct-48", "type": "direct", "corpus": "memory", "text": "review size keep", "relevant": ["review-size"], "superseded": []}
+{"id": "dev-paraphrase-49", "type": "paraphrase", "corpus": "memory", "text": "my change is huge, what now", "relevant": ["review-size"], "superseded": []}
+{"id": "dev-path-50", "type": "path", "corpus": "memory", "text": "what applies to docs/review.md", "relevant": ["review-size"], "superseded": []}
+{"id": "dev-multi-51", "type": "multi", "corpus": "memory", "text": "keep pull requests under 400 lines and also translations live in one file per language", "relevant": ["review-size", "locale-files"], "superseded": []}
+{"id": "dev-direct-52", "type": "direct", "corpus": "memory", "text": "locale files translations", "relevant": ["locale-files"], "superseded": []}
+{"id": "dev-paraphrase-53", "type": "paraphrase", "corpus": "memory", "text": "where do I add a new piece of interface text", "relevant": ["locale-files"], "superseded": []}
+{"id": "dev-path-54", "type": "path", "corpus": "memory", "text": "what applies to apps/desktop/src/i18n/en.json", "relevant": ["locale-files"], "superseded": []}
+{"id": "dev-multi-55", "type": "multi", "corpus": "memory", "text": "translations live in one file per language and also local services use ports from 4100", "relevant": ["locale-files", "port-range"], "superseded": []}
+{"id": "dev-direct-56", "type": "direct", "corpus": "memory", "text": "port range local", "relevant": ["port-range"], "superseded": []}
+{"id": "dev-paraphrase-57", "type": "paraphrase", "corpus": "memory", "text": "which number should a new local server bind", "relevant": ["port-range"], "superseded": []}
+{"id": "dev-path-58", "type": "path", "corpus": "memory", "text": "what applies to scripts/dev/ports.toml", "relevant": ["port-range"], "superseded": []}
+{"id": "dev-multi-59", "type": "multi", "corpus": "memory", "text": "local services use ports from 4100 and also unfinished features are off by default", "relevant": ["port-range", "feature-flags"], "superseded": []}
+{"id": "dev-direct-60", "type": "direct", "corpus": "memory", "text": "feature flags unfinished", "relevant": ["feature-flags"], "superseded": []}
+{"id": "dev-paraphrase-61", "type": "paraphrase", "corpus": "memory", "text": "how do I hide work that is not ready", "relevant": ["feature-flags"], "superseded": []}
+{"id": "dev-path-62", "type": "path", "corpus": "memory", "text": "what applies to crates/config/src/flags.rs", "relevant": ["feature-flags"], "superseded": []}
+{"id": "dev-multi-63", "type": "multi", "corpus": "memory", "text": "unfinished features are off by default and also icons are vector files", "relevant": ["feature-flags", "image-assets"], "superseded": []}
+{"id": "dev-direct-64", "type": "direct", "corpus": "memory", "text": "image assets icons", "relevant": ["image-assets"], "superseded": []}
+{"id": "dev-paraphrase-65", "type": "paraphrase", "corpus": "memory", "text": "what format do the pictograms use", "relevant": ["image-assets"], "superseded": []}
+{"id": "dev-path-66", "type": "path", "corpus": "memory", "text": "what applies to apps/desktop/icons/app.svg", "relevant": ["image-assets"], "superseded": []}
+{"id": "dev-multi-67", "type": "multi", "corpus": "memory", "text": "icons are vector files and also store timestamps in UTC milliseconds", "relevant": ["image-assets", "time-handling"], "superseded": []}
+{"id": "dev-direct-68", "type": "direct", "corpus": "memory", "text": "time handling store", "relevant": ["time-handling"], "superseded": []}
+{"id": "dev-paraphrase-69", "type": "paraphrase", "corpus": "memory", "text": "timezones are wrong in the history view", "relevant": ["time-handling"], "superseded": []}
+{"id": "dev-path-70", "type": "path", "corpus": "memory", "text": "what applies to crates/core/src/time.rs", "relevant": ["time-handling"], "superseded": []}
+{"id": "dev-multi-71", "type": "multi", "corpus": "memory", "text": "store timestamps in UTC milliseconds and also retry network calls three times with backoff", "relevant": ["time-handling", "retry-policy"], "superseded": []}
+{"id": "dev-direct-72", "type": "direct", "corpus": "memory", "text": "retry policy retry", "relevant": ["retry-policy"], "superseded": []}
+{"id": "dev-paraphrase-73", "type": "paraphrase", "corpus": "memory", "text": "what happens when a download briefly fails", "relevant": ["retry-policy"], "superseded": []}
+{"id": "dev-path-74", "type": "path", "corpus": "memory", "text": "what applies to crates/client/src/retry.rs", "relevant": ["retry-policy"], "superseded": []}
+{"id": "dev-multi-75", "type": "multi", "corpus": "memory", "text": "retry network calls three times with backoff and also documents use plain short sentences", "relevant": ["retry-policy", "doc-style"], "superseded": []}
+{"id": "dev-direct-76", "type": "direct", "corpus": "memory", "text": "doc style documents", "relevant": ["doc-style"], "superseded": []}
+{"id": "dev-paraphrase-77", "type": "paraphrase", "corpus": "memory", "text": "how should I word an explanation", "relevant": ["doc-style"], "superseded": []}
+{"id": "dev-path-78", "type": "path", "corpus": "memory", "text": "what applies to docs/style.md", "relevant": ["doc-style"], "superseded": []}
+{"id": "dev-multi-79", "type": "multi", "corpus": "memory", "text": "documents use plain short sentences and also pnpm only, never npm", "relevant": ["doc-style", "package-manager"], "superseded": []}
+{"id": "dev-superseded-80", "type": "superseded", "corpus": "memory", "text": "which port does the billing service of aster listen on", "relevant": ["aster-billing-port"], "superseded": ["aster-billing-port-old"]}
+{"id": "dev-superseded-81", "type": "superseded", "corpus": "memory", "text": "aster billing port", "relevant": ["aster-billing-port"], "superseded": ["aster-billing-port-old"]}
+{"id": "dev-contradiction-82", "type": "contradiction", "corpus": "memory", "text": "when does aster ship the billing service on Friday", "relevant": ["aster-billing-deploy-day", "aster-billing-deploy-freeze"], "superseded": []}
+{"id": "dev-contradiction-83", "type": "contradiction", "corpus": "memory", "text": "aster billing deploy day", "relevant": ["aster-billing-deploy-day", "aster-billing-deploy-freeze"], "superseded": []}
+{"id": "dev-superseded-84", "type": "superseded", "corpus": "memory", "text": "which port does the search service of birch listen on", "relevant": ["birch-search-port"], "superseded": ["birch-search-port-old"]}
+{"id": "dev-superseded-85", "type": "superseded", "corpus": "memory", "text": "birch search port", "relevant": ["birch-search-port"], "superseded": ["birch-search-port-old"]}
+{"id": "dev-contradiction-86", "type": "contradiction", "corpus": "memory", "text": "when does birch ship the search service on Friday", "relevant": ["birch-search-deploy-day", "birch-search-deploy-freeze"], "superseded": []}
+{"id": "dev-contradiction-87", "type": "contradiction", "corpus": "memory", "text": "birch search deploy day", "relevant": ["birch-search-deploy-day", "birch-search-deploy-freeze"], "superseded": []}
+{"id": "dev-superseded-88", "type": "superseded", "corpus": "memory", "text": "which port does the export service of cedar listen on", "relevant": ["cedar-export-port"], "superseded": ["cedar-export-port-old"]}
+{"id": "dev-superseded-89", "type": "superseded", "corpus": "memory", "text": "cedar export port", "relevant": ["cedar-export-port"], "superseded": ["cedar-export-port-old"]}
+{"id": "dev-contradiction-90", "type": "contradiction", "corpus": "memory", "text": "when does cedar ship the export service on Friday", "relevant": ["cedar-export-deploy-day", "cedar-export-deploy-freeze"], "superseded": []}
+{"id": "dev-contradiction-91", "type": "contradiction", "corpus": "memory", "text": "cedar export deploy day", "relevant": ["cedar-export-deploy-day", "cedar-export-deploy-freeze"], "superseded": []}
+{"id": "dev-superseded-92", "type": "superseded", "corpus": "memory", "text": "which port does the mailer service of dahlia listen on", "relevant": ["dahlia-mailer-port"], "superseded": ["dahlia-mailer-port-old"]}
+{"id": "dev-superseded-93", "type": "superseded", "corpus": "memory", "text": "dahlia mailer port", "relevant": ["dahlia-mailer-port"], "superseded": ["dahlia-mailer-port-old"]}
+{"id": "dev-contradiction-94", "type": "contradiction", "corpus": "memory", "text": "when does dahlia ship the mailer service on Friday", "relevant": ["dahlia-mailer-deploy-day", "dahlia-mailer-deploy-freeze"], "superseded": []}
+{"id": "dev-contradiction-95", "type": "contradiction", "corpus": "memory", "text": "dahlia mailer deploy day", "relevant": ["dahlia-mailer-deploy-day", "dahlia-mailer-deploy-freeze"], "superseded": []}
+{"id": "dev-superseded-96", "type": "superseded", "corpus": "memory", "text": "which port does the scheduler service of elm listen on", "relevant": ["elm-scheduler-port"], "superseded": ["elm-scheduler-port-old"]}
+{"id": "dev-superseded-97", "type": "superseded", "corpus": "memory", "text": "elm scheduler port", "relevant": ["elm-scheduler-port"], "superseded": ["elm-scheduler-port-old"]}
+{"id": "dev-contradiction-98", "type": "contradiction", "corpus": "memory", "text": "when does elm ship the scheduler service on Friday", "relevant": ["elm-scheduler-deploy-day", "elm-scheduler-deploy-freeze"], "superseded": []}
+{"id": "dev-contradiction-99", "type": "contradiction", "corpus": "memory", "text": "elm scheduler deploy day", "relevant": ["elm-scheduler-deploy-day", "elm-scheduler-deploy-freeze"], "superseded": []}
+{"id": "dev-superseded-100", "type": "superseded", "corpus": "memory", "text": "which port does the billing service of fennel listen on", "relevant": ["fennel-billing-port"], "superseded": ["fennel-billing-port-old"]}
+{"id": "dev-superseded-101", "type": "superseded", "corpus": "memory", "text": "fennel billing port", "relevant": ["fennel-billing-port"], "superseded": ["fennel-billing-port-old"]}
+{"id": "dev-contradiction-102", "type": "contradiction", "corpus": "memory", "text": "when does fennel ship the billing service on Friday", "relevant": ["fennel-billing-deploy-day", "fennel-billing-deploy-freeze"], "superseded": []}
+{"id": "dev-contradiction-103", "type": "contradiction", "corpus": "memory", "text": "fennel billing deploy day", "relevant": ["fennel-billing-deploy-day", "fennel-billing-deploy-freeze"], "superseded": []}
+{"id": "dev-superseded-104", "type": "superseded", "corpus": "memory", "text": "which port does the search service of ginger listen on", "relevant": ["ginger-search-port"], "superseded": ["ginger-search-port-old"]}
+{"id": "dev-superseded-105", "type": "superseded", "corpus": "memory", "text": "ginger search port", "relevant": ["ginger-search-port"], "superseded": ["ginger-search-port-old"]}
+{"id": "dev-contradiction-106", "type": "contradiction", "corpus": "memory", "text": "when does ginger ship the search service on Friday", "relevant": ["ginger-search-deploy-day", "ginger-search-deploy-freeze"], "superseded": []}
+{"id": "dev-contradiction-107", "type": "contradiction", "corpus": "memory", "text": "ginger search deploy day", "relevant": ["ginger-search-deploy-day", "ginger-search-deploy-freeze"], "superseded": []}
+{"id": "dev-superseded-108", "type": "superseded", "corpus": "memory", "text": "which port does the export service of hazel listen on", "relevant": ["hazel-export-port"], "superseded": ["hazel-export-port-old"]}
+{"id": "dev-superseded-109", "type": "superseded", "corpus": "memory", "text": "hazel export port", "relevant": ["hazel-export-port"], "superseded": ["hazel-export-port-old"]}
+{"id": "dev-contradiction-110", "type": "contradiction", "corpus": "memory", "text": "when does hazel ship the export service on Friday", "relevant": ["hazel-export-deploy-day", "hazel-export-deploy-freeze"], "superseded": []}
+{"id": "dev-contradiction-111", "type": "contradiction", "corpus": "memory", "text": "hazel export deploy day", "relevant": ["hazel-export-deploy-day", "hazel-export-deploy-freeze"], "superseded": []}
+{"id": "dev-superseded-112", "type": "superseded", "corpus": "memory", "text": "which port does the mailer service of iris listen on", "relevant": ["iris-mailer-port"], "superseded": ["iris-mailer-port-old"]}
+{"id": "dev-superseded-113", "type": "superseded", "corpus": "memory", "text": "iris mailer port", "relevant": ["iris-mailer-port"], "superseded": ["iris-mailer-port-old"]}
+{"id": "dev-contradiction-114", "type": "contradiction", "corpus": "memory", "text": "when does iris ship the mailer service on Friday", "relevant": ["iris-mailer-deploy-day", "iris-mailer-deploy-freeze"], "superseded": []}
+{"id": "dev-contradiction-115", "type": "contradiction", "corpus": "memory", "text": "iris mailer deploy day", "relevant": ["iris-mailer-deploy-day", "iris-mailer-deploy-freeze"], "superseded": []}
+{"id": "dev-superseded-116", "type": "superseded", "corpus": "memory", "text": "which port does the scheduler service of juniper listen on", "relevant": ["juniper-scheduler-port"], "superseded": ["juniper-scheduler-port-old"]}
+{"id": "dev-superseded-117", "type": "superseded", "corpus": "memory", "text": "juniper scheduler port", "relevant": ["juniper-scheduler-port"], "superseded": ["juniper-scheduler-port-old"]}
+{"id": "dev-contradiction-118", "type": "contradiction", "corpus": "memory", "text": "when does juniper ship the scheduler service on Friday", "relevant": ["juniper-scheduler-deploy-day", "juniper-scheduler-deploy-freeze"], "superseded": []}
+{"id": "dev-contradiction-119", "type": "contradiction", "corpus": "memory", "text": "juniper scheduler deploy day", "relevant": ["juniper-scheduler-deploy-day", "juniper-scheduler-deploy-freeze"], "superseded": []}
+{"id": "dev-null-120", "type": "null", "corpus": "memory", "text": "volcano eruption forecast", "relevant": [], "superseded": []}
+{"id": "dev-null-121", "type": "null", "corpus": "memory", "text": "sourdough hydration ratio", "relevant": [], "superseded": []}
+{"id": "dev-null-122", "type": "null", "corpus": "memory", "text": "marathon training plan", "relevant": [], "superseded": []}
+{"id": "dev-null-123", "type": "null", "corpus": "memory", "text": "violin bow rosin", "relevant": [], "superseded": []}
+{"id": "dev-null-124", "type": "null", "corpus": "memory", "text": "orchid repotting season", "relevant": [], "superseded": []}
+{"id": "dev-null-125", "type": "null", "corpus": "memory", "text": "chess endgame tablebase", "relevant": [], "superseded": []}
+{"id": "dev-null-126", "type": "null", "corpus": "memory", "text": "tide tables harbour", "relevant": [], "superseded": []}
+{"id": "dev-null-127", "type": "null", "corpus": "memory", "text": "beekeeping winter feed", "relevant": [], "superseded": []}
+{"id": "dev-null-128", "type": "null", "corpus": "memory", "text": "espresso grinder burrs", "relevant": [], "superseded": []}
+{"id": "dev-null-129", "type": "null", "corpus": "memory", "text": "glacier retreat survey", "relevant": [], "superseded": []}
+{"id": "dev-null-130", "type": "null", "corpus": "memory", "text": "origami crane folding", "relevant": [], "superseded": []}
+{"id": "dev-null-131", "type": "null", "corpus": "memory", "text": "falconry permit", "relevant": [], "superseded": []}
+{"id": "dev-null-132", "type": "null", "corpus": "memory", "text": "pottery kiln glaze", "relevant": [], "superseded": []}
+{"id": "dev-null-133", "type": "null", "corpus": "memory", "text": "astronomy eyepiece focal", "relevant": [], "superseded": []}
+{"id": "dev-null-134", "type": "null", "corpus": "memory", "text": "sailing knot bowline", "relevant": [], "superseded": []}
+{"id": "dev-null-135", "type": "null", "corpus": "memory", "text": "cheese rennet temperature", "relevant": [], "superseded": []}
+{"id": "dev-null-136", "type": "null", "corpus": "memory", "text": "mushroom foraging basket", "relevant": [], "superseded": []}
+{"id": "dev-null-137", "type": "null", "corpus": "memory", "text": "quilting batting loft", "relevant": [], "superseded": []}
+{"id": "dev-null-138", "type": "null", "corpus": "memory", "text": "kayak roll technique", "relevant": [], "superseded": []}
+{"id": "dev-null-139", "type": "null", "corpus": "memory", "text": "fountain pen nib", "relevant": [], "superseded": []}
+{"id": "dev-session-140", "type": "session", "corpus": "session", "text": "fix the flaky timeout aster billing", "relevant": ["session-00"], "superseded": []}
+{"id": "dev-session-141", "type": "session", "corpus": "session", "text": "fix the flaky timeout birch search", "relevant": ["session-01"], "superseded": []}
+{"id": "dev-session-142", "type": "session", "corpus": "session", "text": "fix the flaky timeout cedar export", "relevant": ["session-02"], "superseded": []}
+{"id": "dev-session-143", "type": "session", "corpus": "session", "text": "fix the flaky timeout dahlia mailer", "relevant": ["session-03"], "superseded": []}
+{"id": "dev-session-144", "type": "session", "corpus": "session", "text": "fix the flaky timeout elm scheduler", "relevant": ["session-04"], "superseded": []}
+{"id": "dev-session-145", "type": "session", "corpus": "session", "text": "fix the flaky timeout fennel billing", "relevant": ["session-05"], "superseded": []}
+{"id": "dev-session-146", "type": "session", "corpus": "session", "text": "fix the flaky timeout ginger search", "relevant": ["session-06"], "superseded": []}
+{"id": "dev-session-147", "type": "session", "corpus": "session", "text": "fix the flaky timeout hazel export", "relevant": ["session-07"], "superseded": []}
+{"id": "dev-session-148", "type": "session", "corpus": "session", "text": "add a csv export iris mailer", "relevant": ["session-08"], "superseded": []}
+{"id": "dev-session-149", "type": "session", "corpus": "session", "text": "add a csv export juniper scheduler", "relevant": ["session-09"], "superseded": []}
+{"id": "dev-session-150", "type": "session", "corpus": "session", "text": "add a csv export kelp billing", "relevant": ["session-10"], "superseded": []}
+{"id": "dev-session-151", "type": "session", "corpus": "session", "text": "add a csv export laurel search", "relevant": ["session-11"], "superseded": []}
+{"id": "dev-session-152", "type": "session", "corpus": "session", "text": "add a csv export maple export", "relevant": ["session-12"], "superseded": []}
+{"id": "dev-session-153", "type": "session", "corpus": "session", "text": "add a csv export nettle mailer", "relevant": ["session-13"], "superseded": []}
+{"id": "dev-session-154", "type": "session", "corpus": "session", "text": "add a csv export olive scheduler", "relevant": ["session-14"], "superseded": []}
+{"id": "dev-session-155", "type": "session", "corpus": "session", "text": "add a csv export poppy billing", "relevant": ["session-15"], "superseded": []}
+{"id": "dev-session-156", "type": "session", "corpus": "session", "text": "rename the settings panel quince search", "relevant": ["session-16"], "superseded": []}
+{"id": "dev-session-157", "type": "session", "corpus": "session", "text": "rename the settings panel rowan export", "relevant": ["session-17"], "superseded": []}
+{"id": "dev-session-158", "type": "session", "corpus": "session", "text": "rename the settings panel sorrel mailer", "relevant": ["session-18"], "superseded": []}
+{"id": "dev-session-159", "type": "session", "corpus": "session", "text": "rename the settings panel thyme scheduler", "relevant": ["session-19"], "superseded": []}
+{"id": "dev-docs-160", "type": "docs", "corpus": "docs", "text": "version address noise certificate computer Noise", "relevant": ["15-mobile-and-remote.md#The app pairs by keys"], "superseded": []}
+{"id": "dev-docs-161", "type": "docs", "corpus": "docs", "text": "desktop with scoped permissions chosen there", "relevant": ["15-mobile-and-remote.md#Pairing"], "superseded": []}
+{"id": "dev-docs-162", "type": "docs", "corpus": "docs", "text": "your computers same local network paired", "relevant": ["15-mobile-and-remote.md#Machine pool (not in release builds yet)"], "superseded": []}
+{"id": "dev-docs-163", "type": "docs", "corpus": "docs", "text": "idle away worker takes work only", "relevant": ["15-mobile-and-remote.md#When a worker takes work"], "superseded": []}
+{"id": "dev-docs-164", "type": "docs", "corpus": "docs", "text": "Apple Google push services payloads carry", "relevant": ["15-mobile-and-remote.md#Notifications"], "superseded": []}
+{"id": "dev-docs-165", "type": "docs", "corpus": "docs", "text": "commands change task folder each runs", "relevant": ["15-mobile-and-remote.md#Machine pool: writer tasks and granted secrets (worker side)"], "superseded": []}
+{"id": "dev-docs-166", "type": "docs", "corpus": "docs", "text": "never phone endpoint pool ticket signed", "relevant": ["15-mobile-and-remote.md#Pool connects through the relay (wire format)"], "superseded": []}
+{"id": "dev-docs-167", "type": "docs", "corpus": "docs", "text": "phone link transport through hosted relay", "relevant": ["15-mobile-and-remote.md#The phone's relay path"], "superseded": []}
+{"id": "dev-docs-168", "type": "docs", "corpus": "docs", "text": "spriteVersionNumber folder with json atlas spritesheet", "relevant": ["16-pets.md#Compatibility"], "superseded": []}
+{"id": "dev-docs-169", "type": "docs", "corpus": "docs", "text": "opened daemon starts then waving Agent", "relevant": ["16-pets.md#Event mapping"], "superseded": []}
+{"id": "dev-docs-170", "type": "docs", "corpus": "docs", "text": "panel module that live panel desktop", "relevant": ["16-pets.md#Rendering and options"], "superseded": []}
+{"id": "dev-docs-171", "type": "docs", "corpus": "docs", "text": "module host runs sandboxed frame bundled", "relevant": ["16-pets.md#WebAssembly behaviours (implemented)"], "superseded": []}
+{"id": "dev-docs-172", "type": "docs", "corpus": "docs", "text": "Global Facts about user they like", "relevant": ["17-memory.md#Scopes"], "superseded": []}
+{"id": "dev-docs-173", "type": "docs", "corpus": "docs", "text": "Memory working folder projects automation environment", "relevant": ["17-memory.md#Environment memory (implemented)"], "superseded": []}
+{"id": "dev-docs-174", "type": "docs", "corpus": "docs", "text": "front matter same shape Claude Code", "relevant": ["17-memory.md#Memory entries"], "superseded": []}
+{"id": "dev-docs-175", "type": "docs", "corpus": "docs", "text": "with structured result agent engine structured", "relevant": ["17-memory.md#Lessons from subagents (implemented)"], "superseded": []}
+{"id": "dev-docs-176", "type": "docs", "corpus": "docs", "text": "sessions retrieval source desktop search desktop", "relevant": ["17-memory.md#Session search (implemented)"], "superseded": []}
+{"id": "dev-docs-177", "type": "docs", "corpus": "docs", "text": "what project already documents Each project", "relevant": ["17-memory.md#Project documentation retrieval"], "superseded": []}
+{"id": "dev-docs-178", "type": "docs", "corpus": "docs", "text": "merges duplicates fixes contradictions marks references", "relevant": ["17-memory.md#Maintenance"], "superseded": []}
+{"id": "dev-docs-179", "type": "docs", "corpus": "docs", "text": "memory list memory search memory memory", "relevant": ["17-memory.md#Interfaces"], "superseded": []}
+{"id": "dev-docs-180", "type": "docs", "corpus": "docs", "text": "behaves before global entry front matter", "relevant": ["17-memory.md#Links, validity and keywords"], "superseded": []}
+{"id": "dev-docs-181", "type": "docs", "corpus": "docs", "text": "edit checked before permission prompt refusal", "relevant": ["17-memory.md#Write rules"], "superseded": []}
+{"id": "dev-docs-182", "type": "docs", "corpus": "docs", "text": "restore that goes through Imperium memory", "relevant": ["17-memory.md#History (MG/5)"], "superseded": []}
+{"id": "dev-docs-183", "type": "docs", "corpus": "docs", "text": "links keywords descriptions stale flags gets", "relevant": ["17-memory.md#Consolidation as proposals (MG/8)"], "superseded": []}

@@ -14,6 +14,6 @@ Apply this section only under the [paper documentation scope](SKILL.md#scope-and
 
 ## Update the paper after a refactor
 
-- When refactoring a research implementation with a maintained paper, update the paper to reflect the final implementation under [documentation alignment](${CLAUDE_PLUGIN_ROOT}/skills/coding/SKILL.md#documentation-alignment). Map code changes to affected paper content before editing; this does not require creating a paper for an ordinary software task.
+- When refactoring a research implementation with a maintained paper, update the paper to reflect the final implementation under [documentation alignment](../coding/SKILL.md#documentation-alignment). Map code changes to affected paper content before editing; this does not require creating a paper for an ordinary software task.
 - Update only affected parts, including dependent claims, equations, algorithm descriptions, figures, tables, or cross-references. Do not rewrite the whole paper or make unrelated editorial changes.
 - Check each changed passage against the final code and validation evidence, and report affected paper sections with the corresponding implementation changes. If the refactor invalidates reported results, mark them as needing revalidation and update measurements only from actual reruns. Record inaccessible paper sources or unresolved discrepancies as documentation gaps.

@@ -75,7 +75,10 @@ impl Agent {
             ));
         }
         let holder = self.holder();
-        let ticket = self.client_for(&self.model, &holder, None, false).await?;
+        let expected = crate::runtime::whole(crate::runtime::prompt_tokens(&messages, []));
+        let ticket = self
+            .client_expecting(&self.model, &holder, expected)
+            .await?;
         let mut ignore = |_: StreamDelta<'_>| {};
         let seam = crate::thinking::side_call(self.model.local);
         let started = Instant::now();
@@ -109,6 +112,7 @@ impl Agent {
             prompt_tokens: crate::sampling_summary::prompt_tokens(&request),
             completion_tokens: (completion.text.chars().count() as u64).div_ceil(4),
             cached_tokens: 0,
+            cache_write_tokens: 0,
             charged: None,
             cost_unknown: false,
         });

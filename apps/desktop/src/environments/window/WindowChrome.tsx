@@ -18,7 +18,7 @@ const SECTION_ICONS: Record<EnvironmentSectionId, LucideIcon> = {
 };
 
 /** The sections of the window, the open one marked. */
-export function WindowNav({ w, sections, current }: { w: WindowState; sections: ReturnType<typeof sectionsFor>; current: { id: EnvironmentSectionId } }) {
+export function WindowNav({ w, sections, current, unread = 0 }: { w: WindowState; sections: ReturnType<typeof sectionsFor>; current: { id: EnvironmentSectionId }; unread?: number }) {
   const { environment, setSection } = w;
   return (
     <DialogNavGroup label={environment ? environment.name : "New environment"}>
@@ -30,6 +30,7 @@ export function WindowNav({ w, sections, current }: { w: WindowState; sections: 
           onClick={() => setSection(entry.id)}
         >
           {entry.label}
+          {entry.id === "agents" && unread > 0 && ` (${unread} unread)`}
         </DialogNavItem>
       ))}
     </DialogNavGroup>
@@ -39,22 +40,24 @@ export function WindowNav({ w, sections, current }: { w: WindowState; sections: 
 /** Cancel, and Create or Save (held back while an agent form holds changes). */
 export function WindowFooter({ w, onCancel, onSave }: { w: WindowState; onCancel: () => void; onSave: () => void }) {
   const { busy, client, name, agentForm, creating } = w;
+  const blocked = busy
+    ? "Working…"
+    : !client
+      ? "Not connected to Imperium Core."
+      : !name.trim()
+        ? "Give the environment a name."
+        : footerSaveBlocked(agentForm.dirty)
+          ? "Save or cancel the agent you are editing first (Agents section)."
+          : footerSaveBlocked(Object.values(w.drafts).some(Boolean))
+            ? "Save or clear the note or scheduled work you are writing first (Agents section)."
+            : null;
   return (
     <>
+      {blocked && <span className="muted">{blocked}</span>}
       <button type="button" onClick={onCancel}>
         Cancel
       </button>
-      <button
-        type="button"
-        className="primary"
-        onClick={onSave}
-        disabled={busy || !client || !name.trim() || footerSaveBlocked(agentForm.dirty)}
-        title={
-          footerSaveBlocked(agentForm.dirty)
-            ? "Save or cancel the agent you are editing first (Agents section)"
-            : undefined
-        }
-      >
+      <button type="button" className="primary" onClick={onSave} disabled={blocked !== null}>
         {creating ? "Create" : "Save"}
       </button>
     </>

@@ -1,6 +1,7 @@
 // The window's connection to the daemon: `connect` finds the daemon, wires its notifications to
 // the window's state and restores what was running; `useAutoConnect` connects when the window mounts.
 
+import { watchCloudBalance } from "./cloudBalance";
 import { useCallback, useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 
 import type { EnvironmentInfo, SessionEventParams } from "@imperium/protocol";
@@ -12,7 +13,7 @@ import { attachDaemon } from "../../daemon/userCall";
 import { loadSettings } from "../../settings/settings";
 import type { Status } from "../../shared/ConnectionBanner";
 import { sessionOptions } from "../migrateProjects";
-import { notificationHandlers } from "./notifications";
+import { deliverStoredNotices, notificationHandlers } from "./notifications";
 import { eventBuffer, listEnvironments, loadDaemonState, showEnvironments } from "./restore";
 import type { ConnectionSinks } from "./sinks";
 
@@ -42,6 +43,7 @@ function listen(client: DaemonClient, sinks: ConnectionSinks, memory: Connection
   const handlers = notificationHandlers({ ...sinks, ...memory, client, live, onSessionEvent: events.push });
   client.onNotification((notification) => handlers.get(notification.method)?.(notification.params));
   client.onClose(lost);
+  if (!sinks.isDetached) watchCloudBalance(client, sinks.settingsRef, live);
   return events;
 }
 
@@ -138,6 +140,7 @@ export function useConnection(windowSinks: ConnectionSinks, setStatus: Dispatch<
       if (!live()) return;
       showEnvironments(client, sinks, envs, restored, live);
       setStatus({ kind: "connected", client, serverName: name });
+      void deliverStoredNotices(client, sinks);
     } catch (error) {
       if (!live()) return;
       generation.current++;

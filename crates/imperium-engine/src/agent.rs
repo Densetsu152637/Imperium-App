@@ -38,6 +38,8 @@ use imperium_memory::{NewEntry, Scope};
 use imperium_protocol::methods::{Compaction, ContextFit};
 
 mod attachments;
+mod authored;
+mod candidates;
 pub(crate) use attachments::describing_model_for;
 mod authority;
 mod auto;
@@ -45,20 +47,27 @@ mod background;
 pub(crate) mod call_repair;
 mod catalog;
 mod compaction;
+mod culling;
 mod delegation;
 mod edits;
 mod effort_policy;
 mod ejection;
 mod fork;
+mod guarantee;
+mod lean;
 mod left_out;
 mod marks;
 pub(crate) use left_out::GateRecord;
-mod memory;
+pub(crate) mod memory;
+mod move_check;
+mod notes;
 mod parallel;
+mod profile_gate;
 mod prompts;
 mod recall;
 mod rejections;
 mod result;
+mod retirement;
 mod sampling;
 mod scoping;
 mod script;
@@ -68,16 +77,28 @@ mod turn;
 
 use crate::runtime::{DEFAULT_WINDOW_TOKENS, currency_of, millis, token_usage};
 use crate::thinking::ThinkingAllowance;
+use authored::*;
 pub use auto::FLAGGED_CLASSIFIER_REQUEST;
 use auto::{AutoGate, builtin_input, provider_input};
 pub(crate) use auto::{AutoGuard, FlaggedModels};
+pub use auto::{
+    CLASSIFIER_REVISION, ClassifierChoice, DefaultAuto, EvalCase, EvalRates, EvalReport, Expect,
+    PASSED_MODELS, PassedModel, Rate, ask_eval_model, confined_tier, evaluate_auto_mode,
+    listed_model, parse_eval_cases, starting_classifier,
+};
+use candidates::*;
 use catalog::*;
-pub(crate) use catalog::{CALL_TOOL, TOOL_SEARCH, effective_call, first_sentence};
+pub(crate) use catalog::{
+    CALL_TOOL, TOOL_SEARCH, effective_call, first_sentence, sent_arguments, set_sent_arguments,
+};
 #[cfg(test)]
 pub(crate) use catalog::{test_call, test_proxied};
 pub(crate) use compaction::MAX_LOCAL_SUMMARY_REPLY;
 use delegation::*;
-pub(crate) use delegation::{cancel_subagent, resume_subagent, resume_subagent_as};
+pub(crate) use delegation::{
+    cancel_subagent, resume_subagent, resume_subagent_as, resume_subagent_held,
+};
+pub(crate) use delegation::{report_schema_supported, unmatched_report};
 pub(crate) use fork::run_fork;
 use memory::*;
 use prompts::*;
@@ -252,6 +273,8 @@ pub(crate) struct Agent {
     required: Mutex<Vec<String>>,
     /// The app or another agent wrote the message of the root's running turn, not the user.
     turn_from_app: bool,
+    /// Set only while the root answers a message offered `run_workflow`.
+    workflow_offer: Option<crate::workflow_run::WorkflowStarter>,
     /// Whether the conversation was given the list of the workflow's other rules since it was last
     /// compacted ([`imperium_workflow::ContextIndex::catalogue`]).
     catalogue_given: std::sync::atomic::AtomicBool,
@@ -290,8 +313,13 @@ pub(crate) struct Agent {
     /// How many messages the conversation had when mid-turn compaction last ran or was last
     /// tried: another needs at least two more (a reply and a result), so it cannot loop.
     compact_mark: Option<usize>,
-    /// Mid-turn compaction made no progress this turn; it is not tried again until the next.
+    /// Mid-turn compaction made no progress this turn, or used up the turn's attempts; it is
+    /// not tried again until the next.
     compact_stalled: bool,
+    /// The summary calls this turn's compactions made, and how many of its compactions failed
+    /// or freed too little: both are bounded ([`compact::ladder::may_summarise`]).
+    summary_calls: std::sync::atomic::AtomicU32,
+    summary_failures: u32,
     /// A required reference was loaded since the last model call, so the write it was asked for
     /// has not had its chance yet.
     rules_reloaded: std::sync::atomic::AtomicBool,
@@ -304,6 +332,14 @@ pub(crate) struct Agent {
     /// limit from then on, when smaller than the planned one, until the runtime plans a
     /// different window (the model was restarted with a new pool).
     learned_window: Option<(String, u64, Option<u64>)>,
+    /// The windows hosted providers reported in refusals, by model spec, for this session.
+    hosted_windows: HashMap<String, u64>,
+    /// The largest prompt each model accepted, by spec: a hint where its window is unknown.
+    accepted_prompts: HashMap<String, u64>,
+    /// The assumed window of an unknown-window model while a summary is offered.
+    assumed_window: Option<u64>,
+    /// The assumed window a summary was last offered at.
+    summary_offered_at: u64,
     /// The instruction files the conversation holds; read from it on first use.
     instructions: Option<instructions::Tracker>,
     /// Whether the latest tool call succeeded (only successful file calls load instruction
@@ -319,6 +355,8 @@ pub(crate) struct Agent {
     refused_by: Mutex<Option<crate::ratio::CallOutcome>>,
     /// A model call of this agent was stopped by a used-up Imperium Cloud balance or cap (`402`).
     budget_stopped: bool,
+    /// Set while this agent runs an escalation takeover.
+    takeover: Option<rejections::TakeoverRun>,
     /// The user answered one of this (root) agent's requests in the running turn with a bare No,
     /// which ends the turn (see [`Agent::turn_declined`]).
     /// Shared with the turn's Ratio model calls, which read it before each request they send.
@@ -336,6 +374,9 @@ pub(crate) struct Agent {
     /// Whether the user approved the call in flight, of one of the agent's own tools, because an
     /// ask rule asked: the tool's own policy (memory's) does not ask about it again.
     rule_approved: std::sync::atomic::AtomicBool,
+    /// Set while a harness this agent wrote runs with the agent's own authority: its calls are a
+    /// program's to the auto-mode gate.
+    called_harness: Arc<std::sync::atomic::AtomicBool>,
     /// While a rewritten call runs: the arguments the model gave, as the user is shown them.
     rewritten_from: Arc<Mutex<Option<String>>>,
     /// The arguments the latest call ran with when a hook rewrote them.
@@ -343,6 +384,9 @@ pub(crate) struct Agent {
     /// Outputs of a step's file reads that ran ahead of their turn, by call id, with the call
     /// they belong to (see [`parallel`]); empty outside a step's tool round.
     prefetched: Mutex<HashMap<String, parallel::Kept>>,
+    /// Digest of each file as this agent last read or wrote it, for `move_text`. Not kept
+    /// across a resume, so the file is read again first.
+    seen_files: Mutex<HashMap<std::path::PathBuf, u64>>,
     /// The root agent's structured state (see [`harness`]); read back from the conversation
     /// when it is restored.
     state: SessionState,
@@ -353,8 +397,15 @@ pub(crate) struct Agent {
     /// material (`harness.task_scope`; bookkeeping only, off by default).
     plan_ids: crate::plan::PlanIds,
     scopes: crate::scope::ScopeBook,
+    /// The scopes this agent's Ratio programs opened and stored (TSC/8), kept across turns.
+    program_scope_state: Arc<Mutex<crate::ratio::ProgramScopeState>>,
+    /// What is known of each call, what was culled, and when the model was last called.
+    culling: culling::CullState,
     /// Subagent tasks `await_tasks` collected in the round running, for their scopes.
     finished_tasks: Vec<String>,
+    /// The reports `await_tasks` collects for a Ratio program's `agents.*` operation, while
+    /// one runs.
+    ratio_collected: Option<Vec<TaskReport>>,
     /// The harness paragraph in the system prompt, for the model the agent has now: it is
     /// rewritten when the model is switched, so the prompt and the tools offered always agree.
     /// It sits in the swappable tail at the very end of the system message (see `fixed_len`).
@@ -388,6 +439,9 @@ pub(crate) struct Agent {
     /// Reactive tool loading: whether the agent's deferred
     /// tools are numerous enough to be worth a loader; decided once.
     loader_worth: std::sync::OnceLock<bool>,
+    /// Whether a persistent agent's fixed context was over its share of a small window at its
+    /// first request; unset until then ([`Agent::settle_fixed`]).
+    lean: std::sync::OnceLock<bool>,
     /// Whether `activate_plugin` stays offered for the whole session; decided once.
     plugin_loader: std::sync::OnceLock<bool>,
     /// The fixed description of `tool_search`; written once.
@@ -395,6 +449,9 @@ pub(crate) struct Agent {
     /// The tools whose parameters this agent has seen in a `tool_search` result or that it
     /// ran through `call_tool`.
     loaded_tools: Mutex<Vec<String>>,
+    /// The loaded tools put at the end of the tool list, in the order they were first loaded.
+    /// Only grows, so the list stays a prefix of the next request's.
+    appended_tools: Mutex<Vec<String>>,
     /// The tools whose parameters the model has seen first-hand since the last compaction
     /// (searched, run through `call_tool`, or already advised): schema advice is given once
     /// per tool, and again after a compaction removed the earlier result.
@@ -423,13 +480,21 @@ pub(crate) struct Agent {
     /// The scope of the harness frame whose call this agent is running now (its Ratio
     /// harness's `spawn_agent`), so a subagent it starts is never wider than that frame.
     dispatch_scope: Option<Arc<::ratio::frame::Scope>>,
+    /// Which tools the profile's gate hid this turn (`agent/profile_gate.rs`).
+    profile_hidden: std::sync::Mutex<std::collections::HashMap<String, bool>>,
     /// That frame's budget ledger, which a harness subagent it starts is carved from.
     dispatch_ledger: Option<crate::ratio::FrameLedger>,
+    /// Where the call in flight puts its pictures when the harness takes them.
+    dispatch_images: Option<crate::ratio::KeptImages>,
+    /// The turn's spawn hook, and the subagents the turn has started.
+    turn_spawns: TurnSpawns,
     /// Its harness turn was cancelled: it takes no further turn.
     cancelled: bool,
     /// For a harness subagent: the cancellation of its whole run (every turn it takes before it
     /// reports), registered while the run lasts so a cancel before or between turns stops it.
     ratio_cancel: Option<::ratio::CancelToken>,
+    /// An interrupted harness turn the next turn resumes (`ratio.resume`).
+    pub(crate) ratio_resume: Option<crate::ratio::Claimed>,
     /// For a harness subagent: the frame its run is charged to (that of the call that started or
     /// resumed it; none for a native or the user's).
     run_frame: Option<crate::ratio::RunFrame>,
@@ -453,8 +518,13 @@ pub(crate) struct SubagentRatio {
     pub(crate) carve: Arc<crate::ratio::Carve>,
 }
 
+/// Whether the root's conversation holds a label now: one since it was last declassified.
+pub fn root_holds_labels(history: &[AgentEvent]) -> bool {
+    journalled_labels(history, &[ROOT_AGENT]) != 0
+}
+
 /// The labels the journal says the main conversations of `agents` hold: every
-/// `conversation_labelled` event on one.
+/// `conversation_labelled` event on one since it was last declassified.
 pub(crate) fn journalled_labels(history: &[AgentEvent], agents: &[&str]) -> u32 {
     history
         .iter()
@@ -465,6 +535,9 @@ pub(crate) fn journalled_labels(history: &[AgentEvent], agents: &[&str]) -> u32 
                 labels,
                 ..
             } if *conversation == crate::ratio::MAIN_CONVERSATION as u64 => acc | *labels,
+            // Only the asking conversation alone: a subagent (asked about together with the
+            // root) keeps what it inherited.
+            SessionEvent::ConversationDeclassified {} if agents.len() == 1 => 0,
             _ => acc,
         })
 }
@@ -678,10 +751,12 @@ impl Agent {
             loaded: Mutex::new(HashSet::new()),
             required: Mutex::new(Vec::new()),
             turn_from_app: false,
+            workflow_offer: None,
             catalogue_given: std::sync::atomic::AtomicBool::new(false),
             skills_left_out: Mutex::new(HashSet::new()),
             small_context: Mutex::new(None),
             inline_pending: Mutex::new(Vec::new()),
+            culling: culling::CullState::default(),
             last_call: None,
             last_reported: None,
             single_call: false,
@@ -692,30 +767,41 @@ impl Agent {
             effort: None,
             compact_mark: None,
             compact_stalled: false,
+            summary_calls: std::sync::atomic::AtomicU32::new(0),
+            summary_failures: 0,
             rules_reloaded: std::sync::atomic::AtomicBool::new(false),
             rules_lost: 0,
             compact_skip_noticed: false,
             learned_window: None,
+            hosted_windows: HashMap::new(),
+            accepted_prompts: HashMap::new(),
+            assumed_window: None,
+            summary_offered_at: 0,
             instructions: None,
             last_tool_ok: std::sync::atomic::AtomicBool::new(false),
             dispatch_gate: Mutex::new(None),
             round_images: Mutex::new(None),
             refused_by: Mutex::new(None),
             budget_stopped: false,
+            takeover: None,
             declined_turn: Arc::default(),
             host_question: Arc::default(),
             turn_cost: turn::TurnCost::default(),
             bridged: Arc::default(),
             pending_rewrite: Mutex::new(None),
             rule_approved: std::sync::atomic::AtomicBool::new(false),
+            called_harness: Arc::default(),
             rewritten_from: Arc::default(),
             ran_rewritten: Mutex::new(None),
             prefetched: Mutex::new(HashMap::new()),
+            seen_files: Mutex::new(HashMap::new()),
             state: SessionState::default(),
             plan: Arc::new(Mutex::new(None)),
             plan_ids: crate::plan::PlanIds::default(),
             scopes,
+            program_scope_state: Arc::default(),
             finished_tasks: Vec::new(),
+            ratio_collected: None,
             harness_text: String::new(),
             loader_text: String::new(),
             script_text: String::new(),
@@ -727,9 +813,11 @@ impl Agent {
             fork: None,
             named: None,
             loader_worth: std::sync::OnceLock::new(),
+            lean: std::sync::OnceLock::new(),
             plugin_loader: std::sync::OnceLock::new(),
             search_text: std::sync::OnceLock::new(),
             loaded_tools: Mutex::new(Vec::new()),
+            appended_tools: Mutex::new(Vec::new()),
             schema_seen: Mutex::new(HashSet::new()),
             reported_tools: Mutex::new(HashSet::new()),
             call_started: std::sync::atomic::AtomicBool::new(false),
@@ -738,10 +826,14 @@ impl Agent {
             program_touched: Mutex::new(Vec::new()),
             labelled: 0,
             ratio: None,
+            turn_spawns: TurnSpawns::default(),
             dispatch_scope: None,
+            profile_hidden: std::sync::Mutex::default(),
             dispatch_ledger: None,
+            dispatch_images: None,
             cancelled: false,
             ratio_cancel: None,
+            ratio_resume: None,
             run_frame: None,
             scope_journal_floor: crate::scope::UNSCOPED,
         }
@@ -796,7 +888,7 @@ impl Agent {
             .into_iter()
             .map(|tool| tool.name)
             .collect();
-        let (mut named, notes) = delegation::named_agent(def, &offered);
+        let (mut named, notes) = delegation::named_agent(def, &self.nameable(offered));
         if def.no_tools {
             named.tools = Some(Vec::new());
             return (self.with_named(named), Vec::new());
@@ -920,6 +1012,35 @@ impl Agent {
         self
     }
 
+    /// Puts `new` where the system message's extra instructions begin with `old`, keeping
+    /// every other part, and what follows `old` in that one.
+    pub(crate) fn replace_instructions(&mut self, old: &str, new: &str) {
+        let (Some(ChatMessage::System { content }), Some(spans)) =
+            (self.messages.first_mut(), self.spans.get_mut(&0))
+        else {
+            return;
+        };
+        let Some(start) = spans.iter().find_map(|(category, range)| {
+            (*category == Category::SystemProject && content.get(range.clone())?.starts_with(old))
+                .then_some(range.start)
+        }) else {
+            return;
+        };
+        let end = start + old.len();
+        content.replace_range(start..end, new);
+        let moved = |at: usize| {
+            if at >= end {
+                at - old.len() + new.len()
+            } else {
+                at
+            }
+        };
+        for (_, range) in spans.iter_mut() {
+            *range = moved(range.start)..moved(range.end);
+        }
+        self.fixed_len = moved(self.fixed_len);
+    }
+
     /// The conversation so far.
     pub(crate) fn messages(&self) -> &[ChatMessage] {
         &self.messages
@@ -940,6 +1061,21 @@ impl Agent {
         }
     }
 
+    /// Replaces the workflow offer at the start of each turn.
+    pub(crate) fn set_workflow_offer(
+        &mut self,
+        offer: Option<crate::workflow_run::WorkflowStarter>,
+    ) {
+        self.workflow_offer = offer;
+    }
+
+    /// Whether this turn has `run_workflow`: never an agent, never inside a run.
+    pub(crate) fn offers_workflow(&self) -> bool {
+        self.id == ROOT_AGENT
+            && self.workflow_offer.is_some()
+            && self.shared.controls.workflow.get().is_none()
+    }
+
     /// Notes whether the user typed the message the next turn answers.
     pub(crate) fn set_turn_author(&mut self, user_typed: bool) {
         self.turn_from_app = self.author(user_typed) == Category::App;
@@ -949,6 +1085,14 @@ impl Agent {
     /// `conversation_labelled` event on this agent's main conversation.
     pub(crate) fn restore_labels(&mut self, history: &[AgentEvent]) {
         self.labelled |= journalled_labels(history, &[&self.id]);
+    }
+
+    /// Lifts this conversation's labels, which the user confirmed, and journals that, so it
+    /// stays lifted after a restart. Subagents labelled from it stay labelled.
+    pub(crate) fn declassify(&mut self) {
+        self.labelled = 0;
+        lock(&self.shared.labels).remove(&self.id);
+        self.emit(SessionEvent::ConversationDeclassified {});
     }
 
     /// [`Self::restore_recorded`] for a conversation stored as text alone.
@@ -981,10 +1125,12 @@ impl Agent {
             self.state = harness::latest_state(&self.messages);
         }
         *lock(&self.plan) = crate::plan::latest_plan(&self.messages);
+        self.culling.forget();
         self.restore_scopes();
     }
 
     fn emit(&self, event: SessionEvent) {
+        self.shared.count_call(&event);
         // A question's fork shows its tool calls and nothing else of its turn.
         if self.fork.is_some() && !fork::forwarded(&event) {
             return;
@@ -993,10 +1139,13 @@ impl Agent {
     }
 
     /// Saves a subagent's conversation, so it can be resumed later (after a restart too). The
-    /// root's conversation is saved by its session after every turn. What its request began
+    /// root's conversation is saved by its session after every turn, and its running turn is
+    /// kept here meanwhile ([`Self::keep_progress`]). What its request began
     /// with (the system message and the tools offered) is noted too, for promotion to a
     /// knowledge agent.
     fn checkpoint(&self) {
+        // The root's running turn is kept by its own rule, to go on from after a restart.
+        self.keep_progress();
         if !self.can_delegate && self.fork.is_none() {
             if let Some(ChatMessage::System { content }) = self.messages.first() {
                 self.shared.agents.note_run(
@@ -1046,6 +1195,7 @@ impl Agent {
             Err(error) => return (false, format!("error: {error}")),
         };
         self.last_tool_ok.store(false, Ordering::SeqCst);
+        self.forget_dispatch();
         let bridged = marks::Raised::new(&self.bridged);
         let output = self.run_tool(&call).await;
         drop(bridged);

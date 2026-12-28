@@ -15,7 +15,9 @@ use imperium_engine::{
 use imperium_extensions::{ConfiguredHook, Extensions, Sources};
 use imperium_local::supervisor::SwapDirection;
 use imperium_mcp::McpTools;
-use imperium_media::{ImageConfig, ImageGenerators, Media, MediaTools, Service};
+use imperium_media::{
+    ImageConfig, ImageGenerators, Media, MediaTools, OpenAiSpeech, Service, SpeechGenerator,
+};
 use imperium_memory::Store;
 use imperium_policy::packs;
 use imperium_protocol::jsonrpc::Notification;
@@ -53,16 +55,23 @@ mod archive;
 mod branch;
 mod caller_keys;
 mod create;
+mod default_auto;
 mod effort;
 mod envelopes;
 mod environments;
 mod eval;
+mod evaluate;
 mod extensions;
+mod handover;
 pub(crate) mod harness;
 mod isolation;
+mod lang;
 pub(crate) use extensions::plugin_switch;
+mod agent_worktree;
 mod config_access;
+mod fork_import;
 mod helpers;
+mod import;
 mod lifetime;
 mod memory_migration;
 mod merge;
@@ -71,8 +80,12 @@ mod model_awareness;
 mod models;
 mod move_reach;
 mod move_session;
+pub(crate) use crate::permissions::stricter;
+pub(crate) use agent_worktree::{CreateWorktreeParams, CreateWorktreeResult};
+mod owned;
+pub use owned::OwnedRecord;
 mod pack_note;
-mod protect;
+pub(crate) mod protect;
 mod release;
 mod services;
 mod session_search;
@@ -80,11 +93,13 @@ mod sessions;
 mod titles;
 mod workspaces;
 mod worktree_pane;
-pub(crate) use helpers::{answer_with_recommendations, bundled_dirs, created_at};
+pub(crate) use environments::{AGENT_QUEUE_LIMIT, queue_full};
+pub(crate) use helpers::{answer_with_recommendations, bundled_dirs, bundled_pack, created_at};
 use helpers::{
     bundled_packs, environment_text, idle_ms, lock_pending, recorded_unattended, same_path,
     sandbox_for, session_attended, summary,
 };
+pub use meta::SessionMarks;
 pub(crate) use meta::sweep_stale_meta_temps;
 use meta::write_meta;
 use protect::{hide_credentials_from_os_tier, protect_extension_dirs};
@@ -117,9 +132,19 @@ pub struct SessionOptions {
     /// The frozen canonical workspace of a claimed approval, when using an approval reference.
     pub permission_envelope_root: Option<PathBuf>,
     pub launcher: Option<Arc<dyn imperium_engine::SessionLauncher>>,
+    /// A persistent agent's inbox, which its session's waiting messages are kept in.
+    pub queue_store: Option<Arc<dyn imperium_engine::QueueStore>>,
     pub instructions: Option<String>,
     /// Started by a schedule or a project agent: it gives way to the user's own sessions.
     pub background: bool,
+    /// The schedule run a new session is ([`SessionMarks::schedule`]); a resumed session keeps
+    /// what it recorded when none is given.
+    pub schedule: Option<imperium_protocol::methods::ScheduleRunRef>,
+    /// The session kind ([`SessionMarks::kind`]), kept the same way.
+    pub kind: Option<String>,
+    /// The bundle a new session was made from ([`SessionMarks::imported_from`]), kept the same
+    /// way.
+    pub imported_from: Option<imperium_protocol::methods::ImportedFrom>,
     /// A background session that must not give way to the load: a person ran it now, or it
     /// waited out its `max_defer`.
     pub run_now: bool,
@@ -237,18 +262,22 @@ struct Placement {
     read_only: bool,
     /// Started by a persistent agent (or from one of its suggestions).
     started_by: Option<imperium_protocol::initiative::StartedBy>,
+    /// What else the session is; recorded in the meta file.
+    marks: SessionMarks,
 }
 
 /// State shared by every connection: configuration and the running sessions.
 #[derive(Debug)]
 pub struct DaemonState {
     /// This state itself, for tasks and tools started where only `&self` is at hand.
-    me: Weak<DaemonState>,
+    pub(crate) me: Weak<DaemonState>,
     started: Instant,
     paths: Paths,
     settings: RwLock<Arc<Settings>>,
     /// Serialises saves of model settings.
     pub(crate) config_saves: Mutex<()>,
+    /// The running language servers.
+    pub(crate) lang: crate::lang::LangHost,
     /// Serialises reads and writes of the config change journal (`config_changes`).
     pub(crate) config_journal: Mutex<()>,
     /// The configuration layers the settings were built from, so a save rebuilds them with
@@ -256,6 +285,8 @@ pub struct DaemonState {
     config_layers: Mutex<Option<Vec<Layer>>>,
     /// Where API keys and tokens are read from: the OS keychain unless the caller chose another.
     secrets: Arc<dyn SecretStore>,
+    /// The warning to show while secrets are in the file fallback; unset otherwise.
+    secrets_fallback: std::sync::OnceLock<String>,
     /// The sessions' Ratio state, in the data folder and in `secrets`.
     ratio: crate::ratio_state::RatioState,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
@@ -286,6 +317,8 @@ pub struct DaemonState {
     local_start_closed: Mutex<bool>,
     downloads: Downloads,
     bench: Bench,
+    /// The session bundles (`session.bundle`).
+    pub(crate) bundles: crate::bundle::Bundles,
     /// The latest llama.cpp runtime pack installation (`runtime.install`).
     pub(crate) runtime_install: Mutex<Option<imperium_protocol::methods::RuntimeInstallJob>>,
     /// The latest package-manager update of an external `llama-server`.
@@ -294,11 +327,19 @@ pub struct DaemonState {
     hub: OnceLock<imperium_local::hf::Hub>,
     /// The supervised local whisper, created the first time local transcription is used
     /// ([`crate::voice`]).
-    speech: OnceLock<Arc<imperium_local::speech::SpeechServer>>,
+    speech: std::sync::Mutex<crate::voice::SpeechSlot>,
+    pub(crate) media_sidecar: OnceLock<Arc<imperium_local::media_sidecar::MediaSidecar>>,
+    pub(crate) media_setup_lock: Arc<tokio::sync::Mutex<()>>,
+    /// The speech downloads under way: a model's `<repo>/<file>`, or the server.
+    pub(crate) speech_downloads: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// One scheduled media job at a time.
+    pub(crate) media_job_lock: Arc<tokio::sync::Mutex<()>>,
     /// The `gh` to use instead of the one on the PATH (for tests).
     gh: OnceLock<PathBuf>,
     /// Notifications for every connected client, such as schedule runs.
     announcements: broadcast::Sender<Notification>,
+    /// The workflow runs this daemon started.
+    pub(crate) workflow_runs: crate::workflow_runs::Runs,
     scheduler: OnceLock<Arc<Scheduler>>,
     approvals: Approvals,
     /// The OS confirmation behind a mod's main-window trust: `None` is the operating system's
@@ -309,6 +350,8 @@ pub struct DaemonState {
     initiative: crate::initiative::InitiativeBook,
     pets: OnceLock<Option<Arc<PetEngine>>>,
     devices: Devices,
+    /// Remote access through the relay.
+    remote: crate::remote::Remote,
     phone_address: OnceLock<std::net::SocketAddr>,
     /// The phone listener's certificate, when it serves TLS (`phone.allow_lan`).
     phone_tls: OnceLock<Arc<crate::tls_listener::TlsServer>>,
@@ -328,6 +371,9 @@ pub struct DaemonState {
     pending_briefs: Mutex<Vec<PendingBrief>>,
     /// Archived sessions, which no longer run, as lists show them, by session id.
     archived: Mutex<HashMap<String, SessionSummary>>,
+    /// Sessions that could not be loaded because their saved conversation cannot be read, by
+    /// id, as lists show them: with the reason and what the user may do about it.
+    unloadable: Mutex<HashMap<String, SessionSummary>>,
     /// The sessions being moved to another project ([`move_session`]).
     moving: Mutex<HashSet<String>>,
     /// Archived sessions whose worktrees are queued for removal or being removed, and the one
@@ -353,6 +399,8 @@ pub struct DaemonState {
     /// The notice naming saved allow rules that are not applied because they would run any code,
     /// until the first session started after load shows it.
     over_broad_notice: Mutex<Option<String>>,
+    /// The models `auto` may be the default with, when a test names its own.
+    passed_models: Mutex<Option<Arc<[imperium_engine::PassedModel]>>>,
     /// How an unset `isolation.tier` is resolved ([`DaemonState::resolve_isolation_default`]),
     /// what the probe found (it runs once), and why the default fell back to `policy`.
     isolation_probe: OnceLock<isolation::OsTierProbe>,
@@ -436,6 +484,15 @@ impl DaemonState {
         )
     }
 
+    /// Records, once at start, that secrets are in the file fallback; the handshake says so.
+    pub fn set_secrets_fallback(&self, warning: String) {
+        let _ = self.secrets_fallback.set(warning);
+    }
+
+    pub fn secrets_fallback(&self) -> Option<String> {
+        self.secrets_fallback.get().cloned()
+    }
+
     /// Like [`DaemonState::new`], reading every secret from `secrets`.
     pub fn with_secrets(
         paths: Paths,
@@ -443,6 +500,8 @@ impl DaemonState {
         local: Option<LocalRuntime>,
         secrets: Arc<dyn SecretStore>,
     ) -> Arc<Self> {
+        let mut settings = settings;
+        imperium_config::apply_team_file(paths.config_dir(), &mut settings);
         protect_extension_dirs(&paths, &settings);
         hide_credentials_from_os_tier(&paths, &settings);
         let devices = Devices::load(paths.data_dir().join("devices.json"));
@@ -483,10 +542,12 @@ impl DaemonState {
             paths,
             settings: RwLock::new(Arc::new(settings)),
             config_saves: Mutex::new(()),
+            lang: crate::lang::LangHost::default(),
             config_journal: Mutex::new(()),
             config_layers: Mutex::new(None),
             ratio,
             secrets,
+            secrets_fallback: Default::default(),
             sessions: Mutex::new(HashMap::new()),
             placements: Mutex::new(HashMap::new()),
             harness_infos: Mutex::new(HashMap::new()),
@@ -503,12 +564,18 @@ impl DaemonState {
             local_start_closed: Mutex::default(),
             downloads: Downloads::default(),
             bench: Bench::default(),
+            bundles: crate::bundle::Bundles::default(),
             runtime_install: Mutex::new(None),
             runtime_update: Mutex::new(None),
             hub: OnceLock::new(),
-            speech: OnceLock::new(),
+            speech: Default::default(),
+            media_sidecar: OnceLock::new(),
+            media_setup_lock: Default::default(),
+            speech_downloads: Default::default(),
+            media_job_lock: Default::default(),
             gh: OnceLock::new(),
             announcements: broadcast::channel(256).0,
+            workflow_runs: Default::default(),
             scheduler: OnceLock::new(),
             approvals,
             trust_presence: RwLock::new(None),
@@ -516,6 +583,7 @@ impl DaemonState {
             initiative,
             pets: OnceLock::new(),
             devices,
+            remote: crate::remote::Remote::default(),
             phone_address: OnceLock::new(),
             phone_tls: OnceLock::new(),
             openai: crate::openai::OpenAiApi::default(),
@@ -525,6 +593,7 @@ impl DaemonState {
             load_override: OnceLock::new(),
             pending_briefs: Mutex::new(Vec::new()),
             archived: Mutex::new(HashMap::new()),
+            unloadable: Mutex::new(HashMap::new()),
             moving: Mutex::new(HashSet::new()),
             worktree_cleanups: Mutex::new(archive::Cleanups::default()),
             lifetime: crate::lifetime::Lifetime::new(),
@@ -536,6 +605,7 @@ impl DaemonState {
             resources: Arc::default(),
             permissions,
             over_broad_notice: Mutex::new(over_broad_notice),
+            passed_models: Mutex::new(None),
             isolation_probe: OnceLock::new(),
             isolation_probed: OnceLock::new(),
             isolation_fallback: Mutex::new(None),

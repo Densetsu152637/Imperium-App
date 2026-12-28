@@ -192,7 +192,7 @@ impl Config {
             warnings,
             layers: layers.clone(),
         };
-        for layer in layers {
+        for layer in layers.clone() {
             merge_into(
                 &mut config.merged,
                 layer.table,
@@ -202,7 +202,59 @@ impl Config {
             );
         }
         config.drop_url_server_caps();
+        config.alias_profile_keys(&layers);
         config
+    }
+
+    /// `profile.select` and `profile.offered` are the new names of the `harness` keys. The name
+    /// set by the higher layer wins, the new one within a layer (with a warning when both are
+    /// set), and both names then read the same value.
+    fn alias_profile_keys(&mut self, layers: &[Layer]) {
+        for leaf in ["select", "offered"] {
+            let (old_key, new_key) = (format!("harness.{leaf}"), format!("profile.{leaf}"));
+            let get =
+                |merged: &Table, table: &str| merged.get(table)?.as_table()?.get(leaf).cloned();
+            // The last layer that sets a name; `None` sorts below every layer.
+            let rank = |table: &str| {
+                layers.iter().rposition(|layer| {
+                    (layer.table.get(table).and_then(Value::as_table))
+                        .is_some_and(|keys| keys.contains_key(leaf))
+                })
+            };
+            let old_wins = rank("harness") > rank("profile");
+            let pair = (get(&self.merged, "profile"), get(&self.merged, "harness"));
+            let (value, from, table, to) = match pair {
+                (Some(new), old) => {
+                    let both_set = old.is_some()
+                        && [&old_key, &new_key].iter().all(|key| {
+                            !matches!(self.origins.get(*key), None | Some(Source::Default))
+                        });
+                    if both_set {
+                        let used = if old_wins { &old_key } else { &new_key };
+                        self.warnings.push(format!(
+                            "{old_key} and {new_key} are both set: {used} is used"
+                        ));
+                    }
+                    match old {
+                        Some(old) if old_wins => (old, old_key, "profile", new_key),
+                        _ => (new, new_key, "harness", old_key),
+                    }
+                }
+                (None, Some(old)) => (old, old_key, "profile", new_key),
+                (None, None) => continue,
+            };
+            let Value::Table(into) = self
+                .merged
+                .entry(table)
+                .or_insert_with(|| Value::Table(Table::new()))
+            else {
+                continue;
+            };
+            into.insert(leaf.to_string(), value);
+            if let Some(source) = self.origins.get(&from).cloned() {
+                self.origins.insert(to, source);
+            }
+        }
     }
 
     /// Looks up a dotted key such as `daemon.port`, written as TOML writes one: a part may be
@@ -242,6 +294,13 @@ impl Config {
         };
         settings.apply_overrides();
         settings.drop_foreign_secret_references()
+    }
+
+    /// The warning for a `[media.image]` that [`Self::settings`] ignores.
+    fn media_warning(&self) -> Option<String> {
+        let settings: Settings = Value::Table(self.merged.clone()).try_into().ok()?;
+        let mut media = settings.media;
+        media.drop_unsupported_image()
     }
 
     /// What [`Self::settings`] ignores in the worktree settings because a value would be
@@ -296,6 +355,7 @@ impl Config {
         if !strict {
             let _ = settings.sessions.drop_invalid_worktree_dir();
             let _ = settings.worktrees.drop_invalid();
+            let _ = settings.media.drop_unsupported_image();
         }
         // `isolation.tier` unset anywhere: the daemon resolves the default by probing the OS tier.
         settings.isolation.tier_unset = !self
@@ -429,11 +489,10 @@ fn read_layers(
     }
     let app = paths.app_models_file();
     match Layer::from_file(&app, Source::App(app.clone())) {
-        Ok(layer) => {
-            layers.extend(layer.map(|layer| {
-                without_user_only(without_environment_only(layer, warnings), warnings)
-            }))
-        }
+        Ok(layer) => layers.extend(layer.map(|layer| {
+            let layer = without_user_only(without_environment_only(layer, warnings), warnings);
+            without_schedules(layer, warnings)
+        })),
         Err(error @ ConfigError::Parse { .. }) => {
             warnings.push(format!("ignored the app settings file: {error}"));
         }
@@ -442,6 +501,10 @@ fn read_layers(
     let env: Vec<(String, String)> = env.into_iter().collect();
     let spawned = env.iter().any(|(name, _)| name == SPAWNED_MARK);
     let mut variables = without_escalation_variables(Layer::from_env(env), warnings);
+    variables = variables
+        .into_iter()
+        .map(|layer| without_schedules(layer, warnings))
+        .collect();
     if spawned {
         variables = without_user_only_variables(variables, warnings);
     }
@@ -588,6 +651,7 @@ pub fn load(
     warnings.extend(config.secret_reference_warnings());
     warnings.extend(config.worktree_warnings());
     warnings.extend(config.superseded_worktree_warnings());
+    warnings.extend(config.media_warning());
     config.warnings = warnings;
     Ok(config)
 }
@@ -648,7 +712,32 @@ pub(crate) const USER_ONLY_SETTINGS: &[&str] = &[
     "escalation.threshold",
     // The whole table, so a key added to it later is covered too.
     "remote.tls",
+    // Opening a listener, and naming a program to run.
+    "pool.worker.listen",
+    "pool.worker.allow_lan",
+    "editor.lang.servers",
+    // What widens a permission mode, the browser's reach, or lets another computer in.
+    "permissions.disable_bypass_mode",
+    "permissions.disable_auto_mode",
+    "browser.cookies",
+    "browser.diagnostics",
+    "handover.accept",
+    "handover.marker_file",
+    "handover.files",
+    "eval.suites",
 ];
+
+/// `layer` without `[[schedules]]`: work that runs unattended is read only from the user's own
+/// configuration file.
+fn without_schedules(mut layer: Layer, warnings: &mut Vec<String>) -> Layer {
+    if layer.table.remove("schedules").is_some() {
+        warnings.push(format!(
+            "{}: ignored schedules: they are read only from your own config.toml",
+            layer.source
+        ));
+    }
+    layer
+}
 
 /// `layer` without the [`USER_ONLY_SETTINGS`], each one it held named in `warnings`.
 fn without_user_only(layer: Layer, warnings: &mut Vec<String>) -> Layer {
@@ -1611,6 +1700,42 @@ restore_profile = 2
         Config::from_layers([Layer::defaults(), layer(Source::User("u".into()), toml)]).settings()
     }
 
+    /// Releases before the check built no generator for this backend and started, so a file
+    /// that holds it must keep starting; writing it is still refused.
+    #[test]
+    fn a_sidecar_image_backend_is_ignored_on_load_and_refused_on_write() {
+        let toml = "[media.image]\nbackend = \"sidecar\"";
+        let config =
+            Config::from_layers([Layer::defaults(), layer(Source::User("u".into()), toml)]);
+        assert!(config.settings().unwrap().media.image.is_none());
+        let warning = config.media_warning().unwrap();
+        assert!(warning.contains("media.image"), "{warning}");
+        let error = worktree_strict(toml).unwrap_err().to_string();
+        assert!(error.contains("not supported"), "{error}");
+    }
+
+    /// The server's model services hand the daemon their endpoints through the environment. The
+    /// daemon must start with them: it refuses the names it reserves for its own runtimes.
+    #[test]
+    fn the_server_compose_overrides_give_settings_the_daemon_accepts() {
+        for file in [
+            include_str!("../../../deploy/server/docker-compose.llamacpp.yml"),
+            include_str!("../../../deploy/server/docker-compose.vllm.yml"),
+        ] {
+            let variables: Vec<(String, String)> = file
+                .lines()
+                .filter_map(|line| line.trim().split_once(": "))
+                .filter(|(name, _)| name.starts_with("IMPERIUM_"))
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect();
+            assert!(!variables.is_empty());
+            let mut layers = vec![Layer::defaults()];
+            layers.extend(Layer::from_env(variables));
+            let settings = Config::from_layers(layers).settings().unwrap();
+            assert!(!settings.endpoints.is_empty());
+        }
+    }
+
     #[test]
     fn worktree_defaults_keep_the_behaviour_from_before_the_section() {
         let settings = worktree_settings("").unwrap();
@@ -2084,6 +2209,18 @@ download_dir = \"models\"";
     }
 
     #[test]
+    fn schedules_are_dropped_from_every_layer_but_the_users_file() {
+        let table = "[[schedules]]\nid = \"s\"\ntrigger = { every = \"1h\" }\naction = { prompt = \"p\", project = \"x\" }";
+        let mut warnings = Vec::new();
+        let app = without_schedules(layer(Source::App("a".into()), table), &mut warnings);
+        let settings = Config::from_layers([Layer::defaults(), app])
+            .settings()
+            .unwrap();
+        assert!(settings.schedules.is_empty());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+    }
+
+    #[test]
     fn load_reads_user_and_project_files_and_skips_missing_ones() {
         let home = tempfile::tempdir().unwrap();
         let paths = Paths::under(home.path());
@@ -2114,7 +2251,7 @@ download_dir = \"models\"";
     }
 
     #[test]
-    fn task_scope_is_off_by_default_and_a_project_file_cannot_turn_it_on() {
+    fn task_scope_is_on_by_default_and_a_project_file_is_not_merged() {
         let home = tempfile::tempdir().unwrap();
         let paths = Paths::under(home.path());
         std::fs::create_dir_all(paths.config_dir()).unwrap();
@@ -2123,19 +2260,19 @@ download_dir = \"models\"";
         std::fs::create_dir_all(&project_dir).unwrap();
         std::fs::write(
             project_dir.join("config.toml"),
-            "[harness]\ntask_scope = \"on\"",
+            "[harness]\ntask_scope = \"off\"",
         )
         .unwrap();
+        let by_default = load(&paths, Some(project.path()), []).unwrap();
+        assert_eq!(
+            by_default.settings().unwrap().harness.task_scope,
+            crate::HarnessMode::On
+        );
+        std::fs::write(paths.user_config_file(), "[harness]\ntask_scope = \"off\"").unwrap();
         let off = load(&paths, Some(project.path()), []).unwrap();
         assert_eq!(
             off.settings().unwrap().harness.task_scope,
             crate::HarnessMode::Off
-        );
-        std::fs::write(paths.user_config_file(), "[harness]\ntask_scope = \"on\"").unwrap();
-        let on = load(&paths, Some(project.path()), []).unwrap();
-        assert_eq!(
-            on.settings().unwrap().harness.task_scope,
-            crate::HarnessMode::On
         );
     }
 
@@ -2173,5 +2310,47 @@ task_scope_max_mib = 99999",
 
         let error = load(&paths, None, []).unwrap_err().to_string();
         assert!(error.contains("config.toml"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod profile_alias_tests {
+    use super::*;
+
+    fn config(text: &str) -> Config {
+        let file = PathBuf::from("config.toml");
+        Config::from_layers([
+            Layer::defaults(),
+            Layer::new(Source::App(file), text.parse().unwrap()),
+        ])
+    }
+
+    #[test]
+    fn a_higher_layer_wins_over_the_other_name() {
+        let layer = |source: Source, text: &str| Layer {
+            source,
+            table: text.parse().expect("TOML"),
+        };
+        let config = Config::from_layers([
+            layer(Source::Default, "[profile]\nselect = \"consul\""),
+            layer(Source::Default, "[harness]\nselect = \"native\""),
+        ]);
+        for key in ["harness.select", "profile.select"] {
+            let value = config.explain(key).expect("set").value;
+            assert_eq!(value.as_str(), Some("native"), "{key}");
+        }
+    }
+
+    #[test]
+    fn an_old_key_still_works_and_the_new_one_wins() {
+        let old = config("[harness]\nselect = \"consul\"");
+        assert!(old.warnings().is_empty(), "{:?}", old.warnings());
+        let settings = old.settings().unwrap();
+        assert_eq!(settings.harness.select.as_deref(), Some("consul"));
+        assert_eq!(settings.profile.select.as_deref(), Some("consul"));
+        let both = config("[harness]\nselect = \"consul\"\n[profile]\nselect = \"native\"");
+        let settings = both.settings().unwrap();
+        assert_eq!(settings.harness.select.as_deref(), Some("native"));
+        assert!(both.warnings()[0].contains("profile.select is used"));
     }
 }

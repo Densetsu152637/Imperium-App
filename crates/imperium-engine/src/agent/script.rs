@@ -14,6 +14,7 @@
 
 use std::time::Duration;
 
+use imperium_protocol::methods::{EvalInnerCall, EvalProgram};
 use imperium_script::{
     Admission, Call, HandleTable, Limits, MontyObject, ObjectRef, ScriptError, ScriptEvent,
     ScriptRunner,
@@ -50,7 +51,7 @@ const WAIT_RECHECK: Duration = Duration::from_millis(250);
 /// Tools a program may not call: ones that act on the agent's own conversation or tool list,
 /// that wait on people or other agents, that write memory, that install or remove extensions,
 /// and the tool itself and the two loader tools (a program calls tools directly).
-const REFUSED: [&str; 29] = [
+const REFUSED: [&str; 33] = [
     RUN_SCRIPT,
     TOOL_SEARCH,
     CALL_TOOL,
@@ -64,12 +65,16 @@ const REFUSED: [&str; 29] = [
     crate::board::RUN_BOARD,
     crate::board::BOARD_READ,
     crate::board::BOARD_POST,
+    crate::ratio::WRITE_HARNESS,
+    crate::ratio::RUN_HARNESS,
     "keep_as_knowledge",
     "ask_agent",
     "list_knowledge_agents",
     "ask_user",
+    crate::plan_review::SUBMIT_PLAN,
     "request_clarification",
     "start_session",
+    "run_workflow",
     "update_plan",
     "update_state",
     LOAD_SKILL,
@@ -113,6 +118,7 @@ mod tests {
             CALL_TOOL,
             "memory_remember",
             "ask_user",
+            "submit_plan",
         ] {
             assert!(script_refused(name), "{name}");
         }

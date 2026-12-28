@@ -3,10 +3,13 @@
 // secondary actions are in a ⋯ menu. The window never writes the layout; pinning, moving, and
 // docking are reported to the main window (panelWindows.ts), which does.
 
+import { RecordingIndicator } from "../components/RecordingIndicator";
+import { SpeakingAnnouncer } from "../components/SpeakingAnnouncer";
 import { PanelLeftClose, Pin } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { CloseGuard } from "../editor/CloseGuard";
 import { IconButton } from "../components/IconButton";
 import { LoadingState } from "../components/LoadingState";
 import { Menu } from "../components/Menu";
@@ -24,12 +27,19 @@ function usePanelWindow(id: string) {
   // Whether the main window already knows this panel is docked.
   const docked = useRef(false);
 
-  const dock = useCallback(() => {
+  // In the app, closing asks about unsaved files first (CloseGuard) and only then reports the dock.
+  const reportDocked = useCallback(() => {
+    if (!docked.current) emitPanelEvent({ kind: "dock", id });
     docked.current = true;
-    emitPanelEvent({ kind: "dock", id });
+  }, [id]);
+
+  const dock = useCallback(() => {
     if (tauri) void getCurrentWindow().close();
-    else window.close();
-  }, [id, tauri]);
+    else {
+      reportDocked();
+      window.close();
+    }
+  }, [reportDocked, tauri]);
 
   const togglePin = () => {
     const next = !pinned;
@@ -76,25 +86,16 @@ function usePanelWindow(id: string) {
   // Closing with the OS button docks the panel, so the main window shows it again. (Quitting
   // from the main window ends the process without closing this window, so it reopens next start.)
   useEffect(() => {
-    if (tauri) {
-      const stop = getCurrentWindow().onCloseRequested(() => {
-        if (!docked.current) emitPanelEvent({ kind: "dock", id });
-        docked.current = true;
-      });
-      return () => void stop.then((unlisten) => unlisten()).catch(() => undefined);
-    }
-    const onUnload = () => {
-      if (!docked.current) emitPanelEvent({ kind: "dock", id });
-    };
-    window.addEventListener("pagehide", onUnload);
-    return () => window.removeEventListener("pagehide", onUnload);
-  }, [id, tauri]);
+    if (tauri) return;
+    window.addEventListener("pagehide", reportDocked);
+    return () => window.removeEventListener("pagehide", reportDocked);
+  }, [reportDocked, tauri]);
 
-  return { pinned, togglePin, dock, canPin: tauri };
+  return { pinned, togglePin, dock, reportDocked, canPin: tauri };
 }
 
 export function PanelWindow({ id, panel }: { id: string; panel: PanelSpec | null }) {
-  const { pinned, togglePin, dock, canPin } = usePanelWindow(id);
+  const { pinned, togglePin, dock, reportDocked, canPin } = usePanelWindow(id);
   const title = panel?.title ?? id;
 
   useEffect(() => {
@@ -105,6 +106,8 @@ export function PanelWindow({ id, panel }: { id: string; panel: PanelSpec | null
     <section className="panel panel-window" data-panel={id} aria-labelledby={`panel-${id}`}>
       <header className="panel-header">
         <h2 id={`panel-${id}`}>{title}</h2>
+        <RecordingIndicator />
+        <SpeakingAnnouncer />
         {panel?.actions}
         {panel?.menu && panel.menu.length > 0 && (
           <Menu label={`${title} options`} items={panel.menu} className="panel-menu-button" />
@@ -122,6 +125,7 @@ export function PanelWindow({ id, panel }: { id: string; panel: PanelSpec | null
         )}
         <IconButton icon={PanelLeftClose} size="sm" className="panel-tool" onClick={dock} label="Dock" tooltip="Dock: return to the main window" />
       </header>
+      <CloseGuard main={false} onClose={reportDocked} />
       <div className="panel-body">{panel?.body ?? <LoadingState />}</div>
     </section>
   );

@@ -133,13 +133,36 @@ fn a_prefix_stops_at_the_cap_after_the_first_schema_and_exact_names_do_not() {
 
 #[test]
 fn the_search_description_names_the_deferred_tools_once() {
-    let spec = tool_search_spec(&["update_plan".into(), "spawn_agent".into()]);
-    assert!(spec.description.contains("update_plan, spawn_agent"));
+    let long = "Replace your plan ".repeat(20);
+    let spec = tool_search_spec(
+        &[
+            ("update_plan".into(), format!("{long}. Second sentence.")),
+            (
+                "spawn_agent".into(),
+                "Start a subagent. It returns at once.".into(),
+            ),
+        ],
+        &["mcp__files__read".into(), "bad name <x>".into()],
+    );
+    let lines: Vec<&str> = spec
+        .description
+        .lines()
+        .filter(|line| line.starts_with("- "))
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert!(
+        lines.iter().all(|line| line.chars().count() <= 100),
+        "{lines:?}"
+    );
+    assert_eq!(lines[1], "- spawn_agent: Start a subagent.");
+    assert!(!spec.description.contains("Second sentence"));
+    assert!(spec.description.contains("by name: mcp__files__read"));
+    assert!(!spec.description.contains("bad name"));
     assert!(
         spec.description
             .contains("MCP servers and activated plugins")
     );
-    let bare = tool_search_spec(&[]);
+    let bare = tool_search_spec(&[], &[]);
     assert!(
         bare.description
             .contains("MCP servers and activated plugins")
@@ -580,25 +603,48 @@ fn no_other_raw_call_name_comparison_remains() {
     }
 }
 
-/// The code of a source file: everything before its test module (`#[cfg(test)]` followed
-/// by `mod`), so a test-only item early in a file does not hide the code after it.
-fn production_code(text: &str) -> &str {
-    let mut from = 0;
-    while let Some(at) = text[from..].find("#[cfg(test)]") {
-        let at = from + at;
-        let after = text[at + "#[cfg(test)]".len()..].trim_start();
-        if after.starts_with("mod ") {
-            return &text[..at];
-        }
-        from = at + 1;
+/// The code of a source file, its test modules (`#[cfg(test)]` before `mod name { .. }`) left as
+/// empty lines wherever they stand, so the line numbers stay. A `mod name;` is a file of its own:
+/// neither it nor a test-only item hides the code after it.
+fn production_code(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut code = Vec::with_capacity(lines.len());
+    while let Some(line) = lines.get(code.len()) {
+        let module = (line.trim() == "#[cfg(test)]")
+            .then(|| {
+                (code.len() + 1..lines.len()).find(|at| {
+                    let next = lines[*at].trim_start();
+                    !next.is_empty() && !next.starts_with("#[")
+                })
+            })
+            .flatten()
+            .filter(|at| {
+                lines[*at].split_whitespace().any(|word| word == "mod") && lines[*at].contains('{')
+            });
+        let Some(module) = module else {
+            code.push(*line);
+            continue;
+        };
+        let end = if lines[module].trim_end().ends_with('}') {
+            module
+        } else {
+            // rustfmt closes a module at the indentation of its first line.
+            let indent = lines[module].len() - lines[module].trim_start().len();
+            let close = format!("{}}}", &lines[module][..indent]);
+            (module..lines.len())
+                .find(|at| lines[*at] == close)
+                .expect("a test module that ends")
+        };
+        code.resize(end + 1, "");
     }
-    text
+    code.join("\n")
 }
 
 /// The reads of a call's name or arguments in `text`'s production code that are not on a
 /// value bound from `effective_call(..)`, as `line: text`.
 fn raw_call_reads(text: &str, as_sent: &[&str]) -> Vec<String> {
-    let lines: Vec<&str> = production_code(text).lines().collect();
+    let code = production_code(text);
+    let lines: Vec<&str> = code.lines().collect();
     let mut found = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let Some(at) = ["function.name", "function.arguments"]
@@ -649,10 +695,133 @@ mod tests {
     let found = raw_call_reads(source, &[]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("call.function.name == "), "{found:?}");
+    // The code after a test module in a file of its own, and after one in this file, counts.
+    let after = format!(
+        "#[cfg(test)]
+mod tests;
+
+{source}
+fn h(call: &ToolCall) {{
+    call.function.arguments.len();
+}}
+"
+    );
+    let found = raw_call_reads(&after, &[]);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[1].starts_with("17: "), "{found:?}");
     let bound = "fn f(call: &ToolCall) -> bool {
     let call = effective_call(call);
     call.function.name == \"x\"
 }
 ";
     assert!(raw_call_reads(bound, &[]).is_empty());
+}
+
+#[test]
+fn a_resumed_agent_appends_its_loaded_tools_in_the_order_first_loaded() {
+    let history = [
+        loaded_event("a", &["update_plan", "gone"]),
+        loaded_event("other", &["spawn_agent"]),
+        loaded_event("a", &["web_fetch", "update_plan"]),
+    ];
+    let names = replay_appended(&history, "a", |name| name != "gone");
+    assert_eq!(names, ["update_plan", "web_fetch"]);
+}
+
+const LOOKUP: &str = "mcp__imperium_lookup__lookup";
+
+/// The engine's built-in deferred tools, then the reference server's `lookup` with its real
+/// description. `lookup` is last, so it loses every tie.
+fn recall_universe() -> Vec<ToolSpec> {
+    use crate::agent::specs;
+    let mut tools: Vec<ToolSpec> = imperium_protocol::tools::all()
+        .into_iter()
+        .map(specs::tool_spec)
+        .filter(|spec| spec.name != TOOL_SEARCH && spec.name != CALL_TOOL)
+        .collect();
+    tools.extend([
+        specs::start_session_spec(),
+        specs::memory_search_spec(),
+        specs::memory_read_spec(),
+        specs::memory_remember_spec(),
+        specs::memory_edit_spec(),
+        specs::memory_forget_spec(),
+    ]);
+    tools.push(spec(
+        LOOKUP,
+        &imperium_lookup::tool_description("wordnet, python"),
+    ));
+    tools
+}
+
+fn finds_lookup(specs: &[ToolSpec], query: &str) -> bool {
+    let found = search(specs, &deferred_indices(specs), query, &[]);
+    found.shown.iter().take(3).any(|name| name == LOOKUP)
+}
+
+#[test]
+fn a_search_for_a_reference_need_finds_the_lookup_tool() {
+    let needs = [
+        "look up a word",
+        "dictionary definition",
+        "what does a word mean",
+        "meaning of an unfamiliar word",
+        "find synonyms",
+        "another word with the same meaning",
+        "check the spelling of a word",
+        "how is this word spelled",
+        "plural of a noun",
+        "past tense of a verb",
+        "inflections of a word",
+        "define a term",
+        "function signature",
+        "signature of a standard library function",
+        "what parameters does this function take",
+        "return type of a method",
+        "documentation of a class",
+        "docs for a module",
+        "offline API reference",
+        "look up an API name",
+        "check a method name before using it",
+        "reference documentation for a type",
+        "which arguments does a library function accept",
+        "thesaurus",
+        "word meanings offline",
+        "verify a signature instead of guessing",
+        "definition of a programming language type",
+        "offline dictionary",
+        "reference packs",
+        "library method documentation",
+    ];
+    assert_eq!(needs.len(), 30);
+    let specs = recall_universe();
+    let missed: Vec<&str> = needs
+        .into_iter()
+        .filter(|need| !finds_lookup(&specs, need))
+        .collect();
+    assert!(missed.len() <= 3, "missed: {missed:?}");
+}
+
+#[test]
+fn an_unrelated_search_does_not_put_the_lookup_tool_in_the_first_three() {
+    let specs = recall_universe();
+    for query in [
+        "spawn a subagent",
+        "search the web for news",
+        "fetch a web page",
+        "remember a fact for later",
+        "update the plan",
+        "ask the user a question",
+        "list the models I can delegate to",
+        "install a plugin",
+        "search earlier sessions",
+        "wait for background tasks to finish",
+        "send a message to a running subagent",
+        "delete a saved memory",
+        "start a new session",
+        "run a harness",
+        "split a large artefact into chunks",
+    ] {
+        assert!(!finds_lookup(&specs, query), "{query}");
+    }
 }

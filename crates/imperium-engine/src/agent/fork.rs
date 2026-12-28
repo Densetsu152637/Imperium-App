@@ -322,7 +322,7 @@ impl Agent {
             // The call is a model call of the session: budgets and usage count it for the
             // knowledge agent.
             if let Some(fork) = &self.fork {
-                self.shared.emitter.emit(
+                self.shared.emit_counted(
                     &fork.source,
                     self.call_telemetry(&call_usage, started, completion.first_token, queue_wait),
                 );

@@ -15,9 +15,9 @@ Steps
 | 5 | Save first | Click Save | The Test button was blocked with "Save the runtime first" until now; the Folder add button also blocked with the same reason when the runtime changed |
 | 6 | Test | "Test runtime" row -> button "Test" ("Testing...") | Result line: reachable or the error (container missing, SSH auth failed) |
 | 7 | Existing worktrees | Switch "Use the repositories' existing worktrees" | Sessions may use worktrees the repo already has; local folders only |
-| 8 | Folder override | Field "Worktree folder override" (placeholder "Inherited: <location>" or "Inherited from Settings -> Worktrees") | New worktrees for this environment go to <folder>/<repo>/<branch>; empty returns to the setting |
+| 8 | Folder override | Field "Worktree folder override" (placeholder "Inherited: <location>" or "Inherited from Settings -> Sessions and worktrees") | New worktrees for this environment go to <folder>/<repo>/<branch>; empty returns to the setting |
 | 9 | Remote runtime and override | With a remote runtime type an override | Notice "A worktree folder override applies only when the runtime is this machine: <path> is not saved with this runtime. Clear it, or choose This machine." |
-| 10 | Back to this machine | Runtime -> "This machine" ("Under the configured isolation tier") | Fields hide; the isolation tier from Settings -> Isolation applies |
+| 10 | Back to this machine | Runtime -> "This machine" ("Under the configured isolation tier") | Fields hide; the isolation tier from Settings -> Permissions and budgets applies |
 
 Success criteria
 

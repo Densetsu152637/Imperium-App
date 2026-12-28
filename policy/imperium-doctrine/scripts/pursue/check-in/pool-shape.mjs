@@ -1,6 +1,6 @@
 import { ID_RE } from '../../plan/schema.mjs';
 import { isObject } from '../result.mjs';
-import { isId, isPathId, isTimestamp, localPath, MAX_ROWS } from './files.mjs';
+import { isId, isPathId, isTimestamp, localPath } from './files.mjs';
 
 const REPOSITORY = /^[a-z\d](?:[a-z\d-]{0,38})\/[a-z\d_.-]{1,100}$/;
 const PR_NUMBER = /^[1-9]\d{0,15}$/;
@@ -20,11 +20,12 @@ const isRepo = (value) => typeof value === 'string' && REPOSITORY.test(value) &&
 const isPlanRepo = (value) => isRepo(value) || isId(value);
 const isRelPath = (value) => typeof value === 'string' && value.length <= 240 &&
   (value === '.' || value.split('/').every((segment) => /^[a-z\d._-]+$/.test(segment) && isPathId(segment)));
-const isCap = (value) => Number.isSafeInteger(value) && value >= 0 && value <= MAX_ROWS;
+const isCap = (value) => value === null || (Number.isSafeInteger(value) && value >= 0);
 const isBool = (value) => typeof value === 'boolean';
 
-function uniqueRows(rows, valid, key, { min = 0, max = MAX_ROWS } = {}) {
-  return Array.isArray(rows) && rows.length >= min && rows.length <= max &&
+// The pool facts and persisted snapshots already have byte limits at their read boundaries.
+function uniqueRows(rows, valid, key) {
+  return Array.isArray(rows) &&
     rows.every(valid) && new Set(rows.map(key)).size === rows.length;
 }
 
@@ -131,12 +132,11 @@ export const POOL_PROPOSALS = {
 
 /** Validate the bounded, sanitized shape rendered from a saved snapshot. */
 export function validPoolSnapshot(value) {
-  return isRevision(value?.revision) && isId(value.host) && Number.isSafeInteger(value.free) &&
-    value.free >= 0 && value.free <= MAX_ROWS && uniqueRows(value.offers, (row) => {
+  return isRevision(value?.revision) && isId(value.host) && isCap(value.free) && uniqueRows(value.offers, (row) => {
       if (!isNodeId(row?.node)) return false;
       if (row.kind === 'dispatch') return isAssignment(row);
       return row.kind === 'propose' && Object.hasOwn(POOL_PROPOSALS, row.reason);
-    }, (row) => row.node) && value.offers.length <= value.free && uniqueRows(value.followUps, isFollowUp, (row) => row.node);
+    }, (row) => row.node) && (value.free === null || value.offers.length <= value.free) && uniqueRows(value.followUps, isFollowUp, (row) => row.node);
 }
 
 function isFollowUp(row) {

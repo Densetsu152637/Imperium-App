@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-harness-approve"
+description = "Enables the harness_approve command without any pre-configured scope."
+commands.allow = ["harness_approve"]
+
+[[permission]]
+identifier = "deny-harness-approve"
+description = "Denies the harness_approve command without any pre-configured scope."
+commands.deny = ["harness_approve"]

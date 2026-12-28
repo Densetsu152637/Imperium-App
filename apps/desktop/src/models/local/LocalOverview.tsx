@@ -26,8 +26,11 @@ import { HOUSE_MODELS, approxSize } from "../houseModels";
 import { LOCAL_OFF_NOTE, localEnabled, offReason, rowIsOff, runRescan, setLocalEnabled, setModelEnabled, type Call, type RescanState } from "../localModels";
 import { arrangeModels, markOf, type ModelMark } from "../modelPrefs";
 import { HfDownload } from "./HfDownload";
+import { ModelCheck } from "./ModelCheck";
+import { PrincepsCard } from "./PrincepsCard";
 import { DefaultBlockedRow, MakeDefault } from "./MakeDefault";
 import { RuntimeCard } from "./RuntimeCard";
+import { SpeechCard } from "./SpeechCard";
 import { TuneState } from "./TuneState";
 import {
   answerDefaultOffer,
@@ -145,6 +148,7 @@ export function LocalOverview({
         <ModelSetup client={client} onChanged={onRefresh} onDownload={browse ? onOpenBrowser! : showDownload} localOff={off} />
         {download}
         {client && <RuntimeCard client={client} onChanged={onRefresh} />}
+        {client && <SpeechCard client={client} />}
       </div>
     );
   }
@@ -175,6 +179,7 @@ export function LocalOverview({
       </div>
       {rescan.kind === "failed" && <Notice tone="danger">{rescan.message}</Notice>}
       {listing.default_notice && <Notice tone="warn">{listing.default_notice}</Notice>}
+      <PrincepsCard client={client} onInstalled={onRefresh} />
       <FolderList listing={listing} client={client} onChanged={onRefresh} />
       <ModelTable listing={listing} client={client} onChanged={onRefresh} onConfigure={onConfigure} onSwitched={onModelSwitched} />
       {listing.skipped.length > 0 && (
@@ -193,6 +198,7 @@ export function LocalOverview({
       )}
       {download}
       {client && <RuntimeCard client={client} onChanged={onRefresh} />}
+        {client && <SpeechCard client={client} />}
     </div>
   );
 }
@@ -564,6 +570,15 @@ function ModelTableRow({
       onCancelRemove={() => setRemoving(null)}
       onSettings={() => onConfigure(row.id)}
       onMark={(mark) => toggle(spec, mark)}
+      check={
+        <ModelCheck
+          client={client}
+          id={row.id}
+          name={row.alias ?? row.id}
+          supported={row.runtime === "llamacpp"}
+          blocked={!localEnabled(listing) || row.problem != null || rowIsOff(listing, row)}
+        />
+      }
       tune={
         row.runtime === "llamacpp" ? (
           <TuneState
@@ -613,10 +628,12 @@ type ModelRowProps = {
   onSettings: () => void;
   /** The tuning line, for a llama.cpp model. */
   tune: ReactNode;
+  /** The model's checks. */
+  check: ReactNode;
 };
 
 function ModelRows(props: ModelRowProps) {
-  const { row, isDefault, blocked, unusable, offReason, hidden, tune } = props;
+  const { row, isDefault, blocked, unusable, offReason, hidden, tune, check } = props;
   const fit = `${placement(row)}${row.tokens_per_s != null ? ` · ${row.tokens_per_s.toFixed(1)} tok/s` : ""}`;
   const name = row.alias ?? row.id;
   const reasonId = useId();
@@ -652,6 +669,7 @@ function ModelRows(props: ModelRowProps) {
             <span className="muted fit-inline">{fit}</span>
           </span>
           {tune}
+          {check}
         </td>
         <td role="cell">{row.quantization ?? (row.runtime !== "llamacpp" ? "safetensors" : "?")}</td>
         <td role="cell">{gib(row.size_bytes)}</td>

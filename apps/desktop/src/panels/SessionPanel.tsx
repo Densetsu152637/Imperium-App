@@ -6,7 +6,9 @@
 // all usage) has passed an alert threshold.
 
 import { useEffect, useId, useMemo, useState } from "react";
+import { useConfirm } from "@imperium/ui";
 import type {
+  HostedPreview,
   BudgetStatus,
   LocalModelRow,
   ModelRow,
@@ -47,7 +49,11 @@ import { canStop, isStopped } from "../sessions/stop";
 import { type QueueChange } from "../sessions/queue";
 import type { ToolEffects } from "../sessions/toolEffects";
 import { QueueView } from "./QueueView";
+import { FinishedTasks } from "./FinishedTasks";
 import { PlanView } from "./SessionEntries";
+import { HarnessInspector } from "./HarnessInspector";
+import { HandoverControls } from "./HandoverControls";
+import { LabelledBanner } from "./LabelledBanner";
 import { SessionHeader, SessionNotices, SessionNotes, SessionTranscript } from "./SessionPanelSections";
 import { SessionDrawer, SessionFooter, type SessionDrawerName } from "./SessionPanelControls";
 
@@ -79,7 +85,7 @@ export type SessionPanelProps = {
   /** Opens the model dialog's Local models page. */
   onOpenLocalModels?: () => void;
   /** Switches the session's model; resolves with the daemon's answer, rejects with its reason. */
-  onSetModel: (model: string) => Promise<SessionControlResult>;
+  onSetModel: (model: string, ask?: (preview: HostedPreview) => Promise<boolean>) => Promise<SessionControlResult>;
   /** Sets the session's reasoning effort; rejects with the daemon's reason. */
   onSetEffort?: (effort: Effort) => Promise<SessionControlResult>;
   /** Switches the session between chat and code; rejects with the daemon's reason. */
@@ -106,6 +112,8 @@ export type SessionPanelProps = {
   onOpenAgent?: (agentId: string) => void;
   /** Branches the conversation at a history event (`session.branch`): a copy up to there, as a new session. */
   onBranch?: (eventIndex: number) => void;
+  /** A handed-over session is back: its history holds turns this window never saw. */
+  onHandoverReturned?: () => void;
   /** Starts a comparison of the same message on several models (`session.compare`); rejects with the daemon's reason. */
   onCompare?: (models: string[], message: string) => Promise<void>;
   /** Opens another session (the one this was branched from). */
@@ -138,7 +146,13 @@ export function SessionPanel(props: SessionPanelProps) {
   const last = session.entries.at(-1);
   const lastLength = last && "text" in last ? last.text.length : 0;
   const sessionId = session.summary.session_id;
-  const items = useMemo(() => groupToolRuns(session.entries), [session.entries]);
+  // An imported session's requests can never be answered here, so the open ones are not shown.
+  const imported = !!session.summary.imported_from;
+  const entries = useMemo(
+    () => (imported ? session.entries.filter((entry) => (entry.kind !== "permission" && entry.kind !== "questions") || entry.answered) : session.entries),
+    [session.entries, imported],
+  );
+  const items = useMemo(() => groupToolRuns(entries), [entries]);
 
   // Follows the newest output until the reader scrolls up.
   const follow = useFollowScroll({
@@ -146,10 +160,11 @@ export function SessionPanel(props: SessionPanelProps) {
     activity: `${entryCount}:${lastLength}`,
     enabled: settings.autoScroll,
     resetKey: sessionId,
+    keepPlace: true,
   });
   const conversation = follow.ref;
 
-  useSessionSearchFocus(session, focusEvent, follow);
+  useSessionSearchFocus(session, entries, focusEvent, follow);
 
   const sum = totals(session.calls);
   const archived = session.summary.archived;
@@ -175,8 +190,20 @@ export function SessionPanel(props: SessionPanelProps) {
   const wait = stopped ? null : described;
   useSessionStopShortcut(settings.shortcuts, { stopped, stoppable, archived, onStop });
 
+  const [hostedDialog, confirm] = useConfirm();
+  // Provider and model names are text in the dialog, never markup.
+  const askHosted = (preview: HostedPreview) =>
+    confirm({
+      title: `Hosted: ${preview.provider}`,
+      body: preview.lines.join("\n"),
+      confirmLabel: `Use ${preview.model}`,
+      cancelLabel: "Stay local",
+    });
+  const picking = { ...props, onSetModel: (model: string) => props.onSetModel(model, askHosted) };
+
   return (
     <div className="session">
+      {hostedDialog}
       <SessionHeader {...props} {...{ stoppable, stopped, stopKeys }} />
 
       <SessionNotes {...props} archived={archived} />
@@ -188,9 +215,31 @@ export function SessionPanel(props: SessionPanelProps) {
         client={client}
       />
 
+      <LabelledBanner
+        key={sessionId}
+        sessionId={sessionId}
+        labelled={session.labelled}
+        onBranch={archived ? undefined : props.onBranch}
+      />
+
+      {client && session.summary.harness && session.summary.harness.name !== "native" && (
+        <HarnessInspector key={`harness-${sessionId}`} sessionId={sessionId} harness={session.summary.harness.name} client={client} />
+      )}
+
+      {client && client.daemon?.server !== true && !archived && !session.summary.imported_from && (
+        <HandoverControls key={`handover-${sessionId}`} sessionId={sessionId} away={session.summary.away ?? null} onReturned={props.onHandoverReturned} />
+      )}
+
       {session.plan && <PlanView plan={session.plan} />}
 
-      <SessionTranscript {...props} {...{ items, conversation, rendered, archived, wait, stoppable }} />
+      <FinishedTasks
+        key={sessionId}
+        sessionId={sessionId}
+        revision={`${entryCount}:${runningTasks}:${described ? "busy" : "idle"}`}
+        client={client}
+      />
+
+      <SessionTranscript {...picking} {...{ items, conversation, rendered, archived, wait, stoppable }} />
       <JumpToLatest follow={follow} />
       <CommentLayer sessionId={sessionId} container={conversation} />
 
@@ -214,13 +263,13 @@ export function SessionPanel(props: SessionPanelProps) {
         offline={offline}
       />
 
-      <SessionFooter {...props} {...{ archived, drawer, drawerId, toggle, sum }} />
+      <SessionFooter {...picking} {...{ archived, drawer, drawerId, toggle, sum, onCommand }} />
     </div>
   );
 }
 
 function useSessionSearchFocus(
-  session: SessionState, focusEvent: SessionPanelProps["focusEvent"], follow: ReturnType<typeof useFollowScroll>,
+  session: SessionState, entries: SessionState["entries"], focusEvent: SessionPanelProps["focusEvent"], follow: ReturnType<typeof useFollowScroll>,
 ) {
   const conversation = follow.ref;
   const sessionId = session.summary.session_id;
@@ -229,11 +278,11 @@ function useSessionSearchFocus(
     if (!focusEvent) return;
     const frame = window.requestAnimationFrame(() => {
       const index = entryForEvent(
-        session.entries.map((entry) => entry.event),
+        entries.map((entry) => entry.event),
         focusEvent.index,
       );
       // A hit on a call folded into a group of calls lands on the group's line.
-      const item = index === null ? null : itemForEntry(groupToolRuns(session.entries), index);
+      const item = index === null ? null : itemForEntry(groupToolRuns(entries), index);
       const target = item === null ? null : conversation.current?.children.item(item);
       if (!(target instanceof HTMLElement)) return;
       // The reader is looking at the hit now, not the newest output.

@@ -95,11 +95,40 @@ fn record(state: &DaemonState, mut change: ConfigChange) -> ConfigChange {
     if let Err(error) = write(&path, &journal) {
         tracing::warn!(%error, "could not record a config change");
     }
-    tracing::info!(id = change.id, summary = %change.summary, "an agent changed the app config");
+    tracing::info!(id = change.id, summary = %change.summary, "the app config changed");
     change
 }
 
 /// The recorded changes, newest first.
+/// Records an import, accept or decline of one shared setting, for undo.
+pub(crate) fn record_setting(
+    state: &DaemonState,
+    unit: &str,
+    entry: &str,
+    before: Option<serde_json::Value>,
+    after: Option<&serde_json::Value>,
+    proposal: Option<&str>,
+    declined: bool,
+) {
+    let verb = if declined { "Declined" } else { "Set" };
+    let summary = format!("{verb} the shared setting {unit} {entry}");
+    let mut change = blank("setting", None, summary.trim_end().to_string());
+    change.name = Some(unit.to_string());
+    change.model = Some(entry.to_string());
+    change.model_kind = proposal.map(str::to_string);
+    change.extension_kind = declined.then(|| "decline".to_string());
+    change.before = before.map(|value| value.to_string());
+    change.after = after.map(ToString::to_string);
+    record(state, change);
+}
+
+/// Whether change `id` is a shared setting's, which only the user may undo.
+pub(crate) fn is_setting(state: &DaemonState, id: u64) -> bool {
+    list(state)
+        .iter()
+        .any(|change| change.id == id && change.kind == "setting")
+}
+
 pub(crate) fn list(state: &DaemonState) -> Vec<ConfigChange> {
     let _journal = state
         .config_journal
@@ -144,6 +173,19 @@ pub(crate) async fn install(
         installed,
         None,
     ))
+}
+
+/// An accepted entry of the team's lock list: installed as downloaded team content, never over
+/// an install of the same name, and recorded so undo removes it.
+pub(crate) async fn install_for_team(
+    state: &DaemonState,
+    request: InstallRequest,
+    team: &str,
+) -> Result<(), String> {
+    let mut installed = extension_install::install(state, request).await?;
+    extension_install::mark_team(state, &mut installed, team)?;
+    record_install(state, None, installed, None);
+    Ok(())
 }
 
 /// `install_extension` of a marketplace plugin (`name@marketplace`): installs it with
@@ -333,6 +375,7 @@ pub(crate) fn undo(state: &DaemonState, id: u64) -> Result<ConfigUndoResult, Str
         "model_card" => undo_card(state, &change)?,
         "install" => undo_install(state, &change)?,
         "uninstall" => undo_uninstall(state, &change)?,
+        "setting" => crate::sync::undo(state, &change)?,
         other => return Err(format!("change {id} is a {other}, which cannot be undone")),
     };
     let _journal = state

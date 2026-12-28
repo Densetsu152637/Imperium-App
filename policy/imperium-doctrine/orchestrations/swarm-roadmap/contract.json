@@ -1,7 +1,7 @@
 {
   "name": "swarm-roadmap",
   "source": "workflows/swarm-roadmap.js",
-  "description": "Works a dependency-graph plan: computes the ready set in code, runs one implement-node child per ready node within the writer caps, and recomputes readiness as nodes converge; never pushes or merges.",
+  "description": "Works a dependency-graph plan: computes the ready set in code, runs one implement-node child per ready node with a clear write scope, and recomputes readiness as nodes converge; never pushes or merges.",
   "tiers": [1, 2, 3],
   "phases": ["Plan", "Deliver"],
   "roles": {
@@ -24,6 +24,7 @@
             "root": { "type": "string" },
             "status": { "type": "string", "enum": ["done", "in-progress", "pending", "blocked"] },
             "deps": { "type": "array", "items": { "type": "string" } },
+            "paths": { "type": "array", "items": { "type": "string" }, "description": "exact repository-relative write paths; unspecified or broad scope reserves the repository" },
             "acceptance": { "type": "array", "items": { "type": "string" } },
             "gated": { "type": "boolean", "description": "true when the node needs an owner decision, review or external event first" },
             "gate": { "type": "string", "description": "the gate text; read only when gated is true" },
@@ -35,14 +36,14 @@
       },
       "repoKeys": { "type": "object", "description": "stable writer-cap identifiers keyed by repository name" },
       "repos": { "type": "object", "description": "map from the table's repo names to absolute checkout paths" },
-      "writers": { "type": "object", "description": "writers per repo by name, with a default key" },
-      "maxWriters": { "type": "integer", "description": "writers at once across repos, default 4" },
+      "writers": { "type": "object", "description": "explicit owner concurrency limits by repo, with an optional default" },
+      "maxWriters": { "type": "integer", "description": "explicit owner concurrency limit across repos" },
       "tier": { "type": "integer", "description": "intensity 1 to 3, default 2" },
       "model": { "type": "string", "description": "model for each node's implementer, fixer and documenter, passed to implement-node" },
       "criticModel": { "type": "string", "description": "model for each node's critic" },
       "only": { "type": "array", "items": { "type": "string" }, "description": "node ids to restrict dispatch to" },
       "stack": { "type": "boolean", "description": "start a dependent on its single converged input's branch" },
-      "noBuilds": { "type": "boolean", "description": "nodes skip builds and rely on CI" },
+      "noBuilds": { "type": "boolean", "description": "nodes skip builds and rely on CI (quick checks still run)" },
       "base": { "type": "string", "description": "base ref, default origin/main" },
       "implementNode": { "type": ["string", "object"], "description": "child workflow name, or { scriptPath }" }
     }
@@ -74,7 +75,7 @@
   },
   "tierRules": {
     "1": "One node in at most three agents in total: the plan explorer (only when nodes are not given) and one child implement-node at tier 1 with the remaining budget. One dispatch per run; ready nodes beyond it are reported as skipped by the cap.",
-    "2": "Every ready node, within the writer caps per repo and the pool cap; each node is one implement-node child at tier 2, and readiness is recomputed as nodes converge.",
+    "2": "Every ready node with a clear write scope, subject to explicit owner concurrency limits; each node is one implement-node child at tier 2, and readiness is recomputed as nodes converge.",
     "3": "As tier 2, with each child implement-node at tier 3."
   },
   "maxAgents": { "1": 3 },

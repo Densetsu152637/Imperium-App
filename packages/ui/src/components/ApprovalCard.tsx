@@ -127,7 +127,7 @@ function ApprovalCardView({
       )}
       <p className="approval-card-summary">{summary}</p>
       {command && (
-        <pre className="approval-card-command">
+        <pre className="approval-card-command" tabIndex={0}>
           <code>{command}</code>
         </pre>
       )}
@@ -147,12 +147,16 @@ function ApprovalCardView({
       ) : (
         <>
           <div className="approval-card-actions">
-            <button type="button" className="primary small" onClick={onAllow}>
-              <Check aria-hidden="true" /> {COPY.allow}
-            </button>
-            <button type="button" className="ghost danger small" onClick={onDeny}>
-              <X aria-hidden="true" /> {COPY.deny}
-            </button>
+            {onAllow && (
+              <button type="button" className="primary small" onClick={onAllow}>
+                <Check aria-hidden="true" /> {COPY.allow}
+              </button>
+            )}
+            {onDeny && (
+              <button type="button" className="ghost danger small" onClick={onDeny}>
+                <X aria-hidden="true" /> {COPY.deny}
+              </button>
+            )}
             {onDenyWithComment && (
               <button
                 ref={commentButton}

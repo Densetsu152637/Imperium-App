@@ -15,7 +15,8 @@
 //! A pool no setting fixes starts small (or at what the call loading the model needs) and grows
 //! on demand: a call whose prompt and reply do not fit makes the model restart with the pool
 //! doubled, once the calls running on it are done, even while agents are mid-turn on it (their
-//! slots are saved and restored). An unloaded model starts small again, except that a call loading
+//! slots are saved and restored). A mixture-of-experts model under the `balanced` policy restarts
+//! for one call that needs more than the whole pool, never for several together (`balance.rs`). An unloaded model starts small again, except that a call loading
 //! it soon after starts it with the pool it needed ([`crate::elastic::REMEMBER_POOL_FOR`]).
 //!
 //! The supervisor is the one memory arbiter for every session. Memory is reserved per loaded
@@ -77,6 +78,7 @@ use crate::speculative::{self, Draft, Drafting};
 
 mod admit;
 mod api;
+mod balance;
 mod config;
 mod control;
 mod load;
@@ -96,8 +98,10 @@ mod swap;
 #[cfg(test)]
 mod tests;
 mod tuned;
+mod turns;
 
 use self::admit::AcquireMode;
+use self::balance::{Growth, one_gpu};
 use self::load::{LoadFailure, Reserve};
 use self::presence::*;
 use self::rebalance::*;
@@ -105,9 +109,11 @@ use self::recovery::{Crash, DeviceFailure, DeviceGeneration};
 use self::recovery_store::RecoveryStore;
 pub use self::recovery_store::{GPU_RECOVERY_DIR, prepare_gpu_recovery_dir};
 use self::recovery_writer::{RecoveryStorage, RecoveryWriter};
+use self::residents::NOT_SESSIONS;
 use self::slots::*;
 pub use self::spec::*;
 pub use self::state::*;
+use self::turns::{Turns, drain_turn};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -150,9 +156,33 @@ pub trait SideLoad: Send + Sync + fmt::Debug {
 /// What is held beside the models ([`Supervisor::set_side_load`]).
 #[derive(Debug, Default)]
 struct Side {
-    vram_bytes: u64,
-    ram_bytes: u64,
-    yielder: Option<Weak<dyn SideLoad>>,
+    /// `(vram, ram)` bytes per holder.
+    loads: std::collections::BTreeMap<&'static str, (u64, u64)>,
+    yielders: std::collections::BTreeMap<&'static str, Weak<dyn SideLoad>>,
+}
+
+impl Side {
+    fn total(&self) -> (u64, u64) {
+        self.loads
+            .values()
+            .fold((0, 0), |(vram, ram), (more_vram, more_ram)| {
+                (
+                    vram.saturating_add(*more_vram),
+                    ram.saturating_add(*more_ram),
+                )
+            })
+    }
+
+    /// The holders that hold something now and can still be asked for it.
+    fn holders(&self) -> Vec<(Arc<dyn SideLoad>, u64, u64)> {
+        self.loads
+            .iter()
+            .filter(|(_, held)| **held != (0, 0))
+            .filter_map(|(holder, (vram, ram))| {
+                Some((self.yielders.get(holder)?.upgrade()?, *vram, *ram))
+            })
+            .collect()
+    }
 }
 
 /// Supervises local model servers. Cheap to share: hand out `Arc<Supervisor>`.
@@ -166,12 +196,14 @@ pub struct Supervisor {
     model_settings: Mutex<BTreeMap<String, LocalModelSettings>>,
     /// Per model, the `n_ctx` its server refused a request over and the window planned when it
     /// did; the limit applies only while the planned window is still that one.
-    refused_context: Mutex<BTreeMap<String, (u64, u64)>>,
+    refused_context: Mutex<BTreeMap<String, RefusedContext>>,
     /// In order of preference; a model is served by the first available one accepting it.
     backends: Vec<Arc<dyn RuntimeBackend>>,
     launcher: Arc<dyn Launcher>,
     /// Memory free when the supervisor started, less the RAM headroom.
     start_budget: Budget,
+    /// The machine has one GPU to place models on, which a balanced pool is worked out for.
+    one_gpu: bool,
     /// The budget loads are planned against now; the residency controller refreshes it.
     budget_now: Mutex<Budget>,
     /// Memory held by something that is not a model (the local whisper) and who to ask to give
@@ -225,6 +257,17 @@ pub struct Supervisor {
     background: Mutex<BackgroundPolicy>,
     /// Itself, for swap-outs that run in a task of their own.
     me: Weak<Supervisor>,
+}
+
+/// A context size a model's server refused a request over.
+#[derive(Debug, Clone, Copy)]
+struct RefusedContext {
+    /// The `n_ctx` it reported.
+    limit: u64,
+    /// The window planned then: the limit applies while it is still that one,
+    planned: u64,
+    /// and, for a balanced model, whose window outlives its servers, while this server runs.
+    server: Option<Instant>,
 }
 
 /// How calls of [`Priority::Background`] give way (see [`Supervisor::set_background_policy`]).

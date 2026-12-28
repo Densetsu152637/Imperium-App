@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isMain } from '../hooks/lib/hook-io.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const begin = '// doctrine:tiers:begin'
@@ -22,7 +23,7 @@ export function syncBlocks(mode) {
   })
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const mode = process.argv[2]
   const drift = syncBlocks(mode)
   if (!['--check', '--write'].includes(mode) || (mode === '--write' ? syncBlocks('--check') : drift).length) {

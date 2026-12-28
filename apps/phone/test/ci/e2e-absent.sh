@@ -2,6 +2,7 @@
 # e2e-absent.sh <release-apk> <e2e-apk>: the end-to-end entry point, which pairs without the user,
 # must not be in a release build. It logs under a fixed mark, so the mark's bytes are looked for in
 # the native libraries. The e2e APK is the positive control: the same search must find it there.
+# A release APK may carry more than one architecture: none of its libraries may hold the mark.
 set -euo pipefail
 mark=IMPERIUM_PHONE_E2E
 work=$(mktemp -d)
@@ -23,4 +24,4 @@ release=$(count "$1" "$work/release")
 control=$(count "$2" "$work/control")
 echo "libraries with $mark: release $release, e2e build $control"
 [[ "$control" == "1 of 1" ]] || { echo "the search does not find the entry point where it is"; exit 1; }
-[[ "$release" == "0 of 1" ]] || { echo "the release build holds the end-to-end entry point"; exit 1; }
+[[ "$release" =~ ^0\ of\ [1-9] ]] || { echo "the release build holds the end-to-end entry point"; exit 1; }

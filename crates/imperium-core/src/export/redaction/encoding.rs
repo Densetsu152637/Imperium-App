@@ -84,9 +84,57 @@ fn blank_invalid(bytes: &mut [u8]) {
     }
 }
 
+/// `text` with the escapes of a JSON string replaced by what they stand for, wherever they are;
+/// `None` when it has none. A backslash that starts no escape stays.
+pub(super) fn json_unescaped(text: &str) -> Option<String> {
+    if !text.contains('\\') {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        let escape = &rest[at + 1..];
+        let (character, length) = match escape.as_bytes().first() {
+            Some(byte @ (b'"' | b'\\' | b'/')) => (Some(char::from(*byte)), 1),
+            Some(b'n') => (Some('\n'), 1),
+            Some(b'r') => (Some('\r'), 1),
+            Some(b't') => (Some('\t'), 1),
+            Some(b'b' | b'f') => (Some(' '), 1),
+            Some(b'u') => {
+                let code = escape
+                    .get(1..5)
+                    .and_then(|digits| u32::from_str_radix(digits, 16).ok());
+                (code.and_then(char::from_u32), 5)
+            }
+            _ => (None, 0),
+        };
+        match character {
+            Some(character) => {
+                out.push(character);
+                rest = &escape[length..];
+            }
+            None => {
+                out.push('\\');
+                rest = escape;
+            }
+        }
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_escapes_are_read_and_other_backslashes_stay() {
+        let read = |text| json_unescaped(text).unwrap();
+        assert_eq!(read(r#"a\"b\\c\u0064\n"#), "a\"b\\cd\n");
+        assert_eq!(read(r"C:\Data \u12 \ud800 \"), r"C:\Data \u12 \ud800 \");
+        assert_eq!(json_unescaped("plain"), None);
+    }
 
     #[test]
     fn a_decoded_span_points_at_its_source() {

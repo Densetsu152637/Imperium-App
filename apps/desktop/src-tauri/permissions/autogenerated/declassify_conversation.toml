@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-declassify-conversation"
+description = "Enables the declassify_conversation command without any pre-configured scope."
+commands.allow = ["declassify_conversation"]
+
+[[permission]]
+identifier = "deny-declassify-conversation"
+description = "Denies the declassify_conversation command without any pre-configured scope."
+commands.deny = ["declassify_conversation"]

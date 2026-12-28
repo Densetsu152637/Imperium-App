@@ -408,6 +408,10 @@ async fn a_read_only_session_reads_but_never_changes_its_folders() {
     assert!(!project.path().join("new.txt").exists());
     assert!(!project.path().join("ran.txt").exists());
 
+    // The old daemon's process is gone: its journals are released, as its end would.
+    for session in state.sessions() {
+        session.release_journal();
+    }
     // It is a read-only mount again after a restart.
     let restarted = daemon(home.path(), &model.url, "[permissions]\nmode = \"full\"");
     assert!(restarted.resume_sessions() >= 1);

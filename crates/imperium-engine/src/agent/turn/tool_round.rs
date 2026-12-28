@@ -27,6 +27,7 @@ impl Agent {
             .iter()
             .any(|call| effective_call(call).function.name == ACTIVATE_PLUGIN);
         let mut touched: Vec<PathBuf> = Vec::new();
+        let listed = lock(&self.appended_tools).len();
         // With loading on, other tools are reached through `call_tool`: no names to point at.
         let close: &[String] = if self.reactive() { &[] } else { offered };
         // Reads in a row run at the same time (`harness.parallel_reads`), up to the call
@@ -37,13 +38,17 @@ impl Agent {
         // it is ended before anything of this round looks at it (`prefetch_reads` asks
         // whether a program is running).
         self.end_program();
+        // So did a harness's call that was dropped mid-way.
+        self.forget_dispatch();
         for (index, call) in calls.iter().enumerate() {
             if index >= ahead_until && !self.turn_declined() {
                 ahead_until = index + self.prefetch_reads(&calls[index..]).await;
             }
             // Stopped between two calls of the answer: the rest wait for the resume, and are
-            // judged only then.
-            self.wait_while_stopped().await;
+            // judged only then. A cancelled turn waits for nothing: its other calls do not run.
+            if self.cancel_asked().is_none() {
+                self.wait_while_stopped().await;
+            }
             self.run_one_call(&mut run.guard, call, close, window, &mut touched)
                 .await;
         }
@@ -52,13 +57,18 @@ impl Agent {
         self.take_round_images();
         self.load_instruction_files(&touched);
         self.scope_messages_from(before_files);
-        // A plugin activated in this round offers its tools from the next call.
-        if activates {
+        // A plugin activated in this round offers its tools from the next call, and with loading
+        // on, a tool the round loaded joins the list from the next call too.
+        if activates || (self.reactive() && lock(&self.appended_tools).len() != listed) {
             (run.tools, run.tool_texts) = self.offered_tools();
             self.last_tools.clone_from(&run.tools);
         }
         // A safe point: every tool call has its result.
         self.checkpoint();
+        // A cancelled turn ends here, whatever the loop guard would say of the round.
+        if let Some(cause) = self.cancel_asked() {
+            return ControlFlow::Break(self.cancel_turn(cause, run.total));
+        }
         // The user's bare No ends the turn, whatever the loop guard would say of the round.
         if self.turn_declined() {
             return ControlFlow::Continue(());
@@ -81,13 +91,19 @@ impl Agent {
     ) {
         self.last_tool_ok.store(false, Ordering::SeqCst);
         *lock(&self.refused_by) = None;
-        let output = if self.turn_declined() {
-            let refused = DECLINED_BEFORE_RUNNING.to_owned();
+        let not_run = if self.turn_declined() {
+            Some(DECLINED_BEFORE_RUNNING)
+        } else if self.cancel_asked().is_some() {
+            Some(super::cancel::CANCELLED_BEFORE_RUNNING)
+        } else {
+            None
+        };
+        let output = if let Some(refused) = not_run {
             self.tool_finished(
                 call,
                 &effective_call(call).function.name,
                 false,
-                refused,
+                refused.to_owned(),
                 None,
             )
         } else {
@@ -139,6 +155,8 @@ impl Agent {
         if effective_call(call).function.name == "await_tasks" {
             self.scope_reports();
         }
+        // A result is on disk before the next call runs: no call that has one is run again.
+        self.keep_progress();
     }
 
     /// The folder a call that worked opened, and whether the call was a `tool_search`. Only a

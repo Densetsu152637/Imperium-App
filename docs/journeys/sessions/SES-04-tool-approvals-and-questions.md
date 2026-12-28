@@ -15,7 +15,9 @@ Steps
 | 4 | For the session, or auto mode | On a file edit open "Always…" | Choices, each with its effect in a sentence under it: "Always allow <patterns>", "Allow for this session" (every file edit in the working folder), "Allow and switch to auto mode". A command, a web fetch, an MCP tool, a pull request, a media tool or a browser tool offers no "Allow for this session". Choose it; the next edit in the folder does not ask |
 | 5 | Add persistent rules | On a request for `cargo test && npm run build` choose "Always allow cargo test, npm run" | Card "Always allowed"; both rules (at most five, one per command that needed approval) appear in the environment's Permissions section (ENV-04) and are used at the next call. An interpreter, shell, wrapper or runner (`python`, `bash`, `timeout`, `npx`) gets no rule |
 | 5a | A one-time request | Ask for something the safety floor covers (`rm -rf dist`), or that an ask rule names | The card offers Allow and Deny only |
+| 5b | A website | On a browser tool call for a site with no saved answer | The card offers Allow (this call's tab, while it stays on the site), Deny (nothing saved) and, under "Always…", "Always allow <site>" and "Never allow <site>"; no rule or session allowance. Phone or program answers count once only |
 | 6 | Answer questions | When the agent asks, group "Questions from the agent" appears with options per question, a recommended answer pre-selected and a free-text field; click "Send answers" | Group shows "Answered"; the agent continues with the answers |
+| 6a | Review a plan (`plan.approval = "review"`) | Ask for a file change; the agent submits a plan | Status "Needs attention"; the conversation shows the plan with a comment field and Approve plan, Edit plan, Refuse. Nothing is written before Approve plan; an edited plan replaces the agent's; after Refuse nothing is written. Stop closes the review. `imperium chat` asks the same: y, n, `edit <plan>`, or a comment |
 | 7 | Approve from notification | With the window in the background | A system notification "needs approval" (if enabled); activating it focuses the window on the request; title gets a dot prefix if "Mark the window title" is on |
 | 8 | Capped session | Open a session started from untrusted review comments | The footer shows a warn badge "capped (review wake)"; its tooltip: "Every call that is not a read asks, whatever the mode or the rules say, and an approval covers one call only..."; the card offers Allow and Deny only |
 | 9 | Nothing pending | Open the Approvals panel when idle | Empty state "Nothing to approve - Requests that need your yes or no appear here." |
@@ -35,7 +37,7 @@ Edge and error branches
 | 4 | Session is read-only or capped | "Always…" and "Deny with a comment…" absent |
 | 4, 5 | Imperium Core refuses to save the rule or switch the mode | Failure toast; the request keeps its buttons |
 | any | Imperium Core older than the app | The card offers what that version takes: one suggested rule and the session allowance, no comment |
-| 5 | Session is in "Unsorted" after a move (SES-07 step 11) | "Always allow <pattern>" absent: there is no project to keep the rule in. Allow it once, or add a global rule in Settings -> Permissions |
+| 5 | Session is in "Unsorted" after a move (SES-07 step 11) | "Always allow <pattern>" absent: there is no project to keep the rule in. Allow it once, or add a global rule in Settings -> Permissions and budgets |
 | 6 | Free text empty and no recommended answer | "Send answers" still sends the empty answer (check) or is blocked with a hint |
 | 6 | Turn stopped meanwhile | Questions remain, answers queue |
 | 7 | OS do-not-disturb or "Only when Imperium is in the background" on and window focused | No system notification, in-app indication only |
@@ -56,6 +58,7 @@ Variants
 
 What changed
 
+- 2026-12-27 BR/5a-1: step 5b, the site question for browser tools. Not yet walked.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: an answered request names its decision: "Allowed", "Allowed for this session", "Denied", or "Withdrawn: <reason>" when the agent took it back; "Answered" only when the decision is not known (S-17). Steps 2 and 3 changed. In a browser preview the answer goes on the page's own connection (S-01).
 - 2026-12-20 UX-REWORK/shell-1/fix-r1: success criterion after reload: decisions come back from the history (deny from the denied tool result, allow from the tool start); once-or-session is not recorded, so it reads "Allowed" (S-17).
@@ -65,3 +68,17 @@ What changed
 - UX-PROJECTS-MOVE/fix-r1: a session moved to "Unsorted" is not offered "Always allow <pattern>"; edge branch added at step 5.
 - 2026-12-22 #709: the branch "Daemon drops before the answer" says what the cards show. Not walked.
 - 2026-12-22 HL-AI/S1: step 11 added (what a profile's own tools can do, on the card; not known for a subagent's); not yet walked.
+
+## Harness approval (ratio.authored)
+
+A request to run a harness with the agent's own tools shows its first line after "Allow" and everything else (authority, folders, budget and the whole source) in a code well that scrolls by itself, so Allow and Deny stay on screen; the well takes keyboard focus for scrolling. It is plain text: no markdown, no links, and control or hidden characters show as \u{..}. The CLI prints the same text and asks for the answer below it. The transcript then has a collapsed "Harness <name> v<n> written by the model" entry and a notice for the approval or refusal, and the top of the conversation lists the authored harnesses.
+
+## Labelled conversation
+
+After a turn read secret data the session shows a warning banner above the transcript naming three ways on: a local model, "Declassify…" (installed desktop app only; a native dialog, Cancel or closing it keeps the labels) and "Fork before the first labelled message". After declassifying, the banner goes and stays gone after a restart.
+
+## Harness source and tape replay
+
+A session that runs a Ratio harness has a "Harness source and replay" button. Its dialog lists the package's files as plain text; "Recorded turn" plus "Replay" shows whether the turn went as recorded, where it diverged, the redacted count, and the events one at a time with Previous and Next. An older daemon or a turn with no tape shows a line of text in the dialog, never an error dialog. There is no live position in the source.
+
+- 2026-12-27 INBOX/WAITING: the Approvals panel is now "Waiting on you" and holds every session's open permission requests, questions and plan reviews, besides unattended approvals. Each card can be answered there, names its session and opens it; the title counts what is answerable. A question queued for an agent can only be declined there. Not walked.

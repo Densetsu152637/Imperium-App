@@ -1423,6 +1423,7 @@ pub(crate) fn list(
                     .collect(),
                 folder: folder.display().to_string(),
                 name,
+                team: None,
             }
         })
         .collect();

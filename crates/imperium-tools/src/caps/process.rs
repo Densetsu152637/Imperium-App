@@ -189,6 +189,7 @@ pub struct Supervised {
     /// The unit's own answer, which can still turn to yes after `finished` said no.
     tree: Option<TreeExit>,
     stop: tokio::sync::mpsc::UnboundedSender<()>,
+    unit: Option<imperium_limits::UnitHandle>,
 }
 
 /// A started [`Supervised`] process and its standard streams (those piped by [`SpawnIo`]).
@@ -240,6 +241,21 @@ impl Supervised {
     #[must_use]
     pub fn watch(&self) -> EndWatch {
         EndWatch(self.ended.clone())
+    }
+
+    /// Suspends the whole tree; `false` when it has no unit or cannot be confirmed suspended
+    /// (see [`imperium_limits::UnitHandle::freeze`]).
+    #[must_use]
+    pub fn freeze(&self) -> bool {
+        self.unit
+            .as_ref()
+            .is_some_and(imperium_limits::UnitHandle::freeze)
+    }
+
+    pub fn thaw(&self) {
+        if let Some(unit) = &self.unit {
+            unit.thaw();
+        }
     }
 
     /// Stops the whole tree. [`Supervised::ended`] then says [`Ended::Stopped`], unless a cap or
@@ -317,7 +333,8 @@ pub fn start_supervised(
     let stdout = capped.stdout.take();
     let stderr = capped.stderr.take();
     let id = capped.id();
-    let in_unit = capped.handle().is_some();
+    let unit = capped.handle();
+    let in_unit = unit.is_some();
     let tree = capped.tree_exit();
     let (ended_tx, ended_rx) = tokio::sync::watch::channel(None);
     let (finished_tx, finished) = tokio::sync::watch::channel(None);
@@ -362,6 +379,7 @@ pub fn start_supervised(
             finished,
             tree,
             stop: stop_tx,
+            unit,
         },
     })
 }
@@ -383,6 +401,7 @@ mod tests {
             finished,
             tree: None,
             stop,
+            unit: None,
         };
         confirmed.send(Some(false)).unwrap();
         tokio::time::timeout(Duration::from_secs(1), process.completion())

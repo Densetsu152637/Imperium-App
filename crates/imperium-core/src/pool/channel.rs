@@ -1,12 +1,17 @@
 //! The connection between two paired computers: a Noise session inside one WebSocket. It says
-//! that both are there, and that a right was taken back. A message is data for this module alone;
-//! none of it reaches the daemon's dispatcher.
+//! that both are there, what the one that takes work reports of itself and where it listens, and
+//! that a right was taken back; one the pool listener opened also carries the other computer's
+//! requests to a [`Desk`]. A message is data for the pool alone; none of it reaches the daemon's
+//! dispatcher, and a frame that is not one of [`Message`] (a call of the daemon's protocol, say)
+//! ends the channel unanswered.
 
 use std::future::Future;
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use axum::extract::ws::{self, WebSocket};
 use futures_util::{SinkExt, StreamExt};
+use imperium_protocol::methods::PoolWorkerReport;
 use imperium_remote_proto::noise::Channel;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
@@ -16,17 +21,22 @@ use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::{WebSocketStream, tungstenite};
 
 use super::TELL;
+use super::desk::{Desk, notice};
+use super::requests::{Outbox, outgoing};
 
 /// How often each side says it is there.
-const PING: Duration = Duration::from_secs(10);
-/// How long a side may say nothing before the channel is given up.
-const IDLE: Duration = Duration::from_secs(30);
+pub(super) const BEAT: Duration = Duration::from_secs(10);
+/// How many of the other side's beats may be missed in a row before the channel is given up.
+const MAX_MISSED: u32 = 3;
 
 /// The connecting side's WebSocket.
 pub(super) type Client = WebSocketStream<TlsStream<TcpStream>>;
 
 /// One WebSocket's binary messages, on either side of it.
 pub(super) trait Frames: Send + 'static {
+    /// Whether the frames travel through the internet relay and not the local network.
+    #[cfg(feature = "pool-relay")]
+    const OVER_RELAY: bool = false;
     /// Whether the frame was sent.
     fn send_frame(&mut self, frame: Vec<u8>) -> impl Future<Output = bool> + Send;
     /// The next frame, `None` when the connection ended or sent anything else.
@@ -73,16 +83,42 @@ pub(super) enum Message {
     /// The connecting computer, first of all.
     Hello {
         name: String,
+        /// Its relay key, hex, when it pools through the relay.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay_key: Option<String>,
     },
     /// The answer: the pairing is recorded.
     Paired {
         name: String,
+        /// A ticket to reach this computer through the relay, hex.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay_ticket: Option<String>,
     },
-    Ping,
+    /// The sender is there. Its beats count up from 1 on each channel.
+    Beat { seq: u64 },
+    /// The answer to that beat, sent at once: both directions work.
+    Ack { seq: u64 },
+    /// Only from the computer that takes work: its hardware, models, load and availability.
+    Report(Box<PoolWorkerReport>),
+    /// Only from the computer that takes work: where it listens now.
+    Addresses { addresses: Vec<SocketAddr> },
     /// The sender took back the right this channel stands for.
     Revoked,
     /// The answer: the receiver dropped its half.
     Dropped,
+    /// A JSON-RPC message: a request to the side that takes work, or its answer or notice.
+    Rpc { message: serde_json::Value },
+}
+
+/// What a message told, for whoever holds the channel.
+#[derive(Debug)]
+pub(super) enum News {
+    /// The other side is there.
+    Heard,
+    /// It answered this side's latest beat after this long.
+    RoundTrip(Duration),
+    Report(Box<PoolWorkerReport>),
+    Addresses(Vec<SocketAddr>),
 }
 
 /// A WebSocket with the Noise session in it.
@@ -147,6 +183,8 @@ pub(super) enum End {
     Revoked,
     RevokedByPeer,
     Replaced,
+    /// The other side missed [`MAX_MISSED`] beats.
+    Silent,
     Lost,
 }
 
@@ -155,7 +193,8 @@ impl End {
         match self {
             End::Revoked => "revoked here",
             End::RevokedByPeer => "revoked by the other computer",
-            End::Replaced => "replaced by a new pairing",
+            End::Replaced => "closed here: replaced by a newer connection, or worker mode is off",
+            End::Silent => "the other computer missed 3 beats",
             End::Lost => "the connection ended",
         }
     }
@@ -179,14 +218,24 @@ pub(super) async fn tell_revoked<S: Frames>(
 /// Holds `link` open until `closing` says to close it, the other side does, or it falls silent.
 /// It is closed when this returns. `drop_half` runs when the other side takes the right back, and
 /// says whether this side's half is gone for good, which is what the other side is then told.
+/// Requests are answered by `desk`; on a channel without one, a request ends it.
+/// `listening` says where this computer takes connections, which the other side is told on a beat
+/// when it changed. `news` gets what the other side says and answers whether it may say that.
 pub(super) async fn hold<S: Frames>(
     mut link: Link<S>,
     mut closing: oneshot::Receiver<oneshot::Sender<bool>>,
     drop_half: impl FnOnce() -> bool + Send,
+    mut desk: Option<Desk>,
+    mut outbox: Option<Outbox>,
+    mut listening: impl FnMut() -> Vec<SocketAddr> + Send,
+    mut news: impl FnMut(News) -> bool + Send,
 ) -> End {
-    let mut ping = tokio::time::interval(PING);
-    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut beat = tokio::time::interval(BEAT);
+    beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut heard = Instant::now();
+    let (mut last_seq, mut last_sent) = (0, heard);
+    let mut told_addresses = Vec::new();
+    let mut told_report = None;
     loop {
         tokio::select! {
             biased;
@@ -199,18 +248,83 @@ pub(super) async fn hold<S: Frames>(
                 let _ = answer.send(told);
                 return End::Revoked;
             }
-            message = timeout_at(heard + IDLE, link.hear()) => match message {
-                Ok(Some(Message::Ping)) => heard = Instant::now(),
-                Ok(Some(Message::Revoked)) => {
-                    if drop_half() {
-                        link.say(&Message::Dropped).await;
-                    }
-                    return End::RevokedByPeer;
+            // Before the messages, so that a flood of them cannot keep this side from beating.
+            _ = beat.tick() => {
+                last_seq += 1;
+                last_sent = Instant::now();
+                if !link.say(&Message::Beat { seq: last_seq }).await {
+                    return End::Lost;
                 }
-                _ => return End::Lost,
-            },
-            _ = ping.tick() => {
-                if !link.say(&Message::Ping).await {
+                // On connect, then whenever it changed.
+                if let Some(report) = desk.as_ref().and_then(Desk::report)
+                    && told_report.as_ref() != Some(&report)
+                {
+                    told_report = Some(report.clone());
+                    if !link.say(&Message::Report(Box::new(report))).await {
+                        return End::Lost;
+                    }
+                }
+                let addresses = listening();
+                if !addresses.is_empty() && addresses != told_addresses {
+                    told_addresses.clone_from(&addresses);
+                    if !link.say(&Message::Addresses { addresses }).await {
+                        return End::Lost;
+                    }
+                }
+            }
+            message = timeout_at(heard + BEAT * MAX_MISSED, link.hear()) => {
+                let told = match message {
+                    Err(_) => return End::Silent,
+                    Ok(Some(Message::Beat { seq })) => {
+                        if !link.say(&Message::Ack { seq }).await {
+                            return End::Lost;
+                        }
+                        News::Heard
+                    }
+                    Ok(Some(Message::Ack { seq })) if seq == last_seq => {
+                        News::RoundTrip(last_sent.elapsed())
+                    }
+                    // A late answer to an earlier beat.
+                    Ok(Some(Message::Ack { seq })) if seq < last_seq => News::Heard,
+                    Ok(Some(Message::Report(report))) => News::Report(report),
+                    Ok(Some(Message::Addresses { addresses })) => News::Addresses(addresses),
+                    Ok(Some(Message::Rpc { message })) => {
+                        if let Some(desk) = &mut desk {
+                            if !desk.calls.take(&message) {
+                                let message = desk.answer(message);
+                                if !link.say(&Message::Rpc { message }).await {
+                                    return End::Lost;
+                                }
+                            }
+                        } else if !outbox.as_ref().is_some_and(|outbox| outbox.route(message)) {
+                            // Only replies to this side's requests: it takes none itself.
+                            return End::Lost;
+                        }
+                        News::Heard
+                    }
+                    Ok(Some(Message::Revoked)) => {
+                        if drop_half() {
+                            link.say(&Message::Dropped).await;
+                        }
+                        return End::RevokedByPeer;
+                    }
+                    _ => return End::Lost,
+                };
+                if !news(told) {
+                    return End::Lost;
+                }
+                heard = Instant::now();
+                if let Some(desk) = &desk {
+                    desk.calls.renew();
+                }
+            }
+            message = notice(&mut desk) => {
+                if !link.say(&Message::Rpc { message }).await {
+                    return End::Lost;
+                }
+            }
+            message = outgoing(&mut outbox) => {
+                if !link.say(&Message::Rpc { message }).await {
                     return End::Lost;
                 }
             }

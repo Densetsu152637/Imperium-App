@@ -212,6 +212,10 @@ impl SecretStore for DirectorySecrets {
         true
     }
 
+    fn kept_inside(&self, folder: &std::path::Path) -> bool {
+        self.dir.starts_with(folder)
+    }
+
     fn stored_names(&self) -> Result<Option<Vec<SecretName>>, SecretError> {
         let unlisted = |error: std::io::Error| SecretError::Unusable {
             name: self.dir.display().to_string(),

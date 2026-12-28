@@ -5,7 +5,7 @@ import { useEffect } from "react";
 
 import { sessionTitle } from "@imperium/client";
 
-import { isAttachedDaemon, userCaller } from "../../daemon/userCall";
+import { isAttachedDaemon, userCaller, wideningCaller } from "../../daemon/userCall";
 import { environmentById } from "../../environments/byId";
 import { EnvironmentWindow } from "../../environments/EnvironmentWindow";
 import { ModelBrowser } from "../../models/browser/ModelBrowser";
@@ -16,6 +16,7 @@ import { MoveSessionDialog } from "../../panels/MoveSessionDialog";
 import { projectOf, sortEnvironments } from "../../panels/NavigationPanels";
 import { MergeDialog } from "../../sessions/MergeDialog";
 import { focusRow, moveTargets } from "../../sessions/moveSession";
+import { ForkDialog, ImportDialog, ShareDialog } from "../../sessions/SharingDialog";
 import { FirstUseTips } from "../../tour/FirstUseTips";
 import { Tour } from "../../tour/Tour";
 import { daemonKey } from "../../shared/ConnectionBanner";
@@ -48,6 +49,32 @@ function MoveDialog({ app }: DialogsProps) {
   );
 }
 
+/** The share, import or fork dialog, while one is asked for on the connected daemon. */
+function SharingDialogs({ app }: DialogsProps) {
+  const { client, store, envs, overlays } = app.state;
+  const { sharing, setSharing } = overlays;
+  if (!sharing || sharing.client !== client) return null;
+  const session = store.sessions[sharing.sessionId];
+  const close = () => setSharing(null);
+  const call = <Result,>(method: string, params: unknown) => wideningCaller(sharing.client).call<Result>(method, params);
+  const remote = sharing.client.daemon?.server === true;
+  // A server's files are not this computer's, so a bundle cannot be picked for it here.
+  if (sharing.kind === "import") return remote ? null : <ImportDialog call={call} onClose={close} />;
+  if (!session) return null;
+  if (sharing.kind === "share") {
+    return <ShareDialog key={sharing.sessionId} title={sessionTitle(session)} sessionId={sharing.sessionId} remote={remote} call={call} onClose={close} />;
+  }
+  return (
+    <ForkDialog
+      key={sharing.sessionId}
+      title={sessionTitle(session)}
+      environments={sortEnvironments(envs.environments)}
+      onFork={(environmentId, repositories) => app.actions.forkImported(sharing.sessionId, environmentId, repositories)}
+      onClose={close}
+    />
+  );
+}
+
 /** The merge dialog, the tour and its tips, and the move and delete confirmations. */
 export function SessionDialogs({ app }: DialogsProps) {
   const { state, actions, approvalsWaiting } = app;
@@ -76,8 +103,9 @@ export function SessionDialogs({ app }: DialogsProps) {
       )}
       {/* Tips point at features in use, so none shows over a window whose daemon is away (F-13). */}
       {!touring && !isDetached && client && <FirstUseTips settings={settings} changeSettings={changeSettings} />}
-      {touring && <Tour hold={approvalsWaiting && tourAuto} onEnd={endTour} />}
+      {touring && <Tour client={state.client} hold={approvalsWaiting && tourAuto} onEnd={endTour} />}
       <MoveDialog app={app} />
+      <SharingDialogs app={app} />
       {state.client && state.client.daemon?.server !== true && deleting && sessions[deleting] && (
         <DeleteSessionDialog
           key={deleting}
@@ -159,6 +187,9 @@ export function EnvironmentDialog({ app }: DialogsProps) {
       environment={environmentById(environments, envWindow.id)}
       client={client}
       confirmDelete={envWindow.confirmDelete}
+      section={envWindow.section}
+      agentId={envWindow.agentId}
+      sessionOf={(id) => app.state.store.allSessions.find((session) => session.summary.session_id === id)}
       onSaved={(env) => {
         const isNew = !environments.some((e) => e.id === env.id);
         replaceEnvironment(env);

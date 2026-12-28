@@ -3,7 +3,7 @@
 Persona: developer following an agent's work; mouse and screen-reader passes.
 Goal: understand what the agent thought, which tools it ran with what result, its plan, and why a turn failed, without drowning in detail.
 Entry state: a session with a long turn that includes reasoning, 6+ tool calls (reads, a failed command, an edit), a plan, and one failed turn later.
-Preconditions: F-DEV or the fake daemon `live(sessionId)`. Settings -> Chat defaults.
+Preconditions: F-DEV or the fake daemon `live(sessionId)`. Settings -> General defaults.
 Replaces: none.
 
 Steps
@@ -13,6 +13,7 @@ Steps
 | 3 | Tool groups | Consecutive tool calls | One summary line per group (for example "Read 3 files, ran 1 command") with the current call's summary while running; open the group with a click or Enter to list its calls |
 | 4 | One call | Open a call | Icon states "running", "succeeded" or "failed" (accessible names); body shows "Arguments" and "Result"; long text is cut with "Show more" |
 | 5 | Failed tool | Open the failed command | Marked failed with its output; the agent's next message addresses it |
+| 6a | Tasks | With task scopes on, open "Tasks" under the plan | Each task shows its title, state and size; "Recall" shows the stored text as plain text to the user only, and "Pin" keeps it in the conversation. With task scopes off nothing is shown |
 | 6 | Plan | When the agent keeps a plan | A plan view above the conversation lists steps with their states and updates as steps finish |
 | 7 | Waiting line | While waiting on a model or queue | Line with "Model: <name>", elapsed time and Stop/Resume actions (SES-06) |
 | 8 | Failed turn | Force a failure (kill the endpoint) | An entry titled "Turn failed" with the daemon's reason and what to do; the status badge says "Needs attention"; a notification if enabled |

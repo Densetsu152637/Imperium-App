@@ -167,6 +167,15 @@ pub mod codes {
     /// by other names.
     /// `-32011` and `-32012` are kept for other changes.
     pub const USER_ONLY_SETTING: i32 = -32013;
+    /// Between two computers of the machine pool: the worker takes no work now; `data` is
+    /// `{reason}`, a `PoolUnavailable`.
+    pub const POOL_UNAVAILABLE: i32 = -32014;
+    /// A speech request to another computer has no recorded consent; `data` is
+    /// `{endpoint, host, kind}`.
+    pub const VOICE_CONSENT_REQUIRED: i32 = -32015;
+    /// Local dictation lacks the server or a model; `data` is `{name, source, bytes, model}`
+    /// (`model` null for the server). Nothing was fetched.
+    pub const VOICE_NEEDS_INSTALL: i32 = -32017;
 }
 
 /// The `feature` of an [`codes::UNAVAILABLE_ON_SERVER`] error: what a server refuses.

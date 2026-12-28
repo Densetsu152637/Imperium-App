@@ -6,6 +6,8 @@ handle comes from `OpenProcess` on the new PID; `subprocess.Popen` holds its own
 whole life of the worker, so that PID cannot be reused meanwhile. The job has:
 
 - `JOB_OBJECT_LIMIT_PROCESS_MEMORY`: committed memory;
+- `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` of 1: the worker can start no process;
+- UI restrictions: no clipboard, desktop, settings or other processes' window handles;
 - `JOB_OBJECT_LIMIT_PROCESS_TIME`: user-mode CPU time. Windows checks this limit only
   "periodically" (its documentation gives no period; on CI runners a 2 s limit took 4 to 9 s to
   act), and it does not count kernel time. So it is the hard backstop, and the front's 50 ms
@@ -31,7 +33,12 @@ import sys
 from ctypes import wintypes
 
 JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9
+JOB_OBJECT_BASIC_UI_RESTRICTIONS_CLASS = 4
+# Handles of other processes, clipboard (read, write), system and display settings, global
+# atoms, desktops and signing out.
+UI_RESTRICTIONS = 0xFF
 LIMIT_PROCESS_TIME = 0x0002
+LIMIT_ACTIVE_PROCESS = 0x0008
 LIMIT_PROCESS_MEMORY = 0x0100
 LIMIT_JOB_MEMORY = 0x0200
 LIMIT_DIE_ON_UNHANDLED_EXCEPTION = 0x0400
@@ -39,6 +46,7 @@ LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 # Terminate, VM read, set quota, suspend and resume, query.
 PROCESS_ACCESS = 0x0001 | 0x0010 | 0x0100 | 0x0800 | 0x1000
 CREATE_SUSPENDED = 0x00000004
+DETACHED_PROCESS = 0x00000008  # no console, so no console host to start
 TICKS_PER_SECOND = 10_000_000  # FILETIME and the time limits count 100 ns ticks
 WARM_UP_CPU_SECONDS = 30  # allowance before arming: SymPy's import and the warm-up
 WARM_UP_MEMORY = 512 * 1024 * 1024
@@ -135,6 +143,8 @@ def set_limits(job, flags: int, cpu_ticks: int, process_memory: int, job_memory:
     info = ExtendedLimits()
     info.BasicLimitInformation.LimitFlags = flags
     info.BasicLimitInformation.PerProcessUserTimeLimit = cpu_ticks
+    if flags & LIMIT_ACTIVE_PROCESS:
+        info.BasicLimitInformation.ActiveProcessLimit = 1
     info.ProcessMemoryLimit = process_memory
     info.JobMemoryLimit = job_memory
     check(
@@ -147,11 +157,24 @@ def set_limits(job, flags: int, cpu_ticks: int, process_memory: int, job_memory:
     )
 
 
+def restrict_ui(job) -> None:
+    restrictions = wintypes.DWORD(UI_RESTRICTIONS)
+    check(
+        KERNEL32.SetInformationJobObject(
+            job,
+            JOB_OBJECT_BASIC_UI_RESTRICTIONS_CLASS,
+            ctypes.byref(restrictions),
+            ctypes.sizeof(restrictions),
+        )
+    )
+
+
 class WorkerJob:
     """One worker's job and process handle, from its start until the front has its status."""
 
     FLAGS = (
         LIMIT_PROCESS_TIME
+        | LIMIT_ACTIVE_PROCESS
         | LIMIT_PROCESS_MEMORY
         | LIMIT_KILL_ON_JOB_CLOSE
         | LIMIT_DIE_ON_UNHANDLED_EXCEPTION
@@ -167,6 +190,7 @@ class WorkerJob:
         try:
             check(self.process)
             set_limits(self.job, self.FLAGS, self.cpu_limit, self.memory_limit)
+            restrict_ui(self.job)
             check(KERNEL32.AssignProcessToJobObject(self.job, self.process))
         except OSError:
             self.close()

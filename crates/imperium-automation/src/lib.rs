@@ -4,6 +4,7 @@
 #![warn(unreachable_pub)]
 
 pub mod cron;
+pub mod due;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,8 @@ use chrono::{DateTime, Duration, Local, NaiveDateTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
 pub use cron::Cron;
+pub use due::{Catchup, Timed, catch_up, due_between, jittered, next_of, zone};
+pub use jiff::tz::TimeZone as Zone;
 
 /// When a schedule fires.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +130,19 @@ pub struct RunRecord {
     pub summary: String,
     #[serde(default)]
     pub session_id: Option<String>,
+    /// Where a message to an agent went; `None` for other runs and records written before.
+    #[serde(default)]
+    pub outcome: Option<RunOutcome>,
+}
+
+/// Where a schedule's message to an agent went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunOutcome {
+    Delivered,
+    /// Kept for a stopped or paused agent.
+    Held,
+    NotDelivered,
 }
 
 /// Past runs per schedule id, kept in a JSON file so missed runs can be found after a restart.
@@ -151,6 +167,13 @@ impl History {
 
     pub fn last(&self, id: &str) -> Option<&RunRecord> {
         self.records.get(id)
+    }
+
+    /// The last run of every schedule.
+    pub fn records(&self) -> impl Iterator<Item = (&str, &RunRecord)> {
+        self.records
+            .iter()
+            .map(|(id, record)| (id.as_str(), record))
     }
 
     /// Records a run and writes the file.
@@ -232,6 +255,7 @@ mod tests {
             at: time("2026-11-07 08:00"),
             ok: true,
             summary: "done".into(),
+            outcome: None,
             session_id: Some("s1".into()),
         };
         history.record("triage", record.clone()).unwrap();

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { loadRegistry } from './hosts/lib/registry.mjs';
 import { frontmatterObject } from './hosts/lib/frontmatter.mjs';
 import { renderPackage } from './hosts/lib/pack.mjs';
+import { isMain } from './hooks/lib/hook-io.mjs';
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_TIERS = ['economy', 'specialist'];
@@ -130,8 +131,8 @@ export function parseArgs(args, defaultRoot = DEFAULT_ROOT) {
   return host ? { write, root, host } : { write, root };
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+const invoked = isMain(import.meta.url);
+if (invoked) {
   const parsed = parseArgs(process.argv.slice(2));
   if (parsed.error) {
     console.error(`${parsed.error}\n${USAGE}`);

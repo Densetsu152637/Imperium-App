@@ -13,7 +13,7 @@ fn consul_reviews_the_h2_plan_on_ratio_host() {
     );
     let program = consul();
     assert_eq!(program.name, "user:consul");
-    assert_eq!(program.version.as_deref(), Some("0.1.0"));
+    assert_eq!(program.version.as_deref(), Some("0.2.0"));
     assert_eq!(program.hash.len(), 64);
     let outcome = run(&host, &program, &h2_plan_message());
     // What Consul asked for and the call went without is said, and nothing else is: its
@@ -180,6 +180,7 @@ fn every_engine_operation_of_consuls_program_is_answered() {
         "eval.metric",
         "eval.is_headless",
         "tools.has",
+        "model.current",
         "model.window",
         "model.resolve",
         "meta.setting",
@@ -226,4 +227,55 @@ fn every_engine_operation_of_consuls_program_is_answered() {
     };
     let refused = ratio::block_on(Arc::clone(&host).call_tool(frame, effect(&cancel), call));
     assert!(matches!(refused, Err(HostError::Unsupported { .. })));
+}
+
+/// `model.current` is the card of the frame's model. Consul runs its methods side by side only
+/// when that card gives a window.
+#[test]
+fn model_current_is_the_card_of_the_frames_model() {
+    let rt = runtime();
+    let (client, _) = scripted(consul_reply);
+    let unknown = Card {
+        window: None,
+        ..local_card()
+    };
+    let host = host_with(
+        &rt,
+        session_scope(),
+        vec![
+            entry("princeps", client.clone(), Location::Local, local_card()),
+            entry("critic", client, Location::Local, unknown),
+        ],
+    );
+    let cancel = CancelToken::new();
+    let current = |named: Option<&str>| {
+        let mut frame = root_frame(&session_scope());
+        if let Some(named) = named {
+            let settings = ratio::frame::Settings {
+                model: Some(Value::text(named)),
+                ..Default::default()
+            };
+            frame.settings = Arc::new(settings);
+        }
+        ratio::block_on(Arc::clone(&host).operate(
+            frame,
+            effect(&cancel),
+            op("model.current", Vec::new()),
+        ))
+        .expect("`model.current` is answered")
+    };
+    let id = |card: &Value| {
+        card.field("id")
+            .and_then(|v| v.as_text().map(str::to_owned))
+    };
+    let window = |card: &Value| card.field("window").expect("a card has `window`");
+
+    let known = current(None);
+    assert_eq!(id(&known).as_deref(), Some("princeps-model"));
+    // `Option<Int>`: the window itself when known.
+    assert_eq!(window(&known).as_int(), Some(32_768));
+
+    let other = current(Some("critic"));
+    assert_eq!(id(&other).as_deref(), Some("critic-model"));
+    assert!(window(&other).is_none(), "an unknown window is `none`");
 }

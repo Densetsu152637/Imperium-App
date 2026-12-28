@@ -8,6 +8,8 @@ use imperium_config::Paths;
 
 use crate::{changes, settings};
 
+mod sharing;
+
 #[derive(Debug, Subcommand)]
 pub(crate) enum ConfigCommand {
     /// Show a setting's effective value and which layer set it.
@@ -37,6 +39,19 @@ pub(crate) enum ConfigCommand {
     /// List the changes agents made to the app config (model cards, installed and removed
     /// mods, plugins, and skills), newest first.
     Changes,
+    /// Write your shareable settings as text.
+    Export {
+        #[arg(short = 'o', long, value_name = "FILE")]
+        output: Option<std::path::PathBuf>,
+    },
+    /// Turn exported settings into proposals for you to accept.
+    Import { file: std::path::PathBuf },
+    /// List the proposals waiting for your yes.
+    Proposals,
+    /// Accept a proposal.
+    Accept { id: String },
+    /// Decline a proposal.
+    Decline { id: String },
     /// Undo a change listed by `imperium config changes`.
     Undo { id: u64 },
 }
@@ -49,6 +64,11 @@ pub(crate) fn run(command: ConfigCommand) -> anyhow::Result<()> {
         ConfigCommand::Unset { key } => settings::unset(&key),
         ConfigCommand::Changes => changes::list(),
         ConfigCommand::Undo { id } => changes::undo(id),
+        ConfigCommand::Export { output } => sharing::export(output),
+        ConfigCommand::Import { file } => sharing::import(&file),
+        ConfigCommand::Proposals => sharing::proposals(),
+        ConfigCommand::Accept { id } => sharing::accept(id),
+        ConfigCommand::Decline { id } => sharing::decline(id),
     }
 }
 
@@ -67,6 +87,15 @@ fn explain(key: &str, project: Option<PathBuf>) -> anyhow::Result<()> {
         }
         for line in &narrowed.refused {
             println!("project file refused: {line}");
+        }
+    }
+    // `explain` is how a refused setting is traced, so it answers when the settings are invalid too.
+    if let Ok(settings) = config.settings()
+        && let Some(team) = imperium_config::team_explain(paths.config_dir(), &settings, key)
+    {
+        println!("{team}");
+        if config.explain(key).is_none() {
+            return Ok(());
         }
     }
     let Some(explained) = config.explain(key) else {

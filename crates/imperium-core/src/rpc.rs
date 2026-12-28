@@ -7,14 +7,20 @@ use std::sync::Arc;
 use base64::Engine;
 use imperium_engine::{QueueError, Session, SwitchError};
 use imperium_protocol::agents::{
-    EnvironmentAgentCreate, EnvironmentAgentCreateParams, EnvironmentAgentCreated,
-    EnvironmentAgentDelete, EnvironmentAgentList, EnvironmentAgentListParams,
-    EnvironmentAgentListResult, EnvironmentAgentRef, EnvironmentAgentUpdate,
-    EnvironmentAgentUpdateParams,
+    AgentActivityParams, AgentActivityResult, AgentFreshConversationParams, AgentItemParams,
+    AgentNoteDecideParams, AgentNoteWriteParams, AgentNotes, AgentPauseResult,
+    EnvironmentAgentActivity, EnvironmentAgentCreate, EnvironmentAgentCreateParams,
+    EnvironmentAgentCreated, EnvironmentAgentDelete, EnvironmentAgentFreshConversation,
+    EnvironmentAgentItemContinue, EnvironmentAgentItemDiscard, EnvironmentAgentList,
+    EnvironmentAgentListParams, EnvironmentAgentListResult, EnvironmentAgentNoteDecide,
+    EnvironmentAgentNoteWrite, EnvironmentAgentNotes, EnvironmentAgentNotesClear,
+    EnvironmentAgentPause, EnvironmentAgentRef, EnvironmentAgentRestart, EnvironmentAgentRestore,
+    EnvironmentAgentResume, EnvironmentAgentUpdate, EnvironmentAgentUpdateParams, NoteProposal,
 };
 use imperium_protocol::budgets::{BudgetsGet, BudgetsGetParams, BudgetsSet, BudgetsUsage};
 use imperium_protocol::initiative::{
-    InitiativeDismiss, InitiativeGet, InitiativeReview, InitiativeStart,
+    InitiativeDismiss, InitiativeGet, InitiativeReview, InitiativeStart, NoticeKind, NoticesList,
+    NoticesListParams, NoticesListResult, NoticesMarkRead, NoticesMarkReadParams,
 };
 use imperium_protocol::jsonrpc::{ErrorObject, Request, RequestId, Response, codes};
 use imperium_protocol::methods::{
@@ -28,9 +34,11 @@ use imperium_protocol::methods::{
     Ping, PingParams, PingResult, ProjectAgentRow, ProjectList, ProjectListParams,
     ProjectListResult, ProjectMessage, ProjectMessageParams, ProjectMessageResult, ScheduleList,
     ScheduleListParams, ScheduleListResult, ScheduleRun, ScheduleRunParams, ScheduleRunResult,
-    SessionAnswer, SessionAnswerParams, SessionCreate, SessionCreateParams, SessionCreateResult,
-    SessionDelete, SessionDeleteParams, SessionErase, SessionEraseParams, SessionExport,
-    SessionExportParams, SessionList, SessionListParams, SessionListResult, SessionRespond,
+    SessionAnswer, SessionAnswerParams, SessionBundle, SessionBundleParams, SessionBundleRead,
+    SessionBundleReadParams, SessionBundleRemove, SessionBundleRemoveParams, SessionCreate,
+    SessionCreateParams, SessionCreateResult, SessionDelete, SessionDeleteParams, SessionErase,
+    SessionEraseParams, SessionExport, SessionExportParams, SessionList, SessionListParams,
+    SessionListResult, SessionPlanReviewRespond, SessionPlanReviewRespondParams, SessionRespond,
     SessionRespondParams, SessionRunTool, SessionRunToolParams, SessionRunToolResult,
     SessionSearch, SessionSearchParams, SessionSend, SessionSendParams, SessionSubscribe,
     SessionSubscribeParams, SessionSubscribeResult, SessionToolResult, SessionToolResultParams,
@@ -38,6 +46,9 @@ use imperium_protocol::methods::{
     ShutdownParams, ShutdownResult,
 };
 use imperium_protocol::methods::{ApiGet, ApiGetParams, ApiSet, ApiToken};
+use imperium_protocol::methods::{
+    DaemonAutostartGet, DaemonAutostartGetParams, DaemonAutostartSet, DaemonAutostartSetParams,
+};
 use imperium_protocol::methods::{
     EventsSubscribe, EventsSubscribeParams, EventsUnsubscribe, EventsUnsubscribeParams,
 };
@@ -53,11 +64,14 @@ use imperium_protocol::methods::{
 use imperium_protocol::methods::{
     SessionEvalCreate, SessionEvalCreateParams, SessionEvalResult, SessionPromptPreview,
 };
+use imperium_protocol::methods::{SystemHandoff, SystemHandoffParams, SystemHandoffResult};
 use imperium_protocol::methods::{
     SystemLease, SystemLeaseParams, SystemLeaseResult, SystemLifetime, SystemLifetimeParams,
 };
 use imperium_protocol::permissions::{
-    PermissionsAddRule, PermissionsGet, PermissionsGetParams, PermissionsSet,
+    PermissionsAddRule, PermissionsApproveBlock, PermissionsApproveBlockResult, PermissionsBlocks,
+    PermissionsBlocksResult, PermissionsGet, PermissionsGetParams, PermissionsScopedGet,
+    PermissionsScopedSet, PermissionsSet,
 };
 use imperium_protocol::session::AgentEvent;
 use imperium_protocol::{PROTOCOL_VERSION, ProtocolVersion};
@@ -69,7 +83,9 @@ use crate::environments::EnvironmentError;
 use crate::state::{CreateError, DaemonState, SessionOptions};
 use imperium_engine::ModelError;
 use imperium_protocol::methods::{
-    BuiltinCommand, SessionAttach, SessionBuiltin, SessionFiles, SessionInit, VoiceTranscribe,
+    BuiltinCommand, SessionAttach, SessionBuiltin, SessionFiles, SessionInit, VoiceConsentGrant,
+    VoiceConsentList, VoiceConsentListResult, VoiceConsentRevoke, VoiceSpeak, VoiceStatus,
+    VoiceStop, VoiceTarget, VoiceTranscribe, VoiceVoices,
 };
 use imperium_protocol::methods::{
     ConfigChanges, ConfigChangesParams, ConfigChangesResult, ConfigDescribe, ConfigDescribeParams,
@@ -78,9 +94,10 @@ use imperium_protocol::methods::{
 };
 use imperium_protocol::methods::{
     EnvironmentAddFolder, EnvironmentConfigGet, EnvironmentCreate, EnvironmentCreateParams,
-    EnvironmentDelete, EnvironmentFolderParams, EnvironmentList, EnvironmentListParams,
-    EnvironmentRef, EnvironmentRemoveFolder, EnvironmentRequestFolder, EnvironmentRequestMemory,
-    EnvironmentTestRuntime, EnvironmentUpdate, EnvironmentUpdateParams,
+    EnvironmentDelete, EnvironmentDeleteParams, EnvironmentDeletePreview, EnvironmentFolderParams,
+    EnvironmentList, EnvironmentListParams, EnvironmentRef, EnvironmentRemoveFolder,
+    EnvironmentRequestFolder, EnvironmentRequestMemory, EnvironmentTestRuntime, EnvironmentUpdate,
+    EnvironmentUpdateParams,
 };
 use imperium_protocol::methods::{
     HfCard, HfFiles, HfSearch, ModelDownload, ModelDownloadCancel, ModelDownloadCancelParams,
@@ -109,6 +126,7 @@ use imperium_protocol::methods::{
 use imperium_protocol::methods::{
     ModelConfig, ModelConfigParams, ModelSetConfig, ModelSetConfigParams,
 };
+use imperium_protocol::methods::{ModelHouse, ModelInstallHouse};
 use imperium_protocol::methods::{
     ModelTune, ModelTuneCancel, ModelTuneCancelParams, ModelTuneCancelResult, ModelTuneStatus,
 };
@@ -148,26 +166,40 @@ mod caller_key_tests;
 mod cloud;
 #[cfg(test)]
 mod gate_tests;
+mod scope_events;
 #[cfg(any(test, feature = "testing"))]
 pub use access::treat_every_caller_as_the_user_for_tests;
 pub(crate) use sessions::widening_permissions;
+mod cas;
 mod config;
 mod connectors;
+mod declassify;
 #[cfg(test)]
 mod envelope_tests;
 mod environments;
 pub(crate) mod errors;
 mod files;
+mod handover;
 mod harnesses;
+mod lang;
 mod local_search;
+mod lookup;
+mod media;
+mod memory;
 mod models;
 mod pets;
+mod phone_gate;
 mod policy;
+#[cfg(feature = "pool")]
+mod pool;
 mod pull_requests;
 mod schedules;
 mod sessions;
 mod system;
 mod terminal;
+#[cfg(test)]
+mod workflow_start_tests;
+mod workflows;
 mod worktrees;
 use errors::*;
 #[cfg(feature = "testing")]
@@ -249,8 +281,14 @@ pub struct Connection {
     handshake_done: bool,
     /// For a paired phone: the only methods it may call.
     allowed: Option<Vec<&'static str>>,
+    /// The paired phone's id, for the log.
+    pub(crate) device: Option<String>,
     /// What the client called itself in the handshake.
     client_name: Option<String>,
+    /// The protocol the client named in the handshake: it decides which events it is sent.
+    client_protocol: Option<ProtocolVersion>,
+    /// The protocol minor the client named in the handshake.
+    client_minor: u32,
     /// The evaluation sessions this connection made (a prompt preview's too, while it runs):
     /// deleted when it ends.
     eval_sessions: Arc<EvalSessions>,
@@ -260,12 +298,16 @@ pub struct Connection {
     /// The process id the daemon is judged by when a caller must be a person's own process
     /// (its own, outside a test).
     daemon_pid: u32,
+    /// The connection came in on the remote TLS listener, with its token.
+    remote_tls: bool,
     /// The identity of the other end of a local-socket connection, for plugin approvals.
     identity: Option<Arc<crate::app_identity::Peer>>,
     /// The plugin-approval challenges issued to this connection and not yet answered.
     challenges: crate::app_identity::Challenges,
     /// The auto-merge challenges issued to this connection and not yet answered.
     auto_merge_challenges: crate::automerge::Challenges,
+    /// The declassification challenges issued to this connection and not yet answered.
+    declassify_challenges: declassify::Challenges,
     /// Set by a test that stands in for the desktop app: the connection counts as the app.
     #[cfg(feature = "testing")]
     desktop_app_for_tests: bool,
@@ -288,6 +330,8 @@ pub struct Connection {
     /// The sessions this connection created with `session.create`: a caller that is not the
     /// user may archive these (ending work it started itself), and no other.
     created_sessions: std::collections::HashSet<String>,
+    /// The chunked uploads this connection has open; their part files go with it.
+    uploads: crate::attachments::uploads::Uploads,
 }
 
 impl Connection {
@@ -301,13 +345,18 @@ impl Connection {
             state,
             handshake_done: false,
             allowed: None,
+            device: None,
             client_name: None,
+            client_protocol: None,
+            client_minor: 0,
             eval_sessions: Arc::default(),
             peer: None,
             daemon_pid: std::process::id(),
+            remote_tls: false,
             identity: None,
             challenges: crate::app_identity::Challenges::default(),
             auto_merge_challenges: crate::automerge::Challenges::default(),
+            declassify_challenges: declassify::Challenges::default(),
             #[cfg(feature = "testing")]
             desktop_app_for_tests: false,
             resources: None,
@@ -318,6 +367,7 @@ impl Connection {
             cloud_owned: Arc::default(),
             release_id: next_release_id(),
             created_sessions: std::collections::HashSet::new(),
+            uploads: Default::default(),
         }
     }
 
@@ -335,6 +385,13 @@ impl Connection {
     #[must_use]
     pub fn with_peer(mut self, peer: Option<(u32, u64)>) -> Self {
         self.peer = peer;
+        self
+    }
+
+    /// This connection, as one the remote TLS listener admitted.
+    #[must_use]
+    pub(crate) fn over_remote_tls(mut self) -> Self {
+        self.remote_tls = true;
         self
     }
 
@@ -381,13 +438,18 @@ impl Connection {
             state,
             handshake_done: false,
             allowed: Some(allowed),
+            device: None,
             client_name: None,
+            client_protocol: None,
+            client_minor: 0,
             eval_sessions: Arc::default(),
             peer: None,
             daemon_pid: std::process::id(),
+            remote_tls: false,
             identity: None,
             challenges: crate::app_identity::Challenges::default(),
             auto_merge_challenges: crate::automerge::Challenges::default(),
+            declassify_challenges: declassify::Challenges::default(),
             #[cfg(feature = "testing")]
             desktop_app_for_tests: false,
             resources: None,
@@ -398,6 +460,7 @@ impl Connection {
             cloud_owned: Arc::default(),
             release_id: next_release_id(),
             created_sessions: std::collections::HashSet::new(),
+            uploads: Default::default(),
         }
     }
 
@@ -455,16 +518,32 @@ impl Connection {
             imperium_protocol::methods::MODEL_BENCH_PROGRESS => self.allowed.is_none(),
             imperium_protocol::methods::MODEL_TUNE_PROGRESS => self.allowed.is_none(),
             // Suggestions, reasons and sources are the user's own business, not a phone's.
-            imperium_protocol::initiative::INITIATIVE_CHANGED
-            | imperium_protocol::initiative::INITIATIVE_NOTICE => self.allowed.is_none(),
+            imperium_protocol::initiative::INITIATIVE_CHANGED => self.allowed.is_none(),
+            // An older client cannot parse the kinds added after it.
+            imperium_protocol::initiative::INITIATIVE_NOTICE => {
+                self.allowed.is_none()
+                    && serde_json::from_value::<NoticeKind>(notification.params["kind"].clone())
+                        .is_ok_and(|kind| kind.known_to(self.client_minor))
+            }
+            // What a persistent agent is doing is the user's own business, not a phone's.
+            imperium_protocol::agents::AGENT_STATUS_CHANGED => self.allowed.is_none(),
             // The account's security notices are the user's, not a phone's.
             imperium_protocol::methods::CLOUD_NOTICE => self.allowed.is_none(),
+            // A run's labels and logs are the user's own work, not a phone's.
+            imperium_protocol::methods::WORKFLOW_EVENT => self.allowed.is_none(),
+            // Which phone was paired is the user's own business.
+            crate::phone::PAIRED_NOTICE => self.allowed.is_none(),
             // A cap's notice carries the command line that ran (cleaned, but the user's own
             // work), so it goes to the user's own clients, not a phone.
             imperium_protocol::limits::RESOURCE_LIMITED => self.allowed.is_none(),
             _ => true,
         };
-        permitted && self.events.allows(&notification.method)
+        permitted
+            && self.events.allows(&notification.method)
+            && (notification.method != imperium_protocol::session::SESSION_EVENT
+                || notification.params["event"]["type"]
+                    .as_str()
+                    .is_none_or(|kind| scope_events::known(self.client_protocol, kind)))
     }
 
     /// Handles one text frame.
@@ -496,7 +575,15 @@ impl Connection {
         let mut later: Option<Later> = None;
         let params = request.params;
         let outcome = match request.method.as_str() {
-            Handshake::NAME => call::<Handshake>(params, |params| self.handshake(params)),
+            Handshake::NAME => {
+                call::<Handshake>(params, |params| self.handshake(params)).map(|mut result| {
+                    // Only a paired phone is told its scopes, so its app shows what it may do.
+                    if let Some(allowed) = &self.allowed {
+                        result["scopes"] = serde_json::json!(phone_gate::scopes(allowed));
+                    }
+                    result
+                })
+            }
             _ if !self.handshake_done => Err(ErrorObject::new(
                 codes::HANDSHAKE_REQUIRED,
                 "call system.handshake first",
@@ -517,12 +604,17 @@ impl Connection {
             // position), so a gate that looked a field up by name in the raw params would see
             // nothing in an array and the decoded call would still go ahead.
             method if !named(params.as_ref()) => Err(positional(method)),
-            method => self.dispatch(Dispatch {
-                method,
-                params,
-                later: &mut later,
-                subscription: &mut subscription,
-            }),
+            method => match self.allowed.as_ref().map_or(Ok(()), |_| {
+                phone_gate::refuse(&self.state, method, params.as_ref())
+            }) {
+                Err(refused) => Err(refused),
+                Ok(()) => self.dispatch(Dispatch {
+                    method,
+                    params,
+                    later: &mut later,
+                    subscription: &mut subscription,
+                }),
+            },
         };
         let id = request.id;
         if let (Ok(_), Some(later)) = (&outcome, later) {
@@ -551,6 +643,11 @@ impl Connection {
     /// Hands the request to the group that knows its method.
     fn dispatch(&mut self, mut c: Dispatch<'_>) -> Result<Value, ErrorObject> {
         // First: every method naming terminals is gated before its params are read.
+        self.method_gate(c.method)?;
+        self.handover_gate(c.method, c.params.as_ref())?;
+        if let Some(outcome) = self.dispatch_handover(&mut c) {
+            return outcome;
+        }
         if let Some(outcome) = self.dispatch_terminal(&mut c) {
             return outcome;
         }
@@ -561,6 +658,9 @@ impl Connection {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_cloud(&mut c) {
+            return outcome;
+        }
+        if let Some(outcome) = self.dispatch_memory(&mut c) {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_config(&mut c) {
@@ -591,6 +691,15 @@ impl Connection {
         if let Some(outcome) = self.dispatch_local_search(&mut c) {
             return outcome;
         }
+        if let Some(outcome) = self.dispatch_lookup(&mut c) {
+            return outcome;
+        }
+        if let Some(outcome) = self.dispatch_cas(&mut c) {
+            return outcome;
+        }
+        if let Some(outcome) = self.dispatch_media(&mut c) {
+            return outcome;
+        }
         if let Some(outcome) = self.dispatch_environments(&mut c) {
             return outcome;
         }
@@ -600,10 +709,16 @@ impl Connection {
         if let Some(outcome) = self.dispatch_worktrees(&mut c) {
             return outcome;
         }
+        if let Some(outcome) = self.dispatch_lang(&mut c) {
+            return outcome;
+        }
         if let Some(outcome) = self.dispatch_files(&mut c) {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_sessions(&mut c) {
+            return outcome;
+        }
+        if let Some(outcome) = self.dispatch_workflows(&mut c) {
             return outcome;
         }
         Err(ErrorObject::new(
@@ -618,6 +733,8 @@ impl Connection {
         }
         self.handshake_done = true;
         self.client_name = Some(params.client.name.clone());
+        self.client_protocol = Some(params.protocol);
+        self.client_minor = params.protocol.minor;
         Ok(HandshakeResult {
             daemon: Peer {
                 name: "imperium-core".into(),
@@ -625,6 +742,7 @@ impl Connection {
             },
             protocol: PROTOCOL_VERSION,
             server: self.on_server(),
+            secrets_fallback: self.state.secrets_fallback(),
         })
     }
 }
@@ -851,6 +969,28 @@ mod tests {
         assert_eq!(second_store.load(&name).unwrap(), None);
     }
 
+    #[test]
+    fn the_handshake_carries_the_fallback_warning_only_while_one_is_recorded() {
+        let params = || HandshakeParams {
+            client: Peer {
+                name: "t".into(),
+                version: "1".into(),
+            },
+            protocol: PROTOCOL_VERSION,
+        };
+        let mut plain = connection();
+        assert_eq!(plain.handshake(params()).unwrap().secrets_fallback, None);
+        let mut weak = connection();
+        weak.state.set_secrets_fallback("kept in a file".into());
+        assert_eq!(
+            weak.handshake(params())
+                .unwrap()
+                .secrets_fallback
+                .as_deref(),
+            Some("kept in a file")
+        );
+    }
+
     fn result_of(handled: &Handled) -> Value {
         match &handled
             .response
@@ -907,6 +1047,26 @@ mod tests {
         );
         assert!(full.receives(&notice));
         assert!(!phone.receives(&notice));
+    }
+
+    #[test]
+    fn an_older_client_hears_only_the_notice_kinds_it_knows() {
+        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let state = DaemonState::new(Paths::under(home.path()), settings, None);
+        let mut old = Connection::new(std::sync::Arc::clone(&state));
+        old.client_minor = 130;
+        let mut new = Connection::new(state);
+        new.client_minor = 131;
+        let notice = |kind| {
+            imperium_protocol::jsonrpc::Notification::new(
+                imperium_protocol::initiative::INITIATIVE_NOTICE,
+                json!({"kind": kind}),
+            )
+        };
+        assert!(old.receives(&notice("digest")));
+        assert!(!old.receives(&notice("blocked")));
+        assert!(new.receives(&notice("blocked")));
     }
 
     #[test]
@@ -1009,6 +1169,29 @@ mod tests {
         connection
     }
 
+    /// A handshaken connection to a server that takes hand-overs.
+    fn far_side() -> Connection {
+        let mut settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        let home: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
+        settings.daemon.server = true;
+        settings.handover.accept = true;
+        settings.handover.marker_file =
+            Some(home.path().join("marker").display().to_string().into());
+        let mut far = Connection::new(DaemonState::with_secrets(
+            Paths::under(home.path()),
+            settings,
+            None,
+            Arc::new(MemorySecrets::new()),
+        ));
+        let handled = far.handle_text(&request(
+            1,
+            Handshake::NAME,
+            handshake_params(PROTOCOL_VERSION.major),
+        ));
+        assert_eq!(error_code(&handled), None);
+        far
+    }
+
     /// Every method the protocol defines reaches its own handler: a number is no method's
     /// params, so each answers "invalid params for <method>", never "unknown method". A method
     /// missing from the dispatch (or sent to the wrong group) fails here. The number goes to
@@ -1023,12 +1206,32 @@ mod tests {
             .filter(|name| *name != Handshake::NAME)
             .collect();
         assert!(methods.len() > 100, "{} methods", methods.len());
-        let mut connection = handshaken();
+        // As the user, whom the gates by method name let in, whoever runs the tests.
+        let mut connection = handshaken().as_desktop_app_for_tests();
         // Terminals are gated before their params are read; here the gate lets the call through.
         connection.terminal.gate = Arc::new(terminal::AdmitAll);
+        // The far side of a hand-over answers only on a server that was set to take them.
+        let mut far = far_side();
+        const FAR: &[&str] = &[
+            "handover.hello",
+            "handover.put",
+            "handover.activate",
+            "handover.state",
+            "handover.cancel",
+            "handover.freeze",
+            "handover.read",
+            "handover.release",
+            "handover.unreturned",
+            "handover.close",
+        ];
         for name in methods {
             let (mut later, mut subscription) = (None, None);
-            let outcome = connection.dispatch(Dispatch {
+            let asked = if FAR.contains(&name) {
+                &mut far
+            } else {
+                &mut connection
+            };
+            let outcome = asked.dispatch(Dispatch {
                 method: name,
                 params: Some(json!(1)),
                 later: &mut later,
@@ -1270,6 +1473,10 @@ mod tests {
                 json!({"session_id": session, "request_id": 1, "decision": "allow_for_session"}),
             ),
             (
+                SessionPlanReviewRespond::NAME,
+                json!({"session_id": session, "request_id": 1, "approved": true}),
+            ),
+            (
                 SessionAnswer::NAME,
                 json!({"session_id": session, "request_id": 1, "answers": ["yes"]}),
             ),
@@ -1278,7 +1485,19 @@ mod tests {
                 json!({"session_id": session, "action": "set_permission_mode",
                        "permission_mode": "full"}),
             ),
+            (
+                SessionControl::NAME,
+                json!({"session_id": session, "action": "add_directory", "directory": "/"}),
+            ),
             (PermissionsSet::NAME, json!({"grants": [], "rules": []})),
+            (
+                PermissionsScopedSet::NAME,
+                json!({"scope": "user", "allow": ["Bash(*)"]}),
+            ),
+            (
+                PermissionsApproveBlock::NAME,
+                json!({"session_id": session, "block_id": "x"}),
+            ),
             (
                 PermissionsAddRule::NAME,
                 json!({"rule": {"tool": "*", "pattern": "", "action": "allow"}}),
@@ -1367,6 +1586,11 @@ mod tests {
             (
                 EnvironmentAgentUpdate::NAME,
                 json!({"environment_id": env, "agent_id": "a", "initiative": "suggest"}),
+            ),
+            // A session limit above the default.
+            (
+                EnvironmentAgentUpdate::NAME,
+                json!({"environment_id": env, "agent_id": "a", "max_per_day": 1000}),
             ),
             (
                 SessionRunTool::NAME,
@@ -1479,6 +1703,38 @@ mod tests {
         assert_eq!(error_code(&set), None, "{:?}", set.response);
     }
 
+    /// Saving the user's lists keeps the team's rules on the running sessions.
+    #[test]
+    fn saving_a_rule_list_keeps_the_teams_rules_running() {
+        let mut user = handshaken().as_desktop_app_for_tests();
+        let state = Arc::clone(&user.state);
+        let config = state.paths().config_dir();
+        std::fs::create_dir_all(config).unwrap();
+        std::fs::write(
+            config.join("team.toml"),
+            concat!(
+                "name = \"t\"\n",
+                "commit = \"c\"\n",
+                "settings = '''\n[permissions]\ndeny = [\"Bash(rm *)\"]\n'''\n",
+            ),
+        )
+        .unwrap();
+        let session = state.permissions().for_session(None);
+        let saved = user.handle_text(&request(
+            2,
+            PermissionsScopedSet::NAME,
+            json!({"scope": "user", "allow": ["Read"]}),
+        ));
+        assert_eq!(error_code(&saved), None, "{:?}", saved.response);
+        assert_eq!(
+            session.evaluate(
+                "run_command",
+                &imperium_policy::permissions::Target::Command("rm x".into()),
+            ),
+            Some(imperium_api::RuleAction::Deny),
+        );
+    }
+
     /// A plain `session.create` stays open to anyone (it starts in the configured mode under the
     /// user's rules, and every answer in it is the user's own), and a mode or profile named in
     /// the request is ignored. One in an environment whose own permissions allow more (an allow
@@ -1530,6 +1786,12 @@ mod tests {
             let refused = loopback.handle_text(&request(5, SessionCreate::NAME, params.clone()));
             assert_eq!(error_code(&refused), Some(codes::FORBIDDEN), "{params}");
         }
+        let run = loopback.handle_text(&request(
+            7,
+            imperium_protocol::methods::WorkflowsRun::NAME,
+            json!({"workflow": "std:none", "environment_id": env_id}),
+        ));
+        assert_eq!(error_code(&run), Some(codes::FORBIDDEN));
         assert_eq!(state.sessions().len(), before, "no session was started");
         let mine = user.handle_text(&request(
             6,
@@ -1642,6 +1904,28 @@ mod tests {
         ));
         assert_eq!(error_code(&server), Some(codes::INVALID_PARAMS));
         assert!(!state.settings().daemon.server);
+    }
+
+    /// Only text a person typed, from that person, may offer a workflow run: not what
+    /// `mcp-serve`, a schedule or an agent sends, and not a caller that is not the user.
+    #[test]
+    fn only_a_persons_typed_message_may_trigger_a_workflow() {
+        let user = handshaken().as_desktop_app_for_tests();
+        let other = Connection::new(Arc::clone(&user.state));
+        let send =
+            |typed: bool, agent: Option<&str>| imperium_protocol::methods::SessionSendParams {
+                session_id: "s".into(),
+                text: "swarm this".into(),
+                mode: None,
+                agent_id: agent.map(Into::into),
+                confirm_budget: None,
+                attachments: Vec::new(),
+                typed,
+            };
+        assert!(user.may_trigger_workflow(&send(true, None)));
+        assert!(!user.may_trigger_workflow(&send(false, None)));
+        assert!(!user.may_trigger_workflow(&send(true, Some("t1"))));
+        assert!(!other.may_trigger_workflow(&send(true, None)));
     }
 
     /// `session.compare` branches a session, copying its environment, agent and starter, and
@@ -1806,6 +2090,28 @@ mod tests {
         assert!(!dir.path().join(".git").exists());
     }
 
+    /// Scoped rules read back as saved, and an older client's `permissions.set` keeps them.
+    #[tokio::test]
+    async fn scoped_rules_round_trip_and_outlive_an_older_clients_save() {
+        let mut user = handshaken().as_desktop_app_for_tests();
+        let saved = result_of(&user.handle_text(&request(
+            2,
+            PermissionsScopedSet::NAME,
+            json!({"scope": "user", "allow": ["Bash(cargo test *)"], "ask": ["Bash(rm *)"],
+                   "deny": ["Read(./.env)"]}),
+        )));
+        let old = user.handle_text(&request(
+            3,
+            PermissionsSet::NAME,
+            json!({"grants": [], "rules": []}),
+        ));
+        assert_eq!(error_code(&old), None, "{:?}", old.response);
+        let read = result_of(&user.handle_text(&request(4, PermissionsScopedGet::NAME, json!({}))));
+        assert_eq!(read, saved);
+        assert_eq!(read["scopes"][0]["allow"], json!(["Bash(cargo test *)"]));
+        assert_eq!(read["scopes"][0]["deny"], json!(["Read(./.env)"]));
+    }
+
     /// When an environment's own permissions change, its sessions' summaries are announced
     /// again, so a client's `reaches_further` does not go stale.
     #[tokio::test]
@@ -1938,11 +2244,40 @@ mod tests {
 
     /// The user-only access calls: each hands out or changes a way into this machine.
     fn user_only_calls() -> Vec<(&'static str, Value)> {
-        use imperium_protocol::methods::{PoolPairAccept, PoolPairBegin, PoolPeers, PoolRevoke};
-        vec![
+        use imperium_protocol::methods::{
+            PoolPairAccept, PoolPairBegin, PoolPeers, PoolRevoke, PoolStatus, PoolWorkerEnable,
+            PoolWorkerPause, PoolWorkerStatus,
+        };
+        let mut calls = vec![
+            ("session.import", json!({"path": "nope.imperium-session"})),
+            ("cas.setup", json!({})),
+            ("cas.remove", json!({})),
+            (
+                "signing.pin",
+                json!({"fingerprint": "0".repeat(64), "name": "someone"}),
+            ),
+            ("signing.pins", json!({})),
+            ("team.bind", json!({"template": "none", "folders": {}})),
+            (
+                "team.ignore",
+                json!({"spelling": "rules", "tool": "x", "action": "deny", "ignored": true}),
+            ),
+            ("team.push", json!({"message": "m", "dry_run": true})),
             (ModelTune::NAME, json!({"model": "nope"})),
             (ModelTuneCancel::NAME, json!({"run_id": "tune-1"})),
             (PhonePair::NAME, json!({})),
+            (
+                EnvironmentAgentNoteWrite::NAME,
+                json!({"environment_id": "e", "agent_id": "a", "text": "x"}),
+            ),
+            (
+                EnvironmentAgentNotesClear::NAME,
+                json!({"environment_id": "e", "agent_id": "a"}),
+            ),
+            (
+                EnvironmentAgentNoteDecide::NAME,
+                json!({"environment_id": "e", "agent_id": "a", "proposal_id": "p", "accept": true}),
+            ),
             (PhoneDevices::NAME, json!({})),
             (PhoneRevoke::NAME, json!({"id": "d1"})),
             (
@@ -1976,8 +2311,20 @@ mod tests {
             (PoolPairBegin::NAME, json!({"listen": "127.0.0.1:0"})),
             (PoolPairAccept::NAME, json!({"code": "imperium-pool-1:x"})),
             (PoolPeers::NAME, json!({})),
+            (PoolStatus::NAME, json!({})),
             (PoolRevoke::NAME, json!({"id": "d1"})),
-        ]
+            // Whether this machine takes work at all.
+            (
+                PoolWorkerEnable::NAME,
+                json!({"enabled": true, "listen": "127.0.0.1:0"}),
+            ),
+            (PoolWorkerPause::NAME, json!({"paused": false})),
+            (PoolWorkerStatus::NAME, json!({})),
+            ("pool.dispatch_preview", json!({"session_id": "s1"})),
+        ];
+        let named = access::USER_ONLY_METHODS;
+        calls.extend(named.iter().map(|method| (*method, json!({}))));
+        calls
     }
 
     /// The methods of `names` that share, join, accept or sync the user's data, by the start of
@@ -2020,16 +2367,52 @@ mod tests {
 
         // Made-up methods without the gate are caught; other groups are not.
         let made_up = [
-            "team.push",
+            "team.made_up",
             "share.create",
             "sync.start",
-            "signing.pin",
-            "config.import",
-            "session.import",
+            "signing.made_up",
+            "config.import_made_up",
+            "session.import_made_up",
         ];
         assert_eq!(ungated_sharing_methods(made_up), made_up);
         let others = [WorktreesSync::NAME, ConfigSet::NAME, "session.list"];
         assert_eq!(ungated_sharing_methods(others), Vec::<&str>::new());
+    }
+
+    /// A shared setting's undo is the user's own: a server's token holder, who may undo other
+    /// changes, is refused it.
+    #[tokio::test]
+    async fn a_shared_settings_undo_is_refused_on_a_server() {
+        let mut settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        settings.daemon.server = true;
+        let home = tempfile::tempdir().unwrap();
+        let mut connection = Connection::new(DaemonState::with_secrets(
+            Paths::under(home.path()),
+            settings,
+            None,
+            Arc::new(MemorySecrets::new()),
+        ));
+        crate::config_changes::record_setting(
+            &connection.state,
+            "pets.enabled",
+            "",
+            None,
+            None,
+            None,
+            false,
+        );
+        let id = crate::config_changes::list(&connection.state)[0].id;
+        connection.handle_text(&request(
+            0,
+            Handshake::NAME,
+            handshake_params(PROTOCOL_VERSION.major),
+        ));
+        let handled =
+            settle(connection.handle_text(&request(1, "config.undo", json!({"id": id})))).await;
+        let Outcome::Error(error) = handled.response.expect("a reply").outcome else {
+            panic!("the undo was served");
+        };
+        assert_eq!(error.code, codes::FORBIDDEN, "{}", error.message);
     }
 
     /// Asserts every user-only call is refused with `-32005` on `connection` and changed nothing.
@@ -2037,6 +2420,11 @@ mod tests {
         let file = connection.state.paths().user_config_file();
         let before = std::fs::read_to_string(&file).ok();
         for (id, (method, params)) in (10..).zip(user_only_calls()) {
+            // A server's operator may pair, list and unpair phones from its own shell; whether
+            // this process is one depends on the machine. Other callers are tested below.
+            if who == "server" && method.starts_with("phone.") {
+                continue;
+            }
             let handled = settle(connection.handle_text(&request(id, method, params))).await;
             let response = handled.response.expect("a reply");
             let Outcome::Error(error) = response.outcome else {
@@ -2053,6 +2441,30 @@ mod tests {
         assert!(connection.state.devices().list().is_empty(), "{who}");
         assert!(!crate::openai::status(&connection.state).enabled, "{who}");
         assert!(!connection.state.data_dir().join("pool").exists(), "{who}");
+    }
+
+    #[tokio::test]
+    async fn a_server_pairs_no_phone_for_a_caller_without_its_shell() {
+        let mut settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        settings.daemon.server = true;
+        let home = tempfile::tempdir().unwrap();
+        let state = DaemonState::new(Paths::under(home.path()), settings, None);
+        // A token holder with no local process behind it: loopback TCP or the remote listener.
+        let mut caller = Connection::new(state);
+        caller.handle_text(&request(
+            1,
+            Handshake::NAME,
+            handshake_params(PROTOCOL_VERSION.major),
+        ));
+        for (id, method) in (2..).zip(["phone.pair", "phone.devices", "phone.revoke"]) {
+            let handled =
+                settle(caller.handle_text(&request(id, method, json!({"id": "p"})))).await;
+            let Outcome::Error(error) = handled.response.expect("a reply").outcome else {
+                panic!("{method} was answered");
+            };
+            assert_eq!(error.code, codes::FORBIDDEN, "{method}");
+        }
+        assert!(caller.state.devices().list().is_empty());
     }
 
     /// Binding, changing or unbinding escalation (`escalation.*`, set or unset with a null value)
@@ -3582,7 +3994,7 @@ mod tests {
             .iter()
             .map(|server| server["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["remote", "slack"]);
+        assert_eq!(names, ["remote", "slack", "imperium_lookup"]);
         assert_eq!(listed["servers"][0]["config"]["enabled"], false);
         let text = std::fs::read_to_string(paths.user_config_file()).unwrap();
         assert!(text.contains("enabled = false"), "{text}");

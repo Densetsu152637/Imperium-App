@@ -25,9 +25,21 @@
 //! (an agent's events), [`reviews`], [`suggestions`] and [`limits`] (what the book keeps),
 //! [`checks`] (what an agent may cite, start and call) and [`rpc`] (the client methods).
 
+/// What became of asking for a review slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    Yes,
+    /// The agent holds one already.
+    InFlight,
+    /// A review on another local model runs.
+    OtherModel,
+    Full,
+}
+
 mod checks;
 mod forge;
 mod limits;
+pub(crate) use limits::run_out;
 mod prompt;
 mod reviews;
 mod rpc;
@@ -45,6 +57,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{Local, TimeZone};
+use imperium_protocol::agents::NoteProposal;
 use imperium_protocol::initiative::{Initiative, WorkDigest, WorkSuggestion};
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
@@ -57,8 +70,8 @@ pub(crate) use checks::{
 pub(crate) use limits::RunningGuard;
 pub(crate) use rpc::{dismiss, get, review_now, start_suggestion};
 pub(crate) use run::run_review;
-pub(crate) use schedule::{Trigger, announce, start, tick};
-pub(crate) use watch::{initiative_turn, restore_review, watch_agent};
+pub(crate) use schedule::{Trigger, announce, notice, start, tick};
+pub(crate) use watch::{follow_up_turn, initiative_turn, restore_review, watch_agent};
 
 const DAY_MS: u64 = 86_400_000;
 /// Suggestions waiting for the user, and handled ones kept to avoid repeating them.
@@ -77,6 +90,7 @@ pub(crate) const REVIEW_TOOLS: &[&str] = &[
     "list_dir",
     "glob",
     "grep",
+    "diagnostics",
     "update_plan",
     "context_load",
     "memory_search",
@@ -89,18 +103,47 @@ pub(crate) const REVIEW_TOOLS: &[&str] = &[
     "ask_agent",
     "suggest_work",
     "work_digest",
+    "read_suggestion",
     "start_session",
+    // Only proposes during a review or a report turn.
+    "agent_notes",
 ];
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A proposed note and the labels of the conversation that proposed it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PendingNote {
+    #[serde(flatten)]
+    proposal: NoteProposal,
+    #[serde(default)]
+    labels: u32,
+}
+
+/// Proposals kept per agent; the user decides on one before another is taken.
+const KEEP_PROPOSALS: usize = 8;
+
 /// What is kept for one agent.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct AgentBook {
     #[serde(default)]
     suggestions: Vec<WorkSuggestion>,
+    /// Ids of the suggestions recorded with no forge text in front of the agent. Any other,
+    /// one kept from before this list included, counts as written from it.
+    #[serde(default)]
+    own_suggestions: std::collections::BTreeSet<String>,
+    /// Whether the kept digest was recorded with no forge text in front of the agent.
+    #[serde(default)]
+    own_digest: bool,
+    /// Sessions that read back a suggestion written from forge text. The text stays in the
+    /// conversation, so the mark does too, across reviews and restarts.
+    #[serde(default)]
+    read_forge_sessions: Vec<String>,
+    /// Notes the agent proposed; none reaches a prompt until the user accepts it.
+    #[serde(default)]
+    note_proposals: Vec<PendingNote>,
     #[serde(default)]
     last_review_at: Option<u64>,
     #[serde(default)]
@@ -121,6 +164,9 @@ struct AgentBook {
     /// restart, so a review that was stopped stays restricted.
     #[serde(default)]
     review_session: Option<String>,
+    /// Reviews in a row that ran over their limit.
+    #[serde(default)]
+    timeouts: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -163,12 +209,14 @@ pub(crate) struct Review {
     pub digest_given: bool,
     /// Whether this review also asked for the work-left reminder.
     pub digest_attempted: bool,
-    /// The agent's permission mode before the review (put back when its turn ends), and the
-    /// session it was set on.
-    pub before: imperium_api::PermissionMode,
+    /// The review's own session.
     pub session_id: String,
     /// The review's own turn has started (not some other turn of the agent).
     pub started: bool,
+    /// The id of the message that carries the review.
+    pub message: String,
+    /// Its deadline is ending it, and concludes it once nothing of it runs.
+    pub closing: bool,
     pub reply: String,
     /// Told how the review ended.
     pub done: Option<oneshot::Sender<Result<Outcome, String>>>,
@@ -177,6 +225,8 @@ pub(crate) struct Review {
 #[derive(Debug, Default)]
 struct Live {
     reviews: HashMap<String, Review>,
+    /// Review sessions of this run of the daemon: not listed with the user's sessions.
+    review_sessions: HashSet<String>,
     running: HashMap<String, Arc<AtomicUsize>>,
     /// Starts allowed but not yet recorded with a session, by agent.
     pending: HashMap<String, u32>,
@@ -184,6 +234,8 @@ struct Live {
     sessions: HashSet<String>,
     /// When the user last talked to an agent (a message that was not the daemon's).
     chats: HashMap<String, u64>,
+    /// The message each agent's latest review was asked with.
+    sent: HashMap<String, String>,
     /// Agents that were deleted: nothing is written for them again.
     forgotten: HashSet<String>,
     /// The issues and pull requests (`owner/name#12`) a running review was shown, by agent: the
@@ -196,6 +248,8 @@ struct Inner {
     path: Option<PathBuf>,
     book: Mutex<File>,
     live: Mutex<Live>,
+    /// The scheduled reviews in flight, one slot each: agent id to its local model, if any.
+    slots: Mutex<HashMap<String, Option<String>>>,
     /// Held while the file is written, so writes do not overtake each other. Never held with
     /// `book` or `live` while writing.
     writing: Mutex<()>,
@@ -222,6 +276,9 @@ fn normal(title: &str) -> String {
         .collect()
 }
 
+/// Keeps an accepted note proposal.
+pub(crate) type Keep<'a> = dyn Fn(&NoteProposal, u32) -> Result<(), String> + 'a;
+
 impl InitiativeBook {
     /// Reads `path`; a missing file starts empty, and an unreadable one is set aside (not
     /// overwritten) with a warning.
@@ -240,6 +297,7 @@ impl InitiativeBook {
                 path: Some(path),
                 book: Mutex::new(file),
                 live: Mutex::new(Live::default()),
+                slots: Mutex::default(),
                 writing: Mutex::new(()),
             }),
         }
@@ -300,7 +358,114 @@ impl InitiativeBook {
         }
     }
 
+    /// Whether the agent's running review is the one `message` carries.
+    pub(crate) fn is_review_of(&self, agent_id: &str, message: &str) -> bool {
+        let live = self
+            .inner
+            .live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        live.reviews
+            .get(agent_id)
+            .is_some_and(|review| review.message == message)
+    }
+
+    /// Takes that review over from the watcher, so its turn's end does not conclude it.
+    pub(crate) fn close_review(&self, agent_id: &str, message: &str) -> bool {
+        let mut live = self
+            .inner
+            .live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        live.reviews
+            .get_mut(agent_id)
+            .filter(|review| review.message == message)
+            .is_some_and(|review| {
+                review.closing = true;
+                true
+            })
+    }
+
+    pub(crate) fn is_closing(&self, agent_id: &str) -> bool {
+        let live = self
+            .inner
+            .live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        live.reviews
+            .get(agent_id)
+            .is_some_and(|review| review.closing)
+    }
+
     fn snapshot(&self, agent_id: &str) -> AgentBook {
         self.read(agent_id, Clone::clone)
+    }
+}
+
+impl InitiativeBook {
+    /// Keeps a note the agent may not write itself.
+    pub(crate) fn propose_note(
+        &self,
+        agent_id: &str,
+        text: &str,
+        source: &str,
+        labels: u32,
+    ) -> Result<(), String> {
+        if self.gone(agent_id) {
+            return Err("the agent was deleted".to_string());
+        }
+        if self.read(agent_id, |agent| agent.note_proposals.len()) >= KEEP_PROPOSALS {
+            return Err("too many proposed notes wait for the user already".to_string());
+        }
+        self.change(agent_id, |agent| {
+            agent.note_proposals.push(PendingNote {
+                proposal: NoteProposal {
+                    id: crate::agent_store::notes::new_id(),
+                    text: text.to_string(),
+                    created_at: imperium_api::time::unix_ms(),
+                    source: source.to_string(),
+                },
+                labels,
+            });
+        });
+        Ok(())
+    }
+
+    pub(crate) fn note_proposals(&self, agent_id: &str) -> Vec<NoteProposal> {
+        self.read(agent_id, |agent| {
+            agent
+                .note_proposals
+                .iter()
+                .map(|pending| pending.proposal.clone())
+                .collect()
+        })
+    }
+
+    /// Takes the user's decision on a proposal: `keep` stores it (and the proposal stays when
+    /// that fails), otherwise it is dropped.
+    pub(crate) fn decide_note(
+        &self,
+        agent_id: &str,
+        proposal_id: &str,
+        keep: Option<&Keep<'_>>,
+    ) -> Result<(), String> {
+        let pending = self
+            .read(agent_id, |agent| {
+                agent
+                    .note_proposals
+                    .iter()
+                    .find(|pending| pending.proposal.id == proposal_id)
+                    .cloned()
+            })
+            .ok_or("there is no proposed note with that id")?;
+        if let Some(keep) = keep {
+            keep(&pending.proposal, pending.labels)?;
+        }
+        self.change(agent_id, |agent| {
+            agent
+                .note_proposals
+                .retain(|pending| pending.proposal.id != proposal_id);
+        });
+        Ok(())
     }
 }

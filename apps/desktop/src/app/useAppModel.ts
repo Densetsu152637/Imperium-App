@@ -49,8 +49,7 @@ const useAppTour = ({ settingsModel, isDetached, client, overlays }: AppState, a
     changeSettings: settingsModel.changeSettings,
     closeWindows: () => {
       requestSettingsClose(() => overlays.setShowSettings(false));
-      overlays.setShowConnectors(false);
-      overlays.setShowPlugins(false);
+      overlays.setShowExtensions(false);
     },
   });
 
@@ -61,7 +60,7 @@ export function useAppModel() {
   const workspace = workspaceActions(state);
   const actions = useSessionActions(sessionInputs(state, link.known));
   // An approval waiting is never held up by the tour (useTour).
-  const approvals = approvalCounts(state.data.approvals);
+  const approvals = approvalCounts(state.data.approvals, state.store.sessions);
   const approvalsWaiting = approvals.waiting > 0;
   const tour = useAppTour(state, approvalsWaiting);
   link.selectRef.current = actions.selectSession;

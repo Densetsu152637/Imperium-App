@@ -39,7 +39,7 @@ services:
   imperium:
     networks: [default, models]
     environment:
-      IMPERIUM_ENDPOINTS__VLLM__BASE_URL: http://vllm:8000/v1
+      IMPERIUM_ENDPOINTS__VLLM_SERVER__BASE_URL: http://vllm:8000/v1
 
 networks:
   models:

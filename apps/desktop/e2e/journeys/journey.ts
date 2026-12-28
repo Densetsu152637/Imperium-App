@@ -35,6 +35,18 @@ export async function openApp(page: Page): Promise<void> {
 /** A panel, by the name in its header. */
 export const panel = (page: Page, name: string): Locator => page.getByRole("region", { name, exact: true });
 
+/**
+ * Pixels between the view and the end of the scrolling area that holds `inside`. A wheel turn may
+ * still be animating after it returns (WebKit on Linux): poll this for where it ends before reading
+ * what is in view.
+ */
+export const fromScrollEnd = (inside: Locator): Promise<number> =>
+  inside.evaluate((element) => {
+    let scroller = element.parentElement!;
+    while (!/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement!;
+    return Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop);
+  });
+
 /** The message box of the open session. */
 export const messageBox = (page: Page): Locator => panel(page, "Session").getByLabel("Message", { exact: true });
 
@@ -53,13 +65,7 @@ export type Gap = { id: string; stage: string; what: string };
  * (and the run is annotated); once it passes the journey fails until the entry is removed here,
  * so the list cannot go stale.
  */
-export const KNOWN_GAPS = {
-  subagentScroll: {
-    id: "J16-scroll-kept",
-    stage: "UIX/4",
-    what: "going back from a subagent's view returns to the end of the root transcript, not to where it was scrolled",
-  },
-} satisfies Record<string, Gap>;
+export const KNOWN_GAPS = {} satisfies Record<string, Gap>;
 
 /** Whether `error` is an assertion that did not hold (Playwright's `expect`), not a broken check. */
 function isFailedExpectation(error: unknown): boolean {

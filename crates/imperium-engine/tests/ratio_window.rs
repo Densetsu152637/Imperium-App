@@ -2,13 +2,13 @@
 //! fitted, what is stored stays as it is, and what the summary stands for keeps its place, its
 //! labels and its cost.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use imperium_api::{AcquireFuture, Availability, LocalLease, LocalModels, Priority, Usage};
 use imperium_engine::ratio::{
-    ConvCall, ConvMessage, HarnessTurn, HarnessWatch, HostConfig, LastUsage, ModelEntry, RatioHost,
-    SafePoints, TurnInput, chain, compile, run_turn,
+    ConvCall, ConvMessage, HarnessTurn, HarnessWatch, HostConfig, LastUsage, ModelEntry,
+    PinnedHooks, RatioHost, SafePoints, TurnInput, chain, compile, run_turn,
 };
 use imperium_engine::{BudgetGate, BudgetVerdict};
 use imperium_models::{ChatClient, ChatFuture, ChatRequest, Completion, ModelError};
@@ -62,6 +62,10 @@ struct Endpoint {
     caps: Mutex<Vec<Option<u32>>>,
     /// The prompt tokens of every summary asked for.
     summary_input: Mutex<u64>,
+    /// The window a local runtime plans, when it is not 0; it replaces [`WINDOW`].
+    planned: AtomicU64,
+    /// Whether the next call that is no summary is refused as too large, as llama.cpp does.
+    refuse_next: AtomicBool,
 }
 
 impl Endpoint {
@@ -102,10 +106,22 @@ impl ChatClient for Endpoint {
             .collect::<Vec<_>>()
             .join("\n----\n");
         lock(&self.sent).push(text.clone());
+        let window = match self.planned.load(Ordering::SeqCst) {
+            0 => WINDOW,
+            planned => planned,
+        };
         let max_tokens = request.max_tokens;
         Box::pin(async move {
             let tokens = prompt_tokens(&text);
-            if tokens > WINDOW {
+            if !text.contains(SUMMARY_PROMPT) && self.refuse_next.swap(false, Ordering::SeqCst) {
+                return Err(ModelError::Status {
+                    status: 400,
+                    body: r#"{"error":{"type":"exceed_context_size_error","n_ctx":6000}}"#
+                        .to_owned(),
+                    retry_after_s: None,
+                });
+            }
+            if tokens > window {
                 return Err(ModelError::Status {
                     status: 400,
                     body: format!("the prompt of {tokens} tokens is too long"),
@@ -148,11 +164,15 @@ impl ChatClient for Endpoint {
 
 /// A runtime that has every local model loaded.
 #[derive(Debug)]
-struct Loaded;
+struct Loaded(Arc<Endpoint>);
 
 impl LocalModels for Loaded {
     fn availability(&self, _model: &str) -> Availability {
         Availability::Loaded
+    }
+
+    fn planned_context(&self, _model: &str) -> Option<u64> {
+        Some(self.0.planned.load(Ordering::SeqCst)).filter(|planned| *planned > 0)
     }
 
     fn acquire<'a>(&'a self, _model: &'a str, _holder: &'a str) -> AcquireFuture<'a> {
@@ -170,7 +190,7 @@ fn entry(client: &Arc<Endpoint>) -> ModelEntry {
         reqwest::Client::new(),
         client
             .local
-            .then(|| Arc::new(Loaded) as Arc<dyn LocalModels>),
+            .then(|| Arc::new(Loaded(Arc::clone(client))) as Arc<dyn LocalModels>),
     ));
     let model = imperium_engine::ResolvedModel {
         spec: "eval:m".to_owned(),
@@ -862,45 +882,146 @@ fn a_budget_the_summary_used_up_stops_the_call_after_it() {
     assert_eq!(fixture.client.requests(false).len(), steps);
 }
 
-/// The endpoint's refusal of a prompt that is too long.
-fn assert_refused(result: Result<ModelResponse, HostError>) {
+/// The call was not sent because the conversation does not fit.
+fn assert_blocked(result: Result<ModelResponse, HostError>) {
     match result {
         Err(HostError::ModelFailed { message }) => {
-            assert!(message.value.contains("HTTP 400"), "{}", message.value);
-            assert!(message.value.contains("is too long"), "{}", message.value);
+            assert!(
+                message.value.contains("context window"),
+                "{}",
+                message.value
+            );
         }
         Err(other) => panic!("another error: {other:?}"),
         Ok(_) => panic!("a prompt over the window was answered"),
     }
 }
 
-/// A task longer than the window has nothing to give way: no summary is paid for, and the
-/// endpoint's own error ends the call.
+/// A task longer than the window has nothing to give way: no summary is paid for and nothing is
+/// sent.
 #[test]
-fn a_task_that_cannot_fit_ends_with_the_endpoints_error() {
+fn a_task_that_cannot_fit_is_blocked() {
     let fixture = Fixture::new();
     let conv = fixture.start_main(&"a long task text ".repeat(4_000));
-    assert_refused(fixture.chat(conv));
+    assert_blocked(fixture.chat(conv));
     assert_eq!(fixture.client.summaries(), 0);
-    assert_eq!(fixture.client.requests(false).len(), 1);
+    assert_eq!(fixture.client.requests(false).len(), 0);
 }
 
-/// Without a summary the conversation is sent as it is. The same conversation does not
-/// immediately trigger another summary request.
+/// Without a summary the older results give way in the request alone, the room for a reply is
+/// kept, and a turn stops asking for summaries that fail.
 #[test]
-fn a_conversation_no_summary_was_written_for_ends_with_the_endpoints_error() {
+fn without_a_summary_the_request_is_fitted_and_the_stored_conversation_is_not() {
+    for (mute, fail_summary) in [(true, false), (false, true)] {
+        let endpoint = Endpoint {
+            mute,
+            fail_summary,
+            ..Endpoint::default()
+        };
+        let fixture = Fixture::with(endpoint, |_| {});
+        let conv = fixture.start_main(TASK);
+        fixture.work(conv, 0..30);
+        for request in fixture.client.requests(false) {
+            assert!(prompt_tokens(&request) <= WINDOW * 85 / 100, "{request}");
+        }
+        // An empty reply is asked again once, within the turn's three summary calls.
+        assert_eq!(fixture.client.summaries(), if mute { 3 } else { 2 });
+        let stored = fixture.stored(conv);
+        assert!(stored.iter().any(|m| m.text.contains("RESULT-0 ")));
+    }
+}
+
+#[test]
+fn each_fit_reads_the_window_the_runtime_has_now() {
     let endpoint = Endpoint {
-        mute: true,
+        local: true,
+        planned: AtomicU64::new(100_000),
         ..Endpoint::default()
     };
     let fixture = Fixture::with(endpoint, |_| {});
     let conv = fixture.start_main(TASK);
-    for n in 0..16 {
+    // Past the card's window, under the runtime's: nothing is compacted.
+    fixture.work(conv, 0..12);
+    assert_eq!(fixture.client.summaries(), 0);
+    assert!(fixture.client.last().contains("RESULT-0 "));
+    fixture.client.planned.store(6_000, Ordering::SeqCst);
+    fixture.chat(conv).expect("fitted to the smaller window");
+    let last = fixture.client.last();
+    assert!(prompt_tokens(&last) <= 6_000, "{last}");
+}
+
+#[test]
+fn an_overflow_refusal_is_answered_with_one_smaller_request() {
+    let endpoint = Endpoint {
+        local: true,
+        ..Endpoint::default()
+    };
+    let fixture = Fixture::with(endpoint, |_| {});
+    let conv = fixture.start_main(TASK);
+    for n in 0..3 {
         fixture.read_file(conv, n, Labels::NONE);
     }
-    assert_refused(fixture.chat(conv));
-    assert_eq!(fixture.client.summaries(), 1);
-    assert_refused(fixture.chat(conv));
-    assert_eq!(fixture.client.summaries(), 1);
-    assert_eq!(fixture.stored(conv).len(), 1 + 2 * 16);
+    let before = fixture.client.requests(false).len();
+    fixture.client.refuse_next.store(true, Ordering::SeqCst);
+    fixture.chat(conv).expect("sent again, smaller");
+    let sent = fixture.client.requests(false).split_off(before);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(sent[1].len() < sent[0].len(), "{sent:?}");
+    assert!(
+        fixture
+            .stored(conv)
+            .iter()
+            .any(|m| m.text.contains("RESULT-0 "))
+    );
+}
+
+/// A fixture package whose `hook_compact` has `body`.
+fn compaction_package(body: &str) -> Result<PinnedHooks, String> {
+    let source = format!(
+        "meta {{ name: \"p\", version: \"0.1.0\", description: \"compaction\" }}\n\
+         pub const HOOKS_VERSION = 1\n\
+         type At = {{ at_tokens: Int }}\n\
+         pub harness hook_compact(tokens: Int, window: Int) -> At {{\n  {body}\n}}\n"
+    );
+    let mut registry = MemoryRegistry::new();
+    let id = PackageId::new(Source::User, PackageName::parse("p").expect("a name"));
+    let entry = RelPath::parse("main.ratio").expect("a path");
+    registry.set_entry(&id, entry.clone());
+    registry.add_file(&id, entry, source.into_bytes());
+    let program = compile(&registry, "user:p").map_err(|e| e.to_string())?;
+    Ok(PinnedHooks::new(&program, true))
+}
+
+/// The summaries written while the conversation grows to about three quarters of the window,
+/// under the budget, and the notices of the hook.
+fn summaries_under_the_budget(hook: Option<&str>) -> (usize, usize) {
+    let hook = hook.map(|body| compaction_package(body).expect("the package loads"));
+    let fixture = Fixture::with(Endpoint::default(), |config| config.compact_hook = hook);
+    let conv = fixture.start_main(TASK);
+    fixture.work(conv, 0..7);
+    let notices = fixture
+        .host
+        .notices()
+        .iter()
+        .filter(|n| n.contains("hook_compact"))
+        .count();
+    (fixture.client.summaries(), notices)
+}
+
+#[test]
+fn a_profile_moves_compaction_earlier() {
+    assert_eq!(summaries_under_the_budget(None).0, 0);
+    let (summaries, _) = summaries_under_the_budget(Some("{ at_tokens: window / 2 }"));
+    // Compacted, and never twice without progress.
+    assert!((1..=4).contains(&summaries), "{summaries}");
+}
+
+#[test]
+fn a_hook_that_asks_to_wait_still_compacts_at_the_budget() {
+    let hook = compaction_package("{ at_tokens: window }").expect("loads");
+    let fixture = Fixture::with(Endpoint::default(), |config| {
+        config.compact_hook = Some(hook);
+    });
+    let conv = fixture.start_main(TASK);
+    fills_and_finishes(&fixture, conv);
 }

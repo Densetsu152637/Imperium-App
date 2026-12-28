@@ -6,8 +6,8 @@ import { useState, useSyncExternalStore } from "react";
 import { viewTransition } from "@imperium/ui";
 
 import { askAgent, cancelAgent, changeAgentQueued, keepAgent, resumeAgent, sendToAgent, showAgent } from "./agentActions";
-import { alwaysAllow, answer, respond } from "./answers";
-import { branchFrom, compareModels, keepBranch, openMerge, runMerge } from "./branching";
+import { alwaysAllow, answer, respond, reviewPlan } from "./answers";
+import { branchFrom, compareModels, forkImported, keepBranch, openMerge, reloadHistory, runMerge } from "./branching";
 import type { Merging, SearchFocus, SessionCtx } from "./context";
 import { control, renameSession, resumeNow, setEffort, setModel, setPermissionMode, setResumePolicy, setSessionArchived, setSessionMode, setSessionPinned, stopSession } from "./controls";
 import { createSession, eraseAsked, exportSessionTranscript, moveToProject, openSearchHit, openWorktree, selectSession } from "./lifecycle";
@@ -27,6 +27,7 @@ const messagingActions = (ctx: SessionCtx) => ({
   respond: respond(ctx),
   alwaysAllow: alwaysAllow(ctx),
   answer: answer(ctx),
+  reviewPlan: reviewPlan(ctx),
 });
 
 const agentActions = (ctx: SessionCtx) => ({
@@ -64,6 +65,8 @@ const lifecycleActions = (ctx: SessionCtx) => ({
   /** Opens the new-session composer in the middle panel. */
   newSessionView: () => viewTransition(() => ctx.setSelected(null)),
   branchFrom: branchFrom(ctx),
+  reloadHistory: reloadHistory(ctx),
+  forkImported: forkImported(ctx),
   compareModels: compareModels(ctx),
   keepBranch: keepBranch(ctx),
   openMerge: openMerge(ctx),

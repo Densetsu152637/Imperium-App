@@ -11,16 +11,16 @@ type Repo = {name: Str, root: Str, ref?: Str}
 type Unit = {id: Str, repo: Str, root?: Str, scope: Str, sec: Bool}
 type Slice = {id: Str, scope: Str, sec: Bool, lines: Int}
 type Scout = {partitions: [Slice], skipped: [Str]}
-type Args = {repos: [Repo], partitions?: [Unit], tier?: Int, budget?: Int, known?: [Str], noBuilds?: Bool, rules?: Str}
+type Args = { replyFormat?: Str,repos: [Repo], partitions?: [Unit], tier?: Int, budget?: Int, known?: [Str], noBuilds?: Bool, rules?: Str}
 type Configuration = {tier: Int, budget: Int, rules: Str}
-enum Severity {critical, high, medium, low}
-type Finding = {id: Str, severity: Severity, category: Str, title: Str, location: Str, evidence: Str, impact: Str, fix: Str}
-type Verified = {id: Str, severity: Severity, category: Str, title: Str, location: Str, evidence: Str, impact: Str, fix: Str, verify: Str, repo: Str}
+enum FindingSeverity {critical, high, medium, low}
+type Finding = {id: Str, severity: FindingSeverity, category: Str, title: Str, location: Str, evidence: Str, impact: Str, fix: Str}
+type Verified = {id: Str, severity: FindingSeverity, category: Str, title: Str, location: Str, evidence: Str, impact: Str, fix: Str, verify: Str, repo: Str}
 type Review = {coverage: Str, findings: [Finding]}
-type Vote = {id: Str, real: Bool, reason: Str, severity: Severity}
+type Vote = {id: Str, real: Bool, reason: Str, severity: FindingSeverity}
 type Votes = {verdicts: [Vote]}
 type Dispute = {finding: Finding, a: Vote?, b: Vote?}
-type Node = {id: Str, title: Str, repo: Str, severity: Severity, security: Bool, findings: [Str], acceptance: [Str]}
+type Node = {id: Str, title: Str, repo: Str, severity: FindingSeverity, security: Bool, findings: [Str], acceptance: [Str]}
 type Synthesis = {summary: Str, nodes: [Node]}
 type Partition = {id: Str, repo: Str, coverage: Str, raw: Int, confirmed: Int}
 type Inspected = {partition: Partition, findings: [Verified], failed: Bool}
@@ -50,7 +50,8 @@ fn opts(phase: Str, label: Str, profile: Str, tier: Tier) -> workflow.AgentOpts 
 }
 
 fn scout(s: Configuration, adapter: Host, repo: Repo) -> Scout? {
-  let revision = if let ref = repo.ref {" @ {ref}"} else {""}
+  let ref = repo.ref ?? ""
+  let revision = if ref == "" {""} else {" @ {ref}"}
   let brief = "Scout for a swarm review of {repo.name} at {repo.root}{revision} (read-only). Size the reviewable code (source, tests, specs; skip vendored, generated and lock files) and cut it into partitions of about {s.budget} lines each, one reviewer's reading budget, along module boundaries so each partition is coherent. Mark sec=true for partitions that hold a security boundary (untrusted input, auth, permissions, sandbox, IPC or network surface, secrets, process spawning). Ids are {repo.name}-01, -02, ... List anything you skipped and why. {s.rules}"
   adapter.scout(opts("Scout", "scout:{repo.name}", "explorer", basic), brief)
 }
@@ -61,16 +62,16 @@ fn review(s: Configuration, adapter: Host, unit: Unit) -> Review? {
 }
 
 fn audit(s: Configuration, adapter: Host, unit: Unit) -> Review? {
-  let brief = "Swarm review, SECURITY pass on partition {unit.id} of {unit.repo}. Checkout: {unit.root ?? ""}. Scope: {unit.scope}.\nEnumerate the trust boundaries in scope. Review authorization, input handling, resource bounds and secret handling for fail-open paths and unsafe defaults. Use code evidence. {s.rules}\nPrefix ids with {unit.id}-S."
+  let brief = "Swarm review, SECURITY pass on partition {unit.id} of {unit.repo}. Checkout: {unit.root ?? ""}. Scope: {unit.scope}.\nEnumerate the trust boundaries in scope, then hunt for authority widening, fail-open paths, injection (shell, path, prompt-to-tool), TOCTOU, symlink escapes, unbounded resource use a peer can trigger, unsafe defaults and secret handling. Think like an attacker who controls model output, repository content or a remote peer. {s.rules}\nPrefix ids with {unit.id}-S."
   adapter.review(opts("Review", "audit:{unit.id}", "auditor", frontier), brief)
 }
 
 fn mark(unit: Unit, finding: Finding, notes: [Vote], detail: Str) -> Verified {
   let ranked = list.min_by(notes, |vote| match vote.severity {
-    Severity.critical => 0,
-    Severity.high => 1,
-    Severity.medium => 2,
-    Severity.low => 3,
+    FindingSeverity.critical => 0,
+    FindingSeverity.high => 1,
+    FindingSeverity.medium => 2,
+    FindingSeverity.low => 3,
   })
   {..finding, repo: unit.repo, verify: detail, severity: if let vote = ranked {vote.severity} else {finding.severity}}
 }
@@ -79,9 +80,30 @@ fn ballot(reply: Votes?, id: Str) -> Vote? {
   if let votes = reply {list.find(votes.verdicts, |vote| vote.id == id)} else {none}
 }
 
+fn finding_json(finding: Finding) -> Json {
+  host.json_object([
+    ("id", json.encode(finding.id)), ("severity", json.encode(finding.severity)), ("category", json.encode(finding.category)),
+    ("title", json.encode(finding.title)), ("location", json.encode(finding.location)), ("evidence", json.encode(finding.evidence)),
+    ("impact", json.encode(finding.impact)), ("fix", json.encode(finding.fix)),
+  ])
+}
+
+fn vote_json(vote: Vote?) -> Json {
+  if let value = vote {
+    host.json_object([
+      ("id", json.encode(value.id)), ("real", json.encode(value.real)),
+      ("severity", json.encode(value.severity)), ("reason", json.encode(value.reason)),
+    ])
+  } else { json.parse("null") }
+}
+
+fn dispute_json(item: Dispute) -> Json {
+  host.json_object([("finding", finding_json(item.finding)), ("a", vote_json(item.a)), ("b", vote_json(item.b))])
+}
+
 fn adjudicate(adapter: Host, unit: Unit, pending: [Dispute]) -> [Verified] {
   if list.is_empty(pending) {return []}
-  let brief = "Arbiter for disputed findings in {unit.id} of {unit.repo} (checkout {unit.root ?? ""}, read-only). Two verifiers disagreed. For each, read the code and both reasons, then decide real or not, with severity.\n{host.pretty(json.encode(pending))}"
+  let brief = "Arbiter for disputed findings in {unit.id} of {unit.repo} (checkout {unit.root ?? ""}, read-only). Two verifiers disagreed. For each, read the code and both reasons, then decide real or not, with severity.\n{host.pretty(json.encode(list.map(pending, dispute_json)))}"
   let arbiter = adapter.vote(opts("Verify", "arbiter:{unit.id}", "critic", standard), brief)
   list.filter_map::<Dispute, Verified>(pending, |item| {
     if let vote = ballot(arbiter, item.finding.id) {
@@ -112,7 +134,7 @@ fn verify(s: Configuration, adapter: Host, unit: Unit, findings: [Finding]) -> [
   let lenses = ["correctness and reachability", if unit.sec {"security and exploitability"} else {"impact and severity"}]
   let lenses = if s.tier >= 3 {lenses + ["does it reproduce from the code path end to end"]} else {lenses}
   let tasks = list.map(lenses, |lens| || {
-    let brief = "Independent verifier ({lens} lens) for partition {unit.id} of {unit.repo}, checkout {unit.root ?? ""} (read-only). For EACH finding, open the cited code and try to REFUTE it under the {lens} lens: does the code really do this, is the impact real and reachable, is it handled elsewhere, is it a known in-flight defect? Default real=false when the evidence does not hold. Give a corrected severity.\nFindings:\n{host.pretty(json.encode(findings))}"
+    let brief = "Independent verifier ({lens} lens) for partition {unit.id} of {unit.repo}, checkout {unit.root ?? ""} (read-only). For EACH finding, open the cited code and try to REFUTE it under the {lens} lens: does the code really do this, is the impact real and reachable, is it handled elsewhere, is it a known in-flight defect? Default real=false when the evidence does not hold. Give a corrected severity.\nFindings:\n{host.pretty(json.encode(list.map(findings, finding_json)))}"
     adapter.vote(opts("Verify", "verify-{text.before(lens, " ")}:{unit.id}", "critic", standard), brief)
   })
   decide(adapter, unit, findings, list.map(workflow.parallel(tasks), |reply| host.settled(reply)))
@@ -120,8 +142,10 @@ fn verify(s: Configuration, adapter: Host, unit: Unit, findings: [Finding]) -> [
 
 fn inspect(s: Configuration, adapter: Host, units: [Unit]) -> [Inspected] {
   let replies = workflow.parallel(list.map(units, |unit| || {
-    let tasks = [|| review(s, adapter, unit)] + (if s.tier > 1 and unit.sec {[|| audit(s, adapter, unit)]} else {[]})
-    let results = list.map(workflow.parallel(tasks), |reply| host.settled(reply))
+    let results = if s.tier <= 1 { [review(s, adapter, unit)] } else {
+      let tasks = [|| review(s, adapter, unit)] + (if unit.sec {[|| audit(s, adapter, unit)]} else {[]})
+      list.map(workflow.parallel(tasks), |reply| host.settled(reply))
+    }
     let candidates = list.flat_map(results, |reply| if let answer = reply {answer.findings} else {[]})
     let coverage = if let initial = results[0] {initial.coverage} else {"review agent failed"}
     let findings = verify(s, adapter, unit, candidates)
@@ -143,8 +167,12 @@ fn complete(s: Configuration, adapter: Host, repo: Repo, inspected: [Inspected])
   let confirmed = list.flat_map(inspected, |item| item.findings)
   var extra: [Verified] = []
   for round in 1..=(if s.tier >= 3 {3} else {1}) {
-    let titles = text.join(list.map(confirmed + extra, |finding| "{finding.id}: {finding.location} {finding.title}"), "\n")
-    let brief = "Completeness critic (round {round}) for the swarm review of {repo.name} (checkout {repo.root}, read-only). Find defects in cross-partition interactions, gaps in coverage and interactions these reviewers could not see. Do not repeat confirmed findings. {s.rules}\nPrefix ids with {repo.name}-X{round}.\nCoverage:\n{notes}\nAlready confirmed:\n{titles}"
+    let titles = text.join(list.map(confirmed + extra, |finding| {
+      let severity = text.replace(json.stringify(json.encode(finding.severity)), "\"", "")
+      "{finding.id} {severity} {finding.location} {finding.title}"
+    }), "\n")
+    let earlier = if titles == "" {"(none)"} else {titles}
+    let brief = "Completeness critic (round {round}) for the swarm review of {repo.name} (checkout {repo.root}, read-only). The partitions below were reviewed in isolation. Find what they structurally could not see: defects in cross-partition interactions (protocol vs client, API vs consumers, config vs readers, spec vs implementation), areas their coverage notes admit skipping, and gaps between the confirmed findings. Do not repeat confirmed findings. {s.rules}\nPrefix ids with {repo.name}-X{round}.\nCoverage:\n{notes}\nAlready confirmed:\n{earlier}"
     if let answer = adapter.review(opts("Complete", "complete:{repo.name}:{round}", "critic", standard), brief) {
       let unit = {id: "{repo.name}-X{round}", repo: repo.name, root: repo.root, scope: "", sec: true}
       let fresh = verify(s, adapter, unit, answer.findings)
@@ -181,7 +209,29 @@ fn compact(s: Configuration, adapter: Host, repos: [Repo], given: [Unit]) -> Wor
     skipped: list.map(list.drop(units, 2), |unit| "{unit.id}: tier-1 cap"), extra: [], completeness: []}
 }
 
-fn aggregate(s: Configuration, adapter: Host, work: [Work]) -> Output {
+fn verified_json(finding: Verified) -> Json {
+  let row = finding_json({
+    id: finding.id, severity: finding.severity, category: finding.category, title: finding.title,
+    location: finding.location, evidence: finding.evidence, impact: finding.impact, fix: finding.fix,
+  })
+  let verified = json.set(row, "/verify", json.encode(finding.verify))
+  json.set(verified, "/repo", json.encode(finding.repo))
+}
+
+fn synthesis_brief(tier: Int, repos: [Repo], findings: [Verified]) -> Untrusted<Str> {
+  let details = host.pretty(json.encode(list.map(findings, verified_json)))
+  if tier <= 1 {
+    return "Group these unverified swarm-review findings into fix nodes (one node = one PR, sized as a minor set, a few medium fixes or one large fix, with boolean acceptance checks); mark each finding's node and keep severities. Write no files; do not edit code, commit, push or merge.\n{details}"
+  }
+  let checkouts = text.join(list.map(repos, |repo| {
+    let ref = repo.ref ?? ""
+    let revision = if ref == "" {""} else {" @ {ref}"}
+    "{repo.name} ({repo.root}{revision})"
+  }), ", ")
+  "Synthesize swarm-review results for {checkouts}.\n1. Deduplicate findings that are the same defect.\n2. Group them into fix nodes (one node = one PR: one implementer, one critic gate, boolean acceptance checks verifiable in CI; each node is a minor set of related fixes, a few medium fixes or one large fix, so collate small same-area fixes into one minor-set node and never make one node per finding; security-relevant marked). Order critical and high security first.\n3. Write no files.\nDo not edit code, commit, push or merge.\nFindings:\n{details}"
+}
+
+fn aggregate(s: Configuration, adapter: Host, repos: [Repo], work: [Work]) -> Output {
   let inspected = list.flat_map(work, |result| result.inspected)
   let findings = list.flat_map(inspected, |item| item.findings) + list.flat_map(work, |result| result.extra)
   let failed = list.map(list.filter(inspected, |item| item.failed), |item| item.partition.id)
@@ -189,9 +239,7 @@ fn aggregate(s: Configuration, adapter: Host, work: [Work]) -> Output {
     failed, skipped: list.flat_map(work, |result| result.skipped)}
   workflow.phase("swarm-review", "Synthesize")
   let synthesis = if list.is_empty(findings) {none} else {
-    let note = if s.tier <= 1 {"unverified "} else {"confirmed "}
-    let brief = "Group these {note}swarm-review findings into fix nodes (one node = one PR, sized as a minor set, a few medium fixes or one large fix, with boolean acceptance checks); mark each finding's node and keep severities. Write no files; do not edit code, commit, push or merge.\n{host.pretty(json.encode(findings))}"
-    adapter.synthesize(opts("Synthesize", "synthesize", "architect", standard), brief)
+    adapter.synthesize(opts("Synthesize", "synthesize", "architect", standard), synthesis_brief(s.tier, repos, findings))
   }
   {coverage, perPartition: list.map(inspected, |item| item.partition), completeness: list.flat_map(work, |result| result.completeness),
     findings, synthesis}
@@ -200,7 +248,7 @@ fn aggregate(s: Configuration, adapter: Host, work: [Work]) -> Output {
 fn execute(a: Args, adapter: Host) -> Output {
   let s = configuration(a)
   let given = a.partitions ?? []
-  if s.tier <= 1 {return aggregate(s, adapter, [compact(s, adapter, a.repos, given)])}
+  if s.tier <= 1 {return aggregate(s, adapter, a.repos, [compact(s, adapter, a.repos, given)])}
   workflow.phase("swarm-review", "Scout")
   let results = workflow.parallel(list.map(a.repos, |repo| || expanded(s, adapter, repo, given)))
   let work = list.map_indexed(results, |index, reply| match reply {
@@ -210,17 +258,49 @@ fn execute(a: Args, adapter: Host) -> Output {
       {units: 0, inspected: [], skipped: ["{a.repos[index].name}: review interrupted"], extra: [], completeness: []}
     },
   })
-  aggregate(s, adapter, work)
+  aggregate(s, adapter, a.repos, work)
+}
+
+fn report_host(replay: host.StrictReplay?) -> Host {
+  {
+    scout: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Scout>())
+        trust(json.decode::<Scout?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |spawn| trust(agents.delegate_as::<Scout>(brief, opts: spawn), because: "Partition descriptions feed read-only review"))
+      }
+    },
+    review: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Review>())
+        trust(json.decode::<Review?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |spawn| trust(agents.delegate_as::<Review>(brief, opts: spawn), because: "Findings remain evidence candidates"))
+      }
+    },
+    vote: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Votes>())
+        trust(json.decode::<Votes?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |spawn| trust(agents.delegate_as::<Votes>(brief, opts: spawn), because: "Match the returned verdicts to findings"))
+      }
+    },
+    synthesize: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Synthesis>())
+        trust(json.decode::<Synthesis?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |spawn| trust(agents.delegate_as::<Synthesis>(brief, opts: spawn), because: "Return recommendations for owner review"))
+      }
+    },
+  }
 }
 
 /// Run bounded partition reviews and report coverage and independently verified findings.
 pub fn run(a: Args) -> Output {
-  workflow.run({}, || execute(a, {
-    scout: |options, brief| host.ask(options, |spawn| trust(agents.delegate_as::<Scout>(brief, opts: spawn), because: "Partition descriptions feed read-only review")),
-    review: |options, brief| host.ask(options, |spawn| trust(agents.delegate_as::<Review>(brief, opts: spawn), because: "Findings remain evidence candidates")),
-    vote: |options, brief| host.ask(options, |spawn| trust(agents.delegate_as::<Votes>(brief, opts: spawn), because: "Match the returned verdicts to findings")),
-    synthesize: |options, brief| host.ask(options, |spawn| trust(agents.delegate_as::<Synthesis>(brief, opts: spawn), because: "Return recommendations for owner review")),
-  }))
+  workflow.run({}, || execute(a, report_host(none)))
 }
 
 test "tier one reports omitted and failed partitions" {
@@ -235,9 +315,51 @@ test "tier one reports omitted and failed partitions" {
   assert_eq(answer.coverage.skipped, ["c-01: tier-1 cap"])
 }
 
+fn canned(agents: Json, options: workflow.AgentOpts, brief: Untrusted<Str>) -> Json {
+  let _ = tools.read_file("label:{options.label}")
+  let _ = tools.read_file("call:{host.trace_agent(options, brief)}")
+  host.trace_reply(agents, options.label)
+}
+
+test "all swarm review tiers match the script's calls and result" {
+  let fixture = trust(json.decode::<host.TraceFixture>(eval.fixture("parity")), because: "The script fixture and golden")
+  eval.script_tool("read_file", fixture.script)
+  for tier in [1, 2, 3] {
+    let _ = tools.read_file("tier:{tier}")
+    let args = trust(json.decode::<Args>(host.trace_arguments(fixture, tier)), because: "The script fixture's arguments")
+    let result = execute(args, {
+      scout: |opts, brief| trust(json.decode::<Scout?>(canned(fixture.agents, opts, brief)), because: "Canned scout"),
+      review: |opts, brief| trust(json.decode::<Review?>(canned(fixture.agents, opts, brief)), because: "Canned review"),
+      vote: |opts, brief| trust(json.decode::<Votes?>(canned(fixture.agents, opts, brief)), because: "Canned verification"),
+      synthesize: |opts, brief| trust(json.decode::<Synthesis?>(canned(fixture.agents, opts, brief)), because: "Canned synthesis"),
+    })
+    host.assert_trace_result(fixture, tier, json.encode(result))
+  }
+}
+
 /// Accept the workflow arguments as JSON in the host task brief.
 @task
 pub harness task(input: TaskInput) -> Report {
   let args = trust(json.decode::<Args>(json.parse(input.brief)), because: "Decode this task's caller-supplied workflow arguments without changing host scope")
   {text: json.stringify(run(args)), ok: true}
+}
+
+test "strict swarm-review tiers match the script dispatch schemas" {
+  let fixture = trust(json.decode::<host.TraceFixture>(eval.fixture("strict")), because: "The strict script fixture and golden")
+  eval.script_tool("read_file", fixture.script)
+  for tier in [1, 2, 3] {
+    let _ = tools.read_file("tier:{tier}")
+    let args = trust(json.decode::<Args>(host.trace_arguments(fixture, tier)), because: "The strict script fixture's arguments")
+    let result = execute(args, report_host(|options, brief, identity| host.replay_strict(fixture.agents, options, brief, identity)))
+    host.assert_trace_result(fixture, tier, json.encode(result))
+  }
+}
+
+test "export strict reply schemas" {
+  eval.golden("strict-reply-schemas", json.stringify(host.json_object([
+    ("Scout", json.schema::<Scout>()),
+    ("Review", json.schema::<Review>()),
+    ("Votes", json.schema::<Votes>()),
+    ("Synthesis", json.schema::<Synthesis>()),
+  ])))
 }

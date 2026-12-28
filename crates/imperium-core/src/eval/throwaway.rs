@@ -13,7 +13,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use imperium_protocol::methods::{
     EvalSandbox, EvalSandboxChange, EvalSandboxLimit, EvalSandboxMode, EvalSandboxOptions,
@@ -22,8 +22,8 @@ use imperium_protocol::methods::{
 use imperium_sandbox::{
     Backend, Bubblewrap, CopyOptions, CopyReport, DISK_POLL_INTERVAL, DiskLimit, DiskWatcher,
     EnvSpec, FinishOptions, Finished, HostPaths, Manifest, PrepareOptions, Prepared, Probe,
-    ProbeReason, Run, RunRoot, SandboxError, SandboxSpec, build_environment, default_path_dirs,
-    folder_size, sweep,
+    ProbeReason, Run, RunRoot, SandboxError, SandboxSpec, Seatbelt, build_environment,
+    default_path_dirs, folder_size, sweep,
 };
 use imperium_tools::Throwaway;
 
@@ -59,23 +59,82 @@ impl Backend for NoBackend {
     }
 }
 
-/// The backend this machine has for throwaway runs ([`NoBackend`] where there is none yet) and
-/// where their folders go. An error: there is nowhere to keep one. A bubblewrap found inside
-/// `untrusted` (the caller's workspace) is never run.
+/// The first argument of the daemon's program when it is the AppContainer's launcher.
+const LAUNCH_SUBCOMMAND: &str = "sandbox-launch";
+
+/// The program the AppContainer's commands start through, and the arguments that lead it there.
+static LAUNCHER: OnceLock<(PathBuf, Vec<OsString>)> = OnceLock::new();
+
+/// Names the program that starts AppContainer commands on Windows: one that hands the arguments
+/// after `args` to [`imperium_sandbox::run_if_launcher`]. Only the first call counts. For a
+/// program that serves the daemon without [`run_sandbox_launcher_if_asked`] (a test binary);
+/// while neither has been called, Windows runs refuse every command.
+pub fn set_sandbox_launcher(program: PathBuf, args: Vec<OsString>) {
+    let _ = LAUNCHER.set((program, args));
+}
+
+/// The hidden `sandbox-launch` subcommand: on Windows each command of a throwaway sandbox starts
+/// through the daemon's own program. Call it first thing in `main`, before a runtime, logging or
+/// configuration exist. It never returns when asked to launch; otherwise it records that this
+/// program can be the launcher.
+pub fn run_sandbox_launcher_if_asked() {
+    let mut args = std::env::args_os().skip(1);
+    if args
+        .next()
+        .is_some_and(|argument| argument == LAUNCH_SUBCOMMAND)
+    {
+        #[cfg(windows)]
+        if let Some(code) = imperium_sandbox::run_if_launcher(&args.collect::<Vec<_>>()) {
+            std::process::exit(code);
+        }
+        // Asked for by hand: never carry on as the daemon.
+        std::process::exit(125);
+    }
+    if cfg!(windows)
+        && let Ok(program) = std::env::current_exe()
+    {
+        set_sandbox_launcher(program, vec![LAUNCH_SUBCOMMAND.into()]);
+    }
+}
+
+/// The backend this machine has for throwaway runs, chosen by OS: bubblewrap on Linux, Seatbelt on
+/// macOS, the AppContainer on Windows ([`NoBackend`] anywhere else) and where their folders go. An
+/// error: there is nowhere to keep one. A bubblewrap found inside `untrusted` (the caller's
+/// workspace) is never run.
 pub(crate) fn backend(untrusted: Option<&Path>) -> Result<(Arc<dyn Backend>, RunRoot), String> {
     let Some(root) = RunRoot::default_path().map(RunRoot::new) else {
         return Err("no cache folder to keep run folders in".into());
     };
-    if !cfg!(target_os = "linux") {
-        let reason = format!(
-            "no throwaway sandbox backend on {} yet (bubblewrap runs on Linux only)",
-            std::env::consts::OS
-        );
-        return Ok((Arc::new(NoBackend(reason)), root));
+    let backend: Arc<dyn Backend> = if cfg!(target_os = "linux") {
+        let untrusted: Vec<&Path> = untrusted.into_iter().collect();
+        Arc::new(Bubblewrap::discover_excluding(root.clone(), &untrusted))
+    } else if cfg!(target_os = "macos") {
+        Arc::new(Seatbelt::discover(root.clone()))
+    } else {
+        other_backend(&root)
+    };
+    Ok((backend, root))
+}
+
+#[cfg(windows)]
+fn other_backend(root: &RunRoot) -> Arc<dyn Backend> {
+    match LAUNCHER.get() {
+        Some(launcher) => Arc::new(imperium_sandbox::AppContainer::new(
+            root.clone(),
+            launcher.clone(),
+        )),
+        None => Arc::new(NoBackend(
+            "this program cannot start AppContainer commands".into(),
+        )),
     }
-    let untrusted: Vec<&Path> = untrusted.into_iter().collect();
-    let backend = Bubblewrap::discover_excluding(root.clone(), &untrusted);
-    Ok((Arc::new(backend), root))
+}
+
+#[cfg(not(windows))]
+fn other_backend(_root: &RunRoot) -> Arc<dyn Backend> {
+    Arc::new(NoBackend(format!(
+        "no throwaway sandbox backend on {}",
+        std::env::consts::OS
+    )))
 }
 
 /// The `sandbox` block of a run that has not been made, from the backend's probe: available
@@ -536,16 +595,19 @@ mod tests {
         })
     }
 
-    /// Only Linux has a backend switched on. The Seatbelt one stays off until the escape suite
-    /// has passed on macOS.
+    /// Bubblewrap on Linux and Seatbelt on macOS. The AppContainer on Windows needs a launcher,
+    /// which this test program is not: without one there is no backend.
     #[test]
-    fn only_linux_has_a_backend_switched_on() {
+    fn each_system_has_its_own_backend_and_windows_none_without_a_launcher() {
         let name = backend(None).map(|(backend, _)| backend.name());
-        if cfg!(target_os = "linux") {
-            assert_eq!(name.as_deref(), Ok("bwrap"));
+        let expected = if cfg!(target_os = "linux") {
+            "bwrap"
+        } else if cfg!(target_os = "macos") {
+            "seatbelt"
         } else {
-            assert_eq!(name.as_deref(), Ok("no backend"));
-        }
+            "no backend"
+        };
+        assert_eq!(name.as_deref(), Ok(expected));
     }
 
     /// Fail closed: where no command can be confined the run still works in a copy, its commands
@@ -758,6 +820,22 @@ mod tests {
         drop(state);
         assert!(!copy.exists());
         assert_eq!(runs(&fixture.root), 0);
+    }
+
+    #[test]
+    fn the_backend_is_the_one_of_this_os() {
+        let (backend, _) = backend(None).unwrap();
+        let expected = if cfg!(target_os = "linux") {
+            "bwrap"
+        } else if cfg!(target_os = "macos") {
+            "seatbelt"
+        } else if cfg!(windows) && LAUNCHER.get().is_some() {
+            "appcontainer"
+        } else {
+            // A test binary is no launcher: nothing runs, confined or not.
+            "no backend"
+        };
+        assert_eq!(backend.name(), expected);
     }
 
     /// Path escapes are refused before anything is copied: a workspace that is or holds the

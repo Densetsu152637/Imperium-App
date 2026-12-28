@@ -4,7 +4,7 @@
     "MD033": false,
     "MD060": false
   },
-  "ignores": ["**/node_modules/**", "target/**", "policy/**", "**/skill-corpus/**"],
+  "ignores": ["**/node_modules/**", "target/**", "policy/**", "**/skill-corpus/**", "crates/imperium-memory/tests/eval/data/**"],
   "overrides": [
     {
       // Each release repeats the same section headings (Added, Fixed, ...).

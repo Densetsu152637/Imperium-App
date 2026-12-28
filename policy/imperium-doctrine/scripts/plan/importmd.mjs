@@ -1,5 +1,5 @@
-// plan import-md: read the node table (and, when present, the group list and node bodies) of Doctrine's plan template
-// (skills/implementation-planning/plan-template.md) into the data model. Line based: fences and headings around the
+// plan import-md: read the node table (and, when present, the group list and node bodies) of a staged plan
+// (the plan template of Imperium-Doctrine) into the data model. Line based: fences and headings around the
 // table do not matter. Returns a Result of { title, groups: [{ id, title }], nodes: [node] }; nothing is written here.
 import { err, ok } from './result.mjs';
 import { GROUP_RE, ID_RE, REF_RE, STATUSES, newNode } from './schema.mjs';

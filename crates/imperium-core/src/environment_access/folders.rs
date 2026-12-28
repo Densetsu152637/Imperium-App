@@ -6,16 +6,51 @@
 use std::path::{Path, PathBuf};
 
 use imperium_policy::permissions::{home_dir, refused_access, refused_write};
+use imperium_protocol::methods::UNSORTED_ENVIRONMENT;
 
 use crate::state::DaemonState;
 
 /// How a listed path blocks a folder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Block {
     /// The folder is the path, inside it, or holds it.
     Around,
     /// The folder is the path or holds it (a folder inside it is fine).
     Holding,
+    /// The path is `workspaces.root`: the folder is the path, holds it, or is an environment's
+    /// working folder in it (its memory and its sessions' scratch folders) or inside one. The
+    /// user may keep projects next to those (the server image's `/workspaces`), which are fine.
+    /// The names are the ids of the environments there are.
+    WorkingFolders(Vec<String>),
+}
+
+impl Block {
+    /// Whether a folder inside the path is blocked; `rest` is what follows the path, folded.
+    fn covers(&self, rest: &str) -> bool {
+        match self {
+            Block::Around => true,
+            Block::Holding => false,
+            Block::WorkingFolders(ids) => names_working_folder(rest, ids),
+        }
+    }
+}
+
+/// Whether `rest`, a path relative to `workspaces.root`, is an environment's working folder or
+/// inside one. An environment's folder is named by its id, so besides the `ids` there are, the
+/// folder of the sessions outside every environment counts and every name shaped like a generated
+/// id: a deleted environment's memory stays on disk. A `..` could lead into one, so it is refused.
+fn names_working_folder(rest: &str, ids: &[String]) -> bool {
+    let mut parts = rest
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .peekable();
+    let first = parts.peek().copied();
+    parts.any(|part| part == "..")
+        || first.is_none_or(|name| {
+            name.eq_ignore_ascii_case(UNSORTED_ENVIRONMENT)
+                || crate::environments::is_generated_id(name)
+                || ids.iter().any(|id| name.eq_ignore_ascii_case(id))
+        })
 }
 
 /// A path no environment may reach, and why.
@@ -166,15 +201,18 @@ fn system_entries() -> Vec<Protected> {
 /// a link, `/var` for `/private/var`) cannot hide it.
 pub(super) fn protected(state: &DaemonState) -> Vec<Protected> {
     let own = "it holds Imperium's own configuration, data or memory";
+    let environments = state.environments().list();
+    let ids = environments.into_iter().map(|env| env.id).collect();
+    // The default `workspaces.root` lies in the data folder, whose own entry keeps all of it closed.
     let daemon = [
-        state.paths().config_dir().to_path_buf(),
-        state.paths().data_dir().to_path_buf(),
-        state.workspaces_root(),
+        (state.paths().config_dir().to_path_buf(), Block::Around),
+        (state.paths().data_dir().to_path_buf(), Block::Around),
+        (state.workspaces_root(), Block::WorkingFolders(ids)),
     ]
     .into_iter()
-    .map(|path| Protected {
+    .map(|(path, block)| Protected {
         path,
-        block: Block::Around,
+        block,
         why: own,
         except: Vec::new(),
     });
@@ -252,13 +290,16 @@ fn refusal_of(path: &Path, resolved: &Path, list: &[Protected]) -> Option<String
     for entry in list {
         let blocked = fold(&entry.path);
         let holding = within(&blocked, &key);
-        let inside = within(&key, &blocked);
+        let inside = key
+            .strip_prefix(&blocked)
+            .filter(|rest| rest.starts_with('/'))
+            .is_some_and(|rest| entry.block.covers(rest));
         let long = fold(resolved);
         let excepted = entry.except.iter().any(|keep| {
             let keep = fold(keep);
             within(&key, &keep) || within(&long, &keep)
         });
-        if !excepted && (holding || (inside && entry.block == Block::Around)) {
+        if !excepted && (holding || inside) {
             return Some(format!(
                 "{} is refused: {} ({})",
                 path.display(),
@@ -302,6 +343,32 @@ pub(super) fn same_folder(one: &str, other: &str) -> bool {
     fold(Path::new(one)) == fold(Path::new(other))
 }
 
+/// `path` as it is on disk: its longest existing part resolved and the rest as written, or all of
+/// it as written when nothing of it exists. `None` when a part that is there cannot be resolved (a
+/// link that leads nowhere, or one that may not be followed).
+pub(super) fn resolve_existing(path: &Path) -> Option<PathBuf> {
+    let mut existing = path;
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(real) = existing.canonicalize() {
+            return Some(rest.iter().rev().fold(real, |at, part| at.join(part)));
+        }
+        let missing = existing
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() != std::io::ErrorKind::PermissionDenied);
+        if !missing {
+            return None;
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name);
+                existing = parent;
+            }
+            _ => return Some(path.to_path_buf()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,6 +401,87 @@ mod tests {
             !refused("/h/u/.sshfs", &list),
             "a sibling that only shares a prefix"
         );
+    }
+
+    #[test]
+    fn a_project_beside_the_working_folders_is_allowed_and_an_environments_own_is_not() {
+        let list = [
+            entry(
+                "/workspaces",
+                Block::WorkingFolders(vec!["home".into(), "0123456789ab".into()]),
+            ),
+            entry("/var/lib/imperium/data", Block::Around),
+        ];
+        for closed in [
+            "/workspaces",
+            "/workspaces/",
+            "/workspaces/.",
+            "/workspaces/home",
+            "/workspaces/home/sessions/0123456789abcdef",
+            "/workspaces/0123456789ab",
+            "/workspaces//0123456789ab/sessions",
+            "/workspaces/./0123456789AB",
+            // A deleted environment's memory, and the sessions outside every environment.
+            "/workspaces/fedcba987654",
+            "/workspaces/unsorted",
+            // Written so that it leads into one, or out of the folder.
+            "/workspaces/smoke/../0123456789ab",
+            "/workspaces/../var/lib/imperium/data",
+            "/var/lib/imperium/data/projects/x",
+            "/var/lib/imperium",
+        ] {
+            assert!(refused(closed, &list), "{closed}");
+        }
+        for open in [
+            "/workspaces/smoke",
+            "/workspaces/smoke/src/home",
+            "/workspaces/homepage",
+            "/workspaces/unsorted-notes",
+            "/workspaces/0123456789abc",
+            "/workspaces-old/home",
+        ] {
+            assert!(!refused(open, &list), "{open}");
+        }
+    }
+
+    #[test]
+    fn a_link_beside_the_working_folders_is_judged_by_where_it_leads() {
+        let dir = tempfile::tempdir().unwrap();
+        // The root itself is reached through a link too.
+        let (real, root) = (dir.path().join("volume"), dir.path().join("workspaces"));
+        let data = dir.path().join("data");
+        for folder in ["0123456789ab", "project"] {
+            std::fs::create_dir_all(real.join(folder)).unwrap();
+        }
+        std::fs::create_dir_all(data.join("sessions")).unwrap();
+        make_link(&real, &root);
+        make_link(&real.join("0123456789ab"), &real.join("to-memory"));
+        make_link(&data, &real.join("to-data"));
+        make_link(&real, &real.join("to-root"));
+        make_link(&real.join("project"), &real.join("to-project"));
+        let list = with_resolved(vec![
+            Protected {
+                path: root.clone(),
+                ..entry("", Block::WorkingFolders(Vec::new()))
+            },
+            Protected {
+                path: data,
+                ..entry("", Block::Around)
+            },
+        ]);
+        let judged = |folder: PathBuf| {
+            let resolved = folder.canonicalize().unwrap();
+            refusal(&folder.display().to_string(), &resolved, &list)
+        };
+        for base in [&root, &real] {
+            for closed in ["", "0123456789ab", "to-memory", "to-data", "to-root"] {
+                assert!(judged(base.join(closed)).is_some(), "{closed}");
+            }
+            assert!(judged(base.join("to-data").join("sessions")).is_some());
+            for open in ["project", "to-project"] {
+                assert_eq!(judged(base.join(open)), None, "{open}");
+            }
+        }
     }
 
     #[test]
@@ -483,6 +631,23 @@ mod tests {
         assert!(refusal("/home/me/x", Path::new("/home"), &list).is_some());
     }
 
+    #[test]
+    fn a_path_resolves_as_far_as_it_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().canonicalize().unwrap();
+        let (folder, link) = (dir.path().join("folder"), dir.path().join("link"));
+        std::fs::create_dir(&folder).unwrap();
+        make_link(&folder, &link);
+        assert_eq!(resolve_existing(&link), Some(real.join("folder")));
+        assert_eq!(
+            resolve_existing(&link.join("new").join("deep")),
+            Some(real.join("folder").join("new").join("deep"))
+        );
+        std::fs::remove_dir(&folder).unwrap();
+        assert_eq!(resolve_existing(&link), None, "a link that leads nowhere");
+        assert_eq!(resolve_existing(&link.join("new")), None);
+    }
+
     fn make_link(target: &Path, link: &Path) {
         #[cfg(unix)]
         std::os::unix::fs::symlink(target, link).unwrap();
@@ -497,5 +662,179 @@ mod tests {
                 .status
                 .success()
         );
+    }
+
+    /// WSL runtimes whose folders lie on this machine's own drives.
+    #[cfg(windows)]
+    mod on_a_drive {
+        use std::path::{Path, PathBuf};
+        use std::sync::Arc;
+
+        use imperium_config::{Config, Layer, MemorySecrets, Paths};
+        use imperium_protocol::methods::{EnvironmentCreateParams, EnvironmentRuntime};
+
+        use super::{make_link, short_form};
+        use crate::environment_access::{protected_folder_guard, wsl_path};
+        use crate::environments::{EnvironmentError, FolderGuard};
+        use crate::state::DaemonState;
+
+        const MEMORY: &str = "0123456789ab";
+
+        /// A daemon whose `workspaces.root` is a folder of its own, with an environment's working
+        /// folder and two projects in it.
+        struct Fixture {
+            state: Arc<DaemonState>,
+            root: PathBuf,
+            dir: tempfile::TempDir,
+        }
+
+        fn fixture() -> Fixture {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("working folders");
+            for folder in [MEMORY, "smoke", "other"] {
+                std::fs::create_dir_all(root.join(folder)).unwrap();
+            }
+            let paths = Paths::under(&dir.path().join("the daemon's own home"));
+            std::fs::create_dir_all(paths.data_dir()).unwrap();
+            let mut settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+            settings.workspaces.root = Some(root.clone());
+            let secrets = Arc::new(MemorySecrets::new());
+            let state = DaemonState::with_secrets(paths, settings, None, secrets);
+            Fixture { state, root, dir }
+        }
+
+        fn in_wsl(folder: &Path) -> String {
+            wsl_path(&folder.display().to_string())
+        }
+
+        /// What the guard and the store, asked for a WSL environment, say to `folder`: the folder
+        /// kept, or `None` when both refuse.
+        fn kept(fixture: &Fixture, folder: &Path) -> Option<String> {
+            let guard = protected_folder_guard(&fixture.state);
+            let given = in_wsl(folder);
+            let judged = guard(&given, &given);
+            let made = fixture.state.environments().create_guarded(
+                EnvironmentCreateParams {
+                    name: "In WSL".into(),
+                    folders: vec![given],
+                    runtime: Some(EnvironmentRuntime::Wsl {
+                        distro: "Ubuntu".into(),
+                    }),
+                    ..Default::default()
+                },
+                Some(&guard as FolderGuard<'_>),
+            );
+            match made {
+                Ok(env) => {
+                    assert_eq!(judged, None, "{}", folder.display());
+                    Some(env.folders[0].clone())
+                }
+                Err(EnvironmentError::Refused(_)) => {
+                    assert!(judged.is_some(), "{}", folder.display());
+                    None
+                }
+                Err(error) => panic!("{}: {error}", folder.display()),
+            }
+        }
+
+        fn real(folder: &Path) -> String {
+            let real = folder.canonicalize().unwrap();
+            wsl_path(&super::super::plain(&real.display().to_string()))
+        }
+
+        #[test]
+        fn a_wsl_folder_is_judged_and_kept_as_the_folder_its_links_lead_to() {
+            let fixture = fixture();
+            let project = fixture.root.join("smoke");
+            let data = fixture.state.paths().data_dir().to_path_buf();
+            let gone = fixture.dir.path().join("gone");
+            std::fs::create_dir(&gone).unwrap();
+            for (name, target) in [
+                ("to-memory", &fixture.root.join(MEMORY)),
+                ("to-data", &data),
+                ("to-root", &fixture.root),
+                ("to-other", &fixture.root.join("other")),
+                ("to-nowhere", &gone),
+            ] {
+                make_link(target, &project.join(name));
+            }
+            std::fs::remove_dir(&gone).unwrap();
+            for closed in [
+                fixture.root.join(MEMORY),
+                data,
+                project.join("to-memory"),
+                project.join("to-memory").join("not made yet"),
+                project.join("to-data"),
+                project.join("to-root"),
+                project.join("to-nowhere"),
+            ] {
+                assert_eq!(kept(&fixture, &closed), None, "{}", closed.display());
+            }
+
+            // Ordinary projects stay allowed, one that WSL has yet to make too.
+            assert_eq!(kept(&fixture, &project), Some(real(&project)));
+            let new = kept(&fixture, &project.join("new")).expect("a new folder is allowed");
+            assert_eq!(new, format!("{}/new", real(&project)));
+            let other = real(&fixture.root.join("other"));
+            assert_eq!(kept(&fixture, &project.join("to-other")), Some(other));
+        }
+
+        #[test]
+        fn a_wsl_folder_given_by_its_short_name_is_judged_by_its_long_one() {
+            let fixture = fixture();
+            let data = fixture.state.paths().data_dir().to_path_buf();
+            for (long, open) in [
+                (fixture.root.join(MEMORY), false),
+                (data, false),
+                (fixture.root.join("smoke"), true),
+            ] {
+                // The last two are short through the folder that holds them.
+                let Some(short) = short_form(&long).filter(|short| {
+                    let long_name = |name: &str| name.contains('~');
+                    short
+                        .file_name()
+                        .is_some_and(|name| long_name(&name.to_string_lossy()))
+                        || short
+                            .parent()
+                            .and_then(Path::file_name)
+                            .is_some_and(|name| long_name(&name.to_string_lossy()))
+                }) else {
+                    eprintln!(
+                        "skipped: this volume makes no short names ({})",
+                        long.display()
+                    );
+                    return;
+                };
+                let expected = open.then(|| real(&long));
+                assert_eq!(kept(&fixture, &short), expected, "{}", short.display());
+            }
+        }
+
+        #[test]
+        fn a_wsl_folder_is_removed_by_the_link_it_was_added_by() {
+            let fixture = fixture();
+            let link = fixture.root.join("smoke").join("to-other");
+            make_link(&fixture.root.join("other"), &link);
+            let environments = fixture.state.environments();
+            let env = environments
+                .create(EnvironmentCreateParams {
+                    name: "In WSL".into(),
+                    folders: vec![in_wsl(&link)],
+                    runtime: Some(EnvironmentRuntime::Wsl {
+                        distro: "Ubuntu".into(),
+                    }),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(env.folders, [real(&link)]);
+            let sub = crate::environments::narrowed_folder(
+                &env.runtime,
+                &env.folders,
+                &link.join("src").display().to_string(),
+            );
+            assert_eq!(sub.unwrap(), format!("{}/src", real(&link)));
+            let left = environments.remove_folder(&env.id, &link.display().to_string());
+            assert!(left.unwrap().folders.is_empty());
+        }
     }
 }

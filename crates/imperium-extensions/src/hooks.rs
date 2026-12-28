@@ -209,10 +209,40 @@ pub enum Verdict {
     Block(String),
 }
 
+/// An explicit permission answer, beside block: silence is neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Permission {
+    /// `permissionDecision: "allow"`.
+    Allow,
+    /// `permissionDecision: "ask"`.
+    Ask,
+}
+
+type ApprovalCheck = dyn Fn(&Hook, &std::path::Path) -> bool + Send + Sync;
+
+/// Whether the user approved a hook's exact definition, so its allow counts. Without one, none
+/// does.
+#[derive(Clone)]
+pub struct HookApprovals(Arc<ApprovalCheck>);
+
+impl HookApprovals {
+    /// Approvals decided by `check`, given a hook and the path it comes from.
+    pub fn new(check: impl Fn(&Hook, &std::path::Path) -> bool + Send + Sync + 'static) -> Self {
+        HookApprovals(Arc::new(check))
+    }
+}
+
+impl fmt::Debug for HookApprovals {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("HookApprovals(..)")
+    }
+}
+
 /// What one hook answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Answer {
     verdict: Verdict,
+    permission: Option<Permission>,
     updated_input: Option<Value>,
     updated_prompt: Option<String>,
     updated_output: Option<String>,
@@ -222,6 +252,7 @@ impl Answer {
     fn block(reason: String) -> Self {
         Answer {
             verdict: Verdict::Block(reason),
+            permission: None,
             updated_input: None,
             updated_prompt: None,
             updated_output: None,
@@ -234,6 +265,11 @@ impl Answer {
 pub struct Rewriting {
     /// Whether the action may go ahead.
     pub verdict: Verdict,
+    /// The approved hook that explicitly allowed a `tool.before` call. Never set with a block,
+    /// an ask or a rewrite: a rewritten call is judged afresh.
+    pub allowed_by: Option<String>,
+    /// A hook asked for the user to be asked.
+    pub asks: bool,
     /// For `tool.before`: the tool's new arguments (an object), after every hook that rewrote
     /// them, each seeing the last one's result. Never set with a block.
     pub updated_input: Option<Value>,
@@ -251,6 +287,7 @@ fn tool_aliases(tool: &str) -> &'static [&'static str] {
         "read_file" => &["Read"],
         "write_file" => &["Write"],
         "edit_file" => &["Edit", "MultiEdit"],
+        "move_file" | "move_text" => &["Edit"],
         "list_dir" => &["LS", "Glob"],
         "spawn_agent" => &["Task", "Agent"],
         _ => &[],
@@ -302,6 +339,7 @@ impl Hook {
 /// The hooks in effect for a session.
 #[derive(Debug, Clone, Default)]
 pub struct Hooks {
+    approvals: Option<HookApprovals>,
     hooks: Vec<Hook>,
     secrets: Option<Secrets>,
 }
@@ -310,6 +348,7 @@ impl Hooks {
     /// A set of hooks that runs them in order, with no secret reader.
     pub fn new(hooks: Vec<Hook>) -> Self {
         Hooks {
+            approvals: None,
             hooks,
             secrets: None,
         }
@@ -338,6 +377,13 @@ impl Hooks {
     /// How many hooks there are.
     pub fn len(&self) -> usize {
         self.hooks.len()
+    }
+
+    /// The same hooks, whose explicit allow counts when `approvals` says the user approved the
+    /// definition.
+    pub fn with_approvals(mut self, approvals: HookApprovals) -> Self {
+        self.approvals = Some(approvals);
+        self
     }
 
     /// The hooks, in the order they run.
@@ -387,6 +433,8 @@ impl Hooks {
         let mut updated_input = None;
         let mut updated_prompt = None;
         let mut updated_output = None;
+        let mut allowed_by = None;
+        let mut asks = false;
         let mut input = hook_input(payload, event, tool, project_dir);
         for hook in self
             .hooks
@@ -405,12 +453,30 @@ impl Hooks {
                 }) if event.can_block() => {
                     return Rewriting {
                         verdict: Verdict::Block(reason),
+                        allowed_by: None,
+                        asks: false,
                         updated_input: None,
                         updated_prompt: None,
                         updated_output: None,
                     };
                 }
                 Ok(answer) => {
+                    if event == HookEvent::ToolBefore {
+                        match answer.permission {
+                            Some(Permission::Ask) => asks = true,
+                            Some(Permission::Allow)
+                                if allowed_by.is_none()
+                                    && hook.http.is_none()
+                                    && self
+                                        .approvals
+                                        .as_ref()
+                                        .is_some_and(|check| (check.0)(hook, project_dir)) =>
+                            {
+                                allowed_by = Some(format!("{} ({})", hook.command, hook.origin));
+                            }
+                            _ => {}
+                        }
+                    }
                     // A hook that answers again with what is already in place (the second look at
                     // a call it rewrote) asks for nothing.
                     let again_input = answer
@@ -469,10 +535,33 @@ impl Hooks {
         }
         Rewriting {
             verdict: Verdict::Allow,
+            allowed_by: allowed_by.filter(|_| !asks && updated_input.is_none()),
+            asks,
             updated_input,
             updated_prompt,
             updated_output,
         }
+    }
+}
+
+#[cfg(test)]
+mod permission_answer_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_explicit_word_allows() {
+        let says = |text: &str| run::answer(text).permission;
+        assert_eq!(says(""), None);
+        assert_eq!(says("{}"), None);
+        assert_eq!(says(r#"{"decision": "approve"}"#), None);
+        assert_eq!(
+            says(r#"{"permissionDecision": "allow"}"#),
+            Some(Permission::Allow)
+        );
+        assert_eq!(
+            says(r#"{"hookSpecificOutput": {"permissionDecision": "ask"}}"#),
+            Some(Permission::Ask)
+        );
     }
 }
 
@@ -603,6 +692,15 @@ mod tests {
             serde_json::from_str(std::fs::read_to_string(&out).unwrap().trim()).unwrap();
         assert_eq!(seen["prompt"], "hi");
         assert_eq!(seen["hook_event"], "prompt.submit");
+    }
+
+    #[test]
+    fn a_hooks_file_cannot_hold_a_call_longer_than_any_hook_may_run() {
+        let text = r#"{"hooks":{"PreToolUse":[{"hooks":[
+            {"type":"command","command":"x","timeout":86400}]}]}}"#;
+        let (hooks, _) =
+            parse_hooks_json(text, std::path::Path::new("/plugins/p"), "plugin:p").unwrap();
+        assert_eq!(hooks[0].timeout, MAX_TIMEOUT);
     }
 
     #[test]

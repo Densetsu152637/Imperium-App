@@ -9,7 +9,7 @@
 mod private_home;
 
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -39,11 +39,12 @@ type Received = Arc<Mutex<Vec<(Option<String>, Value)>>>;
 
 /// A stand-in for llama-server (and for a hosted endpoint): answers every chat completion
 /// with "Hello" and 12 prompt plus 5 completion tokens. A user message of "reject" is refused
-/// as llama.cpp refuses a prompt that does not fit.
-async fn fake_model_server() -> (String, Received) {
+/// as llama.cpp refuses a prompt that does not fit, and one of "count N" counts as N tokens, which
+/// are refused when the server's KV pool (`pool`) is smaller.
+async fn fake_model_server(pool: Arc<AtomicU32>) -> (String, Received) {
     let received: Received = Arc::default();
     async fn chat(
-        State(received): State<Received>,
+        State((received, pool)): State<(Received, Arc<AtomicU32>)>,
         headers: HeaderMap,
         axum::Json(body): axum::Json<Value>,
     ) -> axum::response::Response {
@@ -65,6 +66,25 @@ async fn fake_model_server() -> (String, Received) {
             return (
                 axum::http::StatusCode::BAD_REQUEST,
                 axum::Json(json!({"error": {"message": "the prompt does not fit the context"}})),
+            )
+                .into_response();
+        }
+        let counted = body["messages"][0]["content"]
+            .as_str()
+            .and_then(|text| text.strip_prefix("count ")?.parse::<u32>().ok())
+            .unwrap_or(0);
+        let pool = pool.load(Ordering::SeqCst);
+        if counted > pool {
+            let message = format!(
+                "request ({counted} tokens) exceeds the available context size ({pool} tokens), \
+                 try increasing it"
+            );
+            return (
+                axum::http::StatusCode::BAD_REQUEST,
+                axum::Json(json!({"error": {
+                    "code": 400, "message": message, "type": "exceed_context_size_error",
+                    "n_prompt_tokens": counted, "n_ctx": pool,
+                }})),
             )
                 .into_response();
         }
@@ -115,7 +135,7 @@ async fn fake_model_server() -> (String, Received) {
     let app = Router::new()
         .route("/health", axum::routing::get(|| async { "healthy" }))
         .route("/v1/chat/completions", post(chat))
-        .with_state(Arc::clone(&received));
+        .with_state((Arc::clone(&received), pool));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
@@ -126,6 +146,8 @@ async fn fake_model_server() -> (String, Received) {
 struct FakeLauncher {
     url: String,
     launches: Arc<AtomicUsize>,
+    /// The KV pool of the server started last.
+    pool: Arc<AtomicU32>,
 }
 
 struct FakeServer(String);
@@ -137,9 +159,10 @@ impl Server for FakeServer {
 }
 
 impl Launcher for FakeLauncher {
-    fn launch<'a>(&'a self, _spec: &'a LaunchSpec) -> LaunchFuture<'a> {
+    fn launch<'a>(&'a self, spec: &'a LaunchSpec) -> LaunchFuture<'a> {
         Box::pin(async move {
             self.launches.fetch_add(1, Ordering::SeqCst);
+            self.pool.store(spec.pool_tokens, Ordering::SeqCst);
             Ok(Box::new(FakeServer(self.url.clone())) as Box<dyn Server>)
         })
     }
@@ -161,6 +184,23 @@ fn tiny_model() -> LocalModel {
         mmproj: None,
         repo: None,
         format: Format::Gguf,
+    }
+}
+
+/// 30 GiB, of which 24 GiB are the experts of its 40 layers. The 24 GiB card holds its other
+/// weights beside a window of about 114,700 tokens, and it starts with a KV pool of about 79,300.
+fn moe_model() -> LocalModel {
+    LocalModel {
+        id: "moe".into(),
+        path: "moe.gguf".into(),
+        size_bytes: 30 * GIB,
+        info: GgufInfo {
+            block_count: Some(40),
+            context_length: Some(131_072),
+            expert_layer_bytes: vec![24 * GIB / 40; 40],
+            ..tiny_model().info
+        },
+        ..tiny_model()
     }
 }
 
@@ -205,7 +245,28 @@ async fn exclusive_fixture(home: &Path, extra: &str) -> Fixture {
 }
 
 async fn daemon(home: &Path, extra: &str, server_mode: bool) -> Fixture {
-    let (url, received) = fake_model_server().await;
+    daemon_with(home, extra, server_mode, vec![tiny_model()]).await
+}
+
+/// [`fixture`] that also serves "moe" ([`moe_model`]) under the `balanced` policy.
+async fn fixture_with_moe(home: &Path) -> Fixture {
+    let shared = PORT_RANGE.read().await;
+    let balanced = "[runtime.llamacpp.models.moe]\nmoe_context_policy = \"balanced\"\n\
+                    cache_type_k = \"f16\"\ncache_type_v = \"f16\"\n";
+    let models = vec![tiny_model(), moe_model()];
+    let mut fixture = daemon_with(home, balanced, false, models).await;
+    fixture._shared = Some(shared);
+    fixture
+}
+
+async fn daemon_with(
+    home: &Path,
+    extra: &str,
+    server_mode: bool,
+    models: Vec<LocalModel>,
+) -> Fixture {
+    let pool = Arc::new(AtomicU32::new(0));
+    let (url, received) = fake_model_server(Arc::clone(&pool)).await;
     let config = format!(
         "[models]\ndefault = \"llamacpp:tiny\"\n\
          [[models.catalog]]\nid = \"big\"\nspec = \"fake:big\"\nalias = \"Big hosted\"\n\
@@ -241,13 +302,14 @@ async fn daemon(home: &Path, extra: &str, server_mode: bool) -> Fixture {
     };
     let launches = Arc::new(AtomicUsize::new(0));
     let supervisor = Supervisor::start(
-        vec![tiny_model()],
+        models,
         settings.runtime.llamacpp.clone(),
         Runtimes::default(),
         &hardware,
         Arc::new(FakeLauncher {
             url,
             launches: Arc::clone(&launches),
+            pool,
         }),
     );
     std::fs::create_dir_all(paths.data_dir()).unwrap();
@@ -718,6 +780,53 @@ async fn calls_take_their_slot_through_the_residency_controller() {
     assert_eq!(residency["model_id"], "tiny", "{residency}");
     assert_eq!(residency["reason"], "call", "a call needed it: {residency}");
     assert_eq!(residency["ok"], true);
+}
+
+/// The API only estimates a prompt: one that is larger by the server's count than the model's KV
+/// pool, though not than its window, is sent again to a server with a larger pool.
+#[tokio::test]
+async fn a_prompt_larger_than_the_pool_is_sent_again_once_the_pool_holds_it() {
+    for stream in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let mut fixture = fixture_with_moe(home.path()).await;
+        let (base, token) = fixture.enable().await;
+        let body = json!({
+            "model": "llamacpp:moe", "stream": stream,
+            "messages": [{"role": "user", "content": "count 85000"}],
+        });
+        let reply = post_chat(&base, &token, &body).await;
+        assert_eq!(reply.status(), 200, "stream: {stream}");
+        assert!(reply.text().await.unwrap().contains("Hel"));
+        assert_eq!(fixture.launches.load(Ordering::SeqCst), 2);
+        let received = fixture.received.lock().unwrap().clone();
+        assert_eq!(received.len(), 2);
+        assert_eq!(received[0].1["messages"], received[1].1["messages"]);
+        // The larger pool holds the next one at once.
+        assert_eq!(post_chat(&base, &token, &body).await.status(), 200);
+        assert_eq!(fixture.launches.load(Ordering::SeqCst), 2);
+        assert_eq!(fixture.received.lock().unwrap().len(), 3);
+    }
+}
+
+/// A prompt no pool holds is refused in the server's words, after one more try at most.
+#[tokio::test]
+async fn a_prompt_larger_than_the_window_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    let mut fixture = fixture_with_moe(home.path()).await;
+    let (base, token) = fixture.enable().await;
+    let body = json!({
+        "model": "llamacpp:moe",
+        "messages": [{"role": "user", "content": "count 900000"}],
+    });
+    for sent in [2, 3] {
+        let reply = post_chat(&base, &token, &body).await;
+        assert_eq!(reply.status(), 400);
+        let error: Value = reply.json().await.unwrap();
+        let message = error["error"]["message"].as_str().unwrap();
+        assert!(message.contains("900000 tokens"), "{error}");
+        assert_eq!(fixture.received.lock().unwrap().len(), sent);
+    }
+    assert_eq!(fixture.launches.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

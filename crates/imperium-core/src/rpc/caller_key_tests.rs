@@ -84,6 +84,8 @@ fn ask(connection: &Connection, id: &str, request_id: u64, tool: &str, user_only
             options: Vec::new(),
             suggested_rules: Vec::new(),
             user_only: user_only.then_some(true),
+            worker: None,
+            site: None,
         });
 }
 
@@ -160,12 +162,7 @@ async fn the_creator_answers_its_own_sessions_request_from_a_new_connection() {
 
     // A daemon started again reads the key's digest back from the session's record when it
     // resumes the session, and not before.
-    let again = DaemonState::with_secrets(
-        Paths::under(daemon.home.path()),
-        Config::from_layers([Layer::defaults()]).settings().unwrap(),
-        None,
-        Arc::new(MemorySecrets::new()),
-    );
+    let again = restarted(&daemon);
     assert!(!again.caller_key_matches(&id, &key));
     again.resume_sessions();
     assert!(again.caller_key_matches(&id, &key));
@@ -260,6 +257,8 @@ fn ask_with_options(connection: &Connection, id: &str, request_id: u64, one_time
             options,
             suggested_rules,
             user_only: None,
+            worker: None,
+            site: None,
         });
 }
 
@@ -434,12 +433,20 @@ async fn a_server_gives_no_key() {
 
 /// A daemon over the same data folder as `daemon`, as after a restart.
 fn restarted(daemon: &Daemon) -> Arc<DaemonState> {
+    end_journals(&daemon.state);
     DaemonState::with_secrets(
         Paths::under(daemon.home.path()),
         Config::from_layers([Layer::defaults()]).settings().unwrap(),
         None,
         Arc::new(MemorySecrets::new()),
     )
+}
+
+/// Releases the journals `state`'s sessions hold, as the end of its process would.
+fn end_journals(state: &DaemonState) {
+    for session in state.sessions() {
+        session.release_journal();
+    }
 }
 
 /// The digest in session `id`'s record (`caller_key_sha256`), if any.
@@ -480,6 +487,7 @@ async fn the_creators_key_answers_the_session_after_a_daemon_restart() {
         Ok(json!({}))
     );
 
+    end_journals(&again);
     let third = restarted(&daemon);
     assert!(third.resume_sessions() >= 1);
     assert_eq!(recorded_digest(&daemon, &id), Some(digest));
@@ -512,6 +520,7 @@ async fn a_branch_does_not_accept_the_parents_key() {
             at: None,
             title: None,
             worktree: false,
+            environment_id: None,
         })
         .expect("the session is branched")
         .session_id;
@@ -718,6 +727,7 @@ async fn a_permission_envelope_requires_a_trusted_creator_and_stays_with_one_ses
             at: None,
             title: None,
             worktree: false,
+            environment_id: None,
         })
         .expect("the session is branched");
     assert_ne!(branch.session_id, id);
@@ -729,6 +739,8 @@ async fn a_permission_envelope_requires_a_trusted_creator_and_stays_with_one_ses
     );
     assert!(state.session(id).unwrap().has_permission_envelope());
 
+    // Its tasks may still hold the daemon, so end its hold on the journals as its end would.
+    end_journals(&state);
     drop((creator, loopback, state));
     let again = envelope_daemon(home.path(), &url);
     assert!(again.resume_sessions() >= 1);
@@ -769,7 +781,15 @@ async fn only_the_user_lets_a_model_without_refusals_classify() {
         TOOL,
         "let it".into(),
     );
-    assert!(desktop.state.approvals().list().is_empty());
+    // The user's first session also asks about the maths tool, where there is a download for it;
+    // the classifier's request has no card.
+    let cards = desktop.state.approvals().list();
+    assert!(
+        cards
+            .iter()
+            .all(|card| card.kind == crate::cas_setup::APPROVAL_KIND),
+        "{cards:?}"
+    );
     assert_eq!(outcome(&respond(&mut user, id, 1, None)), Ok(json!({})));
 
     let server = daemon(true);

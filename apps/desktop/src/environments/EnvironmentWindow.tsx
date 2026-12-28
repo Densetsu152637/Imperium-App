@@ -13,8 +13,9 @@
 // asked for that was refused.
 
 import { Dialog } from "../components/Dialog";
-import { sectionsFor } from "./environmentSections";
+import { paneHidden, sectionsFor } from "./environmentSections";
 import { WindowFooter, WindowNav, WindowNotices } from "./window/WindowChrome";
+import { useAgentNotices } from "./window/useAgentNotices";
 import { WindowSections } from "./window/WindowSections";
 import { windowActions } from "./window/windowActions";
 import { useWindowLoads, useWindowState, type WindowProps } from "./window/windowState";
@@ -29,12 +30,13 @@ export function EnvironmentWindow(props: WindowProps) {
   const title = environment ? `Edit ${environment.name}` : "New environment";
   const sections = sectionsFor({ creating: w.creating, builtin: w.builtin });
   const current = sections.find((entry) => entry.id === w.section) ?? sections[0];
+  const unread = useAgentNotices(props.client, environment?.id ?? null, !paneHidden(current.id, "agents"));
 
   return (
     <Dialog
       label={title}
       title={current.label}
-      nav={<WindowNav w={w} sections={sections} current={current} />}
+      nav={<WindowNav w={w} sections={sections} current={current} unread={unread} />}
       footer={<WindowFooter w={w} onCancel={() => a.requestClose()} onSave={a.saveEnvironment} />}
       notice={WindowNotices({ w, onDiscard: onClose })}
       onClose={() => a.requestClose()}

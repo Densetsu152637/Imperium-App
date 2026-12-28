@@ -328,6 +328,8 @@ export class FakeDaemon {
       server: false,
     };
     this.on("system.handshake", () => handshake);
+    this.on("schedules.list", () => ({ schedules: [], paused: false }));
+    this.on("schedules.history", () => ({ runs: [] }));
     this.on("models.list", (): ModelListResult => ({ models: this.models, prefer: "cheapest", rules: 0 }));
     this.on(
       "models.local",
@@ -346,7 +348,7 @@ export class FakeDaemon {
     this.on("session.list", (): SessionListResult => ({ sessions: this.sessions }));
     // A new session in an environment: listed, announced (`session.created`) and answered.
     this.on("session.create", (params): SessionCreateResult => {
-      const { environment_id, model, harness } = params as SessionCreateParams;
+      const { environment_id, model, profile: harness } = params as SessionCreateParams;
       const environment = this.environments.find((env) => env.id === environment_id) ?? this.environments[0];
       const session: SessionSummary = {
         ...fakeSession(`s${this.sessions.length + 1}`, "", environment.folders[0]),
@@ -418,6 +420,19 @@ export class FakeDaemon {
     this.on("session.subscribe", (): SessionSubscribeResult => ({ history: [] }));
     this.on("mods.list", (): ModListResult => ({ mods: [], problems: [] }));
     this.on("approvals.list", (): ApprovalListResult => ({ approvals: [] }));
+    // The header asks; the other pool calls stay unanswered, as from a daemon without the pool.
+    this.on("pool.worker.status", () => ({ enabled: false, addresses: [], paused: false, on_battery: false }));
+    // Read at start by the app: nothing away, no notices, no workers, no scoped tasks.
+    this.on("notices.list", () => ({ notices: [] }));
+    this.on("remote.status", () => ({ on: false }));
+    this.on("voice.status", () => ({ language: "auto", model: "base", english_only: false, partials: false }));
+    this.on("handover.status", () => ({ state: "none", unreturned: [] }));
+    // The daemon refuses this for a session nothing came back to.
+    this.on("handover.decide", () => {
+      throw new RpcFailure(INVALID_PARAMS, "nothing came back to this session");
+    });
+    this.on("scope.list", () => ({ scopes: [], pins: [] }));
+    this.on("pool.status", () => ({ workers: [] }));
     this.on(
       "budgets.get",
       (): BudgetsResult => ({

@@ -57,6 +57,22 @@ impl Drop for PetWait {
     }
 }
 
+/// Imperium's mascot. Its package ships once the owner has approved the art; until then this
+/// id is not installed and the first pet is shown.
+pub(crate) const MASCOT_PET: &str = "galea";
+
+/// Which installed pet shows: `chosen` (`pets.pet`), else the mascot, else the first.
+fn default_pet<'a>(
+    ids: impl Iterator<Item = &'a str> + Clone,
+    chosen: Option<&str>,
+) -> Option<usize> {
+    let find = |wanted: &str| ids.clone().position(|id| id == wanted);
+    chosen
+        .and_then(find)
+        .or_else(|| find(MASCOT_PET))
+        .or_else(|| ids.clone().next().map(|_| 0))
+}
+
 impl PetEngine {
     /// Loads pets and starts the arbiter for the selected one; `None` when pets are off or no
     /// pet loads.
@@ -69,12 +85,11 @@ impl PetEngine {
         for problem in problems {
             tracing::warn!(%problem, "pet skipped");
         }
-        let pet = settings
-            .pet
-            .as_ref()
-            .and_then(|id| pets.iter().find(|pet| &pet.id == id))
-            .or_else(|| pets.first())?
-            .clone();
+        let index = default_pet(
+            pets.iter().map(|pet| pet.id.as_str()),
+            settings.pet.as_deref(),
+        )?;
+        let pet = pets[index].clone();
         let (events, receiver) = mpsc::unbounded_channel();
         let engine = Arc::new(PetEngine {
             events,
@@ -414,6 +429,7 @@ mod tests {
         let failed = SessionEvent::TurnFailed {
             message: "x".into(),
             stopped: None,
+            reason: None,
         };
         assert_eq!(
             pet_events(&failed),
@@ -422,6 +438,7 @@ mod tests {
         let stopped = |cause| SessionEvent::TurnFailed {
             message: "x".into(),
             stopped: Some(cause),
+            reason: None,
         };
         assert_eq!(pet_events(&stopped(StopCause::User)), [PetEvent::Clear]);
         assert_eq!(
@@ -488,5 +505,21 @@ mod tests {
         assert_eq!(shown(&feed), "waiting");
         feed.message(Message::SessionAnswered("s".into()), 4_000);
         assert_eq!(shown(&feed), "working");
+    }
+}
+
+#[cfg(test)]
+mod default_pet_tests {
+    use super::default_pet;
+
+    #[test]
+    fn the_choice_wins_then_the_mascot_then_the_first_pet() {
+        let ids = ["other", "galea", "pixel-clawd"];
+        let pick = |chosen| default_pet(ids.into_iter(), chosen);
+        assert_eq!(pick(None), Some(1));
+        assert_eq!(pick(Some("pixel-clawd")), Some(2));
+        assert_eq!(pick(Some("gone")), Some(1));
+        assert_eq!(default_pet(["a", "b"].into_iter(), None), Some(0));
+        assert_eq!(default_pet(std::iter::empty(), None), None);
     }
 }
