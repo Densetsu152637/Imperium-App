@@ -16,9 +16,9 @@ import { Select } from "../components/Select";
 import { Switch } from "../components/Switch";
 import type { DaemonClient } from "@imperium/client";
 import { environmentById } from "../environments/byId";
-import { houseModelSuggestion } from "../models/houseModels";
+import { foundBesides, houseModelSuggestion } from "../models/houseModels";
+import { PrincepsCard, useHouse } from "../models/local/PrincepsCard";
 import { useChangeSettings, useSettings } from "../settings/settings";
-import { HouseModelCard } from "./HouseModelCard";
 import { modelIsOff } from "../models/modelAvailability";
 import { asSpec, modelOptions } from "./ModelSelect";
 import { ModelSetup } from "./ModelSetup";
@@ -119,6 +119,7 @@ export function NewSessionPanel({
   const field = useRef<HTMLTextAreaElement>(null);
   const defaults = useDefaultModel(client);
   const profiles = useProfileChoices(client);
+  const house = useHouse(client);
   // Null until the user picks: then the environment's default applies. Never written back to
   // the setting.
   const [pickedProfile, setPickedProfile] = useState<string | null>(null);
@@ -147,18 +148,20 @@ export function NewSessionPanel({
   const defaultSpec = defaultIsOff ? null : configuredDefault;
   const usable = models.some((row) => row.endpoint_configured) || localModels.some((row) => !row.problem && row.enabled);
   const needsSetup = client !== null && !defaultSpec && !usable;
-  const houseModels = needsSetup
-    ? houseModelSuggestion(
-        {
-          hostedConfigured: models.filter((row) => row.endpoint_configured).length,
-          localFound: localModels.length,
-          defaultModel: defaultSpec,
-          loaded: modelsLoaded,
-          localEnabled: localOn,
-        },
-        settings.houseModelsDismissed,
-      )
-    : [];
+  const suggestion =
+    client !== null && !defaultSpec
+      ? houseModelSuggestion(
+          {
+            hostedConfigured: models.filter((row) => row.endpoint_configured).length,
+            localFound: foundBesides(localModels, house.status),
+            defaultModel: defaultSpec,
+            loaded: modelsLoaded,
+            localEnabled: localOn,
+          },
+          settings.houseModelsDismissed,
+          house.status,
+        )
+      : null;
   // A choice made before its model was switched off no longer stands.
   const chosen = chosenModel !== undefined && modelIsOff(chosenModel, models, localModels) ? undefined : chosenModel;
   const model = chosen ?? defaultSpec ?? "";
@@ -219,12 +222,14 @@ export function NewSessionPanel({
         </Notice>
       )}
 
-      {houseModels.length > 0 && (
-        <HouseModelCard
-          models={houseModels}
+      {suggestion && (
+        <PrincepsCard
+          house={house}
           client={client}
+          rows={localModels}
+          defaultModel={defaultSpec}
+          onChanged={onModelsChanged}
           onDismiss={() => changeSettings((current) => ({ ...current, houseModelsDismissed: true }))}
-          onStarted={onModelsChanged}
         />
       )}
       {needsSetup && <ModelSetup client={client} onChanged={onModelsChanged} onDownload={onOpenLocalModels} localOff={!localOn} />}

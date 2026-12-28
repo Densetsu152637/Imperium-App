@@ -21,7 +21,7 @@ import {
   updateAvailable,
   type RescanState,
 } from "../src/models/localModels.ts";
-import { HOUSE_MODELS, houseModelSuggestion } from "../src/models/houseModels.ts";
+import { houseModelSuggestion } from "../src/models/houseModels.ts";
 
 const row = (id: string, ownEnabled: boolean) => ({ id, runtime: "llamacpp", own_enabled: ownEnabled, enabled: ownEnabled }) as never;
 const listing = (localOn: boolean, models: unknown[]) => ({ local_enabled: localOn, models }) as never;
@@ -108,9 +108,10 @@ test("a failed scan shows the error instead of doing nothing", async () => {
 
 test("first run suggests no house model while local models are off", () => {
   const none = { hostedConfigured: 0, localFound: 0, defaultModel: null, loaded: true };
-  assert.equal(houseModelSuggestion({ ...none, localEnabled: false }, false).length, 0);
-  assert.equal(houseModelSuggestion({ ...none, localEnabled: true }, false).length, HOUSE_MODELS.length);
-  assert.equal(houseModelSuggestion(none, false).length, HOUSE_MODELS.length);
+  const house = { name: "Fixture", size_bytes: 1, unmet: [], installed: false, installing: false, error: null };
+  assert.equal(houseModelSuggestion({ ...none, localEnabled: false }, false, house), null);
+  assert.deepEqual(houseModelSuggestion({ ...none, localEnabled: true }, false, house), [house]);
+  assert.deepEqual(houseModelSuggestion(none, false, house), [house]);
 });
 
 test("the Local models page lists models with a switch and a rescan button wired to the daemon call", () => {
