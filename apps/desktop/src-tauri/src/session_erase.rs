@@ -28,8 +28,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Runtime, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-use crate::plugin_approval::{Guard, ask, connect, own_window, show};
-use crate::runtime_call::attached_daemon_is_local;
+use crate::plugin_approval::{Guard, ask, connect, show};
+use crate::runtime_call::{
+    NOT_PLAIN_ID, attached_daemon_is_local, plain_id, window_and_environment,
+};
 
 /// How long reading the session list may take.
 const QUICK_TIMEOUT: Duration = Duration::from_secs(15);
@@ -54,11 +56,6 @@ impl Outcome {
             ..Self::default()
         }
     }
-}
-
-/// Whether `session` is a plain-text session id: 1 to 256 characters, none a control character.
-fn plain_id(session: &str) -> bool {
-    !session.is_empty() && session.chars().count() <= 256 && !session.chars().any(char::is_control)
 }
 
 /// What the native dialog says, from the daemon's own record of the session.
@@ -105,17 +102,15 @@ pub async fn session_erase<R: Runtime>(
     session: String,
     daemon: String,
 ) -> Result<Outcome, String> {
-    if !own_window(window.label()) {
-        return Err("a session is deleted only from the app's own windows".into());
-    }
-    if let Some(variable) = guard.refused() {
-        return Ok(Outcome::refused(format!(
-            "{variable} is set in this app's environment, which could change what the app loads: \
-             start Imperium without it. Nothing was deleted."
-        )));
+    if let Some(refused) = window_and_environment(
+        window.label(),
+        &guard,
+        "a session is deleted only from the app's own windows",
+    )? {
+        return Ok(Outcome::refused(format!("{refused}. Nothing was deleted.")));
     }
     if !plain_id(&session) {
-        return Err("the session id must be 1 to 256 characters of plain text".into());
+        return Err(NOT_PLAIN_ID.into());
     }
     if let Err(reason) = attached_daemon_is_local(&window, &daemon) {
         return Ok(Outcome::refused(reason));

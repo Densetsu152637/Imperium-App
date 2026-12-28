@@ -12,8 +12,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Runtime, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-use crate::plugin_approval::{Guard, ask, connect, own_window, show};
-use crate::runtime_call::attached_daemon_is_local;
+use crate::plugin_approval::{Guard, ask, connect, show};
+use crate::runtime_call::{
+    NOT_PLAIN_ID, attached_daemon_is_local, plain_id, window_and_environment,
+};
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -112,18 +114,15 @@ pub async fn declassify_conversation<R: Runtime>(
     session: String,
     daemon: String,
 ) -> Result<Outcome, String> {
-    if !own_window(window.label()) {
-        return Err("a conversation is declassified only from the app's own windows".into());
+    if let Some(refused) = window_and_environment(
+        window.label(),
+        &guard,
+        "a conversation is declassified only from the app's own windows",
+    )? {
+        return Ok(Outcome::refused(format!("{refused}. Nothing was sent.")));
     }
-    if let Some(variable) = guard.refused() {
-        return Ok(Outcome::refused(format!(
-            "{variable} is set in this app's environment, which could change what the app loads: \
-             start Imperium without it. Nothing was sent."
-        )));
-    }
-    if session.is_empty() || session.chars().count() > 256 || session.chars().any(char::is_control)
-    {
-        return Err("the session id must be 1 to 256 characters of plain text".into());
+    if !plain_id(&session) {
+        return Err(NOT_PLAIN_ID.into());
     }
     if let Err(reason) = attached_daemon_is_local(&window, &daemon) {
         return Ok(Outcome::refused(reason));
