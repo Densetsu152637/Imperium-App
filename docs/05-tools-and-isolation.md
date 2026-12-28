@@ -3845,6 +3845,7 @@ combined change is separate.
 | `crates/imperium-tools/src/sandbox_landlock.rs` | `command` |
 | `crates/imperium-web/src/download.rs` | no cap: an opener or a one-shot probe with no tree to cap |
 | `crates/imperium-web/src/launch.rs` | `browser` |
+| `crates/imperium-workflow/src/update/fetch.rs` | no cap: a git fetch of a pack source that only the user asks for (`imperium pack check`, or the daemon's user-only `packs.check`), with fixed guards and a 5 minute timeout; not agent-driven |
 
 The tamper tests, which hold that an agent, a project or a lower layer cannot raise or escape a cap:
 
