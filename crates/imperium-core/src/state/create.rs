@@ -1,5 +1,5 @@
 use super::*;
-use imperium_protocol::methods::{SessionMode, UNSORTED_ENVIRONMENT};
+use imperium_protocol::methods::{EnvironmentCodeMode, SessionMode, UNSORTED_ENVIRONMENT};
 
 /// A session's harness request as [`DaemonState::early_harness`] answers it.
 pub(super) struct EarlyHarness {
@@ -12,6 +12,9 @@ pub(super) struct EarlyHarness {
     /// What to tell the user about a choice that stands in for another.
     pub notice: Option<String>,
 }
+
+/// The meta key of the `code_mode` a session took from its environment, kept across resumes.
+const ENVIRONMENT_CODE_MODE_KEY: &str = "environment_code_mode";
 
 /// Why a run with the `code_mode` flag has no `run_script`.
 const MISSING_WORKER: &str = "code mode is unavailable: the worker imperium-script is not \
@@ -1016,6 +1019,8 @@ impl DaemonState {
         // The user's settings, narrowed by the environment's own configuration files.
         let env_config = self.environment_settings(options.environment_id.as_deref());
         let settings = &env_config.settings;
+        // Read while `options` is whole; empty unless a person starts a new session.
+        let environment_start = self.environment_start(&options, options.environment_id.as_deref());
         // The harness the session starts with is chosen before anything is made, so a refused
         // selection leaves no scratch folder, store or browser behind, and its profile's model
         // is the one the session resolves.
@@ -1642,6 +1647,17 @@ impl DaemonState {
         } else {
             serde_json::Value::Null
         };
+        // The environment's `code_mode` for a new session a person starts; a resumed one keeps
+        // what it recorded.
+        let environment_code_mode: Option<imperium_config::HarnessMode> = if resume {
+            serde_json::from_value(saved[ENVIRONMENT_CODE_MODE_KEY].clone()).ok()
+        } else {
+            environment_start.code_mode.map(|mode| match mode {
+                EnvironmentCodeMode::Off => imperium_config::HarnessMode::Off,
+                EnvironmentCodeMode::On => imperium_config::HarnessMode::On,
+                EnvironmentCodeMode::Auto => imperium_config::HarnessMode::Auto,
+            })
+        };
         let browser_off = saved[crate::browser_policy::RECORD_KEY].as_bool() == Some(true);
         let no_cookies = unattended || saved["background"].as_bool() == Some(true);
         if let Some(web) = self
@@ -1836,11 +1852,27 @@ impl DaemonState {
                 }
                 runner
             }
-            None => crate::code_mode::runner(
-                &self.paths,
-                &self.workspaces_root(),
-                &self.settings().harness,
-            ),
+            None => {
+                let mut harness = self.settings().harness.clone();
+                if let Some(mode) = environment_code_mode {
+                    harness.code_mode = mode;
+                }
+                // An environment that turns code mode on goes on without `run_script` when the
+                // worker is not there, and says why. Asked before `runner`, which would keep
+                // the miss until the daemon restarts.
+                let missing = (environment_code_mode == Some(imperium_config::HarnessMode::On))
+                    .then(|| crate::code_mode::unavailable(harness.code_mode))
+                    .flatten();
+                match missing {
+                    Some(reason) => {
+                        notices.push(format!("This environment turns code mode on. {reason}"));
+                        None
+                    }
+                    None => {
+                        crate::code_mode::runner(&self.paths, &self.workspaces_root(), &harness)
+                    }
+                }
+            }
         };
         let eval_flags = eval.as_ref().map(|eval| eval.flags.clone());
         // A run's Ratio harness: only when the user's own
@@ -2193,10 +2225,12 @@ impl DaemonState {
                         task_scope,
                         ..imperium_config::HarnessSettings::default()
                     },
-                    None => imperium_config::HarnessSettings {
-                        task_scope,
-                        ..self.settings().harness.clone()
-                    },
+                    None => {
+                        let mut harness = self.settings().harness.clone();
+                        harness.task_scope = task_scope;
+                        harness.code_mode = environment_code_mode.unwrap_or(harness.code_mode);
+                        harness
+                    }
                 },
                 attachments: self.settings().attachments.clone(),
                 auto_permissions,
@@ -2336,6 +2370,9 @@ impl DaemonState {
                 // `super::harness::ROOT_PROFILE_KEY`.
                 "root_profile": start_profile,
             });
+            if let Some(mode) = environment_code_mode {
+                meta[ENVIRONMENT_CODE_MODE_KEY] = serde_json::json!(mode);
+            }
             if let Some(record) = meta.as_object_mut() {
                 placement.marks.write_into(record);
             }
@@ -2681,16 +2718,34 @@ impl DaemonState {
             // Chat is the native loop, still under the selected profile's limits. A resumed
             // session keeps the ones it recorded.
             (None, Some(SessionMode::Chat), _) => {
+                let profile = self.environment_start(options, environment_id).profile;
                 return Ok(options
                     .resume_id
                     .is_none()
-                    .then(|| self.chat_harness(settings, project, environment_id, false))
+                    .then(|| {
+                        self.chat_harness(
+                            settings,
+                            project,
+                            environment_id,
+                            false,
+                            profile.as_deref(),
+                        )
+                    })
                     .flatten());
             }
-            (None, Some(SessionMode::Code), _) => (self.code_harness_spec(), None),
+            (None, Some(SessionMode::Code), _) => {
+                let profile = self.environment_start(options, environment_id).profile;
+                let spec = self.environment_code_spec(
+                    profile.as_deref(),
+                    settings,
+                    project,
+                    environment_id,
+                );
+                (spec, None)
+            }
             (None, None, Some((spec, hash))) => (spec, hash),
-            // The default mode of the environment: code is `harness.select`, which is the
-            // user's own setting, never an environment's.
+            // The default of the environment: its own record, the user's alone to set (a
+            // project's configuration cannot), else `harness.select`.
             (None, None, None) if attended_start => {
                 return Ok(self.default_harness(options, settings, project, environment_id));
             }
@@ -2722,9 +2777,10 @@ impl DaemonState {
         }))
     }
 
-    /// What a session a person starts runs when nothing names a mode or a harness: the
-    /// environment's default mode. Code that cannot run (Ratio is off, or the selection does not
-    /// resolve) falls back to chat, which keeps the selected profile's tools and instructions.
+    /// What a session a person starts runs when nothing names a mode or a harness: the mode and
+    /// profile of the environment's record, else its default mode and `harness.select`. Code
+    /// that cannot run (Ratio is off, or the selection does not resolve) falls back to chat,
+    /// which keeps the selected profile's tools and instructions.
     fn default_harness(
         &self,
         options: &SessionOptions,
@@ -2732,17 +2788,27 @@ impl DaemonState {
         project: Option<&Path>,
         environment_id: Option<&str>,
     ) -> Option<EarlyHarness> {
-        let mode =
-            |ratio_enabled| Self::default_mode(options.environment_id.as_deref(), ratio_enabled);
+        let own = self.environment_start(options, environment_id);
+        let profile = own.profile.as_deref();
+        let mode = |ratio_enabled| match own.mode {
+            Some(SessionMode::Code) if ratio_enabled => SessionMode::Code,
+            Some(_) => SessionMode::Chat,
+            None => Self::default_mode(options.environment_id.as_deref(), ratio_enabled),
+        };
         let instead_of_code = mode(true) == SessionMode::Code;
-        let chat = || self.chat_harness(settings, project, environment_id, instead_of_code);
+        let chat =
+            || self.chat_harness(settings, project, environment_id, instead_of_code, profile);
         match mode(settings.ratio.enabled) {
             // Chat in place of code (Ratio is off): `chat` says why code cannot run.
             SessionMode::Chat if instead_of_code => chat(),
             // Chat is the default here, so a selected Ratio harness is replaced: say so. Only
             // this path does, so a resumed session or a mode the user named never does.
             SessionMode::Chat => {
-                let Some(notice) = self.chat_default_notice(settings, project, environment_id)
+                // A mode or profile the environment names is what the user asked for: nothing
+                // is replaced behind their back.
+                let Some(notice) = (own.mode.is_none() && profile.is_none())
+                    .then(|| self.chat_default_notice(settings, project, environment_id))
+                    .flatten()
                 else {
                     return chat();
                 };
@@ -2763,7 +2829,7 @@ impl DaemonState {
                 })
             }
             SessionMode::Code => {
-                let spec = self.code_harness_spec();
+                let spec = profile.map_or_else(|| self.code_harness_spec(), str::to_owned);
                 let choice = self.select_harness(&spec, settings, project, environment_id);
                 if choice.is_err()
                     && let Some(fallback) = chat()

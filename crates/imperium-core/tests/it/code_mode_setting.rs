@@ -9,7 +9,12 @@ use std::time::Duration;
 use axum::Router;
 use axum::routing::post;
 use imperium_core::{Connection, DaemonState, SessionOptions, code_mode};
+use imperium_engine::Session;
 use imperium_protocol::jsonrpc::{Outcome, Response};
+use imperium_protocol::methods::{
+    EnvironmentCodeMode, EnvironmentCreateParams, EnvironmentSessionDefaults,
+    EnvironmentUpdateParams,
+};
 use imperium_protocol::session::SessionEvent;
 use serde_json::{Value, json};
 
@@ -101,9 +106,28 @@ async fn described(user: &mut Connection) -> String {
 /// Makes a session, runs one turn and says whether the model was offered `run_script`.
 async fn offered(state: &Arc<DaemonState>, project: &Path, requests: &Requests) -> bool {
     requests.lock().unwrap().clear();
-    let (session, mut events) = state
+    let made = state
         .create_session_with(&project.to_string_lossy(), None, SessionOptions::default())
         .expect("the session starts");
+    turn_offers_scripts(made, requests).await
+}
+
+/// [`offered`] for a session a person starts in the environment `id`.
+async fn offered_in(state: &Arc<DaemonState>, id: &str, requests: &Requests) -> bool {
+    requests.lock().unwrap().clear();
+    let made = state
+        .create_environment_session(id, None, SessionOptions::default())
+        .expect("the session starts");
+    turn_offers_scripts(made, requests).await
+}
+
+async fn turn_offers_scripts(
+    (session, mut events): (
+        Arc<Session>,
+        tokio::sync::broadcast::Receiver<imperium_protocol::session::AgentEvent>,
+    ),
+    requests: &Requests,
+) -> bool {
     session.send("hello".into()).unwrap();
     tokio::time::timeout(Duration::from_secs(60), async {
         loop {
@@ -147,6 +171,34 @@ async fn code_mode_changes_apply_to_new_sessions_and_a_missing_worker_is_explain
     assert!(shown.contains("is not installed"), "{shown}");
     assert!(described(&mut user).await.contains("is not installed"));
 
+    // An environment that turns code mode on starts its session all the same, and says why.
+    set_mode(&mut user, "off").await;
+    let environment = state
+        .environments()
+        .create(EnvironmentCreateParams {
+            name: "Scripts".into(),
+            folders: vec![project.path().display().to_string()],
+            sessions: Some(EnvironmentSessionDefaults {
+                code_mode: Some(EnvironmentCodeMode::On),
+                ..EnvironmentSessionDefaults::default()
+            }),
+            ..EnvironmentCreateParams::default()
+        })
+        .unwrap();
+    let (session, _events) = state
+        .create_environment_session(&environment.id, None, SessionOptions::default())
+        .expect("the session starts without the worker");
+    let (history, _) = session.subscribe_with_history();
+    assert!(
+        history.iter().any(|event| matches!(
+            &event.event,
+            SessionEvent::Notice { message }
+                if message.contains("turns code mode on") && message.contains("is not installed")
+        )),
+        "the session says why it has no run_script"
+    );
+    set_mode(&mut user, "on").await;
+
     // A worker file (never started here: no program runs).
     std::fs::write(&worker, "").unwrap();
     set_mode(&mut user, "off").await;
@@ -155,5 +207,32 @@ async fn code_mode_changes_apply_to_new_sessions_and_a_missing_worker_is_explain
     assert!(!described(&mut user).await.contains("Not available"));
     assert!(offered(&state, project.path(), &requests).await);
     set_mode(&mut user, "off").await;
+    assert!(!offered(&state, project.path(), &requests).await);
+
+    // The setting is off: the environment's own `on` offers it to a session a person starts
+    // there, `off` does not offer it, and a resumed or unrelated session is not changed.
+    assert!(offered_in(&state, &environment.id, &requests).await);
+    for (mode, expected) in [
+        (EnvironmentCodeMode::Off, false),
+        // The model is on this machine, so `auto` offers it.
+        (EnvironmentCodeMode::Auto, true),
+    ] {
+        state
+            .environments()
+            .update(EnvironmentUpdateParams {
+                id: environment.id.clone(),
+                sessions: Some(EnvironmentSessionDefaults {
+                    code_mode: Some(mode),
+                    ..EnvironmentSessionDefaults::default()
+                }),
+                ..EnvironmentUpdateParams::default()
+            })
+            .unwrap();
+        assert_eq!(
+            offered_in(&state, &environment.id, &requests).await,
+            expected,
+            "{mode:?}"
+        );
+    }
     assert!(!offered(&state, project.path(), &requests).await);
 }

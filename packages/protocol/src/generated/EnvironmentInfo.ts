@@ -2,6 +2,7 @@
 import type { EnvironmentAgent } from "./EnvironmentAgent";
 import type { EnvironmentPlugins } from "./EnvironmentPlugins";
 import type { EnvironmentRuntime } from "./EnvironmentRuntime";
+import type { EnvironmentSessionDefaults } from "./EnvironmentSessionDefaults";
 import type { PermissionSet } from "./PermissionSet";
 
 /**
@@ -83,4 +84,9 @@ plugins: EnvironmentPlugins,
  * in it. The user's own environments are never temporary. Clients may hide or badge it.
  * Added in 0.110.
  */
-temporary: boolean, };
+temporary: boolean, 
+/**
+ * How a session a person starts here begins; none (the default) follows Settings.
+ * Added in 0.133.
+ */
+sessions?: EnvironmentSessionDefaults, };

@@ -8,8 +8,8 @@ use imperium_engine::ratio::{
     StoreJournal,
 };
 use imperium_protocol::methods::{
-    HarnessConstant, HarnessInfo, HarnessPackage, HarnessProfile, HarnessPromptPreview,
-    HarnessesListResult,
+    EnvironmentSessionDefaults, HarnessConstant, HarnessInfo, HarnessPackage, HarnessProfile,
+    HarnessPromptPreview, HarnessesListResult,
 };
 
 use std::collections::BTreeMap;
@@ -204,9 +204,71 @@ impl DaemonState {
         crate::harnesses::named_profile(&spec, &self.harness_profiles()).cloned()
     }
 
+    /// The environment's own record of how sessions start there, for a new session a person
+    /// starts. Empty for every other start (resumed, background, persistent, launched,
+    /// evaluation), which keeps what it did before or what it recorded.
+    pub(super) fn environment_start(
+        &self,
+        options: &SessionOptions,
+        environment_id: Option<&str>,
+    ) -> EnvironmentSessionDefaults {
+        if options.eval.is_some()
+            || options.resume_id.is_some()
+            || options.background
+            || options.persistent
+            || options.launcher.is_some()
+        {
+            return EnvironmentSessionDefaults::default();
+        }
+        environment_id
+            .and_then(|id| self.environments.get(id))
+            .and_then(|env| env.sessions)
+            .unwrap_or_default()
+    }
+
+    /// Refuses a profile an environment cannot be saved with: one that does not resolve.
+    /// `ratio.enabled` is not asked here; a start with it off falls back to chat with a notice.
+    pub(crate) fn check_environment_profile(
+        &self,
+        spec: &str,
+        environment_id: Option<&str>,
+        project: Option<&Path>,
+    ) -> Result<(), String> {
+        let spec = spec.trim();
+        if spec.is_empty() || spec == "native" {
+            return Ok(());
+        }
+        let mut settings = self.environment_settings(environment_id).settings;
+        settings.ratio.enabled = true;
+        self.select_harness(spec, &settings, project, environment_id)
+            .map(drop)
+    }
+
+    /// The harness code mode runs when the user picks code in an environment: its profile when
+    /// that is a Ratio harness, else [`Self::code_harness_spec`].
+    pub(super) fn environment_code_spec(
+        &self,
+        profile: Option<&str>,
+        settings: &imperium_config::Settings,
+        project: Option<&Path>,
+        environment_id: Option<&str>,
+    ) -> String {
+        profile
+            .filter(|spec| {
+                matches!(
+                    self.select_harness(spec, settings, project, environment_id),
+                    Ok(Choice::Ratio(_))
+                )
+            })
+            .map_or_else(|| self.code_harness_spec(), str::to_owned)
+    }
+
     /// What a new session in chat mode takes from the user's `harness.select`: the native loop
     /// with the selected profile's model, tools and instructions, so the mode never drops what
     /// the profile narrows. `None`: nothing is selected, or a package, which carries none.
+    ///
+    /// `environment_profile` is the environment's own, which takes the place of
+    /// `harness.select` (`native`: no profile at all).
     ///
     /// `instead_of_code`: the environment's default is code and it cannot run, so the refusal of
     /// the selection is told. A bare name that resolves to nothing is told in any case, since it
@@ -217,14 +279,24 @@ impl DaemonState {
         project: Option<&Path>,
         environment_id: Option<&str>,
         instead_of_code: bool,
+        environment_profile: Option<&str>,
     ) -> Option<EarlyHarness> {
-        let spec = self.selected_harness_spec()?;
+        let spec = match environment_profile {
+            Some(spec) => (spec != "native").then(|| spec.to_owned())?,
+            None => self.selected_harness_spec()?,
+        };
         let refusal = || {
             self.select_harness(&spec, settings, project, environment_id)
                 .err()
         };
-        let Some(profile) = self.selected_profile() else {
-            if !instead_of_code && !crate::harnesses::is_bare(&spec) {
+        let Some(profile) =
+            crate::harnesses::named_profile(&spec, &self.harness_profiles()).cloned()
+        else {
+            // A profile the environment names that is gone is told, as a bare name is.
+            if !instead_of_code
+                && environment_profile.is_none()
+                && !crate::harnesses::is_bare(&spec)
+            {
                 return None;
             }
             let choice = Err(refusal()?);
