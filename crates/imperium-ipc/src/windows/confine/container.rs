@@ -19,6 +19,7 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath};
 
 use super::{LocalMemory, hresult, wide, win32};
 
@@ -31,9 +32,7 @@ const PROFILE_LOCK: &str = "imperium-appcontainer-profile.lock";
 /// of the user's processes, can delete a profile that exists (`CreateAppContainerProfile` rolls
 /// back what it could not make), and its folder is then "file not found".
 fn profile_lock() -> io::Result<File> {
-    let data = std::env::var_os("LOCALAPPDATA")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is not set"))?;
-    let path = Path::new(&data).join(PROFILE_LOCK);
+    let path = local_app_data_folder()?.join(PROFILE_LOCK);
     let named =
         |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", path.display()));
     let file = File::options()
@@ -44,6 +43,25 @@ fn profile_lock() -> io::Result<File> {
         .map_err(named)?;
     file.lock().map_err(named)?;
     Ok(file)
+}
+
+/// The user's local application data: `LOCALAPPDATA` when set (as `imperium-script` reads it),
+/// else the known folder. The confine launcher runs with a cleared environment, which holds no
+/// `LOCALAPPDATA`.
+fn local_app_data_folder() -> io::Result<PathBuf> {
+    if let Some(data) = std::env::var_os("LOCALAPPDATA").filter(|data| !data.is_empty()) {
+        return Ok(data.into());
+    }
+    let mut path: *mut u16 = std::ptr::null_mut();
+    // SAFETY: the folder id is a valid GUID, a null token is the calling user and `path` is a
+    // valid out pointer. The result is CoTaskMem memory, read and freed below.
+    let result =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, std::ptr::null_mut(), &mut path) };
+    let folder = hresult(result, "SHGetKnownFolderPath").map(|()| read_wide_raw(path));
+    // SAFETY: `path` is null or was allocated by the call with CoTaskMemAlloc; it is freed on
+    // failure too, as the API asks, and not used afterwards.
+    unsafe { CoTaskMemFree(path.cast()) };
+    folder.map(PathBuf::from)
 }
 
 /// An AppContainer profile of the current user, with no capabilities: no network (loopback too),
