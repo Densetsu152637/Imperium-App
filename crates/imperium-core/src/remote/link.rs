@@ -534,6 +534,8 @@ mod relay_tests {
 
     use crate::DaemonState;
 
+    mod proof_tests;
+
     const DEVICE_KEY: &str = "test-device-key";
 
     async fn next(link: &Link) -> Vec<u8> {
