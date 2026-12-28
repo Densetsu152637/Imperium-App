@@ -6,6 +6,8 @@
 //! run its protocol loop over `monty::MontyRun` ([`serve`]) on stdin and stdout. The daemon side
 //! of the protocol is the `imperium-script` crate.
 
+#![warn(unreachable_pub)]
+
 pub mod confine;
 pub mod options;
 pub mod serve;
