@@ -166,6 +166,7 @@ pub(super) const USER_ONLY_METHODS: &[&str] = &[
     "memory.show",
     "memory.restore",
     "memory.history_purge",
+    "memory.forget",
     "memory.consolidate",
     "memory.overlay_list",
     "memory.overlay_apply",
@@ -710,6 +711,7 @@ mod tests {
             "memory.overlay_list",
             "memory.overlay_apply",
             "memory.overlay_drop",
+            "memory.forget",
         ] {
             let refused = connection.method_gate(method).expect_err(method);
             assert_eq!(refused.code, codes::FORBIDDEN, "{method}");

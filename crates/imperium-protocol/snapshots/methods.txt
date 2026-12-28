@@ -140,6 +140,7 @@ method mcp.set_enabled
 method mcp.test
 method media.setup
 method memory.consolidate
+method memory.forget
 method memory.history
 method memory.history_purge
 method memory.overlay_apply
