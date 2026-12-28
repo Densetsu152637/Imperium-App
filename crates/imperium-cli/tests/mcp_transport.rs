@@ -148,8 +148,8 @@ async fn served_with(config: &str, tune: impl FnOnce(&mut HttpOptions)) -> Serve
     let mut options = HttpOptions::new(0, data.path().join("tokens"));
     tune(&mut options);
     let server = http::bind(options).await.unwrap();
-    assert_eq!(server.address().ip(), Ipv4Addr::LOCALHOST);
-    let port = server.address().port();
+    let address = server.address();
+    let port = address.port();
     let token_file = server.token_file().to_path_buf();
     let token = std::fs::read_to_string(&token_file).unwrap();
     let (stop, stopped) = oneshot::channel::<()>();
@@ -157,7 +157,7 @@ async fn served_with(config: &str, tune: impl FnOnce(&mut HttpOptions)) -> Serve
         let _ = stopped.await;
     }));
     Served {
-        url: format!("http://127.0.0.1:{port}/mcp"),
+        url: format!("http://{address}/mcp"),
         port,
         token,
         token_file,
@@ -320,6 +320,15 @@ impl Served {
         assert_eq!(answer.status, status, "{}", answer.body);
         assert!(!answer.body.contains("parse error"), "{}", answer.body);
     }
+}
+
+#[tokio::test]
+async fn http_listens_on_127_0_0_1_only() {
+    let tokens = tempfile::tempdir().unwrap();
+    let server = http::bind(HttpOptions::new(0, tokens.path().to_path_buf()))
+        .await
+        .unwrap();
+    assert_eq!(server.address().ip(), Ipv4Addr::LOCALHOST);
 }
 
 #[tokio::test]
