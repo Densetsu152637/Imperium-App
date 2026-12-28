@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use imperium_cli::client::{Client, ClientError, Route};
+use imperium_cli::mcp_bridge::BridgeOptions;
 use imperium_cli::mcp_serve::Reconnect;
 use imperium_cli::mcp_serve::http::{self, HttpOptions};
 use imperium_protocol::discovery::DaemonEndpoint;
@@ -593,4 +594,52 @@ async fn http_tool_calls_return_what_stdio_returns_and_stream_progress() {
         assert_eq!(notification["method"], "notifications/progress");
         assert_eq!(notification["params"]["progressToken"], "p1");
     }
+}
+
+#[tokio::test]
+async fn http_delete_closes_the_bridge_of_its_session() {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(project.path().join("notes.txt"), "second line\n").unwrap();
+    let options = BridgeOptions {
+        project_dir: Some(project.path().to_string_lossy().into_owned()),
+        approval_timeout: Duration::ZERO,
+        ..BridgeOptions::default()
+    };
+    let served = served(|http| http.bridge = Some(options)).await;
+    let session = served.open().await;
+
+    let listing = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    let listed = answered(served.post(Some(&session), listing.to_string()))
+        .await
+        .json();
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"imperium_read_file"), "{names:?}");
+    assert!(!names.contains(&"start_session"), "{names:?}");
+
+    let (failed, text) = served
+        .tool(&session, "imperium_read_file", json!({"path": "notes.txt"}))
+        .await;
+    assert!(!failed, "{text}");
+    assert!(text.contains("second line"), "{text}");
+
+    // The call ran in a session this server made. Nothing but the bridge's close archives it:
+    // it is not released when its connection goes.
+    let mut user = Client::connect(&served.endpoint, me()).await.unwrap();
+    let before = user.call_value("session.list", json!({})).await.unwrap();
+    let before = before["sessions"].as_array().unwrap();
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert_eq!(before[0]["archived"], false, "{before:?}");
+
+    assert_eq!(served.delete(&session).await, 200);
+    // `DELETE` answers once the session has ended.
+    let after = user.call_value("session.list", json!({})).await.unwrap();
+    let after = after["sessions"].as_array().unwrap();
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert_eq!(after[0]["session_id"], before[0]["session_id"]);
+    assert_eq!(after[0]["archived"], true, "{after:?}");
 }
