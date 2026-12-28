@@ -762,6 +762,59 @@ mod tests {
         assert!(other.await.unwrap(), "the other computer heard it");
     }
 
+    /// The first report of a process compiles the shipped profiles, which takes seconds. The
+    /// channel closes while one is still being read.
+    #[cfg(feature = "pool-ratio-resume")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_report_still_being_read_does_not_keep_the_channel_from_closing() {
+        let home = tempfile::tempdir().unwrap();
+        let mut settings =
+            imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+                .settings()
+                .unwrap();
+        settings.ratio.enabled = true;
+        let daemon = DaemonState::with_secrets(
+            imperium_config::Paths::under(home.path()),
+            settings,
+            None,
+            Arc::new(MemorySecrets::new()),
+        );
+        let pool = Arc::new(pool(home.path()));
+        let desk = Desk::new(Arc::downgrade(&daemon), pool, None, "peer".into());
+
+        // No report can be read while this is held.
+        let (locked, is_locked) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let _held = lock(&ratio_run::TAKEN);
+            locked.send(()).unwrap();
+            let _ = released.recv();
+        });
+        is_locked.recv().unwrap();
+
+        let (ours, mut theirs) = links();
+        let (close, closing) = oneshot::channel();
+        let held = tokio::spawn(channel::hold(
+            ours,
+            closing,
+            || false,
+            Some(desk),
+            None,
+            Vec::new,
+            |_| true,
+        ));
+        // The first beat: the report of that beat is read from here on.
+        assert!(matches!(
+            theirs.hear().await,
+            Some(channel::Message::Beat { .. })
+        ));
+        drop(close);
+        let ended = tokio::time::timeout(Duration::from_secs(5), held).await;
+        drop(release);
+        holder.join().unwrap();
+        assert!(matches!(ended, Ok(Ok(channel::End::Replaced))), "{ended:?}");
+    }
+
     /// A pool with one computer, `peer`, that this one sends work to, and a channel to it whose
     /// other end the test holds.
     fn with_worker(dir: &std::path::Path) -> (Arc<Pool>, channel::Link<Pipe>) {

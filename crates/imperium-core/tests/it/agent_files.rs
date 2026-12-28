@@ -259,6 +259,15 @@ fn agent_files_are_listed_checked_saved_and_deleted() {
             repo.path().display().to_string()
         ),
     );
+    // The switch is each daemon's own: the first daemon's does not reach this one.
+    assert_eq!(
+        call(
+            &mut connect(&trusted),
+            "agent_files.delete",
+            user("reviewer.md")
+        ),
+        Err(codes::FORBIDDEN)
+    );
     trusted.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = connect(&trusted);
     let environment = call(

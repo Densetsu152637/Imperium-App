@@ -454,6 +454,36 @@ fn a_launch_names_its_launcher_by_absolute_path_and_passes_only_the_system_folde
     assert_eq!(&args[4..7], ["15", "512", "20"]);
 }
 
+/// The launcher's environment holds `SystemRoot` only, so opening the profile (under the user's
+/// lock in the local application data) must not take that folder from the environment.
+#[test]
+fn the_launcher_opens_its_profile_without_localappdata_in_its_environment() {
+    if let Some(reason) = &fixture().unavailable {
+        assert!(
+            !flag("IMPERIUM_REQUIRE_CONFINE"),
+            "the sandbox is required here but unavailable: {reason}"
+        );
+        eprintln!("skipping: {reason}");
+        return;
+    }
+    let mut command = launch(&[]).into_command();
+    assert!(
+        command
+            .get_envs()
+            .all(|(name, _)| !name.eq_ignore_ascii_case("LOCALAPPDATA"))
+    );
+    let output = command
+        .stdin(Stdio::null())
+        .output()
+        .expect("the launcher starts");
+    assert!(
+        output.status.success(),
+        "the confined launch failed: {} {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn the_launcher_refuses_an_unknown_profile_and_any_argument_before_the_separator() {
     let fixture = fixture();

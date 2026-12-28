@@ -458,6 +458,44 @@ fn confine_opening_a_profile_waits_for_the_users_profile_lock() {
     opening.join().unwrap();
 }
 
+/// The confine launcher's environment holds `SystemRoot` alone: without `LOCALAPPDATA` a
+/// profile still opens, and under the same lock as a process that has it.
+#[test]
+fn confine_a_profile_opens_under_the_users_lock_without_localappdata() {
+    const CHILD: &str = "IMPERIUM_IPC_TEST_BARE_OPEN";
+    if std::env::var_os(CHILD).is_some() {
+        AppContainer::open_or_create("Imperium.IpcTest").expect("an AppContainer");
+        return;
+    }
+    let data = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(PathBuf::from(data).join("imperium-appcontainer-profile.lock"))
+        .expect("the profile lock file");
+    lock.lock().expect("the profile lock");
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "confine_a_profile_opens_under_the_users_lock_without_localappdata",
+        ])
+        .env_clear()
+        .env(
+            "SystemRoot",
+            std::env::var_os("SystemRoot").expect("SystemRoot"),
+        )
+        .env(CHILD, "1")
+        .spawn()
+        .expect("the child test starts");
+    std::thread::sleep(Duration::from_secs(2));
+    let early = child.try_wait().expect("the child's state");
+    assert!(early.is_none(), "ended while the lock was held: {early:?}");
+    drop(lock);
+    let status = child.wait().expect("the child ends");
+    assert!(status.success(), "the child failed: {status}");
+}
+
 #[test]
 fn confine_a_container_name_is_checked() {
     for name in ["", "a b", "a\\b", &"x".repeat(65)] {
