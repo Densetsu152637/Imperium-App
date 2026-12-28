@@ -37,6 +37,7 @@ test("an existing environment shows every section, in order", () => {
   assert.deepEqual(ids({ creating: false, builtin: false }), [
     "general",
     "folders",
+    "sessions",
     "agents",
     "memory",
     "config",
@@ -46,13 +47,14 @@ test("an existing environment shows every section, in order", () => {
 });
 
 test("a new environment has no working folder, configuration file or delete", () => {
-  assert.deepEqual(ids({ creating: true, builtin: false }), ["general", "folders", "agents", "permissions"]);
+  assert.deepEqual(ids({ creating: true, builtin: false }), ["general", "folders", "sessions", "agents", "permissions"]);
 });
 
 test("Home cannot be deleted but keeps its other sections", () => {
   assert.deepEqual(ids({ creating: false, builtin: true }), [
     "general",
     "folders",
+    "sessions",
     "agents",
     "memory",
     "config",
@@ -91,7 +93,7 @@ test("an agent form is dirty once something differs from what it opened with", (
 });
 
 test("switching sections only hides the Agents pane, so its state is kept", () => {
-  const all: EnvironmentSectionId[] = ["general", "folders", "agents", "permissions"];
+  const all: EnvironmentSectionId[] = ["general", "folders", "sessions", "agents", "permissions"];
   assert.equal(paneHidden("agents", "agents"), false);
   for (const other of all.filter((id) => id !== "agents")) assert.equal(paneHidden(other, "agents"), true);
   const source = read("environments/EnvironmentWindow.tsx");
@@ -144,6 +146,7 @@ const SECTION_CONTROLS: Record<EnvironmentSectionId, { file: string; controls: s
   config: { file: "panels/EnvironmentConfigSection.tsx", controls: ["Reload", "Applied", "Refused"] },
   permissions: { file: "environments/EnvironmentWindow.tsx", controls: ["<PermissionsEditor"] },
   danger: { file: "environments/EnvironmentWindow.tsx", controls: ["Delete environment", "Keep"] },
+  sessions: { file: "environments/window/SessionsSection.tsx", controls: ['label="New sessions start in"', 'label="Ratio profile"'] },
 };
 
 test("every section lists controls, and each control is rendered by its source", () => {
@@ -244,4 +247,10 @@ test("the Sessions part renders its three choices and the way to the Ratio switc
   const source = read("environments/window/SessionsSection.tsx");
   for (const control of ['label="New sessions start in"', 'label="Ratio profile"', 'label="Code mode (agents may run small scripts)"', "Open Settings"])
     assert.ok(source.includes(control), control);
+});
+
+test("Sessions is a section of its own, listed with its icon and drawn only when open", () => {
+  assert.deepEqual(sectionsFor({ creating: true, builtin: false }).find((section) => section.id === "sessions"), { id: "sessions", label: "Sessions" });
+  assert.match(read("environments/window/WindowChrome.tsx"), /\n  sessions: MessagesSquare,/);
+  assert.match(read("environments/window/WindowSections.tsx"), /current\.id === "sessions" && \(\s*<SessionsSection /);
 });

@@ -1,4 +1,4 @@
-// The environment window's Sessions part (under General): how a session the user starts here begins. Each of
+// The environment window's Sessions section: how a session the user starts here begins. Each of
 // the three follows Settings until changed; a pick in the new-session panel wins over them.
 
 import { useEffect, useId, useState } from "react";

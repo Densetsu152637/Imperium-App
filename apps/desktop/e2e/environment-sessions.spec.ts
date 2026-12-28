@@ -1,5 +1,5 @@
-// How an environment's sessions start (UX1/ENV-2): the Sessions part of the environment window
-// (under General), and the new-session panel that follows it.
+// How an environment's sessions start (UX1/ENV-2): the Sessions section of the environment window,
+// and the new-session panel that follows it.
 
 import type { Locator, Page } from "@playwright/test";
 
@@ -30,7 +30,9 @@ const codeModeEntry = (description: string): ConfigEntry => ({
 async function editDemo(page: Page): Promise<Locator> {
   await panel(page, "Projects").getByRole("button", { name: "More for demo", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
-  return page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Sessions" }) });
+  const dialog = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Folders & runtime" }) });
+  await dialog.getByRole("button", { name: "Sessions", exact: true }).click();
+  return dialog;
 }
 
 test("an environment set to Code and Consul starts the next session on Consul", async ({ page, daemon }) => {
