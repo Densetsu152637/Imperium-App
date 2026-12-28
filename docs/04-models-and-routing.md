@@ -1813,18 +1813,22 @@ On Windows, AMD and Intel GPUs come from PowerShell (run from the system folder,
 `unsafe`, which reading DXGI would need): `Get-CimInstance Win32_VideoController` and the display
 class registry key's `HardwareInformation.qwMemorySize` for the real size (`AdapterRAM`
 saturates below 4 GiB), once per daemon, and the language-independent
-`Win32_PerfFormattedData_GPUPerformanceCounters_*` WMI classes for memory in use. Cost: a machine
+`Win32_PerfFormattedData_GPUPerformanceCounters_*` WMI classes for memory in use and load. Cost: a machine
 with no AMD or Intel PCI display adapter (NVIDIA-only, say) spawns PowerShell once and never
 again for the GPU list; on such a machine the counters run (at most every 5 s) only while the
 resource monitor or a benchmark is active and wants a process's GPU memory. With an AMD or Intel
 adapter they also run when the GPU list is read (the 30 s budget refresh). The WMI class and
-property names the counters come from are not yet verified on hardware; when both come back empty
-the script falls back to `Get-Counter` (English counter names), and an empty result on a real
+property names the counters come from are not yet verified on hardware; when both memory lists, or
+the engine list, come back empty the script falls back to `Get-Counter` (English counter names), and an empty result on a real
 machine with a GPU means the names need correcting. A run that
 fails or prints something unreadable is retried after 30 s, doubling up to 15 min. Accuracy
 limits: the counters are named by adapter LUID, so the memory in use is filled in only when the
 machine has a single PCI display adapter and it is not above the adapter's size, and otherwise
-stays unknown (half free for planning); utilisation and temperature are not read; only discrete
+stays unknown (half free for planning); utilisation is the busiest engine's (an engine's being the
+sum over its processes, at most 100) and is shown only with a single PCI display adapter and a
+single adapter LUID in the counters (the Microsoft Basic Render Driver's aside), else unknown, never zero; temperature is not available for AMD
+and Intel on Windows, since Windows exposes it only through vendor libraries, which need `unsafe`
+code (forbidden in this workspace); only discrete
 Intel GPUs (Arc A/B/C/S series, Flex, Data Center) are listed, not the integrated "Arc Graphics" or
 Arc `140V` of Core Ultra processors, as on Linux; the output is decoded lossily, so a non-ASCII
 adapter name may be garbled. Because the budget follows the machine's free memory and counts
