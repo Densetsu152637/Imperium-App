@@ -14,6 +14,16 @@ Steps (apply the Settings row protocol, README SRP, to every row in the table)
 | 4 | Reset | Click "Reset" on each changed row | The row returns to its default (shown as placeholder or "Default" in a select) and the button disappears |
 | 5 | Persist | Restart the daemon (Restart now) and reload the app | Values and sources persist; no row falls back silently |
 
+vLLM card (Models -> Local models; needs Linux, or Windows with WSL2, and local models on)
+
+| # | Intent | Action | Expected visible result |
+| --- | --- | --- | --- |
+| V1 | Read the state | Open Local models | The vLLM card says not set up with one button per allowed way, or set up with version, way and size, or why this computer cannot run it. A server shows the state and no buttons; an older imperium-core shows no card |
+| V2 | See what it costs | "Download and set up ..." | A group lists every plan line, the download size among them, with "Download and set up" and "Cancel"; focus is on Cancel. Cancel starts nothing |
+| V3 | Set up | "Download and set up" | The current step is announced in a status region with the last output line below; on failure the step, the last lines and "Try again" |
+| V4 | Apply | "Restart now" (desktop app) | imperium-core restarts; if the window then says it is not connected, "Retry" reconnects; the card says set up |
+| V5 | Remove | "Remove...", then "Remove vLLM" | First a sentence names what is deleted, with Cancel; then the card says not set up and offers the restart |
+
 Effects to confirm
 
 - `runtime.llamacpp.backend`/`custom_path`/`find_existing`/`auto_install`/`update_external`/`check_updates`/`prefer_user_build`: see MOD-03 for the card they drive; change here and re-check the card.
@@ -78,3 +88,4 @@ What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/settings-1: step 1: descriptions no longer end in the key (S-20) and rows that apply after a restart carry a "Needs restart" badge (F-03); step 2 notice is "Restart to apply" and Esc saves a typed value; step 4 button reads "Reset"; the config file row is "Config file". Rows now sit under sub-headings (S-19). Not walked.
+- 2026-12-28 FU-b: the vLLM card sets up and removes vLLM (steps V1-V5). Not walked.
