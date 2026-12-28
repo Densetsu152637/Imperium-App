@@ -468,11 +468,27 @@ for (const width of [600, 400]) {
   });
 }
 
-test("without the desktop updater the daemon's update channel row shows, once", async ({ page, daemon }) => {
-  daemon.config = [entry("update.channel", "Update channel", "enum", "main", "main", { options: ["main", "experimental"] })];
+const channelEntry = () => entry("update.channel", "Update channel", "enum", "main", "main", { options: ["main", "experimental"] });
+
+test.describe("in a browser", () => {
+  test.use({ tauri: false });
+
+  test("without the desktop updater the daemon's update channel row shows, once", async ({ page, daemon }) => {
+    daemon.config = [channelEntry()];
+    const settings = await openSettings(page);
+    await pane(settings, "Updates and about").click();
+    await expect(settings.getByText("Updates are available in the desktop app.")).toBeVisible();
+    await expect(settings.getByRole("combobox", { name: "Update channel" })).toHaveCount(1);
+    await settings.getByRole("searchbox", { name: "Search settings" }).fill("update.channel");
+    await expect(settings.getByRole("combobox", { name: "Update channel" })).toHaveCount(1);
+  });
+});
+
+test("with the desktop updater its control stands alone for the update channel, on the page and in search", async ({ page, daemon }) => {
+  daemon.config = [channelEntry()];
   const settings = await openSettings(page);
   await pane(settings, "Updates and about").click();
-  await expect(settings.getByText("Updates are available in the desktop app.")).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Check for updates", exact: true })).toBeVisible();
   await expect(settings.getByRole("combobox", { name: "Update channel" })).toHaveCount(1);
   await settings.getByRole("searchbox", { name: "Search settings" }).fill("update.channel");
   await expect(settings.getByRole("combobox", { name: "Update channel" })).toHaveCount(1);
