@@ -61,7 +61,8 @@ legs() { # legs <windows leg conclusion, or none>
       printf 'rust (%s, %s)\tcompleted\t%s\n' "$os" "$shard" "$result"
     done
     printf '%s (%s)\tcompleted\t%s\n' limits "$os" "$result" clippy "$os" "$result" \
-      script-worker "$os" "$result" python-cas "$os" "$result"
+      script-worker "$os" "$result" python-cas "${os/22.04/latest}" "$result"
+    [ "$os" != ubuntu-22.04 ] || printf 'script-worker (ubuntu-24.04-arm)\tcompleted\t%s\n' "$result"
   done
 }
 jobs_file="$(mktemp)"
@@ -74,6 +75,9 @@ for job in rust limits clippy script-worker python-cas; do
       true false false success "$job=abandoned" "output:rust_os=$both" "output:clippy_os=$both"
   done
 done
+legs success | grep -v '^script-worker (ubuntu-24.04-arm)' > "$jobs_file"
+JOBS_FILE="$jobs_file" expect "the script worker's Linux ARM leg is missing" fail true false false success \
+  script-worker=abandoned
 legs success | grep -v '^rust (windows-latest, 2)' > "$jobs_file"
 JOBS_FILE="$jobs_file" expect "a Windows shard is missing" fail true false false success \
   rust=abandoned "output:rust_os=$both"

@@ -133,24 +133,30 @@ jobs_tsv() {
   fi
 }
 
-# Whether only macOS legs keep job $1 from succeeding. The expected Linux and Windows legs come from
-# the matrix detect gave (rust, limits, clippy) or are fixed in ci.yml; anything unknown fails.
+# Whether only macOS legs keep job $1 from succeeding. Every expected Linux and Windows leg is named:
+# from the matrix detect gave (rust, limits, clippy) or as fixed in ci.yml; anything unknown fails.
 only_macos_failed() {
-  local job="$1" matrix='' linux=true windows=true listed legs os shard
-  case "$job" in
-    rust | limits) matrix="$(output rust_os)" ;;
-    clippy) matrix="$(output clippy_os)" ;;
-    script-worker | python-cas | presence-e2e) ;;
-    *) return 1 ;;
-  esac
+  local job="$1" matrix='' expected='' listed legs os name
   case "$job" in
     rust | limits | clippy)
+      if [ "$job" = clippy ]; then matrix="$(output clippy_os)"; else matrix="$(output rust_os)"; fi
+      matrix="$(jq -r '.[] | select(startswith("macos") | not)' <<< "$matrix" 2>/dev/null)" || return 1
       [ -n "$matrix" ] || return 1
-      [[ "$matrix" == *ubuntu* ]] || linux=false
-      [[ "$matrix" == *windows* ]] || windows=false
       # Only clippy leaves Linux to `lint`.
-      [ "$linux" = true ] || [ "$job" = clippy ] || return 1
+      [[ "$matrix" == *ubuntu* ]] || [ "$job" = clippy ] || return 1
+      while IFS= read -r os; do
+        os="${os%$'\r'}"
+        if [ "$job" = rust ]; then
+          expected+="rust ($os, 1)"$'\n'"rust ($os, 2)"$'\n'
+        else
+          expected+="$job ($os)"$'\n'
+        fi
+      done <<< "$matrix"
       ;;
+    script-worker) expected=$'script-worker (ubuntu-22.04)\nscript-worker (ubuntu-24.04-arm)\nscript-worker (windows-latest)' ;;
+    python-cas) expected=$'python-cas (ubuntu-latest)\npython-cas (windows-latest)' ;;
+    presence-e2e) expected=$'presence-e2e / presence e2e (linux)\npresence-e2e / presence check on a headless runner (windows-latest)' ;;
+    *) return 1 ;;
   esac
   listed="$(jobs_tsv)" || return 1
   listed="$(awk -F'\t' -v j="$job" '$1 == j || index($1, j " (") == 1 || index($1, j " / ") == 1' <<< "$listed")"
@@ -159,18 +165,9 @@ only_macos_failed() {
   legs="$(awk -F'\t' '$1 !~ /macos/' <<< "$listed")"
   [ -n "$legs" ] || return 1
   awk -F'\t' '$2 != "completed" || $3 != "success" { bad = 1 } END { exit bad }' <<< "$legs" || return 1
-  for os in ubuntu windows; do
-    if [ "$os" = ubuntu ]; then [ "$linux" = true ] || continue; else [ "$windows" = true ] || continue; fi
-    [ "$job" != presence-e2e ] || [ "$os" != ubuntu ] || os=linux
-    if [ "$job" = rust ]; then
-      for shard in 1 2; do
-        awk -F'\t' -v o="$os" -v s=", $shard)" 'index($1, o) && index($1, s) { found = 1 } END { exit !found }' \
-          <<< "$legs" || return 1
-      done
-    else
-      awk -F'\t' -v o="$os" 'index($1, o) { found = 1 } END { exit !found }' <<< "$legs" || return 1
-    fi
-  done
+  while IFS= read -r name; do
+    [ -z "$name" ] || awk -F'\t' -v n="$name" '$1 == n { found = 1 } END { exit !found }' <<< "$legs" || return 1
+  done <<< "$expected"
 }
 
 heavy='clippy:clippy snapshots:rust rust:rust deny:rust script-worker:rust limits:rust limits-dbus:rust confine-24:rust sandbox-noble:rust web:web web-e2e:web python:python
