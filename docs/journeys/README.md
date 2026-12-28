@@ -81,7 +81,7 @@ Keyboard only: every control reachable by Tab in reading order with a visible fo
 | [ONB-01](onboarding/ONB-01-first-launch-and-connection.md) | First launch and connecting to the daemon | first-time desktop user on Windows 11 (also macOS | open Imperium for the first time and reach a connected main window with the daemon running | Onboarding | partly walked | b0ff5314 (changed steps only: method C fake daemon, plain-browser mode for WT-02, Chromium 1440x900 and 560x800, light and dark; UX-REWORK/shell-1) |
 | [ONB-02](onboarding/ONB-02-model-setup-and-first-session.md) | Set up a model and run the first session | first-time user with either a folder of GGUF models | get one usable model and send the first message to an agent | Onboarding | written, not walked | - |
 | [ONB-03](onboarding/ONB-03-tour-tips-and-help.md) | The first-run tour, first-use tips and the Help menu | new user who reads prompts | learn the main areas from the tour, dismiss tips, and be able to retake the tour | Onboarding | written, not walked | - |
-| [POL-01](policy/POL-01-global-permission-rules-and-paths.md) | Global permission rules and path grants (Settings -> Permissions and budgets) | security-minded user who sets what is always allowed | grant folders outside the project, add allow/ask/deny rules, save, and see them take effect in a running session | Policy and permissions | changed steps walked on the fake daemon (e2e/settings.spec.ts) | 8bc4035c |
+| [POL-01](policy/POL-01-global-permission-rules-and-paths.md) | Global permission rules and path grants (Settings -> Permissions) | security-minded user who sets what is always allowed | grant folders outside the project, add allow/ask/deny rules, save, and see them take effect in a running session | Policy and permissions | changed steps walked on the fake daemon (e2e/settings.spec.ts) | 8bc4035c |
 | [POL-02](policy/POL-02-permission-mode-auto-mode-and-safety-settings.md) | Permission defaults, auto mode and the other Permissions settings | user setting the default posture for all sessions and trying auto mode | set the default permission mode, auto-mode classifier and its fallbacks, redirect/read-only/accept-edits behaviours and subagent push policy, and s... | Policy and permissions | changed steps walked on the fake daemon (e2e/settings.spec.ts) | 8bc4035c |
 | [POL-03](policy/POL-03-budgets-and-usage.md) | Budgets, alerts and the Usage panel | cost-conscious user capping spend and tokens | create budgets per scope and window, choose what happens when used up, get alerts, and read usage | Policy and permissions | changed steps walked on the fake daemon (e2e/settings.spec.ts) | 8bc4035c |
 | [POL-04](policy/POL-04-changes-by-agents-and-undo.md) | Changes made by agents: review and undo | user who lets agents write model cards or install extensions and wants an audit trail | see what agents changed in the app config, and undo a change | Policy and permissions | written, not walked | - |
@@ -104,6 +104,7 @@ Keyboard only: every control reachable by Tab in reading order with a visible fo
 | [SES-12](sessions/SES-12-reading-the-transcript.md) | Reading the transcript: thinking, tool calls, plan, failures and assumptions | developer following an agent's work | understand what the agent thought, which tools it ran with what result, its plan, and why a turn failed, without drowning in detail | Sessions and chat | written, not walked | - |
 | [SES-13](sessions/SES-13-workflow-runs.md) | Run, watch, stop and resume a workflow | developer using bundled workflows | start a workflow by chat, follow its agents, stop and resume it | Sessions and chat | written, not walked | - |
 | [SES-13](sessions/SES-13-continue-on-another-computer.md) | Continue a session on another computer and bring it back | desktop user with their own server | hand over, bring back, keep or erase the other copy | Session panel | written, not walked | - |
+| [SES-14](sessions/SES-14-request-queue.md) | See and settle the requests of a session | user who asks for several things at once | see each request's state, correct, add, drop and settle them | Sessions and chat | written, not walked | - |
 | [SET-01](settings/SET-01-agent-loop-context-and-escalation.md) | Agent turn limits, loop guard, resume window, auto-compaction and escalation | power user tuning how long agents run and when they stop themselves | set the step cap, loop guard, resume window, compaction point and escalation rules, and see each take effect in a session | Daemon settings panes | written, not walked | - |
 | [SET-02](settings/SET-02-ratio-profiles-and-small-model-aids.md) | Ratio profiles and the small-model harness aids | power user of local small models who wants prompt rewriting | toggle Ratio profiles, pick the default profile, and set each harness aid (auto / on / off) and its limits | Daemon settings panes | written, not walked | - |
 | [SET-03](settings/SET-03-resource-limits.md) | Resource caps for commands, MCP servers, hooks, browser, daemon tools, models and the watchdog | user on a small machine who wants runaway tools capped | set the cap mode and the per-class memory, process and CPU limits, model caps, session/total caps and the low-memory watchdog | Daemon settings panes | written, not walked | - |
@@ -132,9 +133,9 @@ Keyboard only: every control reachable by Tab in reading order with a visible fo
 | [SHL-08](shell/SHL-08-updates-and-channels.md) | Updates: check, install, channel switch and automatic checks | user who wants the app to stay current on the right channel | check for and install an update, switch between Main and Experimental, and set the automatic check schedule and startup check | Shell: themes, notifications, keys, layout, daemon, updates | written, not walked | - |
 | [SHL-09](shell/SHL-09-toasts-failures-and-connection-loss.md) | Toasts, failure notices, the downloads card and losing the daemon | user who needs to notice problems without being interrupted by them | see failures as toasts that stay until read, act on them, keep downloads visible, and recover when the daemon goes away | Shell: themes, notifications, keys, layout, daemon, updates | partly walked | b0ff5314 (changed steps only: method C fake daemon, plain-browser mode for WT-02, Chromium 1440x900 and 560x800, light and dark; UX-REWORK/shell-1) |
 | [SHL-10](shell/SHL-10-terminal-panel.md) | The Terminal panel: shells of the open session, links, paste and leaving by keyboard | developer running a command beside a session | open a terminal in the session's folder, run a command, keep it across a reload, open a link it printed and leave by keyboard | Terminal panel | written, not walked | - |
-| [WEB-01](web/WEB-01-web-and-search-providers.md) | Web tools, search providers and the browser tools (Settings -> Web and GitHub) | user giving agents web access on their terms | turn web tools on, choose and key a search provider (with fallbacks), set fetch, robots and cache rules, and set up the browser tools | Web and browser | written, not walked | - |
+| [WEB-01](web/WEB-01-web-and-search-providers.md) | Web tools, search providers and the browser tools (Settings -> Web and search) | user giving agents web access on their terms | turn web tools on, choose and key a search provider (with fallbacks), set fetch, robots and cache rules, and set up the browser tools | Web and browser | written, not walked | - |
 | [WEB-02](web/WEB-02-browser-and-preview-panels.md) | The Browser panel (take over, hand back) and the Preview panel | user watching and sometimes driving the agent's browser | see pages the agent opens, take over to sign in, hand control back, use tabs; show a local dev server in Preview | Web and browser | written, not walked | - |
-| [WEB-03](web/WEB-03-local-search.md) | Local search on this computer (Settings -> Web and GitHub, Local search) | user who wants agents to search without an account or a search service | install and use local search | Web and browser | written, not walked | - |
+| [WEB-03](web/WEB-03-local-search.md) | Local search on this computer (Settings -> Web and search, Local search) | user who wants agents to search without an account or a search service | install and use local search | Web and browser | written, not walked | - |
 | [WT-01](worktrees/WT-01-worktree-settings-and-location.md) | Worktree settings: when sessions use worktrees, where they go, and cleanup | developer running parallel sessions on one repository | set the default worktree mode, location, branch naming, base, cleanup and limits, and migrate the older folder setting | Worktrees | written, not walked | - |
 | [WT-02](worktrees/WT-02-worktrees-panel-sync-merge-remove.md) | The Worktrees panel: see, open, sync, merge and remove worktrees | developer cleaning up after parallel sessions | see every worktree of the repositories the environments use, who made them, how far they are from their base, and safely sync, merge or remove them | Worktrees | partly walked | b0ff5314 (changed steps only: method C fake daemon, plain-browser mode for WT-02, Chromium 1440x900 and 560x800, light and dark; UX-REWORK/shell-1) |
 | [AUT-01](automation/AUT-01-schedules-panel.md) | The Schedules panel: create, approve, watch and stop scheduled tasks | someone running work unattended | make a task, see its grant, approve it, answer and stop its runs | Schedules | written, not walked | - |
@@ -316,48 +317,48 @@ Per journey: SCHD-03: 1, SCHD-07: 1, SCHD-09: 3, EXT-01: 5, POL-02: 10, REM-02: 
 | `isolation.container_runtime` | Isolation | SET-12 |
 | `isolation.container_image` | Isolation | SET-12 |
 | `isolation.network` | Isolation | SET-12 |
-| `web.enabled` | Web and browser | WEB-01 |
-| `web.search` | Web and browser | WEB-01 |
-| `web.searxng_url` | Web and browser | WEB-01 |
-| `web.api_key` | Web and browser | WEB-01 |
-| `web.search_fallback` | Web and browser | WEB-01 |
-| `web.local.engines` | Web and browser | WEB-01 |
-| `web.local.safe_search` | Web and browser | WEB-01 |
-| `web.local.timeout_s` | Web and browser | WEB-01 |
-| `web.local.idle_stop_s` | Web and browser | WEB-01 |
-| `web.brave_key` | Web and browser | WEB-01 |
-| `web.tavily_key` | Web and browser | WEB-01 |
-| `web.kagi_key` | Web and browser | WEB-01 |
-| `web.exa_key` | Web and browser | WEB-01 |
-| `web.archive_fallback` | Web and browser | WEB-01 |
-| `web.allow_domains` | Web and browser | WEB-01 |
-| `web.cache_ttl_s` | Web and browser | WEB-01 |
-| `web.cache_max_mb` | Web and browser | WEB-01 |
-| `web.robots` | Web and browser | WEB-01 |
-| `web.robots_unreachable` | Web and browser | WEB-01 |
-| `web.browser` | Web and browser | WEB-01 |
-| `web.browser_path` | Web and browser | WEB-01 |
-| `web.headless` | Web and browser | WEB-01 |
-| `web.download_dir` | Web and browser | WEB-01 |
-| `web.download_max_mb` | Web and browser | WEB-01 |
-| `media.image.backend` | Media and voice | SET-11 |
-| `media.image.endpoint` | Media and voice | SET-11 |
-| `media.image.model` | Media and voice | SET-11 |
-| `media.image.comfyui_url` | Media and voice | SET-11 |
-| `media.image.workflow` | Media and voice | SET-11 |
-| `voice.transcription` | Media and voice | SET-11 |
-| `voice.local.binary` | Media and voice | SET-11 |
-| `voice.local.model` | Media and voice | SET-11 |
-| `voice.local.download` | Media and voice | SET-11 |
-| `voice.local.model_repo` | Media and voice | SET-11 |
-| `voice.local.model_file` | Media and voice | SET-11 |
-| `voice.local.gpu` | Media and voice | SET-11 |
-| `voice.local.threads` | Media and voice | SET-11 |
-| `voice.local.language` | Media and voice | SET-11 |
-| `voice.local.idle_stop_s` | Media and voice | SET-11 |
-| `voice.local.start_timeout_s` | Media and voice | SET-11 |
-| `voice.local.convert` | Media and voice | SET-11 |
-| `voice.local.extra_args` | Media and voice | SET-11 |
+| `web.enabled` | Web and search | WEB-01 |
+| `web.search` | Web and search | WEB-01 |
+| `web.searxng_url` | Web and search | WEB-01 |
+| `web.api_key` | Web and search | WEB-01 |
+| `web.search_fallback` | Web and search | WEB-01 |
+| `web.local.engines` | Web and search | WEB-01 |
+| `web.local.safe_search` | Web and search | WEB-01 |
+| `web.local.timeout_s` | Web and search | WEB-01 |
+| `web.local.idle_stop_s` | Web and search | WEB-01 |
+| `web.brave_key` | Web and search | WEB-01 |
+| `web.tavily_key` | Web and search | WEB-01 |
+| `web.kagi_key` | Web and search | WEB-01 |
+| `web.exa_key` | Web and search | WEB-01 |
+| `web.archive_fallback` | Web and search | WEB-01 |
+| `web.allow_domains` | Web and search | WEB-01 |
+| `web.cache_ttl_s` | Web and search | WEB-01 |
+| `web.cache_max_mb` | Web and search | WEB-01 |
+| `web.robots` | Web and search | WEB-01 |
+| `web.robots_unreachable` | Web and search | WEB-01 |
+| `web.browser` | Web and search | WEB-01 |
+| `web.browser_path` | Web and search | WEB-01 |
+| `web.headless` | Web and search | WEB-01 |
+| `web.download_dir` | Web and search | WEB-01 |
+| `web.download_max_mb` | Web and search | WEB-01 |
+| `media.image.backend` | Images and video | SET-11 |
+| `media.image.endpoint` | Images and video | SET-11 |
+| `media.image.model` | Images and video | SET-11 |
+| `media.image.comfyui_url` | Images and video | SET-11 |
+| `media.image.workflow` | Images and video | SET-11 |
+| `voice.transcription` | Speech | SET-11 |
+| `voice.local.binary` | Speech | SET-11 |
+| `voice.local.model` | Speech | SET-11 |
+| `voice.local.download` | Speech | SET-11 |
+| `voice.local.model_repo` | Speech | SET-11 |
+| `voice.local.model_file` | Speech | SET-11 |
+| `voice.local.gpu` | Speech | SET-11 |
+| `voice.local.threads` | Speech | SET-11 |
+| `voice.local.language` | Speech | SET-11 |
+| `voice.local.idle_stop_s` | Speech | SET-11 |
+| `voice.local.start_timeout_s` | Speech | SET-11 |
+| `voice.local.convert` | Speech | SET-11 |
+| `voice.local.extra_args` | Speech | SET-11 |
 | `phone.bind` | Phone | REM-02 |
 | `phone.allow_lan` | Phone | REM-02 |
 | `phone.public_url` | Phone | REM-02 |
@@ -497,7 +498,7 @@ Found while reading the code; none has been seen in the running app. Each says w
 | S-15 | Config file | Unknown or misspelt keys may be accepted silently | Add `[daemon] prot = 1` and restart |
 | S-16 | `tour/tips.ts` "Writing to an agent" | The tip says the send key is chosen in Settings -> Appearance; it is in Settings -> General | Read the first-use tip |
 | S-17 | `panels/SessionEntries.tsx` | An answered inline permission request shows only "Answered", while the Approvals card says "Allowed once", "Always allowed" or "Denied"; the history does not say what was decided | Answer one, scroll back |
-| S-18 | Settings -> Permissions and budgets vs session footer | Same setting, two vocabularies: the row offers "Ask", "Default", "Auto", "Accept edits", "Plan", "Full"; the session select offers "Ask every time", "Ask by rules", "Auto", "Accept edits", "Plan only", "Full access" | Compare the two lists. Fixed in UX-REWORK/settings-1: Settings and the footer share one list of names, order and descriptions (POL-02 step 2). |
+| S-18 | Settings -> Permissions vs session footer | Same setting, two vocabularies: the row offers "Ask", "Default", "Auto", "Accept edits", "Plan", "Full"; the session select offers "Ask every time", "Ask by rules", "Auto", "Accept edits", "Plan only", "Full access" | Compare the two lists. Fixed in UX-REWORK/settings-1: Settings and the footer share one list of names, order and descriptions (POL-02 step 2). |
 | S-19 | `SECTION_PANES` | The Agents pane holds 57 rows (agent loop, harness aids, Ratio, resource limits) and the Models pane 48, with no sub-grouping; only search helps | Scroll both panes. Fixed in UX-REWORK/settings-1: sub-headings in Agents, Models and the other long panes (SRP step 2). |
 | S-20 | `ConfigRow` | Every description ends with the raw key in brackets ("(web.cache_ttl_s)"), which is developer wording in a user pane (docs/22 "Copy and tone") | Read any row. Fixed in UX-REWORK/settings-1: no key in descriptions (SRP step 1). |
 | S-21 | Settings -> Panels and Data and storage | "Reset layout" appears twice with the same text | Open both |

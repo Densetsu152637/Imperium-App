@@ -47,7 +47,7 @@ reviews, are in [22, UI design principles](22-ui-design-principles.md).
   stored per viewer in local storage for now and move into the daemon's configuration with
   the settings UI.
 - Light and dark themes follow the system: glass panes over the app's own backdrop, in a
-  palette chosen per theme (dark: Navy by default; light: Lilac by default), quiet hairline borders and
+  background colour chosen once for both themes (Blue by default), quiet hairline borders and
   one accent (white by default), with the chrome finish kept to the wordmark.
   Side columns are plain panels; the conversation is a centred column with the user's turns
   as pills on the right.
@@ -518,7 +518,7 @@ is read again when the connection returns.
 
 ## Desktop server connections
 
-Open **Settings → Phone, servers and API** to add, test, connect to, or remove a saved server profile. **Use local
+Open **Settings → Self-hosting** to add, test, connect to, or remove a saved server profile. **Use local
 daemon** returns the workspace to the daemon on this computer. The app remembers the selected
 profile name and opens a fresh authenticated connection after restart or Retry.
 
@@ -1108,16 +1108,16 @@ Appearance → UI scale zooms everything. Spacing, row and control heights also 
 `--panel`, `--fg`, `--muted`, `--space` and `--radius` are the names UI mods read
 ([06](06-extensibility.md#ui-mods)); they keep their meaning for good. No other alias remains.
 The title-bar wordmark is the one gradient on a component (`--wordmark`). `--bg` is `#040813`
-(dark, Navy) and `#f1edfa` (light, Lilac), and each other palette has its own (`settings/palettes.ts`);
+(dark, Blue) and `#e7f0fc` (light, Blue), and each other colour has its own (`settings/colours.ts`);
 the loading screen (`boot.css`), `main.rs` and, for the default dark one, `tauri.conf.json` repeat
 them (`test/boot.test.ts`). The surface tokens (`--bg`, `--surface`,
 `--surface-raised`, `--surface-sunken`, `--surface-overlay`, `--code-bg`) are opaque, because mod
 frames, the native window and every `color-mix` read them.
 
-**Palettes (implemented):** each theme has several palettes, chosen in Settings → Appearance
-(*Dark palette*, *Light palette*; one picker a theme, because *System* may show either). Dark:
-Navy (the default), Aubergine, Deep teal and Ember. Light: Lilac (the default), Peach and Mint; no
-light palette is blue, so light is not dark turned pale. A palette is one token set in `tokens.css`:
+**Palettes (implemented):** fourteen colours (`settings/colours.ts`), each with a dark and a
+light palette. Settings → Appearance has two rows of the same swatches, *Background* and *Accent*,
+painted for the theme in use; one background serves both themes, and Blue is the default for people
+who never chose one. A palette is one token set in `tokens.css`:
 the opaque surfaces, the backdrop with its glows, the glass tints, the link, the wordmark and, in
 light, the text, borders, state layers and the ink the white accent inverts to. The default of each
 theme is the theme's own block; the others are `:root:where([data-dark="…"])` and
@@ -1466,8 +1466,7 @@ takes a moment) nothing shows white:
   cleared data), `main.rs` seeds that key from the saved `settings.json` with an initialization
   script, with both palettes (only names this version knows) and, where nothing is remembered, the
   two transparency sliders (`seed_script`). With "System", `prefers-color-scheme` decides. The
-  loading screen uses the palette's accent (`#ffffff` dark; light `#2a1a66` Lilac, `#4a2410` Peach,
-  `#0c3b2e` Mint).
+  loading screen uses the palette's accent (`#ffffff` dark; in light, the palette's ink).
 - **Native window:** the configuration makes the main window `transparent`, so it can become
   glass later, and gives it no `backgroundColor`: the shell (tauri-runtime-wry) repaints a
   transparent window's surface with its build-time colour on every redraw, under the page, and a
@@ -1829,18 +1828,20 @@ The rules and the daemon calls live in `plugins/model.ts` and `plugins/trust.ts`
 ## Settings and persistence (implemented)
 
 **Settings** (title bar, or Ctrl+,) opens a window with sections on the left and search across
-every setting. The sidebar has 16 pages in four groups; a page holding several sections shows
-each under its own sub-heading, and a section named by the command palette opens its page scrolled
-to it (`SETTINGS_PAGES` in `src/settings/sections.ts`):
+every setting. The sidebar lists the pages below in five groups; a page holding several sections
+shows each under its own sub-heading, and a section named by the command palette opens its page
+scrolled to it (`SETTINGS_PAGES` in `src/settings/sections.ts`):
 
-- **App:** General (General, Chat, Notifications), Appearance (Appearance, Panels, Mods, Pets),
-  Keyboard, Media and voice.
-- **Agents:** Agents and workflow, Personality, Models, Knowledge and memory, Permissions and
-  budgets (with Isolation).
-- **Connections:** Connectors, Web and GitHub, Phone, servers and API (with Away from home,
-  Imperium Cloud, Team and Machine pool).
-- **System:** Daemon, Sessions and worktrees, Data and changes (with Changes by agents), Updates
-  and about.
+- **App:** General (General, Chat), Appearance, Panels, Notifications, Keyboard, Editor, Speech,
+  Pets, Mods.
+- **Account:** Imperium Cloud, Devices (Phone, Away from home, Machine pool), Team.
+- **Agents:** Agents and workflow (Agents, Workflow), Personality, Knowledge and memory, Permissions
+  (with Isolation), Budgets, Images and video.
+- **Models:** Models, llama.cpp, vLLM, Princeps. A runtime has its page only while it is installed or
+  one of its keys is set; Models lists the others with a button that sets them up.
+- **Connections:** Connectors, Web and search, GitHub.
+- **System:** Sessions, Worktrees, Data and changes (Data and storage, Changes by agents), Daemon,
+  Self-hosting (Servers, API), Updates and about (Updates, About).
 
 A row at its default says "Default: <value>"; a changed row has a labelled **Reset**. The sections:
 
@@ -1859,9 +1860,9 @@ A row at its default says "Default: <value>"; a changed row has a labelled **Res
   which build it would install, notes when the number is older, and installs only after
   **Install** is pressed, and a channel with no release says so), and Connectors (opens the Connectors
   window; the `mcp.*` and `extensions.*` settings are here and nowhere else).
-- **Accent colours:** thirteen, shown as a row of swatches: white (the default), then in hue
-  order cyan, teal, green, lime, amber, orange, rose, magenta, violet, indigo, blue and silver;
-  the chosen one is ringed.
+- **Accent colours:** the same fourteen as the backgrounds, in the same order: white (the default),
+  silver, cyan, teal, green, lime, amber, orange, rose, magenta, violet, indigo, blue and sky; the
+  chosen one is ringed.
 - **Layout:** every section uses the same rows, and every row starts on one left edge, the
   dialog's gutter (`--dialog-gutter`, the same inset as the title, notices and footer): the
   setting's title and description, then its control under them, flush left (text fields, selects
@@ -1876,13 +1877,15 @@ A row at its default says "Default: <value>"; a changed row has a labelled **Res
   sections to panes, many to one (`SECTION_PANES` in `src/settings/sections.ts`, with per-key
   overrides), and the sidebar, each pane and search all go through that map: Agents (`agents`,
   `harness`, `ratio`, `context`, `limits`), Personality, Models (`models`, `routing`, `runtime`,
-  `hardware`), Knowledge (`knowledge`, and `routing.knowledge_model`), Memory, Workflow, Web and
-  browser, Media and voice (`media`, `voice`), Isolation, GitHub, Pets, Phone, Sessions
-  (`sessions`, `resume`, `attachments`, `terminal`) and Worktrees. `daemon.*` shows under
-  Daemon, `mcp.*` and `extensions.*` under Connectors, `permissions.*` under Permissions, `api.*`
-  in the API section's own controls, and `workspaces.root` under Data and storage. Search matches
-  a key's label, description, key and the label of the pane it shows in. The deprecated
-  `sessions.worktree_dir` shows in no pane (Settings → Sessions and worktrees offers to move it; see
+  `hardware`), llama.cpp (`runtime.llamacpp.*`), vLLM (`runtime.vllm.*`), Princeps
+  (`runtime.cursus.*`), Knowledge (`knowledge`, and `routing.knowledge_model`), Memory, Workflow,
+  Web and search (`web`, `browser`), Speech (`media`, `voice`), Images and video, Isolation, GitHub,
+  Pets, Phone, Sessions (`sessions`, `resume`, `attachments`, `terminal`) and Worktrees. The
+  push-to-talk key and mode show in Keyboard. `daemon.*` shows under Daemon, `mcp.*` and
+  `extensions.*` under Connectors, `permissions.*` under Permissions, `api.*` in the API section's
+  own controls, and `workspaces.root` under Data and storage. Search matches a key's label,
+  description, key and the label of the pane it shows in. The deprecated
+  `sessions.worktree_dir` shows in no pane (Settings → Worktrees offers to move it; see
   [worktrees](14-projects-and-automation.md#worktrees)). *Personality* is a select of the personalities `personalities.list`
   returns, by name, with the default marked, local ones labelled, and None. *Default profile*
   (`harness.select`) is a select of the Ratio profiles that can run a session, as the new-session
@@ -1894,7 +1897,7 @@ A row at its default says "Default: <value>"; a changed row has a labelled **Res
   Long panes group their rows under sub-headings by key prefix (`src/settings/configGroups.ts`:
   Agents has *Agent loop*, *Context*, *Ratio profiles*, *Small-model aids*, *Escalation* and
   *Resource limits*; Models has *Models*, *Routing*, *llama.cpp*, *vLLM*, *Princeps runtime*,
-  *Hardware* and *GPU profile*; Media and voice, GitHub, Sessions and Permissions likewise); a
+  *Hardware* and *GPU profile*; Speech, GitHub, Sessions and Permissions likewise); a
   pane of one group has none. A row shows its label and description, never its key (search still
   finds it by key); enum values read as words (*Ask*, *CPU*, *On request*) and an unset select
   reads *Default: value*.
@@ -1987,7 +1990,7 @@ file: no daemon method returns them yet. The environment window also shows that 
 as text (the same draft as the editor, saved with the window) and its repository's rules, read-only,
 each with whether it applies or waits for trust.
 
-**Settings → Permissions and budgets** edits the global [path grants and rules](05-tools-and-isolation.md#permissions)
+**Settings → Permissions** edits the global [path grants and rules](05-tools-and-isolation.md#permissions)
 (`permissions.get` / `permissions.set`, saved to `[permissions]` in the user config), and the
 **environment window** has a *Permissions* section with the same editor for that environment
 (saved in the environment with *Create* or *Save*). The editor (`PermissionsEditor`) has two
@@ -2063,7 +2066,7 @@ settings)` in `apps/desktop/src/shared/notify.ts`, which applies these settings;
 
 ## API settings (implemented)
 
-**Settings → Phone, servers and API** manages the [OpenAI-compatible local API](04-models-and-routing.md#openai-compatible-local-api-implemented)
+**Settings → Self-hosting**, under API, manages the [OpenAI-compatible local API](04-models-and-routing.md#openai-compatible-local-api-implemented)
 that lets other tools use the local models (`api.get`, `api.set`, `api.token`; the settings are
 saved to `[api.openai_compatible]` in the user config and apply at once):
 
@@ -2082,7 +2085,7 @@ saved to `[api.openai_compatible]` in the user config and apply at once):
 - **Hosted models**: one switch per hosted row of the model table, all off, since each call
   spends the user's key and money; the list is `api.openai_compatible.expose`;
 - a note that the API's calls count toward budgets and that a budget with the scope *API calls*
-  (Settings → Permissions and budgets) caps them alone.
+  (Settings → Budgets) caps them alone.
 
 ## Local model benchmark (implemented)
 
@@ -2105,7 +2108,7 @@ The section needs the daemon; it follows runs started from the CLI or another wi
 
 ## Budgets and usage (implemented)
 
-**Settings → Permissions and budgets** edits the daemon's [budgets](10-configuration.md#budgets)
+**Settings → Budgets** edits the daemon's [budgets](10-configuration.md#budgets)
 (`budgets.get` / `budgets.set`, saved to `[budgets]` in the user config): when weekly budgets
 start, the day monthly ones reset, the default alert thresholds, and one card per budget with an
 optional name, its scope (*All usage*, an environment picked from the list, an endpoint, or a
@@ -2216,7 +2219,7 @@ or *SSH* with that runtime's fields (the image and an optional running container
 distribution, or the host), *Test*, which calls `environments.test_runtime` for the saved
 runtime and shows its answer in green or red (for example *Docker is running but image rust:1
 is not present; get it with: docker pull rust:1*), and the *Use the repositories' existing worktrees* switch (on by default, disabled for a remote runtime), which opens the
-folders' existing [git worktrees](14-projects-and-automation.md#worktrees) to its sessions and makes none, and the *Worktree folder override* field beside it, where sessions of this environment started in a new worktree, and its writer subagents, put theirs instead of the location in Settings → Sessions and worktrees (its placeholder shows that inherited location, from `worktrees.location`; with a remote runtime a notice says the override applies to this machine only, rather than dropping a typed folder). They apply
+folders' existing [git worktrees](14-projects-and-automation.md#worktrees) to its sessions and makes none, and the *Worktree folder override* field beside it, where sessions of this environment started in a new worktree, and its writer subagents, put theirs instead of the location in Settings → Worktrees (its placeholder shows that inherited location, from `worktrees.location`; with a remote runtime a notice says the override applies to this machine only, rather than dropping a typed folder). They apply
 with *Create* or *Save*. For a remote runtime the folders are paths inside it
 ([runtimes](14-projects-and-automation.md#runtimes-implemented)), typed in with *Add path*
 instead of the folder picker.
@@ -2246,7 +2249,7 @@ session's options under it, in the same footer row an open session uses: the *En
 (the selected one, else the first, pinned ones leading), the *Model* (the model table and local
 models, as in the [session footer](#environments-and-sessions-implemented); it starts on
 `models.default`, read with `config.describe`, and offers *No model* when none is configured),
-the *Profile* (the Ratio profile the session runs, described below), and *Start in a new worktree* (it creates a new git worktree and branch for this session; `worktrees.mode` in Settings → Sessions and worktrees is the default for new sessions), shown only for a local environment with a folder inside a git
+the *Profile* (the Ratio profile the session runs, described below), and *Start in a new worktree* (it creates a new git worktree and branch for this session; `worktrees.mode` in Settings → Worktrees is the default for new sessions), shown only for a local environment with a folder inside a git
 repository (`environments.list` and `environments.changed` name those in `git`). Sending (Enter,
 or Ctrl+Enter, as set in Settings) creates the session with `session.create` (`environment_id`,
 `model`, `worktree`, `harness`) and sends the message to it; the send button alone starts it without one.
@@ -2308,7 +2311,7 @@ across restarts, archived sessions included, and no generated title replaces it;
 announced as `session.updated`.
 
 Archived sessions (archived by hand, or on their own once
-their pull request closes or after the inactivity set in Settings → Sessions and worktrees; see
+their pull request closes or after the inactivity set in Settings → Worktrees; see
 [archiving sessions](14-projects-and-automation.md#archiving-sessions)) leave the list and are
 kept in a collapsed *Archived* group pinned to the bottom of the panel, apart from active
 sessions, most recently archived first, with *Unarchive* in their menu. Opening one shows its
@@ -2813,7 +2816,7 @@ daemon refuses it (`VOICE_CONSENT_REQUIRED`) and sends nothing. After something 
 window the app shows a card: Allow once, Always for this endpoint, or Cancel. Loopback endpoints and
 local engines never ask. "Always" is kept in `voice-consent.json` in the data folder (only your own
 process can change it; a missing or unreadable file means no consent) and listed, removable, under
-Settings, Media and voice. Speech requests follow no redirect and use no proxy. While a hosted
+Settings, Speech. Speech requests follow no redirect and use no proxy. While a hosted
 transcription is in flight the status line reads *Transcribing on <host>*.
 
 **Reading replies aloud.** `voice.speak` strips markdown, leaves out code blocks unless
@@ -2821,9 +2824,9 @@ transcription is in flight the status line reads *Transcribing on <host>*.
 connection only; nothing is written to disk or the session log. `voice.stop`, a new `voice.speak` or
 closing the connection ends it. `voice.speak.engine = "auto"` uses a local engine, else the system
 voices, never the hosted one; `"hosted"` uses `[media.speech]` behind the consent gate. Settings,
-Media and voice says when the system has no voices.
+Speech says when the system has no voices.
 
-**Voice section (implemented).** Settings, Media and voice has a "Voice" sub-heading with the
+**Voice section (implemented).** Settings, Speech has a "Voice" sub-heading with the
 engine, voice, speed, auto-read, read code blocks, recording mode and key, language and live
 transcripts. The voice row (`VoiceRow`) lists the engine's voices (`voice.voices` for Kokoro, the
 webview's for the system) with licence and attribution, and "Preview" reads a fixed sentence.
