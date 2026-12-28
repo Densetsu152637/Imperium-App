@@ -501,15 +501,6 @@ impl Pool {
         self.open_channel_on(peer, right, link, None, pairing);
     }
 
-    /// A relayed channel that was not listed because the relay is off. A computer this one sends
-    /// work to is looked for on the local network, as the switch does for the channels it ends.
-    #[cfg(feature = "pool-relay")]
-    fn dropped_relayed(self: &Arc<Self>, peer: &str, right: PoolRight) {
-        if right == PoolRight::Uses {
-            client::keep(self, peer.to_string());
-        }
-    }
-
     fn open_channel_on<S: channel::Frames>(
         self: &Arc<Self>,
         peer: Peer,

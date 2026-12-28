@@ -159,6 +159,14 @@ impl Pool {
         ended
     }
 
+    /// A relayed channel that was not listed because the relay is off. A computer this one sends
+    /// work to is looked for on the local network, as the switch does for the channels it ends.
+    pub(super) fn dropped_relayed(self: &Arc<Self>, peer: &str, right: PoolRight) {
+        if right == PoolRight::Uses {
+            client::keep(self, peer.to_string());
+        }
+    }
+
     pub fn relay_on(&self) -> bool {
         self.relay.on.load(Ordering::SeqCst)
     }
