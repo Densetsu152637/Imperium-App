@@ -67,6 +67,8 @@ skip_method = "rivals"
 
 A headless Consul review (the `@turn` entry) then runs every triaged method but that one, and the critique's `methods` shows what ran. The names are `critical_questions`, `warrant`, `defeaters`, `counter_model`, `reproduce`, `grounding`, `rivals`, `coherence`, `granularity` and `precedent`; delta review cannot be skipped, and any other name fails the run. Reviews that gate work, such as Emperor's, never read it.
 
+**Asking noisy methods three times (setting `sample_methods`).** `sample_methods = "warrant,defeaters"` under `[harness.settings."user:consul"]` makes a headless Consul review (the `@turn` entry) ask each named method three times, from the same review budget, the second and third time warmer. A finding that would change acceptance is kept when two answers hold it (same place, nearly the same impact), with the second highest severity they give; one seen once is dropped and counted in the summary; other findings come from the first good answer. The method fails when two of its three askings fail or the budget runs out on any. The names are `critical_questions`, `warrant`, `defeaters`, `counter_model`, `coherence`, `granularity` and `precedent`; any other name fails the run. Reviews that gate work never read it.
+
 **Arithmetic through an MCP tool (setting `calculator`).** Consul's reproduce method and Quaestor both recompute arithmetic. To use an MCP calculator instead, name the tool in the user or environment configuration:
 
 ```toml

@@ -15,7 +15,7 @@ meta {
 import "./review.ratio" as mod_review {
   ArtifactKind, Severity, Confidence, Basis, Verdict, Method, Finding, ConsulCritique, Abilities,
   Improvement, Reviewed, features, triage, skipped, merge, verdict, summary, method_name, restates,
-  covers, with_basis, displayed, limited, converged, report_artifact
+  covers, with_basis, displayed, limited, converged, report_artifact, agreed, SAMPLES, AGREEING
 }
 import "./methods.ratio" as m
 
@@ -105,6 +105,7 @@ pub harness consul(
   only: [Method]? = none,
   light: Bool = false,
   skip: Method? = none,
+  sample: [Method] = [],
 ) -> ConsulCritique
   with {
     model: PRINCEPS,
@@ -137,47 +138,96 @@ pub harness consul(
   // incomplete, and no caller may take it as an accept. The exception is a method that can only add
   // improvements (`advisory`): its loss changes no verdict, so it is logged and named in the summary,
   // and the critique stays complete.
+  //
+  // A method named in `sample` is asked SAMPLES times in this one budget, the second and third time at
+  // RETRY_TEMPERATURE (a greedy call would only repeat itself), and its answers are voted on
+  // (`agreed`). It is lost when fewer than AGREEING of them are good, or when the budget ran out on
+  // any of them: then the review it was charged to did not happen.
   let first = [x for x in methods if not (x is delta)]
+  var jobs: [Job] = []
+  for x in first {
+    for i in list.range(0, if list.contains(sample, x) { SAMPLES } else { 1 }) {
+      jobs = list.push(jobs, { method: x, nth: i })
+    }
+  }
   let width = method_width()
-  let settled = par_map_settled(first, |x: Method| if light { timeout(METHOD_TIME, || run(x, b)) } else { run(x, b) }, limit: width)
+  let settled = par_map_settled(jobs, |j: Job| if light { timeout(METHOD_TIME, || attempt(j, b)) } else { attempt(j, b) }, limit: width)
   var found: [Finding] = []
   var dropped = 0
   var gone: [Method] = []
-  var again: [Method] = []
+  var again: [Job] = []
   var recovered = 0
-  for (x, r) in list.zip(first, settled) {
+  var answers: [Answer] = []
+  var spent: [Method] = []
+  for (j, r) in list.zip(jobs, settled) {
+    let x = j.method
     match r {
       Ok { value } => {
-        found = list.concat(found, value.findings)
+        if list.contains(sample, x) {
+          answers = list.push(answers, { method: x, nth: j.nth, findings: value.findings })
+        } else {
+          found = list.concat(found, value.findings)
+        }
         dropped = dropped + value.dropped
       },
       Err { error } => {
         if transient(error, light) {
-          again = list.push(again, x)
+          again = list.push(again, j)
           log.warn("consul method {method_name(x)} failed; trying once more", data: text.show(error))
           eval.metric("consul_method_retry", 1.0, tags: { method: method_name(x) })
         } else {
-          gone = list.push(gone, x)
+          if not list.contains(sample, x) {
+            gone = list.push(gone, x)
+          } else if error.kind is Budget {
+            spent = list.push(spent, x)
+          }
           log.warn("consul method {method_name(x)} failed and is not retried", data: text.show(error))
         }
       },
     }
   }
-  let second = par_map_settled(again, |x: Method| if light { timeout(METHOD_TIME, || rerun(x, b)) } else { rerun(x, b) }, limit: width)
-  for (x, r) in list.zip(again, second) {
+  let second = par_map_settled(again, |j: Job| if light { timeout(METHOD_TIME, || rerun(j.method, b)) } else { rerun(j.method, b) }, limit: width)
+  for (j, r) in list.zip(again, second) {
+    let x = j.method
     match r {
       Ok { value } => {
         recovered = recovered + 1
-        found = list.concat(found, value.findings)
+        if list.contains(sample, x) {
+          answers = list.push(answers, { method: x, nth: j.nth, findings: value.findings })
+        } else {
+          found = list.concat(found, value.findings)
+        }
         dropped = dropped + value.dropped
       },
       Err { error } => {
-        gone = list.push(gone, x)
+        if not list.contains(sample, x) {
+          gone = list.push(gone, x)
+        } else if error.kind is Budget {
+          spent = list.push(spent, x)
+        }
         log.warn("consul method {method_name(x)} failed again", data: text.show(error))
       },
     }
   }
+  var unagreed = 0
+  var eased_in_samples = 0
+  for x in first {
+    if list.contains(sample, x) {
+      let good = list.sort_by([a for a in answers if a.method == x], |a| a.nth)
+      if list.len(good) < AGREEING or list.contains(spent, x) {
+        gone = list.push(gone, x)
+      } else {
+        eased_in_samples = eased_in_samples + list.count(list.map(good[0].findings, with_basis), demotable)
+        let vote = agreed([list.map(list.map(a.findings, with_basis), demote) for a in good])
+        found = list.concat(found, vote.findings)
+        unagreed = unagreed + vote.unagreed
+      }
+    }
+  }
   eval.metric("consul_retry_recovered", math.to_float(recovered))
+  if not list.is_empty(sample) {
+    eval.metric("consul_unagreed", math.to_float(unagreed))
+  }
   var failed: [Method] = []
   var lost: [Method] = []
   for x in gone {
@@ -223,14 +273,14 @@ pub harness consul(
   let eased = list.map(labelled, demote)
   let fresh = [x for x in eased if not list.any(standing, covers(_, x))]
   let findings = list.concat(standing, merge(fresh, round: round))
-  eval.metric("consul_demoted", math.to_float(list.count(labelled, demotable)))
+  eval.metric("consul_demoted", math.to_float(list.count(labelled, demotable) + eased_in_samples))
   eval.metric("consul_methods", math.to_float(list.len(methods)))
   eval.metric("consul_findings", math.to_float(list.len(findings)))
   {
     // An incomplete critique never accepts: a review whose methods failed did not happen.
     verdict: if list.is_empty(failed) { verdict(findings) } else { Verdict.revise },
     summary: if list.is_empty(failed) {
-      "{summary(kind, findings, [x for x in methods if not list.contains(lost, x)])}{audit_note(dropped)}{lost_note(lost)}"
+      "{summary(kind, findings, [x for x in methods if not list.contains(lost, x)])}{audit_note(dropped)}{agreement_note(unagreed)}{lost_note(lost)}"
     } else {
       "Incomplete: {list.len(failed)} of {list.len(methods)} methods failed; this is not a review.{lost_note(lost)}"
     },
@@ -290,10 +340,44 @@ fn skip_setting() -> Method? {
   raise fail("consul_skip_method", "`skip_method` names no method of Consul: \"{s}\"; it takes one of {names}")
 }
 
+/// The methods the `sample_methods` setting of `user:consul` names, comma-separated, from the user's
+/// own configuration. Only a method that makes a model pass of its own can be sampled: grounding and
+/// reproduce are deterministic checks, a rival debate never blocks, and the delta review runs once. A
+/// name that is none of these fails the run, as for `skip_method`.
+fn sample_setting() -> [Method] {
+  let sampleable: [{ name: Str, method: Method }] = [
+    { name: "critical_questions", method: Method.critical_questions },
+    { name: "warrant", method: Method.warrant },
+    { name: "defeaters", method: Method.defeaters },
+    { name: "counter_model", method: Method.counter_model },
+    { name: "coherence", method: Method.coherence },
+    { name: "granularity", method: Method.granularity },
+    { name: "precedent", method: Method.precedent },
+  ]
+  var out: [Method] = []
+  for part in text.split(meta.setting("sample_methods").unwrap_or(""), ",") {
+    let s = text.trim(part)
+    if s != "" {
+      if let entry = list.find(sampleable, |e| e.name == s) {
+        out = list.push(out, entry.method)
+      } else {
+        let names = text.join([e.name for e in sampleable], ", ")
+        raise fail("consul_sample_methods", "`sample_methods` names no method of Consul that can be sampled: \"{s}\"; it takes {names}")
+      }
+    }
+  }
+  out
+}
+
 /// What the summary says about findings whose own quote refuted them (`think.verify`), so a drop
 /// is never silent.
 fn audit_note(dropped: Int) -> Str {
   if dropped == 0 { "" } else { " The quote check dropped {dropped} finding(s) their own quote refuted." }
+}
+
+/// What the summary says about findings of a sampled method that too few of its answers held.
+fn agreement_note(unagreed: Int) -> Str {
+  if unagreed == 0 { "" } else { " The agreement filter dropped {unagreed} acceptance-changing finding(s) only one answer of a sampled method held." }
 }
 
 /// What the summary says about an advisory method that could not run, so its loss is never silent.
@@ -436,6 +520,17 @@ fn run(x: Method, b: m.Brief) -> Reviewed {
   }
 }
 
+/// One asking of a method: a sampled method is asked SAMPLES times, numbered from 0.
+type Job = { method: Method, nth: Int }
+
+/// The good answer of one asking of a sampled method.
+type Answer = { method: Method, nth: Int, findings: [Finding] }
+
+/// The first try of an asking: every one after a method's first is warmer, as a second try is.
+fn attempt(j: Job, b: m.Brief) -> Reviewed {
+  if j.nth == 0 { run(j.method, b) } else { rerun(j.method, b) }
+}
+
 /// The second try of a method that failed: the same method in a new frame, a little warmer.
 fn rerun(x: Method, b: m.Brief) -> Reviewed {
   match x {
@@ -500,7 +595,8 @@ pub fn reply_text(c: ConsulCritique) -> Untrusted<Str> {
 /// Consul as a root harness, for headless runs (eval H2): one turn is one review, and the reply
 /// is the critique as one JSON object in the format of `consul/schema.py`. The persona is on
 /// unless the headless task's `persona` field is false. The `skip_method` setting leaves one method
-/// out, here only: no review that gates real work reads it.
+/// out, and the `sample_methods` setting asks methods three times, here only: no review that gates
+/// real work reads either.
 @turn
 pub harness turn(turn: Turn) -> Reply
   with { context: main }
@@ -508,12 +604,13 @@ pub harness turn(turn: Turn) -> Reply
   let conv = context.main()
   context.append_turn(conv, turn)
   let skip = skip_setting()
+  let sample = sample_setting()
   let req = parse_request(turn.message)
   let persona = if let t = eval.task() { json.get(t.raw, "/persona") != json.parse("false") } else { true }
   eval.label("consul_persona", if persona { "on" } else { "off" })
   let window = model.window(PRINCEPS).unwrap_or(FALLBACK_WINDOW)
   let light = on_local(PRINCEPS)
-  let c = consul(req.artifact, req.kind, req.goals, sources: req.sources, persona: persona, light: light, skip: skip) with { budget: review_budget(window), thinking: { off: light } }
+  let c = consul(req.artifact, req.kind, req.goals, sources: req.sources, persona: persona, light: light, skip: skip, sample: sample) with { budget: review_budget(window), thinking: { off: light } }
   if not list.is_empty(c.failed) {
     // An incomplete review is a failed run, never an answer to score (the H2 runner counts it in
     // tasks_failed).
