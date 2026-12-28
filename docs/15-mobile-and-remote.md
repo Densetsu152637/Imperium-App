@@ -103,6 +103,9 @@ keep arriving, and the app lock holds the call until the user has authenticated.
 one-time secret. `--url` gives another address; `phone.public_url` saves one. Behind `tailscale serve`,
 add `--trust system`: the phone then checks the publicly trusted certificate instead of pinning a key.
 This works only for `*.ts.net` addresses.
+The desktop app shows the same link under Settings, Away from home, "Pair a phone", for read and
+approve, with a box that adds `resume`; `interact`, `--url`, system trust and a new certificate stay in the
+CLI.
 
 **The phone app** (`apps/phone`, Tauri 2) pairs from that link, with one or
 more computers. Its native side owns the connections, over TLS 1.3 pinned to the paired key

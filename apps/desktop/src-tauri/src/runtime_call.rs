@@ -699,6 +699,7 @@ mod tests {
             ("session_erase.rs", include_str!("session_erase.rs"), 1),
             ("plugin_approval.rs", include_str!("plugin_approval.rs"), 1),
             ("auto_merge.rs", include_str!("auto_merge.rs"), 1),
+            ("phone_pair.rs", include_str!("phone_pair.rs"), 1),
             ("declassify.rs", include_str!("declassify.rs"), 1),
             ("mod_frames.rs", include_str!("mod_frames.rs"), 1),
             (

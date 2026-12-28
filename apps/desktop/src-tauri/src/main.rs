@@ -16,6 +16,7 @@ mod harness_approval;
 mod microphone;
 mod mod_frames;
 mod mod_latch;
+mod phone_pair;
 mod plugin_approval;
 mod pool_indicator;
 mod quit_menu;
@@ -267,6 +268,7 @@ fn main() {
             plugin_approval::plugin_approve,
             harness_approval::harness_approve,
             auto_merge::auto_merge_enable,
+            phone_pair::phone_pair_link,
             declassify::declassify_conversation,
             runtime_call::runtime_user_call,
             session_erase::session_erase,
