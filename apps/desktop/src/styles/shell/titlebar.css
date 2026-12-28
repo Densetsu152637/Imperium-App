@@ -169,3 +169,13 @@
   min-height: 0;
   overflow: hidden;
 }
+
+/* Just above the narrow layout (sheets.css) the bar still carries every tool: it wraps rather than
+   widen the page (the walk at 600 px, e2e/settings-sweep.spec.ts). --titlebar-bottom is measured. */
+@media (max-width: 720px) {
+  .titlebar,
+  .titlebar-tools {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
