@@ -108,6 +108,7 @@ export BOTH_OS_FAMILIES="rust;limits;script-worker"
 SECURITY=true expect "security: Linux and Windows green" 0 "rust" <<EOF2
 rust (ubuntu-22.04)${t}completed${t}success
 rust (windows-latest)${t}completed${t}success
+clippy (windows-latest)${t}completed${t}success
 EOF2
 SECURITY=true expect "security: Windows failed, Linux green" 1 "rust" <<EOF2
 rust (ubuntu-22.04)${t}completed${t}success
@@ -145,6 +146,11 @@ EOF2
 SECURITY=true expect "security: a family not in the list still needs one leg" 0 "python-cas" <<EOF2
 python-cas (ubuntu-latest)${t}completed${t}success
 python-cas (windows-latest)${t}completed${t}failure
+EOF2
+SECURITY=true expect "security: a failed Windows clippy fails without REQUIRED_JOBS" 1 "rust" <<EOF2
+rust (ubuntu-22.04)${t}completed${t}success
+rust (windows-latest)${t}completed${t}success
+clippy (windows-latest)${t}completed${t}failure
 EOF2
 SECURITY=false expect "no security label: Windows failing is informational" 0 "rust" <<EOF2
 rust (ubuntu-22.04)${t}completed${t}success

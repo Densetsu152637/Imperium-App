@@ -67,6 +67,11 @@ if [ "${FULL_TRAIN:-false}" = true ]; then
   required="$(split "${REQUIRED_JOBS:-};$full_jobs" | sort -u)"
 fi
 if [ "$security" != true ]; then both=''; fi
+# Windows clippy is a job of its own, and REQUIRED_JOBS follows the labels of the run's event: a
+# `security` label read live requires it here too, wherever the Windows `rust` leg is required.
+if [ "$security" = true ] && grep -qxF rust <<< "$families"; then
+  required="$(split "$(printf '%s\n' "$required" 'clippy (windows-latest)' | awk '!seen[$0]++' | paste -sd ';' -)")"
+fi
 
 jobs_tsv() {
   if [ -n "${JOBS_FILE:-}" ]; then
