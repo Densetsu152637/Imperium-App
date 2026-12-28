@@ -82,6 +82,10 @@
   --col-min-side: calc(280 * var(--px));
   --sheet-w: calc(340 * var(--px)); /* a sheet: the sidebar or a side panel moved to the window's edge */
   --pane-gap: calc(8 * var(--px)); /* the gutter between panes and round the window's edge, so glass reads as separate sheets */
+  /* Imperium's window frame (titlebar.css): the one-row bar and no window buttons, until
+     WindowControls.tsx has measured both and set them on the root itself. */
+  --titlebar-bottom: calc(var(--pane-gap) + var(--panel-header-h));
+  --window-controls-room: 0px;
 
   /* Radii: scale with the UI scale, not with density */
   --radius-xs: calc(6 * var(--px)); /* badges, keyboard keys, inline code */
