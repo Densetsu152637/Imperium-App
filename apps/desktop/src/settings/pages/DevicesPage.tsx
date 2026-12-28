@@ -1,27 +1,23 @@
-// Settings → Devices: the phone, away from home and the machine pool.
+// Settings → Devices: this computer, away from home, the paired phones and your other computers.
 
 import { EmptyState, Notice } from "@imperium/ui";
-import { OWN_POOL_KEYS } from "../../pool/model";
 import { PoolSection } from "../../pool/PoolSection";
+import { insideTauri } from "../../daemon/connection";
 import { RemoteSection } from "../RemoteSection";
-import { paneOf } from "../sections";
 import { useSettingsPage } from "./context";
 
+/** Self-hosting's first part is Servers, which only the desktop app has. */
+const SELF_HOSTING = () => (insideTauri() ? "servers" : "api");
+
 export function RemotePage() {
-  const { client } = useSettingsPage();
-  return client ? <RemoteSection client={client} /> : <Notice tone="warn">Connect to the daemon first.</Notice>;
+  const { client, config, openSection } = useSettingsPage();
+  if (!client) return <Notice tone="warn">Connect to the daemon first.</Notice>;
+  const bind = config?.entries.find((each) => each.key === "phone.bind")?.value;
+  return <RemoteSection client={client} ownNetwork={typeof bind === "string" && bind.trim() !== ""} onSelfHosting={() => openSection(SELF_HOSTING())} />;
 }
 
 export function PoolPage() {
-  const { client, config, setConfigValue, configRows } = useSettingsPage();
+  const { client, openSection } = useSettingsPage();
   if (!client) return <EmptyState title="Connect to imperium-core to use the machine pool." />;
-  const entry = config?.entries.find((each) => each.key === "pool.worker.when");
-  const limits = config?.entries.filter((each) => paneOf(each) === "pool" && !OWN_POOL_KEYS.has(each.key)) ?? [];
-  return (
-    <PoolSection
-      client={client}
-      when={entry && { value: entry.value, set: (value) => void setConfigValue(entry.key, value) }}
-      rows={configRows(limits)}
-    />
-  );
+  return <PoolSection client={client} view="devices" onPair={() => openSection(SELF_HOSTING())} />;
 }
