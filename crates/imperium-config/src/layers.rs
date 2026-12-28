@@ -1678,16 +1678,16 @@ restore_profile = 2
     }
 
     #[test]
-    fn ncm_settings_have_defaults_and_refuse_moving_the_listener() {
+    fn cursus_settings_have_defaults_and_refuse_moving_the_listener() {
         let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
-        let ncm = &settings.runtime.cursus;
-        assert_eq!(ncm.custom_path, None);
-        assert_eq!(ncm.device.as_str(), "auto");
+        let cursus = &settings.runtime.cursus;
+        assert_eq!(cursus.custom_path, None);
+        assert_eq!(cursus.device.as_str(), "auto");
         assert_eq!(
-            ncm.context,
+            cursus.context,
             crate::ContextLimit::Tokens(crate::CURSUS_DEFAULT_CONTEXT)
         );
-        assert!(ncm.extra_args.is_empty());
+        assert!(cursus.extra_args.is_empty());
         let with = |toml: &str| {
             Config::from_layers([
                 Layer::defaults(),
@@ -1706,7 +1706,7 @@ restore_profile = 2
             r#"extra_args = ["--ho", "0.0.0.0"]"#,
             r#"extra_args = ["--po=80"]"#,
             r#"device = "rocm""#,
-            r#"custom_path = "relative/ncm-server""#,
+            r#"custom_path = "relative/cursus-server""#,
         ] {
             assert!(with(bad).is_err(), "{bad} is accepted");
         }
@@ -1722,14 +1722,14 @@ restore_profile = 2
     }
 
     #[test]
-    fn ncm_models_are_served_locally_and_its_endpoint_is_reserved() {
+    fn cursus_models_are_served_locally_and_its_endpoint_is_reserved() {
         let reserved = "[endpoints.cursus]\nbase_url = \"http://x/v1\"";
         assert!(
             Config::from_layers([Layer::defaults(), layer(Source::User("u".into()), reserved)])
                 .settings()
                 .is_err()
         );
-        let cloud = "[[models.catalog]]\nid = \"p\"\nspec = \"cursus:princeps-ncm-250m\"\nlocation = \"cloud\"\ntier = \"basic\"";
+        let cloud = "[[models.catalog]]\nid = \"p\"\nspec = \"cursus:princeps-250m\"\nlocation = \"cloud\"\ntier = \"basic\"";
         assert!(
             Config::from_layers([Layer::defaults(), layer(Source::User("u".into()), cloud)])
                 .settings()

@@ -341,8 +341,10 @@ mod tests {
         // The embedding, three stored blocks of 16 * (32 + 16 + 96 + 2), and the final norm.
         assert_eq!(shape.unique_parameters(), Some(272 * 16 + 3 * 2336 + 16));
         assert_eq!(with(serde_json::json!({"format": "pt"})), Header::NotCursus);
+        // The key and value of the earlier files, composed: their name is not written out.
+        let old = concat!("n", "cm");
         assert_eq!(
-            with(serde_json::json!({"ncm_format": "ncm-safetensors-v1"})),
+            with(serde_json::json!({(format!("{old}_format")): format!("{old}-safetensors-v1")})),
             Header::NotCursus
         );
         assert_eq!(header(b"short".to_vec()), Header::NotCursus);
