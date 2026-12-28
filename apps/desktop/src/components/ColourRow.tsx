@@ -6,6 +6,7 @@ import { useRef, type CSSProperties } from "react";
 
 import { rowKeyTarget } from "../settings/colours.ts";
 import "../styles/settings-colours.css";
+import { Tooltip } from "./Tooltip.tsx";
 
 /** `color` rings the swatch; `fill`, when given, is the picture painted in it in place of the flat colour. */
 export type ColourOption = { value: string; label: string; color: string; fill?: string };
@@ -19,28 +20,28 @@ export function ColourRow({ label, options, value, onChange }: { label: string; 
     <div className="colour-row">
       <div className="swatches" role="radiogroup" aria-label={label}>
         {options.map((option, index) => (
-          <button
-            key={option.value}
-            ref={(button) => {
-              buttons.current[index] = button;
-            }}
-            type="button"
-            role="radio"
-            aria-checked={index === chosen}
-            aria-label={option.label}
-            title={option.label}
-            tabIndex={index === stop ? 0 : -1}
-            className={`swatch${index === chosen ? " selected" : ""}`}
-            style={{ "--swatch": option.color, ...(option.fill ? { "--swatch-fill": option.fill } : {}) } as CSSProperties}
-            onClick={() => onChange(option.value)}
-            onKeyDown={(event) => {
-              const next = rowKeyTarget(event.key, index, options.length);
-              if (next === null) return;
-              event.preventDefault();
-              onChange(options[next].value);
-              buttons.current[next]?.focus();
-            }}
-          />
+          <Tooltip key={option.value} text={option.label} describe={false}>
+            <button
+              ref={(button) => {
+                buttons.current[index] = button;
+              }}
+              type="button"
+              role="radio"
+              aria-checked={index === chosen}
+              aria-label={option.label}
+              tabIndex={index === stop ? 0 : -1}
+              className={`swatch${index === chosen ? " selected" : ""}`}
+              style={{ "--swatch": option.color, ...(option.fill ? { "--swatch-fill": option.fill } : {}) } as CSSProperties}
+              onClick={() => onChange(option.value)}
+              onKeyDown={(event) => {
+                const next = rowKeyTarget(event.key, index, options.length);
+                if (next === null) return;
+                event.preventDefault();
+                onChange(options[next].value);
+                buttons.current[next]?.focus();
+              }}
+            />
+          </Tooltip>
         ))}
       </div>
       {/* Each swatch is already named to a screen reader; this is for the eye. */}

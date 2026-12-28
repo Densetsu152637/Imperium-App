@@ -6,6 +6,8 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
+import { Tooltip } from "./Tooltip.tsx";
+
 /** `inline`: the control stands on the label's line. `below`: it keeps a line of its own. */
 export type ControlPlacement = "inline" | "below";
 
@@ -79,9 +81,12 @@ export function Row({
         )}
       </div>
       {children !== undefined && (
-        <div ref={control} className="settings-row-control" title={tooltip}>
-          {children}
-        </div>
+        // Always wrapped: the control must not remount (and lose focus) when the tooltip goes.
+        <Tooltip text={tooltip}>
+          <div ref={control} className="settings-row-control">
+            {children}
+          </div>
+        </Tooltip>
       )}
     </div>
   );

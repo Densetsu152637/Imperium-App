@@ -113,3 +113,20 @@ test("at 320 px the swatches wrap without a sideways scroll", async ({ page }) =
     expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth && element.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
   }
 });
+
+test("a swatch and an unchanged row say their words in a tooltip, not a native title", async ({ page }) => {
+  await openApp(page);
+  const settings = await openAppearance(page);
+  const accent = settings.getByRole("radiogroup", { name: "Accent" });
+  await expect(settings.locator(".settings-row-control[title], .swatch[title]")).toHaveCount(0);
+  // By the keys, out and back, so that the focus is one the keyboard moved. The swatch's own name
+  // wins over the row's default, which is around it.
+  await accent.locator('[tabindex="0"]').focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByRole("tooltip")).toHaveText((await accent.locator('[tabindex="0"]').getAttribute("aria-label")) ?? "");
+  // The row's default is reached by resting beside the swatches.
+  const control = accent.locator("xpath=ancestor::div[contains(@class, 'settings-row-control')]");
+  await control.locator(".colour-row-name").hover();
+  await expect(page.getByRole("tooltip")).toContainText("Default: ");
+});
