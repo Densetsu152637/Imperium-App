@@ -2,6 +2,7 @@ use imperium_api::{FunctionCall, ToolCall};
 use imperium_models::Completion;
 
 use super::*;
+use crate::agent::test_proxied;
 
 const SECRET: &str = "planted-secret-value";
 
@@ -69,6 +70,11 @@ fn conversation() -> Vec<ChatMessage> {
         },
         memory_call("old"),
         result("old", "OLD-RESULT".into()),
+        ChatMessage::Assistant {
+            content: None,
+            tool_calls: vec![test_proxied("wrapped", "memory_read", Value::Null)],
+        },
+        result("wrapped", "WRAPPED-RESULT".into()),
         memory_call("new"),
         result(
             "new",
@@ -110,6 +116,7 @@ async fn a_hosted_endpoint_gets_no_secret_and_no_local_memory_and_the_record_mat
         "OLD-INDEX",
         "OLD-BLOCK",
         "OLD-RESULT",
+        "WRAPPED-RESULT",
         "LOCAL-ONLY-TEXT",
     ] {
         assert!(!sent[0].contains(hidden), "{hidden} was sent");

@@ -18,6 +18,8 @@ use imperium_models::{
 use imperium_protocol::methods::SentRecord;
 use serde_json::Value;
 
+use crate::agent::{effective_call, sent_arguments, set_sent_arguments};
+
 // Built in two pieces so that reading this file does not itself hold a marker.
 const PREFIX: &str = concat!("<!--", "imperium:");
 /// Says that a memory block's private and local-only parts are wrapped.
@@ -233,10 +235,15 @@ pub(crate) fn hosted_messages(
                     *content = mask(&strip(content));
                 }
                 for call in tool_calls {
-                    if matches!(call.function.name.as_str(), "memory_read" | "memory_search") {
+                    let recalls = matches!(
+                        effective_call(call).function.name.as_str(),
+                        "memory_read" | "memory_search"
+                    );
+                    if recalls {
                         memory_calls.insert(call.id.clone());
                     }
-                    call.function.arguments = mask(&call.function.arguments);
+                    let masked = mask(sent_arguments(call));
+                    set_sent_arguments(call, masked);
                 }
             }
             ChatMessage::Tool {
@@ -345,7 +352,7 @@ fn preview_of(
                     texts.extend(
                         tool_calls
                             .iter()
-                            .map(|call| call.function.arguments.clone()),
+                            .map(|call| sent_arguments(call).to_owned()),
                     );
                 }
             }
@@ -358,6 +365,7 @@ fn preview_of(
             ChatMessage::User { images: shown, .. } => images += shown.len(),
             ChatMessage::Assistant { tool_calls, .. } => {
                 for call in tool_calls {
+                    let call = effective_call(call);
                     match call.function.name.as_str() {
                         "read_file" => files += 1,
                         "run_command" => commands += 1,

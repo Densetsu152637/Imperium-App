@@ -88,7 +88,9 @@ pub use auto::{
 };
 use candidates::*;
 use catalog::*;
-pub(crate) use catalog::{CALL_TOOL, TOOL_SEARCH, effective_call, first_sentence};
+pub(crate) use catalog::{
+    CALL_TOOL, TOOL_SEARCH, effective_call, first_sentence, sent_arguments, set_sent_arguments,
+};
 #[cfg(test)]
 pub(crate) use catalog::{test_call, test_proxied};
 pub(crate) use compaction::MAX_LOCAL_SUMMARY_REPLY;

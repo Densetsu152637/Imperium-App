@@ -603,25 +603,48 @@ fn no_other_raw_call_name_comparison_remains() {
     }
 }
 
-/// The code of a source file: everything before its test module (`#[cfg(test)]` followed
-/// by `mod`), so a test-only item early in a file does not hide the code after it.
-fn production_code(text: &str) -> &str {
-    let mut from = 0;
-    while let Some(at) = text[from..].find("#[cfg(test)]") {
-        let at = from + at;
-        let after = text[at + "#[cfg(test)]".len()..].trim_start();
-        if after.starts_with("mod ") {
-            return &text[..at];
-        }
-        from = at + 1;
+/// The code of a source file, its test modules (`#[cfg(test)]` before `mod name { .. }`) left as
+/// empty lines wherever they stand, so the line numbers stay. A `mod name;` is a file of its own:
+/// neither it nor a test-only item hides the code after it.
+fn production_code(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut code = Vec::with_capacity(lines.len());
+    while let Some(line) = lines.get(code.len()) {
+        let module = (line.trim() == "#[cfg(test)]")
+            .then(|| {
+                (code.len() + 1..lines.len()).find(|at| {
+                    let next = lines[*at].trim_start();
+                    !next.is_empty() && !next.starts_with("#[")
+                })
+            })
+            .flatten()
+            .filter(|at| {
+                lines[*at].split_whitespace().any(|word| word == "mod") && lines[*at].contains('{')
+            });
+        let Some(module) = module else {
+            code.push(*line);
+            continue;
+        };
+        let end = if lines[module].trim_end().ends_with('}') {
+            module
+        } else {
+            // rustfmt closes a module at the indentation of its first line.
+            let indent = lines[module].len() - lines[module].trim_start().len();
+            let close = format!("{}}}", &lines[module][..indent]);
+            (module..lines.len())
+                .find(|at| lines[*at] == close)
+                .expect("a test module that ends")
+        };
+        code.resize(end + 1, "");
     }
-    text
+    code.join("\n")
 }
 
 /// The reads of a call's name or arguments in `text`'s production code that are not on a
 /// value bound from `effective_call(..)`, as `line: text`.
 fn raw_call_reads(text: &str, as_sent: &[&str]) -> Vec<String> {
-    let lines: Vec<&str> = production_code(text).lines().collect();
+    let code = production_code(text);
+    let lines: Vec<&str> = code.lines().collect();
     let mut found = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let Some(at) = ["function.name", "function.arguments"]
@@ -672,6 +695,20 @@ mod tests {
     let found = raw_call_reads(source, &[]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("call.function.name == "), "{found:?}");
+    // The code after a test module in a file of its own, and after one in this file, counts.
+    let after = format!(
+        "#[cfg(test)]
+mod tests;
+
+{source}
+fn h(call: &ToolCall) {{
+    call.function.arguments.len();
+}}
+"
+    );
+    let found = raw_call_reads(&after, &[]);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[1].starts_with("17: "), "{found:?}");
     let bound = "fn f(call: &ToolCall) -> bool {
     let call = effective_call(call);
     call.function.name == \"x\"
