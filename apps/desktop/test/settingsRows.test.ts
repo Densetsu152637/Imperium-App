@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 await import(new URL("../../../packages/ui/test/register.mjs", import.meta.url).href);
 register(
   `data:text/javascript,${encodeURIComponent(`export async function resolve(specifier, context, next) {
+    if (specifier === "./Tooltip.tsx" && context.parentURL?.endsWith("/SettingsRow.tsx")) return next(${JSON.stringify(new URL("./tooltipStub.mjs", import.meta.url).href)}, context);
     try { return await next(specifier, context); } catch (error) {
       if (!specifier.startsWith(".")) throw error;
       for (const end of [".ts", ".tsx", "/index.ts"]) { try { return await next(specifier + end, context); } catch {} }
@@ -36,12 +37,12 @@ test("a row's control stands on the label's line unless it needs the width", () 
 
 test("an unchanged row keeps its default in the control's tooltip; a changed one shows it beside Reset", () => {
   const unchanged = row("autoScroll", DEFAULT_SETTINGS.autoScroll);
-  assert.match(unchanged, /title="Default: On"/);
+  assert.match(unchanged, /data-tooltip="Default: On"><div class="settings-row-control">/);
   assert.doesNotMatch(unchanged, /settings-default|reset-link/);
   const changed = row("autoScroll", false);
   assert.match(changed, /<span class="settings-default">Default: On<\/span>/);
   assert.match(changed, /reset-link/);
-  assert.doesNotMatch(changed, /title="Default/);
+  assert.doesNotMatch(changed, /data-tooltip=|title="Default/);
 });
 
 test("the description has an id, added once to what a control is already described by", () => {
@@ -60,11 +61,11 @@ test("the personality and working folder rows keep their default in the tooltip 
   ];
   for (const render of rows) {
     const unchanged = renderToStaticMarkup(render("default"));
-    assert.match(unchanged, /title="Default: plain"/);
+    assert.match(unchanged, /data-tooltip="Default: plain"><div class="settings-row-control">/);
     assert.doesNotMatch(unchanged, /settings-default|reset-link/);
     const changed = renderToStaticMarkup(render("user"));
     assert.match(changed, /<span class="settings-default">Default: plain<\/span>/);
     assert.match(changed, /reset-link/);
-    assert.doesNotMatch(changed, /title="Default/);
+    assert.doesNotMatch(changed, /data-tooltip=|title="Default/);
   }
 });

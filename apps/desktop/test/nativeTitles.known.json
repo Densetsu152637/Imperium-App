@@ -120,7 +120,7 @@
     "stage": "UIX/6"
   },
   "apps/desktop/src/environments/window/GeneralSection.tsx": {
-    "count": 2,
+    "count": 1,
     "stage": "UIX/6"
   },
   "apps/desktop/src/environments/window/MemorySection.tsx": {
