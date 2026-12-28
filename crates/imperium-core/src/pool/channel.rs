@@ -40,11 +40,22 @@ pub(super) trait Frames: Send + 'static {
     fn send_frame(&mut self, frame: Vec<u8>) -> impl Future<Output = bool> + Send;
     /// The next frame, `None` when the connection ended or sent anything else.
     fn next_frame(&mut self) -> impl Future<Output = Option<Vec<u8>>> + Send;
+    /// Tells the other end that this side closes the connection. Dropping a socket alone does not
+    /// say so while another handle to it is open: on Windows a program started by this process
+    /// (`nvidia-smi` for the activity reading, say) holds a copy of it until it ends.
+    fn close(&mut self) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
+    }
 }
 
 impl Frames for WebSocket {
     async fn send_frame(&mut self, frame: Vec<u8>) -> bool {
         self.send(ws::Message::Binary(frame.into())).await.is_ok()
+    }
+
+    async fn close(&mut self) {
+        // A connection that already ended has nothing to be told.
+        let _ = SinkExt::close(self).await;
     }
 
     async fn next_frame(&mut self) -> Option<Vec<u8>> {
@@ -63,6 +74,10 @@ impl Frames for Client {
         self.send(tungstenite::Message::Binary(frame.into()))
             .await
             .is_ok()
+    }
+
+    async fn close(&mut self) {
+        let _ = SinkExt::close(self).await;
     }
 
     async fn next_frame(&mut self) -> Option<Vec<u8>> {
@@ -147,6 +162,11 @@ impl<S: Frames> Link<S> {
         timeout(TELL, sending).await.unwrap_or(false)
     }
 
+    /// Ends the connection so that the other side learns of it at once, within [`TELL`].
+    pub(super) async fn close(&mut self) {
+        let _ = timeout(TELL, self.socket.close()).await;
+    }
+
     /// The next message, `None` when the connection ended or did not hold to the protocol.
     pub(super) async fn hear(&mut self) -> Option<Message> {
         loop {
@@ -207,6 +227,7 @@ pub(super) async fn tell_revoked<S: Frames>(
     mut closing: oneshot::Receiver<oneshot::Sender<bool>>,
 ) -> End {
     let told = link.say_revoked().await;
+    link.close().await;
     drop(link);
     if let Ok(answer) = closing.try_recv() {
         let _ = answer.send(told);
@@ -240,9 +261,11 @@ pub(super) async fn hold<S: Frames>(
             biased;
             close = &mut closing => {
                 let Ok(answer) = close else {
+                    link.close().await;
                     return End::Replaced;
                 };
                 let told = link.say_revoked().await;
+                link.close().await;
                 drop(link);
                 let _ = answer.send(told);
                 return End::Revoked;
@@ -305,6 +328,7 @@ pub(super) async fn hold<S: Frames>(
                         if drop_half() {
                             link.say(&Message::Dropped).await;
                         }
+                        link.close().await;
                         return End::RevokedByPeer;
                     }
                     _ => return End::Lost,

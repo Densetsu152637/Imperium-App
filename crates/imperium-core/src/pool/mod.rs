@@ -569,6 +569,8 @@ impl Pool {
                 // Revoked while the pairing was finishing: the other side has its half by now.
                 channel::tell_revoked(link, closing).await
             } else if desk.is_some() && !pool.worker.is_on() {
+                let mut link = link;
+                link.close().await;
                 channel::End::Replaced
             } else {
                 let drop_half = || pool.revoked_by_peer(&peer, right);

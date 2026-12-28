@@ -405,6 +405,71 @@ async fn turning_it_off_or_revoking_the_computer_closes_the_channel() {
     refused(address, &known, &key).await;
 }
 
+/// A program started while the channel is open. On Windows it holds a copy of every socket of this
+/// process until it ends, so a socket the daemon only drops is not closed for the other side.
+struct Bystander(std::process::Child);
+
+impl Bystander {
+    fn start() -> Self {
+        let (program, arguments): (&str, &[&str]) = if cfg!(windows) {
+            ("ping", &["-n", "60", "127.0.0.1"])
+        } else {
+            ("sleep", &["60"])
+        };
+        let child = std::process::Command::new(program)
+            .args(arguments)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        Bystander(child)
+    }
+}
+
+impl Drop for Bystander {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The channel is closed by a message, not only by the socket being dropped.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_the_worker_ends_is_closed_though_another_program_holds_its_socket() {
+    let (worker, primary) = (Computer::new(), Computer::new());
+    let known = pair(&worker, &primary).await;
+    let key = primary.key();
+
+    for revoke in [false, true] {
+        let address = worker.turn_on().await;
+        let mut caller = Caller::connect(address, &known, &key).await.unwrap();
+        caller.hello().await;
+        let bystander = Bystander::start();
+        let records = pool::of(&worker.daemon).unwrap();
+        let id = records.peers()[0].id.clone();
+        let closed = async {
+            loop {
+                match caller.socket.next().await {
+                    Some(Ok(Message::Close(_))) => return true,
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) | None => return false,
+                }
+            }
+        };
+        let end = async {
+            if revoke {
+                records.revoke(&id, Some(PoolRight::Serves)).await.unwrap();
+            } else {
+                worker.turn_off().await;
+            }
+        };
+        let (closed, ()) = tokio::join!(timeout(SOON, closed), end);
+        assert_eq!(closed, Ok(true), "revoke: {revoke}");
+        drop(bystander);
+    }
+}
+
 /// Strangers do not outlive the listener, whether it moves to another address or is turned off: one
 /// that upgraded and says nothing, ones silent before TLS, and ones that wait for the rate (16 a
 /// second). A recognised computer's channel survives the move.
