@@ -19,4 +19,4 @@ Steps
 | 5 | Add credit | "Top up" | The portal's top-up page opens in the system browser |
 | 6 | Alert | Enter an amount above the balance | Within five minutes one system notification; no second one until the balance has risen above the amount. An empty field turns it off |
 | 7 | CLI | `imperium cloud status` | The same balance, spend and caps |
-| 8 | Sign out | "Sign out" and confirm | The page shows the signed-out text and its two buttons |
+| 8 | Sign out | "Sign out" and confirm | The page shows the signed-out text and its two buttons; with the gateway unreachable it also says "Signed out here. The key is revoked when the gateway can be reached." until it is |

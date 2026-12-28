@@ -8,7 +8,7 @@
 // It makes no network requests of its own: the reference packs step downloads only when its
 // Install button is pressed.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { DaemonClient } from "@imperium/client";
 
@@ -76,11 +76,16 @@ export function Tour({
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
 
-  const settled = settleStep(tourStepsFor(steps, offerAccount), currentId, exists);
+  // Every move and count goes over the same list, so a step that is not offered is never a target.
+  const shownSteps = useMemo(() => tourStepsFor(steps, offerAccount), [steps, offerAccount]);
+  // The offer can end while its step is current (signed in from it): the tour goes on to the next step.
+  const offerEnded = !offerAccount && steps.some((each) => each.id === currentId && each.account);
+  const wantedId = offerEnded ? (nextStep(steps, currentId, exists)?.id ?? currentId) : currentId;
+  const settled = settleStep(shownSteps, wantedId, exists);
   const step = settled?.steps[settled.index] ?? null;
   const total = settled?.steps.length ?? 0;
   const index = settled?.index ?? 0;
-  const last = !step || !nextStep(steps, step.id, exists);
+  const last = !step || !nextStep(shownSteps, step.id, exists);
 
   // No step can be shown at all (nothing to point at and no general step): end quietly.
   useEffect(() => {
@@ -90,11 +95,11 @@ export function Tour({
   const go = useCallback(
     (direction: 1 | -1) => {
       if (!step) return;
-      const target = direction === 1 ? nextStep(steps, step.id, exists) : previousStep(steps, step.id, exists);
+      const target = direction === 1 ? nextStep(shownSteps, step.id, exists) : previousStep(shownSteps, step.id, exists);
       if (target) setCurrentId(target.id);
       else if (direction === 1) end.current("finished");
     },
-    [steps, step],
+    [shownSteps, step],
   );
 
   // Step aside while another dialog is open, and come back when it closes.

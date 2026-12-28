@@ -50,6 +50,8 @@ export function CloudSignInDialog({ caller, intent, onClose }: { caller: Caller;
   }, [step]);
 
   const ask = async (id: string, confirm?: boolean) => {
+    // A sign-in that was dropped or has ended is not asked about: its answer is not this one's.
+    if (id !== open.current) return;
     const mine = attempt.current;
     try {
       const next = await pollSignIn(caller, id, confirm);

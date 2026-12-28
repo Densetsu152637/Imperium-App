@@ -106,3 +106,45 @@ test("cancel, a closed browser, a code, a failure and no network each end with a
   await expect(dialog.getByText("could not reach Imperium Cloud", { exact: false })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Try again" })).toBeVisible();
 });
+
+test("a poll of the replaced sign-in does not end the one that asks for a code", async ({ page, daemon }) => {
+  cloud(daemon);
+  let replaced = false;
+  daemon.on("cloud.sign_in_start", async (params) => {
+    const device = (params as { flow: string }).flow === "device";
+    if (device) {
+      replaced = true;
+      // Longer than the dialog's poll interval, so a tick falls while the code is on its way.
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+    }
+    return { sign_in_id: device ? "code" : "browser", flow: device ? "device" : "loopback", authorization_url: device ? null : "https://example.test/authorize", browser_opened: true, user_code: device ? "ABCD-EFGH" : null, verification_uri: device ? "https://example.test/code" : null, verification_uri_complete: null, expires_in_s: 300 };
+  });
+  daemon.on("cloud.sign_in_poll", (params) => {
+    const old = (params as { sign_in_id: string }).sign_in_id === "browser";
+    return { state: old && replaced ? "declined" : "pending", account: null, message: null };
+  });
+  const settings = await openCloud(page);
+  await settings.getByRole("button", { name: "Create account" }).click();
+  const dialog = dialogOf(page);
+  await dialog.getByRole("button", { name: "Accept and continue" }).click();
+  await dialog.getByRole("button", { name: "Use a code instead" }).click();
+  await expect(dialog.getByText("ABCD-EFGH")).toBeVisible();
+  await expect(dialog.getByRole("status")).toHaveText("Finish in your browser");
+});
+
+test("signing out with the gateway unreachable still says the key is to be revoked", async ({ page, daemon }) => {
+  const fake = cloud(daemon);
+  fake.signedIn = true;
+  let pending = false;
+  daemon.on("cloud.status", () => ({ signed_in: fake.signedIn, account: fake.signedIn ? ACCOUNT : null, key_hint: null, revocation_pending: pending, limits: LIMITS, notices: [], available: true }));
+  daemon.on("cloud.sign_out", () => {
+    fake.signedIn = false;
+    pending = true;
+    return { revocation_pending: true };
+  });
+  const settings = await openCloud(page);
+  await settings.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("alertdialog", { name: "Sign out of Imperium Cloud?" }).getByRole("button", { name: "Sign out" }).click();
+  await expect(settings.getByRole("button", { name: "Create account" })).toBeVisible();
+  await expect(settings.getByText("revoked when the gateway can be reached", { exact: false })).toBeVisible();
+});

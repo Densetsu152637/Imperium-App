@@ -103,6 +103,7 @@ export function CloudSection({ client, saveOn, onDevices }: { client: DaemonClie
       {question}
       {error && <Notice tone="danger">{error}</Notice>}
       {info && <Notice tone="info">{info}</Notice>}
+      {!status.signed_in && status.revocation_pending && <Notice tone="info">Signed out here. The key is revoked when the gateway can be reached.</Notice>}
       {status.signed_in ? (
         <>
           <Row label="Account" description={status.key_hint ?? undefined}>

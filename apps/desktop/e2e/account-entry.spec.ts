@@ -61,6 +61,31 @@ test.describe("first run", () => {
     await step.getByRole("button", { name: "Use Imperium without an account" }).click();
     await expect(page.getByRole("dialog", { name: "Environments and Home" })).toBeVisible();
   });
+
+  test("without an account offer Next leaves Welcome", async ({ page, daemon }) => {
+    cloud(daemon, true);
+    await openApp(page);
+    await page.getByRole("dialog", { name: "Welcome to Imperium" }).getByRole("button", { name: "Next" }).click();
+    await expect(page.getByRole("dialog", { name: "Environments and Home" })).toBeVisible();
+  });
+
+  test("signing in from the account step goes on to the next step", async ({ page, daemon }) => {
+    cloud(daemon, false);
+    daemon.on("cloud.sign_in_start", () => ({ sign_in_id: "s1", flow: "loopback", authorization_url: "https://example.test/authorize", browser_opened: true, user_code: null, verification_uri: null, verification_uri_complete: null, expires_in_s: 300 }));
+    daemon.on("cloud.sign_in_poll", (params) => {
+      if ((params as { confirm?: boolean }).confirm !== true) return { state: "awaiting_confirmation", account: { email: "pat@example.com", provider: "google" }, message: null };
+      cloud(daemon, true);
+      return { state: "signed_in", account: null, message: null };
+    });
+    await openApp(page);
+    await page.getByRole("dialog", { name: "Welcome to Imperium" }).getByRole("button", { name: "Next" }).click();
+    await page.getByRole("dialog", { name: "An account, if you want one" }).getByRole("button", { name: "Create account" }).click();
+    const signIn = page.getByRole("dialog", { name: "Create your Imperium account" });
+    await signIn.getByRole("button", { name: "Accept and continue" }).click();
+    await signIn.getByRole("button", { name: "Use this account" }).click();
+    await expect(signIn).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Environments and Home" })).toBeVisible();
+  });
 });
 
 test.describe("a window on a server", () => {
