@@ -213,7 +213,7 @@ export class FakeFiles {
     const files: SessionFile[] = [...this.files.keys()]
       .filter((path) => path.toLowerCase().includes(query))
       .slice(0, params.limit ?? 50)
-      .map((relative) => ({ path: `${ROOT.path}/${relative}`, folder: ROOT.path, relative, directory: false }));
+      .map((relative) => ({ path: `${this.roots[0].path}/${relative}`, folder: this.roots[0].path, relative, directory: false }));
     return { files, truncated: false };
   }
 }
