@@ -245,18 +245,27 @@ impl imperium_engine::HostedSecrets for SessionSecrets {
     fn kept(&self) -> Result<Vec<String>, String> {
         let state = self.state.upgrade().ok_or("the daemon is stopping")?;
         let mut entries = imperium_memory::Store::new(state.paths().data_dir()).list();
-        let folders = std::fs::read_dir(state.workspaces_root()).into_iter();
-        for folder in folders.flatten().flatten() {
+        let root = state.workspaces_root();
+        let environments = state.environments().list();
+        for folder in std::fs::read_dir(root).into_iter().flatten().flatten() {
             let file = folder.path().join(imperium_memory::environment::FILE_NAME);
-            match std::fs::read(&file) {
-                Ok(bytes) => entries.extend(imperium_memory::environment::entries(
+            let environment = environments
+                .iter()
+                .find(|environment| folder.file_name() == environment.id.as_str());
+            match (std::fs::read(&file), environment) {
+                (Ok(bytes), _) => entries.extend(imperium_memory::environment::entries(
                     &String::from_utf8_lossy(&bytes),
                 )),
-                Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-                    return Err(format!("{} cannot be read: {error}", file.display()));
+                // One without memory, or a folder that is no environment's: the root may hold
+                // anything else too.
+                (Err(error), Some(environment)) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(format!(
+                        "the memory of the environment {} ({}) cannot be read: {error}",
+                        environment.name,
+                        file.display()
+                    ));
                 }
-                // Not an environment's folder, or one without memory.
-                Err(_) => {}
+                (Err(_), _) => {}
             }
         }
         Ok(imperium_engine::kept_texts(entries))

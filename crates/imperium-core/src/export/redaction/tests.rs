@@ -714,3 +714,33 @@ fn the_token_of_a_server_saved_in_the_desktop_app_is_known() {
     let known = Known::collect(&state, "s1", &BTreeSet::new()).unwrap();
     assert!(known.is_in("the token is lanternquietferry here"));
 }
+
+/// A folder of `workspaces.root` that is no environment's says nothing about memory, so one that
+/// cannot be read stops no request; an environment's does, and the error names it.
+#[test]
+fn only_an_environments_unreadable_memory_refuses_a_hosted_request() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let root = state.workspaces_root();
+    // A folder in the file's place cannot be read as one.
+    std::fs::create_dir_all(root.join("lost+found").join("Memory.md")).unwrap();
+    let ask = || {
+        let secrets = SessionSecrets {
+            state: Arc::downgrade(&state),
+            session_id: String::new(),
+        };
+        imperium_engine::HostedSecrets::kept(&secrets).map(|_| "hello") // OLD
+    };
+    assert_eq!(ask().unwrap(), "hello");
+
+    let environment = state
+        .environments()
+        .create(serde_json::from_value(serde_json::json!({"name": "Harbour"})).unwrap())
+        .unwrap();
+    assert_eq!(ask().unwrap(), "hello", "it has no memory yet");
+    let folder = root.join(&environment.id);
+    std::fs::create_dir_all(folder.join("Memory.md")).unwrap();
+    let error = ask().unwrap_err();
+    assert!(error.contains("Harbour"), "{error}");
+    assert!(error.contains(&environment.id), "{error}");
+}
