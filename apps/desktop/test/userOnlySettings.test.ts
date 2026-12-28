@@ -17,7 +17,7 @@ test("every setting is the user's own unless it is named as one an agent may set
 });
 
 test("a server refuses the access, terminal, trusted project and runtime program settings, and takes the rest", () => {
-  for (const key of ["phone.bind", "api.openai_compatible.enabled", "terminal", "terminal.shell", "mcp.trusted_projects", "runtime", "runtime.ncm", "runtime.llamacpp.custom_path", "runtime.llamacpp.update_external", "runtime.llamacpp.models.m.extra_args", "runtime.vllm.command", "runtime.vllm.docker_image", "Runtime.LlamaCpp"]) {
+  for (const key of ["phone.bind", "api.openai_compatible.enabled", "terminal", "terminal.shell", "mcp.trusted_projects", "runtime", "runtime.cursus", "runtime.ncm", "runtime.llamacpp.custom_path", "runtime.llamacpp.update_external", "runtime.llamacpp.models.m.extra_args", "runtime.vllm.command", "runtime.vllm.docker_image", "Runtime.LlamaCpp"]) {
     assert.equal(serverRefusesSetting(key), true, key);
   }
   for (const key of ["phones.other", "permissions.mode", "limits.mode", "web.search", "harness.select", "workspaces.root", "models.folders", "mcp.servers", "runtime.llamacpp.context", "runtime.vllm.max_gpu_memory_utilization", "policy.personality"]) {

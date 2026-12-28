@@ -16,6 +16,7 @@ mod harness_approval;
 mod microphone;
 mod mod_frames;
 mod mod_latch;
+mod phone_pair;
 mod plugin_approval;
 mod pool_indicator;
 mod quit_menu;
@@ -28,6 +29,7 @@ mod terminal;
 mod update;
 mod upload;
 mod webview2_policy;
+mod window_frame;
 mod window_glass;
 
 use tauri::Manager;
@@ -143,8 +145,18 @@ fn open_windows(app: &tauri::App) -> tauri::Result<()> {
     for window in &app.config().app.windows {
         // Built hidden and shown once its native background matches the theme, so
         // the system's white never shows before the interface paints.
-        let mut builder =
+        let builder =
             tauri::WebviewWindowBuilder::from_config(app.handle(), window)?.visible(false);
+        // The frame is decided before the window exists (see `window_frame`).
+        let frame = window_frame::Frame::choose(
+            &window.label,
+            store::saved_imperium_frame(),
+            std::env::consts::OS,
+        );
+        let mut builder = frame.apply(builder);
+        if let Some(script) = frame.script() {
+            builder = builder.initialization_script(script);
+        }
         // With nothing remembered in the webview (first launch after an upgrade,
         // cleared data) the saved look is handed to boot.js before the first paint.
         builder = builder.initialization_script(seed_script(&saved_first_paint()));
@@ -267,6 +279,7 @@ fn main() {
             plugin_approval::plugin_approve,
             harness_approval::harness_approve,
             auto_merge::auto_merge_enable,
+            phone_pair::phone_pair_link,
             declassify::declassify_conversation,
             runtime_call::runtime_user_call,
             session_erase::session_erase,

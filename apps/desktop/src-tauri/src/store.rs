@@ -81,6 +81,22 @@ fn palette_in(dir: &std::path::Path, key: &str) -> Option<String> {
     Some(settings.get(key)?.as_str()?.to_owned())
 }
 
+/// Whether the settings choose Imperium's own window frame (`"windowFrame": "imperium"`). Read
+/// before the window is built; a missing, unreadable or unknown value gives the system frame.
+pub fn saved_imperium_frame() -> bool {
+    folder().is_ok_and(|dir| imperium_frame_in(&dir))
+}
+
+/// The frame choice in `settings.json` under `dir`.
+fn imperium_frame_in(dir: &std::path::Path) -> bool {
+    std::fs::read_to_string(dir.join("settings.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|settings| {
+            settings.get("windowFrame").and_then(|frame| frame.as_str()) == Some("imperium")
+        })
+}
+
 /// A slider saved in the settings (`"windowTransparency"` or `"glassTransparency"`) as a fraction
 /// from 0 to 1, if there is one; the app's own *Reduced* transparency makes both 0.
 pub fn saved_fraction(key: &str) -> Option<f64> {
@@ -217,6 +233,34 @@ mod tests {
         for bad in ["", "../config", "a/b", "Settings", "x.json", "a\\b"] {
             assert!(file(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_missing_unreadable_or_unknown_frame_value_keeps_the_system_frame() {
+        let dir = std::env::temp_dir().join(format!("imperium-frame-test-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!imperium_frame_in(&dir), "no file");
+        for text in [
+            "not json",
+            r#"{}"#,
+            r#"{"windowFrame":"system"}"#,
+            r#"{"windowFrame":"Imperium"}"#,
+            r#"{"windowFrame":"later"}"#,
+            r#"{"windowFrame":true}"#,
+            r#"["imperium"]"#,
+        ] {
+            std::fs::write(&path, text).unwrap();
+            assert!(!imperium_frame_in(&dir), "{text}");
+        }
+        std::fs::write(&path, r#"{"windowFrame":"imperium"}"#).unwrap();
+        assert!(imperium_frame_in(&dir));
+        // Unreadable: a folder where the file should be.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(!imperium_frame_in(&dir), "unreadable");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -1,7 +1,8 @@
 meta {
   name: "emperor",
-  version: "0.1.0",
+  version: "0.2.0",
   description: "Emperor, Imperium's root agent: the standard loop with stated goals, a Consul-gated plan and final diff, bounded briefs, checked results and an impasse rule",
+  canary: "emperor",
 }
 
 // Emperor stays close to `std:default` (Ratio spec chapter 08) so it remains predictable and
@@ -18,6 +19,11 @@ meta {
 //   reviews.ratio  the reviews through Consul: plan, improvement, final diff, subagent report
 //   guard.ratio    the closed-book guard (E3)
 // Tests sit with the code they test, except those that run the whole turn: they sit here.
+//
+// Harness language: the package offers no tool of its own (the engine's and MCP tools stay named)
+// and is not a Lite file. It states two `obligation`s, so a source that drops a gate does not
+// check: a call is dispatched only past `dispatchable` (below), and a command runs only past
+// `git_probe` (`changes.ratio`). The items that opt out say so with `@exempt`.
 
 import user:consul {
   CriticFinding, Review, script_quiet
@@ -149,6 +155,15 @@ const HELD = "held for plan review; re-issue it after reading Consul's critique 
 const BRIEF_TOO_LONG = "the brief is longer than {MAX_BRIEF_CHARS} characters; give the subagent only its goal, its check and the facts it needs"
 const IMPASSE = "Several tool calls in a row have failed or been refused. Do not repeat them. Restate the goal, relax one assumption you hold, or park this step and report it."
 
+/// Every dispatch needs the gate below: the checker refuses one that `dispatchable` does not
+/// dominate.
+obligation before(tools.dispatch(call: c)) requires dispatchable(c, plan_changing)
+
+/// Whether a call of the reply runs now: not one held for a plan review, nor a brief too long.
+@invariant fn dispatchable(c: ToolCall, plan_changing: Bool) -> Bool {
+  dispose(c.name, c.arguments, plan_changing) is run
+}
+
 /// The shortest subagent report Consul reviews. Shorter `await_tasks` texts are status lines
 /// ("still running", "timed out"), not results.
 const MIN_REPORT_CHARS = 200
@@ -162,7 +177,7 @@ const MIN_REPORT_CHARS = 200
 //   3. A reply with no tool calls ends the turn: the guard settles the text, then the final-diff
 //      gate (`finish`) reviews the changes, tells the model of open risks once, or lets it end.
 //   4. A reply with tool calls: each call is disposed (run, held while the plan is under review,
-//      or refused as too long a brief) and dispatched in order.
+//      or refused as too long a brief) and, past `dispatchable`, dispatched one at a time.
 //   5. Bookkeeping on the results: edits kept for the final-diff gate, calls whose changes no
 //      review sees, and the impasse rule (failures in a row).
 //   6. A changed plan is reviewed through the plan gate (or noted as unreviewed past the budget).
@@ -171,8 +186,10 @@ const MIN_REPORT_CHARS = 200
 // `gate`, `diff_gate` and `change_set` are the review state; `edits`, `briefs`, `unseen` and
 // `whole` are what the turn has done, for the reviews and the risk list.
 /// The root agent: `std:default`'s loop with Emperor's steps. The loop dispatches the calls the
-/// model makes, as the native loop does: that decision is meant to be the model's.
-@turn @allow(model_guard)
+/// model makes, as the native loop does: that decision is meant to be the model's. Those are the
+/// model's own calls, not commands built from a report, so `git_probe` does not apply to them.
+@exempt(git_probe)
+@turn @allow(model_guard, obligation_guard)
 pub harness turn(turn: Turn) -> Reply
   with {
     context: main,
@@ -316,17 +333,18 @@ pub harness turn(turn: Turn) -> Reply
     let plan_changing = gate_holds(gate) and reply_changes_plan(calls, last_plan)
     let plan = [dispose(c.name, c.arguments, plan_changing) for c in calls]
     var results: [ToolResult] = []
-    if list.all(plan, _ is run) {
-      results = tools.dispatch_all(conv, calls)
-    } else {
-      for (c, d) in list.zip(calls, plan) {
-        let r = match d {
-          run => tools.dispatch(conv, c),
-          hold => tools.refuse(conv, c, HELD),
+    for (c, d) in list.zip(calls, plan) {
+      let r = if dispatchable(c, plan_changing) {
+        tools.dispatch(conv, c)
+      } else {
+        match d {
           refuse_brief => tools.refuse(conv, c, BRIEF_TOO_LONG),
+          _ => tools.refuse(conv, c, HELD),
         }
-        results = list.push(results, r)
       }
+      results = list.push(results, r)
+    }
+    if not list.all(plan, _ is run) {
       eval.metric("emperor_held_calls", math.to_float(list.count(plan, _ is hold)))
     }
 

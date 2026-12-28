@@ -18,6 +18,7 @@ pub fn valid_endpoint_id(id: &str) -> bool {
         && id.len() <= 40
         && id.chars().all(allowed)
         && !is_local_endpoint(id)
+        && id != imperium_policy::old_runtime::NAME
 }
 
 /// Writes `[endpoints.<id>]` with `base_url` and, when given, `api_key = { secret = ... }`,

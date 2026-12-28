@@ -993,7 +993,9 @@ serves Imperium's own tools (files, search, web, memory) as MCP tools instead, e
 inside a session under the same checks, read-only unless the user enables writes
 ([20](20-claude-harness.md#exposing-imperiums-own-tools-implemented)). A session never starts
 `imperium mcp-serve` as one of its own MCP servers: that launch is refused, so a call cannot
-loop back into the daemon it came from.
+loop back into the daemon it came from. It also offers MCP resources: the transcripts and tool
+logs of its own sessions, or, with `--tools`, the memory index
+([20](20-claude-harness.md#resources)).
 
 A stdio server's tokens go in `secret_env`, environment variables read from the keychain when
 the server starts, so the config file never holds them:
@@ -1820,7 +1822,7 @@ checks are and are not):
   daemon at a binary it will launch ([04](04-models-and-routing.md#runtimes)). Like every
   floored call they ask in every permission mode, every time, and no allow rule or "always
   this session" answer lifts it. This covers every backend, `runtime ncm use`
-  and `runtime.ncm.*` included. `runtime status|candidates`, `runtime vllm status` and `runtime ncm
+  and `runtime.cursus.*` included. `runtime status|candidates`, `runtime vllm status` and `runtime ncm
   status` do not ask. The daemon refuses the same changes unless the caller is a process of the
   user's own on the local socket (not a descendant of the daemon, not marked as one, never on a
   server): `config.set` of those `runtime.*` keys (a null value, which unsets, included),

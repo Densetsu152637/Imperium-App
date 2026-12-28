@@ -12,8 +12,7 @@ use std::time::Duration;
 
 use contract::{CHAT_REQUEST, MODEL_CONTENTS, MODEL_FILE, VERSION};
 
-const CHAT_REPLY: &str =
-    r#"{"id":"fixture","object":"chat.completion","created":0,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":"Pong"},"finish_reason":"stop"}]}"#;
+const CHAT_REPLY: &str = r#"{"id":"fixture","object":"chat.completion","created":0,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":"Pong"},"finish_reason":"stop"}]}"#;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -49,13 +48,12 @@ fn fixture_port(args: &[String]) -> Result<u16, Box<dyn Error>> {
         .clone()
         .map(|pair| (pair[0].as_str(), pair[1].as_str()))
         .collect();
-    if !pairs.remainder().is_empty() || parsed.len() != 9 || args.len() != 18 {
+    if !pairs.remainder().is_empty() || parsed.len() != 8 || args.len() != 16 {
         return Err("unexpected fixture arguments".into());
     }
     for (key, expected) in [
         ("--host", "127.0.0.1"),
         ("--device", "cpu"),
-        ("--n-gpu-layers", "0"),
         ("--alias", "fixture"),
         ("--parallel", "1"),
         ("--ctx-size", "32"),
@@ -65,14 +63,21 @@ fn fixture_port(args: &[String]) -> Result<u16, Box<dyn Error>> {
         }
     }
     let model = Path::new(parsed.get("--model").ok_or("missing fixture model")?);
-    let tokenizer = Path::new(parsed.get("--tokenizer").ok_or("missing fixture tokenizer")?);
+    let tokenizer = Path::new(
+        parsed
+            .get("--tokenizer")
+            .ok_or("missing fixture tokenizer")?,
+    );
     if model.file_name().and_then(|name| name.to_str()) != Some(MODEL_FILE)
         || tokenizer != model.with_file_name("tokenizer.json")
         || std::fs::read(model)? != MODEL_CONTENTS
     {
         return Err("expected synthetic fixture input".into());
     }
-    let port = parsed.get("--port").ok_or("missing fixture port")?.parse()?;
+    let port = parsed
+        .get("--port")
+        .ok_or("missing fixture port")?
+        .parse()?;
     if port == 0 {
         return Err("expected the assigned loopback port".into());
     }
@@ -105,10 +110,18 @@ fn respond(mut stream: TcpStream, health: &str) -> Result<(), Box<dyn Error>> {
             if body.as_slice() == CHAT_REQUEST.as_bytes() {
                 ("200 OK", "application/json", CHAT_REPLY)
             } else {
-                ("400 Bad Request", "text/plain", "unexpected fixture request")
+                (
+                    "400 Bad Request",
+                    "text/plain",
+                    "unexpected fixture request",
+                )
             }
         }
-        _ => ("400 Bad Request", "text/plain", "unexpected fixture request"),
+        _ => (
+            "400 Bad Request",
+            "text/plain",
+            "unexpected fixture request",
+        ),
     };
     write!(
         stream,

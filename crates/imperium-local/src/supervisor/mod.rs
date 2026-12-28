@@ -59,7 +59,7 @@ use imperium_api::{
 };
 pub use imperium_config::{CPU_LANE_MAX_WAIT_S, CPU_LANE_SLOTS};
 use imperium_config::{
-    LaneRow, LlamaCppSettings, LocalModelSettings, ModelLaunch, NcmSettings, VllmSettings,
+    CursusSettings, LaneRow, LlamaCppSettings, LocalModelSettings, ModelLaunch, VllmSettings,
 };
 use tokio::sync::{Notify, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore, broadcast};
 

@@ -396,7 +396,7 @@ pub(crate) async fn check(
     let Some(model) = supervisor.models().into_iter().find(|m| m.id == id) else {
         return Err(invalid(format!("no local model {id:?} in models.folders")));
     };
-    if model.format.endpoint() != "llamacpp" || model.info.ncm.is_some() {
+    if model.format.endpoint() != "llamacpp" || model.info.cursus.is_some() {
         return Ok(not_checked("only llama.cpp GGUF models are checked"));
     }
     let runtime = crate::bench::current_fingerprints(&state, "llamacpp").0;

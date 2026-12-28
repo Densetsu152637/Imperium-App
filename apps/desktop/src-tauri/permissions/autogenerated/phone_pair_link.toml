@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-phone-pair-link"
+description = "Enables the phone_pair_link command without any pre-configured scope."
+commands.allow = ["phone_pair_link"]
+
+[[permission]]
+identifier = "deny-phone-pair-link"
+description = "Denies the phone_pair_link command without any pre-configured scope."
+commands.deny = ["phone_pair_link"]

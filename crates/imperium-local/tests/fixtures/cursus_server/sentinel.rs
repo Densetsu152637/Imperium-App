@@ -1,9 +1,9 @@
 //! Native lookup of a fixture-specific library. Windows maps only file data. The Linux
 //! fixture library contains a constant and is linked without startup code or dependencies.
 
+use std::ffi::c_void;
 #[cfg(target_os = "linux")]
 use std::ffi::{CStr, CString, c_char, c_int};
-use std::ffi::c_void;
 use std::io;
 #[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
@@ -34,7 +34,8 @@ pub(super) fn detected_library() -> io::Result<String> {
         .chain([0])
         .collect();
     // The name is NUL-terminated, the reserved handle is null and this maps only file data.
-    let module = unsafe { LoadLibraryExW(name.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_AS_DATAFILE) };
+    let module =
+        unsafe { LoadLibraryExW(name.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_AS_DATAFILE) };
     if module.is_null() {
         let error = io::Error::last_os_error();
         return if matches!(

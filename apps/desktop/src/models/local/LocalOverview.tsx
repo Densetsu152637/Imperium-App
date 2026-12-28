@@ -21,13 +21,12 @@ import { callGated, wideningCaller } from "../../daemon/userCall";
 import { HiddenGroupRow, ModelMarkButtons } from "../../panels/ModelMarks";
 import { localDescription, localSpec, memoryPlan } from "../../panels/ModelSelect";
 import { MODEL_FOLDER_ON_SERVER, ModelSetup, addModelFolder } from "../../panels/ModelSetup";
-import { prefersReducedMotion, useModelMarks } from "../../settings/settings";
-import { HOUSE_MODELS, approxSize } from "../houseModels";
+import { prefersReducedMotion, useChangeSettings, useModelMarks, useSettings } from "../../settings/settings";
 import { LOCAL_OFF_NOTE, localEnabled, offReason, rowIsOff, runRescan, setLocalEnabled, setModelEnabled, type Call, type RescanState } from "../localModels";
 import { arrangeModels, markOf, type ModelMark } from "../modelPrefs";
 import { HfDownload } from "./HfDownload";
 import { ModelCheck } from "./ModelCheck";
-import { PrincepsCard } from "./PrincepsCard";
+import { PrincepsCard, useHouse } from "./PrincepsCard";
 import { DefaultBlockedRow, MakeDefault } from "./MakeDefault";
 import { RuntimeCard } from "./RuntimeCard";
 import { VllmCard } from "./VllmCard";
@@ -142,10 +141,24 @@ export function LocalOverview({
   );
   const download = <HfDownload client={client} onDone={onRefresh} inputRef={hfInput} off={off} />;
   const switchCard = listing && <LocalSwitchCard listing={listing} client={client} onChanged={onRefresh} />;
+  const house = useHouse(client);
+  const dismissed = useSettings().houseModelsDismissed;
+  const changeSettings = useChangeSettings();
+  const houseCard = (
+    <PrincepsCard
+      house={house}
+      client={client}
+      rows={listing?.models ?? []}
+      defaultModel={listing?.default_model ?? null}
+      onChanged={onRefresh}
+      onSuggestAgain={dismissed ? () => changeSettings((current) => ({ ...current, houseModelsDismissed: false })) : undefined}
+    />
+  );
   if (!listing || !listing.enabled) {
     return (
       <div className="models local-models local-overview">
         {switchCard}
+        {houseCard}
         <ModelSetup client={client} onChanged={onRefresh} onDownload={browse ? onOpenBrowser! : showDownload} localOff={off} />
         {download}
         {client && <RuntimeCard client={client} onChanged={onRefresh} />}
@@ -181,7 +194,7 @@ export function LocalOverview({
       </div>
       {rescan.kind === "failed" && <Notice tone="danger">{rescan.message}</Notice>}
       {listing.default_notice && <Notice tone="warn">{listing.default_notice}</Notice>}
-      <PrincepsCard client={client} onInstalled={onRefresh} />
+      {houseCard}
       <FolderList listing={listing} client={client} onChanged={onRefresh} />
       <ModelTable listing={listing} client={client} onChanged={onRefresh} onConfigure={onConfigure} onSwitched={onModelSwitched} />
       {listing.skipped.length > 0 && (
@@ -260,8 +273,7 @@ function FolderList({ listing, client, onChanged }: { listing: LocalModelListRes
 }
 
 /**
- * The global switch (`models.local.enabled`) and, while it is off, the note saying so and the
- * house-model choices (Emperor and Consul), which stay listed but off.
+ * The global switch (`models.local.enabled`) and, while it is off, the note saying so.
  */
 function LocalSwitchCard({
   listing,
@@ -298,21 +310,7 @@ function LocalSwitchCard({
       {on ? (
         <p className="muted">On. Each model below has its own switch too; a model runs only when both are on.</p>
       ) : (
-        <>
-          <Notice tone="info">{LOCAL_OFF_NOTE}</Notice>
-          <ul className="house-off" aria-label="House models">
-            {HOUSE_MODELS.map((model) => (
-              <li key={model.id}>
-                <span>
-                  <strong>{model.name}</strong> <span className="muted">· {approxSize(model.approxBytes)}</span>
-                </span>
-                <Badge className="off" title="Local models are off, so it is neither downloaded nor chosen">
-                  off
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        </>
+        <Notice tone="info">{LOCAL_OFF_NOTE}</Notice>
       )}
       {error && <Notice tone="danger">{error}</Notice>}
     </section>
@@ -653,7 +651,7 @@ function ModelRows(props: ModelRowProps) {
             {row.alias && <span className="muted">{row.id}</span>}
             {row.repo && <span className="muted">{row.repo}</span>}
             {row.runtime === "vllm" && <Badge>vLLM</Badge>}
-            {row.runtime === "ncm" && <Badge>NCM</Badge>}
+            {row.runtime === "cursus" && <Badge>Cursus</Badge>}
             {row.mmproj && <Badge title={row.mmproj}>vision</Badge>}
             {isDefault && <Badge tone="ok">default</Badge>}
             {row.refusals_removed && (

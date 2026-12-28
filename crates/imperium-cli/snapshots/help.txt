@@ -6382,7 +6382,7 @@ Commands:
   use         Use an existing llama-server (runtime.llamacpp.custom_path), or with `--build` an installed llama.cpp build (a rollback to the one kept before an update); with neither, go back to the installed runtime
   whisper     The managed `whisper-server` for dictation on this computer, from github.com/ggml-org/whisper.cpp. Nothing is downloaded unless you confirm
   vllm        The managed vLLM environment for Hugging Face model folders (`vllm:<id>`). Nothing is downloaded unless you run `setup` and confirm
-  ncm         The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
+  ncm         The ncm-server for NCM (Princeps) models (`cursus:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -6669,12 +6669,12 @@ Print this message or the help of the given subcommand(s)
 Usage: imperium runtime vllm help help
 
 ===== imperium runtime ncm =====
-The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
+The ncm-server for NCM (Princeps) models (`cursus:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
 
 Usage: imperium runtime ncm [OPTIONS] <COMMAND>
 
 Commands:
-  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
   install  Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
   update   Replace the installed release with the pinned one, at a terminal
   remove   Remove the installed release, at a terminal. A build you approved with `use` stays
@@ -6689,7 +6689,7 @@ Options:
           Print help
 
 ===== imperium runtime ncm use =====
-Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
 
 Usage: imperium runtime ncm use [OPTIONS] <PATH>
 
@@ -6758,7 +6758,7 @@ Print this message or the help of the given subcommand(s)
 Usage: imperium runtime ncm help [COMMAND]
 
 Commands:
-  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
   install  Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
   update   Replace the installed release with the pinned one, at a terminal
   remove   Remove the installed release, at a terminal. A build you approved with `use` stays
@@ -6766,7 +6766,7 @@ Commands:
   help     Print this message or the help of the given subcommand(s)
 
 ===== imperium runtime ncm help use =====
-Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
 
 Usage: imperium runtime ncm help use
 
@@ -6808,7 +6808,7 @@ Commands:
   use         Use an existing llama-server (runtime.llamacpp.custom_path), or with `--build` an installed llama.cpp build (a rollback to the one kept before an update); with neither, go back to the installed runtime
   whisper     The managed `whisper-server` for dictation on this computer, from github.com/ggml-org/whisper.cpp. Nothing is downloaded unless you confirm
   vllm        The managed vLLM environment for Hugging Face model folders (`vllm:<id>`). Nothing is downloaded unless you run `setup` and confirm
-  ncm         The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
+  ncm         The ncm-server for NCM (Princeps) models (`cursus:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
   help        Print this message or the help of the given subcommand(s)
 
 ===== imperium runtime help install =====
@@ -6887,19 +6887,19 @@ Remove the managed environment (its folder, or the Docker image)
 Usage: imperium runtime help vllm remove
 
 ===== imperium runtime help ncm =====
-The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
+The ncm-server for NCM (Princeps) models (`cursus:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
 
 Usage: imperium runtime help ncm [COMMAND]
 
 Commands:
-  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
   install  Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
   update   Replace the installed release with the pinned one, at a terminal
   remove   Remove the installed release, at a terminal. A build you approved with `use` stays
   status   Show the approved ncm-server and whether its copy is intact
 
 ===== imperium runtime help ncm use =====
-Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
 
 Usage: imperium runtime help ncm use
 
@@ -9922,7 +9922,7 @@ Commands:
   use         Use an existing llama-server (runtime.llamacpp.custom_path), or with `--build` an installed llama.cpp build (a rollback to the one kept before an update); with neither, go back to the installed runtime
   whisper     The managed `whisper-server` for dictation on this computer, from github.com/ggml-org/whisper.cpp. Nothing is downloaded unless you confirm
   vllm        The managed vLLM environment for Hugging Face model folders (`vllm:<id>`). Nothing is downloaded unless you run `setup` and confirm
-  ncm         The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
+  ncm         The ncm-server for NCM (Princeps) models (`cursus:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
 
 ===== imperium help runtime install =====
 Download llama.cpp's latest release for this machine from github.com/ggml-org/llama.cpp, verified against the release's SHA-256 digests; falls back to the next build (CUDA 13, CUDA 12, Vulkan, CPU) when one does not run here, and to Imperium's pinned release when the latest has no build that runs. Shows the size and asks first
@@ -10000,19 +10000,19 @@ Remove the managed environment (its folder, or the Docker image)
 Usage: imperium help runtime vllm remove
 
 ===== imperium help runtime ncm =====
-The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
+The ncm-server for NCM (Princeps) models (`cursus:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
 
 Usage: imperium help runtime ncm [COMMAND]
 
 Commands:
-  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
   install  Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
   update   Replace the installed release with the pinned one, at a terminal
   remove   Remove the installed release, at a terminal. A build you approved with `use` stays
   status   Show the approved ncm-server and whether its copy is intact
 
 ===== imperium help runtime ncm use =====
-Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
 
 Usage: imperium help runtime ncm use
 

@@ -3,7 +3,7 @@
 Persona: user who wants to approve and follow sessions from a phone on their own network or tailnet.
 Goal: enable the phone listener safely, pair a phone with a one-time code, see paired devices, and revoke one.
 Entry state: default (phone listener off: `phone.bind` unset); a phone or a second browser on the same network.
-Preconditions: F-DEV; a terminal for `imperium phone` commands (pairing needs a local session on the computer; there is no pairing button in the desktop app, gap G-3).
+Preconditions: F-DEV; a terminal for `imperium phone` commands (pairing needs a local session on the computer; the app's browser-page code and `interact` come from `imperium phone` only).
 Replaces: none.
 
 Steps
@@ -12,6 +12,7 @@ Steps
 | 2 | Set the address | Type `127.0.0.1:7681`, Tab | Saved; warn notice "Restart imperium-core to apply daemon settings." with "Restart now" |
 | 3 | Restart | "Restart now" | Daemon restarts; the app reconnects |
 | 4 | Pair | Terminal: `imperium phone pair` | Prints an eight-digit code valid two minutes (and the TLS fingerprint when the network listener is on); the code is for the browser page only |
+| 4b | Pair from the app | Settings, "Away from home", button "Pair a phone" (only in a window attached to this computer's own daemon) | A panel with the QR code, the same link in a "Pairing link" field and how long it stays valid; the row says the phone may read and approve. The box "Let this phone resume agents and start their suggestions" is off; ticking it removes the code and makes one for read, approve and resume. The link goes after two minutes ("The code expired", "New code") and when the panel closes |
 | 4a | Pair for away | With remote access on (`imperium phone away on`): `imperium phone pair --qr` | The QR link also carries the relay address, host and a pairing ticket; a phone pairs over the relay or the local network |
 | 5 | On the phone | Open the phone page at `/`, enter the code | Phone shows approvals, activity and running sessions; a one-time code is spent |
 | 6 | Approve from the phone | Trigger a permission request on the desktop (SES-04) | The phone shows Approve and Decline; answering resolves it on the desktop too |
@@ -34,6 +35,8 @@ Success criteria
 Edge and error branches
 | Step | Condition | Expected result and recovery |
 | 4 | Code expired / wrong 5 times | Pairing refused; run `imperium phone pair` again |
+| 4b | Listener off, no TLS, or no address a phone can reach | No code; the panel names the setting to change: `phone.bind`, `phone.allow_lan` or `phone.public_url` |
+| 4b | Window attached to another daemon or a server | No panel: the row gives the `imperium phone pair` command |
 | 4 | `--remote` over SSH | Refused: pairing needs a local session |
 | 4 | `--qr` with a listener that does not serve TLS | Refused, with the `--trust system` hint |
 | 5 | Host header is a name not an IP | Error 421 from the listener |
@@ -65,4 +68,5 @@ What changed
 4. Paired phones are listed with their scopes and can be revoked; "Turn off" closes the relay link.
 
 - 2026-12-27 PT/4: the code pairs the browser page only; the app needs `--qr`. Not walked.
+- 2026-12-28 PERSIST-32: step 4b, pairing from the app with the resume box, closes gap G-3's pairing part (the paired-device list was already there). Walk it with a real or emulated phone, once with and once without the box: not walked.
 - 2026-12-27 A server's operator pairs from the server's shell: `imperium server phone-pair` (also `phone-list`, `phone-unpair`), after `phone.bind` is set in the server's configuration file. Not walked.

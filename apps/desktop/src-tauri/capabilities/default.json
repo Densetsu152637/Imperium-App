@@ -36,6 +36,7 @@
     "allow-plugin-approve",
     "allow-harness-approve",
     "allow-auto-merge-enable",
+    "allow-phone-pair-link",
     "allow-declassify-conversation",
     "allow-runtime-user-call",
     "allow-session-erase",

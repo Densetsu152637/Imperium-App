@@ -17,6 +17,7 @@ fn owned(env: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
+mod cursus_migration;
 mod describe;
 mod environment;
 mod legacy_worktree;

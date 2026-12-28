@@ -10,13 +10,13 @@ fn sha(bytes: &[u8]) -> String {
 
 /// A release of one `tar.gz` holding the server and a library beside it.
 fn fixture(dir: &Path, tag: &str, body: &[u8]) -> (PinFile, Release, Vec<PathBuf>) {
-    let name = "ncm-test.tar.gz";
+    let name = "cursus-test.tar.gz";
     let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
         Vec::new(),
         flate2::Compression::default(),
     ));
     for (path, content) in [
-        (ncm_runtime::exe_name(), body),
+        (cursus_runtime::exe_name(), body),
         ("lib/builtins.bin", b"lib"),
     ] {
         let mut header = tar::Header::new_gnu();
@@ -143,7 +143,7 @@ fn a_revoked_release_is_neither_installed_nor_launched() {
 fn a_changed_missing_or_extra_file_is_refused_at_launch() {
     let data = tempfile::tempdir().unwrap();
     let source = tempfile::tempdir().unwrap();
-    for file in [ncm_runtime::exe_name(), "lib/builtins.bin"] {
+    for file in [cursus_runtime::exe_name(), "lib/builtins.bin"] {
         install(data.path(), source.path(), "v1", b"server").unwrap();
         std::fs::write(build_dir(data.path(), "v1").join(file), b"tampered").unwrap();
         assert!(

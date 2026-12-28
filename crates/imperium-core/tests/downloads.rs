@@ -773,6 +773,9 @@ async fn with_no_approved_package_nothing_is_offered_or_installed() {
         .await
         .unwrap();
     assert_eq!(status["name"], serde_json::Value::Null);
+    assert_eq!(status["installing"], false);
+    assert_eq!(status["done_bytes"], serde_json::Value::Null);
+    assert_eq!(status["choice_reason"], serde_json::Value::Null);
     let error = call(&mut socket, 3, "models.install_house", json!({}), &mut seen)
         .await
         .unwrap_err();

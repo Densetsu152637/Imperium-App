@@ -31,3 +31,24 @@ export function migrateAccent(saved: { accent?: unknown; version?: number }): "w
   if ((saved.version ?? 1) >= SETTINGS_VERSION) return null;
   return saved.accent === undefined || saved.accent === "cyan" ? "white" : null;
 }
+
+/** The window frame: the system's title bar (the default), or Imperium's own (src-tauri/src/window_frame.rs). */
+export type WindowFrame = "system" | "imperium";
+
+/** A saved frame as a choice this version knows; anything else is the system frame. */
+export const windowFrameOf = (saved: unknown): WindowFrame => (saved === "imperium" ? "imperium" : "system");
+
+/** What the `Window frame` row offers on this system. Only Windows and macOS have Imperium's frame. */
+export function windowFrameChoices(userAgent: string): { description: string; options: { value: WindowFrame; label: string }[] } {
+  const system = { value: "system" as const, label: "System" };
+  if (/Windows|Macintosh|Mac OS/.test(userAgent)) {
+    return {
+      description: "System keeps the operating system's title bar; Imperium draws its own in its place (on macOS the traffic lights stay). Applies at the next start.",
+      options: [system, { value: "imperium", label: "Imperium" }],
+    };
+  }
+  return {
+    description: "Only the system frame is offered here: on Linux the window borders and buttons belong to the desktop, and Imperium's own would not behave like them.",
+    options: [system],
+  };
+}

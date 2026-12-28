@@ -1,11 +1,11 @@
-//! The user-built `ncm-server`: approving it, and checking it at every launch.
+//! The user-built `cursus-server`: approving it, and checking it at every launch.
 //!
-//! There are no `ncm-server` releases yet, so the only server Imperium runs is one the user built
+//! There are no `cursus-server` releases yet, so the only server Imperium runs is one the user built
 //! and approved at a terminal (`imperium runtime ncm use <path>`). Approving shows the file's
 //! path, size and SHA-256 without running it; once the user confirms, the file is copied into
-//! `<data>/runtimes/ncm-server/user/<sha256>/`, the copy is asked for its `--version` (from that
+//! `<data>/runtimes/cursus-server/user/<sha256>/`, the copy is asked for its `--version` (from that
 //! folder, with the server's environment allowlist), and the hash is recorded in
-//! `<data>/runtimes/ncm-server/user.json`. Every launch runs that copy, never the original: the
+//! `<data>/runtimes/cursus-server/user.json`. Every launch runs that copy, never the original: the
 //! copy folder must hold the executable and nothing else, the copy is re-hashed through a handle
 //! held open for the server's life (on Windows without write or delete sharing, so it cannot be
 //! replaced meanwhile), and the server starts with that folder as its working directory. Nothing
@@ -16,7 +16,7 @@
 //! `<data>/runtimes/` is refused to agent file tools in every mode and named in a command line
 //! only after asking, `imperium runtime ncm use` is floored (it asks in every permission mode,
 //! every time) and refused outright in a process an agent's command started, and the daemon
-//! answers runtime changes and `runtime.ncm.custom_path` only to a process of the user's own.
+//! answers runtime changes and `runtime.cursus.custom_path` only to a process of the user's own.
 //! These are guards, not boundaries. Residuals, recorded: another process of the same user
 //! running outside Imperium's tools can write the data folder; the floor reads command lines, so
 //! a path built by an interpreter or from a `$VAR` is not seen; and the caller checks decide from
@@ -41,30 +41,46 @@ use sha2::{Digest, Sha256};
 
 use crate::caller::Verdict;
 
+/// The command that approves, installs and shows a build. Written once: the rename of the command
+/// changes this line.
+macro_rules! runtime_command {
+    () => {
+        "imperium runtime ncm"
+    };
+}
+pub(crate) use runtime_command;
+
+/// [`runtime_command`] as a value.
+pub const RUNTIME_COMMAND: &str = runtime_command!();
+
 /// The approval record's file name, in [`runtime_dir`].
 pub const RECORD: &str = "user.json";
 
-/// What to do when no `ncm-server` is approved.
-pub const HOW_TO_INSTALL: &str = "ncm-server is not installed: there are no release builds yet, \
-     so build it yourself in Imperium-Models models/ncm (`cargo build --release -p ncm-server \
-     --features cuda` for an NVIDIA GPU, or without `--features cuda` for a CPU-only build) and \
-     approve it at a terminal with `imperium runtime ncm use <path to ncm-server>`, which also \
-     records whether the build has CUDA and sets runtime.ncm.custom_path";
+/// What to do when no `cursus-server` is approved.
+pub const HOW_TO_INSTALL: &str = concat!(
+    "cursus-server is not installed: there are no release builds yet, so build it yourself in \
+     Imperium-Models models/cursus (`cargo build --release -p cursus-server --features cuda` for \
+     an NVIDIA GPU, or without `--features cuda` for a CPU-only build) and approve it at a \
+     terminal with `",
+    runtime_command!(),
+    " use <path to cursus-server>`, which also records whether the build has CUDA and sets \
+     runtime.cursus.custom_path"
+);
 
-/// Longest `ncm-server --version` may take.
+/// Longest `cursus-server --version` may take.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// `<data>/runtimes/ncm-server`.
+/// `<data>/runtimes/cursus-server`.
 pub fn runtime_dir(data_dir: &Path) -> PathBuf {
-    data_dir.join("runtimes").join("ncm-server")
+    data_dir.join("runtimes").join("cursus-server")
 }
 
 /// The executable's file name on this platform.
 pub fn exe_name() -> &'static str {
     if cfg!(windows) {
-        "ncm-server.exe"
+        "cursus-server.exe"
     } else {
-        "ncm-server"
+        "cursus-server"
     }
 }
 
@@ -142,7 +158,7 @@ pub fn temp_folders() -> Vec<PathBuf> {
 pub fn inspect(path: &Path, forbidden: &[PathBuf]) -> Result<Candidate, String> {
     if !path.is_absolute() {
         return Err(format!(
-            "{} is not an absolute path; name the ncm-server you built by its full path",
+            "{} is not an absolute path; name the cursus-server you built by its full path",
             path.display()
         ));
     }
@@ -162,7 +178,7 @@ pub fn inspect(path: &Path, forbidden: &[PathBuf]) -> Result<Candidate, String> 
         let root = fs::canonicalize(root).unwrap_or_else(|_| root.clone());
         if canonical.starts_with(&root) || path.starts_with(&root) {
             return Err(format!(
-                "{} is inside {}, a folder agents can write to; build ncm-server somewhere \
+                "{} is inside {}, a folder agents can write to; build cursus-server somewhere \
                  else (or copy it out) and approve that file",
                 path.display(),
                 root.display()
@@ -223,18 +239,18 @@ pub fn approve(
 /// folder in use stays (on Windows the delete fails while a server runs from it; on Linux a
 /// process whose executable or working directory is in the folder keeps it; elsewhere nothing
 /// can tell, so it stays). Only folders named like a SHA-256 are touched, and nothing is pruned
-/// when `runtimes/ncm-server` or its `user` folder is a link, junction or anything but a real
+/// when `runtimes/cursus-server` or its `user` folder is a link, junction or anything but a real
 /// folder, since the deletes would land in the link's target.
 fn prune_stale_copies(data_dir: &Path, keep: &str) {
     let runtime = runtime_dir(data_dir);
     let root = runtime.join("user");
-    // The ancestors of `runtimes` (the data folder) are trusted: only `runtimes/ncm-server` and
+    // The ancestors of `runtimes` (the data folder) are trusted: only `runtimes/cursus-server` and
     // `user` are checked, as agents cannot write above them.
     for folder in [&runtime, &root] {
         if !is_real_folder(folder) {
             tracing::warn!(
                 folder = %folder.display(),
-                "not pruning old ncm-server copies: this is a link or not a folder"
+                "not pruning old cursus-server copies: this is a link or not a folder"
             );
             return;
         }
@@ -375,7 +391,7 @@ pub fn probe(program: &Path, dir: &Path) -> Probe {
         .stderr(Stdio::null())
         .env_clear()
         .envs(crate::backend::allowed_env(
-            crate::backend::NCM_ENV,
+            crate::backend::CURSUS_ENV,
             std::env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value))),
             cfg!(windows),
         ));
@@ -412,7 +428,7 @@ pub fn probe(program: &Path, dir: &Path) -> Probe {
 }
 
 /// Whether a `--version` line names the build's backends: `cuda` among its words says CUDA, a
-/// `cpu`-only list says none; `ncm-server 0.0.0` (today's output) says nothing.
+/// `cpu`-only list says none; `cursus-server 0.0.0` (today's output) says nothing.
 pub fn cuda_in_version(version: &str) -> Option<bool> {
     let lower = version.to_ascii_lowercase();
     let words: Vec<&str> = lower
@@ -438,13 +454,13 @@ pub fn approved(data_dir: &Path) -> Result<Option<Approval>, String> {
     };
     let approval: Approval = serde_json::from_str(&text).map_err(|error| {
         format!(
-            "{} is damaged ({error}); approve ncm-server again",
+            "{} is damaged ({error}); approve cursus-server again",
             record.display()
         )
     })?;
     if !is_sha256(&approval.sha256) {
         return Err(format!(
-            "{} names no valid SHA-256; approve ncm-server again",
+            "{} names no valid SHA-256; approve cursus-server again",
             record.display()
         ));
     }
@@ -456,7 +472,7 @@ pub fn approved_cuda(data_dir: &Path) -> bool {
     match approved(data_dir) {
         Ok(Some(approval)) => approval.cuda,
         Ok(None) => matches!(
-            crate::ncm_release::installed(data_dir),
+            crate::cursus_release::installed(data_dir),
             Ok(Some(release)) if release.cuda
         ),
         Err(_) => false,
@@ -507,19 +523,19 @@ impl Verified {
 pub fn verify(data_dir: &Path) -> Result<Verified, String> {
     // A build the user approved comes before an installed release.
     let Some(approval) = approved(data_dir)? else {
-        return crate::ncm_release::verify(data_dir)?.ok_or_else(|| HOW_TO_INSTALL.to_string());
+        return crate::cursus_release::verify(data_dir)?.ok_or_else(|| HOW_TO_INSTALL.to_string());
     };
     let dir = copy_dir(data_dir, &approval.sha256);
     let program = dir.join(exe_name());
     let again = || {
         format!(
-            "approve it again with `imperium runtime ncm use {}`",
+            "approve it again with `{RUNTIME_COMMAND} use {}`",
             approval.source.display()
         )
     };
     let entries = fs::read_dir(&dir).map_err(|_| {
         format!(
-            "the approved ncm-server copy {} is missing; {}",
+            "the approved cursus-server copy {} is missing; {}",
             program.display(),
             again()
         )
@@ -528,7 +544,7 @@ pub fn verify(data_dir: &Path) -> Result<Verified, String> {
         let entry = entry.map_err(|error| format!("{}: {error}", dir.display()))?;
         if entry.file_name() != exe_name() {
             return Err(format!(
-                "{} holds {}, which Imperium did not put there; ncm-server is not run from it \
+                "{} holds {}, which Imperium did not put there; cursus-server is not run from it \
                  until you {}",
                 dir.display(),
                 entry.file_name().to_string_lossy(),
@@ -538,7 +554,7 @@ pub fn verify(data_dir: &Path) -> Result<Verified, String> {
     }
     let meta = fs::symlink_metadata(&program).map_err(|_| {
         format!(
-            "the approved ncm-server copy {} is missing; {}",
+            "the approved cursus-server copy {} is missing; {}",
             program.display(),
             again()
         )
@@ -551,8 +567,8 @@ pub fn verify(data_dir: &Path) -> Result<Verified, String> {
     let (_, sha256) = hash(&mut held).map_err(|error| format!("{}: {error}", program.display()))?;
     if sha256 != approval.sha256 {
         return Err(format!(
-            "the approved ncm-server copy {} has changed since you approved it (SHA-256 {sha256}, \
-             approved {}); it is not run. Approve a build again with `imperium runtime ncm use \
+            "the approved cursus-server copy {} has changed since you approved it (SHA-256 {sha256}, \
+             approved {}); it is not run. Approve a build again with `{RUNTIME_COMMAND} use \
              <path>`",
             program.display(),
             approval.sha256
@@ -651,18 +667,18 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let error = verify(data.path()).unwrap_err();
         assert!(
-            error.contains("cargo build --release -p ncm-server"),
+            error.contains("cargo build --release -p cursus-server"),
             "{error}"
         );
         assert!(error.contains("--features cuda"), "{error}");
-        assert!(error.contains("imperium runtime ncm use"), "{error}");
+        assert!(error.contains(&format!("{RUNTIME_COMMAND} use")), "{error}");
     }
 
     #[test]
     fn paths_that_are_relative_links_folders_or_in_agent_folders_are_refused() {
         let root = tempfile::tempdir().unwrap();
         let binary = build(&root.path().join("build"), b"server");
-        assert!(inspect(Path::new("ncm-server"), &[]).is_err());
+        assert!(inspect(Path::new("cursus-server"), &[]).is_err());
         assert!(inspect(root.path(), &[]).is_err());
         let error = inspect(&binary, &[root.path().to_path_buf()]).unwrap_err();
         assert!(error.contains("agents can write to"), "{error}");
@@ -696,9 +712,9 @@ mod tests {
         fs::write(source_dir.path().join("cudart64_13.dll"), b"planted").unwrap();
         let candidate = inspect(&binary, &[]).unwrap();
         let ran = Mutex::new(Vec::new());
-        let approval = approve_with(data.path(), &candidate, "ncm-server 0.0.0", &ran).unwrap();
+        let approval = approve_with(data.path(), &candidate, "cursus-server 0.0.0", &ran).unwrap();
         assert_eq!(approval.source, binary);
-        assert_eq!(approval.version.as_deref(), Some("ncm-server 0.0.0"));
+        assert_eq!(approval.version.as_deref(), Some("cursus-server 0.0.0"));
 
         let verified = verify(data.path()).unwrap();
         assert_eq!(verified.dir, copy_dir(data.path(), &candidate.sha256));
@@ -763,10 +779,10 @@ mod tests {
 
     #[test]
     fn whether_the_build_has_cuda_comes_from_its_version_or_the_user() {
-        assert_eq!(cuda_in_version("ncm-server 0.0.0"), None);
-        assert_eq!(cuda_in_version("ncm-server 0.1.0 (cuda)"), Some(true));
+        assert_eq!(cuda_in_version("cursus-server 0.0.0"), None);
+        assert_eq!(cuda_in_version("cursus-server 0.1.0 (cuda)"), Some(true));
         assert_eq!(
-            cuda_in_version("ncm-server 0.1.0 backends: cpu"),
+            cuda_in_version("cursus-server 0.1.0 backends: cpu"),
             Some(false)
         );
         let data = tempfile::tempdir().unwrap();
@@ -780,7 +796,7 @@ mod tests {
             1,
             Verdict::User,
             |_, _| Probe {
-                version: Some("ncm-server 0.0.0".into()),
+                version: Some("cursus-server 0.0.0".into()),
                 cuda: None,
             },
             |version| {
@@ -790,12 +806,15 @@ mod tests {
         )
         .unwrap();
         assert!(approval.cuda);
-        assert_eq!(asked.lock().unwrap().as_deref(), Some("ncm-server 0.0.0"));
+        assert_eq!(
+            asked.lock().unwrap().as_deref(),
+            Some("cursus-server 0.0.0")
+        );
         assert!(approved_cuda(data.path()));
         let said = approve_with(
             data.path(),
             &candidate,
-            "ncm-server 0.1.0 cpu",
+            "cursus-server 0.1.0 cpu",
             &Mutex::new(Vec::new()),
         )
         .unwrap();
@@ -881,7 +900,7 @@ mod tests {
         let source_dir = tempfile::tempdir().unwrap();
         let ran = Mutex::new(Vec::new());
         let first = inspect(&build(source_dir.path(), b"first build"), &[]).unwrap();
-        approve_with(data.path(), &first, "ncm-server 0.0.0", &ran).unwrap();
+        approve_with(data.path(), &first, "cursus-server 0.0.0", &ran).unwrap();
         let first_dir = copy_dir(data.path(), &first.sha256);
         assert!(first_dir.is_dir());
         // Something Imperium did not make is left alone.
@@ -889,7 +908,7 @@ mod tests {
         fs::create_dir_all(&other).unwrap();
 
         let second = inspect(&build(source_dir.path(), b"second build"), &[]).unwrap();
-        approve_with(data.path(), &second, "ncm-server 0.0.0", &ran).unwrap();
+        approve_with(data.path(), &second, "cursus-server 0.0.0", &ran).unwrap();
         assert!(!first_dir.exists());
         assert!(copy_dir(data.path(), &second.sha256).is_dir());
         assert!(other.is_dir());
@@ -938,7 +957,7 @@ mod tests {
         let source_dir = tempfile::tempdir().unwrap();
         let build = inspect(&build(source_dir.path(), b"a build"), &[]).unwrap();
         // The copy itself lands in the target; only the prune must leave the stale folder.
-        approve_with(data.path(), &build, "ncm-server 0.0.0", &ran).unwrap();
+        approve_with(data.path(), &build, "cursus-server 0.0.0", &ran).unwrap();
         assert!(victim.join("keep.txt").is_file());
     }
 
@@ -969,10 +988,10 @@ mod tests {
         let source_dir = tempfile::tempdir().unwrap();
         let ran = Mutex::new(Vec::new());
         let first = inspect(&build(source_dir.path(), b"first build"), &[]).unwrap();
-        approve_with(data.path(), &first, "ncm-server 0.0.0", &ran).unwrap();
+        approve_with(data.path(), &first, "cursus-server 0.0.0", &ran).unwrap();
         let running = verify(data.path()).unwrap();
         let second = inspect(&build(source_dir.path(), b"second build"), &[]).unwrap();
-        approve_with(data.path(), &second, "ncm-server 0.0.0", &ran).unwrap();
+        approve_with(data.path(), &second, "cursus-server 0.0.0", &ran).unwrap();
         assert!(running.program.is_file());
     }
 
@@ -987,7 +1006,7 @@ mod tests {
             .or_else(|_| fs::read("/usr/bin/true"))
             .unwrap();
         let candidate = inspect(&build(source_dir.path(), &body), &[]).unwrap();
-        approve_with(data.path(), &candidate, "ncm-server 0.0.0", &ran).unwrap();
+        approve_with(data.path(), &candidate, "cursus-server 0.0.0", &ran).unwrap();
         let verified = verify(data.path()).unwrap();
         let exec = verified.exec_path();
         let descriptors = format!("/proc/{}/fd/", std::process::id());

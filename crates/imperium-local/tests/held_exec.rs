@@ -1,4 +1,4 @@
-//! The approved `ncm-server` runs through the handle it was hashed through. A Linux cap unit execs
+//! The approved `cursus-server` runs through the handle it was hashed through. A Linux cap unit execs
 //! its launcher first, which closes that close-on-exec handle, so the path to execute must still
 //! name the file afterwards. Its own `main` plays the launcher, as the daemon's `limit` does.
 
@@ -18,7 +18,7 @@ fn main() {}
 fn a_held_descriptor_program_runs_through_a_unit() {
     use imperium_limits::{Caps, Class, Config, Ending, Launcher, Limits, UnitSpec};
     use imperium_local::caller::Verdict;
-    use imperium_local::ncm_runtime::{Probe, approve, exe_name, inspect, verify};
+    use imperium_local::cursus_runtime::{Probe, approve, exe_name, inspect, verify};
 
     let data = tempfile::tempdir().expect("data");
     let source = tempfile::tempdir().expect("source");
@@ -33,7 +33,7 @@ fn a_held_descriptor_program_runs_through_a_unit() {
         1,
         Verdict::User,
         |_, _| Probe {
-            version: Some("ncm-server 0.0.0".into()),
+            version: Some("cursus-server 0.0.0".into()),
             cuda: Some(false),
         },
         |_| Ok(false),

@@ -30,7 +30,7 @@ Effects to confirm
 - `runtime.llamacpp.context`, `initial_pool`, `parallel`, `cache_type`, `idle_unload_s`, `gpu_rebalance`, `ram_headroom_mb`, `extra_args`: change, restart the daemon, load a model (MOD-02 Test) and read the effective values in the model configuration dialog (MOD-04) and `imperium models config`.
 - `runtime.llamacpp.max_thinking_tokens`: set it to 200, restart the daemon and ask a local thinking model something hard. Expected: the reasoning stops, a notice names the effort, the limit used and what to raise, and the answer follows in the same turn. At Max effort the same question may think for 800 tokens. Set it to 0: the model thinks until its reply limit, at every effort.
 - `runtime.vllm.*`: `command`, `version`, `docker_image`, `wsl_distro`, `max_gpu_memory_utilization`, `extra_args` take effect at the next `imperium runtime vllm setup` or serve.
-- `runtime.ncm.*`: `custom_path` is set with `imperium runtime ncm use <path>`, `device`, `context`, `extra_args`.
+- `runtime.cursus.*`: `custom_path` is set with `imperium runtime ncm use <path>`, `device`, `context`, `extra_args`.
 
 Settings in this journey
 
@@ -58,10 +58,10 @@ Settings in this journey
 | `runtime.vllm.version` | vLLM version | text | The vLLM release the managed environment installs (imperium runtime vllm setup); empty is the one Imperium pins. | user only |
 | `runtime.vllm.docker_image` | vLLM Docker image | text | The Docker image the managed environment pulls (imperium runtime vllm setup --docker); empty is the one Imperium pins. | user only |
 | `runtime.vllm.wsl_distro` | vLLM WSL distribution | text | On Windows, the WSL2 distribution vLLM runs in (imperium runtime vllm setup --wsl); empty is WSL's default distribution. | user only |
-| `runtime.ncm.custom_path` | ncm-server | text (typed path, no picker) | The ncm-server you built (cargo build --release -p ncm-server --features cuda in Imperium-Models models/ncm), for Princeps (ncm:) models. Set it with imperium runtime ncm use <path> at a terminal, which shows its SHA-256 without running it and, once you confirm, copies it into Imperium's data folder and records whether it has CUDA; that copy is what runs. There are no ncm-server releases yet, and none is looked for on PATH. | user only |
-| `runtime.ncm.device` | NCM device | select | auto, cuda, cpu | user only |
-| `runtime.ncm.context` | NCM context per call | text | Most tokens one call to an NCM model may use: auto (the model's ceiling, capped to what fits) or a number of tokens. Default 32768: prefill, not memory, is what a long context costs. | user only |
-| `runtime.ncm.extra_args` | Extra ncm-server arguments | list, one per line | Arguments added to every ncm-server. --host and --port are refused: it always listens on 127.0.0.1. | user only |
+| `runtime.cursus.custom_path` | ncm-server | text (typed path, no picker) | The ncm-server you built (cargo build --release -p ncm-server --features cuda in Imperium-Models models/ncm), for Princeps (cursus:) models. Set it with imperium runtime ncm use <path> at a terminal, which shows its SHA-256 without running it and, once you confirm, copies it into Imperium's data folder and records whether it has CUDA; that copy is what runs. There are no ncm-server releases yet, and none is looked for on PATH. | user only |
+| `runtime.cursus.device` | Cursus device | select | auto, cuda, cpu | user only |
+| `runtime.cursus.context` | Cursus context per call | text | Most tokens one call to a Cursus model may use: auto (the model's ceiling, capped to what fits) or a number of tokens. Default 32768: prefill, not memory, is what a long context costs. | user only |
+| `runtime.cursus.extra_args` | Extra ncm-server arguments | list, one per line | Arguments added to every ncm-server. --host and --port are refused: it always listens on 127.0.0.1. | user only |
 
 Success criteria
 

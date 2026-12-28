@@ -278,6 +278,27 @@ pub fn tight_budget() -> Untrusted<Str> {
   show(consul(PLAN, Kind.plan, "Goal: Move the report data with no data loss.", sources: SOURCES) with { budget: { tokens: 1000000, model_calls: 3 } })
 }
 
+/// A review that samples the warrant check (`sample_methods`).
+pub fn sampled_warrant() -> Untrusted<Str> {
+  show(consul(PLAN, Kind.plan, "Goal: Move the report data with no data loss.", sources: SOURCES, sample: [CriticMethod.warrant]))
+}
+
+/// The warrant check alone, sampled, with room for three model calls: the examples' embedding takes
+/// one, so the third sample finds the budget spent.
+pub fn sampled_warrant_on_a_spent_budget() -> Untrusted<Str> {
+  show(consul(PLAN, Kind.plan, "Goal: Move the report data with no data loss.", sources: SOURCES, only: [CriticMethod.warrant], sample: [CriticMethod.warrant]) with { budget: { tokens: 1000000, model_calls: 3 } })
+}
+
+/// The same budget with no sampling: one call, and room to spare.
+pub fn warrant_on_the_same_budget() -> Untrusted<Str> {
+  show(consul(PLAN, Kind.plan, "Goal: Move the report data with no data loss.", sources: SOURCES, only: [CriticMethod.warrant]) with { budget: { tokens: 1000000, model_calls: 3 } })
+}
+
+/// The same sampled check with room for every sample and its verify calls.
+pub fn sampled_warrant_with_room() -> Untrusted<Str> {
+  show(consul(PLAN, Kind.plan, "Goal: Move the report data with no data loss.", sources: SOURCES, only: [CriticMethod.warrant], sample: [CriticMethod.warrant]) with { budget: { tokens: 1000000, model_calls: 10 } })
+}
+
 pub fn clean_plan_no_persona() -> Untrusted<Str> {
   show(consul(PLAN, Kind.plan, "Goal: Move the report data with no data loss.", sources: SOURCES, persona: false))
 }

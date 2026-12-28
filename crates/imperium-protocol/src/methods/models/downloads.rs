@@ -44,7 +44,7 @@ pub struct HfFilesResult {
 pub struct HfVariant {
     /// The quantisation, such as `Q4_K_M`, or `safetensors`.
     pub name: String,
-    #[ts(type = "\"llamacpp\" | \"vllm\" | \"ncm\"")]
+    #[ts(type = "\"llamacpp\" | \"vllm\" | \"cursus\"")]
     pub runtime: String,
     /// The id the model will have in `models.local`.
     pub model_id: String,

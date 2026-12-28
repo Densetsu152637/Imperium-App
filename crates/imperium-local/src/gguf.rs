@@ -80,9 +80,9 @@ pub struct GgufInfo {
     pub vocab_size: Option<u64>,
     /// What the model card fields of the header say (`general.*`), for the model's card.
     pub about: About,
-    /// The shape of an NCM weight file ([`crate::ncm`]), read from its `ncm_config`.
-    pub ncm: Option<crate::ncm::NcmShape>,
-    /// Why the model is listed but cannot load (an NCM header too large to read, a number out
+    /// The shape of a Cursus weight file ([`crate::cursus`]), read from its `cursus_config`.
+    pub cursus: Option<crate::cursus::CursusShape>,
+    /// Why the model is listed but cannot load (a Cursus header too large to read, a number out
     /// of range, no `tokenizer.json`; for a GGUF file, a llama.cpp too old for it, which the
     /// supervisor puts here), shown with it; `None` when nothing stops it.
     pub load_problem: Option<String>,

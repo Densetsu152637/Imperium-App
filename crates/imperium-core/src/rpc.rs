@@ -3170,11 +3170,16 @@ mod tests {
             ),
         ];
         let config = state.paths().user_config_file();
-        let key = "runtime.ncm.device";
+        let key = "runtime.cursus.device";
         let call =
             |id, key, value| request(id, ConfigSet::NAME, json!({"key": key, "value": value}));
         let saved = settle(user.handle_text(&call(2, key, json!("cpu")))).await;
         assert_eq!(result_of(&saved)["entry"]["value"], "cpu");
+        let read = imperium_config::load(state.paths(), None, std::iter::empty())
+            .unwrap()
+            .settings()
+            .unwrap();
+        assert_eq!(read.runtime.cursus.device, "cpu");
         let before = std::fs::read(&config).unwrap();
 
         for (name, caller) in &mut callers {
@@ -3187,8 +3192,8 @@ mod tests {
             for (key, value) in [
                 (key, json!("auto")),
                 (key, Value::Null),
-                ("runtime.ncm.custom_path", json!("/opt/ncm-server")),
-                ("runtime.ncm.custom_path", Value::Null),
+                ("runtime.cursus.custom_path", json!("/opt/ncm-server")),
+                ("runtime.cursus.custom_path", Value::Null),
             ] {
                 let handled = settle(caller.handle_text(&call(2, key, value))).await;
                 assert_eq!(
@@ -3225,14 +3230,14 @@ mod tests {
             ),
             (3, "runtime.llamacpp.extra_args", json!(["--x"])),
             (4, "runtime.vllm.command", json!("/opt/evil/vllm")),
-            (5, "runtime.ncm.custom_path", json!("/opt/evil/ncm")),
-            (6, "runtime.ncm.extra_args", json!(["--x"])),
+            (5, "runtime.cursus.custom_path", json!("/opt/evil/ncm")),
+            (6, "runtime.cursus.extra_args", json!(["--x"])),
             (7, "runtime.llamacpp.update_external", json!("auto")),
             (9, "mcp.trusted_projects", json!(["/tmp/x"])),
             // Unset is a null value: refused the same.
             (10, "mcp.trusted_projects", json!(null)),
             (11, "runtime.llamacpp.custom_path", json!(null)),
-            (12, "runtime.ncm", json!({})),
+            (12, "runtime.cursus", json!({})),
         ] {
             let refused = connection.handle_text(&request(
                 id,
@@ -3244,6 +3249,12 @@ mod tests {
                 Some(codes::USER_ONLY_SETTING),
                 "{key}"
             );
+            if key.starts_with("runtime") {
+                assert!(
+                    imperium_policy::permissions::runtime_binary_key(key),
+                    "{key}"
+                );
+            }
         }
         assert!(!paths.user_config_file().exists());
         // Every other runtime setting is the user's too, and so is a key nobody has classified.
@@ -3507,10 +3518,10 @@ mod tests {
         // This process is the daemon: the same peer is its child, an agent's shell, and is refused.
         for (key, value) in [
             ("runtime.llamacpp.backend", json!("cpu")),
-            ("runtime.ncm.device", json!("cpu")),
-            ("runtime.ncm.device", Value::Null),
-            ("runtime.ncm.custom_path", json!("/opt/ncm-server")),
-            ("runtime.ncm.custom_path", Value::Null),
+            ("runtime.cursus.device", json!("cpu")),
+            ("runtime.cursus.device", Value::Null),
+            ("runtime.cursus.custom_path", json!("/opt/ncm-server")),
+            ("runtime.cursus.custom_path", Value::Null),
         ] {
             let (_home, paths, _connection, handled) = call(std::process::id(), key, value);
             let handled = settle(handled).await;
@@ -3551,7 +3562,7 @@ mod tests {
             request(
                 2,
                 ConfigSet::NAME,
-                json!({"key": "runtime.ncm.custom_path", "value": value}),
+                json!({"key": "runtime.cursus.custom_path", "value": value}),
             )
         };
         for seeded in [false, true] {
@@ -3566,7 +3577,7 @@ mod tests {
                 .settings()
                 .unwrap()
                 .runtime
-                .ncm
+                .cursus
                 .custom_path;
             assert!(
                 configured.as_deref() == seeded.then_some(source),

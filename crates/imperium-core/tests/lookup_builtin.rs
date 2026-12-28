@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use imperium_core::lookup_packs::{
-    Installer, Lock, PackSource, Reply, mark_verified, remove, served, view,
+    Hashed, Installer, Lock, PackSource, Reply, Stamp, remove, served, view,
 };
 use reqwest::Url;
 use sha2::{Digest, Sha256};
@@ -213,20 +213,98 @@ fn the_hash_is_asked_for_when_the_marker_no_longer_vouches() {
     let home = tempfile::tempdir().unwrap();
     let lock = lock(&[entry("core", "core", "built", false)]);
     install(home.path(), &lock, &Fake::default(), &[], 1 << 30, 1 << 30).unwrap();
+    let path = home.path().join("lookup/packs/core/1/pack.db");
+    let hashed = Hashed::new();
     let now = SystemTime::now();
-    let hash = |after_update, now| {
-        served(home.path(), &lock, after_update, now)[0]
-            .sha256
-            .clone()
+    let hash = |now| served(home.path(), &lock, &hashed, now)[0].sha256.clone();
+    let record = || hashed.record(&path, Stamp::of(&path).unwrap(), &sha(PACK), now);
+    let set_time = |time| {
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(time).unwrap();
     };
-    assert_eq!(hash(false, now), None);
-    assert_eq!(hash(true, now), Some(sha(PACK)));
-    let week = now + Duration::from_secs(8 * 24 * 60 * 60);
-    assert_eq!(hash(false, week), Some(sha(PACK)));
-    std::fs::write(home.path().join("lookup/packs/core/1/pack.db"), b"changed").unwrap();
-    assert_eq!(hash(false, now), Some(sha(PACK)));
-    mark_verified(home.path(), "core", now).unwrap();
-    assert_eq!(hash(false, now), None);
+    assert_eq!(hash(now), Some(sha(PACK)));
+    record();
+    assert_eq!(hash(now), None);
+    let day = Duration::from_secs(24 * 60 * 60);
+    assert_eq!(hash(now + day * 8), Some(sha(PACK)));
+    set_time(now - day);
+    assert_eq!(hash(now), Some(sha(PACK)));
+    record();
+    assert_eq!(hash(now), None);
+    std::fs::write(&path, b"changed").unwrap();
+    set_time(now - day);
+    assert_eq!(hash(now), Some(sha(PACK)));
+}
+
+#[test]
+fn a_pack_and_its_marker_swapped_together_are_checked_against_the_lock() {
+    let home = tempfile::tempdir().unwrap();
+    let lock = lock(&[entry("core", "core", "built", false)]);
+    install(home.path(), &lock, &Fake::default(), &[], 1 << 30, 1 << 30).unwrap();
+    let path = home.path().join("lookup/packs/core/1/pack.db");
+    let swapped = b"other bytes";
+    std::fs::write(&path, swapped).unwrap();
+    let now = SystemTime::now();
+    let seconds = |time: SystemTime| {
+        time.duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let meta = std::fs::metadata(&path).unwrap();
+    let marker = serde_json::json!({"packs": {"core": {
+        "version": "1",
+        "sha256": sha(swapped),
+        "size": meta.len(),
+        "modified": seconds(meta.modified().unwrap()),
+        "hashed_at": seconds(now),
+    }}});
+    std::fs::write(home.path().join("lookup/state.json"), marker.to_string()).unwrap();
+    let packs = served(home.path(), &lock, &Hashed::new(), now);
+    assert_eq!(packs[0].sha256, Some(sha(PACK)));
+}
+
+#[test]
+fn the_state_file_keeps_its_fields_and_an_earlier_one_still_reads() {
+    let home = tempfile::tempdir().unwrap();
+    let lock = lock(&[
+        entry("core", "core", "built", false),
+        entry("other", "core", "built", false),
+    ]);
+    let folder = home.path().join("lookup/packs/core/1");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("pack.db"), PACK).unwrap();
+    let earlier = format!(
+        "{{\n  \"packs\": {{\n    \"core\": {{\n      \"version\": \"1\",\n      \
+         \"sha256\": \"{}\",\n      \"size\": {},\n      \"modified\": 1,\n      \
+         \"hashed_at\": 2\n    }}\n  }},\n  \"removed\": [\n    \"other\"\n  ]\n}}",
+        sha(PACK),
+        PACK.len(),
+    );
+    let state = home.path().join("lookup/state.json");
+    std::fs::write(&state, earlier).unwrap();
+    assert_eq!(installed(home.path(), &lock), ["core"]);
+
+    install(
+        home.path(),
+        &lock,
+        &Fake::default(),
+        &["other"],
+        1 << 30,
+        1 << 30,
+    )
+    .unwrap();
+    let written: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
+    assert!(written["removed"].is_array());
+    for name in ["core", "other"] {
+        let marker = written["packs"][name].as_object().unwrap();
+        let mut fields: Vec<&str> = marker.keys().map(String::as_str).collect();
+        fields.sort_unstable();
+        assert_eq!(
+            fields,
+            ["hashed_at", "modified", "sha256", "size", "version"]
+        );
+    }
 }
 
 #[test]

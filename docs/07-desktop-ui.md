@@ -1509,6 +1509,13 @@ click away, never removed.
   (the [model configuration dialog](#model-configuration-dialog-implemented) on its Local models
   page), Connectors, Plugins, the panel editor toggle and Settings are one group of `IconButton`s, each with a tooltip that also shows on keyboard focus. A project layout is marked
   with an accent `Badge`.
+- **Window frame:** *Settings → Appearance → Window frame* is **System** (default) or **Imperium**
+  (`windowFrame`), read before the main window is built, so it applies at the next start. On Windows
+  the system decorations go (the shadow keeps the resize edges) and the title bar ends in minimise,
+  maximise or restore and close; close asks about unsaved files like the system button. On macOS the
+  traffic lights stay over an overlay title bar. Linux offers only System, and detached panel windows
+  always keep the system frame. The bar's empty parts drag the window and double-click maximises it.
+  The snap layout flyout is not offered on the maximise button (Win+Z and drag to an edge remain).
 - **Launch focus:** once the panels have rendered, the app asks for document focus and moves it to
   the app's root element (`useLaunchFocus` in `shared/useWindows.ts`) unless a field already has it,
   so Ctrl+, and Ctrl+K do not need a click first. Only the web view's own focus is requested; if
@@ -2923,8 +2930,7 @@ to the running daemon at once ([04](04-models-and-routing.md#setting-up-models-f
   the system keychain, `models.add_endpoint`). The cards stack in a narrow column and sit side by
   side in a wide one; failures show as `Notice`s.
 - **Local models off by default.** A card at the top of the Local models page holds the *Enabled* switch of
-  `models.local.enabled`. While it is off the card says so, with how to turn them on, and lists the
-  house models (Emperor, Consul) as *off*; the models below carry an *off* badge, their *Use* and
+  `models.local.enabled`. While it is off the card says so, with how to turn them on; the models below carry an *off* badge, their *Use* and
   *Test* buttons are disabled, and setup (*Add folder*, *Download*, the download form) waits for
   the switch. Each model row also has its own *Enabled* switch (*Use this model*), kept while the
   global one is off. The Models panel says the local rows are off, and the new-session view
@@ -3084,17 +3090,17 @@ drawn. Session totals and recent outputs follow.
 ## House models on first run (implemented)
 
 While the user has no model at all (no configured hosted endpoint, no local model found in the
-model folders, no default), the new-session view shows a `.card` above the model setup, titled at `--fs-lg`, suggesting
-Emperor (the root agent and planner, on a base of about 4B) and Consul (its critic and reviewer,
-which checks Emperor's plans and delegated work and can reject them, on a base of about 9B),
-Imperium's own fine-tuned open-weight models, each with a role blurb and an approximate size
-in a `.table` like the model lists (placeholders until the models are published). The catalogue is `apps/desktop/src/models/houseModels.ts`; an entry with no download
-source (both, today) shows a *Not yet available: still in training* badge under its name and has no button. An entry
-with a Hugging Face source gets a *Download* button that runs the same `models.hf_files` and
-`models.download` calls as the Local models page's form. The ghost × icon button dismisses the card for good (the
-`houseModelsDismissed` setting), and it never shows once any model is present. Not built, until
-the models are fully trained: a hardware-based pick of size and quantisation, progress and resume
-on the card, checksum verification, and making the model the default after the download.
+model folders, no default) and local models are on, the new-session view shows the house-model
+card above the model setup. The Local models page shows the same card
+(`models/local/PrincepsCard.tsx`), fed by `models.house`; the desktop code names no model and no
+download source. The card names the offered package and its size, says in one sentence why that
+version fits this computer, lists what is missing, shows downloaded and total size while it
+downloads and offers *Resume* after a failure. Once installed it offers *Make default* and says
+that the Emperor and Consul profiles then use it too; nothing becomes the default without that
+press. With nothing offered it says in one line that Imperium's own model is still in training,
+with no download button. The ghost × button dismisses the suggestion for good (the
+`houseModelsDismissed` setting); the Local models page still shows the card and offers *Suggest
+again on new sessions*.
 
 ## Model browser (implemented)
 
@@ -3309,7 +3315,9 @@ unchanged. A notice already shown keeps the name it was written with.
 
 Settings, Agents has a "Consul escalation" switch that asks before turning on and writes the
 user's own `escalation.*` keys. A takeover's question and hand-back show in the conversation as
-plain-text notices (the takeover and a skip have the daemon's own notices).
+plain-text notices (the takeover and a skip have the daemon's own notices). A takeover's and a
+critic's replies are also ordinary agent text in the transcript, rendered as Markdown like any
+other.
 
 ### Waiting on you (implemented)
 
