@@ -580,8 +580,10 @@ fn child_pids(parent: i32) -> Vec<i32> {
     list(|buffer, size| unsafe { libc::proc_listchildpids(parent, buffer, size) })
 }
 
-/// The physical footprint of `pid`, or `None` when it cannot be read (the process is gone).
-fn footprint(pid: i32) -> Option<u64> {
+/// The physical footprint of `pid` (`ri_phys_footprint`), or `None` when it cannot be read (the
+/// process is gone).
+#[must_use]
+pub fn footprint(pid: i32) -> Option<u64> {
     let mut info = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
     // SAFETY: `info` is a buffer for exactly the structure the `RUSAGE_INFO_V2` flavour fills.
     let filled =

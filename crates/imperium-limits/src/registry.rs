@@ -4,17 +4,13 @@
 //! dropped [`Unit`](crate::Unit) from stopping (its stop channel is held weakly).
 
 use std::sync::{
-    Arc, Mutex, MutexGuard, PoisonError, Weak,
+    Arc, Mutex, Weak,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use tokio::sync::{mpsc, watch};
 
-use crate::{Class, Ending, Limits, UnitSpec, Usage, backend};
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
+use crate::{Class, Ending, Limits, UnitSpec, Usage, backend, lock};
 
 /// A unit that still has something running.
 #[derive(Clone, Debug)]
