@@ -121,7 +121,7 @@ pub(super) fn git_command(
 }
 
 fn git(args: &[&str], dir: Option<&Path>, hooks: &Path) -> Result<String, UpdateError> {
-    let failed = |why: String| UpdateError::Invalid(why);
+    let failed = UpdateError::Invalid;
     let vars = std::env::vars_os().map(|(name, _)| name);
     let mut child = git_command(args, dir, hooks, vars)
         .spawn()
