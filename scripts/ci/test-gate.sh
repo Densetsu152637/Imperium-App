@@ -48,6 +48,54 @@ expect() {
   echo "ok: $what: $got"
 }
 
+# A leg that never gets a runner leaves the whole needed job `abandoned`, continue-on-error or not: the
+# gate then judges the run's job list, Linux and Windows legs only.
+legs() { # legs <windows leg conclusion, or none>
+  local os result shard
+  for os in ubuntu-22.04 windows-latest macos-latest; do
+    result=success
+    [ "$os" = windows-latest ] && result="$1"
+    [ "$os" = macos-latest ] && result=abandoned
+    [ "$result" != none ] || continue
+    for shard in 1 2; do
+      printf 'rust (%s, %s)\tcompleted\t%s\n' "$os" "$shard" "$result"
+    done
+    printf '%s (%s)\tcompleted\t%s\n' limits "$os" "$result" clippy "$os" "$result" \
+      script-worker "$os" "$result" python-cas "$os" "$result"
+  done
+}
+jobs_file="$(mktemp)"
+trap 'rm -f "$jobs_file"' EXIT
+both='["ubuntu-22.04","windows-latest","macos-latest"]'
+for job in rust limits clippy script-worker python-cas; do
+  for leg in success:pass abandoned:fail failure:fail cancelled:fail skipped:fail none:fail; do
+    legs "${leg%:*}" > "$jobs_file"
+    JOBS_FILE="$jobs_file" expect "$job abandoned, its Windows leg ${leg%:*}" "${leg#*:}" \
+      true false false success "$job=abandoned" "output:rust_os=$both" "output:clippy_os=$both"
+  done
+done
+legs success | grep -v '^rust (windows-latest, 2)' > "$jobs_file"
+JOBS_FILE="$jobs_file" expect "a Windows shard is missing" fail true false false success \
+  rust=abandoned "output:rust_os=$both"
+legs success | grep -v '^rust (ubuntu' > "$jobs_file"
+JOBS_FILE="$jobs_file" expect "the Linux legs are missing" fail true false false success \
+  rust=abandoned "output:rust_os=$both"
+legs success > "$jobs_file"
+JOBS_FILE="$jobs_file" expect "no matrix to compare the legs with" fail true false false success rust=abandoned
+JOBS_FILE="$jobs_file.none" expect "the job list cannot be read" fail true false false success \
+  rust=abandoned "output:rust_os=$both"
+legs success | grep -v macos > "$jobs_file"
+JOBS_FILE="$jobs_file" expect "no macOS leg explains the result" fail true false false success \
+  rust=abandoned "output:rust_os=$both"
+P='presence-e2e / presence'
+printf '%s\tcompleted\t%s\n' "$P e2e (linux)" success "$P check on a headless runner (windows-latest)" success \
+  "$P check on a headless runner (macos-latest)" abandoned > "$jobs_file"
+JOBS_FILE="$jobs_file" expect "the presence test's macOS check abandoned" pass true false false success \
+  presence-e2e=abandoned
+sed -i 's/(windows-latest)\tcompleted\tsuccess/(windows-latest)\tcompleted\tabandoned/' "$jobs_file"
+JOBS_FILE="$jobs_file" expect "the presence test's Windows check abandoned" fail true false false success \
+  presence-e2e=abandoned
+
 expect "code, every job passed" pass true false false success
 expect "code, a heavy job skipped" fail true false false success rust=skipped
 expect "code, a heavy job failed" fail true false false success web=failure

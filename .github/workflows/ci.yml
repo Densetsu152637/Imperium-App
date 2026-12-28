@@ -998,6 +998,9 @@ jobs:
     needs: [detect, docs, workflows, lint, clippy, snapshots, rust, deny, remote-proto-fuzz, script-worker, limits, limits-dbus, confine-24, sandbox-noble, web, web-e2e, python, python-media-models, python-cas, presence-e2e, harnesses, server, source]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1008,6 +1011,10 @@ jobs:
           TRAIN_PUSH: ${{ needs.detect.outputs.train_push }}
           TRAIN_NODE: ${{ startsWith(github.base_ref, 'release/') }}
           SECURITY_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'security') }}
+          # The job list, read when a matrix job's macOS leg kept it from succeeding.
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
         run: bash scripts/ci/gate.sh
       - name: Dependency pins for the release node
         if: needs.detect.outputs.train_light == 'true'

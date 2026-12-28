@@ -96,8 +96,12 @@ into `experimental` only some of them gate (below); on every other event all of 
 the bundle) has `continue-on-error`, so a red one shows on the pull request and no gate fails on it.
 `gate-any-os` leaves macOS legs out altogether, so a green one passes no family either. A main release
 requires the promotion's CI on Linux and Windows and only warns about macOS; a macOS bundle that fails
-there leaves the release without a macOS download. `gate` still waits for every leg of a matrix job,
-so it can report late, never red, because of macOS.
+or whose CI did not pass there, leaves the release without a macOS download, and the release notes
+say so; `publish` requires every Linux and Windows bundle job of the run to have succeeded.
+`continue-on-error` does not cover a leg that never gets a runner: the matrix job's result is then
+`abandoned`. `gate` judges such a job by the run's job list, and passes it only when a macOS leg did
+not succeed and every Linux and Windows leg is there and green. `gate` still waits for every leg of a
+matrix job, so a slow macOS runner makes it report late.
 
 The `rust`, `clippy` and `limits` jobs run on macOS for every pull request that runs the Rust jobs (a
 documentation-only change runs none), with the sandbox and limits suites required there
