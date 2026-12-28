@@ -330,6 +330,14 @@ base-directory rival wins within 20 percent. The `imperium-cli` rows are reporte
 nothing. For the mode of candidate builds, compare the five no-op checks (fixed seconds) and the
 five one-line edits (marginal seconds) with incremental compilation on and off.
 
+A local two-tier verdict service for a head (CI-VERDICT) is **not started**. Its condition is
+receipt runs filling half the available hours (13 a day) or at least 5 red runs a week that a local
+Windows compile or test would have shown, and this timing passing its go rule. So far: one App
+receipt run exists (27.8 minutes); 18 red train runs of 22 to 28 December had a failing Rust check
+that a Windows computer could have shown (an upper bound from
+[the red train runs](ci/red-trains.md), not the baseline count, which has not been made); and
+nothing has been timed.
+
 ### A red release train
 
 A train run is a CI run of a push to `train/**` or of a pull request from `release/*`.
