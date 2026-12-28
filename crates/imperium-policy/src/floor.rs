@@ -846,6 +846,7 @@ fn changes_agents(args: &[String]) -> bool {
         || changes_access(args)
         || widens_agents(args)
         || names_sharing_verb(args)
+        || serves_over_http(args)
     {
         return true;
     }
@@ -1069,6 +1070,18 @@ const SHARING_VERBS: &[(&str, &[&str])] = &[
     ("overlay", &["apply", "drop"]),
     ("memory", &["consolidate"]),
 ];
+
+/// `imperium mcp-serve --http <port>` opens a port that can start agent sessions, so a person
+/// decides each time.
+fn serves_over_http(args: &[String]) -> bool {
+    args.iter()
+        .position(|word| word == "mcp-serve")
+        .is_some_and(|at| {
+            args[at + 1..]
+                .iter()
+                .any(|word| word == "--http" || word.starts_with("--http="))
+        })
+}
 
 /// Whether `args` hold a [`SHARING_VERBS`] group with one of its verbs anywhere after it, so
 /// global options between them do not hide the verb.
@@ -1822,6 +1835,22 @@ mod tests {
     fn secrecy(patterns: &[&str]) -> Secrecy {
         let patterns: Vec<String> = patterns.iter().map(ToString::to_string).collect();
         Secrecy::new(&patterns, &["/work".to_string()], Some("/home/u"), true)
+    }
+
+    #[test]
+    fn serving_mcp_over_http_asks_and_stdio_serving_does_not() {
+        for line in [
+            "imperium mcp-serve --http 8765",
+            "imperium mcp-serve --http=8765",
+            "imperium.exe mcp-serve --tools --http 0",
+            "imperium --remote box mcp-serve --http 8765",
+            "bash -c 'imperium mcp-serve --http 8765'",
+        ] {
+            assert!(dangerous_line(line, 0), "{line} must ask");
+        }
+        for line in ["imperium mcp-serve", "imperium mcp-serve --tools"] {
+            assert!(!dangerous_line(line, 0), "{line} must not ask");
+        }
     }
 
     #[test]
