@@ -266,6 +266,10 @@ async fn code_mode_changes_apply_to_new_sessions_and_a_missing_worker_is_explain
     let id = session.id().to_owned();
     assert!(turn_offers_scripts((session, events), &requests).await);
     set_environment(EnvironmentCodeMode::Off);
+    // The old daemon's process is gone: its journals are released, as its end would.
+    for session in state.sessions() {
+        session.release_journal();
+    }
     drop(user);
     drop(state);
     tokio::time::sleep(Duration::from_millis(100)).await;
