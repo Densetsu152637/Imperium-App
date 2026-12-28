@@ -40,6 +40,8 @@ mod presence;
 #[cfg(feature = "pool-relay")]
 pub(crate) mod relay;
 mod requests;
+#[cfg(feature = "pool-ratio-resume")]
+mod resign;
 mod result;
 mod session;
 mod snapshot;
@@ -51,6 +53,7 @@ pub(crate) use infer::register as register_models;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
@@ -206,6 +209,8 @@ pub struct Pool {
     worker: worker::Worker,
     /// The sessions it runs for the computers that send it work.
     sessions: Arc<session::Sessions>,
+    /// Set by a test only: see [`Pool::ratio_resume_on`].
+    ratio_resume_off: AtomicBool,
     #[cfg(feature = "pool-relay")]
     relay: relay::State,
 }
@@ -245,12 +250,25 @@ impl Pool {
             last_number: Mutex::new(0),
             worker: worker::Worker::default(),
             sessions: Arc::default(),
+            ratio_resume_off: AtomicBool::new(false),
             handoffs: Mutex::default(),
             started: tokio::time::Instant::now(),
             seen: Mutex::new(HashMap::new()),
             reaching: Mutex::new(HashSet::new()),
             address_saves: Mutex::new(AddressSaves::default()),
         })
+    }
+
+    /// Whether an interrupted Ratio run may go on at another worker: the feature
+    /// `pool-ratio-resume`, unless a test turned it off for this pool.
+    pub fn ratio_resume_on(&self) -> bool {
+        cfg!(feature = "pool-ratio-resume") && !self.ratio_resume_off.load(Ordering::Relaxed)
+    }
+
+    /// For tests: [`Pool::ratio_resume_on`] is false from now on, for this pool alone.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn turn_ratio_resume_off(&self) {
+        self.ratio_resume_off.store(true, Ordering::Relaxed);
     }
 
     /// Asks the computer `peer` over its open channel, if there is one for `right`.
