@@ -76,6 +76,7 @@ mod tests {
         let params: <Sample as Method>::Params = 3;
         let result: <Sample as Method>::Result = String::new();
         assert_eq!((params, result.as_str()), (3, ""));
-        assert_eq!(format!("{Sample:?}"), "Sample");
+        let marker = Sample;
+        assert_eq!(format!("{marker:?}"), "Sample");
     }
 }
