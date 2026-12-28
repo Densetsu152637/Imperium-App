@@ -123,7 +123,7 @@ test("suggestions waiting show as a badge", () => {
 const SECTION_CONTROLS: Record<EnvironmentSectionId, { file: string; controls: (string | RegExp)[] }> = {
   general: {
     file: "environments/EnvironmentWindow.tsx",
-    controls: ['label="Name"', "Search icons", 'aria-label="Icon"', /<ColourRow\s+label="Colour"/, 'label="Pet"'],
+    controls: ['label="Name"', "Search icons", 'aria-label="Icon"', "<ColourPicker ", /<ColourRow\s+label="Colour"/, 'label="Pet"'],
   },
   folders: {
     file: "environments/EnvironmentWindow.tsx",
@@ -160,6 +160,8 @@ test("every section lists controls, and each control is rendered by its source",
       assert.ok(found, `${id}: ${file} renders "${control}"`);
     }
   }
+  // The Colour control is the shared colour row, which gives its radio group the label as its accessible name.
+  assert.match(read("components/ColourRow.tsx"), /role="radiogroup" aria-label=\{label\}/);
 });
 
 test("the window is built on the shared modal and asks before discarding", () => {
