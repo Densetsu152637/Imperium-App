@@ -253,9 +253,11 @@ export type ReadResult =
   | { status: "read"; etag: string; view: FileView; modifiedMs: number };
 
 /**
- * Reads the file `path` of `root` in `sessionId`: one read for an image or binary file, and for
- * text up to [`TEXT_CAP_BYTES`] in pages that follow each `next_offset`. A read whose etag is
- * `known` stops at the first page. A file that changes between pages is read again from the
+ * Reads the file `path` of `root` in `sessionId`. The first read names neither `offset` nor
+ * `length`: only that one is the daemon's editable read, which gives a text file of at most 4 MiB
+ * whole, and an image or binary file as ever. Anything else comes as a first page (so does every
+ * text file from an older daemon), and text is then read up to [`TEXT_CAP_BYTES`] in pages that
+ * follow each `next_offset`. A read whose etag is `known` stops at the first read. A file that changes between pages is read again from the
  * start, once; the second attempt is kept whatever happens.
  */
 export async function readFile(
@@ -265,19 +267,19 @@ export async function readFile(
   path: string,
   known: string | null = null,
 ): Promise<ReadResult> {
-  const page = (offset: number): Promise<FileContent> => {
-    const params: FilesReadParams = { session_id: sessionId, root, path, ...(offset > 0 ? { offset } : {}), length: PAGE_BYTES };
+  const read = (offset?: number): Promise<FileContent> => {
+    const params: FilesReadParams = { session_id: sessionId, root, path, ...(offset === undefined ? {} : { offset, length: PAGE_BYTES }) };
     return caller.call<FileContent>("files.read", params);
   };
   for (let attempt = 0; ; attempt += 1) {
-    const first = await page(0);
+    const first = await read();
     if (known !== null && first.etag === known) return { status: "unchanged", etag: known };
     if (first.kind !== "text") return { status: "read", etag: first.etag, view: viewOf(first), modifiedMs: first.modified_ms };
     let text = first.text ?? "";
     let next = first.next_offset;
     let changed = false;
     while (next !== undefined && next < TEXT_CAP_BYTES) {
-      const more = await page(next);
+      const more = await read(next);
       if (more.etag !== first.etag) {
         changed = true;
         break;

@@ -168,6 +168,36 @@ test("a file that changes between pages is read again from the start, once", asy
   assert.deepEqual(offsets, [0, MIB, 0, MIB]);
 });
 
+test("the first read is the editable one: it names neither offset nor length, and later pages name both", async () => {
+  const asked: FilesReadParams[] = [];
+  const older = pages(2 * MIB);
+  const caller: FileCaller = {
+    call: (async (method: Parameters<FileCaller["call"]>[0], params: FilesReadParams) => {
+      asked.push(params);
+      return older.caller.call<FileContent>(method, params);
+    }) as FileCaller["call"],
+  };
+  await readFile(caller, "s1", 0, "a.txt");
+  assert.deepEqual(asked, [
+    { session_id: "s1", root: 0, path: "a.txt" },
+    { session_id: "s1", root: 0, path: "a.txt", offset: MIB, length: PAGE_BYTES },
+  ]);
+});
+
+test("a file the daemon gives whole is one read and stays editable", async () => {
+  let reads = 0;
+  const caller: FileCaller = {
+    call: (async () => {
+      reads += 1;
+      return text("x", { writable: true, hash: "h", file_id: "f" });
+    }) as FileCaller["call"],
+  };
+  const result = await readFile(caller, "s1", 0, "a.txt");
+  assert.ok(result.status === "read" && result.view.kind === "text");
+  assert.equal(result.view.disk.writable, true);
+  assert.equal(reads, 1);
+});
+
 test("an image or binary file is one read", async () => {
   const offsets: number[] = [];
   const caller: FileCaller = {
