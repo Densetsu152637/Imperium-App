@@ -179,6 +179,14 @@ pub struct ModelHouseStatus {
     pub installing: bool,
     /// Why the last install failed.
     pub error: Option<String>,
+    /// Bytes downloaded so far, while installing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub done_bytes: Option<u64>,
+    /// Why this package is the one offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub choice_reason: Option<String>,
 }
 
 /// `models.download`: starts downloading a model from Hugging Face into `models.download_dir`.
@@ -509,4 +517,34 @@ pub struct HfCardResult {
     pub text: String,
     /// The card was longer than 64 KiB and was cut.
     pub truncated: bool,
+}
+
+#[cfg(test)]
+mod house_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_house_status_without_the_new_fields_still_parses() {
+        let old = json!({
+            "name": null, "size_bytes": 0, "unmet": [], "installed": false,
+            "installing": false, "error": null,
+        });
+        let status: ModelHouseStatus = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(
+            (status.done_bytes, status.choice_reason.clone()),
+            (None, None)
+        );
+        assert_eq!(serde_json::to_value(&status).unwrap(), old);
+        let new = ModelHouseStatus {
+            done_bytes: Some(5),
+            choice_reason: Some("fits".into()),
+            ..status
+        };
+        let wire = serde_json::to_value(&new).unwrap();
+        assert_eq!(
+            serde_json::from_value::<ModelHouseStatus>(wire).unwrap(),
+            new
+        );
+    }
 }

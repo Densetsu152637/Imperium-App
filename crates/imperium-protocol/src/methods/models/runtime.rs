@@ -340,3 +340,156 @@ pub struct RuntimeInstallJob {
 /// Notification sent to every client as a runtime pack installs and when it ends. The payload
 /// is a [`RuntimeInstallJob`].
 pub const RUNTIME_INSTALL_PROGRESS: &str = "runtime.install_progress";
+
+/// `runtime.vllm_status`: the managed vLLM install (protocol 0.132).
+#[derive(Debug)]
+pub struct RuntimeVllmStatus;
+
+impl Method for RuntimeVllmStatus {
+    const NAME: &'static str = "runtime.vllm_status";
+    type Params = RuntimeVllmStatusParams;
+    type Result = RuntimeVllmResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RuntimeVllmStatusParams {}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RuntimeVllmResult {
+    /// What Imperium installed, if anything.
+    #[serde(default)]
+    pub managed: Option<RuntimeVllmManaged>,
+    /// What the daemon would start.
+    pub launch: String,
+    pub modes: Vec<RuntimeVllmMode>,
+    pub restart_needed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub job: Option<RuntimeVllmJob>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RuntimeVllmManaged {
+    #[ts(type = "\"venv\" | \"docker\" | \"wsl\"")]
+    pub mode: String,
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub distro: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub size_bytes: Option<u64>,
+    pub present: bool,
+}
+
+/// One way of installing vLLM, and whether this computer takes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RuntimeVllmMode {
+    #[ts(type = "\"venv\" | \"docker\" | \"wsl\"")]
+    pub mode: String,
+    pub allowed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<String>,
+}
+
+/// The install that runs or ran last; also the `runtime.vllm_progress` notification.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RuntimeVllmJob {
+    #[ts(type = "\"running\" | \"done\" | \"failed\"")]
+    pub state: String,
+    pub step: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+
+/// Notification carrying a [`RuntimeVllmJob`].
+pub const RUNTIME_VLLM_PROGRESS: &str = "runtime.vllm_progress";
+
+/// `runtime.vllm_setup`: the user's own call: plan an install, or run the plan shown.
+#[derive(Debug)]
+pub struct RuntimeVllmSetup;
+
+impl Method for RuntimeVllmSetup {
+    const NAME: &'static str = "runtime.vllm_setup";
+    type Params = RuntimeVllmSetupParams;
+    type Result = RuntimeVllmSetupResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RuntimeVllmSetupParams {
+    #[ts(type = "\"venv\" | \"docker\" | \"wsl\"")]
+    pub mode: String,
+    /// Absent or false only returns the plan.
+    #[serde(default)]
+    pub approved: bool,
+    /// The hash of the plan the user was shown; required with `approved`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plan_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RuntimeVllmSetupResult {
+    pub plan: RuntimeVllmPlan,
+    pub started: bool,
+}
+
+/// What an approved setup would do.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RuntimeVllmPlan {
+    #[ts(type = "\"venv\" | \"docker\" | \"wsl\"")]
+    pub mode: String,
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub distro: Option<String>,
+    pub lines: Vec<String>,
+    pub hash: String,
+}
+
+/// `runtime.vllm_remove`: the user's own call: remove the managed install.
+#[derive(Debug)]
+pub struct RuntimeVllmRemove;
+
+impl Method for RuntimeVllmRemove {
+    const NAME: &'static str = "runtime.vllm_remove";
+    type Params = RuntimeVllmRemoveParams;
+    type Result = RuntimeVllmRemoveResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RuntimeVllmRemoveParams {
+    /// Absent or false only says what would go.
+    #[serde(default)]
+    pub approved: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RuntimeVllmRemoveResult {
+    pub would_remove: String,
+    pub removed: bool,
+}

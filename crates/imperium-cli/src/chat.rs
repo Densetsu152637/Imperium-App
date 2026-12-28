@@ -1599,7 +1599,9 @@ impl Chat {
             | SessionEvent::ContextCompacted { .. }
             | SessionEvent::QueueChanged { .. }
             // Nothing sends this yet; a client that shows resolved requests handles it.
-            | SessionEvent::PermissionResolved { .. } => {}
+            | SessionEvent::PermissionResolved { .. }
+            // The answer is shown when the question ends.
+            | SessionEvent::QuestionDelta { .. } => {}
             // A model's words: printed as plain text, control characters dropped.
             SessionEvent::EscalationQuestion(asked) => {
                 println!("\n{tag}Consul asks: {}", plain(&asked.question));

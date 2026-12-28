@@ -7,11 +7,13 @@ use imperium_protocol::methods::{
     Accepted, PoolAudit, PoolAuditParams, PoolAuditResult, PoolDispatchDecide,
     PoolDispatchDecideParams, PoolDispatchPreviewGet, PoolDispatchPreviewParams,
     PoolDispatchPreviewResult, PoolPairAccept, PoolPairAcceptResult, PoolPairBegin,
-    PoolPairBeginResult, PoolPeers, PoolPeersParams, PoolPeersResult, PoolRevoke, PoolRevokeResult,
-    PoolStatus, PoolStatusParams, PoolStatusResult, PoolWorkerEnable, PoolWorkerPause,
-    PoolWorkerStatus, PoolWorkerStatusParams,
+    PoolPairBeginResult, PoolPeers, PoolPeersParams, PoolPeersResult, PoolRelaySet,
+    PoolRelaySetParams, PoolRelayState, PoolRelayStatus, PoolRelayStatusParams, PoolRevoke,
+    PoolRevokeResult, PoolStatus, PoolStatusParams, PoolStatusResult, PoolWorkerEnable,
+    PoolWorkerPause, PoolWorkerStatus, PoolWorkerStatusParams,
 };
 
+use super::access::not_built;
 use super::*;
 use crate::pool::{self, PoolError};
 
@@ -83,6 +85,7 @@ impl Connection {
                 let pool = pool::of(&state).map_err(refused)?;
                 Ok(PoolStatusResult {
                     workers: pool.workers(),
+                    relay: None,
                 })
             }),
             PoolRevoke::NAME => call_later::<PoolRevoke, _>(c.params.take(), c.later, |params| {
@@ -138,6 +141,17 @@ impl Connection {
                     })?;
                 Ok(PoolAuditResult { entries })
             }),
+            // The relay switch is not built yet.
+            PoolRelaySet::NAME => call::<PoolRelaySet>(c.params.take(), |_: PoolRelaySetParams| {
+                self.user_only("turn the pool's relay on or off")?;
+                Err::<PoolRelayState, _>(not_built(PoolRelaySet::NAME))
+            }),
+            PoolRelayStatus::NAME => {
+                call::<PoolRelayStatus>(c.params.take(), |_: PoolRelayStatusParams| {
+                    self.user_only("see the pool's relay switch")?;
+                    Err::<PoolRelayState, _>(not_built(PoolRelayStatus::NAME))
+                })
+            }
             // Nothing queues a preview yet, so none waits and there is none to answer.
             PoolDispatchPreviewGet::NAME => {
                 call::<PoolDispatchPreviewGet>(c.params.take(), |_: PoolDispatchPreviewParams| {
@@ -154,5 +168,65 @@ impl Connection {
             }
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use imperium_config::{Config, Layer, Paths};
+    use imperium_protocol::jsonrpc::Outcome;
+    use imperium_protocol::methods::Method;
+
+    use super::*;
+
+    fn daemon(home: &std::path::Path) -> Arc<DaemonState> {
+        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        DaemonState::new(Paths::under(home), settings, None)
+    }
+
+    #[test]
+    fn the_relay_calls_say_the_user_that_they_are_not_built() {
+        let home = tempfile::tempdir().unwrap();
+        let mut connection = Connection::new(daemon(home.path())).as_desktop_app_for_tests();
+        let mut send = |id: i64, method: &str, params: Value| {
+            let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+            connection
+                .handle_text(&request.to_string())
+                .response
+                .expect("an immediate reply")
+                .outcome
+        };
+        send(
+            1,
+            Handshake::NAME,
+            json!({
+                "client": {"name": "test", "version": "0"},
+                "protocol": {"major": PROTOCOL_VERSION.major, "minor": PROTOCOL_VERSION.minor}
+            }),
+        );
+        for (method, params) in [
+            (PoolRelaySet::NAME, json!({"on": true})),
+            (PoolRelayStatus::NAME, json!({})),
+        ] {
+            let Outcome::Error(error) = send(2, method, params) else {
+                panic!("{method} was answered");
+            };
+            assert_eq!(error.code, codes::METHOD_NOT_FOUND, "{method}");
+            assert_eq!(
+                error.message,
+                format!("{method} is not available in this build")
+            );
+        }
+    }
+
+    #[test]
+    fn the_relay_of_one_pool_can_be_left_out_without_touching_another() {
+        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (one, two) = (daemon(one.path()), daemon(two.path()));
+        let (first, second) = (pool::of(&one).unwrap(), pool::of(&two).unwrap());
+        assert_eq!(first.relay_in_this_build(), cfg!(feature = "pool-relay"));
+        first.leave_out_the_relay();
+        assert!(!first.relay_in_this_build());
+        assert_eq!(second.relay_in_this_build(), cfg!(feature = "pool-relay"));
     }
 }

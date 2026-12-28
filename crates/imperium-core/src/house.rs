@@ -48,6 +48,8 @@ pub(crate) fn status(state: &DaemonState) -> ModelHouseStatus {
             .all(|file| dir.join(&file.name).is_file()),
         installing,
         error,
+        done_bytes: None,
+        choice_reason: None,
     }
 }
 

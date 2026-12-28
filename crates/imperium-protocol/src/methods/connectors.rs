@@ -102,6 +102,42 @@ pub struct McpServerConfig {
     /// The catalogue entry it was added from.
     #[serde(default)]
     pub catalog: Option<String>,
+    /// The OAuth client registered with a remote server by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub oauth: Option<McpOAuthConfig>,
+}
+
+/// An OAuth client of one server.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct McpOAuthConfig {
+    pub client_id: String,
+    /// Whether a client secret is stored; the daemon never sends the secret.
+    #[serde(default)]
+    pub client_secret_set: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub callback_port: Option<u16>,
+    /// For saving only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub client_secret: Option<String>,
+}
+
+/// The secret is never written to a log.
+impl std::fmt::Debug for McpOAuthConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpOAuthConfig")
+            .field("client_id", &self.client_id)
+            .field("client_secret_set", &self.client_secret_set)
+            .field("callback_port", &self.callback_port)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
 }
 
 fn present_limits<'de, D: serde::Deserializer<'de>>(
@@ -143,6 +179,10 @@ pub struct McpStatus {
     #[serde(default)]
     #[ts(type = "\"signed_in\" | \"signing_in\" | \"needs_sign_in\" | null")]
     pub sign_in: Option<String>,
+    /// The scope the server asked for that the sign-in does not have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub needs_scope: Option<String>,
 }
 
 /// A plugin folder (Claude Code layout).
@@ -477,5 +517,49 @@ mod limits_tests {
             let encoded = serde_json::to_value(config).unwrap();
             assert_eq!(encoded.get("limits"), value.get("limits"));
         }
+    }
+}
+
+#[cfg(test)]
+mod oauth_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_server_shape_without_oauth_still_parses_and_the_secret_stays_out_of_debug() {
+        let old: McpServerConfig =
+            serde_json::from_value(json!({"url": "https://example.test/mcp"})).unwrap();
+        assert_eq!(old.oauth, None);
+        assert!(serde_json::to_value(&old).unwrap().get("oauth").is_none());
+        let status: McpStatus = serde_json::from_value(json!({
+            "state": "untested", "tools": [], "error": null, "checked_at": null,
+            "missing_secrets": [], "sign_in": null,
+        }))
+        .unwrap();
+        assert_eq!(status.needs_scope, None);
+        assert!(
+            serde_json::to_value(&status)
+                .unwrap()
+                .get("needs_scope")
+                .is_none()
+        );
+
+        let oauth: McpOAuthConfig = serde_json::from_value(
+            json!({"client_id": "app", "client_secret": "hunter2", "callback_port": 7777}),
+        )
+        .unwrap();
+        assert!(!oauth.client_secret_set);
+        assert_eq!(oauth.callback_port, Some(7777));
+        let printed = format!("{oauth:?}");
+        assert!(!printed.contains("hunter2"), "{printed}");
+        let stored = McpOAuthConfig {
+            client_id: "app".into(),
+            client_secret_set: true,
+            ..McpOAuthConfig::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&stored).unwrap(),
+            json!({"client_id": "app", "client_secret_set": true})
+        );
     }
 }

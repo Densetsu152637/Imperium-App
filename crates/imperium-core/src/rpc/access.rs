@@ -111,10 +111,13 @@ pub fn treat_every_caller_as_the_user_for_tests(on: bool) {
 /// method.
 #[cfg(any(test, not(feature = "pool")))]
 fn not_in_this_build(method: &str) -> Option<ErrorObject> {
-    method.starts_with("pool.").then(|| {
-        let message = format!("{method} is not available in this build");
-        ErrorObject::new(codes::METHOD_NOT_FOUND, message)
-    })
+    method.starts_with("pool.").then(|| not_built(method))
+}
+
+/// The answer to a method this build does not serve.
+pub(crate) fn not_built(method: &str) -> ErrorObject {
+    let message = format!("{method} is not available in this build");
+    ErrorObject::new(codes::METHOD_NOT_FOUND, message)
 }
 
 /// Methods only a process of the user's own on the local socket may call, on a server nobody
@@ -163,12 +166,20 @@ pub(super) const USER_ONLY_METHODS: &[&str] = &[
     "memory.show",
     "memory.restore",
     "memory.history_purge",
+    "memory.forget",
     "memory.consolidate",
     "memory.overlay_list",
     "memory.overlay_apply",
     "memory.overlay_drop",
     "pool.dispatch_decide",
     "pool.audit",
+    "pool.relay.set",
+    "pool.relay.status",
+    "runtime.vllm_setup",
+    "runtime.vllm_remove",
+    "packs.check",
+    "packs.accept",
+    "packs.reject",
     "lookup.install",
     "lookup.remove",
     "media.setup",
@@ -700,9 +711,150 @@ mod tests {
             "memory.overlay_list",
             "memory.overlay_apply",
             "memory.overlay_drop",
+            "memory.forget",
         ] {
             let refused = connection.method_gate(method).expect_err(method);
             assert_eq!(refused.code, codes::FORBIDDEN, "{method}");
+        }
+    }
+
+    /// The calls of protocol 0.132 that only the user makes, with params each one takes.
+    fn user_only_of_0_132() -> [(&'static str, Value); 5] {
+        [
+            ("runtime.vllm_setup", json!({"mode": "venv"})),
+            ("runtime.vllm_remove", json!({})),
+            ("packs.check", json!({"name": "p"})),
+            ("packs.accept", json!({"name": "p", "hash": "h"})),
+            ("packs.reject", json!({"name": "p"})),
+        ]
+    }
+
+    /// The reads of protocol 0.132: any local client, never a paired phone.
+    fn reads_of_0_132() -> [(&'static str, Value); 3] {
+        [
+            ("runtime.vllm_status", json!({})),
+            ("packs.list", json!({})),
+            ("packs.diff", json!({"name": "p"})),
+        ]
+    }
+
+    fn daemon_state(home: &std::path::Path) -> Arc<DaemonState> {
+        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        DaemonState::new(Paths::under(home), settings, None)
+    }
+
+    fn greeted(mut connection: Connection) -> Connection {
+        let hello = json!({"jsonrpc": "2.0", "id": 1, "method": Handshake::NAME, "params": {
+            "client": {"name": "test", "version": "0"},
+            "protocol": {"major": PROTOCOL_VERSION.major, "minor": PROTOCOL_VERSION.minor}
+        }});
+        connection.handle_text(&hello.to_string());
+        connection
+    }
+
+    /// The error `method` is answered with.
+    async fn error_of(connection: &mut Connection, method: &str, params: Value) -> ErrorObject {
+        let request = json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params});
+        let handled = connection.handle_text(&request.to_string());
+        let response = match handled.deferred {
+            Some(later) => later.await,
+            None => handled.response.expect("an immediate reply"),
+        };
+        match response.outcome {
+            Outcome::Error(error) => error,
+            Outcome::Result(result) => panic!("{method} was answered: {result}"),
+        }
+    }
+
+    /// A paired phone holding every read and approval scope, and `more` besides.
+    fn phone(state: &Arc<DaemonState>, more: Option<&'static str>) -> Connection {
+        let mut allowed = vec![Handshake::NAME];
+        allowed.extend(more);
+        allowed.extend_from_slice(crate::phone::READ_METHODS);
+        allowed.extend_from_slice(crate::phone::APPROVE_METHODS);
+        greeted(Connection::restricted(Arc::clone(state), allowed))
+    }
+
+    /// Installing and removing vLLM and deciding on a pack's update are the user's own calls:
+    /// an agent's command, a mod's frame, a paired phone and a TCP caller are refused.
+    #[tokio::test]
+    async fn vllm_setup_and_pack_decisions_are_answered_only_to_the_user() {
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon_state(home.path());
+        // A process an agent ran: it carries the spawn mark.
+        let mut command = if cfg!(windows) {
+            let mut command = std::process::Command::new("ping");
+            command.args(["-n", "8", "127.0.0.1"]);
+            command
+        } else {
+            let mut command = std::process::Command::new("sleep");
+            command.arg("7");
+            command
+        };
+        let mut agent = command
+            .env(imperium_tools::SPAWNED_MARK, "1")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let accepted = imperium_api::time::unix_ms() / 1000;
+        for (method, params) in user_only_of_0_132() {
+            let callers = [
+                (
+                    "an agent's command",
+                    greeted(
+                        Connection::new(Arc::clone(&state)).with_peer(Some((agent.id(), accepted))),
+                    ),
+                ),
+                // A mod's frame reaches the daemon over loopback TCP with the token, naming
+                // itself anything.
+                ("a mod frame", greeted(Connection::new(Arc::clone(&state)))),
+                ("a paired phone", phone(&state, Some(method))),
+                ("a TCP caller", greeted(Connection::new(Arc::clone(&state)))),
+            ];
+            for (who, mut caller) in callers {
+                let error = error_of(&mut caller, method, params.clone()).await;
+                assert_eq!(
+                    error.code,
+                    codes::FORBIDDEN,
+                    "{who}: {method}: {}",
+                    error.message
+                );
+            }
+            let mut user = greeted(Connection::new(Arc::clone(&state))).as_desktop_app_for_tests();
+            let error = error_of(&mut user, method, params).await;
+            assert_eq!(error.code, codes::METHOD_NOT_FOUND, "{method}");
+        }
+        let _ = agent.kill();
+        let _ = agent.wait();
+    }
+
+    #[tokio::test]
+    async fn the_new_reads_answer_a_local_client_and_no_paired_phone() {
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon_state(home.path());
+        for (method, params) in reads_of_0_132() {
+            let mut local = greeted(Connection::new(Arc::clone(&state)));
+            let error = error_of(&mut local, method, params.clone()).await;
+            assert_eq!(error.code, codes::METHOD_NOT_FOUND, "{method}");
+            let error = error_of(&mut phone(&state, None), method, params).await;
+            assert_eq!(error.code, codes::FORBIDDEN, "{method}: {}", error.message);
+        }
+    }
+
+    /// Each new method says it is not built yet, until the node that fills it.
+    #[tokio::test]
+    async fn every_new_method_says_it_is_not_available_in_this_build() {
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon_state(home.path());
+        let mut user = greeted(Connection::new(state)).as_desktop_app_for_tests();
+        for (method, params) in user_only_of_0_132().into_iter().chain(reads_of_0_132()) {
+            let error = error_of(&mut user, method, params).await;
+            assert_eq!(error.code, codes::METHOD_NOT_FOUND, "{method}");
+            assert_eq!(
+                error.message,
+                format!("{method} is not available in this build")
+            );
         }
     }
 

@@ -51,6 +51,7 @@ pub(crate) use infer::register as register_models;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
@@ -208,6 +209,8 @@ pub struct Pool {
     sessions: Arc<session::Sessions>,
     #[cfg(feature = "pool-relay")]
     relay: relay::State,
+    /// Set by a test to have this pool behave as one built without the relay.
+    relay_left_out: AtomicBool,
 }
 
 /// The pool of each daemon in this process: one, outside tests.
@@ -245,12 +248,25 @@ impl Pool {
             last_number: Mutex::new(0),
             worker: worker::Worker::default(),
             sessions: Arc::default(),
+            relay_left_out: AtomicBool::new(false),
             handoffs: Mutex::default(),
             started: tokio::time::Instant::now(),
             seen: Mutex::new(HashMap::new()),
             reaching: Mutex::new(HashSet::new()),
             address_saves: Mutex::new(AddressSaves::default()),
         })
+    }
+
+    /// Whether this pool was built with the relay.
+    // The relay switch of `pool.*` is what will ask.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn relay_in_this_build(&self) -> bool {
+        cfg!(feature = "pool-relay") && !self.relay_left_out.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn leave_out_the_relay(&self) {
+        self.relay_left_out.store(true, Ordering::Relaxed);
     }
 
     /// Asks the computer `peer` over its open channel, if there is one for `right`.

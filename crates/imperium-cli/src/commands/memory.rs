@@ -82,6 +82,6 @@ pub(crate) fn run(command: MemoryCommand) -> anyhow::Result<()> {
             OverlayCommand::Apply { session, id } => block_on(memory::overlay_apply(session, id)),
             OverlayCommand::Drop { session, id } => block_on(memory::overlay_drop(session, id)),
         },
-        MemoryCommand::Forget { name, scope } => memory::forget(&name, scope),
+        MemoryCommand::Forget { name, scope } => block_on(memory::forget(name, scope)),
     }
 }
