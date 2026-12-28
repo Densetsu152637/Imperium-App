@@ -163,7 +163,7 @@ async fn begin(
     pool: Arc<Pool>,
     peer: String,
     slots: Arc<Semaphore>,
-    start: PoolSessionStart,
+    mut start: PoolSessionStart,
     attach: Attach,
 ) -> Result<(), String> {
     session::check(&start)?;
@@ -172,6 +172,7 @@ async fn begin(
     }
     let weak = daemon;
     let daemon = weak.upgrade().ok_or("this computer is stopping")?;
+    super::ratio_run::check(&daemon.settings(), pool.ratio_resume_on(), &mut start)?;
     if let Some(reason) = availability::unavailable(&daemon, &pool.worker) {
         return Err(words(reason).to_string());
     }
@@ -418,6 +419,7 @@ impl Desk {
             }),
             offered_models,
             free_vram_mb: hardware.map(|hardware| hardware.vram_free_bytes() / (1024 * 1024)),
+            profiles: super::ratio_run::reported(&daemon, &self.pool),
         })
     }
 

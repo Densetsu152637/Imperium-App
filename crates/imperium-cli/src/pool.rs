@@ -459,6 +459,7 @@ mod tests {
             reason: Some("its user is working".into()),
             offered_models: Vec::new(),
             free_vram_mb: None,
+            profiles: Default::default(),
         });
         assert_eq!(
             status_lines(&worker),
