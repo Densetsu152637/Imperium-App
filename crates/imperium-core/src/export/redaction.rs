@@ -241,34 +241,22 @@ impl imperium_engine::HostedSecrets for SessionSecrets {
         hosted_spans(&state, &self.session_id).map_err(|error| error.to_string())
     }
 
-    /// Of the global memory and of every environment's: a session may read another's file.
-    fn kept(&self) -> Result<Vec<String>, String> {
+    /// The global memory and every environment's: a session may read another's file.
+    fn kept(&self) -> Result<imperium_engine::KeptSources, String> {
         let state = self.state.upgrade().ok_or("the daemon is stopping")?;
-        let mut entries = imperium_memory::Store::new(state.paths().data_dir()).list();
         let root = state.workspaces_root();
-        let environments = state.environments().list();
-        for folder in std::fs::read_dir(root).into_iter().flatten().flatten() {
-            let file = folder.path().join(imperium_memory::environment::FILE_NAME);
-            let environment = environments
-                .iter()
-                .find(|environment| folder.file_name() == environment.id.as_str());
-            match (std::fs::read(&file), environment) {
-                (Ok(bytes), _) => entries.extend(imperium_memory::environment::entries(
-                    &String::from_utf8_lossy(&bytes),
-                )),
-                // One without memory, or a folder that is no environment's: the root may hold
-                // anything else too.
-                (Err(error), Some(environment)) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(format!(
-                        "the memory of the environment {} ({}) cannot be read: {error}",
-                        environment.name,
-                        file.display()
-                    ));
-                }
-                (Err(_), _) => {}
+        let mut sources = imperium_engine::KeptSources::default()
+            .store(imperium_memory::Store::new(state.paths().data_dir()));
+        for environment in state.environments().list() {
+            if let Some(file) = crate::workspaces::memory_file(&root, &environment.id) {
+                sources = sources.environment(&environment.name, file);
             }
         }
-        Ok(imperium_engine::kept_texts(entries))
+        // What a removed environment left; the root may hold anything else too.
+        for folder in std::fs::read_dir(root).into_iter().flatten().flatten() {
+            sources = sources.other(folder.path().join(imperium_memory::environment::FILE_NAME));
+        }
+        Ok(sources)
     }
 }
 

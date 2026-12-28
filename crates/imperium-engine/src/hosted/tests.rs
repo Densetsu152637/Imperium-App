@@ -20,13 +20,28 @@ impl HostedSecrets for Planted {
         }))
     }
 
-    fn kept(&self) -> Result<Vec<String>, String> {
-        Ok(vec![KEPT.into()])
+    fn kept(&self) -> Result<KeptSources, String> {
+        Ok(KeptSources::default().environment("harbour", planted_file()))
     }
 }
 
 fn check() -> Check {
-    Check::of(Planted.spans().unwrap(), &Planted.kept().unwrap())
+    Check::of(
+        Planted.spans().unwrap(),
+        Planted.kept().unwrap().index().unwrap(),
+    )
+}
+
+/// A `Memory.md` with [`KEPT`] in it.
+fn planted_file() -> PathBuf {
+    static FOLDER: std::sync::LazyLock<tempfile::TempDir> = std::sync::LazyLock::new(|| {
+        let folder = tempfile::tempdir().unwrap();
+        let text =
+            format!("## archive\n_The archive (project)_\n<!-- share: local-only -->\n\n{KEPT}\n");
+        std::fs::write(folder.path().join("Memory.md"), text).unwrap();
+        folder
+    });
+    FOLDER.path().join("Memory.md")
 }
 
 /// Keeps every request it is sent.
@@ -249,7 +264,17 @@ async fn kept_memory_without_marks_is_left_out_and_the_user_is_told_once() {
     }
     assert_eq!(told.len(), 1, "told once: {told:?}");
     assert!(told[0].contains("cloudy:big"), "{told:?}");
+    assert!(
+        told[0].ends_with(": archive"),
+        "the memory is named: {told:?}"
+    );
     assert!(!told[0].contains("Ravenna"), "{told:?}");
+    let shared = text_for_others(&format!("> {}\nnext", told[0]));
+    assert!(!shared.contains("archive"), "not to others: {shared}");
+    assert!(
+        shared.ends_with("(private or local-only)\nnext"),
+        "{shared}"
+    );
     // The call's arguments are still JSON.
     let sent: Vec<ChatMessage> = serde_json::from_str(&sent).unwrap();
     let ChatMessage::Assistant { tool_calls, .. } = &sent[3] else {
@@ -338,4 +363,78 @@ fn a_harness_that_can_reach_a_hosted_model_is_told_what_it_was_not_given() {
     assert!(given.contains("public"), "{given}");
     assert!(given.contains(KEPT_FROM_HARNESS), "{given}");
     assert_eq!(for_open_harness("plain".into()), "plain");
+}
+
+#[test]
+fn the_index_is_kept_until_a_file_changes() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("Memory.md");
+    let write = |mark: &str| {
+        let text = format!("## a\n_A (project)_\n{mark}\n\n{KEPT}\n");
+        std::fs::write(&file, text).unwrap();
+    };
+    let sources = KeptSources::default().environment("e", file.clone());
+    assert!(sources.index().unwrap().is_empty(), "no file, no memory");
+    write("<!-- share: default -->");
+    assert!(sources.index().unwrap().is_empty());
+    write("<!-- share: local-only -->");
+    let first = sources.index().unwrap();
+    assert!(!first.is_empty(), "the mark holds from the next request on");
+    assert!(
+        Arc::ptr_eq(&first, &sources.index().unwrap()),
+        "not read again"
+    );
+    std::fs::remove_file(&file).unwrap();
+    assert!(sources.index().unwrap().is_empty());
+}
+
+/// Run by hand, optimised: `cargo test --release -p imperium-engine --lib measure_ -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn measure_the_last_check_on_a_long_request() {
+    let median = |mut run: Box<dyn FnMut() + '_>| {
+        let mut times: Vec<_> = (0..7)
+            .map(|_| {
+                let begun = std::time::Instant::now();
+                run();
+                begun.elapsed()
+            })
+            .collect();
+        times.sort();
+        times[3]
+    };
+    let data = tempfile::tempdir().unwrap();
+    let dir = data.path().join("memory").join("global");
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in 0..2_000 {
+        let body: String = (0..60)
+            .map(|w| format!("word{} ", (n * 61 + w * 7) % 9_973))
+            .collect();
+        std::fs::write(
+            dir.join(format!("e{n}.md")),
+            format!("---\nname: e{n}\ndescription: Entry {n}\ntype: project\nshare: local-only\n---\n\n{body}\n"),
+        )
+        .unwrap();
+    }
+    let store = || imperium_memory::Store::new(data.path());
+    let sources = || KeptSources::default().store(store());
+    let text: String = (0..160_000).map(|n| format!("t{} ", n % 99_991)).collect();
+    let messages = vec![ChatMessage::user(
+        text[..1_000_000.min(text.len())].to_owned(),
+    )];
+    let begun = std::time::Instant::now();
+    let index = sources().index().unwrap();
+    let first = begun.elapsed();
+    assert!(!index.is_empty());
+    let known = median(Box::new(|| drop(sources().index().unwrap())));
+    let none = Check::of(Arc::new(|_: &str| Vec::new()), Arc::default());
+    let without = median(Box::new(|| drop(hosted_messages(&messages, &none))));
+    let check = Check::of(Arc::new(|_: &str| Vec::new()), index);
+    let with = median(Box::new(|| drop(hosted_messages(&messages, &check))));
+    println!(
+        "index read: {first:?}; looked at again: {known:?}; {} characters without the check: \
+         {without:?}, with it: {with:?}",
+        text.len().min(1_000_000)
+    );
 }

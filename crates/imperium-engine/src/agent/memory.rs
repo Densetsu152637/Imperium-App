@@ -780,7 +780,7 @@ fn shown_meta(meta: &Meta) -> String {
 }
 
 /// Every entry of both scopes, the environment's first.
-pub(crate) fn both_scopes(memory: &SessionMemory) -> Vec<imperium_memory::Entry> {
+fn both_scopes(memory: &SessionMemory) -> Vec<imperium_memory::Entry> {
     let mut entries = Vec::new();
     if let Some(environment) = &memory.environment {
         entries.extend(imperium_memory::environment::entries(&environment.read()));

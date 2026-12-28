@@ -729,7 +729,7 @@ fn only_an_environments_unreadable_memory_refuses_a_hosted_request() {
             state: Arc::downgrade(&state),
             session_id: String::new(),
         };
-        imperium_engine::HostedSecrets::kept(&secrets).map(|_| "hello") // OLD
+        imperium_engine::text_for_hosted("hello", "cloudy:big", Arc::new(secrets))
     };
     assert_eq!(ask().unwrap(), "hello");
 

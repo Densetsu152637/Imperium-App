@@ -14,7 +14,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -33,6 +33,9 @@ use crate::agent::{effective_call, sent_arguments, set_sent_arguments};
 use crate::{ResolvedModel, SessionMemory};
 
 mod kept;
+mod sources;
+
+pub use sources::KeptSources;
 
 // Built in two pieces so that reading this file does not itself hold a marker.
 const PREFIX: &str = concat!("<!--", "imperium:");
@@ -53,19 +56,9 @@ pub type SecretSpans = Arc<dyn Fn(&str) -> Vec<Range<usize>> + Send + Sync>;
 pub trait HostedSecrets: Send + Sync + fmt::Debug {
     fn spans(&self) -> Result<SecretSpans, String>;
 
-    /// The text of every memory the user keeps on this computer
-    /// ([`stays_here`](imperium_memory::Entry::stays_here)), the session's own or not.
-    fn kept(&self) -> Result<Vec<String>, String>;
-}
-
-/// The texts of those of `entries` that stay on this computer, as [`HostedSecrets::kept`] gives
-/// them.
-pub fn kept_texts(entries: impl IntoIterator<Item = imperium_memory::Entry>) -> Vec<String> {
-    entries
-        .into_iter()
-        .filter(imperium_memory::Entry::stays_here)
-        .flat_map(|entry| [entry.description, entry.body])
-        .collect()
+    /// Where all memory is written down, the session's own or not: what of it the user keeps on
+    /// this computer ([`stays_here`](imperium_memory::Entry::stays_here)) is sent to no model.
+    fn kept(&self) -> Result<KeptSources, String>;
 }
 
 /// Told what the user should know of a request.
@@ -87,8 +80,33 @@ pub(crate) struct Hosted {
     pub(crate) notices: OnceLock<Notices>,
     /// What the user typed into the session since it was loaded: theirs to send.
     typed: Mutex<Vec<String>>,
-    /// What the user was told of already.
-    told: Mutex<HashSet<u64>>,
+    /// The memories the user was told of already, by name.
+    told: Mutex<HashSet<String>>,
+}
+
+/// How a notice opens that names memory left out of a request, and what stands before the names.
+const LEFT_OUT_NOTICE: &str = "left out of what ";
+const KEPT_MARKS: &str = "(private or local-only)";
+
+/// `name` for a notice, so that [`without_names`] sees where the names end.
+fn one_line(name: &str) -> String {
+    name.replace(['"', '\\', '\n', '\r'], " ")
+}
+
+/// `text`, which may hold such notices, without the names in them: they are the user's to read.
+fn without_names(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find(LEFT_OUT_NOTICE) {
+        let (before, notice) = rest.split_at(open);
+        out.push_str(before);
+        let end = notice.find(['"', '\\', '\n']).unwrap_or(notice.len());
+        let names = notice[..end].rfind(KEPT_MARKS);
+        out.push_str(&notice[..names.map_or(end, |at| at + KEPT_MARKS.len())]);
+        rest = &notice[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -117,17 +135,21 @@ impl Hosted {
         let refused = |why: String| {
             ModelError::Decode(format!("the request was not sent to a hosted model: {why}"))
         };
-        let (secrets, mut entries): (SecretSpans, _) = match self.secrets.get() {
+        let (secrets, mut kept): (SecretSpans, _) = match self.secrets.get() {
             Some(secrets) => (
                 secrets.spans().map_err(refused)?,
                 secrets.kept().map_err(refused)?,
             ),
-            None => (Arc::new(|_: &str| Vec::new()), Vec::new()),
+            None => (Arc::new(|_: &str| Vec::new()), KeptSources::default()),
         };
         if let Some(memory) = self.memory.get() {
-            entries.extend(kept_texts(crate::agent::memory::both_scopes(memory)));
+            let mut own = KeptSources::default().store(memory.store.clone());
+            if let Some(environment) = &memory.environment {
+                own = own.environment("of this session", environment.file());
+            }
+            kept = kept.with(own);
         }
-        let mut check = Check::of(secrets, &entries);
+        let mut check = Check::of(secrets, kept.index().map_err(refused)?);
         if !check.kept.is_empty() {
             check.typed = kept::Typed::of(lock(&self.typed).clone());
         }
@@ -136,18 +158,21 @@ impl Hosted {
 
     /// Tells the user what the last check left out, once.
     fn tell(&self, check: &Check, spec: &str) {
-        let found = check.found.borrow();
-        let new = {
+        let new: Vec<String> = {
             let mut told = lock(&self.told);
-            found.iter().filter(|hash| told.insert(**hash)).count()
+            let found = check.found.borrow();
+            let new = found.iter().filter(|name| !told.contains(*name));
+            let new = new.map(|name| one_line(name)).collect();
+            told.extend(found.iter().cloned());
+            new
         };
-        if new == 0 {
+        if new.is_empty() {
             return;
         }
         let message = format!(
-            "left out of what {spec} is sent: {new} passage{} of memory you keep on this computer \
-             (private or local-only)",
-            if new == 1 { "" } else { "s" }
+            "{LEFT_OUT_NOTICE}{spec} is sent: text of memory you keep on this computer \
+             {KEPT_MARKS}: {}",
+            new.join(", ")
         );
         match self.notices.get() {
             Some(notices) => (notices.0)(message),
@@ -417,9 +442,10 @@ pub fn result_for_others(tool: &str, output: &str) -> String {
     settled(tool, "", output).into_owned()
 }
 
-/// A text with tool results in it for a program outside Imperium that drives a session.
+/// A text with tool results or notices in it for a program outside Imperium that drives a
+/// session.
 pub fn text_for_others(text: &str) -> String {
-    strip(text)
+    without_names(&strip(text))
 }
 
 /// What a program printed. Its text no longer shows where memory it read went, so all of it
@@ -505,17 +531,17 @@ pub(crate) fn settled_messages(messages: &[ChatMessage]) -> Vec<ChatMessage> {
 /// What one request is checked with.
 pub(crate) struct Check {
     secrets: SecretSpans,
-    kept: kept::Index,
+    kept: Arc<kept::Index>,
     typed: kept::Typed,
-    /// What was found of kept memory, by its hash.
-    found: RefCell<Vec<u64>>,
+    /// The names of the memories text of which was found.
+    found: RefCell<BTreeSet<String>>,
 }
 
 impl Check {
-    fn of(secrets: SecretSpans, entries: &[String]) -> Check {
+    fn of(secrets: SecretSpans, kept: Arc<kept::Index>) -> Check {
         Check {
             secrets,
-            kept: kept::Index::of(entries),
+            kept,
             typed: kept::Typed::default(),
             found: RefCell::default(),
         }
@@ -537,11 +563,12 @@ impl Check {
         }
         let mut out = String::with_capacity(text.len());
         let mut at = 0;
-        for (range, hash) in found {
-            out.push_str(&text[at..range.start]);
+        for found in found {
+            out.push_str(&text[at..found.span.start]);
             out.push_str(LEFT_OUT);
-            at = range.end;
-            self.found.borrow_mut().push(hash);
+            at = found.span.end;
+            let names = self.kept.names(&found).map(str::to_owned);
+            self.found.borrow_mut().extend(names);
         }
         out.push_str(&text[at..]);
         out.into()
@@ -650,7 +677,7 @@ pub fn switch_preview(
     journal: &Path,
     secrets: &dyn HostedSecrets,
 ) -> Result<SwitchPreview, String> {
-    let check = Check::of(secrets.spans()?, &secrets.kept()?);
+    let check = Check::of(secrets.spans()?, secrets.kept()?.index()?);
     let stored = match std::fs::read(crate::journal::messages_path(journal)) {
         Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
             .map_err(|error| format!("the conversation cannot be read: {error}"))?,

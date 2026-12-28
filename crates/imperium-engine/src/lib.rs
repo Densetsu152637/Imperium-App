@@ -90,7 +90,7 @@ pub use budget_gate::{BudgetGate, BudgetVerdict, Reservation};
 pub use checkpoints::{BranchedSession, ChangeScan, CheckpointError, FileChange, TurnCheckpoints};
 pub use compact::SwitchError;
 pub use hosted::{
-    HostedSecrets, SecretSpans, SwitchPreview, embed, inherit_sent, kept_texts, model_client,
+    HostedSecrets, KeptSources, SecretSpans, SwitchPreview, embed, inherit_sent, model_client,
     record_sent, result_for_others, sent_file, sent_records, switch_preview, text_for_hosted,
     text_for_others,
 };

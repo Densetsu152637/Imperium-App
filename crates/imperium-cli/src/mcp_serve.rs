@@ -2104,10 +2104,9 @@ fn analyze(
                 questions.retain(|(waiting, _)| *waiting != request_id);
             }
             "notice" if counting => {
-                notices.push(json!(clip(
-                    body["message"].as_str().unwrap_or_default(),
-                    OUTPUT_LIMIT
-                )));
+                let notice = body["message"].as_str().unwrap_or_default();
+                let notice = imperium_engine::text_for_others(notice);
+                notices.push(json!(clip(&notice, OUTPUT_LIMIT)));
             }
             "turn_completed" if root && started && outcome.is_none() => {
                 outcome = Some("completed");

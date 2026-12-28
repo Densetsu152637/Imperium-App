@@ -2,8 +2,10 @@
 //! under the marks and the records of which call read a memory, not their replacement: it knows
 //! only text that is still word for word, however it was escaped, quoted, wrapped or spaced.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
+
+use imperium_memory::Entry;
 
 /// The words of kept memory that in a row are taken for it.
 const WINDOW: usize = 8;
@@ -123,73 +125,99 @@ fn forms(text: &str) -> [String; 3] {
 /// What is looked for: runs of words of the entries the user keeps on this computer.
 #[derive(Debug, Default)]
 pub(super) struct Index {
-    /// The hashes of the runs of each length.
-    runs: [HashSet<u64>; WINDOW + 1],
+    /// The hashes of the runs of each length, with the entry each is from.
+    runs: [HashMap<u64, usize>; WINDOW + 1],
+    /// The entries' names.
+    names: Vec<String>,
+}
+
+/// A piece of kept memory in a text.
+#[derive(Debug)]
+pub(super) struct Found {
+    pub(super) span: Range<usize>,
+    /// The entries it is from.
+    entries: BTreeSet<usize>,
 }
 
 impl Index {
-    pub(super) fn of(entries: &[String]) -> Index {
+    pub(super) fn of<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Index {
         let mut index = Index::default();
         for entry in entries {
-            for form in forms(entry) {
-                index.add(&words(&form));
-            }
-            for line in entry.lines() {
-                index.add(&words(line));
+            index.names.push(entry.name.clone());
+            for text in [&entry.description, &entry.body] {
+                for form in forms(text) {
+                    index.add(&words(&form));
+                }
+                for line in text.lines() {
+                    index.add(&words(line));
+                }
             }
         }
         index
     }
 
+    /// The names of the entries `found` is from.
+    pub(super) fn names<'a>(&'a self, found: &'a Found) -> impl Iterator<Item = &'a str> {
+        found
+            .entries
+            .iter()
+            .map(|entry| self.names[*entry].as_str())
+    }
+
     fn add(&mut self, words: &[Word]) {
+        let entry = self.names.len() - 1;
         let chars = |run: &[Word]| run.iter().map(|word| word.chars).sum::<usize>();
         if words.len() >= WINDOW {
             for run in words.windows(WINDOW) {
                 if chars(run) >= MIN_CHARS {
-                    self.runs[WINDOW].insert(run_hash(run));
+                    self.runs[WINDOW].entry(run_hash(run)).or_insert(entry);
                 }
             }
         } else {
             let chars = chars(words);
             if (words.len() >= MIN_WORDS && chars >= MIN_CHARS) || chars >= MIN_CHARS_ALONE {
-                self.runs[words.len()].insert(run_hash(words));
+                self.runs[words.len()]
+                    .entry(run_hash(words))
+                    .or_insert(entry);
             }
         }
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.runs.iter().all(HashSet::is_empty)
+        self.runs.iter().all(HashMap::is_empty)
     }
 
-    /// Where `text` holds kept memory, in order and apart from each other, each with a hash of
-    /// what was found. A run that `typed` holds is the user's own words and is not reported.
-    pub(super) fn find(&self, text: &str, typed: &Typed) -> Vec<(Range<usize>, u64)> {
+    /// Where `text` holds kept memory, in order and apart from each other. A run that `typed` holds is the user's own words and is not reported.
+    pub(super) fn find(&self, text: &str, typed: &Typed) -> Vec<Found> {
         if self.is_empty() {
             return Vec::new();
         }
         let words = words(text);
-        let mut found: Vec<(Range<usize>, u64)> = Vec::new();
+        let mut found: Vec<Found> = Vec::new();
         for from in 0..words.len() {
             for (length, runs) in self.runs.iter().enumerate() {
                 if runs.is_empty() || from + length > words.len() {
                     continue;
                 }
                 let hash = run_hash(&words[from..from + length]);
-                if !runs.contains(&hash) || typed.holds(hash) {
+                let Some(entry) = runs.get(&hash).filter(|_| !typed.holds(hash)) else {
                     continue;
-                }
+                };
                 let to = from + length;
                 match found.last_mut() {
-                    Some((last, all)) if from <= last.end => {
-                        last.end = last.end.max(to);
-                        *all = mixed(*all, hash);
+                    Some(last) if from <= last.span.end => {
+                        last.span.end = last.span.end.max(to);
+                        last.entries.insert(*entry);
                     }
-                    _ => found.push((from..to, hash)),
+                    _ => found.push(Found {
+                        span: from..to,
+                        entries: BTreeSet::from([*entry]),
+                    }),
                 }
             }
         }
-        for (range, _) in &mut found {
-            *range = words[range.start].span.start..words[range.end - 1].span.end;
+        for Found { span, .. } in &mut found {
+            *span = words[span.start].span.start..words[span.end - 1].span.end;
         }
         found
     }
@@ -239,10 +267,14 @@ mod tests {
                          Path C:\\new\\tools holds the \"release\" keys for Ravenna.\n\
                          Ask Imke.";
 
+    fn index() -> Index {
+        let entries = imperium_memory::environment::entries(&format!("## hosts\n\n{ENTRY}\n"));
+        assert_eq!(entries[0].body.trim(), ENTRY);
+        Index::of(&entries)
+    }
+
     fn found(text: &str) -> usize {
-        Index::of(&[ENTRY.to_owned()])
-            .find(text, &Typed::default())
-            .len()
+        index().find(text, &Typed::default()).len()
     }
 
     #[test]
@@ -260,12 +292,13 @@ mod tests {
             json,
             twice,
         ] {
-            let index = Index::of(&[ENTRY.to_owned()]);
+            let index = index();
             let wrapped = format!("before {text} after");
             let found = index.find(&wrapped, &Typed::default());
             assert_eq!(found.len(), 1, "{wrapped}");
             let mut left = wrapped.clone();
-            left.replace_range(found[0].0.clone(), "");
+            left.replace_range(found[0].span.clone(), "");
+            assert_eq!(index.names(&found[0]).collect::<Vec<_>>(), ["hosts"]);
             assert!(left.starts_with("before "), "{left}");
             assert!(left.ends_with(" after"), "{left}");
             for word in ["staging", "db7", "Ravenna", "Imke"] {
@@ -296,7 +329,7 @@ mod tests {
 
     #[test]
     fn what_the_user_typed_is_theirs() {
-        let index = Index::of(&[ENTRY.to_owned()]);
+        let index = index();
         let typed = Typed::of(vec![format!("please note: {ENTRY}")]);
         assert!(index.find(ENTRY, &typed).is_empty());
         let typed = Typed::of(vec!["please note the staging host".into()]);
