@@ -109,7 +109,7 @@ export const J10: Journey = {
     await expect(settings.getByRole("combobox", { name: "Theme" })).toHaveText("Light");
     await expect(settings.getByRole("combobox", { name: "Density" })).toHaveText("Compact");
     await expect(settings.getByRole("combobox", { name: "Transparency" })).toHaveText("Reduced");
-    await expect(settings.getByRole("radio", { name: "Violet" })).toBeChecked();
+    await expect(accent.getByRole("radio", { name: "Violet" })).toBeChecked();
     await expect(settings.getByRole("switch", { name: "Reduce motion" })).toBeChecked();
     expect(await light()).toBe(true);
   },
