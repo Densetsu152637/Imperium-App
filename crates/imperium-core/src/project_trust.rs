@@ -323,4 +323,27 @@ mod tests {
             assert!(imperium_policy::settings::user_only(key), "{key}");
         }
     }
+
+    /// A client keeps the app open against one running daemon, so what `projects.trust` saved
+    /// has to hold there at once, not from the daemon's next start.
+    #[tokio::test]
+    async fn trust_holds_in_the_running_daemon_and_keeps_earlier_projects() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::under(home.path());
+        let settings = imperium_config::load(&paths, None, std::iter::empty())
+            .unwrap()
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(paths, settings, None);
+        let consents = |project: &Path| lang_consent(state.paths(), &state.settings(), project);
+        let first = folder(home.path(), "first");
+        let second = folder(home.path(), "second");
+
+        trust(&state, first.to_str().unwrap()).unwrap();
+        assert!(consents(&first));
+        trust(&state, second.to_str().unwrap()).unwrap();
+        assert!(consents(&first) && consents(&second));
+        untrust(&state, first.to_str().unwrap()).unwrap();
+        assert!(!consents(&first) && consents(&second));
+    }
 }
