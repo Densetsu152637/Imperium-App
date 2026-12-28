@@ -10,7 +10,7 @@ import { rememberGlass, rememberPalettes, rememberTheme } from "../shared/boot.t
 import { requestWindowGlass } from "../shared/windowGlass.ts";
 import { DEFAULT_SLIDERS, fractionText, slidersInEffect, slidersOf, wantsNativeGlass, type Sliders } from "./glass.ts";
 import { DEFAULT_PALETTES, palettesOf, type DarkPalette, type LightPalette } from "./palettes.ts";
-import { migrateAccent, REDUCED_QUERIES, resolvedTransparency, SETTINGS_VERSION, type Transparency } from "./appearance.ts";
+import { migrateAccent, REDUCED_QUERIES, resolvedTransparency, SETTINGS_VERSION, windowFrameOf, type Transparency, type WindowFrame } from "./appearance.ts";
 import { getDoc, setDoc, takeLegacy } from "../shared/store.ts";
 import { pttChord, sanitizeOverrides, savedPttKey, type ShortcutOverrides } from "./shortcuts.ts";
 import { migrateTour, type TourState } from "../tour/tourSteps.ts";
@@ -51,6 +51,8 @@ export type AppSettings = {
   /** How much of the desktop shows through the window, and how thin the panes are: fractions, 0 solid (glass.ts). */
   windowTransparency: number;
   glassTransparency: number;
+  /** The system's title bar or Imperium's own; applies at the next start. */
+  windowFrame: WindowFrame;
   uiScale: number;
   proseScale: number;
   codeScale: number;
@@ -107,6 +109,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ...DEFAULT_PALETTES,
   transparency: "system",
   ...DEFAULT_SLIDERS,
+  windowFrame: "system",
   uiScale: 1,
   proseScale: 1,
   codeScale: 1,
@@ -175,7 +178,7 @@ export function loadSettings(): AppSettings {
   // bindings (an action removed, a default another action now holds) is cleaned.
   // A document from before the palettes has none and gets the defaults; one naming a palette
   // this version does not have (a downgrade) falls back to the default too.
-  return { ...merged, ...palettesOf(merged), ...slidersOf(merged), shortcuts: sanitizeOverrides(saved.shortcuts, reservedChords(merged)) };
+  return { ...merged, ...palettesOf(merged), ...slidersOf(merged), windowFrame: windowFrameOf(merged.windowFrame), shortcuts: sanitizeOverrides(saved.shortcuts, reservedChords(merged)) };
 }
 
 /** The chords no action may take besides the fixed ones: the push-to-talk key. */

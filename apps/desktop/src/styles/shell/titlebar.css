@@ -38,6 +38,24 @@
   border-radius: var(--radius-lg);
 }
 
+/* Imperium's frame on macOS: room for the system's traffic lights, which do not scale with the
+   interface. */
+.titlebar[data-frame="mac"] {
+  padding-left: 76px;
+}
+
+/* Imperium's frame on Windows: minimise, maximise or restore, and close. */
+.window-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.window-close:hover:not(:disabled) {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
 /* The one place the chrome gradient is kept. */
 .titlebar .brand {
   display: inline-flex;
