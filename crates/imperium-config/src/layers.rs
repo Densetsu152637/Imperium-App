@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use imperium_policy::old_runtime;
 use toml::{Table, Value};
 
 use crate::Paths;
@@ -185,6 +186,7 @@ impl Config {
         let layers: Vec<Layer> = layers
             .into_iter()
             .map(|layer| without_inline_server_caps(layer, &mut warnings))
+            .map(under_new_names)
             .collect();
         let mut config = Config {
             merged: Table::new(),
@@ -451,6 +453,64 @@ fn record_leaves(
         _ => {
             origins.insert(path.to_string(), source.clone());
         }
+    }
+}
+
+/// `layer` with the names Cursus had before ([`imperium_policy::old_runtime`]) read as the new
+/// ones: the table under `[runtime]`, and the model specs under `models` and `routing`. A key the
+/// layer sets under both names keeps the value of the new one.
+fn under_new_names(mut layer: Layer) -> Layer {
+    if let Some(Value::Table(runtime)) = layer.table.get_mut("runtime")
+        && let Some(old) = runtime.remove(old_runtime::NAME)
+    {
+        match (runtime.get_mut(old_runtime::NEW_NAME), old) {
+            (None, old) => {
+                runtime.insert(old_runtime::NEW_NAME.to_string(), old);
+            }
+            (Some(Value::Table(new)), Value::Table(old)) => {
+                for (key, value) in old {
+                    new.entry(key).or_insert(value);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(Value::Table(models)) = layer.table.get_mut("models")
+        && let Some(Value::Table(overrides)) = models.get_mut("overrides")
+    {
+        let old: Vec<(String, String)> = overrides
+            .keys()
+            .filter_map(|id| Some((id.clone(), old_runtime::renamed_spec(id)?)))
+            .collect();
+        for (id, renamed) in old {
+            if let Some(value) = overrides.remove(&id) {
+                overrides.entry(renamed).or_insert(value);
+            }
+        }
+    }
+    for section in ["models", "routing"] {
+        if let Some(value) = layer.table.get_mut(section) {
+            rename_specs(value);
+        }
+    }
+    layer
+}
+
+/// Rewrites every model spec in `value` that starts with the old prefix.
+fn rename_specs(value: &mut Value) {
+    match value {
+        Value::String(spec) => {
+            if let Some(renamed) = old_runtime::renamed_spec(spec) {
+                *spec = renamed;
+            }
+        }
+        Value::Array(values) => values.iter_mut().for_each(rename_specs),
+        Value::Table(table) => {
+            for (_, value) in table.iter_mut() {
+                rename_specs(value);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1620,18 +1680,21 @@ restore_profile = 2
     #[test]
     fn ncm_settings_have_defaults_and_refuse_moving_the_listener() {
         let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
-        let ncm = &settings.runtime.ncm;
+        let ncm = &settings.runtime.cursus;
         assert_eq!(ncm.custom_path, None);
         assert_eq!(ncm.device.as_str(), "auto");
         assert_eq!(
             ncm.context,
-            crate::ContextLimit::Tokens(crate::NCM_DEFAULT_CONTEXT)
+            crate::ContextLimit::Tokens(crate::CURSUS_DEFAULT_CONTEXT)
         );
         assert!(ncm.extra_args.is_empty());
         let with = |toml: &str| {
             Config::from_layers([
                 Layer::defaults(),
-                layer(Source::User("u".into()), &format!("[runtime.ncm]\n{toml}")),
+                layer(
+                    Source::User("u".into()),
+                    &format!("[runtime.cursus]\n{toml}"),
+                ),
             ])
             .settings()
         };
@@ -1651,7 +1714,7 @@ restore_profile = 2
             "extra_args = [\"--prefill-chunk\", \"512\", \"--no-prefix-reuse\"]\ncontext = \"auto\"",
         )
         .unwrap();
-        assert_eq!(fine.runtime.ncm.context, crate::ContextLimit::Auto);
+        assert_eq!(fine.runtime.cursus.context, crate::ContextLimit::Auto);
         assert!(crate::moves_listener("--host"));
         assert!(!crate::moves_listener("--h"));
         assert!(!crate::moves_listener("--hostname-for-logs"));
@@ -1660,20 +1723,41 @@ restore_profile = 2
 
     #[test]
     fn ncm_models_are_served_locally_and_its_endpoint_is_reserved() {
-        let reserved = "[endpoints.ncm]\nbase_url = \"http://x/v1\"";
+        let reserved = "[endpoints.cursus]\nbase_url = \"http://x/v1\"";
         assert!(
             Config::from_layers([Layer::defaults(), layer(Source::User("u".into()), reserved)])
                 .settings()
                 .is_err()
         );
-        let cloud = "[[models.catalog]]\nid = \"p\"\nspec = \"ncm:princeps-ncm-250m\"\nlocation = \"cloud\"\ntier = \"basic\"";
+        let cloud = "[[models.catalog]]\nid = \"p\"\nspec = \"cursus:princeps-ncm-250m\"\nlocation = \"cloud\"\ntier = \"basic\"";
         assert!(
             Config::from_layers([Layer::defaults(), layer(Source::User("u".into()), cloud)])
                 .settings()
                 .is_err()
         );
-        assert!(crate::is_local_endpoint("ncm"));
-        assert!(!crate::valid_endpoint_id("ncm"));
+        assert!(crate::is_local_endpoint("cursus"));
+        assert!(!crate::valid_endpoint_id("cursus"));
+    }
+
+    #[test]
+    fn the_earlier_names_are_read_as_cursus_and_the_new_key_wins() {
+        let old = old_runtime::TABLE;
+        let prefix = old_runtime::PREFIX;
+        let text = format!(
+            "[{old}]\ndevice = \"cpu\"\nupdate = \"off\"\n[runtime.cursus]\ndevice = \"cuda\"\n\
+             [models]\ndefault = \"{prefix}a\"\nhidden = [\"{prefix}b\"]\n\
+             [[models.catalog]]\nid = \"p\"\nspec = \"{prefix}c\"\nlocation = \"local\"\ntier = \"basic\""
+        );
+        for source in [Source::User("u".into()), Source::App("models.toml".into())] {
+            let settings = Config::from_layers([Layer::defaults(), layer(source, &text)])
+                .settings()
+                .unwrap();
+            assert_eq!(settings.runtime.cursus.device, "cuda");
+            assert_eq!(settings.runtime.cursus.update, "off");
+            assert_eq!(settings.models.default.as_deref(), Some("cursus:a"));
+            assert_eq!(settings.models.hidden, ["cursus:b"]);
+            assert_eq!(settings.models.catalog[0].spec, "cursus:c");
+        }
     }
 
     #[test]

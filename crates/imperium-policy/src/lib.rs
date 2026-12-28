@@ -11,6 +11,7 @@ mod git_rules;
 #[cfg(test)]
 mod golden_tests;
 pub mod migrate;
+pub mod old_runtime;
 pub mod packs;
 pub mod permissions;
 pub mod profile;

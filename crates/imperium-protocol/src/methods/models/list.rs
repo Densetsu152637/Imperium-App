@@ -121,8 +121,8 @@ pub struct LocalModelRow {
     /// thinking switch, think tags, or `reasoning_effort`), else its name.
     #[serde(default)]
     pub reasoning: bool,
-    /// `llamacpp` for GGUF files, `vllm` for Hugging Face folders, `ncm` for NCM safetensors.
-    #[ts(type = "\"llamacpp\" | \"vllm\" | \"ncm\"")]
+    /// `llamacpp` for GGUF files, `vllm` for Hugging Face folders, `cursus` for NCM safetensors.
+    #[ts(type = "\"llamacpp\" | \"vllm\" | \"cursus\"")]
     pub runtime: String,
     pub path: String,
     /// The repository it came from, such as `unsloth/Qwen3-8B-GGUF`, from the Hugging Face

@@ -162,8 +162,8 @@ impl LocalRuntime {
         let runtimes = Runtimes {
             vllm: vllm.clone(),
             vllm_available,
-            ncm: settings.runtime.ncm.clone(),
-            // Read when the daemon starts, like the rest of runtime.ncm.
+            ncm: settings.runtime.cursus.clone(),
+            // Read when the daemon starts, like the rest of runtime.cursus.
             ncm_cuda: imperium_local::ncm_runtime::approved_cuda(paths.data_dir()),
         };
         // Model servers that use the GPU select the compute clock profile while they live

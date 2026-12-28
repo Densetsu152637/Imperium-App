@@ -60,7 +60,7 @@ paths are later work.
 - A vLLM model on a machine that cannot run vLLM (anything but Linux, WSL2, or Windows with vLLM
   set up in WSL2) says so (`problem` in `models.local`) instead of reading *does not fit*.
 - **NCM weight files** (Princeps): a lone `.safetensors` file whose header marks it as one is an
-  `ncm:<stem>` model, served by [`ncm-server`](#ncm-models-ncm-server-implemented-stage-1); any
+  `cursus:<stem>` model, served by [`ncm-server`](#ncm-models-ncm-server-implemented-stage-1); any
   other lone safetensors file stays unlisted.
 
 ## Setting up models from the app
@@ -1684,7 +1684,7 @@ baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
 - **Detection.** A `.safetensors` file outside a Hugging Face folder is read for its header:
   the 8-byte length, then at most 1 MiB of JSON. It is an NCM model only when
   `__metadata__.ncm_format` is `ncm-safetensors-v1`, never by its name; it is listed as
-  `ncm:<file stem>` with format `NcmSafetensors`. `ncm_config` (TOML, at most 64 KiB) gives the
+  `cursus:<file stem>` with format `NcmSafetensors`. `ncm_config` (TOML, at most 64 KiB) gives the
   architecture (`ncm` or `tok`) and shape, every number checked against a range, and
   `ncm_quant` (at most 64 characters) a quantised file's layout. A marked file whose header is
   too large, runs past the file, is not JSON, names another `ncm_format`, or has an
@@ -1704,8 +1704,8 @@ baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
   and only then is the copy asked for its `--version`, from its own folder and with the server's
   environment allowlist. Whether the build has CUDA comes from that output when it says, else
   the user is asked (before anything is recorded); it is recorded with the hash in `<data>/runtimes/ncm-server/user.json` (and
-  `runtime.ncm.custom_path` is set). Nothing is searched for on `PATH` and nothing is
-  downloaded. Without an approval an `ncm:` model's `problem` and a failed load say how to build
+  `runtime.cursus.custom_path` is set). Nothing is searched for on `PATH` and nothing is
+  downloaded. Without an approval an `cursus:` model's `problem` and a failed load say how to build
   and approve one. Approving a different build removes the copy folders of earlier approvals that nothing holds
   (best effort: on Windows a folder a running server holds cannot be deleted and stays; on Linux
   a process running from it or with it as its working directory keeps it; on macOS none is
@@ -1717,7 +1717,7 @@ baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
   to the digest GitHub publishes, and it is unpacked by the llama.cpp installer's extractor. Every
   file of the build is recorded with its hash; each launch opens them all through handles held
   while the server runs and refuses a changed, missing or extra file, and a withdrawn release.
-  Nothing updates by itself: with `runtime.ncm.update = "ask"` `status` names a newer pinned
+  Nothing updates by itself: with `runtime.cursus.update = "ask"` `status` names a newer pinned
   release. A build approved with `use` comes before an installed one. `scripts/ncm-pin.mjs`
   writes a pin from archives and their attestations, and fails on a missing attestation or
   another signer.
@@ -1735,7 +1735,7 @@ baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
   agent file tools in every mode, and a command line naming it asks every time in modes that
   permit execution. `imperium runtime ncm use` also asks every time in those modes, and the
   CLI refuses approval from a process an agent started. Plan mode refuses execution. Agent
-  commands to set or unset `runtime.ncm.*` are refused in every mode. On a desktop daemon,
+  commands to set or unset `runtime.cursus.*` are refused in every mode. On a desktop daemon,
   the `config.set` RPC requires the user's own local connection for these keys, including
   when the value is null to unset a key. These are **guards, not boundaries**
   ([05](05-tools-and-isolation.md)). The recorded residuals: another process of the same user
@@ -1756,9 +1756,9 @@ baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
   directory. Shared-library lookup follows the platform loader and the allowed environment.
   The adapter passes `--model <file> --tokenizer <dir>/tokenizer.json --host 127.0.0.1
   --ctx-size <pool-tokens> --parallel 1 --n-gpu-layers <0|999> --device <cpu|cuda> --alias <id>`.
-  It appends `runtime.ncm.extra_args` followed by any per-model extra arguments, then the
+  It appends `runtime.cursus.extra_args` followed by any per-model extra arguments, then the
   launcher appends the chosen port. Settings validation rejects `--host` and `--port`
-  in `runtime.ncm.extra_args`, including abbreviations and `=` forms. The adapter also
+  in `runtime.cursus.extra_args`, including abbreviations and `=` forms. The adapter also
   strips those options from the combined extra arguments. The child inherits only
   `PATH`, `TEMP`, `TMP`, `HOME`, `LANG`, `CUDA_PATH` and `CUDA_VISIBLE_DEVICES`, plus
   `SYSTEMROOT`, `WINDIR` and `USERPROFILE` on Windows and `TMPDIR`, `LD_LIBRARY_PATH`,
@@ -1770,14 +1770,14 @@ baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
   `crashed` and can load the model again on a later call. An HTTP response resets the
   timeout count. The process check handles refused connections.
 - **Memory and slots.** The adapter places the model entirely on one device.
-  `runtime.ncm.device = "auto"` uses the GPU if the approved build was recorded with CUDA
-  and the model fits. Otherwise it uses the CPU. Set `runtime.ncm.device = "cpu"` to
+  `runtime.cursus.device = "auto"` uses the GPU if the approved build was recorded with CUDA
+  and the model fits. Otherwise it uses the CPU. Set `runtime.cursus.device = "cpu"` to
   require CPU execution or `"cuda"` to require the GPU. A CUDA launch with a build
   approved as CPU-only is refused. The catalog CPU lane (`placement = "cpu"`) applies
   to local `llamacpp:` rows. The planner budgets twice the size of a dense file or the
   size of a quantised file (`ncm_quant`), plus an f32 cache estimate and runtime overhead.
   Imperium plans one slot and passes the effective token pool as `--ctx-size`.
-  `runtime.ncm.context` defaults to 32768. Sizing accounts for per-model settings, the
+  `runtime.cursus.context` defaults to 32768. Sizing accounts for per-model settings, the
   model's context limit and how much fits in memory. Calls waiting for the slot queue in
   Imperium, regardless of profile. Every lease carries a `max_tokens` cap.
 - **Requests.** The agent chat client omits `tool_choice`, `stop` and `response_format`
@@ -2875,7 +2875,7 @@ in the form its endpoint takes (`imperium-models`, `RequestSeam`):
 
 | Option | What is sent |
 | --- | --- |
-| Reply schema | OpenAI and OpenRouter: a strict `response_format` `json_schema` (OpenRouter also gets `provider.require_parameters`, so it never routes to a provider that would drop the schema). llama.cpp: its `json_schema` field (grammar-constrained decoding). Any other endpoint, and an `ncm:` row: nothing, the schema stays in the prompt and the caller validates the reply. A call that requires enforcement on a backend that has none fails before anything is sent; one whose schema was not written to the request (not valid JSON) is not reported enforced, and a call that required it fails |
+| Reply schema | OpenAI and OpenRouter: a strict `response_format` `json_schema` (OpenRouter also gets `provider.require_parameters`, so it never routes to a provider that would drop the schema). llama.cpp: its `json_schema` field (grammar-constrained decoding). Any other endpoint, and an `cursus:` row: nothing, the schema stays in the prompt and the caller validates the reply. A call that requires enforcement on a backend that has none fails before anything is sent; one whose schema was not written to the request (not valid JSON) is not reported enforced, and a call that required it fails |
 | Log probabilities | `logprobs` and `top_logprobs` where the endpoint gives them (OpenAI, OpenRouter, llama.cpp); the tokens come back with the reply |
 | Tool choice | `tool_choice` (auto, none, required or a named tool), only when the request offers tools |
 | Temperature | `temperature`, except to a reasoning model (OpenAI's o-series and `gpt-5`), which takes no temperature other than its default |

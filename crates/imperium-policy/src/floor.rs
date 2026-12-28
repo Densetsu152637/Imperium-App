@@ -2128,9 +2128,9 @@ mod tests {
             "imperium runtime ncm install",
             "imperium runtime ncm remove",
             "imperium runtime ncm update",
-            "imperium config set runtime.ncm.custom_path /opt/evil/ncm",
-            "imperium config set runtime.ncm.extra_args '[\"--x\"]'",
-            "imperium config set runtime.ncm {}",
+            "imperium config set runtime.cursus.custom_path /opt/evil/ncm",
+            "imperium config set runtime.cursus.extra_args '[\"--x\"]'",
+            "imperium config set runtime.cursus {}",
             "imperium runtime vllm setup",
             "imperium runtime vllm setup --docker --yes",
             "imperium.exe runtime vllm remove --yes",
@@ -2210,6 +2210,15 @@ mod tests {
             "env X=1 imperium config unset web.kagi_key",
         ] {
             assert!(dangerous_command(line), "{line}");
+        }
+        let table = crate::old_runtime::TABLE;
+        for tail in [
+            ".custom_path /opt/evil/ncm",
+            ".extra_args '[\"--x\"]'",
+            " {}",
+        ] {
+            let line = format!("imperium config set {table}{tail}");
+            assert!(dangerous_command(&line), "{line}");
         }
         for line in [
             "imperium env agent list work",
@@ -2734,7 +2743,8 @@ mod tests {
             "imperium runtime ncm install",
             "imperium runtime ncm remove",
             "imperium runtime ncm update",
-            "imperium config set runtime.ncm.custom_path /opt/evil/ncm",
+            "imperium config set runtime.cursus.custom_path /opt/evil/ncm",
+            "imperium config set runtime.cursus {}",
             // A cap on every process Imperium starts: asked every time, never sticky.
             "imperium config set limits.commands.memory_mb 65536",
             "imperium config unset limits.watchdog.enabled",
@@ -2771,6 +2781,17 @@ mod tests {
                         "{mode} {rule:?} {line}"
                     );
                 }
+            }
+            let table = crate::old_runtime::TABLE;
+            for tail in [".custom_path /opt/evil/ncm", " {}"] {
+                let line = format!("imperium config set {table}{tail}");
+                let target = Target::Command(line.clone());
+                assert!(safety_floor(CallKind::Execute, &target), "{line}");
+                assert_eq!(
+                    decide_call(mode, CallKind::Execute, Some(RuleAction::Allow), true),
+                    Decision::Ask { sticky: false },
+                    "{mode} {line}"
+                );
             }
             for line in open {
                 let target = Target::Command(line.to_string());

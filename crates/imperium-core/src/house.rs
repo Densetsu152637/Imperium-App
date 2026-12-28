@@ -26,7 +26,7 @@ pub(crate) fn status(state: &DaemonState) -> ModelHouseStatus {
         .ok()
         .flatten()
         .map(|release| release.tag);
-    let context = match settings.runtime.ncm.context {
+    let context = match settings.runtime.cursus.context {
         ContextLimit::Tokens(tokens) => Some(tokens),
         _ => None,
     };

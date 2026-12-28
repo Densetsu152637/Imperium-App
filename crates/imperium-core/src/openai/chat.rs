@@ -359,7 +359,7 @@ fn prepare_upstream(
     if resolved
         .spec
         .split_once(':')
-        .is_some_and(|(endpoint, _)| endpoint == imperium_config::NCM_ENDPOINT)
+        .is_some_and(|(endpoint, _)| endpoint == imperium_config::CURSUS_ENDPOINT)
     {
         ncm_compatible(&mut upstream);
     }

@@ -136,7 +136,7 @@ pub fn unmet(
     }
     if context.is_some_and(|tokens| tokens > package.context) {
         unmet.push(format!(
-            "Takes at most {} tokens per call: lower runtime.ncm.context.",
+            "Takes at most {} tokens per call: lower runtime.cursus.context.",
             package.context
         ));
     }

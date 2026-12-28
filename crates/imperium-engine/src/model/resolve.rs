@@ -82,7 +82,7 @@ pub enum ModelError {
     Secret(#[from] SecretError),
 }
 
-/// A model that runs on this machine (a `llamacpp`, `vllm` or `ncm` spec), which needs no
+/// A model that runs on this machine (a `llamacpp`, `vllm` or `cursus` spec), which needs no
 /// endpoint entry or key. The runtime reads an unset reasoning from the model's chat template.
 pub(crate) fn local_model(
     spec: &str,
@@ -152,6 +152,9 @@ pub fn resolve_model(
     let spec = requested
         .or(settings.models.default.as_deref())
         .ok_or(ModelError::NoDefault)?;
+    // A session saved under the names Cursus had before opens as what they are now.
+    let renamed = imperium_policy::old_runtime::renamed_spec(spec);
+    let spec = renamed.as_deref().unwrap_or(spec);
     // `pool/<worker>/<model>`: a model call a paired computer runs.
     #[cfg(feature = "pool")]
     if let Some(rest) = spec.strip_prefix("pool/") {
@@ -246,5 +249,22 @@ mod own_computers {
         assert!(model.on_own_computers());
         model.kind = "openai".into();
         assert!(!model.on_own_computers());
+    }
+}
+
+#[cfg(test)]
+mod renamed_spec_tests {
+    use super::*;
+
+    #[test]
+    fn a_session_saved_under_the_earlier_prefix_opens_as_cursus() {
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let saved = format!("{}x", imperium_policy::old_runtime::PREFIX);
+        let model = resolve_model(&settings, Some(&saved), |_| Ok(None)).unwrap();
+        assert_eq!(model.spec, "cursus:x");
+        assert_eq!(model.model, "x");
+        assert!(model.local);
     }
 }

@@ -83,7 +83,7 @@ impl Format {
         match self {
             Format::Gguf => imperium_config::LLAMACPP_ENDPOINT,
             Format::Safetensors => imperium_config::VLLM_ENDPOINT,
-            Format::NcmSafetensors => imperium_config::NCM_ENDPOINT,
+            Format::NcmSafetensors => imperium_config::CURSUS_ENDPOINT,
         }
     }
 }
@@ -993,7 +993,7 @@ mod tests {
         );
         assert_eq!(
             [Format::Gguf, Format::Safetensors, Format::NcmSafetensors].map(Format::endpoint),
-            ["llamacpp", "vllm", "ncm"]
+            ["llamacpp", "vllm", "cursus"]
         );
         assert!(scan.skipped.is_empty(), "{:?}", scan.skipped);
     }
