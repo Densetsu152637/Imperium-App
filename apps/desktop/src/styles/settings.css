@@ -611,6 +611,16 @@
   gap: var(--sp-2);
 }
 
+/* Rows are spaced by their own padding: a gap between them as well would push a section of switches
+   out of view. Only the part's title keeps its distance. */
+.settings-part:has(> .settings-row) {
+  gap: 0;
+}
+
+.settings-part:has(> .settings-row) > .settings-part-title {
+  margin-bottom: var(--sp-2);
+}
+
 .settings-part[hidden] {
   display: none;
 }
