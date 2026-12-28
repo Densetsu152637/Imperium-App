@@ -91,7 +91,10 @@ test("signed out, Devices offers Sign in in place and names Self-hosting", async
   await expect(settings.getByText("A phone on the same network can also be set up under Self-hosting.").first()).toBeVisible();
   await expect(settings.getByRole("switch", { name: AWAY })).toBeDisabled();
   await settings.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: /sign in/i })).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: /sign in/i });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(settings.getByRole("button", { name: "Sign in", exact: true })).toBeFocused();
 });
 
 test("turning it on asks once with what the relay sees, and Pair a phone then works", async ({ page, daemon }) => {

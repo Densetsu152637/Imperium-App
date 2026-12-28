@@ -27,6 +27,12 @@ export function CloudSignInRow({ caller, signedIn, available, onChange }: { call
   const [question, confirm] = useConfirm();
   const open = isOpen({ available });
 
+  // WebKit does not focus a clicked button, and the dialog gives focus back to what had it.
+  const ask = (button: HTMLButtonElement, next: SignInIntent) => {
+    button.focus();
+    setIntent(next);
+  };
+
   const leave = async () => {
     setError(null);
     if (!(await confirm(SIGN_OUT_QUESTION))) return;
@@ -54,8 +60,8 @@ export function CloudSignInRow({ caller, signedIn, available, onChange }: { call
           <ul>{ACCOUNT_GIVES.map((line) => <li key={line}>{line}</li>)}</ul>
           <p>{LOCAL_NEEDS_NO_ACCOUNT}</p>
           <div className="cloud-actions">
-            <button type="button" className="primary" disabled={!open} onClick={() => setIntent("create")}>Create account</button>
-            <button type="button" disabled={!open} onClick={() => setIntent("sign_in")}>Sign in</button>
+            <button type="button" className="primary" disabled={!open} onClick={(event) => ask(event.currentTarget, "create")}>Create account</button>
+            <button type="button" disabled={!open} onClick={(event) => ask(event.currentTarget, "sign_in")}>Sign in</button>
           </div>
         </section>
       )}

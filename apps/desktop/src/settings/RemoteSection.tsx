@@ -108,7 +108,11 @@ export function RemoteSection({ client, onSelfHosting, ownNetwork }: Props) {
       </Row>
       {!signedIn && (
         <Row label="Sign in" description="A phone on the same network can also be set up under Self-hosting.">
-          <button type="button" className="primary" disabled={!open} aria-describedby={open ? undefined : reason} onClick={() => setSigningIn(true)}>
+          <button type="button" className="primary" disabled={!open} aria-describedby={open ? undefined : reason} onClick={(event) => {
+            // WebKit does not focus a clicked button, and the dialog gives focus back to what had it.
+            event.currentTarget.focus();
+            setSigningIn(true);
+          }}>
             Sign in
           </button>
           {selfHosting}
