@@ -773,3 +773,28 @@ fn a_per_user_imperium_never_elevates() {
     assert_eq!(why, "declined");
     assert_eq!(ELEVATED.load(Ordering::SeqCst), 1);
 }
+
+/// A folder of the user's own, as a per-user install or a changed copy is, is never taken for one
+/// only administrators can change, and what they alone can change is, unless this process runs as one.
+#[test]
+fn only_a_folder_nobody_here_can_change_is_administrators_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let pack = dir.path().join("policy").join("pack");
+    std::fs::create_dir_all(&pack).unwrap();
+    std::fs::write(pack.join("AGENTS.md"), "x").unwrap();
+    assert!(folder_admin_only(&pack, 1).is_err());
+    assert!(folder_admin_only(&dir.path().join("none"), 1).is_err());
+    #[cfg(windows)]
+    {
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let result = folder_admin_only(&system.join("drivers").join("etc"), 1);
+        // A hosted runner is an administrator.
+        assert!(
+            match &result {
+                Ok(()) => true,
+                Err(why) => why.starts_with("this process can change"),
+            },
+            "{result:?}"
+        );
+    }
+}

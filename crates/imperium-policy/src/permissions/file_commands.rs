@@ -84,6 +84,7 @@ impl Permissions {
             return false;
         };
         let roots: Vec<PathBuf> = std::iter::once(dir.to_string())
+            .chain(self.folders.scratch.clone())
             .chain(self.global_lists.directories())
             .filter(|root| Path::new(root).is_absolute())
             .filter_map(|root| resolved_form(Path::new(&root)))
