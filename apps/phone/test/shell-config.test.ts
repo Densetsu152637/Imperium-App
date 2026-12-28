@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 // The shell's access control: the page may call the app's own commands and nothing else, under
 // the plan's D2 content security policy.
@@ -124,6 +126,45 @@ test("each Android plugin class has a plugin name of its own", () => {
   assert.doesNotMatch(builder("phone-shell"), /schedule\(&api\)/);
   const registrations = [lib, read("src/credential/android.rs")].join("").match(/register_android_plugin\(/g);
   assert.equal(registrations?.length, 2, "a new Android class needs its own plugin name, and a line here");
+});
+
+test("every command the page and the injected plugin scripts call has a permission", () => {
+  const permissions = ["default", "mobile"].flatMap(
+    (name) => (JSON.parse(read(`capabilities/${name}.json`)) as { permissions: string[] }).permissions,
+  );
+  const source = fileURLToPath(new URL("../src", import.meta.url));
+  const page = readdirSync(source, { recursive: true, encoding: "utf8" })
+    .filter((file) => /\.tsx?$/.test(file))
+    .map((file) => readFileSync(join(source, file), "utf8"))
+    .join("\n");
+  const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter}`).replaceAll("_", "-").toLowerCase();
+
+  // The app's own commands: `invoke("x")`, and `command("x")` of bridge/native.ts.
+  const own = [...page.matchAll(/\b(?:invoke|command)(?:<[^()]*>)?\(\s*"([^"]+)"/g)].map((match) => match[1]!);
+  assert.ok(own.includes("app_ready") && own.includes("pair"), "the scan finds the page's calls");
+  // e2e_pet_shown is allowed by the end-to-end build's own capability only.
+  const needed = own.filter((name) => name !== "e2e_pet_shown").map((name) => `allow-${kebab(name)}`);
+
+  // Plugin commands the page imports.
+  for (const [, names, plugin] of page.matchAll(/import \{([^}]*)\} from "@tauri-apps\/plugin-([^"]+)"/g)) {
+    for (const name of names!.split(",").map((part) => part.trim())) {
+      if (/^[a-z]/.test(name)) needed.push(`${plugin}:allow-${kebab(name)}`);
+    }
+  }
+
+  // Plugin commands called by scripts the plugins inject, read from the pinned versions' sources.
+  // The opener injects one only with link clicks on, which the test above keeps off.
+  const lock = readFileSync(new URL("../../../Cargo.lock", import.meta.url), "utf8");
+  for (const [plugin, version] of [["notification", "2.8.1"], ["barcode-scanner", "2.4.6"]]) {
+    assert.match(
+      lock,
+      new RegExp(`name = "tauri-plugin-${plugin}"\\r?\\nversion = "${version!.replaceAll(".", "\\.")}"`),
+      `tauri-plugin-${plugin} changed: check what its injected script calls, then this list`,
+    );
+  }
+  needed.push("notification:allow-is-permission-granted");
+
+  assert.deepEqual(needed.filter((permission) => !permissions.includes(permission)), []);
 });
 
 test("the iOS smoke script waits for the ready line in the app's unified log", () => {
