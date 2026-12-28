@@ -58,6 +58,7 @@ jobs:
           'scripts/ci/build-desktop.sh'
           'scripts/ci/build-matrix.sh'
           'scripts/ci/package-cli.sh'
+          'scripts/ci/check-glibc-baseline.sh'
           'scripts/ci/install-linux-deps.sh'
           'scripts/ci/check-linux-packages.sh'
           'scripts/ci/check-nsis-hooks.sh'
