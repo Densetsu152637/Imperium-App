@@ -30,7 +30,7 @@ test("the CSP allows no network origin", () => {
 });
 
 test("the commands in build.rs, lib.rs and the capability are the same list", () => {
-  const listed = /commands\(&\[([^\]]*)\]\)/.exec(read("build.rs"));
+  const listed = /const COMMANDS: &\[&str\] = &\[([^\]]*)\];/.exec(read("build.rs"));
   assert.ok(listed, "build.rs lists no commands");
   const built = [...listed[1]!.matchAll(/"(\w+)"/g)].map((m) => m[1]!).sort();
   // The end-to-end job's command exists only in a build with that feature, so it is in neither list.
@@ -83,6 +83,11 @@ test("the end-to-end entry point is behind a feature that is off and refuses a r
   ]);
   assert.match(lib, /#\[cfg\(feature = "e2e"\)\]\r?\nmod e2e;/);
   assert.match(read("src/e2e.rs"), /#\[cfg\(not\(debug_assertions\)\)\]\r?\ncompile_error!/);
+  // The page may call the job's command only through what the feature itself adds.
+  assert.match(read("build.rs"), /var_os\("CARGO_FEATURE_E2E"\)\.is_some\(\) \{\s*commands\.push\("e2e_pet_shown"\);/);
+  assert.match(read("src/e2e.rs"), /add_capability\(CAPABILITY\)/);
+  assert.match(read("src/e2e.rs"), /"permissions":\["allow-e2e-pet-shown"\]/);
+  assert.ok(capability.permissions.every((permission) => !permission.includes("e2e")));
 });
 
 test("the end-to-end scripts look for what the app writes and reads", () => {
@@ -103,6 +108,8 @@ test("the notification step runs the job the app schedules, declared with its pe
   const manifest = read("gen/android/app/src/main/AndroidManifest.xml");
   assert.match(manifest, /android:name="\.ApprovalJob"\s+android:exported="false"\s+android:permission="android\.permission\.BIND_JOB_SERVICE"/);
   assert.match(manifest, /POST_NOTIFICATIONS/);
+  // A job that waits for a network is refused without it, from Android 14.
+  assert.match(manifest, /android\.permission\.ACCESS_NETWORK_STATE/);
   assert.match(read("gen/android/app/proguard-rules.pro"), /-keep class [\w.]+\.ApprovalCheck/);
   assert.ok(capability.permissions.every((permission) => !permission.includes("notification:")));
 });

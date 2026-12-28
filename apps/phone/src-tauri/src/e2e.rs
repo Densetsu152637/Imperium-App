@@ -24,6 +24,10 @@ const LOG_MARK: &str = "IMPERIUM_PHONE_E2E";
 const ATTEMPTS: u32 = 120;
 const PAUSE: Duration = Duration::from_millis(500);
 
+/// Lets the page call [`e2e_pet_shown`]: the app's own commands are refused without a permission.
+const CAPABILITY: &str =
+    r#"{"identifier":"e2e","windows":["main"],"permissions":["allow-e2e-pet-shown"]}"#;
+
 /// The page shows the celebrating pet: its pat button, in the web view's pixels, which the job
 /// offsets by the web view's place on screen.
 #[tauri::command]
@@ -36,6 +40,9 @@ pub fn e2e_pet_shown(bounds: [i32; 4]) {
 
 /// Runs the flow beside the page, and logs how it ended.
 pub fn start(app: AppHandle<Wry>) {
+    if let Err(error) = app.add_capability(CAPABILITY) {
+        announce(&format!("{LOG_MARK} failed: {error}"));
+    }
     tauri::async_runtime::spawn(async move {
         match approve_one(&app).await {
             Ok(()) => announce(&format!("{LOG_MARK} approved")),
