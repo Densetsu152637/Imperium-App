@@ -91,7 +91,7 @@ export type AppSettings = {
   enabledMods: Record<string, boolean>;
   // Models: favourites and hidden ones, by spec (modelPrefs.ts).
   modelMarks: ModelMarks;
-  // The first-run suggestion of Emperor and Consul was dismissed (houseModels.ts).
+  // The first-run suggestion of Imperium's own model was dismissed (houseModels.ts).
   houseModelsDismissed: boolean;
   // The first-run tour: how it last ended, null until it has run (tourSteps.ts).
   tour: TourState;
