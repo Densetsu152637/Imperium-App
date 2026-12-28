@@ -23,6 +23,7 @@ jobs:
     outputs:
       version: ${{ steps.prepare.outputs.version }}
       prerelease: ${{ steps.prepare.outputs.prerelease }}
+      macos_proven: ${{ steps.ci.outputs.macos_proven }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,8 +31,9 @@ jobs:
       - id: prepare
         run: bash scripts/ci/release-prepare.sh "$GITHUB_REF_NAME"
       # No CI runs on main or on tags: the promotion pull request into main must have passed on
-      # every OS, on the tree the tag holds.
+      # Linux and Windows, on the tree the tag holds. macOS is reported and does not hold a release.
       - name: Require the promotion's CI
+        id: ci
         if: steps.prepare.outputs.prerelease == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -39,7 +41,11 @@ jobs:
         run: |
           for os in linux windows macos; do
             GITHUB_OUTPUT="$RUNNER_TEMP/ci-$os" bash scripts/ci/ci-os-status.sh "$GITHUB_SHA" "$os"
-            grep -qx passed=true "$RUNNER_TEMP/ci-$os"
+            if ! grep -qx passed=true "$RUNNER_TEMP/ci-$os"; then
+              [ "$os" = macos ] || exit 1
+              echo "::warning::CI did not pass on macOS; the release goes ahead without a macOS download (macOS blocks nothing)."
+              echo macos_proven=false >> "$GITHUB_OUTPUT"
+            fi
           done
 
   build:
@@ -51,30 +57,43 @@ jobs:
       commit: ${{ github.sha }}
     secrets: inherit
 
+  # Runs although `build` did not succeed: a macOS leg without a runner leaves it `abandoned`.
+  # release-bundles.sh decides from the bundle jobs what may be published.
   publish:
     needs: [prepare, build]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          MACOS_PROVEN: ${{ needs.prepare.outputs.macos_proven }}
+        run: bash scripts/ci/release-bundles.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: imperium-*
+          pattern: ${{ steps.bundles.outputs.pattern }}
           path: dist
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          RELEASE_NOTE: ${{ steps.bundles.outputs.note }}
         run: bash scripts/ci/publish-release.sh "$GITHUB_REF_NAME" "$PRERELEASE"
 
   # The signed Android APK, attached to the published release. Nothing needs this job: without the
   # signing secrets it does nothing, and the desktop release carries no APK.
   phone:
     needs: [prepare, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -97,7 +116,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: steps.signing.outputs.present == 'true'
         with:
-          toolchain: stable
+          toolchain: 1.99.1
           targets: aarch64-linux-android,x86_64-linux-android
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: steps.signing.outputs.present == 'true'
@@ -135,7 +154,7 @@ jobs:
   # The server image, once the release exists. Only this job may push packages or sign.
   image:
     needs: [prepare, build, publish]
-    if: ${{ !github.event.repository.fork }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && !github.event.repository.fork }}
     concurrency:
       group: release-image
       cancel-in-progress: false

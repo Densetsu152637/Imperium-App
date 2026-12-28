@@ -5,7 +5,7 @@ import { ChangeSet, Text } from "@codemirror/state";
 
 import { inert, type Safe } from "../src/editor/lang/markdown.ts";
 import { placeIn } from "../src/editor/lang/places.ts";
-import { completionItems, debounceMs, editIn, langSettings, mapDiagnostics, snippetTemplate } from "../src/editor/lang/server.ts";
+import { completionItems, debounceMs, editIn, langSettings, languageOf, mapDiagnostics, snippetTemplate } from "../src/editor/lang/server.ts";
 
 test("the debounce delay grows with the file", () => {
   assert.deepEqual([100, 10_000, 100_000].map(debounceMs), [150, 500, 800]);
@@ -48,6 +48,11 @@ test("edits outside the buffer are dropped", () => {
 test("completion answers are read as items, snippets marked", () => {
   const [item] = completionItems({ items: [{ label: "len", insertText: "len($0)", insertTextFormat: 2 }, { nope: 1 }] });
   assert.deepEqual([item.label, item.insert, item.snippet], ["len", "len($0)", true]);
+});
+
+test("every file a built-in server takes has its language's settings", () => {
+  const files = { rust: ["a.rs"], python: ["a.py", "a.pyi"], typescript: ["a.ts", "a.tsx", "a.js", "a.jsx", "a.mjs", "a.cjs"], go: ["a.go"], cpp: ["a.c", "a.h", "a.cc", "a.cpp", "a.hpp"] };
+  for (const [language, names] of Object.entries(files)) for (const name of names) assert.equal(languageOf(name), language, name);
 });
 
 test("servers stay off unless enabled, and lint_on is the user's choice alone", () => {

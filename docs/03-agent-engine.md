@@ -2802,7 +2802,7 @@ runs at the caller's authority this way. Ratio types its results untrusted. A tu
 authored versions it declared, so a resumed turn loads no newer one.
 `std:consul_escalation`'s `critic` setting works this way; a setting that names no loadable harness
 leaves the inline critic reviewing, with a warning. Scripted scenarios for both are in
-`crates/imperium-engine/tests/ratio_consul.rs`.
+`crates/imperium-engine/tests/it/ratio_consul.rs`.
 
 ## Reviewing candidates (implemented in part)
 

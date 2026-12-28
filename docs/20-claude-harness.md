@@ -399,7 +399,7 @@ archived or exported there like any session.
 `crates/imperium-cli/tests/mcp_serve.rs` runs the harness over an in-memory stdio pipe against
 a real daemon whose model is a fake HTTP endpoint (no model runtime, no network). The `--tools`
 bridge is tested the same way, plus at the daemon's own method level
-(`crates/imperium-core/tests/bridge_tools.rs`): read tools only unless writes are on, a read
+(`crates/imperium-core/tests/it/bridge_tools.rs`): read tools only unless writes are on, a read
 framed as untrusted and journalled in one session, a write refused with no one to ask, and a
 write waiting for the user's answer and happening only after `allow`. The harness tests cover:
 tool listing,

@@ -15,5 +15,5 @@ Steps
 
 Coded checks
 
-- `crates/imperium-core/tests/schedules.rs`: `the_call_that_crosses_the_token_budget_is_the_last`, `a_run_out_of_time_ends_budget_exceeded`
+- `crates/imperium-core/tests/it/schedules.rs`: `the_call_that_crosses_the_token_budget_is_the_last`, `a_run_out_of_time_ends_budget_exceeded`
 - `apps/desktop/e2e/schedules.spec.ts`: the SCHD-04, SCHD-06 test

@@ -9,6 +9,7 @@ updates.
 | Workflow            | Trigger                                              | Purpose                                       |
 | ------------------- | ---------------------------------------------------- | --------------------------------------------- |
 | `ci.yml`            | Pull requests (none into `release/<version>`; drafts run detect, lint and docs only), pushes to `train/**`, merge queue, nightly on `experimental`; no push to `main` or `experimental` | Required checks; `CI gate`, `CI gate (experimental)` or `CI gate (staging)`, depending on the event |
+| `cache-warm.yml`    | Pushes to `experimental` that touch Rust code, the lockfile or the toolchain; by hand | Saves the Rust caches pull requests restore; gates nothing |
 | `build.yml`         | Called by release workflows and `bundle-check.yml` only | Builds desktop bundles and CLI archives (all OSes, or the ones its `os` input names; `arch: x64` limits it to the x86-64 bundles) |
 | `release.yml`       | Tags `v*` (for example `v0.4.0`, `v0.5.0-beta.1`)    | Main-channel GitHub Release                   |
 | `experimental.yml`  | A push to `experimental` (docs-only commits build nothing), manual run on it | Experimental-channel GitHub pre-release, each OS built and published on its own once the release pull request's CI passed it; the stability markers |
@@ -90,10 +91,24 @@ families are `rust`, `script-worker`, `limits`, `python-cas` and `presence-e2e`;
 (`docs`, `web`, `python`, `deny`, `workflows`, `harnesses`, `server`, ...) is OS-independent. On a pull request
 into `experimental` only some of them gate (below); on every other event all of them must pass.
 
-**macOS legs run for main, the main merge queue, tags and temporary merge-train branches.**
+**macOS runs and reports, and blocks nothing** (owner decision, 28 December 2026). Every macOS leg
+(`clippy`, `rust`, `script-worker`, `limits`, `python-cas`, the presence check, the CLI PATH check and
+the bundle) has `continue-on-error`, so a red one shows on the pull request and no gate fails on it.
+`gate-any-os` leaves macOS legs out altogether, so a green one passes no family either. A main release
+requires the promotion's CI on Linux and Windows and only warns about macOS; a macOS bundle that fails
+or whose CI did not pass there, leaves the release without a macOS download, and the release notes
+say so; `publish` requires every Linux and Windows bundle job of the run to have succeeded.
+`continue-on-error` does not cover a leg that never gets a runner: the matrix job's result is then
+`abandoned`. `gate` judges such a job by the run's job list, and passes it only when a macOS leg did
+not succeed and every Linux and Windows leg is there and green. `gate` still waits for every leg of a
+matrix job, so a slow macOS runner makes it report late.
 
-`needs:` waits for every leg of a matrix job, so a stuck macOS runner would hold a gate that needs
-`rust`. The gate jobs have distinct names:
+The `rust`, `clippy` and `limits` jobs run on macOS for every pull request that runs the Rust jobs (a
+documentation-only change runs none), with the sandbox and limits suites required there
+(`IMPERIUM_REQUIRE_OS_SANDBOX`, `IMPERIUM_REQUIRE_THROWAWAY`), and the bundle check builds the macOS
+bundle. Hosted macOS runners are fewer than Linux ones, so these legs can queue.
+
+The gate jobs have distinct names:
 
 | Event | `CI gate` (`gate`) | `CI gate (experimental)` (`gate-any-os`) |
 | ----- | ------------------ | ---------------------------------------- |
@@ -236,7 +251,7 @@ finished when the gate decided; it changes no result.
 `.github/workflows/`, or the pull request carries the `security` label. The `rust`, `limits` and `script-worker`
 matrices then add `windows-latest`; otherwise they run Linux only (`script-worker` keeps its aarch64 Linux leg). A Windows
 leg that runs because of the paths is informational (one green leg still gates). Pushes, merge groups, pull requests
-into `main` and tags always run Windows (and macOS for `main` and tags).
+into `main` and tags always run Windows; macOS always runs and reports only.
 
 **The `security` label.** Adding or removing a label re-runs CI (the `pull_request` types include `labeled` and
 `unlabeled`), so detect sees it and runs the Windows legs. A labelled pull request has `gate-any-os.sh` require a
@@ -258,9 +273,17 @@ included. They are not filtered out, because a skipped `CI gate` would satisfy `
 on those, since a draft cannot merge; marking it ready for review (`ready_for_review`) starts the full run, which
 replaces the draft's. The bundle check does not run on drafts either.
 
-**Lint first.** On a pull request `lint` (`scripts/check-rust.sh lint`: `cargo fmt --check` package by package, since one command for the whole workspace is too long for Windows, and clippy on Linux)
-runs first; `rust`, `limits` and `script-worker` wait for it (`success` or `skipped`, the latter on pushes), so a lint
-failure is reported in minutes and the long legs are skipped. It is the fast-fail stage of PR #525
+**Lint first.** On an ordinary pull request and a train push, `lint` (`scripts/check-rust.sh lint`:
+`cargo fmt --check` package by package, since one command for the whole workspace is too long for
+Windows, and clippy on Linux) runs first; `clippy`, `rust`, `limits` and `script-worker` wait for it,
+so a lint failure is reported in minutes and the long legs are skipped. On a release or main run (a
+release train's own pull request, a pull request into `main`) `lint` skips all its steps and succeeds
+at once, so nothing waits (`detect`'s `lint_first`). The `clippy` job runs the same script beside the
+tests on the OS legs `lint` does not cover: Windows and macOS, and Linux too when `lint` does nothing.
+The `rust` job runs neither check again (`IMPERIUM_SKIP_LINT`). On a pull request into
+`experimental` the `clippy` legs are informational, except that a `security` pull request requires
+the Windows leg and a release train's own pull request the Linux and Windows legs.
+It is the fast-fail stage of PR #525
 (`ci/speed-merge-queue`) without its affected-crate detection, sccache, nextest or local-runner routing; the
 owner's PC takes no jobs.
 
@@ -272,10 +295,26 @@ both kept (WebKit is Tauri's engine on Linux and macOS). `remote-proto-fuzz` run
 `detect.sh` and `ci.yml`; a lockfile or toolchain change alone leaves it to the nightly run. The path lists live
 in `detect.sh` and are tested in `test-detect.sh`; keep them complete when a script the job runs through changes.
 
-**Cache writes.** Every `Swatinem/rust-cache` step has `save-if` for `experimental` and `main` only, so pull requests
-restore the shared cache and never write one (the repository's cache quota is 10 GB and pull-request caches evicted
-the ones every run reads). With no CI on pushes, the scheduled nightly run of `ci.yml` on `experimental` (the default
-branch) writes the caches of the CI jobs; the Experimental builds write their own.
+**Rust tests.** `scripts/check-rust.sh` runs them with cargo-nextest (pinned in `ci.yml`; install it
+locally with `cargo install --locked cargo-nextest@0.9.152`), each test in its own process, with the
+test groups in `.config/nextest.toml`. `cargo test` runs what nextest cannot: `imperium-protocol`
+(its tests write several types into one file, which needs one process), the three programs with their
+own `main` (`terminal`, `held_exec`, `unit_ledger`) and the doc tests. In CI the run is split into
+shards (`IMPERIUM_TEST_SHARD`); shard 1 also has all of the above and runs
+`scripts/ci/check-test-inventory.py`, which fails unless the nextest partitions and
+`imperium-protocol` together list exactly the tests `cargo test` would. The `rust` job has two shards
+per OS (`rust (ubuntu-22.04, 1)` and `, 2)`); `gate-any-os` counts an OS green only when both are.
+
+**Cache writes.** Every `Swatinem/rust-cache` step of a pull-request workflow has `save-if` for
+`experimental` and `main` only, so pull requests restore the shared cache and never write one (the
+repository's cache quota is 10 GB and pull-request caches evicted the ones every run reads).
+`cache-warm.yml` writes the caches the `lint`, `rust` and `limits` jobs restore: on a push to
+`experimental` that touches Rust code, the lockfile or the toolchain, or by dispatch there, with
+`cache-on-failure`, so a red job still saves; the `rust` job builds the tests also after a red clippy,
+so that the saved cache holds what tests need. The two sides meet through `shared-key`
+(`scripts/ci/test-toolchain-pin.sh` checks it). The nightly CI run and the Experimental builds write
+theirs as before. `rust-toolchain.toml` pins an exact Rust release, which every workflow installs;
+bump both together, so a new release does not empty the cache by itself.
 
 ### Nightly (`nightly.yml`)
 
@@ -284,6 +323,161 @@ Chromium session, `scripts/ci/limits-measure.sh`), the script worker's cold-star
 release build on Linux x86-64, Linux aarch64 and Windows (`MEASURE` lines in the run summary; the one assertion,
 a 2 second cold-start floor, catches a broken worker), and the 10-minute relay protocol fuzz run. It runs daily on the
 default branch and by hand; a failing job is a red run.
+
+### Formatting before a push
+
+Run `bash scripts/install-hooks.sh` once in a clone. It copies the tracked hooks of `.githooks/`
+into the shared Git directory and sets `core.hooksPath` to that copy, which covers every linked
+worktree, also one on a branch cut before the hooks. Run it again after `.githooks/` changes.
+
+The pre-push hook checks the Rust formatting of every commit about to be sent (not of the working
+tree) with the toolchain its `rust-toolchain.toml` names, one package at a time because
+`cargo fmt --all` is too long a command for Windows, and refuses the push when a file is not
+formatted. It also refuses a push it cannot check, such as an object it cannot read; when Git gives it
+no ref (everything up to date) it checks `HEAD`. It is POSIX `sh`, so a `bash` or `sort` earlier on
+`PATH` than Git's own (Windows System32) is not used. It builds nothing and takes about a minute on this repository. It does not reach
+Dependabot or cloud sessions; the `lint` job stays the check of record.
+`scripts/ci/test-pre-push.sh` tests it, including a linked worktree and a branch without the hook;
+the `docs` job runs it on every pull request.
+
+### Idle capacity
+
+A background verification class is added only if the computer has the room. `node
+scripts/idle-sample.mjs sample --out <file>` writes one line a minute (busy cores, committed memory,
+GPU use) for eight days; `report <file>` gives the idle core-hours by hour of day and applies the
+rule, fixed on 28 December 2026 before the first sample: **add the class only if at least 4 hours a
+day have 12 or more idle cores**, on the median day of at least a week. An hour with fewer than 45
+samples does not count. No week of samples has been taken yet.
+
+### Timing local verification
+
+`scripts/measure-local-verify.mjs` times warm against fresh local verification. Nothing has been
+timed yet. It builds for hours, so run it only on an otherwise idle computer:
+
+1. Take one exclusive cpu lease for the whole run, and stop other builds.
+2. In a clean checkout on an up-to-date toolchain (`rustup update`, the channel of
+   `rust-toolchain.toml` as CI installs it), with `sccache` and `cargo-nextest` on `PATH`.
+3. `node scripts/measure-local-verify.mjs run --work <dir> --out <results.json>`, with `<dir>` a
+   scratch folder on the repository's disk (it holds the worktrees and build folders, which are
+   removed afterwards). `--only edit`, `full`, `incremental` or `parallel` runs one group and adds
+   to the same file, replacing the rows of a case run again and keeping the higher peak; a file of
+   another commit or toolchain is refused. `list` shows the rows.
+4. `node scripts/measure-local-verify.mjs report <results.json>` gives the table with each row's
+   command and cache state (compiler wrapper, incremental setting and, for sccache, its counts and
+   full statistics), the toolchain, peak committed memory and the go rule.
+
+Whatever the computer's cargo config names, only the rows called sccache use a compiler wrapper.
+Each of those runs its own sccache server (port 4227) on an empty cache under `<dir>`, warmed by the
+same commands on the unedited commit in another worktree; the computer's own cache is not touched.
+
+The go rule, fixed before timing: a pool is worth building only if the warm one-line edit of
+`imperium-core` reaches its first test result in under 3 minutes and in at most half the
+fresh-worktree time, and the warm full check is at least 4 minutes shorter than the fresh one. Two
+checkouts only at 1.6 times the throughput of one or better, with equal verdicts; the sccache
+base-directory rival wins within 20 percent. The `imperium-cli` rows are reported and decide
+nothing. For the mode of candidate builds, compare the five no-op checks (fixed seconds) and the
+five one-line edits (marginal seconds) with incremental compilation on and off.
+
+A local two-tier verdict service for a head (CI-VERDICT) is **not started**. Its condition is
+receipt runs filling half the available hours (13 a day) or at least 5 red runs a week that a local
+Windows compile or test would have shown, and this timing passing its go rule. So far: one App
+receipt run exists (27.8 minutes); 18 red train runs of 22 to 28 December had a failing Rust check
+that a Windows computer could have shown (an upper bound from
+[the red train runs](ci/red-trains.md), not the baseline count, which has not been made); and
+nothing has been timed.
+
+### A red release train
+
+A train run is a CI run of a push to `train/**` or of a pull request from `release/*`.
+`node scripts/ci/red-runs.mjs --since <day> --until <day>` reads them through `gh` and gives each
+failed run one class, the first of these that one of its jobs has:
+
+- **candidate**: the code or the tests failed.
+- **flake**: the same job passed on the same commit.
+- **infrastructure**: the hosted runner or a download failed, or only setup steps did.
+- **timed-out or cancelled leg**: a job ran into its time limit.
+
+A run cancelled with no failed or timed-out job was superseded and is not a failed run.
+
+1. Read every failed job of the run before pushing again: a push cancels the long jobs still
+   running and hides what they would have said.
+2. **Infrastructure, time limit or a registered flake** ([flake register](flakes.md)): rerun that
+   job, once. `gh run view <id> --json jobs` gives each job's `databaseId`;
+   `gh run rerun --job <databaseId>` reruns it and the jobs that need it, one such job after another.
+   `gh run rerun <id> --failed` reruns every failed job of the run, so use it only when every one of
+   them qualifies. Never rerun a leg that has not passed on a train or release run in the last 7
+   days: it costs its whole time again. A second failure is a fault to find. A candidate job that
+   passes on a rerun is not cleared: explain its failure or register it before the merge.
+3. **Candidate**: take each failing test by name. It belongs to the nodes of the train whose diff
+   reaches the test; for a test that always runs because it scans the tree, to the nodes that
+   changed what it scans. That node's writer fixes forward on the train. Split the train only when
+   the owner of a failure stays unclear.
+4. macOS legs do not block a merge or release.
+
+Applied to run 51989472086 (`train/20261227-cargo-group`, 26 December): the test
+`every_spawn_site_is_in_a_unit_or_listed_with_its_reason` failed in `rust` and `limits`. It scans
+the tree for started processes and named `crates/imperium-local/src/process.rs` and
+`process/server.rs`. The train's members that changed those files are the commits of
+`fix/839-device-loss` (#861), brought in by the merge of `release/0.2.549`, so that node's writer
+fixes forward; the dependency bump the branch is named for does not touch them. No split.
+
+The runs of 1 to 28 December, classified: [docs/ci/red-trains.md](ci/red-trains.md).
+
+**A local pre-flight before a train push: undecided.** The question was whether running
+`scripts/check-rust.sh` on the merged head before each train push would save red trains. The rule,
+fixed before counting, was to drop it if fewer than a third of the red train runs had every failing
+check reproducible on the maintainer's Windows computer. `red-runs.mjs` answers yes, no or unknown
+for each failing check: no needs a reason (macOS, infrastructure, a time limit, a job tied to Linux,
+or a Windows leg of the same job that passed), and a failure nobody parsed is unknown. Of the failed
+runs of 1 to 28 December:
+
+| Runs counted | Every check yes | Upper bound (unknown counted as yes) |
+| --- | --- | --- |
+| all 48 | 13 (27%) | 14 (29%) |
+| 41 with macOS legs left out | 16 (39%) | 19 (46%) |
+| the same, `web-e2e` not counted as yes | 8 (20%) | 19 (46%) |
+
+By the rule as written (every failing check of the red train runs) the share is under a third, upper
+bound included. Leaving macOS legs out, because they block no merge or release, is a reading of the
+rule made after counting and is for the owner to confirm. On that reading the share lies between 20%
+and 46%, on both sides of the threshold, so the figures decide nothing. `web-e2e` is assumed to fail
+the same way on Windows (Playwright against a fake daemon) and was not run there, and every Windows
+leg is taken to reproduce, although some failures depend on the hosted runner (short `RUNNER~1`
+paths, administrator rights); running the listed `web-e2e` failures on Windows would narrow the
+range. The rule also counts every check, whereas `check-rust.sh` alone covers the `rust` and `lint`
+legs: only 3 of the 41 runs (7%) failed in nothing else. 59 of 100 failing tests failed on the
+Windows leg. No pre-flight receipts, register of failures of that computer or bisecting tool has
+been built.
+
+### A fault of the base branch
+
+One bad commit (or a new toolchain release) on the base turns every branch red with the same
+diagnostic. `node scripts/ci/base-faults.mjs --since <day> --until <day>` reads the failed CI runs
+of that window through `gh` and keys each failure by check, diagnostic code or test id, path and
+normalised span text, never by the base tree. A key seen on two or more unrelated branches (not
+stacked on each other; release, train and base branches do not count) is a base fault; a clippy
+lint counts as one fault across its places. It only reports.
+
+For a base fault:
+
+1. Start no fix round on a branch for it.
+2. Fix it once, in its own pull request into the base.
+3. Merge it as soon as it is green, ahead of other work: no branch can take the fix before that.
+   Then `git fetch origin` and run the script again with `--fix <merge commit>` to list the open
+   branches that lack the fix. A commit the clone lacks is fetched; if that fails the script stops
+   and names it.
+4. Each branch's own writer updates that branch (merge or rebase of the base) before its next push.
+   No second writer commits into a branch an agent is editing.
+
+Replay on 23 to 27 December (`--since 2026-12-23 --until 2026-12-27 --fix
+61b8bc63b50d87da74f736c63ea039f5f4e87a1f --fix-green 2026-12-26T03:17:21Z --fix-merged
+2026-12-26T17:43:48Z`): `unnecessary_lazy_evaluations` is one fault on 18 branches (the fix's own
+branch included), with 39 red runs, 28 of them started after the fix was first green on its pull
+request. **As the incident happened the procedure would have avoided none**: the fix was merged into
+`release/0.2.549` at 17:43 UTC, after the last of those runs. Had it been merged the moment it was
+green, up to 27 of the 28 could have been avoided (the other is a run of `experimental` itself, which
+no branch update reaches), and only if every writer had updated before its next push. Hence step 3:
+merge the fix at once.
 
 ### Post-merge checks and where a failure shows
 
@@ -340,7 +534,9 @@ another platform. The updater does not read the markers yet (a later node).
 | `docs`      | Always               | markdownlint, relative-link check, and a report of lines of code (below) |
 | `workflows` | Always               | actionlint; the publish scripts' tests (`test-experimental-{publish,prepare,report}.sh`) on merge groups, nightly runs and pull requests that change `scripts/ci/` or `.github/workflows/` |
 | `lint`      | Pull requests, `Cargo.toml` exists | Fast-fail stage: `check-rust.sh lint` (fmt and clippy `-D warnings`) on Linux, before the long test legs, which wait for it; also runs on drafts |
-| `rust`      | `Cargo.toml` exists  | fmt, clippy (`-D warnings`), tests on Linux, Windows, macOS (a pull request into `experimental`: Linux, plus Windows when OS-specific code or the `security` label is involved; macOS only for `main` and tags) |
+| `clippy`    | `Cargo.toml` exists | Format and clippy (`-D warnings`) on the OS legs `lint` does not cover: Windows and macOS, plus Linux on a release or main run, where `lint` does nothing |
+| `snapshots` | `Cargo.toml` exists | `check-rust.sh snapshots` on Linux: the checked-in exports (protocol types, tool schemas, method names, command-line help) against what the tests write, beside the tests so it reports early. It gates on every pull request that runs the tests |
+| `rust`      | `Cargo.toml` exists  | Tests on Linux, Windows, macOS (a pull request into `experimental`: Linux and macOS, plus Windows when OS-specific code or the `security` label is involved; macOS reports only) |
 | `deny`      | `Cargo.toml` exists  | `cargo deny check` (advisories, licences, sources; `deny.toml`) and the Monty pin check (`scripts/ci/check-monty-pin.sh`) |
 | `script-worker` | `Cargo.toml` exists | The script worker and its driver: clippy and tests on Linux x86-64, Linux aarch64, macOS and Windows (on Windows through the daemon's confined launch: the probe runs in the worker's AppContainer and checks that it cannot read a user-only file, a labelled file, the CI runner's own test Credential Manager entry or a loopback port, cannot start a second process or break away from its job, and holds no handle it was not given; the labels cover new and renamed files, and a file moved in keeps its old descriptor, so a user-only file moved in stays closed and one moved from a folder open to containers is logged as the residual), then a release build that logs cold start, binary size and resident memory (`MEASURE` lines in the step summary) |
 | `limits` | `Cargo.toml` exists | The resource-cap probes (`imperium-limits`) on Linux, Windows and macOS, Linux inside a delegated cgroup v2 subtree that `sudo` creates with a hard ceiling of its own (`scripts/ci/limits-cgroup.sh`); then, on Linux, the peak tasks and processes of a workspace build and a headless Chromium session (`scripts/ci/limits-measure.sh`). `MEASURE` lines go to the step summary |

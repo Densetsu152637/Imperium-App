@@ -142,7 +142,7 @@ pub use settings::{
 };
 pub use settings::{
     EditorLangSettings, EditorLanguageSettings, EditorServerSettings, EditorSettings,
-    HardwareLockMode, MemoryConsolidate, OnSave, PoolAvailability, PoolCountsAsLocal,
+    HardwareLockMode, LintOn, MemoryConsolidate, OnSave, PoolAvailability, PoolCountsAsLocal,
     PoolDispatchSettings, PoolGpuUse, PoolSettings, PoolWorkerSettings, PoolWriters,
     ProfileSettings, RustCheck, SchedulerSettings, SemanticHighlighting, VoiceEngine,
     VoiceInputMode, VoiceInputSettings, VoiceSpeakSettings, WorkflowTriggers,

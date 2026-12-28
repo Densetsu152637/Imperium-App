@@ -23,6 +23,8 @@ apply. No shell and no `cmd.exe` is involved.
 - The tier is the strictest of the project's open sessions, else `isolation.tier`. Tier 1 uses the
   OS sandbox and may write only the project and `<data>/lsp-cache`; where it cannot, no server
   starts. Windows runs at tier 0, and the status says so.
+- A server is given no process id to watch (`processId` is null): in the sandbox the daemon's id names
+  nothing, and a server that looked for it would exit. It ends with its streams and its unit.
 
 ## What a server may do
 
@@ -101,15 +103,17 @@ tab. Outside the desktop app there are no servers.
 
 ## Quick fixes and format on save
 
-`Ctrl+.` lists the server's code actions, preferred first. The open file's part of an edit changes the
-buffer as one undo step and writes nothing until you save. Other files open in a review dialog with
+`Ctrl+.` lists the server's code actions, preferred first. The request names the problems the server
+reported at the cursor or in the selection, by which it finds their fixes; after an edit there are none
+until it has reported again. The open file's part of an edit changes the buffer as one undo step and writes nothing until you save. Other files open in a review dialog with
 one diff each; files that configure the agent or hold secrets start unticked, and a file that changed
 since the server's edit is not written. An edit is at most 50 files and 4 MiB; creating, renaming and
 deleting files is not offered, and edits outside the project folder are dropped. An edit a server
 asks for on its own is discarded.
 
 `editor.lang.<language>.format_on_save` and `fix_on_save` are `off` (default), `explicit` (your
-saves) or `always` (auto saves too); only your own settings count. A request that takes over 2 s is
+saves) or `always` (auto saves too); only your own settings count. The languages are `cpp` (C too),
+`go`, `python`, `rust` and `typescript` (JavaScript too). A request that takes over 2 s is
 left and the file is saved as it is, with a note. `fix_on_save` runs the server's first preferred
 action and writes no other file. `lang_request` also passes on `actions`, `run_action` and `format`.
 

@@ -20,7 +20,7 @@ Steps
 
 Coded checks
 
-- `crates/imperium-core/tests/schedules.rs`: `the_user_approves_or_denies_the_call_a_run_waits_on`, `a_restart_during_a_run_records_it_failed_and_does_not_start_it_again`, `a_run_nobody_answers_stops_and_waiting_is_not_running_time`, `only_the_user_acts_on_a_scheduled_session_also_after_a_restart`
+- `crates/imperium-core/tests/it/schedules.rs`: `the_user_approves_or_denies_the_call_a_run_waits_on`, `a_restart_during_a_run_records_it_failed_and_does_not_start_it_again`, `a_run_nobody_answers_stops_and_waiting_is_not_running_time`, `only_the_user_acts_on_a_scheduled_session_also_after_a_restart`
 - `apps/desktop/e2e/schedules.spec.ts`: the SCHD-03 test
 
 Settings in this journey

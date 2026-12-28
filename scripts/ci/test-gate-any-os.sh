@@ -40,6 +40,34 @@ rust (ubuntu-22.04)${t}completed${t}failure
 rust (windows-latest)${t}in_progress${t}
 EOF2
 expect "no leg listed yet" 2 rust < /dev/null
+expect "a green macOS leg alone passes no family" 1 rust <<EOF2
+rust (ubuntu-22.04)${t}completed${t}failure
+rust (macos-latest)${t}completed${t}success
+EOF2
+expect "a running macOS leg is not waited for" 1 rust <<EOF2
+rust (ubuntu-22.04)${t}completed${t}failure
+rust (macos-latest)${t}in_progress${t}
+EOF2
+expect "one green shard is not a green OS" 1 rust <<EOF2
+rust (ubuntu-22.04, 1)${t}completed${t}success
+rust (ubuntu-22.04, 2)${t}completed${t}failure
+EOF2
+expect "an OS with a shard still running is waited for" 2 rust <<EOF2
+rust (ubuntu-22.04, 1)${t}completed${t}success
+rust (ubuntu-22.04, 2)${t}in_progress${t}
+EOF2
+expect "one OS with every shard green is enough" 0 rust <<EOF2
+rust (ubuntu-22.04, 1)${t}completed${t}success
+rust (ubuntu-22.04, 2)${t}completed${t}success
+rust (windows-latest, 1)${t}completed${t}success
+rust (windows-latest, 2)${t}completed${t}failure
+EOF2
+SECURITY=true BOTH_OS_FAMILIES=rust expect "security: a failed shard fails its OS" 1 rust <<EOF2
+rust (ubuntu-22.04, 1)${t}completed${t}success
+rust (ubuntu-22.04, 2)${t}completed${t}success
+rust (windows-latest, 1)${t}completed${t}success
+rust (windows-latest, 2)${t}completed${t}cancelled
+EOF2
 expect "a skipped family is not green" 1 rust <<EOF2
 rust${t}completed${t}skipped
 EOF2
@@ -50,7 +78,7 @@ limits (macos-latest)${t}completed${t}failure
 EOF2
 expect "a similarly named job is not a leg" 1 limits <<EOF2
 limits-dbus${t}completed${t}success
-limits (macos-latest)${t}completed${t}failure
+limits (ubuntu-22.04)${t}completed${t}failure
 EOF2
 H="presence-e2e / presence check on a headless runner"
 L="presence-e2e / presence e2e (linux)"
@@ -80,6 +108,7 @@ export BOTH_OS_FAMILIES="rust;limits;script-worker"
 SECURITY=true expect "security: Linux and Windows green" 0 "rust" <<EOF2
 rust (ubuntu-22.04)${t}completed${t}success
 rust (windows-latest)${t}completed${t}success
+clippy (windows-latest)${t}completed${t}success
 EOF2
 SECURITY=true expect "security: Windows failed, Linux green" 1 "rust" <<EOF2
 rust (ubuntu-22.04)${t}completed${t}success
@@ -118,6 +147,11 @@ SECURITY=true expect "security: a family not in the list still needs one leg" 0 
 python-cas (ubuntu-latest)${t}completed${t}success
 python-cas (windows-latest)${t}completed${t}failure
 EOF2
+SECURITY=true expect "security: a failed Windows clippy fails without REQUIRED_JOBS" 1 "rust" <<EOF2
+rust (ubuntu-22.04)${t}completed${t}success
+rust (windows-latest)${t}completed${t}success
+clippy (windows-latest)${t}completed${t}failure
+EOF2
 SECURITY=false expect "no security label: Windows failing is informational" 0 "rust" <<EOF2
 rust (ubuntu-22.04)${t}completed${t}success
 rust (windows-latest)${t}completed${t}failure
@@ -130,7 +164,8 @@ unset BOTH_OS_FAMILIES
 # A release train's pull request: the full set gates even when the caller names nothing.
 train_jobs() { # train_jobs <job to fail, or none>
   local job result
-  for job in 'rust (ubuntu-22.04)' 'rust (windows-latest)' 'script-worker (ubuntu-22.04)' \
+  for job in 'clippy (ubuntu-22.04)' 'clippy (windows-latest)' 'rust (ubuntu-22.04)' 'rust (windows-latest)' \
+    'script-worker (ubuntu-22.04)' \
     'script-worker (windows-latest)' 'limits (ubuntu-22.04)' 'limits (windows-latest)' \
     deny 'confine (ubuntu-24.04)' sandbox-noble limits-dbus; do
     result=success
@@ -139,7 +174,7 @@ train_jobs() { # train_jobs <job to fail, or none>
   done
 }
 FULL_TRAIN=true expect "full train: everything green" 0 "" < <(train_jobs none)
-for failing in 'rust (ubuntu-22.04)' 'rust (windows-latest)' 'script-worker (windows-latest)' \
+for failing in 'clippy (ubuntu-22.04)' 'clippy (windows-latest)' 'rust (ubuntu-22.04)' 'rust (windows-latest)' 'script-worker (windows-latest)' \
   'limits (windows-latest)' deny 'confine (ubuntu-24.04)' sandbox-noble limits-dbus; do
   FULL_TRAIN=true expect "full train: $failing failed" 1 "" < <(train_jobs "$failing")
 done

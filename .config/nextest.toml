@@ -1,0 +1,43 @@
+# cargo-nextest runs every test in its own process, and tests of several programs at once
+# (scripts/check-rust.sh). A static inside a test program therefore serialises nothing. One that
+# only guards a switch of its own process needs no group; one that guards ports, CPU time or
+# anything else of the whole machine needs a group here.
+[profile.default]
+fail-fast = false
+# A test that passes only on a second try is a failure to look at, not to hide.
+retries = 0
+failure-output = "immediate-final"
+slow-timeout = { period = "120s" }
+
+# Tests of the host's own isolation and limits share the machine (cgroups, AppContainer profiles,
+# terminals), and CI's dedicated jobs run them one at a time: the same here.
+# Not in that group, although they confine processes too: imperium-script-worker's tests, which
+# CI has always run several at once, and imperium-ipc's `confine` apart from its two CPU-limit
+# tests (below); its other tests have always run in parallel.
+# loopback-ports: openai_api's servers take the first free port from 11500 up, and a test there
+# frees its port and expects nothing on it; the engine's preview tests likewise check that a port
+# is not listening. The static locks and lists in those files no longer keep the tests apart.
+[test-groups]
+host-isolation = { max-threads = 1 }
+loopback-ports = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "package(imperium-sandbox) | package(imperium-limits) | package(imperium-pty) | binary_id(imperium-tools::confine) | binary_id(imperium-cli::headless_eval) | binary_id(imperium-cli::sandbox_exec_windows)"
+test-group = "host-isolation"
+
+[[profile.default.overrides]]
+filter = "(binary_id(imperium-core::it) & test(/^openai_api::/)) | (binary_id(imperium-engine::it) & test(/^preview::/))"
+test-group = "loopback-ports"
+
+# These two time how long a spinning process takes to be stopped, so nothing runs beside them.
+[[profile.default.overrides]]
+filter = "binary_id(imperium-ipc::confine) & test(/cpu_spin|default_cpu_limit/)"
+test-group = "host-isolation"
+threads-required = "num-test-threads"
+
+# These two start a second daemon in their own process after a fixed 200 ms sleep, which was too
+# short under load, so nothing runs beside them (docs/flakes.md).
+[[profile.default.overrides]]
+filter = "binary_id(imperium-core::it) & test(/^environment_agents::(a_restart_delivers_a_started_sessions_report_and_keeps_the_days_count|sessions_an_agent_started_stay_restricted_after_the_agent_is_deleted_and_the_daemon_restarts)$/)"
+test-group = "host-isolation"
+threads-required = "num-test-threads"

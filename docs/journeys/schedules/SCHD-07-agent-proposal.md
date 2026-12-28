@@ -17,7 +17,7 @@ Steps
 
 Coded checks
 
-- `crates/imperium-core/tests/schedules.rs`: `an_agents_proposal_runs_only_after_the_user_approves_it`, `an_unapproved_task_never_starts_until_the_user_approves_what_was_shown`, `a_proposed_task_is_held_to_the_agent_budget_and_its_environment`
+- `crates/imperium-core/tests/it/schedules.rs`: `an_agents_proposal_runs_only_after_the_user_approves_it`, `an_unapproved_task_never_starts_until_the_user_approves_what_was_shown`, `a_proposed_task_is_held_to_the_agent_budget_and_its_environment`
 - `apps/desktop/e2e/schedules.spec.ts`: "approve sends the hash that was shown, and a changed task asks again"
 
 Settings in this journey
