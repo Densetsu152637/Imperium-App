@@ -162,13 +162,28 @@ impl Default for EvalSettings {
     }
 }
 
-/// `[profile]`: the new names of `harness.select` and `harness.offered`. Unset keeps the
-/// `[harness]` value.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+/// `[profile]`: the new names of `harness.select` and `harness.offered` (unset keeps the
+/// `[harness]` value), and which profiles other devices may choose. Only the user's own
+/// config.toml and the environment set it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ProfileSettings {
     pub select: Option<String>,
     pub offered: Option<Vec<String>>,
+    /// The profiles a paired phone or another computer may choose for a new session: `shipped`
+    /// (the packages that came with the app, not replaced by a folder of the user's), qualified
+    /// names and source prefixes. Empty accepts none.
+    pub remote: Vec<String>,
+}
+
+impl Default for ProfileSettings {
+    fn default() -> Self {
+        Self {
+            select: None,
+            offered: None,
+            remote: vec!["shipped".into()],
+        }
+    }
 }
 
 /// Which pool workers count as this machine for a conversation confined to `local`.

@@ -86,6 +86,8 @@ const INTERACT_METHODS: &[&str] = &[
     "session.control",
     "session.create",
     "session.agent_ask",
+    // Only the profiles this computer accepts from a phone, for `session.create`.
+    "harnesses.list",
 ];
 
 /// The scopes `phone.pair` grants for what was asked: known ones, each once, `read` among them.
@@ -878,6 +880,14 @@ mod tests {
         // `interact` alone approves nothing.
         assert!(!methods.contains(&"approvals.respond"));
         assert!(!methods.contains(&"session.respond"));
+    }
+
+    #[test]
+    fn only_the_interact_scope_lists_the_profiles() {
+        assert!(INTERACT_METHODS.contains(&"harnesses.list"));
+        for list in [READ_METHODS, APPROVE_METHODS, RESUME_METHODS] {
+            assert!(!list.contains(&"harnesses.list"));
+        }
     }
 
     #[test]

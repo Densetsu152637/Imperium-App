@@ -37,6 +37,7 @@ Edge and error branches
 | 4 | Merge a branch with its own worktree | The merge preview and confirmed result come from the selected server. |
 | 4 | Switch while a move or merge is open | The old confirmation closes. A response received after the switch cannot reopen it for a session with the same ID. |
 | 6 | Switch daemons with an unsaved environment, model form or setting | The draft is gone and nothing is saved on the other daemon. A lost connection to the same daemon keeps it. |
+| 5 | Start a session with a Ratio profile the server's `profile.remote` accepts, then one it does not | The first runs that profile there. The second runs Native and a notice names `profile.remote`. |
 | 4 | Server closes the connection | The disconnected banner appears. Retry reopens the profile and repeats verification. Use local daemon switches back explicitly. Server settings opens Settings on Servers. |
 | 10 | The secret store refuses to delete the token | The profile stays listed and Settings shows the error. Unlock the store and select Remove again. |
 | 2–3 | A removed name is added again, or with another address or pin | Test asks for the credential. No token stored for the earlier server is sent. |
@@ -55,6 +56,7 @@ Variants
 
 What changed
 
+- 2026-12-28 PROFILE/REMOTE-UI: a server's session may run the picked profile (step 5). Not walked.
 - 2026-12-26 63/10 added desktop server profiles, the native connection, authenticated capability filtering and return to the local daemon.
 - 2026-12-27 63/10 moved the credential command from the form to the saved server's row (step 2). Remove deletes the token (step 9). Steps 5 and 6 are new: server sessions and read-only settings. The disconnected banner offers the local daemon and Server settings.
 - 2026-12-27 #886 projects, agents, permissions, budgets and most settings are changed on the server (step 6). What it refuses is left out with the reason (step 7), and the chat or code mode is locked (step 5). Later steps moved down by one. Attaching files, the terminal and *Reveal in folder* are left out too, and drafts do not cross daemons.

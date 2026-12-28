@@ -37,6 +37,7 @@ mod pairing;
 mod peers;
 mod placement;
 mod presence;
+mod ratio_run;
 #[cfg(feature = "pool-relay")]
 pub(crate) mod relay;
 mod requests;
@@ -824,6 +825,7 @@ mod tests {
             reason: Some("its user is working\n".into()),
             offered_models: Vec::new(),
             free_vram_mb: None,
+            profiles: Default::default(),
         };
         theirs
             .say(&channel::Message::Report(Box::new(report)))

@@ -59,6 +59,48 @@ fn counted(tape: &str) -> (u64, u64) {
     })
 }
 
+/// [`super::run_entry`] whose tape lines go to `sink` as they are made, so that the run can be
+/// gone on with elsewhere. `key` keys the digests of labelled values.
+///
+/// # Errors
+///
+/// As [`super::run_entry`], and a tape that cannot be recorded.
+pub async fn run_entry_durable(
+    host: &Arc<RatioHost>,
+    program: &Program,
+    input: &EntryInput,
+    limits: Limits,
+    cancel: CancelToken,
+    key: [u8; 32],
+    sink: Arc<dyn TapeSink>,
+) -> Result<TurnOutcome, String> {
+    let taped = Taped::durable(host, key, sink)?;
+    run_taped(host, program, input, limits, cancel, None, Some(taped)).await
+}
+
+/// Goes on with a run that was cut off, from the tape [`run_entry_durable`] wrote: what the tape
+/// answers is not asked again, open tool calls are answered as interrupted, and the lines of what
+/// follows go to `sink`. `since_start` is the time since the run first started.
+///
+/// # Errors
+///
+/// As [`run_entry_durable`], and a tape Ratio refuses, or a host with secrecy labels on.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_entry_resumed(
+    host: &Arc<RatioHost>,
+    program: &Program,
+    input: &EntryInput,
+    limits: Limits,
+    cancel: CancelToken,
+    key: [u8; 32],
+    recorded: &str,
+    since_start: std::time::Duration,
+    sink: Arc<dyn TapeSink>,
+) -> Result<TurnOutcome, String> {
+    let taped = Taped::going_on(host, recorded, key, since_start, sink)?;
+    run_taped(host, program, input, limits, cancel, None, Some(taped)).await
+}
+
 /// A turn's tape: being written, or answering.
 pub(super) enum Taped {
     Record(Arc<TapeHost>, &'static str),
@@ -146,6 +188,23 @@ impl Taped {
         claimed: &resume::Claimed,
         key: [u8; 32],
     ) -> Result<Taped, String> {
+        Taped::going_on(
+            live,
+            &claimed.tape,
+            key,
+            claimed.header.since_start(),
+            Arc::new(resume::Discard),
+        )
+    }
+
+    /// The tape `recorded` going on, its new lines to `sink`.
+    fn going_on(
+        live: &Arc<RatioHost>,
+        recorded: &str,
+        key: [u8; 32],
+        since_start: std::time::Duration,
+        sink: Arc<dyn TapeSink>,
+    ) -> Result<Taped, String> {
         // A tape from before the setting was turned on would be continued in clear.
         if live.secrecy.is_some() {
             return Err(super::journal::UNRESUMABLE_SECRETS.to_owned());
@@ -153,21 +212,21 @@ impl Taped {
         let options = ResumeOptions {
             redaction_key: key,
             mode: RecordMode::Default,
-            since_start: claimed.header.since_start(),
+            since_start,
             limit: None,
             permute: None,
         };
         let inner: Arc<dyn Host> = Arc::clone(live) as Arc<dyn Host>;
         let tape = TapeHost::resume(
             inner,
-            &claimed.tape,
+            recorded,
             options,
-            Arc::new(resume::Discard),
+            sink,
             Arc::new(resume::Interrupted),
         )
         .map_err(|e| e.to_string())?;
         live.watch_asked();
-        let (entries, redacted) = counted(&claimed.tape);
+        let (entries, redacted) = counted(recorded);
         Ok(Taped::Resumed(Arc::new(Replayer {
             durable: false,
             interrupted: tape.open_calls(),

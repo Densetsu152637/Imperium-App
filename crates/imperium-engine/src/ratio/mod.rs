@@ -163,8 +163,11 @@ pub use ops::{MAX_SETTING_BYTES, MainMessage, RunRecord};
 pub use program::{MainSystemText, Program, ProgramError, compile};
 pub(crate) use program_scopes::ProgramScopeState;
 pub use program_scopes::ProgramScopes;
-pub use replay::{ReplayedTurn, SetupModel, TapeReport, TurnSetup, replay_turn};
-pub(crate) use resume::{Claimed, claim as claim_resume};
+pub use replay::{
+    ReplayedTurn, SetupModel, TapeReport, TurnSetup, replay_turn, run_entry_durable,
+    run_entry_resumed,
+};
+pub(crate) use resume::{Claimed, Header as ResumeHeader, ResumeFile, claim as claim_resume};
 pub use store::{
     AgentCommitments, AgentStore, Batch, BriefSlice, Commitment, CommitmentEntry, CommitmentKind,
     CommitmentRecord, CommitmentStatus, CommitmentStore, DISCARDED, Head, Keys, MAX_BASIS,

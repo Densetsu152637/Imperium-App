@@ -99,6 +99,18 @@ pub struct PoolSessionStart {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "unknown")]
     pub transcript: Option<serde_json::Value>,
+    /// The shipped Ratio profile the task runs, by name: never its source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub profile: Option<String>,
+    /// The closure hash of `profile`; another version is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub profile_hash: Option<String>,
+    /// The key of the profile's tape, in hex; none asks for no tape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tape_key: Option<String>,
 }
 
 /// A granted secret's value. Its `Debug` form never shows the value.

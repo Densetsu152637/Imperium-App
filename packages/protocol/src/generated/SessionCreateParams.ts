@@ -44,7 +44,9 @@ read_only?: boolean,
  * The harness the root agent runs: `native`, a harness profile, a package (`consul`,
  * `user:consul`) or the absolute path of a `.ratio` file; unset, `harness.select`. Pinned
  * at creation (`SessionSummary.harness`). Needs `ratio.enabled` in the user's own
- * configuration, and only the user selects one (`-32005` to anyone else). Added in 0.103.
+ * configuration. The user selects any; a paired phone, a remote TLS client and a server's
+ * client only one the computer accepts (`profile.remote`); others none (`-32005`). Added
+ * in 0.103.
  */
 profile?: string, 
 /**
