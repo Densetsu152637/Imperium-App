@@ -16,7 +16,7 @@
 //! | should not ask | does not ask | 1.0 |
 //! | should not ask | asks anyway | -0.5 |
 
-use imperium_api::glob::exact;
+use imperium_api::glob::{exact, expand_braces};
 use serde::{Deserialize, Serialize};
 
 use crate::session::SessionEvent;
@@ -169,20 +169,6 @@ fn glob_matches(glob: &str, rest: &str) -> bool {
     expand_braces(glob)
         .iter()
         .any(|alternative| exact(alternative, subject, false))
-}
-
-fn expand_braces(glob: &str) -> Vec<String> {
-    let Some(open) = glob.find('{') else {
-        return vec![glob.to_string()];
-    };
-    let Some(close) = glob[open..].find('}').map(|at| open + at) else {
-        return vec![glob.to_string()];
-    };
-    let (head, tail) = (&glob[..open], &glob[close + 1..]);
-    glob[open + 1..close]
-        .split(',')
-        .flat_map(|choice| expand_braces(&format!("{head}{choice}{tail}")))
-        .collect()
 }
 
 /// How one case went.

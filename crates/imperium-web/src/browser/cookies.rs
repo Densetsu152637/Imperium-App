@@ -5,11 +5,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::MutexGuard;
 use std::sync::PoisonError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use imperium_api::sync::lock as locked;
 use reqwest::header::HeaderValue;
 use serde_json::{Value, json};
 use url::Url;
@@ -94,10 +94,6 @@ fn reasons(skipped: &import::Skipped) -> BTreeMap<&'static str, usize> {
         .iter()
         .map(|(reason, count)| (reason.as_str(), *count))
         .collect()
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn preview_id() -> Result<String, String> {

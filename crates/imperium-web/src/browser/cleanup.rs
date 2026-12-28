@@ -2,9 +2,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use imperium_api::sync::lock as locked;
 use tokio::sync::watch;
 
 use crate::launch::Process;
@@ -17,10 +18,6 @@ const STOP_WAIT: Duration = Duration::from_secs(if cfg!(windows) { 30 } else { 5
 /// process table.
 const POLL: Duration = Duration::from_millis(10);
 const MAX_POLL: Duration = Duration::from_millis(200);
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// Waiters share a result even when the request that scheduled cleanup is cancelled.
 #[derive(Clone)]

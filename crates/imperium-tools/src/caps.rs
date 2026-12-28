@@ -18,10 +18,11 @@
 //! it is removed by the ID in its `--cidfile` whenever its client did not end on its own.
 
 use std::process::Stdio;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 pub(crate) use crate::sandbox_landlock::Confinement;
+use imperium_api::sync::lock;
 use imperium_limits::{Caps, Class, Ending, Limit, Limits, TreeExit, Unit, UnitHandle};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 
@@ -179,10 +180,6 @@ pub(crate) fn has_source() -> bool {
 
 fn source() -> Option<&'static Arc<dyn CapSource>> {
     SOURCE.get()
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The `near_limit` text.

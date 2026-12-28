@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub use imperium_api::time::unix_secs as now_s;
 use serde::{Deserialize, Serialize};
 
 use crate::hardware::Hardware;
@@ -53,13 +54,6 @@ pub fn write_cache(data_dir: &Path, checked: &Checked) -> std::io::Result<()> {
     let text = serde_json::to_string(checked).map_err(std::io::Error::other)?;
     std::fs::write(&temp, text)?;
     std::fs::rename(&temp, &path)
-}
-
-/// Seconds since the Unix epoch.
-pub fn now_s() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 /// Whether the release should be read again at `now`: none was read, or the last was a day ago.

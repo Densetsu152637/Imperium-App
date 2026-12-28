@@ -15,8 +15,9 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
+use imperium_api::time::unix_secs;
 use imperium_policy::browser_sites::site_of;
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 use serde_json::{Value, json};
@@ -520,11 +521,7 @@ pub fn sweep_leftovers(browser_data: &Path) -> io::Result<()> {
 }
 
 fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| {
-            i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
-        })
+    i64::try_from(unix_secs()).unwrap_or(i64::MAX)
 }
 
 /// What a failed query says about the store; never the database's own message.

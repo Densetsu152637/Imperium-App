@@ -27,9 +27,10 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use imperium_api::sync::lock;
 use imperium_config::LimitMode;
 use imperium_limits::{
     Caps, Class, Ending, Limit, Limits, Unit, UnitCommand, UnitHandle, UnitSpec,
@@ -186,10 +187,6 @@ fn once(flag: &AtomicBool, message: &str) {
     if !flag.swap(true, Ordering::Relaxed) {
         tracing::warn!("{message}");
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Memory as `16 GiB` or `512 MiB`.

@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use imperium_api::encoding::hex;
 use imperium_policy::permissions::{RepositoryAllows, parse_lists};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -52,10 +53,6 @@ pub fn folder_key(folder: &Path) -> String {
         .unwrap_or_else(|_| folder.to_path_buf())
         .to_string_lossy()
         .into_owned()
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Each part with its length, so two lists never make the same bytes.
