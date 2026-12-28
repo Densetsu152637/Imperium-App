@@ -414,6 +414,48 @@ fn the_index_is_kept_until_a_file_changes() {
     assert!(sources.index().unwrap().is_empty());
 }
 
+/// An entry an editor holds is not taken for one that is not there: its text would be sent, and
+/// would go on being sent for as long as no file changes.
+#[cfg(windows)]
+#[test]
+fn a_global_memory_that_cannot_be_read_refuses_the_request_until_it_can() {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Keeps others from reading the file until it is dropped.
+    let hold = |file: &Path| {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).share_mode(0).open(file).unwrap()
+    };
+    let data = tempfile::tempdir().unwrap();
+    let dir = data.path().join("memory").join("global");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("archive.md");
+    let text = format!(
+        "---\nname: archive\ndescription: The archive\ntype: project\nshare: local-only\n---\n\n\
+         {KEPT}\n"
+    );
+    std::fs::write(&file, &text).unwrap();
+    // Neither is an entry, and neither stands in the way.
+    std::fs::write(dir.join("notes.md"), "no front matter").unwrap();
+    std::fs::create_dir(dir.join("folder.md")).unwrap();
+    let sources = KeptSources::default().store(imperium_memory::Store::new(data.path()));
+
+    let held = hold(&file);
+    let error = sources.index().unwrap_err();
+    assert!(error.contains("archive.md"), "{error}");
+    drop(held);
+    assert!(!sources.index().unwrap().is_empty(), "read once it can be");
+
+    // A passing lock only delays the request.
+    std::fs::write(&file, format!("{text}More.\n")).unwrap();
+    let held = hold(&file);
+    let passing = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        drop(held);
+    });
+    assert!(!sources.index().unwrap().is_empty());
+    passing.join().unwrap();
+}
+
 /// Run by hand, optimised: `cargo test --release -p imperium-engine --lib measure_ -- --ignored
 /// --nocapture`.
 #[test]

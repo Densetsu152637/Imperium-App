@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use imperium_memory::{Entry, Store, environment};
 
@@ -63,6 +63,50 @@ impl MemoryFile {
             (Err(_), _) => Ok(None),
         }
     }
+}
+
+/// How often a global entry that cannot be read is tried, and the pause between: an editor or a
+/// virus scanner holds a file for a moment.
+const TRIES: usize = 6;
+const PAUSE: Duration = Duration::from_millis(50);
+
+/// The entries of `store`. It leaves out what it cannot read, so the files it gave nothing for are
+/// looked at: one that is no entry stays out, one that cannot be read is an error.
+fn global_entries(store: &Store) -> Result<Vec<Entry>, String> {
+    let mut unreadable = None;
+    for turn in 0..TRIES {
+        if turn > 0 {
+            std::thread::sleep(PAUSE);
+        }
+        // Looked for before the entries are read: a lock that ends in between is seen.
+        unreadable = unreadable_file(store);
+        if unreadable.is_none() {
+            let entries = store.list();
+            unreadable = unreadable_file(store);
+            if unreadable.is_none() {
+                return Ok(entries);
+            }
+        }
+    }
+    let (file, error) = unreadable.expect("the last try found one");
+    Err(format!(
+        "the memory {} cannot be read, so it cannot be left out if you keep it on this computer: \
+         {error}",
+        file.display()
+    ))
+}
+
+/// A file among the global entries that is there and cannot be read.
+fn unreadable_file(store: &Store) -> Option<(PathBuf, std::io::Error)> {
+    let dir = store.dir(imperium_memory::Scope::Global)?;
+    std::fs::read_dir(dir).ok()?.flatten().find_map(|file| {
+        let path = file.path();
+        if path.extension().is_none_or(|ext| ext != "md") || path.is_dir() {
+            return None;
+        }
+        let error = std::fs::File::open(&path).err()?;
+        (!missing(&error)).then_some((path, error))
+    })
 }
 
 impl KeptSources {
@@ -153,7 +197,10 @@ impl KeptSources {
     }
 
     fn entries(&self) -> Result<Vec<Entry>, String> {
-        let mut entries: Vec<Entry> = self.stores.iter().flat_map(Store::list).collect();
+        let mut entries = Vec::new();
+        for store in &self.stores {
+            entries.extend(global_entries(store)?);
+        }
         for file in &self.files {
             if let Some(bytes) = file.looked_at(std::fs::read(&file.path))? {
                 entries.extend(environment::entries(&String::from_utf8_lossy(&bytes)));
