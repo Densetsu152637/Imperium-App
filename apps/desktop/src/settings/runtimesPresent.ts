@@ -90,7 +90,8 @@ const PROGRESS = new Set(["runtime.install_progress", "runtime.update_progress",
 
 /**
  * Asks which runtimes are installed, and again after every install, update or removal, so a
- * section appears and goes without a restart. Returns what stops the watching.
+ * section appears and goes without a restart. The house model's download sends no notification, so
+ * `models.house` is polled while it reports installing. Returns what stops the watching.
  */
 export function watchRuntimes(client: Pick<DaemonClient, "call" | "onNotification">, onInstalled: (installed: Set<string>) => void): () => void {
   let current = true;
@@ -99,12 +100,25 @@ export function watchRuntimes(client: Pick<DaemonClient, "call" | "onNotificatio
     Promise.resolve()
       .then(() => client.call<T>(method, {}))
       .catch(() => null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const follow = (turn: number) => {
+    timer = setTimeout(() => {
+      void ask<ModelHouseStatus>("models.house").then((princeps) => {
+        if (!current || turn !== asked) return;
+        if (princeps?.installing) follow(turn);
+        else read();
+      });
+    }, 2000);
+  };
   const read = () => {
     const turn = ++asked;
+    clearTimeout(timer);
     void Promise.all([ask<RuntimeStatusResult>("runtime.status"), ask<RuntimeVllmResult>("runtime.vllm_status"), ask<ModelHouseStatus>("models.house")]).then(
       ([llamacpp, vllm, princeps]) => {
         // A later question's answer wins over an earlier one that arrives after it.
-        if (current && turn === asked) onInstalled(installedPanes(llamacpp, vllm, princeps));
+        if (!current || turn !== asked) return;
+        onInstalled(installedPanes(llamacpp, vllm, princeps));
+        if (princeps?.installing) follow(turn);
       },
     );
   };
@@ -115,6 +129,7 @@ export function watchRuntimes(client: Pick<DaemonClient, "call" | "onNotificatio
   read();
   return () => {
     current = false;
+    clearTimeout(timer);
     listeners.delete(read);
     off();
   };

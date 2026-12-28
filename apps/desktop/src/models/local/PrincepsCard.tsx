@@ -8,6 +8,7 @@ import type { LocalModelListResult, LocalModelRow, ModelHouseStatus } from "@imp
 import type { DaemonClient } from "@imperium/client";
 import { IconButton, Notice } from "@imperium/ui";
 import { wideningCaller } from "../../daemon/userCall.ts";
+import { runtimesChanged } from "../../settings/runtimesPresent.ts";
 import { localSpec } from "../modelOptions.ts";
 import { MakeDefault } from "./MakeDefault.tsx";
 import { makeDefault } from "./overview.ts";
@@ -20,6 +21,16 @@ export type House = {
   error: string | null;
   install: () => void;
 };
+
+/**
+ * Starts the house model's download. No notification reports it, so whoever watches the installed
+ * runtimes is told to ask again, also when the card is gone by then.
+ */
+export async function installHouse(user: Pick<DaemonClient, "call">): Promise<ModelHouseStatus> {
+  const status = await user.call<ModelHouseStatus>("models.install_house", {});
+  runtimesChanged();
+  return status;
+}
 
 /** `models.house`, followed while a download runs. */
 export function useHouse(client: DaemonClient | null): House {
@@ -47,9 +58,7 @@ export function useHouse(client: DaemonClient | null): House {
   const install = () => {
     if (!client) return;
     setError(null);
-    wideningCaller(client)
-      .call<ModelHouseStatus>("models.install_house", {})
-      .then(setStatus, (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)));
+    installHouse(wideningCaller(client)).then(setStatus, (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)));
   };
 
   return { status, error, install };
@@ -138,7 +147,9 @@ export function PrincepsView({ status, error, rows, defaultModel, onInstall, onM
                 cursus-server: <code>{runtime.serverPath}</code>
               </>
             ) : (
-              "No cursus-server is set up."
+              <>
+                No custom cursus-server path is set; an installed release is used if there is one (<code>imperium runtime cursus status</code>).
+              </>
             )}
           </p>
           <p className="muted">

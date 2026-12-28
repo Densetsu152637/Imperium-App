@@ -3,9 +3,12 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
+import "../../../packages/ui/test/register.mjs";
 import { runtimeGroups, runtimesChanged, TUNED_PROFILES, watchRuntimes } from "../src/settings/runtimesPresent.ts";
+
+const { installHouse } = await import("../src/models/local/PrincepsCard.tsx");
 
 const src = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 const keys = (...names: string[]) => names.map((key) => ({ key }));
@@ -65,6 +68,47 @@ test("installed runtimes are asked for again after an install, an update or a re
   runtimesChanged();
   await settle();
   assert.equal(answers.length, 3);
+});
+
+test("a house model download started from a card that is gone still adds the Princeps section", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => mock.timers.reset());
+  let house = { installed: false, installing: false };
+  let asks = 0;
+  const client = {
+    call: async (method: string) => {
+      if (method === "models.install_house") return (house = { installed: false, installing: true });
+      if (method === "models.house") {
+        asks++;
+        return house;
+      }
+      throw new Error("Method not found");
+    },
+    onNotification: () => () => {},
+  } as unknown as Parameters<typeof watchRuntimes>[0];
+  const answers: string[][] = [];
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const tick = async () => {
+    mock.timers.tick(2000);
+    await settle();
+    await settle();
+  };
+  const stop = watchRuntimes(client, (panes) => answers.push([...panes]));
+  t.after(stop);
+  await settle();
+  assert.deepEqual(answers, [[]]);
+
+  await installHouse(client);
+  await settle();
+  await tick();
+  assert.deepEqual(answers.at(-1), [], "still downloading");
+  house = { installed: true, installing: false };
+  await tick();
+  assert.deepEqual(answers.at(-1), ["config:cursus"]);
+
+  const asked = asks;
+  await tick();
+  assert.equal(asks, asked, "a finished download is not polled any more");
 });
 
 test("each runtime section draws its status card above its settings", () => {
