@@ -277,7 +277,9 @@ impl DaemonState {
         if let Some(run) = runs().get_mut(&data_dir) {
             run.card = Some(card);
         }
-        let daemon = Arc::clone(self);
+        // Weak: a question nobody answers must not keep the daemon, and with it every session and
+        // the lock on its journal, for as long as it waits.
+        let daemon = Arc::downgrade(self);
         handle.spawn(async move {
             // A dropped or withdrawn request is no answer: nothing is recorded.
             let Ok(yes) = answer.await else { return };
@@ -285,6 +287,9 @@ impl DaemonState {
                 run.card = None;
             }
             let outcome = if yes {
+                let Some(daemon) = daemon.upgrade() else {
+                    return;
+                };
                 daemon.start_cas_setup()
             } else {
                 cas_env::decline(&data_dir)
@@ -362,6 +367,20 @@ mod tests {
         std::fs::write(marker(data.path()), INTERRUPTED).unwrap();
         let view = view(data.path(), true, Some(&pins()));
         assert_eq!(view.reason.as_deref(), Some(INTERRUPTED));
+    }
+
+    #[tokio::test]
+    async fn a_waiting_question_does_not_keep_the_daemon() {
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon(&home);
+        state.note_cas_session("a");
+        state.offer_with("a", Some(&pins()));
+        assert_eq!(state.approvals().list().len(), 1);
+        // The question's task waits for its answer.
+        tokio::task::yield_now().await;
+        let ended = Arc::downgrade(&state);
+        drop(state);
+        assert!(ended.upgrade().is_none());
     }
 
     #[tokio::test]
