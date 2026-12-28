@@ -82,6 +82,7 @@ jobs:
           bash scripts/ci/test-kani-guard.sh
           bash scripts/ci/test-toolchain-pin.sh
           python3 scripts/ci/test-check-test-inventory.py
+          bash scripts/ci/test-failed-tests.sh
           bash scripts/ci/test-check-cloud-hosts.sh
           python3 scripts/ci/check-cloud-hosts.py
       - id: detect

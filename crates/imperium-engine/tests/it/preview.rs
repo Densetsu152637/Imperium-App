@@ -244,7 +244,7 @@ async fn a_preview_command_starts_a_server_that_stops_with_the_session() {
     let port = free_port();
     std::fs::write(dir.path().join("imperium-preview-port"), port.to_string()).unwrap();
     let command = format!(
-        "\"{}\" --exact stand_in_dev_server --nocapture",
+        "\"{}\" --exact preview::stand_in_dev_server --nocapture",
         std::env::current_exe().unwrap().display()
     );
     let workspace = Workspace::new(dir.path()).unwrap();
@@ -357,7 +357,7 @@ fn stand_in(dir: &Path) -> (u16, String) {
     let port = free_port();
     std::fs::write(dir.join("imperium-preview-port"), port.to_string()).unwrap();
     let command = format!(
-        "\"{}\" --exact stand_in_dev_server --nocapture",
+        "\"{}\" --exact preview::stand_in_dev_server --nocapture",
         std::env::current_exe().unwrap().display()
     );
     (port, command)

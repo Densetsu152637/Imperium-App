@@ -306,7 +306,8 @@ per OS (`rust (ubuntu-22.04, 1)` and `, 2)`); `gate-any-os` counts an OS green o
 repository's cache quota is 10 GB and pull-request caches evicted the ones every run reads).
 `cache-warm.yml` writes the caches the `lint`, `rust` and `limits` jobs restore: on a push to
 `experimental` that touches Rust code, the lockfile or the toolchain, or by dispatch there, with
-`cache-on-failure`, so a red job still saves. The two sides meet through `shared-key`
+`cache-on-failure`, so a red job still saves; the `rust` job builds the tests also after a red clippy,
+so that the saved cache holds what tests need. The two sides meet through `shared-key`
 (`scripts/ci/test-toolchain-pin.sh` checks it). The nightly CI run and the Experimental builds write
 theirs as before. `rust-toolchain.toml` pins an exact Rust release, which every workflow installs;
 bump both together, so a new release does not empty the cache by itself.

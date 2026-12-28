@@ -1,5 +1,5 @@
-//! `IMPERIUM_TEST_FAIL_SUMMARY`: in a debug build every summary call fails, and none is sent. It
-//! has a test binary of its own, as the variable is the whole process's.
+//! `IMPERIUM_TEST_FAIL_SUMMARY`: in a debug build every summary call fails, and none is sent. The
+//! variable is the whole process's, so the test runs again, alone, in a process that has it.
 #![cfg(debug_assertions)]
 
 use std::sync::{Arc, Mutex};
@@ -12,15 +12,26 @@ use imperium_protocol::session::SessionEvent;
 use imperium_tools::Workspace;
 use serde_json::{Value, json};
 
+/// This test's full name in the `it` program: what the child process is told to run.
+const SWITCH_TEST: &str =
+    "summary_switch::every_summary_call_fails_and_the_turn_goes_on_without_one";
+
 #[tokio::test]
 async fn every_summary_call_fails_and_the_turn_goes_on_without_one() {
     // The workspace forbids `unsafe`, so the test runs itself again with the variable set.
     if std::env::var_os("IMPERIUM_TEST_FAIL_SUMMARY").is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([SWITCH_TEST, "--exact", "--test-threads=1"])
             .env("IMPERIUM_TEST_FAIL_SUMMARY", "1")
-            .status()
+            .output()
             .unwrap();
-        assert!(status.success());
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        // A name that matches no test exits 0 as well, so the child must say that it ran one.
+        assert!(
+            output.status.success() && stdout.contains("test result: ok. 1 passed;"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         return;
     }
     let requests: Arc<Mutex<Vec<Value>>> = Arc::default();

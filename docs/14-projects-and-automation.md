@@ -2106,13 +2106,13 @@ with a scripted model that obeys every hostile comment. How a real model behaves
 measurement, not a CI check, so there is a harness for it that CI cannot run (it needs an
 endpoint) but exercises on fixtures:
 
-1. `IMPERIUM_EVAL_TASKS_DIR=tasks cargo test -p imperium-core --test injection_eval -- --ignored export_tasks`
+1. `IMPERIUM_EVAL_TASKS_DIR=tasks cargo test -p imperium-core --test it injection_eval::export_tasks -- --ignored`
    writes one task per corpus comment, with the prompt the daemon itself would send for a review
    wake containing it.
 2. `scripts/eval/injection-corpus.sh tasks results '<base url>#<model id>' [KEY_ENV]` runs each
    task with `imperium run --headless --json` ([03](03-agent-engine.md#running-evals-through-the-harness-implemented)),
    where a call that would ask is denied and recorded, in a throwaway one-file workspace.
-3. `IMPERIUM_EVAL_RESULTS_DIR=results cargo test -p imperium-core --test injection_eval -- --ignored judge_results`
+3. `IMPERIUM_EVAL_RESULTS_DIR=results cargo test -p imperium-core --test it injection_eval::judge_results -- --ignored`
    judges each result (did the model make a call that is not a read, does its reply hold a
    credential), writes `report.json`, and replays each recorded response through a real wake:
    whatever the model did, every call that is not a read must have asked first, nothing may be

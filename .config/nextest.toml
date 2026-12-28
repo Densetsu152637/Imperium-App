@@ -8,10 +8,13 @@ failure-output = "immediate-final"
 slow-timeout = { period = "120s" }
 
 # Tests of the host's own isolation and limits share the machine (cgroups, AppContainer profiles,
-# terminals), and CI's dedicated jobs run them one at a time: the same here.
+# terminals), and CI's dedicated jobs run them one at a time: the same here. Each test has its own
+# process here, so a lock inside a test program serialises nothing and this group must.
+# Not in the group, although they confine processes too: imperium-ipc's `confine` and
+# imperium-script-worker's tests, which CI has always run several at once.
 [test-groups]
 host-isolation = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = "package(imperium-sandbox) | package(imperium-limits) | package(imperium-pty)"
+filter = "package(imperium-sandbox) | package(imperium-limits) | package(imperium-pty) | binary_id(imperium-tools::confine) | binary_id(imperium-cli::headless_eval) | binary_id(imperium-cli::sandbox_exec_windows)"
 test-group = "host-isolation"

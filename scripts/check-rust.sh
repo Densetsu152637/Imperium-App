@@ -59,24 +59,41 @@ verify_exports() {
   fi
 }
 
-# Prints the failed tests in the output of `cargo test --no-fail-fast` in file $1, each with its test
-# program: the names libtest lists last, before its result line. Then the programs cargo counts as
-# failed, for one that died before it could name a test.
+# Prints the failed tests in the output of the test stages in file $1, each once, with its test
+# program. cargo nextest names a test on its status line (`FAIL [ time] (n/m) program test`, or
+# TIMEOUT, ABORT, a signal); libtest (`cargo test --no-fail-fast`) lists the names last, before its
+# result line. Then the programs cargo counts as failed, for one that died before it could name a
+# test. Says so when the output names neither, so an empty list does not read as "no test failed".
 failed_tests() {
   echo
   echo "Failed tests:"
-  # Cargo's own lines may be coloured (CARGO_TERM_COLOR).
-  sed $'s/\x1b\\[[0-9;]*m//g' "$1" | awk '
-    /^ *(Running|Doc-tests) / { sub(/^ */, ""); program = $0; next }
+  # Cargo's and nextest's lines may be coloured (CARGO_TERM_COLOR).
+  sed $'s/\x1b\\[[0-9;]*m//g; s/\r$//' "$1" | awk '
+    function failed(test, program) {
+      found = 1
+      if (!seen[program, test]++) print "  " test "  (" program ")"
+    }
+    /^ *(TRY [0-9]+ )?(FAIL( \+ LEAK)?|LEAK-FAIL|LKFAIL|FL\+LK|XFAIL|TIMEOUT|TMT|ABORT( SIG[A-Z0-9]+)?|SIG[A-Z0-9]+( \+ LEAK)?) +\[[^]]*\] / {
+      line = $0
+      sub(/^[^]]*\] +/, "", line)
+      sub(/^\([^)]*\) +/, "", line)
+      space = index(line, " ")
+      if (space) failed(substr(line, space + 1), substr(line, 1, space - 1))
+      next
+    }
+    /^ *(Running|Doc-tests) / { sub(/^ */, ""); running = $0; next }
     /^failures:$/ { listing = 1; names = 0; next }
     listing && /^    [^ ]/ { name[names++] = $1; next }
     /^test result: / {
-      if (/FAILED/) for (i = 0; i < names; i++) print "  " name[i] "  (" program ")"
+      if (/FAILED/) for (i = 0; i < names; i++) failed(name[i], running)
       listing = 0; names = 0
     }
-    /^error: [0-9]+ targets? failed:$/ { print "Failed test programs:"; targets = 1; next }
+    /^error: [0-9]+ targets? failed:$/ { print "Failed test programs:"; targets = 1; found = 1; next }
     targets && /^    / { sub(/^ */, "  "); print; next }
     { targets = 0 }
+    END {
+      if (!found) print "  none named in the output, although a stage failed: read the log for its error."
+    }
   '
 }
 

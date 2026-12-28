@@ -73,7 +73,7 @@ async fn ending_a_session_stops_its_preview_server() {
     )
     .unwrap();
     let command = format!(
-        "\"{}\" --exact stand_in_dev_server --nocapture",
+        "\"{}\" --exact preview::stand_in_dev_server --nocapture",
         std::env::current_exe().unwrap().display()
     );
     let url = serve(command, port).await;

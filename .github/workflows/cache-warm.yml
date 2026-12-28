@@ -40,7 +40,7 @@ jobs:
         with:
           shared-key: lint
           cache-on-failure: true
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
 
   rust:
     if: github.ref == 'refs/heads/experimental'
@@ -68,8 +68,12 @@ jobs:
         with:
           shared-key: rust-${{ matrix.os }}
           cache-on-failure: true
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked --no-run
+      - run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
+      # Also after a red clippy: the cache is saved either way, and one without the test
+      # dependencies would be kept until the lockfile or the toolchain changes (an exact key hit
+      # is not saved again).
+      - if: ${{ !cancelled() }}
+        run: cargo test --workspace --locked --no-run
 
   limits:
     if: github.ref == 'refs/heads/experimental'
