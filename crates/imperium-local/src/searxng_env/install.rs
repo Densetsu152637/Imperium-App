@@ -11,6 +11,7 @@ use super::plan::Plan;
 use super::runner::Runner;
 use super::smoke::{Smoke, SmokeCheck};
 use super::uv::provide_uv;
+use crate::runtime::InstallError;
 use crate::vllm_env::RunResult;
 use std::path::{Path, PathBuf};
 
@@ -53,6 +54,47 @@ pub(super) fn run_step(
 
 pub(super) fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+/// Why unpacking failed, down to the operating system's own words, and what the user can do.
+fn unpack_failure(error: &InstallError) -> String {
+    use std::error::Error;
+    let mut text = error.to_string();
+    let mut cause = match error {
+        InstallError::Io(_, inner) => inner.source(),
+        _ => None,
+    };
+    while let Some(deeper) = cause {
+        let said = deeper.to_string();
+        if !text.contains(&said) {
+            text = format!("{text}: {said}");
+        }
+        cause = deeper.source();
+    }
+    format!(
+        "{text}. Nothing was installed. Try again; if it fails the same way, choose another web \
+         search provider in Settings and report this message at \
+         github.com/Densetsu152637/Imperium-App/issues"
+    )
+}
+
+/// Renames, waiting a few seconds while Windows refuses because something, mostly a virus
+/// scanner, still holds a file in the folder that was just written.
+pub(super) fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(error)
+                if cfg!(windows)
+                    && error.kind() == std::io::ErrorKind::PermissionDenied
+                    && tries < 50 =>
+            {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            done => return done,
+        }
+    }
 }
 
 /// Installs the pinned SearXNG as a new install, smoke-tests it, records it, and switches to it,
@@ -129,11 +171,18 @@ impl Build<'_> {
             ));
         }
         let unpacked = dir.join("unpacked");
-        let skipped = crate::runtime::extract_counting(&archive, &unpacked)
-            .map_err(|error| error.to_string())?;
-        if skipped > 0 {
+        let skipped = crate::runtime::extract_source(&archive, &unpacked)
+            .map_err(|error| unpack_failure(&error))?;
+        if skipped.unsafe_names > 0 {
             on_event(Event::Step(format!(
-                "Skipped {skipped} archive entries whose names Windows reads as devices or streams"
+                "Skipped {} archive entries whose names Windows reads as devices or streams",
+                skipped.unsafe_names
+            )));
+        }
+        if skipped.links > 0 {
+            on_event(Event::Step(format!(
+                "Left out {} links of the archive with nothing behind them",
+                skipped.links
             )));
         }
         let _ = std::fs::remove_file(&archive);
@@ -147,7 +196,7 @@ impl Build<'_> {
             _ => return Err("the SearXNG archive is not a source tree".into()),
         };
         let src = src_dir(self.data_dir, &plan.commit);
-        std::fs::rename(&top, &src).map_err(|error| format!("{}: {error}", src.display()))?;
+        rename_patiently(&top, &src).map_err(|error| format!("{}: {error}", src.display()))?;
         let _ = std::fs::remove_dir_all(&unpacked);
         Ok(())
     }

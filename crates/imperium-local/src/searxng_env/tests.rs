@@ -846,3 +846,156 @@ fn chunked_bodies_are_decoded() {
         "hello world"
     );
 }
+
+// ---- links in the source archive -------------------------------------------------------------
+
+/// One entry of a crafted source archive: a file's text, or a link's target.
+enum Item {
+    File(&'static str, &'static str),
+    Symlink(&'static str, &'static str),
+    Hard(&'static str, &'static str),
+}
+
+fn linked_tarball(items: &[Item]) -> Vec<u8> {
+    let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::fast(),
+    ));
+    for item in items {
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        match item {
+            Item::File(path, text) => {
+                header.set_size(text.len() as u64);
+                header.set_cksum();
+                builder
+                    .append_data(&mut header, path, text.as_bytes())
+                    .unwrap();
+            }
+            Item::Symlink(path, target) | Item::Hard(path, target) => {
+                header.set_entry_type(if matches!(item, Item::Hard(..)) {
+                    tar::EntryType::Link
+                } else {
+                    tar::EntryType::Symlink
+                });
+                header.set_size(0);
+                builder.append_link(&mut header, path, target).unwrap();
+            }
+        }
+    }
+    builder.into_inner().unwrap().finish().unwrap()
+}
+
+/// No symbolic link anywhere under `dir`.
+fn no_links(dir: &Path) -> bool {
+    std::fs::read_dir(dir).unwrap().flatten().all(|entry| {
+        let kind = entry.file_type().unwrap();
+        !kind.is_symlink() && (!kind.is_dir() || no_links(&entry.path()))
+    })
+}
+
+/// GitHub's archive of the pinned commit holds `utils/templates/etc/apache2` as a link, which
+/// an ordinary Windows user may not create.
+#[test]
+fn links_in_the_source_archive_need_no_right_to_make_links() {
+    let data = tempfile::tempdir().unwrap();
+    let archive = linked_tarball(&[
+        Item::File("s-a/requirements.txt", "flask==3.1.3\n"),
+        Item::File("s-a/searx/__init__.py", ""),
+        // A link ahead of what it points to, one through `..`, a chain and a hard link.
+        Item::Symlink("s-a/utils/templates/etc/apache2", "httpd"),
+        Item::File("s-a/utils/templates/etc/httpd/site/a.conf", "conf"),
+        Item::Symlink("s-a/utils/chain", "templates/etc/apache2/site/a.conf"),
+        Item::Symlink("s-a/searx/up.txt", "../requirements.txt"),
+        Item::Hard("s-a/searx/hard.txt", "s-a/requirements.txt"),
+        // Nothing lies behind these.
+        Item::Symlink("s-a/utils/dangling", "nowhere"),
+        Item::Symlink("s-a/utils/loop-a", "loop-b"),
+        Item::Symlink("s-a/utils/loop-b", "loop-a"),
+        Item::Symlink("s-a/utils/self", "."),
+    ]);
+    let plan = plan_for(COMMIT_A, &archive);
+    let fetch = fetch_with_source(COMMIT_A, &archive);
+    let mut steps = Vec::new();
+    let runner = runner();
+    let smoke = FakeSmoke::ok();
+    let tools = Tools {
+        runner: &runner,
+        fetch: &fetch,
+        smoke: &smoke,
+    };
+    install(data.path(), &plan, &env(), &tools, &mut |event| {
+        steps.push(format!("{event:?}"));
+    })
+    .unwrap();
+    let src = src_dir(data.path(), COMMIT_A);
+    let read = |path: &str| std::fs::read_to_string(src.join(path)).unwrap();
+    assert_eq!(read("utils/templates/etc/apache2/site/a.conf"), "conf");
+    assert_eq!(read("utils/chain"), "conf");
+    assert_eq!(read("searx/up.txt"), "flask==3.1.3\n");
+    assert_eq!(read("searx/hard.txt"), "flask==3.1.3\n");
+    assert!(no_links(&src));
+    assert!(!src.join("utils/dangling").exists());
+    assert!(!src.join("utils/self").exists());
+    assert!(
+        steps.iter().any(|step| step.contains("Left out 4 links")),
+        "{steps:?}"
+    );
+}
+
+#[test]
+fn a_link_that_leads_out_of_the_source_archive_is_refused() {
+    for item in [
+        Item::Symlink("s-a/utils/out", "../../../outside"),
+        Item::Symlink("s-a/utils/out", "/etc/passwd"),
+        Item::Hard("s-a/utils/out", "../outside"),
+    ] {
+        let data = tempfile::tempdir().unwrap();
+        let archive = linked_tarball(&[Item::File("s-a/requirements.txt", ""), item]);
+        let plan = plan_for(COMMIT_A, &archive);
+        let fetch = fetch_with_source(COMMIT_A, &archive);
+        let error =
+            run_install(data.path(), &plan, &runner(), &fetch, &FakeSmoke::ok()).unwrap_err();
+        assert!(error.contains("leads out of the archive"), "{error}");
+        assert!(!version_dir(data.path(), COMMIT_A).exists());
+    }
+}
+
+/// Unpacking failures say why, and what to do when it happens again.
+#[test]
+fn a_failed_unpack_names_the_cause_and_what_to_do() {
+    let data = tempfile::tempdir().unwrap();
+    // A file where a later entry needs a folder: the operating system refuses it.
+    let archive = linked_tarball(&[Item::File("s-a/x", ""), Item::File("s-a/x/y", "")]);
+    let plan = plan_for(COMMIT_A, &archive);
+    let fetch = fetch_with_source(COMMIT_A, &archive);
+    let error = run_install(data.path(), &plan, &runner(), &fetch, &FakeSmoke::ok()).unwrap_err();
+    assert!(error.contains("os error"), "{error}");
+    assert!(
+        error.contains("choose another web search provider"),
+        "{error}"
+    );
+}
+
+/// A virus scanner that still reads a file just unpacked holds up the rename of its folder.
+#[cfg(windows)]
+#[test]
+fn a_file_held_open_for_a_moment_does_not_end_the_install() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("top"), dir.path().join("src"));
+    std::fs::create_dir(&from).unwrap();
+    std::fs::write(from.join("f"), "x").unwrap();
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(from.join("f"))
+        .unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        drop(held);
+    });
+    super::install::rename_patiently(&from, &to).unwrap();
+    release.join().unwrap();
+    assert!(to.join("f").is_file());
+}
