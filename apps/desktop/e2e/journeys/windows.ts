@@ -61,7 +61,7 @@ export const J10: Journey = {
     const search = settings.getByRole("searchbox", { name: "Search settings" });
     await search.fill("accent");
     await expect(settings.getByRole("heading", { name: "Search" })).toBeVisible();
-    const accent = settings.getByRole("radiogroup", { name: "Accent colour" });
+    const accent = settings.getByRole("radiogroup", { name: "Accent" });
     await accent.getByRole("radio", { name: "Violet" }).click();
     await expect(accent.getByRole("radio", { name: "Violet" })).toBeChecked();
     await search.fill("");

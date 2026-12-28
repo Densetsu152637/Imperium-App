@@ -10,7 +10,7 @@ import { rememberGlass, rememberPalettes, rememberTheme } from "../shared/boot.t
 import { requestWindowGlass } from "../shared/windowGlass.ts";
 import { DEFAULT_SLIDERS, fractionText, slidersInEffect, slidersOf, wantsNativeGlass, type Sliders } from "./glass.ts";
 import { DEFAULT_PALETTES, palettesOf, type DarkPalette, type LightPalette } from "./palettes.ts";
-import { migrateAccent, REDUCED_QUERIES, resolvedTransparency, SETTINGS_VERSION, windowFrameOf, type Transparency, type WindowFrame } from "./appearance.ts";
+import { migrateAccent, migratePalettes, REDUCED_QUERIES, resolvedTransparency, SETTINGS_VERSION, windowFrameOf, type Transparency, type WindowFrame } from "./appearance.ts";
 import { getDoc, setDoc, takeLegacy } from "../shared/store.ts";
 import { pttChord, sanitizeOverrides, savedPttKey, type ShortcutOverrides } from "./shortcuts.ts";
 import { migrateTour, type TourState } from "../tour/tourSteps.ts";
@@ -47,7 +47,7 @@ export type { Transparency } from "./appearance.ts";
 export type AppSettings = {
   // Appearance
   theme: Theme;
-  /** The palette each theme wears (palettes.ts); both are kept, since "system" may show either. */
+  /** The background colour (colours.ts), under both names; `darkPalette` is the one the row writes (palettes.ts). */
   darkPalette: DarkPalette;
   lightPalette: LightPalette;
   transparency: Transparency;
@@ -154,7 +154,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 /** The saved document: the settings plus a version for future migrations. */
 type Saved = Partial<AppSettings> & { version?: number };
 
-/** 2: white became the default accent (appearance.ts, migrateAccent). */
+/** 2: white became the default accent; 3: one background colour (appearance.ts). */
 const VERSION = SETTINGS_VERSION;
 
 export function loadSettings(): AppSettings {
@@ -172,8 +172,9 @@ export function loadSettings(): AppSettings {
     // A document from before the tour existed: its user is not new.
     const tour = migrateTour(saved);
     const accent = migrateAccent(saved);
+    const palettes = migratePalettes(saved, resolvedTheme(saved.theme ?? "system"));
     if (tour || accent || (saved.version ?? 1) < VERSION) {
-      saved = { ...saved, ...(tour ? { tour } : {}), ...(accent ? { accent } : {}) };
+      saved = { ...saved, ...(tour ? { tour } : {}), ...(accent ? { accent } : {}), ...(palettes ?? {}) };
       setDoc("settings", { ...saved, version: VERSION });
     }
   }
@@ -182,7 +183,7 @@ export function loadSettings(): AppSettings {
   if (!TRANSCRIPT_VIEWS.includes(merged.transcriptView)) merged.transcriptView = DEFAULT_SETTINGS.transcriptView;
   // A document from before shortcuts could be rebound has none; one with stale or clashing
   // bindings (an action removed, a default another action now holds) is cleaned.
-  // A document from before the palettes has none and gets the defaults; one naming a palette
+  // A document from before the palettes has none and gets the default; one naming a colour
   // this version does not have (a downgrade) falls back to the default too.
   return { ...merged, ...palettesOf(merged), ...slidersOf(merged), windowFrame: windowFrameOf(merged.windowFrame), shortcuts: sanitizeOverrides(saved.shortcuts, reservedChords(merged)) };
 }
@@ -195,7 +196,8 @@ export const reservedChords = (settings: Pick<AppSettings, "pushToTalkKey">): st
 
 export function saveSettings(settings: AppSettings): void {
   // Keep fields this version does not know, so a downgrade then upgrade loses nothing.
-  setDoc("settings", { ...getDoc<Saved>("settings"), ...settings, version: VERSION });
+  // Both palette names are written with the one colour: main.rs reads the one of the theme.
+  setDoc("settings", { ...getDoc<Saved>("settings"), ...settings, ...palettesOf(settings), version: VERSION });
 }
 
 /** Bundled mods that are on until the user turns them off; other bundled mods are opt-in. */

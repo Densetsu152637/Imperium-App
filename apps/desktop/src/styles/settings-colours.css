@@ -1,0 +1,22 @@
+/* A row of colour swatches with the chosen colour's name beside it (components/ColourRow.tsx). The
+   swatches are settings.css's `.swatches`, so forced colours ring the chosen one. */
+.colour-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  min-width: 0;
+}
+
+/* Shrinks to the row's width and wraps, so a narrow window never scrolls sideways. */
+.colour-row .swatches {
+  flex: 0 1 auto;
+  min-width: 0;
+  /* Room for the chosen swatch's ring and the focus outline. */
+  padding: var(--sp-1);
+}
+
+.colour-row-name {
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}

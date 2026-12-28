@@ -1,42 +1,116 @@
-/* Dark, the other palettes: data-dark on the root ("navy", above, is the default; settings.ts sets
-   it from Settings → Appearance → Dark palette) replaces the surfaces, the backdrop and its
-   glows, the glass tints, the link and the wordmark, and nothing else. :where keeps these at
-   :root's own specificity, so the light theme and reduced transparency (below) win over them. */
-:root:where([data-dark="aubergine"]) {
-  --bg: #0a0514;
-  --surface: #120a26;
-  --surface-raised: #1c103a;
-  --surface-sunken: #0c0619;
-  --surface-overlay: #221444;
-  --code-bg: #07030f;
+/* Dark, the other palettes: data-dark on the root (a colour id of settings/colours.ts; "blue", above,
+   is the default, and settings.ts sets it from Settings → Appearance → Background) replaces the
+   surfaces, the backdrop and its glows, the glass tints, the link and the wordmark, and nothing
+   else. Each palette follows one recipe: the hue of its colour, the lightness steps of the others.
+   :where keeps these at :root's own specificity, so the light theme and reduced transparency
+   (below) win over them. */
+:root:where([data-dark="white"]) {
 
-  --elev-1: 0 1px 2px rgb(5 2 12 / 0.3);
-  --elev-2: 0 8px 24px rgb(5 2 12 / 0.45), 0 1px 3px rgb(5 2 12 / 0.3);
-  --elev-3: 0 24px 64px rgb(5 2 12 / 0.6), 0 2px 8px rgb(5 2 12 / 0.3);
-  --scrim: rgb(5 2 12 / 0.6);
+  --bg: #080808;
+  --surface: #101010;
+  --surface-raised: #191919;
+  --surface-sunken: #0a0a0a;
+  --surface-overlay: #1f1f1f;
+  --code-bg: #050505;
 
-  --backdrop-lo: #05020c;
-  --backdrop-hi: #3a1878;
+  --elev-1: 0 1px 2px rgb(4 4 4 / 0.3);
+  --elev-2: 0 8px 24px rgb(4 4 4 / 0.45), 0 1px 3px rgb(4 4 4 / 0.3);
+  --elev-3: 0 24px 64px rgb(4 4 4 / 0.6), 0 2px 8px rgb(4 4 4 / 0.3);
+  --scrim: rgb(4 4 4 / 0.6);
+
+  --backdrop-lo: #040404;
+  --backdrop-hi: #333333;
   --backdrop:
-    radial-gradient(55% 60% at 8% 0%, rgb(58 24 120 / 0.95) 0%, transparent 70%),
-    radial-gradient(50% 55% at 100% 100%, rgb(52 22 108 / 0.9) 0%, transparent 72%),
-    radial-gradient(38% 45% at 52% 30%, rgb(58 22 112 / 0.85) 0%, transparent 70%),
-    radial-gradient(34% 40% at 0% 100%, rgb(52 22 108 / 0.9) 0%, transparent 70%),
-    radial-gradient(30% 40% at 92% 12%, rgb(58 24 120 / 0.6) 0%, transparent 70%),
-    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(58 24 120 / 0.3) 68%, transparent 80%),
-    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(52 22 108 / 0.26) 71%, transparent 82%),
-    linear-gradient(118deg, transparent 38%, rgb(52 22 108 / 0.3) 47%, transparent 56%),
-    linear-gradient(160deg, rgb(9 4 23 / var(--backing-alpha)) 0%, rgb(5 2 12 / var(--backing-alpha)) 100%);
-  --glass-0: rgb(12 6 25 / var(--glass-0-alpha));
-  --glass-1: rgb(18 10 40 / var(--glass-1-alpha));
-  --glass-2: rgb(48 24 97 / var(--glass-2-alpha));
-  --glass-3: rgb(17 9 37 / var(--glass-3-alpha));
+    radial-gradient(55% 60% at 8% 0%, rgb(51 51 51 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(46 46 46 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(48 48 48 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(46 46 46 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(51 51 51 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(51 51 51 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(46 46 46 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(46 46 46 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(7 7 7 / var(--backing-alpha)) 0%, rgb(4 4 4 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(10 10 10 / var(--glass-0-alpha));
+  --glass-1: rgb(16 16 16 / var(--glass-1-alpha));
+  --glass-2: rgb(42 42 42 / var(--glass-2-alpha));
+  --glass-3: rgb(15 15 15 / var(--glass-3-alpha));
 
-  --link: #b3a4ff;
-  --wordmark: linear-gradient(180deg, #ffffff 0%, #cdbde9 100%);
+  --link: #8db0fb;
+  --wordmark: linear-gradient(180deg, #ffffff 0%, #c2c2c2 100%);
+}
+
+:root:where([data-dark="silver"]) {
+
+  --bg: #090806;
+  --surface: #12100c;
+  --surface-raised: #1d1a14;
+  --surface-sunken: #0b0a07;
+  --surface-overlay: #231f18;
+  --code-bg: #060504;
+
+  --elev-1: 0 1px 2px rgb(4 4 3 / 0.3);
+  --elev-2: 0 8px 24px rgb(4 4 3 / 0.45), 0 1px 3px rgb(4 4 3 / 0.3);
+  --elev-3: 0 24px 64px rgb(4 4 3 / 0.6), 0 2px 8px rgb(4 4 3 / 0.3);
+  --scrim: rgb(4 4 3 / 0.6);
+
+  --backdrop-lo: #040403;
+  --backdrop-hi: #3a3326;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(58 51 38 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(52 46 34 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(54 49 36 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(52 46 34 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(58 51 38 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(58 51 38 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(52 46 34 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(52 46 34 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(9 7 5 / var(--backing-alpha)) 0%, rgb(4 4 3 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(11 10 7 / var(--glass-0-alpha));
+  --glass-1: rgb(19 17 12 / var(--glass-1-alpha));
+  --glass-2: rgb(48 43 33 / var(--glass-2-alpha));
+  --glass-3: rgb(17 15 11 / var(--glass-3-alpha));
+
+  --link: #8db0fb;
+  --wordmark: linear-gradient(180deg, #ffffff 0%, #c8c6bf 100%);
+}
+
+:root:where([data-dark="cyan"]) {
+
+  --bg: #030c0f;
+  --surface: #07151b;
+  --surface-raised: #0d2129;
+  --surface-sunken: #050d12;
+  --surface-overlay: #102831;
+  --code-bg: #02090c;
+
+  --elev-1: 0 1px 2px rgb(1 6 8 / 0.3);
+  --elev-2: 0 8px 24px rgb(1 6 8 / 0.45), 0 1px 3px rgb(1 6 8 / 0.3);
+  --elev-3: 0 24px 64px rgb(1 6 8 / 0.6), 0 2px 8px rgb(1 6 8 / 0.3);
+  --scrim: rgb(1 6 8 / 0.6);
+
+  --backdrop-lo: #010608;
+  --backdrop-hi: #0e3743;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(12 54 67 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(14 46 61 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(2 55 59 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(14 46 61 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(12 54 67 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(12 54 67 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(14 46 61 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(14 46 61 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(4 12 17 / var(--backing-alpha)) 0%, rgb(1 6 8 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(5 13 18 / var(--glass-0-alpha));
+  --glass-1: rgb(8 21 27 / var(--glass-1-alpha));
+  --glass-2: rgb(14 45 55 / var(--glass-2-alpha));
+  --glass-3: rgb(7 20 25 / var(--glass-3-alpha));
+
+  --link: #8db0fb;
+  --wordmark: linear-gradient(180deg, #ffffff 0%, #b3dbe1 100%);
 }
 
 :root:where([data-dark="teal"]) {
+
   --bg: #030c0d;
   --surface: #061618;
   --surface-raised: #0a2225;
@@ -70,7 +144,113 @@
   --wordmark: linear-gradient(180deg, #ffffff 0%, #b4dcd8 100%);
 }
 
-:root:where([data-dark="ember"]) {
+:root:where([data-dark="green"]) {
+
+  --bg: #060c07;
+  --surface: #0c160f;
+  --surface-raised: #142219;
+  --surface-sunken: #070e0a;
+  --surface-overlay: #18291e;
+  --code-bg: #040905;
+
+  --elev-1: 0 1px 2px rgb(3 6 4 / 0.3);
+  --elev-2: 0 8px 24px rgb(3 6 4 / 0.45), 0 1px 3px rgb(3 6 4 / 0.3);
+  --elev-3: 0 24px 64px rgb(3 6 4 / 0.6), 0 2px 8px rgb(3 6 4 / 0.3);
+  --scrim: rgb(3 6 4 / 0.6);
+
+  --backdrop-lo: #030604;
+  --backdrop-hi: #283726;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(32 55 38 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(22 48 36 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(40 52 29 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(22 48 36 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(32 55 38 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(32 55 38 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(22 48 36 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(22 48 36 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(6 13 8 / var(--backing-alpha)) 0%, rgb(3 6 4 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(7 14 10 / var(--glass-0-alpha));
+  --glass-1: rgb(11 22 16 / var(--glass-1-alpha));
+  --glass-2: rgb(26 45 33 / var(--glass-2-alpha));
+  --glass-3: rgb(12 21 15 / var(--glass-3-alpha));
+
+  --link: #8db0fb;
+  --wordmark: linear-gradient(180deg, #ffffff 0%, #c8d9c2 100%);
+}
+
+:root:where([data-dark="lime"]) {
+
+  --bg: #080b04;
+  --surface: #101509;
+  --surface-raised: #192110;
+  --surface-sunken: #090e06;
+  --surface-overlay: #1e2814;
+  --code-bg: #060803;
+
+  --elev-1: 0 1px 2px rgb(4 6 2 / 0.3);
+  --elev-2: 0 8px 24px rgb(4 6 2 / 0.45), 0 1px 3px rgb(4 6 2 / 0.3);
+  --elev-3: 0 24px 64px rgb(4 6 2 / 0.6), 0 2px 8px rgb(4 6 2 / 0.3);
+  --scrim: rgb(4 6 2 / 0.6);
+
+  --backdrop-lo: #040602;
+  --backdrop-hi: #343616;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(42 54 21 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(30 48 22 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(52 49 10 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(30 48 22 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(42 54 21 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(42 54 21 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(30 48 22 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(30 48 22 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(8 13 5 / var(--backing-alpha)) 0%, rgb(4 6 2 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(9 14 6 / var(--glass-0-alpha));
+  --glass-1: rgb(15 22 10 / var(--glass-1-alpha));
+  --glass-2: rgb(34 45 20 / var(--glass-2-alpha));
+  --glass-3: rgb(15 20 9 / var(--glass-3-alpha));
+
+  --link: #8db0fb;
+  --wordmark: linear-gradient(180deg, #ffffff 0%, #d3d6b3 100%);
+}
+
+:root:where([data-dark="amber"]) {
+
+  --bg: #0b0906;
+  --surface: #15110b;
+  --surface-raised: #211c12;
+  --surface-sunken: #0e0c07;
+  --surface-overlay: #282116;
+  --code-bg: #080704;
+
+  --elev-1: 0 1px 2px rgb(6 5 3 / 0.3);
+  --elev-2: 0 8px 24px rgb(6 5 3 / 0.45), 0 1px 3px rgb(6 5 3 / 0.3);
+  --elev-3: 0 24px 64px rgb(6 5 3 / 0.6), 0 2px 8px rgb(6 5 3 / 0.3);
+  --scrim: rgb(6 5 3 / 0.6);
+
+  --backdrop-lo: #060503;
+  --backdrop-hi: #492f07;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(73 47 6 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(66 43 7 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(68 46 5 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(66 43 7 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(73 47 6 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(73 47 6 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(66 43 7 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(66 43 7 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(13 11 6 / var(--backing-alpha)) 0%, rgb(6 5 3 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(14 12 7 / var(--glass-0-alpha));
+  --glass-1: rgb(21 17 11 / var(--glass-1-alpha));
+  --glass-2: rgb(53 37 13 / var(--glass-2-alpha));
+  --glass-3: rgb(20 16 10 / var(--glass-3-alpha));
+
+  --link: #9cc0ff;
+  --wordmark: linear-gradient(180deg, #ffffff 0%, #d9d3bf 100%);
+}
+
+:root:where([data-dark="orange"]) {
+
   --bg: #0e0806;
   --surface: #1a0f0b;
   --surface-raised: #281812;
@@ -102,4 +282,179 @@
 
   --link: #9cc0ff;
   --wordmark: linear-gradient(180deg, #ffffff 0%, #e9cdb9 100%);
+}
+
+:root:where([data-dark="rose"]) {
+
+  --bg: #0e0808;
+  --surface: #1a0e10;
+  --surface-raised: #281719;
+  --surface-sunken: #11090a;
+  --surface-overlay: #2f1c1e;
+  --code-bg: #0b0605;
+
+  --elev-1: 0 1px 2px rgb(8 4 4 / 0.3);
+  --elev-2: 0 8px 24px rgb(8 4 4 / 0.45), 0 1px 3px rgb(8 4 4 / 0.3);
+  --elev-3: 0 24px 64px rgb(8 4 4 / 0.6), 0 2px 8px rgb(8 4 4 / 0.3);
+  --scrim: rgb(8 4 4 / 0.6);
+
+  --backdrop-lo: #080404;
+  --backdrop-hi: #5b1b2c;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(91 27 44 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(83 25 40 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(88 26 38 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(83 25 40 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(91 27 44 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(91 27 44 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(83 25 40 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(83 25 40 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(16 8 8 / var(--backing-alpha)) 0%, rgb(8 4 4 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(17 9 10 / var(--glass-0-alpha));
+  --glass-1: rgb(26 14 16 / var(--glass-1-alpha));
+  --glass-2: rgb(66 25 33 / var(--glass-2-alpha));
+  --glass-3: rgb(24 13 14 / var(--glass-3-alpha));
+
+  --link: #9cc0ff;
+  --wordmark: linear-gradient(180deg, #ffffff 0%, #edcac3 100%);
+}
+
+:root:where([data-dark="magenta"]) {
+
+  --bg: #11030d;
+  --surface: #1e061b;
+  --surface-raised: #2d082a;
+  --surface-sunken: #140410;
+  --surface-overlay: #350b31;
+  --code-bg: #0c0208;
+
+  --elev-1: 0 1px 2px rgb(9 1 6 / 0.3);
+  --elev-2: 0 8px 24px rgb(9 1 6 / 0.45), 0 1px 3px rgb(9 1 6 / 0.3);
+  --elev-3: 0 24px 64px rgb(9 1 6 / 0.6), 0 2px 8px rgb(9 1 6 / 0.3);
+  --scrim: rgb(9 1 6 / 0.6);
+
+  --backdrop-lo: #090006;
+  --backdrop-hi: #5b0254;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(91 0 84 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(82 0 76 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(88 0 77 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(82 0 76 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(91 0 84 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(91 0 84 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(82 0 76 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(82 0 76 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(17 2 14 / var(--backing-alpha)) 0%, rgb(9 1 6 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(20 4 16 / var(--glass-0-alpha));
+  --glass-1: rgb(31 5 28 / var(--glass-1-alpha));
+  --glass-2: rgb(75 7 69 / var(--glass-2-alpha));
+  --glass-3: rgb(29 5 26 / var(--glass-3-alpha));
+
+  --link: #b3a4ff;
+  --wordmark: linear-gradient(180deg, #ffffff 0%, #e4b6d2 100%);
+}
+
+:root:where([data-dark="violet"]) {
+
+  --bg: #0a0514;
+  --surface: #120a26;
+  --surface-raised: #1c103a;
+  --surface-sunken: #0c0619;
+  --surface-overlay: #221444;
+  --code-bg: #07030f;
+
+  --elev-1: 0 1px 2px rgb(5 2 12 / 0.3);
+  --elev-2: 0 8px 24px rgb(5 2 12 / 0.45), 0 1px 3px rgb(5 2 12 / 0.3);
+  --elev-3: 0 24px 64px rgb(5 2 12 / 0.6), 0 2px 8px rgb(5 2 12 / 0.3);
+  --scrim: rgb(5 2 12 / 0.6);
+
+  --backdrop-lo: #05020c;
+  --backdrop-hi: #3a1878;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(58 24 120 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(52 22 108 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(58 22 112 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(52 22 108 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(58 24 120 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(58 24 120 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(52 22 108 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(52 22 108 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(9 4 23 / var(--backing-alpha)) 0%, rgb(5 2 12 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(12 6 25 / var(--glass-0-alpha));
+  --glass-1: rgb(18 10 40 / var(--glass-1-alpha));
+  --glass-2: rgb(48 24 97 / var(--glass-2-alpha));
+  --glass-3: rgb(17 9 37 / var(--glass-3-alpha));
+
+  --link: #b3a4ff;
+  --wordmark: linear-gradient(180deg, #ffffff 0%, #cdbde9 100%);
+}
+
+:root:where([data-dark="indigo"]) {
+
+  --bg: #070616;
+  --surface: #0c0c29;
+  --surface-raised: #13133e;
+  --surface-sunken: #08071b;
+  --surface-overlay: #181749;
+  --code-bg: #050311;
+
+  --elev-1: 0 1px 2px rgb(3 2 14 / 0.3);
+  --elev-2: 0 8px 24px rgb(3 2 14 / 0.45), 0 1px 3px rgb(3 2 14 / 0.3);
+  --elev-3: 0 24px 64px rgb(3 2 14 / 0.6), 0 2px 8px rgb(3 2 14 / 0.3);
+  --scrim: rgb(3 2 14 / 0.6);
+
+  --backdrop-lo: #03020e;
+  --backdrop-hi: #2b1e81;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(41 30 129 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(36 27 116 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(43 27 121 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(36 27 116 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(41 30 129 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(41 30 129 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(36 27 116 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(36 27 116 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(6 5 25 / var(--backing-alpha)) 0%, rgb(3 2 14 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(8 7 27 / var(--glass-0-alpha));
+  --glass-1: rgb(11 12 43 / var(--glass-1-alpha));
+  --glass-2: rgb(34 28 104 / var(--glass-2-alpha));
+  --glass-3: rgb(11 11 40 / var(--glass-3-alpha));
+
+  --link: #b3a4ff;
+  --wordmark: linear-gradient(180deg, #ffffff 0%, #c3c0ef 100%);
+}
+
+:root:where([data-dark="sky"]) {
+
+  --bg: #040b11;
+  --surface: #09141e;
+  --surface-raised: #0f202d;
+  --surface-sunken: #060d14;
+  --surface-overlay: #132637;
+  --code-bg: #03080e;
+
+  --elev-1: 0 1px 2px rgb(2 5 10 / 0.3);
+  --elev-2: 0 8px 24px rgb(2 5 10 / 0.45), 0 1px 3px rgb(2 5 10 / 0.3);
+  --elev-3: 0 24px 64px rgb(2 5 10 / 0.6), 0 2px 8px rgb(2 5 10 / 0.3);
+  --scrim: rgb(2 5 10 / 0.6);
+
+  --backdrop-lo: #00050a;
+  --backdrop-hi: #15364b;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(18 52 75 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(21 43 68 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(0 54 68 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(21 43 68 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(18 52 75 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(18 52 75 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(21 43 68 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(21 43 68 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(5 12 19 / var(--backing-alpha)) 0%, rgb(2 5 10 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(6 13 20 / var(--glass-0-alpha));
+  --glass-1: rgb(10 20 31 / var(--glass-1-alpha));
+  --glass-2: rgb(19 43 62 / var(--glass-2-alpha));
+  --glass-3: rgb(9 19 29 / var(--glass-3-alpha));
+
+  --link: #7fc4f5;
+  --wordmark: linear-gradient(180deg, #ffffff 0%, #b2daec 100%);
 }

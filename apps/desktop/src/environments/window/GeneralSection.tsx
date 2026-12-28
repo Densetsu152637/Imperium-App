@@ -2,33 +2,25 @@
 
 import { Search } from "lucide-react";
 
+import { ColourRow } from "../../components/ColourRow";
 import { Field } from "../../components/Field";
 import { Select } from "../../components/Select";
-import { GlyphSvg, ICON_COLORS, ProjectIcon } from "../projectIcons";
+import { GlyphSvg, ProjectIcon, tileOptions } from "../projectIcons";
 import { Group } from "./Group";
 import type { WindowActions } from "./windowActions";
 import type { WindowState } from "./windowState";
 
-/** The colour of the icon's background. */
+/** The colour of the icon's background: the row Appearance uses, with the same colours. */
 function ColourPicker({ w }: { w: WindowState }) {
-  const { choice, setChoice } = w;
+  const { choice, initialChoice, setChoice } = w;
   return (
     <Group label="Colour" hint="The icon's background.">
-      <div className="tile-grid" role="radiogroup" aria-label="Colour">
-        {ICON_COLORS.map((color, index) => (
-          <button
-            key={color}
-            type="button"
-            role="radio"
-            className="tile-choice colour-choice"
-            style={{ background: color }}
-            title={color}
-            aria-label={`Colour ${index + 1} (${color})`}
-            aria-checked={color === choice.color}
-            onClick={() => setChoice((value) => ({ ...value, color }))}
-          />
-        ))}
-      </div>
+      <ColourRow
+        label="Colour"
+        options={tileOptions(initialChoice.color, choice.color)}
+        value={choice.color.toLowerCase()}
+        onChange={(color) => setChoice((value) => ({ ...value, color }))}
+      />
     </Group>
   );
 }
