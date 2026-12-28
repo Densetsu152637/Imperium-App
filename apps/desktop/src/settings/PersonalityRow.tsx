@@ -65,17 +65,18 @@ export function PersonalityRow({
   }
   const badge =
     entry.source === "user" ? (
-      <button className="ghost reset-link" onClick={() => onSet(entry.key, null)} aria-label={`Reset ${entry.label} to its default`}>
-        Reset
-      </button>
-    ) : entry.source === "default" ? (
-      <span className="settings-default">Default: {fallback}</span>
+      <>
+        <span className="settings-default">Default: {fallback}</span>
+        <button className="ghost reset-link" onClick={() => onSet(entry.key, null)} aria-label={`Reset ${entry.label} to its default`}>
+          Reset
+        </button>
+      </>
     ) : null;
   const description = `${entry.description} (${entry.key})${error ? ` Could not list personalities: ${error}` : ""}`;
   const selected = list?.personalities.find((personality) => personality.id === value);
   return (
     <>
-      <Row label={entry.label} description={description} badge={badge}>
+      <Row label={entry.label} description={description} badge={badge} tooltip={entry.source === "default" ? `Default: ${fallback}` : undefined}>
         <Select
           value={value}
           options={options}

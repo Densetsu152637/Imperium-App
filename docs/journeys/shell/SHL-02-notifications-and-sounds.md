@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open | Settings -> "General" | The 11 rows in the table below, then rows "Try the sounds" (menu "Play a sound": Approval, Finished, Failed) and "Try a notification" (button "Send a test") |
+| 1 | Open | Settings -> "Notifications" | The 11 rows in the table below, then rows "Try the sounds" (menu "Play a sound": Approval, Finished, Failed) and "Try a notification" (button "Send a test") |
 | 2 | Hear the sounds | Menu -> Approval / Finished / Failed | Short two-note chime / falling chime / the finish sound again (a failed turn uses the finish setting) |
 | 3 | Test a notification | "Send a test" | A system notification arrives (the OS may ask permission first); if denied the row explains |
 | 4 | Approval notification | Send a message that needs approval, then put the app in the background | System notification "needs approval" (on); sound plays if "Sound when an agent needs approval" is on; window title gets a leading dot if "Mark the window title" is on |

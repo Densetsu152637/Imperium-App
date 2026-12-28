@@ -2,7 +2,7 @@
 
 Persona: security-minded user choosing how commands are sandboxed; mouse and keyboard.
 Goal: choose the isolation tier (policy, os, container), the OS backend, container runtime/image and sandbox network.
-Entry state: Settings -> "Permissions and budgets" pane open on a connected app with default values (fixture F-DEV).
+Entry state: Settings -> "Permissions" pane open on a connected app with default values (fixture F-DEV).
 Preconditions: Linux for bwrap/landlock; Docker or Podman for the container tier; Windows uses job-object limits (record what applies). Desktop dev build: every key not marked "user or agent" below is user-only and is saved through the app's own connection, so it fails in the browser preview (README S-01).
 Replaces: none.
 

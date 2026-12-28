@@ -30,5 +30,5 @@ export function languageRefusal(status: VoiceStatusResult | null | undefined): s
   if (!status?.english_only) return null;
   const language = status.language.trim().toLowerCase();
   if (language === "" || language === "auto" || language.split("-")[0] === "en") return null;
-  return `${status.model} only transcribes English. Choose a multilingual model such as ggml-base.bin in Settings → Media and voice, or set the dictation language to Auto.`;
+  return `${status.model} only transcribes English. Choose a multilingual model such as ggml-base.bin in Settings → Speech, or set the dictation language to Auto.`;
 }

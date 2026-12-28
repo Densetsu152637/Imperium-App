@@ -9,6 +9,7 @@ export const KEPT_BY_RESET: ReadonlySet<string> = new Set(["tour", "tipsSeen", "
 /** Names of the reset keys that have no row of their own in Settings (FIELDS names the rest). */
 export const RESET_NAMES: Readonly<Record<string, string>> = {
   shortcuts: "Keyboard shortcuts",
+  transcriptView: "Transcript view",
   updateIntervalDays: "How often to check for updates",
   checkUpdatesAtLogin: "Check for updates at startup",
   houseModelsDismissed: "Dismissed model suggestions",

@@ -2,13 +2,13 @@
 
 Persona: user generating images and dictating prompts; mouse and keyboard.
 Goal: choose the image backend (OpenAI-style or ComfyUI) and its model/endpoint/workflow, and set push-to-talk transcription (hosted or local whisper) with all its options.
-Entry state: Settings -> "Media and voice" pane open on a connected app with default values (fixture F-DEV).
+Entry state: Settings -> "Speech" (transcription and voice) and "Images and video" (image generation) open on a connected app with default values (fixture F-DEV).
 Preconditions: A ComfyUI server or an images endpoint; for local voice a `whisper-server` binary and a model. Desktop dev build: every key not marked "user or agent" below is user-only and is saved through the app's own connection, so it fails in the browser preview (README S-01).
 Replaces: none.
 
 Steps (apply the Settings row protocol, README SRP, to every row in the table)
 | # | Intent | Action | Expected visible result |
-| 1 | Find the rows | Ctrl+, then "Media and voice", or type a row label in "Search settings" | Each row shows its label, a plain description (no key), a "Needs restart" badge when a change applies only after imperium-core restarts, and its control, under the sub-headings "Images", "Voice" (speech engine, voice, speed, auto-read, code blocks, recording mode and key, language, live transcripts) and "Speech to text" (transcription and the local whisper). Agents may set `media.image.backend`, `media.image.model` and most `voice.*` rows; endpoints, URLs, workflows and binaries are user-only. |
+| 1 | Find the rows | Ctrl+, then "Speech" or "Images and video", or type a row label in "Search settings" | Each row shows its label, a plain description (no key), a "Needs restart" badge when a change applies only after imperium-core restarts, and its control, (the recording key and mode are in Settings -> "Keyboard") under the sub-headings "Images", "Voice" (speech engine, voice, speed, auto-read, code blocks, language, live transcripts) and "Speech to text" (transcription and the local whisper). Agents may set `media.image.backend`, `media.image.model` and most `voice.*` rows; endpoints, URLs, workflows and binaries are user-only. |
 | 2 | Change a value | Edit each row in the table below by its control type | Saved without a button: toggles and selects at once, text/number/list on Enter, on blur, or when Esc closes Settings. No error notice. A "Reset" button appears and, for a row marked "Needs restart", the warn notice "Restart to apply" with "Restart now" (desktop app running imperium-core) or the words "Restart it from the desktop app or where it runs" |
 | 3 | Prove the effect | Do the proof for each group (see "Effects to confirm") | The behaviour changes as described |
 | 4 | Reset | Click "Reset" on each changed row | The row returns to its default (shown as placeholder or "Default" in a select) and the button disappears |
@@ -81,7 +81,7 @@ What changed
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/settings-1: step 1: descriptions no longer end in the key (S-20) and rows that apply after a restart carry a "Needs restart" badge (F-03); step 2 notice is "Restart to apply" and Esc saves a typed value; step 4 button reads "Reset"; the config file row is "Config file". Rows now sit under sub-headings (S-19). Not walked.
 
-Speech: Settings, Media and voice lists the hosted services speech is always allowed to (each with Remove) and, on a computer with no system voices, shows "No system voices found" with the Linux fix (speech-dispatcher).
+Speech: Settings, Speech lists the hosted services speech is always allowed to (each with Remove) and, on a computer with no system voices, shows "No system voices found" with the Linux fix (speech-dispatcher).
 
 ## Speech on the Local models page
 

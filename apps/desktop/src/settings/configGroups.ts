@@ -19,6 +19,7 @@ const GROUPS: readonly (readonly [prefix: string, heading: string])[] = [
   ["hardware.", "Hardware"],
   ["gpu.", "GPU profile"],
   ["media.image.", "Images"],
+  ["media.video.", "Video"],
   ["voice.speak.", "Voice"],
   ["voice.input.", "Voice"],
   ["voice.language", "Voice"],

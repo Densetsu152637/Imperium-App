@@ -53,7 +53,7 @@ export function ConfigRow({ entry, disabled, onSet, server = false, readOnly = f
   const shown = entry.kind === "bool" ? (entry.default === true ? "On" : "Off") : entry.kind === "enum" && fallback ? optionLabel(entry.key, fallback) : fallback || "not set";
   const badge = (
     <>
-      {entry.source === "default" && <span className="settings-default">Default: {shown}</span>}
+      {entry.source === "user" && <span className="settings-default">Default: {shown}</span>}
       {entry.restart && <Badge>Needs restart</Badge>}
       {overridden && <Badge>{overridden}</Badge>}
       {entry.source === "user" && !readOnly && (
@@ -116,7 +116,7 @@ export function ConfigRow({ entry, disabled, onSet, server = false, readOnly = f
     );
   }
   return (
-    <Row label={entry.label} description={entry.description} badge={badge}>
+    <Row label={entry.label} description={entry.description} badge={badge} tooltip={entry.source === "default" ? `Default: ${shown}` : undefined} controlPlacement={entry.kind === "path_list" || entry.kind === "string_list" ? "below" : "inline"}>
       {control}
     </Row>
   );

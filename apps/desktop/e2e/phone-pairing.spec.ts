@@ -10,7 +10,7 @@ test("the panel shows the code, the link and what the phone may do, and the box 
   await openApp(page);
   await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Phone, servers and API", exact: true }).click();
+  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Devices", exact: true }).click();
 
   await expect(settings.getByText("The phone may read and approve.")).toBeVisible();
   await settings.getByRole("button", { name: "Pair a phone" }).click();

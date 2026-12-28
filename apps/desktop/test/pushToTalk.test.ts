@@ -83,6 +83,6 @@ test("a saved value that is not a usable key falls back to the default", () => {
 
 test("Settings saves only an accepted choice, and loading keeps it", () => {
   const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-  assert.match(source("../src/settings/SettingsWindow.tsx"), /if \(!choice\.ok\) \{\s*setMessage\(choice\.error\);\s*return false;\s*\}\s*onChange\(\{ \.\.\.settings, pushToTalkKey: choice\.value \}\)/);
+  assert.match(source("../src/settings/PushToTalkRow.tsx"), /if \(!choice\.ok\) \{\s*setMessage\(choice\.error\);\s*return false;\s*\}\s*onChange\(\{ \.\.\.settings, pushToTalkKey: choice\.value \}\)/);
   assert.match(source("../src/settings/settings.ts"), /savedPttKey\(merged\.pushToTalkKey\)/);
 });

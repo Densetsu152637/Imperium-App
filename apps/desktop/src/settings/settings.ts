@@ -39,6 +39,9 @@ export type ProseFont = "sans" | "serif" | "mono";
 export type SendKey = "enter" | "mod-enter";
 /** Light or dark surfaces; "system" follows the operating system. */
 export type Theme = "system" | "light" | "dark";
+/** How much of the agent's work a session's transcript shows. */
+export type TranscriptView = "summary" | "normal" | "thinking" | "verbose";
+const TRANSCRIPT_VIEWS: readonly TranscriptView[] = ["summary", "normal", "thinking", "verbose"];
 export type { Transparency } from "./appearance.ts";
 
 export type AppSettings = {
@@ -66,6 +69,7 @@ export type AppSettings = {
   renderMarkdown: boolean;
   wrapCode: boolean;
   autoScroll: boolean;
+  transcriptView: TranscriptView;
   /** Hold to record speech into the composer; "off" leaves only the mic button. */
   pushToTalkKey: PttKey;
   // Notifications
@@ -122,6 +126,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   renderMarkdown: true,
   wrapCode: false,
   autoScroll: true,
+  transcriptView: "normal",
   pushToTalkKey: "Ctrl+Space",
   soundOnApproval: true,
   soundOnFinish: false,
@@ -174,6 +179,7 @@ export function loadSettings(): AppSettings {
   }
   const merged = { ...DEFAULT_SETTINGS, ...saved };
   merged.pushToTalkKey = savedPttKey(merged.pushToTalkKey);
+  if (!TRANSCRIPT_VIEWS.includes(merged.transcriptView)) merged.transcriptView = DEFAULT_SETTINGS.transcriptView;
   // A document from before shortcuts could be rebound has none; one with stale or clashing
   // bindings (an action removed, a default another action now holds) is cleaned.
   // A document from before the palettes has none and gets the defaults; one naming a palette

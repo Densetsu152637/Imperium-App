@@ -108,7 +108,7 @@ test("settings.ts defaults, loads and shows the sliders, and Settings has a slid
   assert.ok(settings.includes("applyTransparency(settings.transparency, slidersOf(settings));"));
   // Reduced transparency, the app's or the system's, reaches the sliders through the one resolver.
   assert.ok(settings.includes('showGlass(sliders, mode === "reduced");'));
-  const fields = source("../src/settings/fields.ts");
+  const fields = source("../src/settings/fields/appearance.ts");
   for (const key of ["windowTransparency", "glassTransparency"]) {
     const entry = fields.slice(fields.indexOf(`key: "${key}",`)).split("\n  },")[0];
     assert.ok(entry.includes('section: "appearance",') && /type: "slider",\s*min: 0,\s*max: 1,/.test(entry), key);

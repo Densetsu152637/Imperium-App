@@ -2,7 +2,7 @@
 
 Persona: user tuning session housekeeping; mouse and keyboard.
 Goal: set auto-archive, agent state keep, checkpoints, the default usage-limit behaviour, attachment limits and image description, and terminals.
-Entry state: Settings -> "Sessions and worktrees" pane open on a connected app with default values (fixture F-DEV).
+Entry state: Settings -> "Sessions" pane open on a connected app with default values (fixture F-DEV).
 Preconditions: Several idle sessions; an image attachment; a model that cannot see images. Desktop dev build: every key not marked "user or agent" below is user-only and is saved through the app's own connection, so it fails in the browser preview (README S-01).
 Replaces: none.
 
