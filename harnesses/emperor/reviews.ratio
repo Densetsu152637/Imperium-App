@@ -48,6 +48,7 @@ pub const OPEN_RISKS = "Before you finish: the risks below are still open (findi
 /// review that fails, or that is incomplete, leaves the gate open and says so (critic findings
 /// F3 and F7): Emperor never proceeds as if an unreviewed plan had been accepted. On convergence
 /// the turn's one improvement round follows.
+@exempt(dispatchable) @exempt(git_probe)
 @allow(model_guard)
 pub fn review_plan(conv: Conversation, p: Untrusted<Plan>, gate: Gate, scope: UserText, window: Int) -> Gate {
   eval.metric("emperor_plan_rounds", 1.0)
@@ -85,6 +86,7 @@ pub fn review_plan(conv: Conversation, p: Untrusted<Plan>, gate: Gate, scope: Us
 /// The improvement round (workflow: improvement pass), once per turn after the plan gate converged.
 /// Consul's ideas go to the model to adopt or decline; they never hold or block anything, and a
 /// failed pass only logs.
+@exempt(dispatchable) @exempt(git_probe)
 @allow(model_guard)
 fn improve_plan(conv: Conversation, artifact: Untrusted<Str>, goals: Untrusted<Str>, c: Review, g: Gate, scope: UserText, window: Int) -> Gate {
   eval.metric("emperor_improvement_rounds", 1.0)
@@ -113,6 +115,7 @@ pub fn questions(changes: Untrusted<Str>, light: Bool) -> [CriticMethod]? {
 
 /// The final-diff gate's review of the turn's changes, as a delta review from its second round.
 /// A failed or incomplete review leaves the gate open, and the open-risk notice says so.
+@exempt(dispatchable) @exempt(git_probe)
 @allow(model_guard)
 pub fn review_diff(conv: Conversation, changes: Untrusted<Str>, goals: Untrusted<Str>, gate: Gate, window: Int) -> Gate {
   eval.metric("emperor_diff_rounds", 1.0)
@@ -237,6 +240,7 @@ fn check_claims(claim: Claim) -> [Untrusted<Str>] {
 /// result says blocked goes back to the plan instead. Before Consul is asked, each result's commits
 /// and paths are checked, and what fails is told to the model and to Consul. The goals are the
 /// briefs Emperor gave this turn, else the plan's goal, else the user's message.
+@exempt(dispatchable) @exempt(git_probe)
 @allow(model_guard)
 pub fn review_report(conv: Conversation, report: Untrusted<Str>, briefs: [Untrusted<Str>], plan: Untrusted<Plan>?, message: UserText, window: Int) {
   let sorted = sort_reports(report)

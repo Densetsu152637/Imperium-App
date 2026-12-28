@@ -65,6 +65,7 @@ pub fn parse_changes(raw: Untrusted<Str>) -> ChangeSet? {
 
 /// The turn's change set from the host, or none when the host has none (no such tool, or it
 /// refused or failed): the gate then names the calls whose changes it cannot see.
+@exempt(dispatchable) @exempt(git_probe)
 @allow(model_guard)
 pub fn read_changes() -> ChangeSet? {
   if tools.has(CHANGES_TOOL) {
@@ -297,10 +298,23 @@ pub const MAX_PROBLEMS = 20
 /// asked (not a commit id, no command tool, refused, failed or timed out).
 pub type CommitCheck = { sha: Untrusted<Str>, found: Bool?, files: [Untrusted<Str>] }
 
+/// A command built from a subagent's report runs only past the gate below: the checker refuses
+/// one that `git_probe` does not dominate.
+obligation before(run_command(command: command)) requires git_probe(command)
+
+/// Whether `command` is one of the two fixed git probes, whole, of a 7 to 40 digit hex id.
+@invariant fn git_probe(command: Untrusted<Str>) -> Bool {
+  re.is_match(r"^git cat-file -t [0-9a-fA-F]{7,40}$", command)
+    or re.is_match(r"^git -c core\.quotePath=false diff-tree --root --no-commit-id --name-only -r -m [0-9a-fA-F]{7,40}$", command)
+}
+
 /// The files a commit changed, or none when git could not list them.
 @allow(model_guard)
 fn commit_files(sha: Untrusted<Str>) -> [Untrusted<Str>]? {
   let command = "git -c core.quotePath=false diff-tree --root --no-commit-id --name-only -r -m {sha}"
+  if not git_probe(command) {
+    return none
+  }
   match result(|| tools.run_command(command, timeout: 60s)) {
     Ok { value } => {
       if value.timed_out or value.exit_code != 0 {
@@ -325,6 +339,9 @@ pub fn check_commit(sha: Untrusted<Str>) -> CommitCheck {
     return unknown
   }
   let command = "git cat-file -t {sha}"
+  if not git_probe(command) {
+    return unknown
+  }
   match result(|| tools.run_command(command, timeout: 60s)) {
     Ok { value } => {
       if value.timed_out {
