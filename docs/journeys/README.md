@@ -81,14 +81,14 @@ Keyboard only: every control reachable by Tab in reading order with a visible fo
 | [ONB-01](onboarding/ONB-01-first-launch-and-connection.md) | First launch and connecting to the daemon | first-time desktop user on Windows 11 (also macOS | open Imperium for the first time and reach a connected main window with the daemon running | Onboarding | partly walked | b0ff5314 (changed steps only: method C fake daemon, plain-browser mode for WT-02, Chromium 1440x900 and 560x800, light and dark; UX-REWORK/shell-1) |
 | [ONB-02](onboarding/ONB-02-model-setup-and-first-session.md) | Set up a model and run the first session | first-time user with either a folder of GGUF models | get one usable model and send the first message to an agent | Onboarding | written, not walked | - |
 | [ONB-03](onboarding/ONB-03-tour-tips-and-help.md) | The first-run tour, first-use tips and the Help menu | new user who reads prompts | learn the main areas from the tour, dismiss tips, and be able to retake the tour | Onboarding | written, not walked | - |
-| [POL-01](policy/POL-01-global-permission-rules-and-paths.md) | Global permission rules and path grants (Settings -> Permissions and budgets) | security-minded user who sets what is always allowed | grant folders outside the project, add allow/ask/deny rules, save, and see them take effect in a running session | Policy and permissions | changed steps walked on the fake daemon (e2e/settings.spec.ts) | 8bc4035c |
+| [POL-01](policy/POL-01-global-permission-rules-and-paths.md) | Global permission rules and path grants (Settings -> Permissions) | security-minded user who sets what is always allowed | grant folders outside the project, add allow/ask/deny rules, save, and see them take effect in a running session | Policy and permissions | changed steps walked on the fake daemon (e2e/settings.spec.ts) | 8bc4035c |
 | [POL-02](policy/POL-02-permission-mode-auto-mode-and-safety-settings.md) | Permission defaults, auto mode and the other Permissions settings | user setting the default posture for all sessions and trying auto mode | set the default permission mode, auto-mode classifier and its fallbacks, redirect/read-only/accept-edits behaviours and subagent push policy, and s... | Policy and permissions | changed steps walked on the fake daemon (e2e/settings.spec.ts) | 8bc4035c |
 | [POL-03](policy/POL-03-budgets-and-usage.md) | Budgets, alerts and the Usage panel | cost-conscious user capping spend and tokens | create budgets per scope and window, choose what happens when used up, get alerts, and read usage | Policy and permissions | changed steps walked on the fake daemon (e2e/settings.spec.ts) | 8bc4035c |
 | [POL-04](policy/POL-04-changes-by-agents-and-undo.md) | Changes made by agents: review and undo | user who lets agents write model cards or install extensions and wants an audit trail | see what agents changed in the app config, and undo a change | Policy and permissions | written, not walked | - |
 | [PRF-01](profiles/PRF-01-ratio-profile-picker.md) | The Ratio profile picker and the default profile | advanced user who runs sessions on Ratio profiles (Consul | pick the profile for one session, set the default profile for new sessions, and understand why a profile is not offered | Ratio profiles | written, not walked | - |
 | [REM-01](remote/REM-01-connect-to-another-daemon-and-remote-runtimes.md) | Connect the desktop app to a server | developer with a self-hosted Imperium server | use the desktop workspace on the server and return to the local daemon | Remote, phone, API | written, not walked | - |
 | [REM-02](remote/REM-02-phone-listener-and-pairing.md) | Phone listener settings and pairing a phone | user who wants to approve and follow sessions from a phone on their own network or tailnet | enable the phone listener safely, pair a phone with a one-time code, see paired devices, and revoke one | Remote, phone, API | written, not walked | - |
-| [REM-03](remote/REM-03-openai-compatible-api.md) | Serve local models to other tools (Settings -> Phone, servers and API) | user pointing an editor or script at Imperium's models | turn the OpenAI-compatible API on, copy its base URL and key, choose which hosted models are exposed, change the port, optionally allow the network... | Remote, phone, API | written, not walked | - |
+| [REM-03](remote/REM-03-openai-compatible-api.md) | Serve local models to other tools (Settings -> Self-hosting) | user pointing an editor or script at Imperium's models | turn the OpenAI-compatible API on, copy its base URL and key, choose which hosted models are exposed, change the port, optionally allow the network... | Remote, phone, API | written, not walked | - |
 | [REM-04](remote/REM-04-phone-app.md) | The phone app | user who answers requests from a phone | pair, allow a request, read a session, switch computers, unpair | Remote, phone | written, not walked | - |
 | [SES-01](sessions/SES-01-start-session-options.md) | Start a session with environment, model, profile, subfolder, read-only and worktree options | developer starting work in a git project | start a session scoped exactly as intended (right environment, model, profile, folder scope, optional worktree) | Sessions and chat | written, not walked | - |
 | [SES-02](sessions/SES-02-composer-send-queue-steer-commands.md) | Composer: send, queue, steer, slash commands and file mentions | developer mid-task who types ahead while the agent works | send messages, queue and steer while a turn runs, run built-in slash commands, and mention files | Sessions and chat | written, not walked | - |
@@ -132,9 +132,9 @@ Keyboard only: every control reachable by Tab in reading order with a visible fo
 | [SHL-08](shell/SHL-08-updates-and-channels.md) | Updates: check, install, channel switch and automatic checks | user who wants the app to stay current on the right channel | check for and install an update, switch between Main and Experimental, and set the automatic check schedule and startup check | Shell: themes, notifications, keys, layout, daemon, updates | written, not walked | - |
 | [SHL-09](shell/SHL-09-toasts-failures-and-connection-loss.md) | Toasts, failure notices, the downloads card and losing the daemon | user who needs to notice problems without being interrupted by them | see failures as toasts that stay until read, act on them, keep downloads visible, and recover when the daemon goes away | Shell: themes, notifications, keys, layout, daemon, updates | partly walked | b0ff5314 (changed steps only: method C fake daemon, plain-browser mode for WT-02, Chromium 1440x900 and 560x800, light and dark; UX-REWORK/shell-1) |
 | [SHL-10](shell/SHL-10-terminal-panel.md) | The Terminal panel: shells of the open session, links, paste and leaving by keyboard | developer running a command beside a session | open a terminal in the session's folder, run a command, keep it across a reload, open a link it printed and leave by keyboard | Terminal panel | written, not walked | - |
-| [WEB-01](web/WEB-01-web-and-search-providers.md) | Web tools, search providers and the browser tools (Settings -> Web and GitHub) | user giving agents web access on their terms | turn web tools on, choose and key a search provider (with fallbacks), set fetch, robots and cache rules, and set up the browser tools | Web and browser | written, not walked | - |
+| [WEB-01](web/WEB-01-web-and-search-providers.md) | Web tools, search providers and the browser tools (Settings -> Web and search) | user giving agents web access on their terms | turn web tools on, choose and key a search provider (with fallbacks), set fetch, robots and cache rules, and set up the browser tools | Web and browser | written, not walked | - |
 | [WEB-02](web/WEB-02-browser-and-preview-panels.md) | The Browser panel (take over, hand back) and the Preview panel | user watching and sometimes driving the agent's browser | see pages the agent opens, take over to sign in, hand control back, use tabs; show a local dev server in Preview | Web and browser | written, not walked | - |
-| [WEB-03](web/WEB-03-local-search.md) | Local search on this computer (Settings -> Web and GitHub, Local search) | user who wants agents to search without an account or a search service | install and use local search | Web and browser | written, not walked | - |
+| [WEB-03](web/WEB-03-local-search.md) | Local search on this computer (Settings -> Web and search, Local search) | user who wants agents to search without an account or a search service | install and use local search | Web and browser | written, not walked | - |
 | [WT-01](worktrees/WT-01-worktree-settings-and-location.md) | Worktree settings: when sessions use worktrees, where they go, and cleanup | developer running parallel sessions on one repository | set the default worktree mode, location, branch naming, base, cleanup and limits, and migrate the older folder setting | Worktrees | written, not walked | - |
 | [WT-02](worktrees/WT-02-worktrees-panel-sync-merge-remove.md) | The Worktrees panel: see, open, sync, merge and remove worktrees | developer cleaning up after parallel sessions | see every worktree of the repositories the environments use, who made them, how far they are from their base, and safely sync, merge or remove them | Worktrees | partly walked | b0ff5314 (changed steps only: method C fake daemon, plain-browser mode for WT-02, Chromium 1440x900 and 560x800, light and dark; UX-REWORK/shell-1) |
 | [AUT-01](automation/AUT-01-schedules-panel.md) | The Schedules panel: create, approve, watch and stop scheduled tasks | someone running work unattended | make a task, see its grant, approve it, answer and stop its runs | Schedules | written, not walked | - |
@@ -340,24 +340,24 @@ Per journey: SCHD-03: 1, SCHD-07: 1, SCHD-09: 3, EXT-01: 5, POL-02: 10, REM-02: 
 | `web.headless` | Web and browser | WEB-01 |
 | `web.download_dir` | Web and browser | WEB-01 |
 | `web.download_max_mb` | Web and browser | WEB-01 |
-| `media.image.backend` | Media and voice | SET-11 |
-| `media.image.endpoint` | Media and voice | SET-11 |
-| `media.image.model` | Media and voice | SET-11 |
-| `media.image.comfyui_url` | Media and voice | SET-11 |
-| `media.image.workflow` | Media and voice | SET-11 |
-| `voice.transcription` | Media and voice | SET-11 |
-| `voice.local.binary` | Media and voice | SET-11 |
-| `voice.local.model` | Media and voice | SET-11 |
-| `voice.local.download` | Media and voice | SET-11 |
-| `voice.local.model_repo` | Media and voice | SET-11 |
-| `voice.local.model_file` | Media and voice | SET-11 |
-| `voice.local.gpu` | Media and voice | SET-11 |
-| `voice.local.threads` | Media and voice | SET-11 |
-| `voice.local.language` | Media and voice | SET-11 |
-| `voice.local.idle_stop_s` | Media and voice | SET-11 |
-| `voice.local.start_timeout_s` | Media and voice | SET-11 |
-| `voice.local.convert` | Media and voice | SET-11 |
-| `voice.local.extra_args` | Media and voice | SET-11 |
+| `media.image.backend` | Images and video | SET-11 |
+| `media.image.endpoint` | Images and video | SET-11 |
+| `media.image.model` | Images and video | SET-11 |
+| `media.image.comfyui_url` | Images and video | SET-11 |
+| `media.image.workflow` | Images and video | SET-11 |
+| `voice.transcription` | Speech | SET-11 |
+| `voice.local.binary` | Speech | SET-11 |
+| `voice.local.model` | Speech | SET-11 |
+| `voice.local.download` | Speech | SET-11 |
+| `voice.local.model_repo` | Speech | SET-11 |
+| `voice.local.model_file` | Speech | SET-11 |
+| `voice.local.gpu` | Speech | SET-11 |
+| `voice.local.threads` | Speech | SET-11 |
+| `voice.local.language` | Speech | SET-11 |
+| `voice.local.idle_stop_s` | Speech | SET-11 |
+| `voice.local.start_timeout_s` | Speech | SET-11 |
+| `voice.local.convert` | Speech | SET-11 |
+| `voice.local.extra_args` | Speech | SET-11 |
 | `phone.bind` | Phone | REM-02 |
 | `phone.allow_lan` | Phone | REM-02 |
 | `phone.public_url` | Phone | REM-02 |
@@ -497,7 +497,7 @@ Found while reading the code; none has been seen in the running app. Each says w
 | S-15 | Config file | Unknown or misspelt keys may be accepted silently | Add `[daemon] prot = 1` and restart |
 | S-16 | `tour/tips.ts` "Writing to an agent" | The tip says the send key is chosen in Settings -> Appearance; it is in Settings -> General | Read the first-use tip |
 | S-17 | `panels/SessionEntries.tsx` | An answered inline permission request shows only "Answered", while the Approvals card says "Allowed once", "Always allowed" or "Denied"; the history does not say what was decided | Answer one, scroll back |
-| S-18 | Settings -> Permissions and budgets vs session footer | Same setting, two vocabularies: the row offers "Ask", "Default", "Auto", "Accept edits", "Plan", "Full"; the session select offers "Ask every time", "Ask by rules", "Auto", "Accept edits", "Plan only", "Full access" | Compare the two lists. Fixed in UX-REWORK/settings-1: Settings and the footer share one list of names, order and descriptions (POL-02 step 2). |
+| S-18 | Settings -> Permissions vs session footer | Same setting, two vocabularies: the row offers "Ask", "Default", "Auto", "Accept edits", "Plan", "Full"; the session select offers "Ask every time", "Ask by rules", "Auto", "Accept edits", "Plan only", "Full access" | Compare the two lists. Fixed in UX-REWORK/settings-1: Settings and the footer share one list of names, order and descriptions (POL-02 step 2). |
 | S-19 | `SECTION_PANES` | The Agents pane holds 57 rows (agent loop, harness aids, Ratio, resource limits) and the Models pane 48, with no sub-grouping; only search helps | Scroll both panes. Fixed in UX-REWORK/settings-1: sub-headings in Agents, Models and the other long panes (SRP step 2). |
 | S-20 | `ConfigRow` | Every description ends with the raw key in brackets ("(web.cache_ttl_s)"), which is developer wording in a user pane (docs/22 "Copy and tone") | Read any row. Fixed in UX-REWORK/settings-1: no key in descriptions (SRP step 1). |
 | S-21 | Settings -> Panels and Data and storage | "Reset layout" appears twice with the same text | Open both |

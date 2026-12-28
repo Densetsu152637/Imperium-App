@@ -19,7 +19,7 @@ Settings that are not Settings-window rows (every key not in the registry table)
 
 | Keys | How they are edited | Journey |
 | --- | --- | --- |
-| `budgets.week_start`, `budgets.month_start_day`, `budgets.thresholds`, `budgets.limits[]` (id, name, scope, target, window, tokens, cost_usd, action, thresholds) | Settings -> Permissions and budgets | POL-03 |
+| `budgets.week_start`, `budgets.month_start_day`, `budgets.thresholds`, `budgets.limits[]` (id, name, scope, target, window, tokens, cost_usd, action, thresholds) | Settings -> Budgets | POL-03 |
 | `permissions.grants[]`, `permissions.rules[]` (tool, pattern, action) | Settings -> Permissions and the environment's Permissions | POL-01, ENV-04 |
 | `permissions.allow`, `permissions.ask`, `permissions.deny`, `permissions.additional_directories`, `permissions.needs_review` | file only; read and reported by `imperium permissions migrate --dry-run` | this journey |
 | `permissions.auto.hard_deny`, `.soft_deny`, `.allow`, `.environment` | file only; the built-in lists are printed by `imperium auto-mode defaults`, the ones in force by `imperium auto-mode config` | this journey; POL-02 |

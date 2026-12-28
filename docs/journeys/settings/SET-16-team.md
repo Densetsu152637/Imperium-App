@@ -2,7 +2,7 @@
 
 Persona: user sharing settings with a team; mouse and keyboard.
 Goal: join a team repository, decide its proposals, ignore a rule, publish own settings, and export and import settings.
-Entry state: Settings -> "Phone, servers and API" page open, at its "Team" heading, on a connected desktop app, not in a team.
+Entry state: Settings -> "Team" page open, on a connected desktop app, not in a team.
 Preconditions: a `file://` team repository holding `team.toml`, a `settings.toml` with a deny and an allow rule, and an environment template with a folder slot.
 Replaces: none.
 

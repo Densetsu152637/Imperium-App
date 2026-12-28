@@ -12,7 +12,7 @@ Steps
 | 2 | Read an entry | Look at each row | What changed, which session did it (source label), when; "undone" marker for reverted ones |
 | 3 | Undo | Undo button on a row | Row becomes "undone"; the model card is removed or the skill is uninstalled; model lists refresh (`onModelsChanged`) |
 | 4 | Undo via CLI | `imperium config changes`, `imperium config undo <id>` | Same result as step 3 |
-| 5 | Agent-installed items start off | Settings -> Appearance / Connectors | Agent-installed mods and skills are opt-in until you approve (see EXT-02, EXT-03) |
+| 5 | Agent-installed items start off | Settings -> Mods / Connectors | Agent-installed mods and skills are opt-in until you approve (see EXT-02, EXT-03) |
 
 Success criteria
 

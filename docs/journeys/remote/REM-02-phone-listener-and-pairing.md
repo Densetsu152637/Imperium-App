@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open the pane | Settings -> "Phone, servers and API" | Rows "Phone listener address" (`phone.bind`, e.g. 127.0.0.1:7681), "Allow the phone listener on the network" (`phone.allow_lan`) and "Phone address for pairing" (`phone.public_url`, text); no pair button, no device list |
+| 1 | Open the pane | Settings -> "Devices" | Rows "Phone listener address" (`phone.bind`, e.g. 127.0.0.1:7681), "Allow the phone listener on the network" (`phone.allow_lan`) and "Phone address for pairing" (`phone.public_url`, text); no pair button, no device list |
 | 2 | Set the address | Type `127.0.0.1:7681`, Tab | Saved; warn notice "Restart imperium-core to apply daemon settings." with "Restart now" |
 | 3 | Restart | "Restart now" | Daemon restarts; the app reconnects |
 | 4 | Pair | Terminal: `imperium phone pair` | Prints an eight-digit code valid two minutes (and the TLS fingerprint when the network listener is on); the code is for the browser page only |

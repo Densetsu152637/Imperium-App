@@ -1,4 +1,4 @@
-# WEB-03: Local search on this computer (Settings -> Web and GitHub, Local search)
+# WEB-03: Local search on this computer (Settings -> Web and search, Local search)
 
 Persona: user who wants agents to search without an account or a search service.
 Goal: see what local search is and downloads, install it, know when an engine is paused, and update or remove it.
@@ -10,7 +10,7 @@ Steps
 
 | # | Intent | Action | Expected visible result |
 | --- | --- | --- | --- |
-| 1 | Open | Settings -> "Web and GitHub" | The card "Local search" with the badge "not installed", where searches go and what the engines see, and "Installing it downloads SearXNG ...": the licence, the source, each download with its source and size, and its SHA-256 where it has one |
+| 1 | Open | Settings -> "Web and search" | The card "Local search" with the badge "not installed", where searches go and what the engines see, and "Installing it downloads SearXNG ...": the licence, the source, each download with its source and size, and its SHA-256 where it has one |
 | 2 | Look only | Close Settings and open it again | Nothing was downloaded; the card is the same |
 | 3 | Install | "Download and install" | The badge says "installing", a progress bar and the step it is at; the download list is gone |
 | 4 | Wait | Until it ends | The badge says "ready"; SearXNG's commit, the licence and the engines that are on |
