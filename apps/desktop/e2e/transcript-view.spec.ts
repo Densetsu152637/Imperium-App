@@ -128,13 +128,36 @@ test("changing the level keeps the reading position, and a subagent's view follo
 test("a session's own choice overrides Settings until it is As in Settings again", async ({ page }) => {
   await openApp(page);
   const session = panel(page, "Session");
-  await session.getByRole("button", { name: "Session options", exact: true }).first().click();
+  // The footer's button: the panel's own menu has the same name and is hidden at rest.
+  await session.getByLabel("Session status").getByRole("button", { name: "Session options", exact: true }).click();
   const options = session.getByRole("group", { name: "Session output" });
   await expect(options.getByRole("radio", { name: /As in Settings/ })).toBeChecked();
   await options.getByRole("radio", { name: /^Verbose/ }).check();
   await expect(session.getByText("Session output: Verbose")).toHaveCount(1);
   await options.getByRole("radio", { name: /As in Settings/ }).check();
   await expect(session.getByText("Session output: Normal")).toHaveCount(1);
+});
+
+test("a level change adds its rows while the live transcript is off", async ({ page, daemon }) => {
+  const { live, session } = await started(page, daemon);
+  live.think("Planning the checks.");
+  live.say("Planned.");
+  await expect(session.getByText("Planned.")).toBeVisible();
+  const transcript = session.locator(".conversation");
+  await expect(transcript).toHaveAttribute("aria-live", "polite");
+  // What the region was set to each time a thought's row went in.
+  await transcript.evaluate((element) => {
+    const heard: (string | null)[] = [];
+    (window as unknown as { heard: typeof heard }).heard = heard;
+    new MutationObserver((records) => {
+      const added = records.flatMap((record) => Array.from(record.addedNodes));
+      if (added.some((node) => node instanceof Element && node.matches(".thinking"))) heard.push(element.getAttribute("aria-live"));
+    }).observe(element, { childList: true });
+  });
+  await page.keyboard.press("Control+o");
+  await expect(session.getByRole("button", { name: /^Thought for/ })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { heard: (string | null)[] }).heard)).toEqual(["off"]);
+  await expect(transcript).toHaveAttribute("aria-live", "polite");
 });
 
 test("reduced motion stops the running mark", async ({ page, daemon }) => {

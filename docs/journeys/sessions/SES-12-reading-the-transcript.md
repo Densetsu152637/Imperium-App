@@ -61,3 +61,4 @@ What changed
 - 2026-12-23 TOOLFAIL/3: failure chip and session counter; not yet walked.
 - 2026-12-23 LAND-547: step 12, file links. Not walked.
 - 2026-12-28 UX1/VIEW-2: steps 1, 3 and 3a: levels of detail; not yet walked.
+- 2026-12-29 repair-5: step 3a: a screen reader hears the new level, not the rows it adds; not yet walked.
