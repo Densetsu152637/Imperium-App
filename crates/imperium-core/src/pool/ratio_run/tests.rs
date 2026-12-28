@@ -345,6 +345,7 @@ fn moved(
         kept,
         worker: WORKER_A,
         started_ms: 1_000,
+        profile_hash: &hash(),
     };
     let on = pool.ratio_resume_on();
     let mut handoffs = lock(&pool.handoffs);
@@ -411,6 +412,69 @@ async fn an_interrupted_run_goes_on_at_another_worker_once_the_old_one_has_stopp
 }
 
 #[tokio::test]
+async fn an_allow_of_a_call_the_kept_tape_issued_does_not_run_a_later_one() {
+    let key = RelaySigningKey::generate();
+    let (first, ran, _) = done(start(true)).await;
+    assert_eq!(ran, ["ls"]);
+    // Cut after `ls` was issued and before its result, its allow held by the sender.
+    let mut kept = tape_before(&first, Some(1));
+    kept.extend(kept_answers(&key, &first));
+    let heard = Instant::now();
+    let (_dir, pool) = pool_with_task(false, heard);
+    let onward = moved(&pool, &kept, &key, heard + Duration::from_secs(40)).unwrap();
+    assert!(onward.answers.iter().all(|answer| !answer.allow));
+
+    // The new worker's model tries `ls` again: it is asked, and this time denied.
+    let again = vec![("run_command", json!({"command": "ls"}))];
+    let (events, ran, _) = on_worker(start_on_b(&onward), again, &onward.answers).await;
+    assert_eq!(events.last().unwrap()["kind"], "done", "{events:?}");
+    assert_eq!(ran, Vec::<String>::new(), "a command ran unasked");
+    let asked = events.iter().filter(|e| e["kind"] == "permission_request");
+    assert_eq!(asked.count(), 1, "{events:?}");
+}
+
+#[tokio::test]
+async fn a_tape_of_another_version_of_the_profile_is_not_resumed_and_the_brief_runs_again() {
+    let key = RelaySigningKey::generate();
+    let (first, _, _) = done(start(true)).await;
+    let kept = tape_before(&first, None);
+    let heard = Instant::now();
+    let (_dir, pool) = pool_with_task(false, heard);
+    let mut onward = moved(&pool, &kept, &key, heard + Duration::from_secs(40)).unwrap();
+    onward.transcript["resume"]["profile_hash"] = json!("0".repeat(64));
+
+    let (events, _, seen) = on_worker(start_on_b(&onward), calls(), &onward.answers).await;
+    assert_eq!(events.last().unwrap()["kind"], "done", "{events:?}");
+    let said = json!(events).to_string();
+    assert!(said.contains("another version of the profile"), "{said}");
+    assert!(
+        seen[0].to_string().contains("List the files."),
+        "{}",
+        seen[0]
+    );
+}
+
+#[tokio::test]
+async fn the_time_a_worker_was_away_counts_against_the_runs_limit() {
+    let key = RelaySigningKey::generate();
+    let (first, _, _) = done(start(true)).await;
+    // The shipped profiles set no time limit of their own: the header is given one of half an
+    // hour, and the run is one hour old when it moves.
+    let mut header: Value = serde_json::from_str(&tape_before(&first, None)[0]).unwrap();
+    header["caps"]["wall"] = json!(1_800_000_000_u64);
+    let kept = [header.to_string()];
+    let heard = Instant::now();
+    let (_dir, pool) = pool_with_task(false, heard);
+    let onward = moved(&pool, &kept, &key, heard + Duration::from_secs(40)).unwrap();
+
+    let (events, ran, seen) = on_worker(start_on_b(&onward), calls(), &onward.answers).await;
+    let last = events.last().unwrap();
+    assert_eq!(last["kind"], "failed", "{events:?}");
+    assert!(last.to_string().contains("time limit ran out"), "{last}");
+    assert!(ran.is_empty() && seen.is_empty(), "{ran:?} {seen:?}");
+}
+
+#[tokio::test]
 async fn a_call_with_an_unknown_outcome_at_the_cut_fails_and_is_not_run_again() {
     let key = RelaySigningKey::generate();
     let (first, ran, _) = done(start(true)).await;
@@ -446,7 +510,7 @@ async fn a_tape_of_another_ratio_version_is_refused_and_the_brief_runs_again() {
     other["ratio"] = json!("0.0.1");
     let mut going = start(true);
     going.transcript = Some(json!({"resume": {
-        "lines": [other.to_string()], "since_start_ms": 0,
+        "lines": [other.to_string()], "since_start_ms": 0, "profile_hash": hash(),
     }}));
     let (events, _, seen) = on_worker(going.clone(), Vec::new(), &[]).await;
     assert_eq!(events.last().unwrap()["kind"], "done", "{events:?}");

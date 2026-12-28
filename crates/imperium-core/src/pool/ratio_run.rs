@@ -13,7 +13,9 @@
 //! A run whose worker was lost goes on at another worker from that tape (feature
 //! `pool-ratio-resume`): the start's `transcript` is `{"resume": ...}`, what the tape answers is
 //! not asked or run again, a call with an unknown outcome is answered as failed, and the answers
-//! this computer had signed are signed again for the new worker.
+//! this computer had signed are signed again for the new worker. An allow goes along only while
+//! the tape is its header alone: past that its call may be issued already, so it is asked again.
+//! A tape of another version of Ratio or of the profile is not resumed: the brief is run again.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -169,6 +171,8 @@ struct Going {
     lines: Vec<String>,
     /// The time since the run first started, the time its worker was away included.
     since_start_ms: u64,
+    /// The closure hash of the profile that recorded the tape, which its header does not say.
+    profile_hash: String,
 }
 
 /// Whether the start's `transcript` asks to go on from a tape.
@@ -214,6 +218,8 @@ pub(super) struct Left<'a> {
     pub(super) worker: &'a [u8],
     /// When the run first started, in milliseconds since 1970.
     pub(super) started_ms: u64,
+    /// The closure hash of the profile the lost worker ran.
+    pub(super) profile_hash: &'a str,
 }
 
 /// What another worker is sent so that the run goes on there.
@@ -280,12 +286,19 @@ pub(super) fn onward(
             Err(why) => tracing::warn!(%why, "an answer is not carried over"),
         }
     }
+    // A call the tape issued never reaches the new worker's loop, so its allow would be taken by
+    // a later call that reads the same. The tape names no call of the sender's: past its header,
+    // no allow is carried. A denial only refuses, so it stays.
+    if lines.len() > 1 {
+        answers.retain(|answer| !answer.allow);
+    }
     let since_start_ms = now_ms.saturating_sub(left.started_ms);
     Ok(Onward {
         epoch,
         transcript: json!({GOING: Going {
             lines,
             since_start_ms,
+            profile_hash: left.profile_hash.to_owned(),
         }}),
         answers,
     })
@@ -643,7 +656,10 @@ pub(super) async fn run(
             Some(key) => {
                 let sink = Arc::clone(&tape) as Arc<dyn TapeSink>;
                 let resumed = going.as_ref().filter(|going| {
-                    let why = other_version(going.lines.first());
+                    let why = other_version(going.lines.first()).or_else(|| {
+                        (going.profile_hash != program.closure_hash)
+                            .then_some("it was recorded by another version of the profile")
+                    });
                     if let Some(why) = why {
                         not_resumed(task, why);
                     }
