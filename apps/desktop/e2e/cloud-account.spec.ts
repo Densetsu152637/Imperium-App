@@ -64,7 +64,7 @@ test("create an account: terms, browser, confirm, signed in, and focus comes bac
   await settings.getByRole("button", { name: "Create account" }).click();
   const dialog = dialogOf(page);
   await expect(dialog.locator("input[type=password]")).toHaveCount(0);
-  await expectAccessible(page);
+  await expectAccessible(page, "cloud-account");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(settings.getByRole("button", { name: "Create account" })).toBeFocused();
   await settings.getByRole("button", { name: "Create account" }).click();

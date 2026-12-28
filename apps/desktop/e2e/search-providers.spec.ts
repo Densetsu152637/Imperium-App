@@ -65,7 +65,7 @@ test("a new install shows the provider choice and local search, and no key or ad
   const settings = await openWeb(page, daemon);
   await expect(settings.getByRole("region", { name: "Local search", exact: true })).toBeVisible();
   await expect(settings.getByRole("textbox", { name: ROWS })).toHaveCount(0);
-  await expectAccessible(page);
+  await expectAccessible(page, "search-providers");
 });
 
 test("the chosen provider and an added fallback show their rows; removing the fallback keeps what was stored", async ({ page, daemon }) => {

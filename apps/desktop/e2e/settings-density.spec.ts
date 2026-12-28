@@ -4,7 +4,8 @@
 
 import type { Locator, Page } from "@playwright/test";
 
-import { expect, openApp, test } from "./fixtures.ts";
+import { expect, test } from "./fixtures.ts";
+import { openApp } from "./journeys/journey.ts";
 
 test.use({ viewport: { width: 1280, height: 800 } });
 

@@ -42,7 +42,7 @@ test("an environment set to Code and Consul starts the next session on Consul", 
   await expect(dialog.getByRole("combobox", { name: "New sessions start in", exact: true })).toHaveText(/Follow Settings \(now: Code\)/);
   await expect(dialog.getByRole("combobox", { name: "Ratio profile", exact: true })).toHaveText(/Follow Settings \(now: Default\)/);
   await expect(dialog.getByRole("combobox", { name: CODE_MODE, exact: true })).toHaveText(/Follow Settings \(now: Off\)/);
-  await expectAccessible(page);
+  await expectAccessible(page, "environment-sessions");
   await choose(page, dialog, "New sessions start in", /^Code/);
   await choose(page, dialog, "Ratio profile", /^Consul/);
   await choose(page, dialog, CODE_MODE, /^On/);

@@ -25,6 +25,7 @@ import { WorkspacesRootRow } from "./WorkspacesRootRow";
 import { DefaultProfileRow } from "./DefaultProfileRow";
 import { HarnessCandidates } from "./HarnessCandidates";
 import { PersonalityRow } from "./PersonalityRow";
+import { VoiceRow } from "./VoiceRow";
 import { ConfigRow } from "./ConfigRow";
 import { serverRefusesSetting, userOnlySetting } from "./userOnlySettings";
 import { wideningCaller } from "../daemon/userCall";
