@@ -118,6 +118,8 @@ export function RequestList({ summary: session, client, revision }: { summary: S
                     onChange={(event) => setEditing({ id: item.id, words: event.target.value })}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") {
+                        // Focus moves to the row's first button, which this key press would else press.
+                        event.preventDefault();
                         focusNext.current = item.id;
                         save();
                       }

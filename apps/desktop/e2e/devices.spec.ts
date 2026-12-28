@@ -155,6 +155,9 @@ test("revoking asks first and focus goes to the next phone", async ({ page, daem
 test("at 320 px and in forced colours the code and the link stay readable and the expiry is announced", async ({ page, daemon, native }) => {
   computer(daemon, { on: true, ...signedIn });
   native.on("phone_pair_link", () => ({ link: "imperium-pair:3?n=0a0b", expires_in_s: 120, modules: [[true, false], [false, true]] }));
+  // Playwright's WebKit on Windows crashes on a resize that follows a view transition (opening
+  // Settings is one). The layout is what is tested, so no motion.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const settings = await open(page, "Devices");
   await page.emulateMedia({ forcedColors: "active" });
   await page.setViewportSize({ width: 320, height: 800 });

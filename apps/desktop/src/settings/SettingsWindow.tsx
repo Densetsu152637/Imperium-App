@@ -159,7 +159,9 @@ export function SettingsWindow(props: SettingsWindowProps) {
     // while it is the one asked for.
     const runtime = RUNTIMES.find((each) => each.pane === part);
     if (runtime) return part === section || runtimeShown(runtime, installedRuntimes, config?.entries ?? []);
-    return !part.startsWith("config:") || !config || present.has(part);
+    // Models has controls of its own (add a model, set up a runtime, the benchmark), so it is
+    // listed with no daemon setting of its own too.
+    return !part.startsWith("config:") || part === "config:models" || !config || present.has(part);
   });
   const page = pages.find((candidate) => candidate.parts.includes(section)) ?? pages[0];
 
