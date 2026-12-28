@@ -635,7 +635,7 @@ pub fn refuse_while_local_off(
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
         settings.models.local.enabled,
-        "{what} is refused while local models are off (the default): turn them on first with `imperium config set models.local.enabled true` or in Settings -> Local models"
+        "{what} is refused while local models are off (the default): turn them on first with `imperium config set models.local.enabled true` or on the desktop app's Local models page"
     );
     Ok(())
 }

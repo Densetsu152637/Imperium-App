@@ -10,7 +10,7 @@ pub(crate) async fn test_model(
     // A test loads the model: with local models off nothing local starts, not even for a test.
     if state.settings().models.local_off_for(&spec) {
         return Err(invalid(format!(
-            "{spec} is a local model and local models are off; turn them on first (models.local.enabled, or Settings → Local models)"
+            "{spec} is a local model and local models are off; turn them on first (models.local.enabled, or the desktop app's Local models page)"
         )));
     }
     let resolved = state
