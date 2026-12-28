@@ -617,22 +617,8 @@ where
     .await
 }
 
-/// Like [`serve`], and when the daemon connection drops, connects again with `reconnect`
-/// (see [`Reconnect`]) instead of ending every call with an error.
-pub async fn serve_reconnecting<R, W>(
-    client: Client,
-    reconnect: Reconnect,
-    input: R,
-    output: W,
-) -> anyhow::Result<()>
-where
-    R: AsyncBufRead + Unpin,
-    W: AsyncWrite + Unpin + Send + 'static,
-{
-    serve_reconnecting_with(client, reconnect, ReconnectPolicy::default(), input, output).await
-}
-
-/// Like [`serve_reconnecting`], with its own limits on connecting again.
+/// Like [`serve`], and when the daemon connection drops, connects again with `reconnect` (see
+/// [`Reconnect`]) within the limits of `policy`, instead of ending every call with an error.
 pub async fn serve_reconnecting_with<R, W>(
     client: Client,
     reconnect: Reconnect,
