@@ -27,7 +27,7 @@ cp "$source/.githooks/pre-push" .githooks/
 cp "$source/scripts/install-hooks.sh" scripts/
 git add -A
 git commit -qm hooks
-bash scripts/install-hooks.sh > /dev/null
+"$BASH" scripts/install-hooks.sh > /dev/null
 
 expect() { # expect <what> <pass|fail> <checkout> [<sha>]
   local what="$1" want="$2" where="$3" got=pass
@@ -58,3 +58,30 @@ printf 'pub fn a(  ) {}\n' > "$dir/old/a/src/lib.rs"
 git -C "$dir/old" commit -qam unformatted
 expect "an unformatted branch cut before the hook" fail "$dir/old"
 expect "deleting a branch" pass . "$(printf '%040d' 0)"
+expect "a commit that cannot be resolved" fail . "$(printf '%040d' 1)"
+git tag -a tree -m tree "$(git rev-parse 'HEAD^{tree}')"
+expect "a tag that points to no commit" pass . "$(git rev-parse tree)"
+# Git also calls the hook with no ref line, when everything is up to date: HEAD is checked then.
+no_refs() { # no_refs <what> <pass|fail> <checkout>
+  local got=pass
+  git -C "$3" hook run pre-push -- origin url < /dev/null > "$dir/hook.log" 2>&1 || got=fail
+  if [ "$got" != "$2" ]; then
+    echo "FAILED: $1: expected $2, got $got" >&2
+    cat "$dir/hook.log" >&2
+    exit 1
+  fi
+  echo "ok: $1"
+}
+git worktree add -q --detach "$dir/formatted" old~1
+no_refs "no ref line, a formatted HEAD" pass "$dir/formatted"
+no_refs "no ref line, an unformatted HEAD" fail "$dir/old"
+
+# Another bash and sort first on PATH, as with C:/Windows/System32 before Git's own tools.
+mkdir "$dir/wrong"
+printf '#!/bin/sh\nexit 0\n' > "$dir/wrong/bash"
+printf '#!/bin/sh\nexit 0\n' > "$dir/wrong/sort"
+chmod +x "$dir/wrong/bash" "$dir/wrong/sort"
+formatted="$(git -C "$dir/formatted" rev-parse HEAD)"
+unformatted="$(git -C "$dir/old" rev-parse HEAD)"
+PATH="$dir/wrong:$PATH" expect "wrong tools first on PATH: an unformatted commit" fail . "$unformatted"
+PATH="$dir/wrong:$PATH" expect "wrong tools first on PATH: a formatted commit" pass . "$formatted"
