@@ -165,7 +165,7 @@ impl Push {
         let mut record = self.load()?;
         let opened = open_push(&record.key?, &record.handle?, record.counter, sealed)?;
         record.counter = opened.counter;
-        self.save(&record).then(|| OpenedTitle(opened.title))
+        self.save(&record).then_some(OpenedTitle(opened.title))
     }
 
     /// The record, a fresh one when there is none; `None` when the store cannot say, so that a

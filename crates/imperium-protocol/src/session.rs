@@ -1578,7 +1578,7 @@ mod tests {
         }))
         .unwrap();
         assert!(matches!(asked, SessionEvent::QuestionAsked { .. }));
-        assert!(QUESTION_DELTA_PROTOCOL.minor > SCOPE_RECORD_PROTOCOL.minor);
+        const { assert!(QUESTION_DELTA_PROTOCOL.minor > SCOPE_RECORD_PROTOCOL.minor) };
     }
 
     #[test]

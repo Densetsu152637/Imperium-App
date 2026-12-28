@@ -195,7 +195,7 @@ impl Behaviour {
         ];
         let data = &mut self.memory.data_mut(&mut self.store)[..CLEARED_BYTES];
         data.fill(0);
-        for (slot, word) in data.chunks_exact_mut(4).zip(words) {
+        for (slot, word) in data.as_chunks_mut::<4>().0.iter_mut().zip(words) {
             slot.copy_from_slice(&word.to_le_bytes());
         }
         self.ticks = self.ticks.wrapping_add(1);
