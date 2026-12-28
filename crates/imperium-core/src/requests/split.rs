@@ -15,7 +15,8 @@ pub(super) fn split(message: &str) -> Vec<(String, Option<String>)> {
     let top = lines
         .iter()
         .zip(&outside)
-        .filter_map(|(line, outside)| (*outside && marked(line).is_some()).then(|| indent(line)))
+        .filter(|&(line, outside)| *outside && marked(line).is_some())
+        .map(|(line, _)| indent(line))
         .min();
     // A list indented by four or more is a code block.
     let top = top.filter(|top| *top < 4);
