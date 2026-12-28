@@ -8,7 +8,8 @@ use anyhow::{Context, bail};
 use imperium_config::Paths;
 use imperium_local::hardware::probe;
 use imperium_local::vllm_env::{
-    self, Event, Launch, Mode, Plan, SystemRunner, pinned_image, pinned_version,
+    self, Event, Mode, Plan, SystemRunner, describe_launch, installer_variables, pinned_image,
+    pinned_version, removal_target,
 };
 use imperium_local::wsl;
 
@@ -66,18 +67,6 @@ fn print_event(event: Event) {
     }
 }
 
-/// Names (never values) of the `UV_*` and `PIP_*` variables set here: they change where `uv`
-/// installs from and apply to the setup.
-fn installer_variables(vars: impl Iterator<Item = (String, String)>) -> Vec<String> {
-    let mut names: Vec<String> = vars
-        .map(|(name, _)| name)
-        .filter(|name| name.starts_with("UV_") || name.starts_with("PIP_"))
-        .collect();
-    names.sort();
-    names.dedup();
-    names
-}
-
 pub fn setup(docker: bool, in_wsl: bool, yes: bool, version: Option<String>) -> anyhow::Result<()> {
     crate::local::refuse_for_agents("setting up vLLM")?;
     let paths = Paths::from_env()?;
@@ -90,22 +79,12 @@ pub fn setup(docker: bool, in_wsl: bool, yes: bool, version: Option<String>) -> 
     } else {
         Mode::Venv
     };
-    // First, on every platform: a server never sets up vLLM in Docker.
-    mode.allowed(settings.daemon.server)
-        .map_err(anyhow::Error::msg)?;
-    if in_wsl && !cfg!(windows) {
-        bail!(
-            "--wsl is for Imperium running on Windows; on Linux, or inside WSL2, run this without \
-             it"
-        );
-    }
-    if !in_wsl && !cfg!(target_os = "linux") {
-        bail!(
-            "vLLM runs on Linux, including WSL2; on Windows run `imperium runtime vllm setup \
-             --wsl` to set it up inside a WSL2 distribution (or run this inside WSL2, on a Linux \
-             machine, or use a remote vLLM endpoint)"
-        );
-    }
+    mode.check_host(
+        settings.daemon.server,
+        cfg!(windows),
+        cfg!(target_os = "linux"),
+    )
+    .map_err(anyhow::Error::msg)?;
     if docker && version.is_some() {
         println!(
             "note: --version applies to the virtual environment; with --docker the image \
@@ -119,9 +98,7 @@ pub fn setup(docker: bool, in_wsl: bool, yes: bool, version: Option<String>) -> 
         let distros = wsl::list_distros(std::time::Duration::from_secs(20))
             .map_err(anyhow::Error::msg)
             .context("could not list the WSL distributions")?;
-        let chosen = wsl::choose_distro(&distros, plan.distro.as_deref().unwrap_or(""))
-            .map_err(anyhow::Error::msg)?;
-        plan.distro = Some(chosen.name);
+        plan.choose_distro(&distros).map_err(anyhow::Error::msg)?;
     }
     vllm_env::check_existing(paths.data_dir(), &plan)?;
     println!(
@@ -130,51 +107,13 @@ pub fn setup(docker: bool, in_wsl: bool, yes: bool, version: Option<String>) -> 
         pinned_version(),
         pinned_image()
     );
-    for line in plan.requirements() {
-        println!("  - {line}");
-    }
     let hardware = probe(&settings.hardware);
-    if hardware.gpus.is_empty() {
-        println!("  - no GPU was detected on this machine; vLLM needs one to serve a model");
-    }
-    for gpu in &hardware.gpus {
-        println!(
-            "  - detected {} ({}), {:.0} MiB",
-            gpu.name,
-            gpu.vendor,
-            mib(gpu.vram_total_bytes)
-        );
-    }
-    if mode == Mode::Wsl {
-        if !hardware.gpus.iter().any(|gpu| gpu.vendor == "nvidia") {
-            println!(
-                "  - no NVIDIA GPU was detected; vLLM in WSL2 needs one (setup checks that \
-                 nvidia-smi works inside the distribution)"
-            );
-        }
-        if let Some(problem) = wsl::forwarding_problem_here() {
-            println!("  - warning: {problem}");
-        }
-    }
-    if mode == Mode::Venv && !hardware.gpus.iter().any(|gpu| gpu.vendor == "nvidia") {
-        println!(
-            "  - the PyPI build of vLLM targets NVIDIA CUDA; on AMD or Intel use --docker with \
-             runtime.vllm.docker_image set to a build for your GPU"
-        );
-    }
+    let forwarding = (mode == Mode::Wsl)
+        .then(wsl::forwarding_problem_here)
+        .flatten();
     let variables = installer_variables(std::env::vars());
-    if mode == Mode::Venv && !variables.is_empty() {
-        println!(
-            "  - these variables are set here and apply to the install: {}",
-            variables.join(", ")
-        );
-    }
-    match &plan.distro {
-        Some(distro) => println!(
-            "  - where: inside the WSL2 distribution {distro}, under ~/{}",
-            wsl::HOME_SUBDIR
-        ),
-        None => println!("  - where: {}", vllm_env::root(paths.data_dir()).display()),
+    for line in plan.preview(&hardware, forwarding, &variables, paths.data_dir()) {
+        println!("  - {line}");
     }
     if !confirm("Download and set this up now?", yes)? {
         println!("Nothing was changed.");
@@ -234,23 +173,13 @@ pub fn status() -> anyhow::Result<()> {
             }
         }
     }
-    let used = match vllm_env::resolve_for(
+    let launch = vllm_env::resolve_for(
         paths.data_dir(),
         &settings.runtime.vllm,
         cfg!(windows),
         &wsl::default_distro_name,
-    ) {
-        Launch::Command(program) if cfg!(windows) => format!(
-            "the command {}, which cannot run on Windows (run `imperium runtime vllm setup \
-             --wsl`); vLLM models are unavailable",
-            program.display()
-        ),
-        Launch::Command(program) => format!("the command {}", program.display()),
-        Launch::Docker { image, .. } => format!("Docker image {image}"),
-        Launch::Wsl {
-            distro, program, ..
-        } => format!("{program} inside the WSL2 distribution {distro}"),
-    };
+    );
+    let used = describe_launch(&launch, cfg!(windows));
     println!("The daemon starts vLLM models with {used} (read when it starts).");
     Ok(())
 }
@@ -273,15 +202,7 @@ pub fn remove(yes: bool) -> anyhow::Result<()> {
         "This removes the managed vLLM {} ({}) {}.",
         record.version,
         record.mode.name(),
-        match (&record.mode, &record.image, &record.distro) {
-            (Mode::Docker, Some(image), _) => format!("by removing the Docker image {image}"),
-            (Mode::Wsl, _, Some(distro)) => format!(
-                "from inside the WSL2 distribution {distro} (~/{}/{})",
-                wsl::HOME_SUBDIR,
-                record.version
-            ),
-            _ => format!("under {}", vllm_env::root(paths.data_dir()).display()),
-        }
+        removal_target(&record, paths.data_dir())
     );
     if block_on(async { Ok(crate::rpc::local_daemon_running().await) }).unwrap_or(false) {
         println!(
