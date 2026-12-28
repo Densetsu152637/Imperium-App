@@ -1,15 +1,16 @@
 // One session, followed. A phone may write to it only when paired with `interact` and the session
 // reaches no further than a plain one; a permission request is always answered on the computer.
 
-import { atBottom, describeOutcome, groupToolRuns, type DaemonClient, type Entry, type SessionState, type ToolRunItem } from "@imperium/client";
+import { atBottom, describeOutcome, transcriptItems, type DaemonClient, type Entry, type SessionState, type TranscriptItem, type TranscriptView } from "@imperium/client";
 import type { SessionSummary } from "@imperium/protocol";
-import { ApprovalCard, Badge, LoadingState, Notice, ThinkingBlock, ToolCall, ToolGroup } from "@imperium/ui";
+import { ApprovalCard, Badge, LoadingState, Notice, ThinkingBlock, ToolCall, ToolGroup, WorkLine } from "@imperium/ui";
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { describe } from "../bridge/errors.ts";
 import { Content } from "../content.tsx";
 import { followSession } from "../state/follow.ts";
+import { useTranscriptView } from "../state/transcriptView.ts";
 import { Agents } from "./Agents.tsx";
 import { Composer, QuestionForm } from "./Drive.tsx";
 import { sessionName, sessionStatus } from "./status.ts";
@@ -69,17 +70,25 @@ function EntryView({ entry, drive }: { entry: Entry; drive: Drive }) {
   }
 }
 
-function Item({ item, drive }: { item: ToolRunItem<Entry>; drive: Drive }) {
+/** The entries at the level chosen on this phone. */
+export function Transcript({ entries, level, running, drive }: { entries: readonly Entry[]; level: TranscriptView; running: boolean; drive: Drive }) {
+  return transcriptItems(entries, level, { running }).map((item) => <Item key={item.index} item={item} level={level} drive={drive} />);
+}
+
+function Item({ item, level, drive }: { item: TranscriptItem<Entry>; level: TranscriptView; drive: Drive }) {
+  const open = level === "verbose";
   switch (item.kind) {
     case "entry":
-      return <EntryView entry={item.entry} drive={drive} />;
+      return item.entry.kind === "tool" ? <ToolCall entry={item.entry} open={open} /> : <EntryView entry={item.entry} drive={drive} />;
     case "tools":
       return <ToolGroup calls={item.calls} />;
+    case "work":
+      return <WorkLine work={item.work}>{() => item.items.map((inner) => <Item key={inner.index} item={inner} level={level} drive={drive} />)}</WorkLine>;
     case "program":
       return (
         <>
-          <ToolCall entry={item.program} />
-          {item.calls.length > 0 && <ToolGroup calls={item.calls} />}
+          <ToolCall entry={item.program} open={open} />
+          {open ? item.calls.map((call) => <ToolCall key={call.callId} entry={call} open />) : item.calls.length > 0 && <ToolGroup calls={item.calls} />}
         </>
       );
   }
@@ -115,6 +124,7 @@ export function SessionView({ summary, client, interact, onBack }: { summary: Se
   }, [client, summary.session_id]);
 
   const entries = session?.entries ?? NO_ENTRIES;
+  const level = useTranscriptView();
   const { scroller, onScroll } = useFollowEnd(entries);
   const { label, tone } = sessionStatus(session?.status ?? summary.status);
   return (
@@ -134,9 +144,7 @@ export function SessionView({ summary, client, interact, onBack }: { summary: Se
       {session === null && failure === null && <LoadingState label="Loading the session…" />}
       {client && <Agents client={client} sessionId={summary.session_id} ask={drive !== null} revision={entries.length} />}
       <div className="transcript" ref={scroller} onScroll={onScroll} tabIndex={0} role="log" aria-label="Transcript">
-        {groupToolRuns(entries).map((item) => (
-          <Item key={item.index} item={item} drive={drive} />
-        ))}
+        <Transcript entries={entries} level={level} running={session?.busy ?? false} drive={drive} />
       </div>
       {drive && <Composer summary={summary} client={drive.client} />}
     </section>

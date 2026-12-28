@@ -368,3 +368,10 @@
   color: var(--danger);
   font-weight: var(--fw-semibold);
 }
+
+/* Settings: the levels of session output. */
+fieldset.stack {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
