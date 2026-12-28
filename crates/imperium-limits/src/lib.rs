@@ -61,7 +61,7 @@ use std::{
     path::PathBuf,
     process::ExitStatus,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -836,4 +836,29 @@ fn exit_status_unknown() -> ExitStatus {
 fn exit_status_unknown() -> ExitStatus {
     use std::os::windows::process::ExitStatusExt as _;
     ExitStatus::from_raw(1)
+}
+
+/// Locks `mutex`, also after a thread panicked while holding it: a unit must still be stopped.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_poisoned_lock_is_still_taken() {
+        let mutex = Mutex::new(7);
+        let panicked = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _held = lock(&mutex);
+                    panic!("poison the lock");
+                })
+                .join()
+        });
+        assert!(panicked.is_err() && mutex.is_poisoned());
+        assert_eq!(*lock(&mutex), 7);
+    }
 }

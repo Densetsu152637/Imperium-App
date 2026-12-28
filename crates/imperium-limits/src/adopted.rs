@@ -13,17 +13,13 @@
 use std::{
     fmt,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
 };
 
-use crate::{Caps, Class, Limit, LimitError, LiveUnit, Usage, backend};
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
+use crate::{Caps, Class, Limit, LimitError, LiveUnit, Usage, backend, lock};
 
 /// Adopted units are numbered apart from spawned ones, by their process id.
 fn adopted_id(pid: u32) -> u64 {

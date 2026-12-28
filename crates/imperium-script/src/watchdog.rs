@@ -22,6 +22,7 @@ use std::{
     time::Duration,
 };
 
+use imperium_limits::macos::footprint;
 use tokio::task::JoinHandle;
 
 /// How often the footprint is sampled.
@@ -45,7 +46,7 @@ impl Watchdog {
                 return;
             };
             loop {
-                match footprint_bytes(pid) {
+                match footprint(pid) {
                     Some(bytes) if bytes > ceiling => {
                         flag.store(true, Ordering::SeqCst);
                         // SAFETY: a signal to the watched child, whose id is still its own.
@@ -72,24 +73,4 @@ impl Drop for Watchdog {
     fn drop(&mut self) {
         self.task.abort();
     }
-}
-
-/// The physical footprint of `pid` (`ri_phys_footprint`), or `None` when it cannot be read (the
-/// process is gone).
-pub(crate) fn footprint_bytes(pid: libc::pid_t) -> Option<u64> {
-    let mut info = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
-    // SAFETY: `info` is a buffer for the `RUSAGE_INFO_V2` structure the call fills in; the call
-    // takes it as an opaque `rusage_info_t` out-pointer.
-    let status = unsafe {
-        libc::proc_pid_rusage(
-            pid,
-            libc::RUSAGE_INFO_V2,
-            info.as_mut_ptr().cast::<libc::rusage_info_t>(),
-        )
-    };
-    if status != 0 {
-        return None;
-    }
-    // SAFETY: the call succeeded and filled the whole structure.
-    Some(unsafe { info.assume_init() }.ri_phys_footprint)
 }
