@@ -15,6 +15,8 @@ use imperium_protocol::methods::{
 use imperium_tools::runtime::{normalize_posix, wsl_path};
 use serde::{Deserialize, Serialize};
 
+use crate::environment_access::resolved_wsl_folder;
+
 #[derive(Debug, thiserror::Error)]
 pub enum EnvironmentError {
     #[error("no environment {0:?}")]
@@ -853,8 +855,18 @@ impl Environments {
                 EnvironmentRuntime::Wsl { .. } => wsl_path(folder),
                 _ => folder.to_string(),
             };
-            env.folders
-                .retain(|known| !same_in(&runtime, known, &folder));
+            // A WSL folder on a Windows drive is kept as it resolved; one saved before that, as
+            // it was written.
+            let resolved = match runtime {
+                EnvironmentRuntime::Wsl { .. } => resolved_wsl_folder(&folder),
+                _ => None,
+            };
+            env.folders.retain(|known| {
+                !same_in(&runtime, known, &folder)
+                    && !resolved
+                        .as_deref()
+                        .is_some_and(|resolved| same_in(&runtime, known, resolved))
+            });
             if env.folders.len() == before {
                 return Err(EnvironmentError::Invalid(format!(
                     "{folder} is not a folder of {}",
@@ -1131,11 +1143,22 @@ pub(crate) fn narrowed_folder(
             format!("{}/{written}", first.trim_end_matches('/'))
         };
         let resolved = normalize_posix(&joined).ok_or_else(outside)?;
-        let inside = folders.iter().any(|folder| {
-            let folder = folder.trim_end_matches('/');
-            resolved == folder || resolved.starts_with(&format!("{folder}/"))
-        });
-        return if inside { Ok(resolved) } else { Err(outside()) };
+        let inside = |path: &str| {
+            folders.iter().any(|folder| {
+                let folder = folder.trim_end_matches('/');
+                path == folder || path.starts_with(&format!("{folder}/"))
+            })
+        };
+        if inside(&resolved) {
+            return Ok(resolved);
+        }
+        // The environment keeps a WSL folder on a Windows drive as it resolved.
+        return match runtime {
+            EnvironmentRuntime::Wsl { .. } => resolved_wsl_folder(&resolved),
+            _ => None,
+        }
+        .filter(|path| inside(path))
+        .ok_or_else(outside);
     }
     let candidate = if Path::new(sub).is_absolute() {
         PathBuf::from(sub)
@@ -1171,7 +1194,7 @@ fn guard_first_folder(
 }
 
 /// A folder as the environment keeps it: an existing local folder, or for a remote runtime an
-/// absolute path inside it.
+/// absolute path inside it (for WSL, resolved where it is a folder of a Windows drive).
 fn folder_for(runtime: &EnvironmentRuntime, folder: &str) -> Result<String, EnvironmentError> {
     if !runtime.is_remote() {
         return existing_folder(folder);
@@ -1180,11 +1203,16 @@ fn folder_for(runtime: &EnvironmentRuntime, folder: &str) -> Result<String, Envi
         EnvironmentRuntime::Wsl { .. } => wsl_path(folder),
         _ => folder.trim().to_string(),
     };
-    normalize_posix(&written).ok_or_else(|| {
+    let written = normalize_posix(&written).ok_or_else(|| {
         EnvironmentError::Invalid(format!(
             "{folder} is not an absolute path inside the runtime (such as /home/me/project)"
         ))
-    })
+    })?;
+    let resolved = match runtime {
+        EnvironmentRuntime::Wsl { .. } => resolved_wsl_folder(&written),
+        _ => None,
+    };
+    Ok(resolved.unwrap_or(written))
 }
 
 /// Whether two folders are the same: compared as written for a remote runtime.

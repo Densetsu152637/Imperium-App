@@ -25,6 +25,7 @@ use imperium_protocol::methods::{
     AccessStatus, EnvironmentAccessResult, EnvironmentFolderRequest, EnvironmentInfo,
     EnvironmentMemoryRequest,
 };
+use imperium_tools::runtime::{normalize_posix, wsl_path};
 use tokio::sync::oneshot;
 
 use crate::state::DaemonState;
@@ -202,8 +203,10 @@ fn checked_folder(
 /// holding it, system folders, credential stores, the daemon's own data, the policy floor), as a
 /// guard for the environment store ([`crate::environments::FolderGuard`]). Each folder is judged
 /// as the caller wrote it and as it resolves; one that does not resolve on this machine (a
-/// remote runtime's path) is judged as written. Built once per call: the list reads the
-/// filesystem.
+/// remote runtime's path) is judged as written. A path that names a folder of this machine's own
+/// drive as WSL sees it is judged as that folder too, again as written and as it resolves (as far
+/// as it exists); one that exists and cannot be resolved is refused. Built once per call: the list
+/// reads the filesystem.
 pub(crate) fn protected_folder_guard(
     state: &DaemonState,
 ) -> impl Fn(&str, &str) -> Option<String> + use<> {
@@ -217,7 +220,13 @@ pub(crate) fn protected_folder_guard(
             .or_else(|| {
                 // A WSL folder under `/mnt/<drive>` is a folder of this machine's own drive.
                 let windows = windows_form(stored)?;
-                folders::refusal(&windows, std::path::Path::new(&windows), &list)
+                match resolved_form(&windows) {
+                    Some(resolved) => folders::refusal(&windows, &resolved, &list),
+                    None => Some(format!(
+                        "{stored} is refused: {windows} cannot be resolved, so where it leads is \
+                         unknown"
+                    )),
+                }
             })
     }
 }
@@ -225,10 +234,12 @@ pub(crate) fn protected_folder_guard(
 /// The Windows spelling of a WSL path under `/mnt/<drive>` (`/mnt/c/Users/me` is
 /// `C:/Users/me`; the drive alone is `C:/`), the inverse of the runtime's path mapping: a
 /// remote runtime's folder never resolves here, so it would otherwise be judged only as
-/// written and match no entry of the protected list. `None` for any other path.
+/// written and match no entry of the protected list. A path into a distribution's share
+/// (`\\wsl$\<distro>\mnt\c\…`) counts as the path inside it. `None` for any other path.
 fn windows_form(path: &str) -> Option<String> {
-    let rest = path.trim().replace('\\', "/");
-    let rest = rest.strip_prefix("/mnt/")?;
+    let path = wsl_path(&folders::plain(path.trim())).replace('\\', "/");
+    let path = normalize_posix(&path).unwrap_or(path);
+    let rest = path.strip_prefix("/mnt/")?;
     let (drive, inside) = rest.split_once('/').unwrap_or((rest, ""));
     let mut letters = drive.chars();
     match (letters.next(), letters.next()) {
@@ -239,6 +250,29 @@ fn windows_form(path: &str) -> Option<String> {
         )),
         _ => None,
     }
+}
+
+/// A [`windows_form`] path as it resolves on this machine; as written where there are no drives.
+/// `None` when it exists but cannot be resolved.
+fn resolved_form(windows: &str) -> Option<std::path::PathBuf> {
+    let path = std::path::Path::new(windows);
+    if path.is_absolute() {
+        folders::resolve_existing(path)
+    } else {
+        Some(path.to_path_buf())
+    }
+}
+
+/// `path`, a folder of a WSL runtime, with the part on this machine's own drive resolved, so the
+/// store keeps the folder that was judged (as it does a local one) and not a link that may lead
+/// elsewhere later. `None` when it is not on such a drive or resolves to no drive path.
+pub(crate) fn resolved_wsl_folder(path: &str) -> Option<String> {
+    let resolved = std::path::PathBuf::from(windows_form(path)?);
+    if !resolved.is_absolute() {
+        return None;
+    }
+    let shown = folders::plain(&folders::resolve_existing(&resolved)?.display().to_string());
+    (shown.as_bytes().get(1) == Some(&b':')).then(|| wsl_path(&shown))
 }
 
 /// Why `folder`, named by a caller that is not the user (a session's `project_dir`), may not
@@ -499,6 +533,201 @@ mod tests {
         let shown = shown_path(std::path::Path::new(r"\\?\UNC\srv\share\d")).unwrap();
         assert_eq!(shown, r"\\srv\share\d");
         assert!(shown_path(std::path::Path::new(r"UNC\srv\share")).is_err());
+    }
+
+    #[test]
+    fn a_wsl_path_on_a_drive_has_one_windows_form_however_it_is_written() {
+        for written in [
+            "/mnt/d/work/app",
+            "/mnt//d/./work/other/../app/",
+            r"D:\work\app",
+            r"\\wsl$\Ubuntu\mnt\d\work\app",
+            r"\\?\UNC\wsl.localhost\Ubuntu\mnt\d\work\app",
+        ] {
+            assert_eq!(
+                windows_form(written).as_deref(),
+                Some("D:/work/app"),
+                "{written}"
+            );
+        }
+        assert_eq!(windows_form("/mnt/d").as_deref(), Some("D:/"));
+        for other in ["/home/me/app", "/mnt/data/app", r"\\wsl$\Ubuntu\home\me"] {
+            assert_eq!(windows_form(other), None, "{other}");
+        }
+    }
+
+    /// WSL runtimes whose folders lie on this machine's own drives.
+    #[cfg(windows)]
+    mod on_a_drive {
+        use std::path::{Path, PathBuf};
+        use std::sync::Arc;
+
+        use imperium_config::{Config, Layer, MemorySecrets, Paths};
+        use imperium_protocol::methods::{EnvironmentCreateParams, EnvironmentRuntime};
+
+        use super::super::folders::tests::{make_link, short_form};
+        use super::super::{protected_folder_guard, wsl_path};
+        use crate::environments::{EnvironmentError, FolderGuard};
+        use crate::state::DaemonState;
+
+        const MEMORY: &str = "0123456789ab";
+
+        /// A daemon whose `workspaces.root` is a folder of its own, with an environment's working
+        /// folder and two projects in it.
+        struct Fixture {
+            state: Arc<DaemonState>,
+            root: PathBuf,
+            dir: tempfile::TempDir,
+        }
+
+        fn fixture() -> Fixture {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("working folders");
+            for folder in [MEMORY, "smoke", "other"] {
+                std::fs::create_dir_all(root.join(folder)).unwrap();
+            }
+            let paths = Paths::under(&dir.path().join("the daemon's own home"));
+            std::fs::create_dir_all(paths.data_dir()).unwrap();
+            let mut settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+            settings.workspaces.root = Some(root.clone());
+            let secrets = Arc::new(MemorySecrets::new());
+            let state = DaemonState::with_secrets(paths, settings, None, secrets);
+            Fixture { state, root, dir }
+        }
+
+        fn in_wsl(folder: &Path) -> String {
+            wsl_path(&folder.display().to_string())
+        }
+
+        /// What the guard and the store, asked for a WSL environment, say to `folder`: the folder
+        /// kept, or `None` when both refuse.
+        fn kept(fixture: &Fixture, folder: &Path) -> Option<String> {
+            let guard = protected_folder_guard(&fixture.state);
+            let given = in_wsl(folder);
+            let judged = guard(&given, &given);
+            let made = fixture.state.environments().create_guarded(
+                EnvironmentCreateParams {
+                    name: "In WSL".into(),
+                    folders: vec![given],
+                    runtime: Some(EnvironmentRuntime::Wsl {
+                        distro: "Ubuntu".into(),
+                    }),
+                    ..Default::default()
+                },
+                Some(&guard as FolderGuard<'_>),
+            );
+            match made {
+                Ok(env) => {
+                    assert_eq!(judged, None, "{}", folder.display());
+                    Some(env.folders[0].clone())
+                }
+                Err(EnvironmentError::Refused(_)) => {
+                    assert!(judged.is_some(), "{}", folder.display());
+                    None
+                }
+                Err(error) => panic!("{}: {error}", folder.display()),
+            }
+        }
+
+        fn real(folder: &Path) -> String {
+            let real = folder.canonicalize().unwrap();
+            wsl_path(&super::super::folders::plain(&real.display().to_string()))
+        }
+
+        #[test]
+        fn a_wsl_folder_is_judged_and_kept_as_the_folder_its_links_lead_to() {
+            let fixture = fixture();
+            let project = fixture.root.join("smoke");
+            let data = fixture.state.paths().data_dir().to_path_buf();
+            let gone = fixture.dir.path().join("gone");
+            std::fs::create_dir(&gone).unwrap();
+            for (name, target) in [
+                ("to-memory", &fixture.root.join(MEMORY)),
+                ("to-data", &data),
+                ("to-root", &fixture.root),
+                ("to-other", &fixture.root.join("other")),
+                ("to-nowhere", &gone),
+            ] {
+                make_link(target, &project.join(name));
+            }
+            std::fs::remove_dir(&gone).unwrap();
+            for closed in [
+                fixture.root.join(MEMORY),
+                data,
+                project.join("to-memory"),
+                project.join("to-memory").join("not made yet"),
+                project.join("to-data"),
+                project.join("to-root"),
+                project.join("to-nowhere"),
+            ] {
+                assert_eq!(kept(&fixture, &closed), None, "{}", closed.display());
+            }
+
+            // Ordinary projects stay allowed, one that WSL has yet to make too.
+            assert_eq!(kept(&fixture, &project), Some(real(&project)));
+            let new = kept(&fixture, &project.join("new")).expect("a new folder is allowed");
+            assert_eq!(new, format!("{}/new", real(&project)));
+            let other = real(&fixture.root.join("other"));
+            assert_eq!(kept(&fixture, &project.join("to-other")), Some(other));
+        }
+
+        #[test]
+        fn a_wsl_folder_given_by_its_short_name_is_judged_by_its_long_one() {
+            let fixture = fixture();
+            let data = fixture.state.paths().data_dir().to_path_buf();
+            for (long, open) in [
+                (fixture.root.join(MEMORY), false),
+                (data, false),
+                (fixture.root.join("smoke"), true),
+            ] {
+                // The last two are short through the folder that holds them.
+                let Some(short) = short_form(&long).filter(|short| {
+                    let long_name = |name: &str| name.contains('~');
+                    short
+                        .file_name()
+                        .is_some_and(|name| long_name(&name.to_string_lossy()))
+                        || short
+                            .parent()
+                            .and_then(Path::file_name)
+                            .is_some_and(|name| long_name(&name.to_string_lossy()))
+                }) else {
+                    eprintln!(
+                        "skipped: this volume makes no short names ({})",
+                        long.display()
+                    );
+                    return;
+                };
+                let expected = open.then(|| real(&long));
+                assert_eq!(kept(&fixture, &short), expected, "{}", short.display());
+            }
+        }
+
+        #[test]
+        fn a_wsl_folder_is_removed_by_the_link_it_was_added_by() {
+            let fixture = fixture();
+            let link = fixture.root.join("smoke").join("to-other");
+            make_link(&fixture.root.join("other"), &link);
+            let environments = fixture.state.environments();
+            let env = environments
+                .create(EnvironmentCreateParams {
+                    name: "In WSL".into(),
+                    folders: vec![in_wsl(&link)],
+                    runtime: Some(EnvironmentRuntime::Wsl {
+                        distro: "Ubuntu".into(),
+                    }),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(env.folders, [real(&link)]);
+            let sub = crate::environments::narrowed_folder(
+                &env.runtime,
+                &env.folders,
+                &link.join("src").display().to_string(),
+            );
+            assert_eq!(sub.unwrap(), format!("{}/src", real(&link)));
+            let left = environments.remove_folder(&env.id, &link.display().to_string());
+            assert!(left.unwrap().folders.is_empty());
+        }
     }
 
     fn rule(tool: &str, pattern: &str, action: RuleAction) -> PermissionRule {

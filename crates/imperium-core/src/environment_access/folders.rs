@@ -343,8 +343,34 @@ pub(super) fn same_folder(one: &str, other: &str) -> bool {
     fold(Path::new(one)) == fold(Path::new(other))
 }
 
+/// `path` as it is on disk: its longest existing part resolved and the rest as written, or all of
+/// it as written when nothing of it exists. `None` when a part that is there cannot be resolved (a
+/// link that leads nowhere, or one that may not be followed).
+pub(super) fn resolve_existing(path: &Path) -> Option<PathBuf> {
+    let mut existing = path;
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(real) = existing.canonicalize() {
+            return Some(rest.iter().rev().fold(real, |at, part| at.join(part)));
+        }
+        let missing = existing
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() != std::io::ErrorKind::PermissionDenied);
+        if !missing {
+            return None;
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name);
+                existing = parent;
+            }
+            _ => return Some(path.to_path_buf()),
+        }
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn entry(path: &str, block: Block) -> Protected {
@@ -544,7 +570,7 @@ mod tests {
     /// `path` in its Windows 8.3 short form, asked of `cmd` (the crate forbids `unsafe`, so no
     /// `GetShortPathNameW`); `None` when the volume keeps no short names.
     #[cfg(windows)]
-    fn short_form(path: &Path) -> Option<PathBuf> {
+    pub(in crate::environment_access) fn short_form(path: &Path) -> Option<PathBuf> {
         use std::os::windows::process::CommandExt;
         let out = std::process::Command::new("cmd")
             .arg("/C")
@@ -605,7 +631,24 @@ mod tests {
         assert!(refusal("/home/me/x", Path::new("/home"), &list).is_some());
     }
 
-    fn make_link(target: &Path, link: &Path) {
+    #[test]
+    fn a_path_resolves_as_far_as_it_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().canonicalize().unwrap();
+        let (folder, link) = (dir.path().join("folder"), dir.path().join("link"));
+        std::fs::create_dir(&folder).unwrap();
+        make_link(&folder, &link);
+        assert_eq!(resolve_existing(&link), Some(real.join("folder")));
+        assert_eq!(
+            resolve_existing(&link.join("new").join("deep")),
+            Some(real.join("folder").join("new").join("deep"))
+        );
+        std::fs::remove_dir(&folder).unwrap();
+        assert_eq!(resolve_existing(&link), None, "a link that leads nowhere");
+        assert_eq!(resolve_existing(&link.join("new")), None);
+    }
+
+    pub(in crate::environment_access) fn make_link(target: &Path, link: &Path) {
         #[cfg(unix)]
         std::os::unix::fs::symlink(target, link).unwrap();
         #[cfg(windows)]
