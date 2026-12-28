@@ -27,7 +27,7 @@ change nothing. An allow counts only for the user's own command hooks whose exac
 approved with `imperium hooks approve` (`--cwd`, and `--exec` for a hook with `args`); `imperium
 hooks list` and `revoke` show and remove approvals. The approval covers the command line and the
 content of the program and of every argument that is a file, so an edit voids it while a deny still
-applies. A command with shell syntax, an HTTP hook, a plugin's hook and a script inside the working
+applies. A command with shell syntax (on Windows also a short path such as `RUNNER~1`: use the long one), an HTTP hook, a plugin's hook and a script inside the working
 folder or the temporary folder never allow, and neither does a command whose code is not all in
 covered files: a script runner or build tool, an interpreter with inline code, a module or no
 script file, or an argument that names a folder. An allow skips only the plain question of the default
