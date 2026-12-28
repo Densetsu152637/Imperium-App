@@ -176,7 +176,8 @@ for (const kind of ["full", "small"] as const) {
             };
           });
         const sized = (width: number, height: number) => ({ kind, images: 1, ...(kind === "full" ? fullSize : imageSize)(width, height, deviceScaleFactor), layers: 0 });
-        expect(await painted()).toEqual(sized(1440, 900));
+        // Polled: a box that settled late is drawn again while `data-backdrop` still names the kind.
+        await expect.poll(painted).toEqual(sized(1440, 900));
         await page.setViewportSize({ width: 1024, height: 700 });
         await expect.poll(painted).toEqual(sized(1024, 700));
       });
