@@ -590,3 +590,50 @@ export function fakeLocalModels(daemon: FakeDaemon) {
   });
   return state;
 }
+
+/**
+ * Local models with their switches: `models.local`, `models.config` and `models.set_config`
+ * follow `state.disabled`, so a model turned off or on is listed as such afterwards.
+ */
+export function fakeSwitchedModels(daemon: FakeDaemon, ids: string[], disabled: string[]) {
+  const state = { ids, disabled: new Set(disabled.map((id) => `llamacpp:${id}`)), localOn: true };
+  const on = (id: string) => !state.disabled.has(`llamacpp:${id}`);
+  daemon.on("models.local", (): LocalModelListResult => ({
+    enabled: true,
+    folders: ["/models"],
+    configured_folders: [],
+    default_model: null,
+    models: state.ids.map((id) => ({ ...localModel(id, false), enabled: state.localOn && on(id), own_enabled: on(id) })),
+    skipped: [],
+    hardware: null,
+    runtime: null,
+    local_enabled: state.localOn,
+  }));
+  const effective = {
+    alias: null, context: 8192, context_auto: false, pool_tokens: 8192, pool_max: 8192, pool_fixed: false,
+    pool_clamped: false, slots: 1, cache_type_k: "f16", cache_type_v: "f16", flash_attn: "auto", max_gpu_layers: null,
+    max_wait_s: 60, max_output_tokens: 4096, extra_args: [], draft_model: null, draft_max: null, draft_min: null,
+    draft_gpu_layers: null,
+  };
+  daemon.on("models.config", () => ({
+    local: state.ids.map((id) => ({
+      id, runtime: "llamacpp", saved: { alias: null, context_auto: false, extra_args: [] }, effective,
+      required_bytes: 3 * GIB, kv_pool_bytes: 0, placement: "cpu", loaded: false, reload_pending: false, cpu_lane: false,
+      context_length: 32_768, metadata_card: "", draft_in_use: null, draft_notice: null, enabled: on(id),
+      weights_bytes: 2 * GIB, layers: 28, gpu_layers: 0, vram_bytes: 0, ram_bytes: 3 * GIB,
+    })),
+    table: [],
+    defaults: effective,
+    cache_types: ["f16"],
+    file: "/config/imperium.toml",
+    hidden: [],
+    disabled: [...state.disabled],
+    default_model: null,
+  }));
+  daemon.on("models.set_config", (params) => {
+    const { disabled: next, dry_run } = params as { disabled: string[] | null; dry_run?: boolean };
+    if (!dry_run && next) state.disabled = new Set(next);
+    return { applied: [], reload: [], notices: [], preview: [] };
+  });
+  return state;
+}

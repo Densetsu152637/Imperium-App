@@ -29,6 +29,7 @@ interface AgentFormProps {
   error: string | null;
   /** The composer's models, and the user's marks on them. */
   models: AgentModels;
+  onReachModels?: () => void;
   modelMarks?: ModelMarks;
   environmentId: string;
   /** The environment's folders. */
@@ -40,7 +41,7 @@ interface AgentFormProps {
 }
 
 /** The form of one agent: add, or edit with its initiative. */
-export function AgentForm({ draft, onDraft, editing, busy, error, models, modelMarks, environmentId, client, folders, disabled, onSave, onOpenSession }: AgentFormProps) {
+export function AgentForm({ draft, onDraft, editing, busy, error, models, modelMarks, environmentId, client, folders, disabled, onSave, onOpenSession, onReachModels }: AgentFormProps) {
   const options = useAgentFormOptions(client, environmentId);
   const [confirmDialog, confirm] = useConfirm();
   const dirty = agentDraftDirty(draft, editing);
@@ -99,6 +100,7 @@ export function AgentForm({ draft, onDraft, editing, busy, error, models, modelM
         value={draft.model}
         choices={models}
         marks={modelMarks}
+        onReach={onReachModels}
         onChange={(model) => onDraft({ ...draft, model })}
       />
       <RunSettingsFields draft={draft} onDraft={onDraft} global={options.global} />
