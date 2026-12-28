@@ -16,8 +16,8 @@ use super::{Agent, Streamed, maybe_signalled};
 use crate::agents::FrozenTool;
 use crate::breakdown::tool_texts;
 use crate::knowledge::{
-    Answer, Asker, ForkEnd, ForkRequest, ForkResult, MAX_QUESTION_CHARS, MAX_TIMEOUT_S, Question,
-    Stop, stopped,
+    Answer, Asker, EVENT_CHARS, ForkEnd, ForkRequest, ForkResult, MAX_QUESTION_CHARS,
+    MAX_TIMEOUT_S, Question, Stop, stopped,
 };
 use crate::session::Shared;
 
@@ -39,6 +39,69 @@ const FORK_TOOLS: [&str; 10] = [
 
 /// The fork's tools that bring in material from the web.
 const WEB_TOOLS: [&str; 2] = ["web_search", "web_fetch"];
+
+/// The least time between two pieces of a forming answer: at most four a second.
+const DELTA_GAP: Duration = Duration::from_millis(250);
+
+/// The answer to one question as it is written, for whoever asked to watch (`question_delta`).
+/// It is for people only: no model is ever fed a piece of it.
+struct Forming {
+    /// The id the asker's events carry.
+    asker: String,
+    question_id: String,
+    /// Text not sent yet.
+    pending: String,
+    /// Characters the current model call's text may still take: `question_answered` is cut to
+    /// [`EVENT_CHARS`].
+    room: usize,
+    /// When the last piece was sent.
+    sent: Option<Instant>,
+}
+
+impl Forming {
+    fn new(asker: String, question_id: String) -> Self {
+        Forming {
+            asker,
+            question_id,
+            pending: String::new(),
+            room: EVENT_CHARS,
+            sent: None,
+        }
+    }
+
+    fn event(&self, text: String) -> SessionEvent {
+        SessionEvent::QuestionDelta {
+            question_id: self.question_id.clone(),
+            text,
+        }
+    }
+
+    /// A new model call starts, so the shown text starts over: an earlier call's text went on
+    /// to tools and was not the answer. The event to send says so by its empty text.
+    fn restart(&mut self) -> SessionEvent {
+        self.pending.clear();
+        self.room = EVENT_CHARS;
+        self.event(String::new())
+    }
+
+    /// Takes a piece of the reply; the event to send now, if one is due. What is held back
+    /// goes with a later piece, or is dropped: `question_answered` carries the answer.
+    fn push(&mut self, text: &str, now: Instant) -> Option<SessionEvent> {
+        for character in text.chars().take(self.room) {
+            self.pending.push(character);
+            self.room -= 1;
+        }
+        let due = self
+            .sent
+            .is_none_or(|sent| now.saturating_duration_since(sent) >= DELTA_GAP);
+        if self.pending.is_empty() || !due {
+            return None;
+        }
+        self.sent = Some(now);
+        let text = std::mem::take(&mut self.pending);
+        Some(self.event(text))
+    }
+}
 
 /// What marks an agent as the fork that answers a question.
 pub(super) struct ForkInfo {
@@ -118,6 +181,8 @@ pub(crate) async fn run_fork(shared: Arc<Shared>, request: ForkRequest) -> ForkR
         question,
         max_steps,
         stop,
+        asker,
+        question_id,
     } = request;
     let tools: Vec<ToolSpec> = frozen.tools.iter().map(FrozenTool::spec).collect();
     let program = tools.iter().any(|tool| tool.name == "run_script");
@@ -150,7 +215,8 @@ pub(crate) async fn run_fork(shared: Arc<Shared>, request: ForkRequest) -> ForkR
         saved: AtomicBool::new(false),
         program,
     });
-    let result = agent.answer_loop(&tools, max_steps).await;
+    let forming = Forming::new(asker, question_id);
+    let result = agent.answer_loop(&tools, max_steps, forming).await;
     shared.inboxes.close(&fork_id);
     drop(agent);
     // A fork that did not save its slot under its last lease (it was cancelled or failed, or
@@ -224,7 +290,12 @@ impl Agent {
     }
 
     /// The fork's turn: model calls and read-only tool calls until it answers.
-    async fn answer_loop(&mut self, tools: &[ToolSpec], max_steps: u32) -> ForkResult {
+    async fn answer_loop(
+        &mut self,
+        tools: &[ToolSpec],
+        max_steps: u32,
+        mut forming: Forming,
+    ) -> ForkResult {
         let mut usage = Usage::default();
         let mut calls = 0u32;
         let holder = self.holder();
@@ -282,11 +353,17 @@ impl Agent {
                     effort: self.request_effort(),
                 };
                 let started = Instant::now();
-                let mut ignore = |_: &str| {};
+                let emitter = &self.shared.emitter;
+                emitter.emit_raw(&forming.asker, forming.restart());
+                let mut show = |text: &str| {
+                    if let Some(event) = forming.push(text, Instant::now()) {
+                        emitter.emit_raw(&forming.asker, event);
+                    }
+                };
                 let mut stop = self.shared.controls.stop_signal();
                 let mut cancel = self.cancel_signal();
                 let streamed = tokio::select! {
-                    result = ticket.client.stream(request, &mut ignore) => Streamed::Done(result),
+                    result = ticket.client.stream(request, &mut show) => Streamed::Done(result),
                     () = cancelled(&mut cancel) => Streamed::Paused,
                     Ok(_) = stop.wait_for(|stopped| *stopped) => Streamed::Stopped,
                 };
@@ -601,4 +678,46 @@ fn joined_answer(joined: Result<Answer, tokio::task::JoinError>) -> Answer {
         untrusted_web: false,
         untrusted_tools: false,
     })
+}
+
+#[cfg(test)]
+mod forming_tests {
+    use super::*;
+
+    fn text(event: Option<SessionEvent>) -> Option<String> {
+        event.map(|event| match event {
+            SessionEvent::QuestionDelta { text, .. } => text,
+            other => panic!("{other:?}"),
+        })
+    }
+
+    #[test]
+    fn a_forming_answer_is_sent_at_most_four_times_a_second_and_loses_nothing_between() {
+        let mut forming = Forming::new("root".into(), "q1".into());
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(text(forming.push("a", at(0))).as_deref(), Some("a"));
+        assert_eq!(text(forming.push("b", at(100))), None);
+        assert_eq!(text(forming.push("c", at(249))), None);
+        assert_eq!(text(forming.push("d", at(250))).as_deref(), Some("bcd"));
+        assert_eq!(text(forming.push("e", at(499))), None);
+        assert_eq!(text(forming.push("f", at(500))).as_deref(), Some("ef"));
+    }
+
+    #[test]
+    fn a_forming_answer_stops_at_the_cut_and_starts_over_with_the_next_call() {
+        let mut forming = Forming::new("root".into(), "q1".into());
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let long = "é".repeat(EVENT_CHARS + 500);
+        let shown = text(forming.push(&long, at(0))).unwrap();
+        assert_eq!(shown.chars().count(), EVENT_CHARS);
+        assert_eq!(text(forming.push("more", at(1_000))), None);
+        forming.pending.push_str("unsent");
+        assert_eq!(text(Some(forming.restart())).as_deref(), Some(""));
+        assert_eq!(
+            text(forming.push("next", at(2_000))).as_deref(),
+            Some("next")
+        );
+    }
 }

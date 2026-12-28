@@ -238,3 +238,129 @@ fn a_withdrawn_request_refuses_a_late_answer_and_only_the_latest_are_remembered(
     let (_, mut after) = broker.request();
     assert_eq!(after.try_recv(), Ok(Reply::Unanswered));
 }
+
+fn piece(question: &str, text: &str) -> AgentEvent {
+    at(
+        ROOT_AGENT,
+        SessionEvent::QuestionDelta {
+            question_id: question.into(),
+            text: text.into(),
+        },
+    )
+}
+
+fn said(text: &str) -> AgentEvent {
+    at(ROOT_AGENT, SessionEvent::TextDelta { text: text.into() })
+}
+
+fn answered(question: &str) -> AgentEvent {
+    at(
+        ROOT_AGENT,
+        SessionEvent::QuestionAnswered {
+            question_id: question.into(),
+            outcome: imperium_protocol::session::QuestionOutcome::Answered,
+            answer: "done".into(),
+            degraded: false,
+            untrusted_web: false,
+            untrusted_tools: false,
+            usage: Default::default(),
+            cost_usd: None,
+            cached_ratio: None,
+            at_ms: 1,
+        },
+    )
+}
+
+fn formed(events: &[AgentEvent], question: &str) -> String {
+    events
+        .iter()
+        .filter_map(|event| match &event.event {
+            SessionEvent::QuestionDelta { question_id, text } if question_id == question => {
+                Some(text.as_str())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn replied(events: &[AgentEvent]) -> String {
+    events
+        .iter()
+        .filter_map(|event| match &event.event {
+            SessionEvent::TextDelta { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A key split across two pieces of a forming answer comes out masked, also with the asker's
+/// own reply and another question's answer between them.
+#[test]
+fn a_key_in_a_forming_answer_is_masked_across_its_pieces() {
+    let mut mask = KeyMask::default();
+    let (head, tail) = KEY.split_at(20);
+    let mut out = Vec::new();
+    for event in [
+        piece("q1", ""),
+        piece("q1", &format!("your key is {head}")),
+        said("my own reply"),
+        piece("q2", "another answer"),
+        piece("q1", &format!("{tail}, keep it safe")),
+        answered("q1"),
+        answered("q2"),
+    ] {
+        out.extend(mask.mask(event));
+    }
+    let text = shown(&out);
+    assert!(!text.contains(&KEY[9..20]), "{text}");
+    assert!(!text.contains(&KEY[20..40]), "{text}");
+    assert_eq!(
+        formed(&out, "q1"),
+        "your key is imk_test_...cdef, keep it safe"
+    );
+    assert_eq!(formed(&out, "q2"), "another answer");
+    assert!(mask.streams.is_empty());
+}
+
+/// A question the user asks is under the root while the root's reply streams: neither its
+/// events nor its pieces end that reply's stream, so a key split around them stays masked. A
+/// tail still held when the question ends is dropped, so nothing follows `question_answered`.
+#[test]
+fn a_question_beside_a_streaming_reply_leaves_its_key_masked() {
+    let mut mask = KeyMask::default();
+    let (head, tail) = KEY.split_at(20);
+    let mut out = Vec::new();
+    for event in [
+        said(head),
+        at(
+            ROOT_AGENT,
+            SessionEvent::QuestionAsked {
+                question_id: "q1".into(),
+                from: "user".into(),
+                to: "t1".into(),
+                text: "what?".into(),
+                at_ms: 1,
+            },
+        ),
+        piece("q1", ""),
+        piece("q1", &format!("cut at {head}")),
+        answered("q1"),
+        said(tail),
+    ] {
+        out.extend(mask.mask(event));
+    }
+    assert_eq!(replied(&out), "imk_test_...cdef");
+    assert_eq!(formed(&out, "q1"), "cut at ");
+    assert!(
+        matches!(
+            out.iter()
+                .rev()
+                .find(|event| !matches!(event.event, SessionEvent::TextDelta { .. })),
+            Some(AgentEvent {
+                event: SessionEvent::QuestionAnswered { .. },
+                ..
+            })
+        ),
+        "{out:?}"
+    );
+}
