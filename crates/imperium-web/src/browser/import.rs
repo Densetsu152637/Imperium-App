@@ -5,9 +5,9 @@
 //! elevation, no copied keys, no start of the other browser. A value it cannot open with the
 //! user's own system key is counted by reason ([`SkipReason`]) and left where it is.
 //!
-//! The source is never written. A database is opened immutable; one with a write-ahead log is
-//! copied first into a user-only folder under the browser data folder, and the copy is removed
-//! when the call ends, however it ends. Cookie values and names are in no `Debug` output and no
+//! The source is never written. A database is opened immutable; one with a write-ahead log or a
+//! rollback journal is copied first, with it, into a user-only folder under the browser data
+//! folder, and the copy is removed when the call ends, however it ends. Cookie values and names are in no `Debug` output and no
 //! error text. The calls block (files, SQLite, a system prompt): call them off the async runtime.
 
 use std::collections::BTreeMap;
@@ -562,8 +562,15 @@ impl Source {
     fn open_database(copies: &Path, database: &Path) -> Result<Self, Failure> {
         fs::File::open(database).map_err(|error| file_failure(&error, Failure::Unreadable))?;
         let log = beside(database, "-wal");
-        let logged = fs::metadata(&log).is_ok_and(|metadata| metadata.len() > 0);
-        if !logged {
+        // Chromium keeps a rollback journal: during a transaction, or after a crash in one, the
+        // database is partly written and only the journal holds the committed pages.
+        let journal = beside(database, "-journal");
+        let stamps = || (stamp(database), stamp(&log), stamp(&journal));
+        let before = stamps();
+        let holds = |file: &Option<(u64, _)>| file.as_ref().is_some_and(|(length, _)| *length > 0);
+        let logged = holds(&before.1);
+        let journaled = holds(&before.2);
+        if !logged && !journaled {
             // Immutable: SQLite takes no lock and makes no file beside the source.
             let mut uri = Url::from_file_path(database).map_err(|()| Failure::Unreadable)?;
             uri.set_query(Some("immutable=1"));
@@ -581,14 +588,18 @@ impl Source {
         }
         let copy = PrivateCopy::make(copies).map_err(|_| Failure::Copy)?;
         let target = copy.dir.join("cookies");
-        let before = (stamp(database), stamp(&log));
         copy_private(database, &target).map_err(|error| file_failure(&error, Failure::Copy))?;
-        copy_private(&log, &beside(&target, "-wal"))
-            .map_err(|error| file_failure(&error, Failure::Changing))?;
-        if before != (stamp(database), stamp(&log)) {
+        for (present, from, suffix) in [(logged, &log, "-wal"), (journaled, &journal, "-journal")] {
+            if present {
+                copy_private(from, &beside(&target, suffix))
+                    .map_err(|error| file_failure(&error, Failure::Changing))?;
+            }
+        }
+        if before != stamps() {
             return Err(Failure::Changing);
         }
-        // Not immutable, so that the log is applied; the writes go to the copy's own files.
+        // Not immutable, so that the log is applied or the journal rolled back; the writes go to
+        // the copy's own files.
         let connection = Connection::open_with_flags(
             &target,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,

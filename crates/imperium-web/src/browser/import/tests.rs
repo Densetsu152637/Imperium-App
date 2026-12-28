@@ -607,6 +607,37 @@ fn the_source_files_are_byte_identical_and_nothing_is_created_beside_them() {
     assert_eq!(snapshot(&dir), before);
 }
 
+#[test]
+fn an_open_chromium_transaction_is_rolled_back_in_a_copy() {
+    const ROWS: usize = 200;
+    let rows: Vec<Chromium> = (0..ROWS)
+        .map(|_| plain_row(".example.com", "committed"))
+        .collect();
+    let (home, profile) = chrome_home(System::Linux, 24, &rows);
+    let dir = chrome_root(System::Linux, home.path()).join("Default/Network");
+    let database = dir.join("Cookies");
+    let writer = Connection::open(&database).unwrap();
+    writer
+        .execute_batch(
+            "UPDATE cookies SET value = printf('%.*c', 500, 'x'); PRAGMA cache_size = 1;",
+        )
+        .unwrap();
+    let committed = fs::read(&database).unwrap();
+    // The same length, so the rows are rewritten where they are.
+    writer
+        .execute_batch("BEGIN; UPDATE cookies SET name = 'torn-torn';")
+        .unwrap();
+    assert_ne!(fs::read(&database).unwrap(), committed, "nothing spilled");
+    assert!(fs::metadata(dir.join("Cookies-journal")).unwrap().len() > 0);
+
+    let before = snapshot(&dir);
+    let data = tempfile::tempdir().unwrap();
+    let got = read(&Importer::new(data.path()), "example.com", &profile);
+    assert_eq!(names(&got), ["committed"; ROWS]);
+    assert_eq!(snapshot(&dir), before);
+    assert_eq!(copies_left(data.path()), 0);
+}
+
 fn copies_left(data: &Path) -> usize {
     fs::read_dir(data.join(COPIES)).map_or(0, |entries| entries.count())
 }
