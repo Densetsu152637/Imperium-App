@@ -189,6 +189,7 @@ const UNCLASSIFIED_KEYS: &[&str] = &[
     "sessions.auto_archive_after_days",
     "sessions.auto_archive_on_pr_close",
     "sessions.checkpoints",
+    "sessions.requests",
     "tools.cas.enabled",
     "update.channel",
     "voice.input.key",

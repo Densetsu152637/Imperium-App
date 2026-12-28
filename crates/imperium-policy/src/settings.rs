@@ -131,6 +131,8 @@ pub const USER_ONLY_ROOTS: &[&str] = &[
     "knowledge.default_timeout_s",
     // When a stopped session starts again by itself.
     "resume",
+    // Holds a turn that would end over one of the user's open requests; off, an agent escapes it.
+    "sessions.requests",
 ];
 
 /// Every setting an agent may change, and no other. Checked by a test in `imperium-core`
@@ -252,6 +254,7 @@ mod tests {
             "phone.bind",
             "api.openai_compatible.enabled",
             "pets.behaviours",
+            "sessions.requests",
             "Permissions.Mode",
             "ISOLATION.TIER",
         ] {
