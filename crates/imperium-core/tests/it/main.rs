@@ -77,6 +77,7 @@ mod model_caps;
 mod model_config;
 mod onboarding;
 mod openai_api;
+mod own_process;
 mod pack_tools;
 mod parallel_writers;
 mod permission_mode;
