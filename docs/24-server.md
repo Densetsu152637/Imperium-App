@@ -129,7 +129,7 @@ VLLM_MODEL=model-folder docker compose -f docker-compose.yml -f docker-compose.v
 ```
 
 The daemon reaches these services as the endpoints `llama_server` and `vllm_server`, so a model is
-named `llama_server:<model>` or `vllm_server:<model>`. The names `llamacpp`, `vllm` and `cursus` (and the earlier name of `cursus`) are
+named `llama_server:<model>` or `vllm_server:<model>`. The names `llamacpp`, `vllm` and `cursus` (with its earlier name) are
 reserved for models the daemon runs itself.
 
 `GPU_COUNT` (default 1) sets how many GPUs a service gets, and `VLLM_SHM_SIZE` (default `8gb`)
