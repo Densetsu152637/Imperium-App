@@ -116,7 +116,7 @@ async fn offered(state: &Arc<DaemonState>, project: &Path, requests: &Requests) 
 async fn offered_in(state: &Arc<DaemonState>, id: &str, requests: &Requests) -> bool {
     requests.lock().unwrap().clear();
     let made = state
-        .create_environment_session(id, None, SessionOptions::default())
+        .create_in_environment(id, None, SessionOptions::default())
         .expect("the session starts");
     turn_offers_scripts(made, requests).await
 }
@@ -188,7 +188,7 @@ async fn code_mode_changes_apply_to_new_sessions_and_a_missing_worker_is_explain
         })
         .unwrap();
     let (session, _events) = state
-        .create_environment_session(&environment.id, None, SessionOptions::default())
+        .create_in_environment(&environment.id, None, SessionOptions::default())
         .expect("the session starts without the worker");
     let (history, _) = session.subscribe_with_history();
     assert!(
@@ -256,7 +256,7 @@ async fn code_mode_changes_apply_to_new_sessions_and_a_missing_worker_is_explain
     set_environment(EnvironmentCodeMode::On);
     requests.lock().unwrap().clear();
     let (session, events) = state
-        .create_environment_session(&environment.id, None, SessionOptions::default())
+        .create_in_environment(&environment.id, None, SessionOptions::default())
         .expect("the session starts");
     let id = session.id().to_owned();
     assert!(turn_offers_scripts((session, events), &requests).await);
