@@ -234,7 +234,8 @@ pub(crate) fn summary_request_part(
 fn transcript(messages: &[ChatMessage], caps: parts::Caps) -> String {
     let cut = |text: &str, cap: usize| parts::inert(&truncate_chars(text, cap));
     let mut out = String::new();
-    for message in messages {
+    // Before anything is cut: a summary is written from it, whatever model reads that later.
+    for message in &crate::hosted::settled_messages(messages) {
         match message {
             ChatMessage::System { content } => {
                 out.push_str(&format!("### System\n{}\n\n", cut(content, caps.message)));
@@ -1396,6 +1397,34 @@ mod tests {
             build(test_proxied("c1", name, arguments.clone())),
             build(test_call("c1", name, &arguments.to_string())),
         )
+    }
+
+    /// A summary outlives the results it was written from, so none of a memory that stays on
+    /// this computer goes into one, marked or stored before the marks.
+    #[test]
+    fn the_transcript_holds_no_memory_that_stays_here() {
+        let old = [
+            proxied_and_direct("memory_read", serde_json::json!({"name": "door"})).0,
+            proxied_and_direct("memory_search", serde_json::json!({"query": "door"})).1,
+        ]
+        .map(|mut messages| {
+            for message in &mut messages {
+                if let ChatMessage::Tool { content, .. } = message {
+                    *content = "OLD-MEMORY".into();
+                }
+            }
+            messages
+        });
+        let mut messages = old.concat();
+        let marked = crate::hosted::mark(format!(
+            "public {}",
+            crate::hosted::withhold(&"KEPT-MEMORY ".repeat(1_000))
+        ));
+        messages.push(ChatMessage::user(marked));
+        let text = transcript(&messages, parts::Caps::FULL);
+        assert!(!text.contains("OLD-MEMORY"), "{text}");
+        assert!(!text.contains("KEPT-MEMORY"), "{text}");
+        assert!(text.contains("public"), "{text}");
     }
 
     #[test]

@@ -866,6 +866,30 @@ fn result_of(call: &ToolCall, done: Dispatched) -> ToolResult {
 }
 
 impl super::RatioHost {
+    /// Why the tool `name` does not read a memory for this harness.
+    fn memory_refusal(&self, name: &str) -> String {
+        if self.secrecy.is_some() {
+            private_refusal(name)
+        } else {
+            format!("`{name}` was not run: {}", crate::hosted::KEPT_FROM_HARNESS)
+        }
+    }
+
+    /// Whether the harness can call a model that is not on this computer. Its program is free to
+    /// rewrite and send what it reads, so it then gets no memory the user keeps here.
+    pub(super) fn reaches_hosted(&self) -> bool {
+        self.models.iter().any(|entry| !entry.model.local)
+    }
+
+    /// A tool's result as the program, or a conversation it can read, is given it.
+    fn for_program(&self, text: String) -> String {
+        if self.reaches_hosted() {
+            crate::hosted::for_open_harness(text)
+        } else {
+            text
+        }
+    }
+
     /// Whether a frame of `scope` has fewer tools than the agent that makes its calls: than this
     /// host's session, or because that session has fewer itself.
     fn narrows_tools(&self, scope: &Scope) -> bool {
@@ -935,7 +959,7 @@ impl super::RatioHost {
             });
         }
         if self.reads_private_memory(tool, &arguments) {
-            return Err(HostError::secrecy(private_refusal(tool)));
+            return Err(HostError::secrecy(self.memory_refusal(tool)));
         }
         let tools_narrowed = self.narrows_tools(&scope);
         if let Some(message) = unconfined(&scope, tools_narrowed, &self.classes, tool, &arguments) {
@@ -1276,7 +1300,7 @@ impl super::RatioHost {
                         DeniedBy::Secrecy,
                         plain(format!(
                             "error: {}; it was not run.",
-                            private_refusal(&name)
+                            self.memory_refusal(&name)
                         )),
                     ));
                 }
@@ -1408,6 +1432,10 @@ impl super::RatioHost {
                             in_defer,
                         )
                         .await?;
+                        let done = Dispatched {
+                            text: host.for_program(done.text),
+                            ..done
+                        };
                         if *call.name == *crate::harness::UPDATE_STATE_TOOL {
                             host.note_state(&done.text);
                         }
@@ -1495,8 +1523,9 @@ impl super::RatioHost {
         let gate = Arc::clone(&call.gate);
         let run = dispatcher.dispatch(call);
         let stopped = Arc::clone(&self.stopped);
+        let host = Arc::clone(self);
         self.spawn(async move {
-            run_gated(
+            let done = run_gated(
                 run,
                 gate,
                 class,
@@ -1505,7 +1534,11 @@ impl super::RatioHost {
                 stopped,
                 in_defer,
             )
-            .await
+            .await?;
+            Ok(Dispatched {
+                text: host.for_program(done.text),
+                ..done
+            })
         })
     }
 

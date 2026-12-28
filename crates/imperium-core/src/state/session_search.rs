@@ -54,6 +54,8 @@ pub(crate) struct HttpEmbedder {
     request_model: String,
     base_url: String,
     api_key: Option<String>,
+    /// What the texts are filtered with, as any request to a hosted model is.
+    secrets: Arc<dyn imperium_engine::HostedSecrets>,
 }
 
 impl std::fmt::Debug for HttpEmbedder {
@@ -71,9 +73,16 @@ impl HttpEmbedder {
             base_url: self.base_url.clone(),
             api_key: self.api_key.clone(),
         };
-        imperium_models::embed::embed(&endpoint, &self.request_model, texts, EMBED_TIMEOUT)
-            .await
-            .map(|reply| reply.vectors)
+        let secrets = Arc::clone(&self.secrets);
+        imperium_engine::embed(
+            &endpoint,
+            &self.request_model,
+            texts,
+            EMBED_TIMEOUT,
+            secrets,
+        )
+        .await
+        .map(|reply| reply.vectors)
     }
 }
 
@@ -168,6 +177,10 @@ impl DaemonState {
             request_model: model.model,
             base_url: model.endpoint.base_url,
             api_key: model.endpoint.api_key,
+            secrets: Arc::new(crate::export::redaction::SessionSecrets {
+                state: self.me.clone(),
+                session_id: String::new(),
+            }),
         }))
     }
 

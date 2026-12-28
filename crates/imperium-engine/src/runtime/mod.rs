@@ -146,6 +146,11 @@ impl ModelRuntime {
         self
     }
 
+    /// What requests to hosted models are filtered with.
+    pub(crate) fn filter(&self) -> &Arc<crate::hosted::Hosted> {
+        &self.hosted
+    }
+
     /// A runtime that builds clients with `clients` over `http`, and runs local models on
     /// `local` (none: a local model's call fails).
     pub fn new(
@@ -183,8 +188,9 @@ impl ModelRuntime {
             let client = endpoint::client(
                 &self.clients,
                 &self.http,
-                &model.kind,
+                model,
                 model.endpoint.clone(),
+                &self.hosted,
             )
             .map_err(|error| {
                 if model.kind.starts_with("pool") {
@@ -196,9 +202,8 @@ impl ModelRuntime {
             if let Some(message) = client.first_use_notice() {
                 emit(SessionEvent::Notice { message });
             }
-            // Every call of a session gets its client here, so none can skip the filter or
-            // the hold.
-            let client = crate::hosted::filtered(client, &model.spec, Arc::clone(&self.hosted));
+            // Every call of a session gets its client here, so none can skip the hold; the filter
+            // is on it already.
             let client = crate::capped::capped(client, self.gate.as_ref(), &model.spec);
             return Ok(CallTicket {
                 client,
@@ -213,7 +218,7 @@ impl ModelRuntime {
             base_url: lease.base_url.clone(),
             api_key: None,
         };
-        let client = endpoint::client(&self.clients, &self.http, &model.kind, endpoint)?;
+        let client = endpoint::client(&self.clients, &self.http, model, endpoint, &self.hosted)?;
         let client = recovery::observe(client, lease.failure_reporter.clone());
         Ok(CallTicket {
             client,
@@ -353,8 +358,9 @@ impl ModelRuntime {
         endpoint::client(
             &self.clients,
             &self.http,
-            &model.kind,
+            model,
             model.endpoint.clone(),
+            &self.hosted,
         )
         .map(|client| client.seam_support())
         .unwrap_or_default()
@@ -406,7 +412,8 @@ impl ModelRuntime {
                 base_url: lease.base_url.clone(),
                 api_key: None,
             };
-            let client = endpoint::client(&self.clients, &self.http, &model.kind, endpoint)?;
+            let client =
+                endpoint::client(&self.clients, &self.http, model, endpoint, &self.hosted)?;
             (client, Some(lease))
         } else {
             (self.endpoint_client(model)?, None)
@@ -440,17 +447,13 @@ impl ModelRuntime {
         &self,
         model: &ResolvedModel,
     ) -> Result<Arc<dyn ChatClient>, CallError> {
-        let client = endpoint::client(
+        endpoint::client(
             &self.clients,
             &self.http,
-            &model.kind,
+            model,
             model.endpoint.clone(),
-        )?;
-        if model.local {
-            return Ok(client);
-        }
-        let hosted = Arc::clone(&self.hosted);
-        Ok(crate::hosted::filtered(client, &model.spec, hosted))
+            &self.hosted,
+        )
     }
 
     /// The most tokens one reply of a local `model` may generate; `None` for an endpoint and for

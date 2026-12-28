@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use imperium_api::ChatMessage;
 use imperium_api::{AcquireError, Availability, LocalModels, LocalRequest, Priority};
-use imperium_engine::{ChatClients, ChatRequest, Endpoint, ResolvedModel, Session};
+use imperium_engine::{ChatRequest, Endpoint, ResolvedModel, Session};
 use imperium_protocol::methods::SESSION_UPDATED;
 use imperium_protocol::session::{AgentEvent, ROOT_AGENT, SessionEvent};
 use tokio::sync::broadcast;
@@ -369,21 +369,13 @@ async fn generate(
         } else {
             (model.endpoint.clone(), None)
         };
-        let mut client =
-            ChatClients::default().build(&model.kind, &reqwest::Client::new(), endpoint)?;
         // A title written by a hosted model is filtered and recorded as the session's turns are.
-        if !model.local {
-            let secrets = crate::export::redaction::SessionSecrets {
-                state: state.me.clone(),
-                session_id: session_id.to_string(),
-            };
-            client = imperium_engine::hosted_client(
-                client,
-                &model.spec,
-                Arc::new(secrets),
-                Some(state.journal_path(session_id)),
-            );
-        }
+        let secrets = Arc::new(crate::export::redaction::SessionSecrets {
+            state: state.me.clone(),
+            session_id: session_id.to_string(),
+        });
+        let journal = Some(state.journal_path(session_id));
+        let client = imperium_engine::model_client(&model, endpoint, secrets, journal)?;
         let max_tokens = lease
             .as_ref()
             .and_then(|lease| lease.max_tokens)

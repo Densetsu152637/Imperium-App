@@ -188,6 +188,8 @@ impl Agent {
         };
         let mut handles = HandleTable::new();
         let mut inner = 0_usize;
+        // Whether a call returned memory the user keeps on this computer.
+        let mut read_kept = false;
         let ended = loop {
             if self.shared.controls.is_stopped() {
                 break Ended::Stopped;
@@ -230,10 +232,10 @@ impl Agent {
                                 }
                                 Ok(arguments) => {
                                     let wall_end = begun + budgets.wall;
-                                    let Some(ran) = self
+                                    let ran = self
                                         .run_inner(call, inner, &tool, arguments, wall_end)
-                                        .await
-                                    else {
+                                        .await;
+                                    let Some(ran) = ran else {
                                         made.push(Made {
                                             tool: tool.clone(),
                                             ok: false,
@@ -244,6 +246,8 @@ impl Agent {
                                         tool,
                                         ok: ran.is_ok(),
                                     });
+                                    let (Ok(text) | Err(text)) = &ran;
+                                    read_kept |= crate::hosted::holds_kept(text);
                                     ran
                                 }
                             }
@@ -269,7 +273,8 @@ impl Agent {
         }
         let (outcome, kind) = outcome_of(&ended);
         self.note_program(call, &made, outcome, kind, &spent, begun);
-        assemble(&ended, printed, &made)
+        let (ok, output) = assemble(&ended, printed, &made);
+        (ok, crate::hosted::script_result(code, output, read_kept))
     }
 
     /// Tells the evaluation's watcher, if any, how a program ended.

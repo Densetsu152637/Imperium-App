@@ -240,6 +240,27 @@ impl imperium_engine::HostedSecrets for SessionSecrets {
         let state = self.state.upgrade().ok_or("the daemon is stopping")?;
         hosted_spans(&state, &self.session_id).map_err(|error| error.to_string())
     }
+
+    /// Of the global memory and of every environment's: a session may read another's file.
+    fn kept(&self) -> Result<Vec<String>, String> {
+        let state = self.state.upgrade().ok_or("the daemon is stopping")?;
+        let mut entries = imperium_memory::Store::new(state.paths().data_dir()).list();
+        let folders = std::fs::read_dir(state.workspaces_root()).into_iter();
+        for folder in folders.flatten().flatten() {
+            let file = folder.path().join(imperium_memory::environment::FILE_NAME);
+            match std::fs::read(&file) {
+                Ok(bytes) => entries.extend(imperium_memory::environment::entries(
+                    &String::from_utf8_lossy(&bytes),
+                )),
+                Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                    return Err(format!("{} cannot be read: {error}", file.display()));
+                }
+                // Not an environment's folder, or one without memory.
+                Err(_) => {}
+            }
+        }
+        Ok(imperium_engine::kept_texts(entries))
+    }
 }
 
 impl DaemonState {

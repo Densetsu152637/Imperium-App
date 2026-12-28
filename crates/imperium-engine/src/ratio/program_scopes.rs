@@ -170,6 +170,7 @@ fn parts_of(messages: &[ConvMessage], mark: usize, labelled: bool) -> Vec<Stored
                 untrusted: true,
                 local_only: labelled || secret,
             }
+            .settled()
         })
         .collect()
 }
@@ -309,7 +310,7 @@ impl ProgramScopes {
     }
 
     fn render(&self, scope: &ScopeRef, wanted: &Wanted<'_>) -> Result<String, String> {
-        let stored = self.load(scope)?;
+        let stored = self.load(scope)?.settled();
         let (offset, limit) = read_range(wanted.range)?;
         // The frame names the scope by the bare id the program holds.
         let shown = ScopeRef::root(scope.id);
@@ -340,6 +341,7 @@ impl ProgramScopes {
             let Ok(stored) = self.load(&ScopeRef::new(key.clone(), id)) else {
                 continue;
             };
+            let stored = stored.settled();
             for (index, part) in stored.parts.iter().enumerate() {
                 if part.local_only || stored.unverified {
                     continue;

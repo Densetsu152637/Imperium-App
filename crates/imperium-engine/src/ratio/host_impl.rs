@@ -192,14 +192,18 @@ impl Host for RatioHost {
             for batch in texts.chunks(EMBED_BATCH) {
                 self.admit(&frame, &entry)?;
                 let started = std::time::Instant::now();
-                let reply = imperium_models::embed::embed(
-                    &entry.model.endpoint,
-                    &entry.model.model,
-                    batch,
-                    EMBED_TIMEOUT,
-                )
-                .await
-                .map_err(failed)?;
+                let reply = entry
+                    .calls
+                    .runtime
+                    .filter()
+                    .embed(
+                        &entry.model.endpoint,
+                        &entry.model.model,
+                        batch,
+                        EMBED_TIMEOUT,
+                    )
+                    .await
+                    .map_err(failed)?;
                 if let Some(usage) = &self.usage {
                     let used = ::ratio::host::Usage {
                         input_tokens: reply.prompt_tokens,

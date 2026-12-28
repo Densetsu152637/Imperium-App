@@ -94,6 +94,13 @@ pub struct Entry {
     pub path: PathBuf,
 }
 
+impl Entry {
+    /// Whether the user keeps the entry on this computer: no model elsewhere is sent it.
+    pub fn stays_here(&self) -> bool {
+        self.private || self.share == Share::LocalOnly
+    }
+}
+
 /// An entry's file as it is written: front matter in blocks, one per key with the lines that
 /// belong to it, and everything after it. What Imperium does not know, and the bytes of the body,
 /// go back as they were found.

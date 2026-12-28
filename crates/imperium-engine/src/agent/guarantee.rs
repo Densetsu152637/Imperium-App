@@ -346,6 +346,9 @@ impl Agent {
             let Some(ChatMessage::Tool { content, .. }) = self.messages.get(cut.index) else {
                 continue;
             };
+            // What is saved is read again by lines, which say nothing of where they come from.
+            let left = crate::hosted::settled(&cut.tool, "", content);
+            let content: &str = &left;
             // A saved result's notice names its file already, and a reference is loaded again
             // by name: neither needs a copy.
             let saved = if cut.tool == compact::CONTEXT_LOAD || spill::is_notice(content) {

@@ -2,8 +2,19 @@
 //! a title, a classifier, a sampling call), goes through [`Filtered`], which leaves out the parts
 //! of memory the user keeps private or local-only and masks secrets. The stored conversation is
 //! never changed. Each send is recorded beside the journal (see [`sent_records`]).
+//!
+//! A client for a model comes from [`client_for`] and nowhere else, and an embedding request from
+//! [`Hosted::embed`], so nothing is sent beside the filter (`tests/hosted_boundary.rs` keeps the
+//! list of what talks to a model).
+//!
+//! Memory is left out in three steps. What a memory tool returns carries marks around the parts
+//! kept here. What is about to be shortened, escaped, summarised or stored elsewhere loses those
+//! parts first ([`settled`], [`settled_messages`]), judged by the call that made it when it has no
+//! marks. Last, a request is compared with the kept entries themselves ([`kept`]).
 
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -12,13 +23,16 @@ use std::sync::{Arc, Mutex, OnceLock};
 use imperium_api::ChatMessage;
 use imperium_api::secrets::mask_hosted;
 use imperium_models::{
-    ChatClient, ChatFuture, ChatRequest, ModelError, RawRequest, RequestSeam, SeamFuture,
-    SeamSupport, StreamDelta, TokenFuture, Tokenizer,
+    ChatClient, ChatClients, ChatFuture, ChatRequest, Endpoint, ModelError, RawRequest,
+    RequestSeam, SeamFuture, SeamSupport, StreamDelta, TokenFuture, Tokenizer,
 };
 use imperium_protocol::methods::SentRecord;
 use serde_json::Value;
 
 use crate::agent::{effective_call, sent_arguments, set_sent_arguments};
+use crate::{ResolvedModel, SessionMemory};
+
+mod kept;
 
 // Built in two pieces so that reading this file does not itself hold a marker.
 const PREFIX: &str = concat!("<!--", "imperium:");
@@ -26,7 +40,8 @@ const PREFIX: &str = concat!("<!--", "imperium:");
 pub(crate) const MARKED: &str = concat!("<!--", "imperium:marked-->");
 const OPEN: &str = concat!("<!--", "imperium:withheld-->");
 const CLOSE: &str = concat!("<!--", "imperium:/withheld-->");
-const LEFT_OUT: &str = "[memory left out for a hosted model]";
+const LEFT_OUT: &str = "[memory the user keeps on this computer was left out here]";
+const RUN_SCRIPT: &str = "run_script";
 const INDEX_HEADER: &str = "Saved global memories:\n";
 const BLOCK_OPEN: &str = "<environment-memory>";
 const BLOCK_CLOSE: &str = "</environment-memory>";
@@ -37,6 +52,29 @@ pub type SecretSpans = Arc<dyn Fn(&str) -> Vec<Range<usize>> + Send + Sync>;
 /// Where the daemon's secrets come from. An error refuses the request.
 pub trait HostedSecrets: Send + Sync + fmt::Debug {
     fn spans(&self) -> Result<SecretSpans, String>;
+
+    /// The text of every memory the user keeps on this computer
+    /// ([`stays_here`](imperium_memory::Entry::stays_here)), the session's own or not.
+    fn kept(&self) -> Result<Vec<String>, String>;
+}
+
+/// The texts of those of `entries` that stay on this computer, as [`HostedSecrets::kept`] gives
+/// them.
+pub fn kept_texts(entries: impl IntoIterator<Item = imperium_memory::Entry>) -> Vec<String> {
+    entries
+        .into_iter()
+        .filter(imperium_memory::Entry::stays_here)
+        .flat_map(|entry| [entry.description, entry.body])
+        .collect()
+}
+
+/// Told what the user should know of a request.
+pub(crate) struct Notices(pub(crate) Box<dyn Fn(String) + Send + Sync>);
+
+impl fmt::Debug for Notices {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Notices")
+    }
 }
 
 /// What a session's requests to hosted models are filtered with and recorded in.
@@ -44,39 +82,150 @@ pub trait HostedSecrets: Send + Sync + fmt::Debug {
 pub(crate) struct Hosted {
     pub(crate) secrets: OnceLock<Arc<dyn HostedSecrets>>,
     pub(crate) journal: OnceLock<PathBuf>,
+    /// The session's own memory, which a branch may hold apart from the daemon's.
+    pub(crate) memory: OnceLock<SessionMemory>,
+    pub(crate) notices: OnceLock<Notices>,
+    /// What the user typed into the session since it was loaded: theirs to send.
+    typed: Mutex<Vec<String>>,
+    /// What the user was told of already.
+    told: Mutex<HashSet<u64>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Hosted {
-    fn spans(&self) -> Result<SecretSpans, ModelError> {
-        match self.secrets.get() {
-            Some(secrets) => secrets.spans().map_err(|why| {
-                ModelError::Decode(format!("the request was not sent to a hosted model: {why}"))
-            }),
-            None => Ok(Arc::new(|_: &str| Vec::new())),
+    fn with(secrets: Arc<dyn HostedSecrets>, journal: Option<PathBuf>) -> Hosted {
+        let hosted = Hosted::default();
+        let _ = hosted.secrets.set(secrets);
+        if let Some(journal) = journal {
+            let _ = hosted.journal.set(journal);
+        }
+        hosted
+    }
+
+    /// Notes a message the user typed: what it says is not taken back out of it.
+    pub(crate) fn typed(&self, text: &str) {
+        lock(&self.typed).push(text.to_owned());
+    }
+
+    /// What a request made now is checked with. An error refuses the request.
+    fn check(&self) -> Result<Check, ModelError> {
+        let refused = |why: String| {
+            ModelError::Decode(format!("the request was not sent to a hosted model: {why}"))
+        };
+        let (secrets, mut entries): (SecretSpans, _) = match self.secrets.get() {
+            Some(secrets) => (
+                secrets.spans().map_err(refused)?,
+                secrets.kept().map_err(refused)?,
+            ),
+            None => (Arc::new(|_: &str| Vec::new()), Vec::new()),
+        };
+        if let Some(memory) = self.memory.get() {
+            entries.extend(kept_texts(crate::agent::memory::both_scopes(memory)));
+        }
+        let mut check = Check::of(secrets, &entries);
+        if !check.kept.is_empty() {
+            check.typed = kept::Typed::of(lock(&self.typed).clone());
+        }
+        Ok(check)
+    }
+
+    /// Tells the user what the last check left out, once.
+    fn tell(&self, check: &Check, spec: &str) {
+        let found = check.found.borrow();
+        let new = {
+            let mut told = lock(&self.told);
+            found.iter().filter(|hash| told.insert(**hash)).count()
+        };
+        if new == 0 {
+            return;
+        }
+        let message = format!(
+            "left out of what {spec} is sent: {new} passage{} of memory you keep on this computer \
+             (private or local-only)",
+            if new == 1 { "" } else { "s" }
+        );
+        match self.notices.get() {
+            Some(notices) => (notices.0)(message),
+            None => tracing::warn!("{message}"),
         }
     }
+
+    /// The vectors of `texts` by an embedding model, which reads them as any hosted model reads
+    /// a request unless it is on this computer.
+    pub(crate) async fn embed(
+        &self,
+        endpoint: &Endpoint,
+        model: &str,
+        texts: &[String],
+        timeout: std::time::Duration,
+    ) -> Result<imperium_models::embed::Embeddings, String> {
+        let texts = if imperium_models::is_this_machine(&endpoint.base_url) {
+            Cow::Borrowed(texts)
+        } else {
+            let check = self.check().map_err(|error| error.to_string())?;
+            let texts: Vec<String> = texts.iter().map(|text| check.text(text)).collect();
+            self.tell(&check, model);
+            Cow::Owned(texts)
+        };
+        imperium_models::embed::embed(endpoint, model, &texts, timeout).await
+    }
 }
 
-/// `client` for a model that is not on this computer. `journal` is the session's, for the record.
-pub fn hosted_client(
-    client: Arc<dyn ChatClient>,
-    spec: &str,
+/// [`Hosted::embed`] for a request the daemon makes outside a session's turns.
+pub async fn embed(
+    endpoint: &Endpoint,
+    model: &str,
+    texts: &[String],
+    timeout: std::time::Duration,
+    secrets: Arc<dyn HostedSecrets>,
+) -> Result<imperium_models::embed::Embeddings, String> {
+    Hosted::with(secrets, None)
+        .embed(endpoint, model, texts, timeout)
+        .await
+}
+
+/// The client `model` is called with at `endpoint`; `None` when no client is registered for its
+/// kind. The one place a client is made for a call, so a model that is not on this computer has
+/// the filter whoever calls it.
+pub(crate) fn client_for(
+    clients: &ChatClients,
+    http: &reqwest::Client,
+    model: &ResolvedModel,
+    endpoint: Endpoint,
+    hosted: Arc<Hosted>,
+) -> Option<Arc<dyn ChatClient>> {
+    let client = clients.build(&model.kind, http, endpoint)?;
+    Some(if model.local {
+        client
+    } else {
+        filtered(client, &model.spec, hosted)
+    })
+}
+
+/// [`client_for`] for a call the daemon makes outside a session's turns. `journal` is the
+/// session's the call is about, for the record.
+pub fn model_client(
+    model: &ResolvedModel,
+    endpoint: Endpoint,
     secrets: Arc<dyn HostedSecrets>,
     journal: Option<PathBuf>,
-) -> Arc<dyn ChatClient> {
-    let hosted = Hosted::default();
-    let _ = hosted.secrets.set(secrets);
-    if let Some(journal) = journal {
-        let _ = hosted.journal.set(journal);
-    }
-    filtered(client, spec, Arc::new(hosted))
+) -> Option<Arc<dyn ChatClient>> {
+    let hosted = Arc::new(Hosted::with(secrets, journal));
+    client_for(
+        &ChatClients::default(),
+        &reqwest::Client::new(),
+        model,
+        endpoint,
+        hosted,
+    )
 }
 
-pub(crate) fn filtered(
-    client: Arc<dyn ChatClient>,
-    spec: &str,
-    hosted: Arc<Hosted>,
-) -> Arc<dyn ChatClient> {
+fn filtered(client: Arc<dyn ChatClient>, spec: &str, hosted: Arc<Hosted>) -> Arc<dyn ChatClient> {
     Arc::new(Filtered {
         inner: client,
         hosted,
@@ -205,13 +354,97 @@ fn drop_unmarked(text: &str) -> String {
     text
 }
 
-/// The messages a hosted model is sent for `messages`.
-pub(crate) fn hosted_messages(
-    messages: &[ChatMessage],
-    known: &dyn Fn(&str) -> Vec<Range<usize>>,
-) -> Vec<ChatMessage> {
-    let mask = |text: &str| mask_hosted(text, known).0.into_owned();
-    let mut memory_calls = HashSet::new();
+/// `text` with what its marks wrap, but not the marks.
+fn bare(text: &str) -> String {
+    text.replace(&format!("\n{MARKED}"), "")
+        .replace(MARKED, "")
+        .replace(OPEN, "")
+        .replace(CLOSE, "")
+}
+
+/// Whether `content` is the result of a call that read memory, stored without saying which parts
+/// of it stay on this computer.
+fn unrecorded(tool: &str, arguments: &str, content: &str) -> bool {
+    if content.contains(MARKED) {
+        return false;
+    }
+    match tool {
+        "memory_read" | "memory_search" => {
+            !content.starts_with("No memories match.") && content != "Memory.md is empty."
+        }
+        // The program names the tools it calls, and its result counts them.
+        RUN_SCRIPT => [arguments, content]
+            .iter()
+            .any(|text| text.contains("memory_read") || text.contains("memory_search")),
+        _ => false,
+    }
+}
+
+/// The `content` of the result of a call of `tool`, for whatever shortens, rewrites, quotes or
+/// stores it: without the memory that stays on this computer. That is read again where it is
+/// needed, never from a copy that no longer says what it is.
+pub(crate) fn settled<'a>(tool: &str, arguments: &str, content: &'a str) -> Cow<'a, str> {
+    if unrecorded(tool, arguments, content) {
+        return LEFT_OUT.into();
+    }
+    if !content.contains(PREFIX) {
+        return content.into();
+    }
+    let left = strip(content);
+    if left.trim().is_empty() {
+        LEFT_OUT.into()
+    } else {
+        left.into()
+    }
+}
+
+/// The `output` of a call of `tool` for a program outside Imperium that drives a session.
+pub fn result_for_others(tool: &str, output: &str) -> String {
+    settled(tool, "", output).into_owned()
+}
+
+/// A text with tool results in it for a program outside Imperium that drives a session.
+pub fn text_for_others(text: &str) -> String {
+    strip(text)
+}
+
+/// What a program printed. Its text no longer shows where memory it read went, so all of it
+/// stays on this computer when any of that does.
+pub(crate) fn script_result(code: &str, output: String, read_kept: bool) -> String {
+    if read_kept {
+        mark(withhold(&bare(&output)))
+    } else if unrecorded(RUN_SCRIPT, code, &output) {
+        mark(output)
+    } else {
+        output
+    }
+}
+
+/// Whether `result` holds a part that stays on this computer.
+pub(crate) fn holds_kept(result: &str) -> bool {
+    result.contains(OPEN) || result.contains(CLOSE)
+}
+
+/// A tool's `result` for a harness that can call a hosted model: without what stays on this
+/// computer, and saying so.
+pub(crate) fn for_open_harness(result: String) -> String {
+    if !holds_kept(&result) {
+        return result;
+    }
+    mark(format!(
+        "{}\n({KEPT_FROM_HARNESS})",
+        strip(&result).trim_end()
+    ))
+}
+
+/// Why a harness is not given a memory.
+pub(crate) const KEPT_FROM_HARNESS: &str = "memory the user keeps on this computer (private or \
+     local-only) was left out: this harness can call a model that is not on it";
+
+/// `messages` for whatever rewrites a conversation: without the memory that stays on this
+/// computer. A result whose parts are not marked is judged by its call.
+pub(crate) fn settled_messages(messages: &[ChatMessage]) -> Vec<ChatMessage> {
+    let mut calls: HashMap<String, (String, String)> = HashMap::new();
     let mut messages = messages.to_vec();
     for message in &mut messages {
         match message {
@@ -219,59 +452,146 @@ pub(crate) fn hosted_messages(
                 if !content.contains(MARKED) {
                     *content = drop_unmarked(content);
                 }
-                *content = mask(&strip(content));
+                *content = strip(content);
             }
             ChatMessage::User { content, .. } => {
                 if !content.contains(MARKED) {
                     *content = drop_unmarked_recall(content);
                 }
-                *content = mask(&strip(content));
+                *content = strip(content);
             }
             ChatMessage::Assistant {
                 content,
                 tool_calls,
             } => {
                 if let Some(content) = content {
-                    *content = mask(&strip(content));
+                    *content = strip(content);
                 }
                 for call in tool_calls {
-                    let recalls = matches!(
-                        effective_call(call).function.name.as_str(),
-                        "memory_read" | "memory_search"
-                    );
-                    if recalls {
-                        memory_calls.insert(call.id.clone());
-                    }
-                    let masked = mask(sent_arguments(call));
-                    set_sent_arguments(call, masked);
+                    let made = effective_call(call).function.clone();
+                    calls.insert(call.id.clone(), (made.name, made.arguments));
                 }
             }
             ChatMessage::Tool {
                 tool_call_id,
                 content,
             } => {
-                let unrecorded = memory_calls.contains(tool_call_id.as_str())
-                    && !content.contains(MARKED)
-                    && !content.starts_with("No memories match.")
-                    && content != "Memory.md is empty.";
-                *content = if unrecorded {
-                    LEFT_OUT.into()
-                } else {
-                    mask(&strip(content))
-                };
+                let (tool, arguments) = calls
+                    .get(tool_call_id.as_str())
+                    .map_or(("", ""), |(tool, arguments)| {
+                        (tool.as_str(), arguments.as_str())
+                    });
+                *content = settled(tool, arguments, content).into_owned();
             }
         }
     }
     messages
 }
 
-fn mask_json(value: &mut Value, known: &dyn Fn(&str) -> Vec<Range<usize>>) {
-    match value {
-        Value::String(text) => *text = mask_hosted(&strip(text), known).0.into_owned(),
-        Value::Array(items) => items.iter_mut().for_each(|item| mask_json(item, known)),
-        Value::Object(map) => map.values_mut().for_each(|item| mask_json(item, known)),
-        _ => {}
+/// What one request is checked with.
+pub(crate) struct Check {
+    secrets: SecretSpans,
+    kept: kept::Index,
+    typed: kept::Typed,
+    /// What was found of kept memory, by its hash.
+    found: RefCell<Vec<u64>>,
+}
+
+impl Check {
+    fn of(secrets: SecretSpans, entries: &[String]) -> Check {
+        Check {
+            secrets,
+            kept: kept::Index::of(entries),
+            typed: kept::Typed::default(),
+            found: RefCell::default(),
+        }
     }
+
+    fn mask(&self, text: &str) -> String {
+        mask_hosted(text, &*self.secrets).0.into_owned()
+    }
+
+    /// `text` as a hosted model may read it.
+    fn text(&self, text: &str) -> String {
+        self.mask(&self.without_kept(&strip(text)))
+    }
+
+    fn without_kept<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        let found = self.kept.find(text, &self.typed);
+        if found.is_empty() {
+            return text.into();
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        for (range, hash) in found {
+            out.push_str(&text[at..range.start]);
+            out.push_str(LEFT_OUT);
+            at = range.end;
+            self.found.borrow_mut().push(hash);
+        }
+        out.push_str(&text[at..]);
+        out.into()
+    }
+
+    /// The arguments of a call, which stay readable as JSON when they were.
+    fn arguments(&self, arguments: &str) -> String {
+        if self.kept.find(arguments, &self.typed).is_empty() {
+            return self.mask(arguments);
+        }
+        let Ok(mut value) = serde_json::from_str::<Value>(arguments) else {
+            return self.mask(&self.without_kept(arguments));
+        };
+        self.json_kept(&mut value);
+        let whole = value.to_string();
+        match self.without_kept(&whole) {
+            Cow::Borrowed(whole) => self.mask(whole),
+            // What runs from one value into the next cannot be cut out of the JSON.
+            Cow::Owned(_) => "{}".into(),
+        }
+    }
+
+    fn json_kept(&self, value: &mut Value) {
+        match value {
+            Value::String(text) => *text = self.without_kept(text).into_owned(),
+            Value::Array(items) => items.iter_mut().for_each(|item| self.json_kept(item)),
+            Value::Object(map) => map.values_mut().for_each(|item| self.json_kept(item)),
+            _ => {}
+        }
+    }
+
+    fn json(&self, value: &mut Value) {
+        match value {
+            Value::String(text) => *text = self.text(text),
+            Value::Array(items) => items.iter_mut().for_each(|item| self.json(item)),
+            Value::Object(map) => map.values_mut().for_each(|item| self.json(item)),
+            _ => {}
+        }
+    }
+}
+
+/// The messages a hosted model is sent for `messages`.
+fn hosted_messages(messages: &[ChatMessage], check: &Check) -> Vec<ChatMessage> {
+    let mut messages = settled_messages(messages);
+    for message in &mut messages {
+        match message {
+            ChatMessage::System { content }
+            | ChatMessage::User { content, .. }
+            | ChatMessage::Tool { content, .. } => *content = check.text(content),
+            ChatMessage::Assistant {
+                content,
+                tool_calls,
+            } => {
+                if let Some(content) = content {
+                    *content = check.text(content);
+                }
+                for call in tool_calls {
+                    let sent = check.arguments(sent_arguments(call));
+                    set_sent_arguments(call, sent);
+                }
+            }
+        }
+    }
+    messages
 }
 
 /// The record file beside a journal.
@@ -316,7 +636,7 @@ pub fn switch_preview(
     journal: &Path,
     secrets: &dyn HostedSecrets,
 ) -> Result<SwitchPreview, String> {
-    let known = secrets.spans()?;
+    let check = Check::of(secrets.spans()?, &secrets.kept()?);
     let stored = match std::fs::read(crate::journal::messages_path(journal)) {
         Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
             .map_err(|error| format!("the conversation cannot be read: {error}"))?,
@@ -329,14 +649,11 @@ pub fn switch_preview(
         .flatten()
         .filter_map(|message| serde_json::from_value(message.clone()).ok())
         .collect();
-    Ok(preview_of(&messages, &*known))
+    Ok(preview_of(&messages, &check))
 }
 
-fn preview_of(
-    messages: &[ChatMessage],
-    known: &dyn Fn(&str) -> Vec<Range<usize>>,
-) -> SwitchPreview {
-    let sent = hosted_messages(messages, known);
+fn preview_of(messages: &[ChatMessage], check: &Check) -> SwitchPreview {
+    let sent = hosted_messages(messages, check);
     let texts = |messages: &[ChatMessage]| {
         let mut texts = Vec::new();
         for message in messages {
@@ -406,7 +723,9 @@ fn preview_of(
             format!(
                 "It contains {files} file reads, {commands} command outputs and {images} images."
             ),
-            "Memories marked private or local-only are left out.".into(),
+            "Memories marked private or local-only are left out; what a model wrote about them in \
+             its own words is sent."
+                .into(),
             format!("Known secrets and credentials are masked in {masked} places."),
             format!("{lookalikes} passages look like secrets and are sent as they are."),
             "Other secrets may be in the text unnoticed.".into(),
@@ -497,9 +816,27 @@ impl fmt::Debug for Filtered {
 impl Filtered {
     /// The request as it may be sent, with its record written first.
     fn prepare(&self, messages: &[ChatMessage]) -> Result<Vec<ChatMessage>, ModelError> {
-        let spans = self.hosted.spans()?;
-        let messages = hosted_messages(messages, &*spans);
+        let check = self.hosted.check()?;
+        let messages = hosted_messages(messages, &check);
+        self.hosted.tell(&check, &self.spec);
         self.note()?;
+        Ok(messages)
+    }
+
+    /// A text sent by itself, as it may be sent.
+    fn text(&self, text: &str) -> Result<String, ModelError> {
+        let check = self.hosted.check()?;
+        let text = check.text(text);
+        self.hosted.tell(&check, &self.spec);
+        Ok(text)
+    }
+
+    /// Messages in the wire's shape, as they may be sent.
+    fn json(&self, messages: &Value) -> Result<Value, ModelError> {
+        let check = self.hosted.check()?;
+        let mut messages = messages.clone();
+        check.json(&mut messages);
+        self.hosted.tell(&check, &self.spec);
         Ok(messages)
     }
 
@@ -554,6 +891,10 @@ impl ChatClient for Filtered {
         })
     }
 
+    fn first_use_notice(&self) -> Option<String> {
+        self.inner.first_use_notice()
+    }
+
     fn tokenizer(&self) -> Option<&dyn Tokenizer> {
         self.inner
             .tokenizer()
@@ -586,8 +927,7 @@ impl ChatClient for Filtered {
         on_text: &'a mut (dyn FnMut(&str) + Send),
     ) -> SeamFuture<'a> {
         Box::pin(async move {
-            let spans = self.hosted.spans()?;
-            let prompt = mask_hosted(&strip(request.prompt), &*spans).0.into_owned();
+            let prompt = self.text(request.prompt)?;
             self.note()?;
             let request = RawRequest {
                 model: request.model,
@@ -610,8 +950,7 @@ impl Tokenizer for Filtered {
 
     fn count_tokens<'a>(&'a self, text: &'a str) -> TokenFuture<'a, u64> {
         Box::pin(async move {
-            let spans = self.hosted.spans()?;
-            let text = mask_hosted(&strip(text), &*spans).0.into_owned();
+            let text = self.text(text)?;
             match self.inner.tokenizer() {
                 Some(tokenizer) => tokenizer.count_tokens(&text).await,
                 None => Err(ModelError::Decode("no tokenizer".into())),
@@ -621,9 +960,7 @@ impl Tokenizer for Filtered {
 
     fn input_tokens<'a>(&'a self, messages: &'a Value) -> TokenFuture<'a, u64> {
         Box::pin(async move {
-            let spans = self.hosted.spans()?;
-            let mut messages = messages.clone();
-            mask_json(&mut messages, &*spans);
+            let messages = self.json(messages)?;
             match self.inner.tokenizer() {
                 Some(tokenizer) => tokenizer.input_tokens(&messages).await,
                 None => Err(ModelError::Decode("no tokenizer".into())),
@@ -637,9 +974,7 @@ impl Tokenizer for Filtered {
         tools: &'a [Value],
     ) -> TokenFuture<'a, u64> {
         Box::pin(async move {
-            let spans = self.hosted.spans()?;
-            let mut messages = messages.clone();
-            mask_json(&mut messages, &*spans);
+            let messages = self.json(messages)?;
             match self.inner.tokenizer() {
                 Some(tokenizer) => tokenizer.template_tokens(&messages, tools).await,
                 None => Err(ModelError::Decode("no tokenizer".into())),

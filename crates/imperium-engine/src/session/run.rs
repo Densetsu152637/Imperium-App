@@ -246,6 +246,18 @@ fn build_shared(
     }
     let hosted = Arc::clone(&emitter.controls.hosted);
     let _ = hosted.journal.set(config.journal_path.clone());
+    if let Some(memory) = &config.memory {
+        let _ = hosted.memory.set(memory.clone());
+    }
+    // Weakly: the emitter holds what holds this.
+    let told = Arc::downgrade(&emitter);
+    let _ = hosted
+        .notices
+        .set(crate::hosted::Notices(Box::new(move |message: String| {
+            if let Some(emitter) = told.upgrade() {
+                emitter.emit(ROOT_AGENT, SessionEvent::Notice { message });
+            }
+        })));
     let shared = Arc::new(Shared {
         session_id: config.id.clone(),
         controls: Arc::clone(&emitter.controls),

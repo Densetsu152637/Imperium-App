@@ -780,7 +780,7 @@ fn shown_meta(meta: &Meta) -> String {
 }
 
 /// Every entry of both scopes, the environment's first.
-fn both_scopes(memory: &SessionMemory) -> Vec<imperium_memory::Entry> {
+pub(crate) fn both_scopes(memory: &SessionMemory) -> Vec<imperium_memory::Entry> {
     let mut entries = Vec::new();
     if let Some(environment) = &memory.environment {
         entries.extend(imperium_memory::environment::entries(&environment.read()));
@@ -909,7 +909,7 @@ pub(super) fn memory_instructions(memory: &SessionMemory, can_write: bool) -> St
 
 /// Whether no hosted model may be sent `entry`.
 pub(crate) fn kept_here(entry: &imperium_memory::Entry) -> bool {
-    entry.private || entry.share == imperium_memory::Share::LocalOnly
+    entry.stays_here()
 }
 
 /// Who stands behind a write: the user when they `read` all of it and said yes, else nobody.
