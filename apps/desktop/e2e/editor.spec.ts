@@ -4,7 +4,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { FakeFiles } from "./fake-files.ts";
-import { expect, test } from "./fixtures.ts";
+import { expect, SETTINGS, test } from "./fixtures.ts";
 import { openApp, panel } from "./journeys/journey.ts";
 
 function seed(daemon: ConstructorParameters<typeof FakeFiles>[0]): FakeFiles {
@@ -211,4 +211,62 @@ test("files opened one after another show their own text, and none is said to ha
     await expect(code).toHaveText(text);
   }
   expect(fake.writes).toEqual([]);
+});
+
+// The real window's layout: the Files panel has the middle column to itself.
+const FILES_COLUMN = {
+  arrangement: [
+    { id: "left", panels: ["session"] },
+    { id: "main", panels: ["files"] },
+    { id: "right", panels: ["preview"] },
+  ],
+  hidden: ["agents", "review", "models", "telemetry", "resources", "usage", "worktrees", "browser", "terminal"],
+  introduced: ["files", "terminal"],
+  environment: "env-demo",
+  session: "s1",
+};
+
+// The Files panel as narrow as its column gets (the real window's Files column was 320px when the
+// trust question pushed the editor out of the panel).
+test.describe("with Files in a column of its own", () => {
+  test.use({ store: { settings: SETTINGS, layout: FILES_COLUMN } });
+
+  for (const width of [320, 280]) {
+    test(`at ${width}px the panel's notices leave the editor in view`, async ({ page, daemon }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const fake = new FakeFiles(daemon);
+      for (let n = 1; n <= 9; n += 1) fake.set(`part-${n}.txt`, { kind: "text", text: `part ${n}\n` });
+      fake.editable.set("part-1.txt", {});
+      fake.untrusted = true;
+      await openApp(page);
+      const { files, code } = await open(page, "part-1.txt");
+      // The panel's own padding takes the rest of the column's width.
+      await page.addStyleTag({ content: `.files { max-width: ${width - 18}px !important; }` });
+
+      /** The notice titled `title`: its text has the width, its buttons are under it, nothing sticks out. */
+      const laidOut = async (title: string) => {
+        const notice = files.locator(".notice-box").filter({ hasText: title });
+        await expect(notice).toBeVisible();
+        const [box, text, action] = await Promise.all([notice, notice.locator(".notice-text"), notice.locator(".notice-action")].map((one) => one.boundingBox()));
+        expect(text!.width).toBeGreaterThan(box!.width * 0.7);
+        expect(action!.y).toBeGreaterThanOrEqual(text!.y + text!.height);
+        expect(await notice.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+      };
+      const editorInView = async () => {
+        const viewer = files.locator(".files-viewer");
+        await expect(viewer).toBeInViewport({ ratio: 0.95 });
+        expect((await viewer.boundingBox())!.height).toBeGreaterThanOrEqual(150);
+      };
+      await laidOut("Trust this project?");
+      await editorInView();
+
+      // With the longest notice as well: the file changes under unsaved text, four buttons.
+      await typeAtEnd(page, code, "mine");
+      fake.set("part-1.txt", { kind: "text", text: "theirs\n" });
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await laidOut("Changed on disk");
+      await laidOut("Trust this project?");
+      await editorInView();
+    });
+  }
 });

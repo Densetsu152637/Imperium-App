@@ -264,12 +264,16 @@ function TextContent({
           void runSave(true, true);
         }}
       >
-        <EditorNotices key={`${model.sessionId}:${file?.root.index}:${file?.path}`} editor={editor} byAgent={model.changed} />
-        {view.askTrust && file && !model.onServer && appBridge().inside && <TrustBanner key={file.root.path} folder={file.root.path} onTrusted={model.refresh} />}
-        {markers && <Notice tone="warn">{markers}</Notice>}
-        {view.cut && <Notice tone="info">{cutNotice(view.cut)}</Notice>}
-        {view.note && <Notice tone="info">{view.note}</Notice>}
-        {saveNote && <Notice tone="info">{saveNote}</Notice>}
+        {/* The notices scroll among themselves, so that they never push the editor out. */}
+        {/* Focusable, so the keyboard can scroll it. */}
+        <div className="files-notices" role="group" aria-label="Notices for this file" tabIndex={0}>
+          <EditorNotices key={`${model.sessionId}:${file?.root.index}:${file?.path}`} editor={editor} byAgent={model.changed} />
+          {view.askTrust && file && !model.onServer && appBridge().inside && <TrustBanner key={file.root.path} folder={file.root.path} onTrusted={model.refresh} />}
+          {markers && <Notice tone="warn">{markers}</Notice>}
+          {view.cut && <Notice tone="info">{cutNotice(view.cut)}</Notice>}
+          {view.note && <Notice tone="info">{view.note}</Notice>}
+          {saveNote && <Notice tone="info">{saveNote}</Notice>}
+        </div>
         {review && file && rootPath && model.sessionId && (
           <ReviewDialog review={review} sessionId={model.sessionId} root={file.root.index} rootPath={rootPath} read={model.read} onClose={() => setReview(null)} />
         )}
