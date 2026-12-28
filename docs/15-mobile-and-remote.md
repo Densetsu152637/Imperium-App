@@ -277,6 +277,17 @@ each worker (remembered in `<data>/pool/notices.json`).
 `-32005`, and so does everyone on a server. A build without the `pool` feature answers every
 `pool.*` call with "not available in this build" and has no pool listener.
 
+In a build with the `pool-relay` feature too (not a release build), two computers that are not on
+one network can pair and work through the relay once both users turned that on:
+`imperium pool relay on` (`pool.relay.set`; `off` and `status` likewise, and these are the user's
+own calls). It is off until then. The switch is kept in the signed `<data>/remote/state.json`, so
+no setting, environment variable or edited file turns it on. It needs a relay host and a signed-in
+Imperium Cloud account; the computer that takes work also needs `imperium phone away on`. The relay
+carries encrypted channel frames and keeps which computers connect, when and how much. A pair moves
+to the local network when the two see each other there, and `off` ends relayed channels at once.
+When the month's relay limit is used up, `imperium pool status` says so; the local network still
+works.
+
 ### When a worker takes work
 
 By default (`pool.worker.when = "idle_or_away"`) a worker takes work only while none of its
