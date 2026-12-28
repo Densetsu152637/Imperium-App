@@ -99,6 +99,11 @@ requires the promotion's CI on Linux and Windows and only warns about macOS; a m
 there leaves the release without a macOS download. `gate` still waits for every leg of a matrix job,
 so it can report late, never red, because of macOS.
 
+The `rust`, `clippy` and `limits` jobs run on macOS for every pull request that runs the Rust jobs (a
+documentation-only change runs none), with the sandbox and limits suites required there
+(`IMPERIUM_REQUIRE_OS_SANDBOX`, `IMPERIUM_REQUIRE_THROWAWAY`), and the bundle check builds the macOS
+bundle. Hosted macOS runners are fewer than Linux ones, so these legs can queue.
+
 The gate jobs have distinct names:
 
 | Event | `CI gate` (`gate`) | `CI gate (experimental)` (`gate-any-os`) |
@@ -242,7 +247,7 @@ finished when the gate decided; it changes no result.
 `.github/workflows/`, or the pull request carries the `security` label. The `rust`, `limits` and `script-worker`
 matrices then add `windows-latest`; otherwise they run Linux only (`script-worker` keeps its aarch64 Linux leg). A Windows
 leg that runs because of the paths is informational (one green leg still gates). Pushes, merge groups, pull requests
-into `main` and tags always run Windows (and macOS for `main` and tags).
+into `main` and tags always run Windows; macOS always runs and reports only.
 
 **The `security` label.** Adding or removing a label re-runs CI (the `pull_request` types include `labeled` and
 `unlabeled`), so detect sees it and runs the Windows legs. A labelled pull request has `gate-any-os.sh` require a
@@ -370,7 +375,7 @@ another platform. The updater does not read the markers yet (a later node).
 | `lint`      | Pull requests, `Cargo.toml` exists | Fast-fail stage: `check-rust.sh lint` (fmt and clippy `-D warnings`) on Linux, before the long test legs, which wait for it; also runs on drafts |
 | `clippy`    | `Cargo.toml` exists | Format and clippy (`-D warnings`) on the OS legs `lint` does not cover: Windows and macOS, plus Linux on a release or main run, where `lint` is skipped |
 | `snapshots` | `Cargo.toml` exists | `check-rust.sh snapshots` on Linux: the checked-in exports (protocol types, tool schemas, method names, command-line help) against what the tests write, beside the tests so it reports early. It gates on every pull request that runs the tests |
-| `rust`      | `Cargo.toml` exists  | Tests on Linux, Windows, macOS (a pull request into `experimental`: Linux, plus Windows when OS-specific code or the `security` label is involved; macOS only for `main` and tags) |
+| `rust`      | `Cargo.toml` exists  | Tests on Linux, Windows, macOS (a pull request into `experimental`: Linux and macOS, plus Windows when OS-specific code or the `security` label is involved; macOS reports only) |
 | `deny`      | `Cargo.toml` exists  | `cargo deny check` (advisories, licences, sources; `deny.toml`) and the Monty pin check (`scripts/ci/check-monty-pin.sh`) |
 | `script-worker` | `Cargo.toml` exists | The script worker and its driver: clippy and tests on Linux x86-64, Linux aarch64, macOS and Windows (on Windows through the daemon's confined launch: the probe runs in the worker's AppContainer and checks that it cannot read a user-only file, a labelled file, the CI runner's own test Credential Manager entry or a loopback port, cannot start a second process or break away from its job, and holds no handle it was not given; the labels cover new and renamed files, and a file moved in keeps its old descriptor, so a user-only file moved in stays closed and one moved from a folder open to containers is logged as the residual), then a release build that logs cold start, binary size and resident memory (`MEASURE` lines in the step summary) |
 | `limits` | `Cargo.toml` exists | The resource-cap probes (`imperium-limits`) on Linux, Windows and macOS, Linux inside a delegated cgroup v2 subtree that `sudo` creates with a hard ceiling of its own (`scripts/ci/limits-cgroup.sh`); then, on Linux, the peak tasks and processes of a workspace build and a headless Chromium session (`scripts/ci/limits-measure.sh`). `MEASURE` lines go to the step summary |

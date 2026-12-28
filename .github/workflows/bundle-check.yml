@@ -10,8 +10,8 @@ name: Bundle check
 #
 # On a pull request into experimental it builds the two x86-64 bundles (Linux and Windows): the
 # owner's merge rule of 2026-12-20 puts release builds after the merge, and the Experimental
-# workflow builds Linux and Windows, arm included, on each push (macOS ships from main only). A pull
-# request into main builds the full set. A manual run can build all platforms or macOS only.
+# workflow builds Linux and Windows, arm included, on each push (macOS ships from main only). The
+# macOS bundle is also built there, reporting only. A pull request into main builds the full set. A manual run can build all platforms or macOS only.
 # Draft pull requests build nothing.
 on:
   pull_request:
@@ -115,3 +115,18 @@ jobs:
       version: 0.0.0-bundle-check
       os: ${{ github.event_name == 'workflow_dispatch' && inputs.os || github.base_ref == 'main' && 'all' || 'linux,windows' }}
       arch: ${{ (github.event_name == 'workflow_dispatch' || github.base_ref == 'main') && 'all' || 'x64' }}
+
+  # The Apple silicon bundle of a pull request into experimental, so a change that breaks macOS
+  # bundling is seen on its pull request. It reports only: build.yml lets a macOS bundle fail.
+  build-macos:
+    needs: changes
+    if: >-
+      needs.changes.outputs.run == 'true' &&
+      github.event_name == 'pull_request' && github.base_ref == 'experimental' &&
+      github.event.pull_request.draft != true
+    uses: ./.github/workflows/build.yml
+    with:
+      channel: bundle-check
+      version: 0.0.0-bundle-check
+      os: macos
+      macos_target: arm64

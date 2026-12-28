@@ -58,7 +58,7 @@ limits (macos-latest)${t}completed${t}failure
 EOF2
 expect "a similarly named job is not a leg" 1 limits <<EOF2
 limits-dbus${t}completed${t}success
-limits (macos-latest)${t}completed${t}failure
+limits (ubuntu-22.04)${t}completed${t}failure
 EOF2
 H="presence-e2e / presence check on a headless runner"
 L="presence-e2e / presence e2e (linux)"
