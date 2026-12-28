@@ -85,6 +85,16 @@ test("the row read is still in its place when rows change height after a visit t
   await page.mouse.wheel(0, -600);
   const jump = session.getByRole("button", { name: /Jump to latest/ });
   await expect(jump).toBeVisible();
+  // The wheel's scroll may still be animating: wait for where it ends.
+  await expect
+    .poll(() =>
+      last.evaluate((finding) => {
+        let scroller = finding.parentElement!;
+        while (!/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement!;
+        return Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop);
+      }),
+    )
+    .toBe(600);
 
   /** Where the top of a finding is within the transcript. */
   const offsetOf = (line: number): Promise<number> =>

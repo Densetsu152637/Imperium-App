@@ -15,25 +15,36 @@ const rowsOf = (transcript: HTMLElement): HTMLElement[] =>
 
 const alike = (row: HTMLElement, tag: string, text: string) => row.tagName === tag && row.textContent === text;
 
+/**
+ * Where a row's top is in the view as laid out: without the few pixels an item is still shifted by
+ * while it rises into the transcript (`rise-in`), which would be kept as part of the place.
+ */
+function topOf(transcript: HTMLElement, row: HTMLElement): number {
+  let item = row;
+  while (item.parentElement && item.parentElement !== transcript) item = item.parentElement;
+  const rise = new DOMMatrix(getComputedStyle(item).transform).m42;
+  return row.getBoundingClientRect().top - rise - transcript.getBoundingClientRect().top;
+}
+
 /** The first row that starts in view, else the one that fills the view from above. */
 export function readingRow(transcript: HTMLElement): ReadingRow | null {
   const rows = rowsOf(transcript);
-  const top = transcript.getBoundingClientRect().top;
-  let index = rows.findIndex((row) => row.getBoundingClientRect().top >= top);
+  let index = rows.findIndex((row) => topOf(transcript, row) >= 0);
   if (index < 0) index = rows.length - 1;
   const row = rows[index];
   if (!row) return null;
   const text = row.textContent ?? "";
   const nth = rows.slice(0, index).filter((other) => alike(other, row.tagName, text)).length;
-  return { tag: row.tagName, text, nth, offset: row.getBoundingClientRect().top - top };
+  return { tag: row.tagName, text, nth, offset: topOf(transcript, row) };
 }
 
 /** Scrolls so that the row is where it was in the view, if it is there (yet); whether that moved the view. */
 export function showRow(transcript: HTMLElement, place: ReadingRow): boolean {
   const row = rowsOf(transcript).filter((other) => alike(other, place.tag, place.text))[place.nth];
   if (!row) return false;
-  const moved = row.getBoundingClientRect().top - transcript.getBoundingClientRect().top - place.offset;
+  const moved = topOf(transcript, row) - place.offset;
   if (Math.abs(moved) < 1) return false;
-  transcript.scrollTop += moved;
+  // At once, whatever the stylesheet says about smooth scrolling.
+  transcript.scrollBy({ top: moved, behavior: "instant" });
   return true;
 }
