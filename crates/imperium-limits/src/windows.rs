@@ -68,7 +68,7 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::{Caps, Class, Config, Limit, LimitError, Mechanism, Shared, UnitSpec, Usage};
+use crate::{Caps, Class, Config, Limit, LimitError, Mechanism, Shared, UnitSpec, Usage, lock};
 
 /// The completion key that stops the port thread.
 const SHUTDOWN: usize = 0;
@@ -390,12 +390,6 @@ impl Inner {
             })
             .collect()
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Receives every job's messages until [`SHUTDOWN`].
