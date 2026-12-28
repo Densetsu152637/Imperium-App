@@ -60,6 +60,8 @@ async function open(page: import("@playwright/test").Page, section: "Devices" | 
 
 test("Devices lists this computer, the switch, the phones and the other computers, with no address", async ({ page, daemon }) => {
   computer(daemon, { on: true, ...signedIn });
+  // A real daemon always describes these three: none of them may draw a row here.
+  daemon.config = [key("phone.bind", "Phone listener", ""), key("phone.allow_lan", "Allow the network", false), key("phone.public_url", "Public address", "")];
   const settings = await open(page, "Devices");
   await expect(settings.getByText("Reachable from your devices away from home.")).toBeVisible();
   const remote = settings.locator('[data-part="remote"]');
@@ -75,7 +77,8 @@ test("Devices lists this computer, the switch, the phones and the other computer
   await expect(settings.getByRole("listitem", { name: "Tower" })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Show pairing code" })).toHaveCount(0);
   await expect(settings.getByRole("switch", { name: "Worker mode" })).toHaveCount(0);
-  await expect(settings.locator('[data-part="remote"], [data-part="pool"]').getByText(/listener|\bport\b|\baddress/i)).toHaveCount(0);
+  for (const name of ["Phone listener", "Allow the network", "Public address"]) await expect(settings.getByText(name, { exact: true })).toHaveCount(0);
+  await expect(settings.getByText(/listener|\bport\b|\baddress/i)).toHaveCount(0);
 
   await settings.getByRole("button", { name: "Pair under Self-hosting" }).click();
   await expect(settings.getByRole("button", { name: "Show pairing code" })).toBeVisible();

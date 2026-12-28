@@ -14,7 +14,7 @@ import { ModsPage } from "./ModsPage";
 import { NotificationsPage } from "./NotificationsPage";
 import { PanelsPage } from "./PanelsPage";
 import { RuntimePage } from "./RuntimePages";
-import { ApiPage, ServersPage } from "./SelfHostingPage";
+import { ApiPage, OwnNetworkPhone, ServersPage } from "./SelfHostingPage";
 import { SpeechPage } from "./SpeechPage";
 import { AgentChangesPage, ConfigPage, ConnectorsPage, DaemonPage, DataPage } from "./SystemPages";
 import { AboutPage, UpdatesPage } from "./UpdatesPage";
@@ -33,7 +33,7 @@ export const PAGE_BODIES: Record<string, ComponentType<{ id: string }>> = {
   "config:pets": ConfigPage,
   mods: ModsPage,
   cloud: CloudPage,
-  "config:phone": ConfigPage,
+  "config:phone": OwnNetworkPhone,
   remote: RemotePage,
   pool: PoolPage,
   team: TeamPage,
