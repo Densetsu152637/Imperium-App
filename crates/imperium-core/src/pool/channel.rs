@@ -16,6 +16,7 @@ use imperium_remote_proto::noise::Channel;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, timeout, timeout_at};
 use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::{WebSocketStream, tungstenite};
@@ -235,6 +236,18 @@ pub(super) async fn tell_revoked<S: Frames>(
     End::Revoked
 }
 
+/// What the report being read says, once it is read; none is being read after that.
+async fn read(
+    reading: &mut Option<JoinHandle<Option<PoolWorkerReport>>>,
+) -> Option<PoolWorkerReport> {
+    let Some(job) = reading else {
+        return std::future::pending().await;
+    };
+    let report = job.await.ok().flatten();
+    *reading = None;
+    report
+}
+
 /// Holds `link` open until `closing` says to close it, the other side does, or it falls silent.
 /// It is closed when this returns. `drop_half` runs when the other side takes the right back, and
 /// says whether this side's half is gone for good, which is what the other side is then told.
@@ -256,6 +269,8 @@ pub(super) async fn hold<S: Frames>(
     let (mut last_seq, mut last_sent) = (0, heard);
     let mut told_addresses = Vec::new();
     let mut told_report = None;
+    // The report being read, off this task: a slow one must not keep the channel from closing.
+    let mut reading = None;
     loop {
         tokio::select! {
             biased;
@@ -277,19 +292,26 @@ pub(super) async fn hold<S: Frames>(
                 if !link.say(&Message::Beat { seq: last_seq }).await {
                     return End::Lost;
                 }
-                // On connect, then whenever it changed.
-                if let Some(report) = desk.as_ref().and_then(Desk::report)
-                    && told_report.as_ref() != Some(&report)
-                {
-                    told_report = Some(report.clone());
-                    if !link.say(&Message::Report(Box::new(report))).await {
-                        return End::Lost;
-                    }
+                if reading.is_none() {
+                    reading = desk
+                        .as_ref()
+                        .map(|desk| tokio::task::spawn_blocking(desk.report()));
                 }
                 let addresses = listening();
                 if !addresses.is_empty() && addresses != told_addresses {
                     told_addresses.clone_from(&addresses);
                     if !link.say(&Message::Addresses { addresses }).await {
+                        return End::Lost;
+                    }
+                }
+            }
+            // On connect, then whenever it changed.
+            report = read(&mut reading) => {
+                if let Some(report) = report
+                    && told_report.as_ref() != Some(&report)
+                {
+                    told_report = Some(report.clone());
+                    if !link.say(&Message::Report(Box::new(report))).await {
                         return End::Lost;
                     }
                 }
