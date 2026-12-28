@@ -246,7 +246,7 @@ def says(text: str) -> bool:
 
 def open_file(name: str) -> None:
     """Opens a file through the Files panel's finder."""
-    normal_start.click(normal_start.named("Find a file"))
+    normal_start.find_file()
     normal_start.xdotool("key", "ctrl+a")
     normal_start.xdotool("type", "--delay", "40", name)
     normal_start.named("Matching files")
