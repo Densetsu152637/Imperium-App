@@ -79,4 +79,4 @@ workspace = true
 [dev-dependencies]
 imperium-tools = { path = ".", features = ["test-support", "test-hooks"] }
 tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["rt", "macros", "process", "fs", "time"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "process", "fs", "time", "test-util"] }
