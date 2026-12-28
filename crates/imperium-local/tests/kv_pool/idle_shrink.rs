@@ -107,7 +107,9 @@ async fn a_shrink_is_refused_while_an_agent_is_mid_turn_between_its_calls() {
     assert_eq!(supervisor.loaded()[0].pool_tokens, 16_384);
 }
 
-#[tokio::test]
+// Paused: the 600 ms and 500 ms below are the only time that passes, however long the reload
+// takes on a loaded machine.
+#[tokio::test(start_paused = true)]
 async fn a_shrink_does_not_put_off_the_idle_unload() {
     let (supervisor, log) = start_auto(64);
     drop(

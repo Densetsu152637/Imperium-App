@@ -183,7 +183,7 @@ impl Supervisor {
     pub(super) fn keep_idle_since(
         &self,
         id: &str,
-        (used, interactive): (Instant, Option<Instant>),
+        (used, interactive): (tokio::time::Instant, Option<Instant>),
     ) {
         let state = lock(&self.state);
         if let Some(entry) = state.loaded.get(id)
