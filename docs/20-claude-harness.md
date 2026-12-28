@@ -393,6 +393,8 @@ For a client that only speaks HTTP, or several clients at once on this computer,
 server yourself with `imperium mcp-serve --http <port>` (0 picks a free port; `--tools`,
 `--allow-models` and `--remote` work as above). Without `--http` nothing listens. It prints the
 address, `http://127.0.0.1:<port>/mcp`, and the path of the token file; it runs until Ctrl+C.
+The token file is `mcp-http/mcp-http-<port>.token` in Imperium's data folder. The daemon keeps
+that folder from agents: the OS sandbox hides it from their commands and file tools refuse it.
 
 ```sh
 claude mcp add --transport http imperium http://127.0.0.1:8765/mcp \

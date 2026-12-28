@@ -333,6 +333,17 @@ async fn http_listens_on_127_0_0_1_only() {
 }
 
 #[tokio::test]
+async fn http_writes_its_token_into_the_hidden_folder() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = imperium_config::Paths::under(home.path());
+    let server = http::bind(HttpOptions::for_paths(0, &paths)).await.unwrap();
+    assert_eq!(
+        server.token_file().parent(),
+        Some(paths.data_dir().join("mcp-http").as_path())
+    );
+}
+
+#[tokio::test]
 async fn http_refuses_a_request_without_the_token_before_parsing_it() {
     let served = served(|_| {}).await;
     served

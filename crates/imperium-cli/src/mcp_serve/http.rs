@@ -68,6 +68,12 @@ pub struct HttpOptions {
 }
 
 impl HttpOptions {
+    /// [`Self::new`] with the token file in the folder of `paths` that the daemon keeps agents'
+    /// commands and file tools away from.
+    pub fn for_paths(port: u16, paths: &imperium_config::Paths) -> HttpOptions {
+        HttpOptions::new(port, paths.mcp_http_dir())
+    }
+
     /// The harness on `port` with the limits above, its token file in `token_dir`.
     pub fn new(port: u16, token_dir: PathBuf) -> HttpOptions {
         HttpOptions {
