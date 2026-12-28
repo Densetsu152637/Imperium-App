@@ -27,6 +27,7 @@ use imperium_models::{
     RequestSeam, SeamFuture, SeamSupport, StreamDelta, TokenFuture, Tokenizer,
 };
 use imperium_protocol::methods::SentRecord;
+use imperium_protocol::session::{ROOT_AGENT, SessionEvent};
 use serde_json::Value;
 
 use crate::agent::{effective_call, sent_arguments, set_sent_arguments};
@@ -721,7 +722,20 @@ pub fn switch_preview(
         .flatten()
         .filter_map(|message| serde_json::from_value(message.clone()).ok())
         .collect();
-    Ok(preview_of(&messages, &check))
+    let mut preview = preview_of(&messages, &check);
+    // The conversation is saved as a turn ends; its message is in the journal from the start.
+    if !preview.has_user_message
+        && crate::journal_events(journal).iter().any(|event| {
+            event.agent_id == ROOT_AGENT && matches!(event.event, SessionEvent::TurnStarted { .. })
+        })
+    {
+        preview.has_user_message = true;
+        preview.lines.insert(
+            1,
+            "A turn is not saved yet: its message and what it reads are sent too.".into(),
+        );
+    }
+    Ok(preview)
 }
 
 fn preview_of(messages: &[ChatMessage], check: &Check) -> SwitchPreview {

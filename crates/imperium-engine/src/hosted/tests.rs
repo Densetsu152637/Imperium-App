@@ -365,6 +365,32 @@ fn a_harness_that_can_reach_a_hosted_model_is_told_what_it_was_not_given() {
     assert_eq!(for_open_harness("plain".into()), "plain");
 }
 
+/// The conversation is saved as a turn ends, so until then only the journal tells that there is
+/// something to ask about.
+#[test]
+fn the_preview_knows_a_message_whose_turn_is_not_saved_yet() {
+    let folder = tempfile::tempdir().unwrap();
+    let journal = folder.path().join("s.jsonl");
+    assert!(!switch_preview(&journal, &Planted).unwrap().has_user_message);
+    let event = imperium_protocol::session::AgentEvent {
+        agent_id: ROOT_AGENT.into(),
+        event: SessionEvent::TurnStarted {
+            text: "hello".into(),
+            attachments: Vec::new(),
+        },
+    };
+    let line = serde_json::to_string(&event).unwrap();
+    std::fs::write(&journal, format!("{line}\n")).unwrap();
+    let preview = switch_preview(&journal, &Planted).unwrap();
+    assert!(preview.has_user_message);
+    assert!(
+        preview
+            .lines
+            .iter()
+            .any(|line| line.contains("not saved yet"))
+    );
+}
+
 #[test]
 fn the_index_is_kept_until_a_file_changes() {
     let folder = tempfile::tempdir().unwrap();
