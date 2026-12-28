@@ -298,6 +298,15 @@ formatted. It builds nothing and takes about a minute on this repository. It doe
 Dependabot or cloud sessions; the `lint` job stays the check of record.
 `scripts/ci/test-pre-push.sh` tests it, including a linked worktree and a branch without the hook.
 
+### Idle capacity
+
+A background verification class is added only if the computer has the room. `node
+scripts/idle-sample.mjs sample --out <file>` writes one line a minute (busy cores, committed memory,
+GPU use) for eight days; `report <file>` gives the idle core-hours by hour of day and applies the
+rule, fixed on 28 December 2026 before the first sample: **add the class only if at least 4 hours a
+day have 12 or more idle cores**, on the median day of at least a week. An hour with fewer than 45
+samples does not count. No week of samples has been taken yet.
+
 ### A red release train
 
 A train run is a CI run of a push to `train/**` or of a pull request from `release/*`.
