@@ -5,7 +5,7 @@
 set -euo pipefail
 
 gate="$(cd "$(dirname "$0")" && pwd)/gate.sh"
-heavy='rust deny script-worker limits limits-dbus confine-24 sandbox-noble web web-e2e python python-media-models python-cas harnesses presence-e2e server remote-proto-fuzz'
+heavy='clippy rust deny script-worker limits limits-dbus confine-24 sandbox-noble web web-e2e python python-media-models python-cas harnesses presence-e2e server remote-proto-fuzz'
 
 # needs code docs_only base_green heavy-result [job=result...]: a needs object with every heavy job
 # at heavy-result, every component present, presence true, and the overrides applied.
@@ -13,7 +13,7 @@ needs() {
   local code="$1" docs_only="$2" base_green="$3" heavy_result="$4" json job
   shift 4
   json="$(jq -n --arg code "$code" --arg d "$docs_only" --arg b "$base_green" '{
-    detect: {result: "success", outputs: {rust: "true", web: "true", python: "true",
+    detect: {result: "success", outputs: {rust: "true", web: "true", python: "true", clippy: "true",
       python_cas: "true", python_media_models: "true", harnesses: "true", presence: "true", server: "true", remote_proto: "true", code: $code, docs_only: $d,
       base_green: $b, protocol: "false"}},
     docs: {result: "success", outputs: {}}, workflows: {result: "success", outputs: {}},
@@ -51,6 +51,10 @@ expect() {
 expect "code, every job passed" pass true false false success
 expect "code, a heavy job skipped" fail true false false success rust=skipped
 expect "code, a heavy job failed" fail true false false success web=failure
+expect "code, no clippy leg skips clippy" pass true false false success \
+  clippy=skipped output:clippy=false
+expect "code, clippy skipped although it has a leg" fail true false false success clippy=skipped
+expect "code, clippy failed" fail true false false success clippy=failure
 expect "code, a heavy job cancelled" fail true false false success deny=cancelled
 expect "code, no presence change skips presence-e2e" pass true false false success \
   presence-e2e=skipped output:presence=false

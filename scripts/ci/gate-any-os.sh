@@ -23,7 +23,7 @@
 #
 # A release train's own pull request (FULL_TRAIN=true) is stricter still, whatever paths changed and
 # with or without the label: the Rust, script-worker and limits families need Linux and Windows, and
-# deny, confine, sandbox-noble and limits-dbus must succeed, and the Linux presence test when it
+# Linux and Windows clippy, deny, confine, sandbox-noble and limits-dbus must succeed, and the Linux presence test when it
 # applies (PRESENCE=true).
 #
 # Env: PRESENCE (`true` when the presence test applies; read with FULL_TRAIN), FAMILIES (`;` separated; empty passes at once), REQUIRED_JOBS (`;` separated exact job names that
@@ -61,7 +61,7 @@ if [ "${FULL_TRAIN:-false}" = true ]; then
   full_families='rust;script-worker;limits'
   families="$(split "${FAMILIES:-};$full_families" | sort -u)"
   both="$(split "${BOTH_OS_FAMILIES:-};$full_families" | sort -u)"
-  full_jobs='deny;confine (ubuntu-24.04);sandbox-noble;limits-dbus'
+  full_jobs='clippy (ubuntu-22.04);clippy (windows-latest);deny;confine (ubuntu-24.04);sandbox-noble;limits-dbus'
   if [ "${PRESENCE:-false}" = true ]; then full_jobs+=';presence-e2e / presence e2e (linux)'; fi
   required="$(split "${REQUIRED_JOBS:-};$full_jobs" | sort -u)"
 fi

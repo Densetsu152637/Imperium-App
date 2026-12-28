@@ -130,7 +130,8 @@ unset BOTH_OS_FAMILIES
 # A release train's pull request: the full set gates even when the caller names nothing.
 train_jobs() { # train_jobs <job to fail, or none>
   local job result
-  for job in 'rust (ubuntu-22.04)' 'rust (windows-latest)' 'script-worker (ubuntu-22.04)' \
+  for job in 'clippy (ubuntu-22.04)' 'clippy (windows-latest)' 'rust (ubuntu-22.04)' 'rust (windows-latest)' \
+    'script-worker (ubuntu-22.04)' \
     'script-worker (windows-latest)' 'limits (ubuntu-22.04)' 'limits (windows-latest)' \
     deny 'confine (ubuntu-24.04)' sandbox-noble limits-dbus; do
     result=success
@@ -139,7 +140,7 @@ train_jobs() { # train_jobs <job to fail, or none>
   done
 }
 FULL_TRAIN=true expect "full train: everything green" 0 "" < <(train_jobs none)
-for failing in 'rust (ubuntu-22.04)' 'rust (windows-latest)' 'script-worker (windows-latest)' \
+for failing in 'clippy (ubuntu-22.04)' 'clippy (windows-latest)' 'rust (ubuntu-22.04)' 'rust (windows-latest)' 'script-worker (windows-latest)' \
   'limits (windows-latest)' deny 'confine (ubuntu-24.04)' sandbox-noble limits-dbus; do
   FULL_TRAIN=true expect "full train: $failing failed" 1 "" < <(train_jobs "$failing")
 done

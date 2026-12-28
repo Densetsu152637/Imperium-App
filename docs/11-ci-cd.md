@@ -259,9 +259,17 @@ included. They are not filtered out, because a skipped `CI gate` would satisfy `
 on those, since a draft cannot merge; marking it ready for review (`ready_for_review`) starts the full run, which
 replaces the draft's. The bundle check does not run on drafts either.
 
-**Lint first.** On a pull request `lint` (`scripts/check-rust.sh lint`: `cargo fmt --check` package by package, since one command for the whole workspace is too long for Windows, and clippy on Linux)
-runs first; `rust`, `limits` and `script-worker` wait for it (`success` or `skipped`, the latter on pushes), so a lint
-failure is reported in minutes and the long legs are skipped. It is the fast-fail stage of PR #525
+**Lint first.** On an ordinary pull request and a train push, `lint` (`scripts/check-rust.sh lint`:
+`cargo fmt --check` package by package, since one command for the whole workspace is too long for
+Windows, and clippy on Linux) runs first; `clippy`, `rust`, `limits` and `script-worker` wait for it,
+so a lint failure is reported in minutes and the long legs are skipped. On a release or main run (a
+release train's own pull request, a pull request into `main`, the main merge queue) `lint` is
+skipped and nothing waits (`detect`'s `lint_first`). The `clippy` job runs the same script beside the
+tests on the OS legs `lint` does not cover: Windows and macOS, and Linux too when `lint` is skipped.
+The `rust` job runs neither check again (`IMPERIUM_SKIP_LINT`). On a pull request into
+`experimental` the `clippy` legs are informational, except that a `security` pull request requires
+the Windows leg and a release train's own pull request the Linux and Windows legs.
+It is the fast-fail stage of PR #525
 (`ci/speed-merge-queue`) without its affected-crate detection, sccache, nextest or local-runner routing; the
 owner's PC takes no jobs.
 
@@ -346,7 +354,8 @@ another platform. The updater does not read the markers yet (a later node).
 | `docs`      | Always               | markdownlint, relative-link check, and a report of lines of code (below) |
 | `workflows` | Always               | actionlint; the publish scripts' tests (`test-experimental-{publish,prepare,report}.sh`) on merge groups, nightly runs and pull requests that change `scripts/ci/` or `.github/workflows/` |
 | `lint`      | Pull requests, `Cargo.toml` exists | Fast-fail stage: `check-rust.sh lint` (fmt and clippy `-D warnings`) on Linux, before the long test legs, which wait for it; also runs on drafts |
-| `rust`      | `Cargo.toml` exists  | fmt, clippy (`-D warnings`), tests on Linux, Windows, macOS (a pull request into `experimental`: Linux, plus Windows when OS-specific code or the `security` label is involved; macOS only for `main` and tags) |
+| `clippy`    | `Cargo.toml` exists | Format and clippy (`-D warnings`) on the OS legs `lint` does not cover: Windows and macOS, plus Linux on a release or main run, where `lint` is skipped |
+| `rust`      | `Cargo.toml` exists  | Tests on Linux, Windows, macOS (a pull request into `experimental`: Linux, plus Windows when OS-specific code or the `security` label is involved; macOS only for `main` and tags) |
 | `deny`      | `Cargo.toml` exists  | `cargo deny check` (advisories, licences, sources; `deny.toml`) and the Monty pin check (`scripts/ci/check-monty-pin.sh`) |
 | `script-worker` | `Cargo.toml` exists | The script worker and its driver: clippy and tests on Linux x86-64, Linux aarch64, macOS and Windows (on Windows through the daemon's confined launch: the probe runs in the worker's AppContainer and checks that it cannot read a user-only file, a labelled file, the CI runner's own test Credential Manager entry or a loopback port, cannot start a second process or break away from its job, and holds no handle it was not given; the labels cover new and renamed files, and a file moved in keeps its old descriptor, so a user-only file moved in stays closed and one moved from a folder open to containers is logged as the residual), then a release build that logs cold start, binary size and resident memory (`MEASURE` lines in the step summary) |
 | `limits` | `Cargo.toml` exists | The resource-cap probes (`imperium-limits`) on Linux, Windows and macOS, Linux inside a delegated cgroup v2 subtree that `sudo` creates with a hard ceiling of its own (`scripts/ci/limits-cgroup.sh`); then, on Linux, the peak tasks and processes of a workspace build and a headless Chromium session (`scripts/ci/limits-measure.sh`). `MEASURE` lines go to the step summary |

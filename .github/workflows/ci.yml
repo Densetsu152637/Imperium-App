@@ -52,6 +52,13 @@ jobs:
       train_security: ${{ steps.train.outputs.security }}
       protocol: ${{ steps.train.outputs.protocol }}
       windows: ${{ steps.train.outputs.full == 'true' || steps.detect.outputs.windows == 'true' }}
+      # `lint` runs before the test jobs on an ordinary pull request and a train push. On a release
+      # or main run it is skipped, so no test job waits for it, and `clippy` does Linux too.
+      lint_first: ${{ (github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) || (github.event_name == 'pull_request' && (github.event.pull_request.draft == true || (steps.train.outputs.full != 'true' && github.base_ref != 'main'))) }}
+      # The OS legs of the `rust` job, and of `clippy` (Linux there only when `lint` does not run).
+      rust_os: ${{ ((github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) || github.base_ref == 'main' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && '["ubuntu-22.04","windows-latest","macos-latest"]' || ((steps.train.outputs.full == 'true' || steps.detect.outputs.windows == 'true') && '["ubuntu-22.04","windows-latest"]' || '["ubuntu-22.04"]') }}
+      clippy_os: ${{ ((github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) || (github.event_name == 'pull_request' && (github.event.pull_request.draft == true || (steps.train.outputs.full != 'true' && github.base_ref != 'main')))) && (((github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) || github.base_ref == 'main' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && '["windows-latest","macos-latest"]' || ((steps.train.outputs.full == 'true' || steps.detect.outputs.windows == 'true') && '["windows-latest"]' || '[]')) || (((github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) || github.base_ref == 'main' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && '["ubuntu-22.04","windows-latest","macos-latest"]' || ((steps.train.outputs.full == 'true' || steps.detect.outputs.windows == 'true') && '["ubuntu-22.04","windows-latest"]' || '["ubuntu-22.04"]')) }}
+      clippy: ${{ steps.detect.outputs.rust == 'true' && (((github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) || (github.event_name == 'pull_request' && (github.event.pull_request.draft == true || (steps.train.outputs.full != 'true' && github.base_ref != 'main')))) && (((github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) || github.base_ref == 'main' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) || (steps.train.outputs.full == 'true' || steps.detect.outputs.windows == 'true')) && 'true' || (!((github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) || (github.event_name == 'pull_request' && (github.event.pull_request.draft == true || (steps.train.outputs.full != 'true' && github.base_ref != 'main')))) && 'true' || 'false')) || 'false' }}
       draft: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true }}
       heavy: ${{ github.event.pull_request.draft != true && steps.train.outputs.light != 'true' && (steps.train.outputs.full == 'true' || github.base_ref == 'main' || steps.detect.outputs.code == 'true') }}
     steps:
@@ -160,7 +167,7 @@ jobs:
   # Rust format and clippy fail fast before the test legs start.
   lint:
     needs: detect
-    if: (github.event_name == 'pull_request' || needs.detect.outputs.train_push == 'true') && needs.detect.outputs.rust == 'true' && needs.detect.outputs.code == 'true'
+    if: needs.detect.outputs.lint_first == 'true' && needs.detect.outputs.rust == 'true' && needs.detect.outputs.code == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     # Evidence for the gate that the protocol step below ran and passed.
@@ -197,6 +204,39 @@ jobs:
           bash scripts/check-rust.sh protocol
           echo 'passed=true' >> "$GITHUB_OUTPUT"
 
+  # Format and clippy on the OS legs `lint` does not cover, beside the tests: Windows and macOS,
+  # and Linux too on a release or main run.
+  clippy:
+    needs: [detect, lint]
+    if: ${{ !cancelled() && needs.detect.result == 'success' && (needs.lint.result == 'success' || needs.lint.result == 'skipped') && needs.detect.outputs.clippy == 'true' && needs.detect.outputs.code == 'true' && needs.detect.outputs.heavy == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.detect.outputs.clippy_os) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - if: runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /usr/share/swift /usr/local/share/powershell /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: 1.99.1
+          components: rustfmt, clippy
+      - if: runner.os == 'Linux'
+        run: bash scripts/ci/install-linux-deps.sh
+      # The `rust` job's cache holds this build; only that job saves it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust-${{ matrix.os }}
+          save-if: false
+      - shell: bash
+        run: bash scripts/check-rust.sh lint
+
   rust:
     needs: [detect, lint]
     if: ${{ !cancelled() && needs.detect.result == 'success' && (needs.lint.result == 'success' || needs.lint.result == 'skipped') && needs.detect.outputs.rust == 'true' && needs.detect.outputs.code == 'true' && needs.detect.outputs.heavy == 'true' }}
@@ -205,7 +245,7 @@ jobs:
       matrix:
         # Full train and main validation include macOS. Experimental PRs add Windows for
         # OS-specific paths or the `security` label (scripts/ci/detect.sh).
-        os: ${{ fromJSON((needs.detect.outputs.train_push == 'true' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && '["ubuntu-22.04","windows-latest","macos-latest"]' || (needs.detect.outputs.windows == 'true' && '["ubuntu-22.04","windows-latest"]' || '["ubuntu-22.04"]')) }}
+        os: ${{ fromJSON(needs.detect.outputs.rust_os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 70
     steps:
@@ -246,6 +286,8 @@ jobs:
           echo "IMPERIUM_SCRIPT_WORKER=$PWD/target/debug/imperium-script${{ runner.os == 'Windows' && '.exe' || '' }}" >> "$GITHUB_ENV"
       - shell: bash
         env:
+          # Format and clippy are the `lint` and `clippy` jobs' work.
+          IMPERIUM_SKIP_LINT: '1'
           # The OS isolation tier's tests must run here (bubblewrap, Seatbelt), not skip.
           IMPERIUM_REQUIRE_OS_SANDBOX: ${{ runner.os == 'Windows' && '0' || '1' }}
           # Require the CAS confinement profile on every Rust runner, including Windows.
@@ -891,7 +933,7 @@ jobs:
   gate:
     name: CI gate${{ (github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) && ' (staging)' || startsWith(github.base_ref, 'release/') && ' (release train)' || '' }}
     if: ${{ always() && !(github.event_name == 'pull_request' && github.base_ref == 'experimental') }}
-    needs: [detect, docs, workflows, lint, rust, deny, remote-proto-fuzz, script-worker, limits, limits-dbus, confine-24, sandbox-noble, web, web-e2e, python, python-media-models, python-cas, presence-e2e, harnesses, server, source]
+    needs: [detect, docs, workflows, lint, clippy, rust, deny, remote-proto-fuzz, script-worker, limits, limits-dbus, confine-24, sandbox-noble, web, web-e2e, python, python-media-models, python-cas, presence-e2e, harnesses, server, source]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -933,7 +975,7 @@ jobs:
           SECURITY_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'security') }}
           OS_FAMILIES: rust script-worker limits python-cas presence-e2e
           # Informational on a pull request into experimental: not in `needs`, not waited for.
-          INFORMATIONAL: deny remote-proto-fuzz limits-dbus confine-24 sandbox-noble web-e2e server
+          INFORMATIONAL: clippy deny remote-proto-fuzz limits-dbus confine-24 sandbox-noble web-e2e server
         run: bash scripts/ci/gate.sh
       - name: Wait for the OS families of the standardised tests
         env:
@@ -952,7 +994,7 @@ jobs:
           # a draft); limits only for a security pull request.
           FAMILIES: ${{ needs.detect.outputs.heavy == 'true' && needs.detect.outputs.rust == 'true' && 'rust;script-worker;' || '' }}${{ needs.detect.outputs.heavy == 'true' && needs.detect.outputs.python_cas == 'true' && 'python-cas;' || '' }}${{ needs.detect.outputs.heavy == 'true' && needs.detect.outputs.rust == 'true' && contains(github.event.pull_request.labels.*.name, 'security') && 'limits;' || '' }}
           # A security pull request also needs the Linux sandbox, confinement, D-Bus and presence tests.
-          REQUIRED_JOBS: ${{ needs.detect.outputs.heavy == 'true' && needs.detect.outputs.rust == 'true' && contains(github.event.pull_request.labels.*.name, 'security') && 'confine (ubuntu-24.04);sandbox-noble;limits-dbus;' || '' }}${{ needs.detect.outputs.heavy == 'true' && needs.detect.outputs.presence == 'true' && contains(github.event.pull_request.labels.*.name, 'security') && 'presence-e2e / presence e2e (linux);' || '' }}
+          REQUIRED_JOBS: ${{ needs.detect.outputs.heavy == 'true' && needs.detect.outputs.rust == 'true' && contains(github.event.pull_request.labels.*.name, 'security') && 'confine (ubuntu-24.04);sandbox-noble;limits-dbus;clippy (windows-latest);' || '' }}${{ needs.detect.outputs.heavy == 'true' && needs.detect.outputs.presence == 'true' && contains(github.event.pull_request.labels.*.name, 'security') && 'presence-e2e / presence e2e (linux);' || '' }}
         run: bash scripts/ci/gate-any-os.sh
       # Informational jobs are not waited for, so a failed or stopped one is named here.
       - name: Name the jobs that did not pass

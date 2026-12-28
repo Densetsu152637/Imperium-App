@@ -112,11 +112,15 @@ if [ "${1:-}" = protocol ]; then
 fi
 
 # `lint` as the first argument runs only the formatting and clippy checks (CI's fast-fail `lint` job
-# of a pull request); the full run below repeats them before the tests.
-check_format
+# of a pull request, and its `clippy` job); the full run below repeats them before the tests.
 if [ "${1:-}" = lint ]; then
-  cargo clippy --workspace --all-targets --locked -- -D warnings
+  check_format
+  cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
   exit 0
+fi
+# CI's test jobs set IMPERIUM_SKIP_LINT: its `lint` and `clippy` jobs run these two checks.
+if [ -z "${IMPERIUM_SKIP_LINT:-}" ]; then
+  check_format
 fi
 
 # The test-only `test-host` feature of imperium-github (any API host) must not reach a shipped build.
@@ -179,7 +183,9 @@ grep -qF 'imperium-protocol feature "pool"' <<<"$tree" || {
   echo "cargo tree no longer lists imperium-protocol's pool feature; fix the leak check." >&2
   exit 1
 }
-cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
+if [ -z "${IMPERIUM_SKIP_LINT:-}" ]; then
+  cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
+fi
 
 # Every test program runs, also after one failed, so a single run shows all there is to repair.
 log="$(mktemp)"
