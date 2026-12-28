@@ -124,7 +124,7 @@ export function diagnostics(log) {
     let match;
     if ((match = line.match(/^(error|warning)(?:\[(E\d+)\])?: (.*)$/))) {
       let file = '';
-      let code = match[2] ?? '';
+      const code = match[2] ?? '';
       let lint = '';
       const span = [];
       let spanEnded = false;

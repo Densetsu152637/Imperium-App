@@ -19,8 +19,9 @@ export function unrelated(sightings, isAncestor) {
   // Union of branches: each distinct head of each branch is compared once.
   const parent = new Map();
   const root = (branch) => {
-    while (parent.get(branch) !== branch) branch = parent.get(branch);
-    return branch;
+    let node = branch;
+    while (parent.get(node) !== node) node = parent.get(node);
+    return node;
   };
   const heads = [...new Map(sightings.filter((s) => !BASES.test(s.branch))
     .map((s) => [`${s.branch} ${s.sha}`, s])).values()];
