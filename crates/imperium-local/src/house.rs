@@ -1,10 +1,10 @@
-//! The one deployment model Imperium offers: its approved package, what it needs, and whether
-//! the files on disk are that package.
+//! The one deployment model Imperium offers: its approved packages, the one that fits this
+//! computer, what it needs, and whether the files on disk are that package.
 //!
-//! The package is data (`house_models.json`), and there is none yet: nothing is offered, nothing
-//! is downloaded, and nothing loads from the package folder. A package without an `https`
+//! The packages are data (`house_models.json`), and there is none yet: nothing is offered,
+//! nothing is downloaded, and nothing loads from the package folder. A package without an `https`
 //! address and a SHA-256 for every file is not offered at all. Files are kept only when they hash
-//! to the package, and hashed again before each load.
+//! to a package, and hashed again before each load.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 use futures_util::StreamExt;
 use imperium_api::encoding::hex;
+use reqwest::StatusCode;
+use reqwest::header::{CONTENT_RANGE, RANGE};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -73,7 +75,46 @@ impl Package {
     pub fn size_bytes(&self) -> u64 {
         self.files.iter().map(|file| file.size).sum()
     }
+
+    /// Whether every file is in `dir` with its size. No hash is read: [`check_launch`] does that
+    /// before a load.
+    pub fn present(&self, dir: &Path) -> bool {
+        self.files.iter().all(|file| {
+            fs::metadata(dir.join(&file.name))
+                .is_ok_and(|meta| meta.is_file() && meta.len() == file.size)
+        })
+    }
+
+    /// Bytes of its files already in `dir`, finished or partly downloaded.
+    pub fn done_bytes(&self, dir: &Path) -> u64 {
+        self.files
+            .iter()
+            .map(|file| match fs::metadata(part_path(dir, file)) {
+                Ok(part) => part.len().min(file.size),
+                Err(_) => fs::metadata(dir.join(&file.name))
+                    .ok()
+                    .filter(|meta| meta.len() == file.size)
+                    .map_or(0, |meta| meta.len()),
+            })
+            .sum()
+    }
 }
+
+/// The package offered on this computer, and why that one.
+#[derive(Debug, Clone)]
+pub struct Choice<'a> {
+    pub package: &'a Package,
+    /// What this computer or its settings lack for it; empty when it fits.
+    pub unmet: Vec<String>,
+    /// One sentence.
+    pub reason: &'static str,
+}
+
+const INSTALLED_REASON: &str = "It is the version already downloaded on this computer.";
+const LARGEST_REASON: &str =
+    "It is the largest version that this computer's memory, runtime and settings can run.";
+const UNFIT_REASON: &str =
+    "No version fits this computer yet; this is the smallest, and what it lacks is listed.";
 
 impl Catalogue {
     /// A catalogue that cannot be read offers nothing.
@@ -81,11 +122,67 @@ impl Catalogue {
         serde_json::from_str(text).unwrap_or_default()
     }
 
-    /// The package approved as [`ALIAS`], if it has a source.
-    pub fn approved(&self) -> Option<&Package> {
+    /// The packages approved as [`ALIAS`] that have a source.
+    fn offers(&self) -> impl DoubleEndedIterator<Item = &Package> {
         self.packages
             .iter()
-            .find(|package| package.alias == ALIAS && package.sourced())
+            .filter(|package| package.alias == ALIAS && package.sourced())
+    }
+
+    /// The first approved package, if any.
+    pub fn approved(&self) -> Option<&Package> {
+        self.offers().next()
+    }
+
+    /// The package whose files are in `dir`. Where the sizes cannot tell two apart, the hashes do.
+    fn installed(&self, dir: &Path) -> Option<&Package> {
+        let there: Vec<&Package> = self
+            .offers()
+            .filter(|package| package.present(dir))
+            .collect();
+        match there.as_slice() {
+            [] => None,
+            [only] => Some(*only),
+            several => several
+                .iter()
+                .find(|package| verify(package, dir).is_ok())
+                .or(several.first())
+                .copied(),
+        }
+    }
+
+    /// The package to offer: the one installed in `dir`, else the largest this computer meets the
+    /// needs of, else the smallest with what is missing. `hardware` is `None` while local models
+    /// are off. Nothing is read from the network and nothing is changed.
+    pub fn choose(
+        &self,
+        dir: &Path,
+        hardware: Option<&Hardware>,
+        runtime: Option<&str>,
+        context: Option<u32>,
+    ) -> Option<Choice<'_>> {
+        let lacks = |package: &Package| match hardware {
+            Some(hardware) => unmet(package, hardware, runtime, context),
+            None => vec!["Local models are off.".to_string()],
+        };
+        // Reversed, so that of two equally large ones the first listed wins.
+        let largest = || {
+            self.offers()
+                .rev()
+                .filter(|package| lacks(package).is_empty())
+                .max_by_key(|package| package.size_bytes())
+        };
+        let smallest = || self.offers().min_by_key(|package| package.size_bytes());
+        let (package, reason) = self
+            .installed(dir)
+            .map(|package| (package, INSTALLED_REASON))
+            .or_else(|| largest().map(|package| (package, LARGEST_REASON)))
+            .or_else(|| smallest().map(|package| (package, UNFIT_REASON)))?;
+        Some(Choice {
+            package,
+            unmet: lacks(package),
+            reason,
+        })
     }
 }
 
@@ -180,40 +277,60 @@ pub fn governed(model_path: &Path) -> bool {
         .is_some_and(|dir| dir.ends_with(Path::new(FOLDER).join(ALIAS)))
 }
 
-/// The check before a [`governed`] model loads. `runtime` is the version of the `cursus-server`
-/// about to run it, `context` the tokens per call it is launched with.
+/// The check before a [`governed`] model loads: the file belongs to an approved package, every
+/// file of that package is as approved, and it runs on this launch. `runtime` is the version of
+/// the `cursus-server` about to run it, `context` the tokens per call it is launched with.
 pub fn check_launch(
     catalogue: &Catalogue,
     model_path: &Path,
     runtime: Option<&str>,
     context: u32,
 ) -> Result<(), String> {
-    let package = catalogue
-        .approved()
-        .ok_or_else(|| format!("no approved package provides {ALIAS}; choose another model"))?;
-    if !package.files.iter().any(|file| {
-        model_path
-            .file_name()
-            .is_some_and(|name| name == file.name.as_str())
-    }) {
+    if catalogue.approved().is_none() {
         return Err(format!(
-            "this file is not part of the approved {}",
-            package.name
+            "no approved package provides {ALIAS}; choose another model"
         ));
     }
-    if runtime != Some(package.runtime.as_str()) {
-        return Err(format!(
-            "{} needs cursus-server release {}: run `{RUNTIME_COMMAND} update`",
-            package.name, package.runtime
-        ));
+    let dir = model_path.parent().unwrap_or(Path::new("."));
+    let mut owners: Vec<&Package> = catalogue
+        .offers()
+        .filter(|package| {
+            package.files.iter().any(|file| {
+                model_path
+                    .file_name()
+                    .is_some_and(|name| name == file.name.as_str())
+            })
+        })
+        .collect();
+    // The package whose files are there is the one a refusal speaks of.
+    owners.sort_by_key(|package| !package.present(dir));
+    let mut refusal = None;
+    for package in owners {
+        let checked = if runtime != Some(package.runtime.as_str()) {
+            Err(format!(
+                "{} needs cursus-server release {}: run `{RUNTIME_COMMAND} update`",
+                package.name, package.runtime
+            ))
+        } else if context > package.context {
+            Err(format!(
+                "{} takes at most {} tokens per call",
+                package.name, package.context
+            ))
+        } else {
+            verify(package, dir)
+        };
+        match checked {
+            Ok(()) => return Ok(()),
+            Err(why) => {
+                refusal.get_or_insert(why);
+            }
+        }
     }
-    if context > package.context {
-        return Err(format!(
-            "{} takes at most {} tokens per call",
-            package.name, package.context
-        ));
-    }
-    verify(package, model_path.parent().unwrap_or(Path::new(".")))
+    Err(refusal.unwrap_or_else(|| "this file is not part of an approved package".into()))
+}
+
+fn part_path(dir: &Path, file: &PackageFile) -> PathBuf {
+    dir.join(format!("{}.part", file.name))
 }
 
 /// Keeps the downloaded `part` as `target` only if it hashes to `file`; otherwise deletes it.
@@ -229,7 +346,8 @@ fn keep(file: &PackageFile, part: &Path, target: &Path) -> Result<(), String> {
     fs::rename(part, target).map_err(|error| format!("{}: {error}", target.display()))
 }
 
-/// Downloads the files of `package` that are not already there and intact into `dir`.
+/// Downloads the files of `package` that are not already there and intact into `dir`. A download
+/// broken off before is continued from its `.part` file.
 pub async fn install(http: &reqwest::Client, package: &Package, dir: &Path) -> Result<(), String> {
     if !package.sourced() {
         return Err(format!("{} has no source", package.name));
@@ -240,40 +358,99 @@ pub async fn install(http: &reqwest::Client, package: &Package, dir: &Path) -> R
         if sha256(&target).is_ok_and(|actual| actual == file.sha256) {
             continue;
         }
-        let part = dir.join(format!("{}.part", file.name));
-        let fail = |error: String| format!("downloading {}: {error}", file.name);
-        let response = http
-            .get(&file.url)
-            .header(
-                "User-Agent",
-                concat!("imperium/", env!("CARGO_PKG_VERSION")),
-            )
+        fetch(http, file, &part_path(dir, file), &target).await?;
+    }
+    Ok(())
+}
+
+/// Downloads `file` through `part` to `target`. The part is continued when the server answers the
+/// `Range` request with that range and started over otherwise; whatever its origin it is hashed
+/// whole before it is kept. A download that breaks off keeps the part.
+async fn fetch(
+    http: &reqwest::Client,
+    file: &PackageFile,
+    part: &Path,
+    target: &Path,
+) -> Result<(), String> {
+    let fail = |error: String| format!("downloading {}: {error}", file.name);
+    let mut have = fs::metadata(part).map_or(0, |meta| meta.len());
+    // A full part is finished by its hash alone; a wrong or longer one starts over.
+    if have == file.size && have > 0 && keep(file, part, target).is_ok() {
+        return Ok(());
+    }
+    if have >= file.size {
+        let _ = fs::remove_file(part);
+        have = 0;
+    }
+    loop {
+        let mut request = http.get(&file.url).header(
+            "User-Agent",
+            concat!("imperium/", env!("CARGO_PKG_VERSION")),
+        );
+        if have > 0 {
+            request = request.header(RANGE, format!("bytes={have}-"));
+        }
+        let response = request
             .send()
             .await
-            .and_then(reqwest::Response::error_for_status)
             .map_err(|error| fail(error.without_url().to_string()))?;
-        let mut out = fs::File::create(&part).map_err(|error| fail(error.to_string()))?;
+        let status = response.status();
+        let resumed = have > 0
+            && status == StatusCode::PARTIAL_CONTENT
+            && response
+                .headers()
+                .get(CONTENT_RANGE)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value.starts_with(&format!("bytes {have}-")));
+        // A range that cannot be served, or another one than asked for: ask for the whole file.
+        if have > 0
+            && !resumed
+            && matches!(
+                status,
+                StatusCode::PARTIAL_CONTENT | StatusCode::RANGE_NOT_SATISFIABLE
+            )
+        {
+            let _ = fs::remove_file(part);
+            have = 0;
+            continue;
+        }
+        let response = response
+            .error_for_status()
+            .map_err(|error| fail(error.without_url().to_string()))?;
+        if !resumed {
+            have = 0;
+        }
+        let mut out = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(resumed)
+            .truncate(!resumed)
+            .open(part)
+            .map_err(|error| fail(error.to_string()))?;
         let mut body = response.bytes_stream();
-        let mut written = 0u64;
         while let Some(chunk) = body.next().await {
             let chunk = chunk.map_err(|error| fail(error.without_url().to_string()))?;
-            written += chunk.len() as u64;
-            if written > file.size {
+            have += chunk.len() as u64;
+            if have > file.size {
                 drop(out);
-                let _ = fs::remove_file(&part);
+                let _ = fs::remove_file(part);
                 return Err(fail("larger than the approved file; deleted".into()));
             }
             out.write_all(&chunk)
                 .map_err(|error| fail(error.to_string()))?;
         }
         drop(out);
-        keep(file, &part, &target)?;
+        if have < file.size {
+            return Err(fail("the download ended early; it can be resumed".into()));
+        }
+        return keep(file, part, target);
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
 
     fn package(body: &[u8]) -> Package {
@@ -332,6 +509,255 @@ mod tests {
         assert!(check(None, 10).is_err());
         assert!(check(Some("v1"), 2000).is_err());
         assert!(check_launch(&Catalogue::default(), &path, Some("v1"), 10).is_err());
+    }
+
+    const RUNTIME: &str = "v1";
+
+    /// Three packages of 4, 8 and 16 bytes that need 4, 8 and 16 GiB; the largest also 8 GiB
+    /// of GPU memory.
+    fn three() -> Catalogue {
+        let entry = |name: &str, size: usize, ram: u64, vram: u64| {
+            let body = vec![b'x'; size];
+            serde_json::json!({
+                "alias": ALIAS, "name": name, "runtime": RUNTIME, "context": 1000,
+                "min_ram_bytes": ram << 30, "min_vram_bytes": vram << 30,
+                "files": [{"name": format!("{name}.bin"), "url": "https://example.invalid/w",
+                           "sha256": hex(&Sha256::digest(&body)), "size": size}],
+            })
+        };
+        Catalogue::parse(
+            &serde_json::json!({"packages": [
+                entry("small", 4, 4, 0), entry("large", 16, 16, 8), entry("middle", 8, 8, 0),
+            ]})
+            .to_string(),
+        )
+    }
+
+    fn machine(ram: u64, vram: Option<u64>) -> Hardware {
+        Hardware {
+            gpus: vram
+                .map(|vram| crate::hardware::Gpu {
+                    name: "gpu".into(),
+                    vendor: "nvidia".into(),
+                    vram_total_bytes: vram << 30,
+                    vram_free_bytes: vram << 30,
+                    driver: None,
+                })
+                .into_iter()
+                .collect(),
+            ram_total_bytes: ram << 30,
+            ram_available_bytes: ram << 30,
+            cpu_cores: 8,
+            unified_memory: false,
+            overridden: false,
+            vram_overridden: false,
+        }
+    }
+
+    fn chosen(dir: &Path, hardware: &Hardware) -> (String, Vec<String>, &'static str) {
+        let catalogue = three();
+        let choice = catalogue
+            .choose(dir, Some(hardware), Some(RUNTIME), None)
+            .unwrap();
+        (choice.package.name.clone(), choice.unmet, choice.reason)
+    }
+
+    #[test]
+    fn the_largest_package_that_fits_is_offered_else_the_smallest_with_what_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        for (ram, vram, name) in [(32, 12, "large"), (12, 12, "middle"), (6, 0, "small")] {
+            let (offered, unmet, reason) = chosen(dir.path(), &machine(ram, Some(vram)));
+            assert_eq!(offered, name);
+            assert!(unmet.is_empty(), "{unmet:?}");
+            assert_eq!(reason, LARGEST_REASON);
+        }
+        let (offered, unmet, reason) = chosen(dir.path(), &machine(2, Some(12)));
+        assert_eq!(offered, "small");
+        assert!(unmet.iter().any(|line| line.contains("4 GiB of memory")));
+        assert_eq!(reason, UNFIT_REASON);
+    }
+
+    #[test]
+    fn runtime_and_context_needs_count_as_much_as_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let hardware = machine(64, Some(24));
+        for (runtime, context) in [(None, None), (Some(RUNTIME), Some(2000))] {
+            let catalogue = three();
+            let choice = catalogue
+                .choose(dir.path(), Some(&hardware), runtime, context)
+                .unwrap();
+            assert_eq!(choice.package.name, "small");
+            assert!(!choice.unmet.is_empty());
+            assert_eq!(choice.reason, UNFIT_REASON);
+        }
+    }
+
+    #[test]
+    fn unknown_gpu_memory_never_selects_a_package_that_needs_it() {
+        let dir = tempfile::tempdir().unwrap();
+        for gpu in [None, Some(0)] {
+            assert_eq!(chosen(dir.path(), &machine(64, gpu)).0, "middle");
+        }
+    }
+
+    #[test]
+    fn an_installed_package_stays_the_one_offered() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("small.bin"), b"xxxx").unwrap();
+        let (offered, _, reason) = chosen(dir.path(), &machine(64, Some(24)));
+        assert_eq!(offered, "small");
+        assert_eq!(reason, INSTALLED_REASON);
+        check_launch(&three(), &dir.path().join("small.bin"), Some(RUNTIME), 10).unwrap();
+        // Choosing wrote nothing.
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        // A file that is not whole is no installation.
+        fs::write(dir.path().join("small.bin"), b"xx").unwrap();
+        assert_eq!(chosen(dir.path(), &machine(64, Some(24))).0, "large");
+    }
+
+    #[test]
+    fn a_launch_is_checked_against_the_package_the_file_belongs_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalogue = three();
+        let check =
+            |name: &str| check_launch(&catalogue, &dir.path().join(name), Some(RUNTIME), 10);
+        fs::write(dir.path().join("middle.bin"), b"xxxxxxxx").unwrap();
+        check("middle.bin").unwrap();
+        // Another package's file, not whole and then changed; and no package's file.
+        fs::write(dir.path().join("small.bin"), b"yy").unwrap();
+        assert!(check("small.bin").unwrap_err().contains("changed"));
+        fs::write(dir.path().join("small.bin"), b"yyyy").unwrap();
+        assert!(check("small.bin").unwrap_err().contains("changed"));
+        assert!(check("large.bin").unwrap_err().contains("missing"));
+        assert!(check("other.bin").unwrap_err().contains("not part of"));
+    }
+
+    #[test]
+    fn with_the_shipped_catalogue_nothing_is_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let shipped = catalogue();
+        let hardware = machine(64, Some(24));
+        assert!(
+            shipped
+                .choose(dir.path(), Some(&hardware), Some(RUNTIME), None)
+                .is_none()
+        );
+    }
+
+    const BODY: &[u8] = b"0123456789";
+
+    /// How the test server answers a `Range` request.
+    #[derive(Clone, Copy)]
+    enum Ranges {
+        Honoured,
+        Ignored,
+        WrongStart,
+    }
+
+    /// Serves [`BODY`] on this computer, noting the `Range` header of each request.
+    async fn server(ranges: Ranges) -> (String, Arc<Mutex<Vec<Option<String>>>>) {
+        use axum::http::{HeaderMap, StatusCode, header};
+        use axum::response::IntoResponse;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let noted = Arc::clone(&seen);
+        let app = axum::Router::new().route(
+            "/w",
+            axum::routing::get(move |headers: HeaderMap| {
+                let noted = Arc::clone(&noted);
+                async move {
+                    let range = headers
+                        .get(header::RANGE)
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::to_string);
+                    noted.lock().unwrap().push(range.clone());
+                    let start = range.and_then(|range| {
+                        range
+                            .strip_prefix("bytes=")?
+                            .strip_suffix('-')?
+                            .parse::<usize>()
+                            .ok()
+                    });
+                    let partial = |from: usize| {
+                        let content = format!("bytes {from}-{}/{}", BODY.len() - 1, BODY.len());
+                        (
+                            StatusCode::PARTIAL_CONTENT,
+                            [(header::CONTENT_RANGE, content)],
+                            &BODY[from..],
+                        )
+                            .into_response()
+                    };
+                    match (ranges, start) {
+                        (Ranges::Honoured, Some(from)) => partial(from),
+                        (Ranges::WrongStart, Some(_)) => partial(1),
+                        _ => BODY.into_response(),
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/w", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, seen)
+    }
+
+    /// Fetches [`BODY`] over a part holding `part`; the result, the `Range` headers sent and
+    /// what was kept.
+    async fn resume(
+        ranges: Ranges,
+        part: &[u8],
+    ) -> (Result<(), String>, Vec<Option<String>>, Option<Vec<u8>>) {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, seen) = server(ranges).await;
+        let mut file = package(BODY).files[0].clone();
+        file.url = url;
+        let path = part_path(dir.path(), &file);
+        let target = dir.path().join(&file.name);
+        fs::write(&path, part).unwrap();
+        let result = fetch(&reqwest::Client::new(), &file, &path, &target).await;
+        let seen = seen.lock().unwrap().clone();
+        (result, seen, fs::read(&target).ok())
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_download_is_continued_when_the_range_is_honoured() {
+        let (result, seen, kept) = resume(Ranges::Honoured, b"0123").await;
+        result.unwrap();
+        assert_eq!(seen, [Some("bytes=4-".to_string())]);
+        assert_eq!(kept.as_deref(), Some(BODY));
+    }
+
+    #[tokio::test]
+    async fn a_download_starts_over_when_the_range_is_not_honoured() {
+        // The part is wrong, so keeping any of it would fail the hash.
+        for ranges in [Ranges::Ignored, Ranges::WrongStart] {
+            let (result, _, kept) = resume(ranges, b"zzzz").await;
+            result.unwrap();
+            assert_eq!(kept.as_deref(), Some(BODY));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_continued_download_is_hashed_whole_before_it_is_kept() {
+        let (result, _, kept) = resume(Ranges::Honoured, b"zzzz").await;
+        assert!(result.unwrap_err().contains("deleted"));
+        assert_eq!(kept, None);
+        // A part already at full length is hashed, not believed.
+        let (result, seen, kept) = resume(Ranges::Honoured, b"zzzzzzzzzz").await;
+        result.unwrap();
+        assert_eq!(seen, [None]);
+        assert_eq!(kept.as_deref(), Some(BODY));
+    }
+
+    #[test]
+    fn done_bytes_counts_finished_files_and_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = package(BODY);
+        assert_eq!(package.done_bytes(dir.path()), 0);
+        fs::write(dir.path().join("weights.bin.part"), b"0123").unwrap();
+        assert_eq!(package.done_bytes(dir.path()), 4);
+        fs::remove_file(dir.path().join("weights.bin.part")).unwrap();
+        fs::write(dir.path().join("weights.bin"), BODY).unwrap();
+        assert_eq!(package.done_bytes(dir.path()), 10);
     }
 
     #[test]
