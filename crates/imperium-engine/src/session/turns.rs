@@ -640,8 +640,8 @@ impl Loop<'_> {
         } else if let Some(message) = typed
             && ok
         {
-            self.hold_over_requests(root, &message, since, began, handles_open)
-                .await?;
+            // Boxed, as every wide joint of the turn's futures is.
+            Box::pin(self.hold_over_requests(root, &message, since, began, handles_open)).await?;
         }
         self.end_turn(root, checkpoints, snapshot).await;
         Ok(())
@@ -689,7 +689,11 @@ impl Loop<'_> {
             root.set_turn_author(false);
             let shown = reminder.clone();
             let mut ok = false;
-            let turn = async { ok = root.run_turn_with(reminder, Vec::new(), None).await.ok };
+            let turn = async {
+                ok = Box::pin(root.run_turn_with(reminder, Vec::new(), None))
+                    .await
+                    .ok
+            };
             let abandoned = self.drive(turn, handles_open).await?;
             *lock(&shared.user_requests) = asked;
             if abandoned {
