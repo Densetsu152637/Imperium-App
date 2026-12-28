@@ -272,6 +272,9 @@ jobs:
         # macOS always (reports only); Windows for OS-specific paths, the `security` label, a train
         # or main (scripts/ci/detect.sh, detect's `rust_os`).
         os: ${{ fromJSON(needs.detect.outputs.rust_os) }}
+        # The tests of one OS, split in two that run side by side (scripts/check-rust.sh). Shard 1
+        # also does what must happen once. The OS passed only if both did (gate-any-os.sh).
+        shard: [1, 2]
     runs-on: ${{ matrix.os }}
     # macOS runs and reports, and blocks nothing (docs/11-ci-cd.md, macOS).
     continue-on-error: ${{ matrix.os == 'macos-latest' }}
@@ -306,7 +309,7 @@ jobs:
           fallback: none
       # The server image confines commands with Landlock inside a container: Docker's default
       # seccomp profile must let its calls through (see scripts/ci/landlock-docker-probe.sh).
-      - if: runner.os == 'Linux'
+      - if: runner.os == 'Linux' && matrix.shard == 1
         run: bash scripts/ci/landlock-docker-probe.sh
       # The container sandbox's tests use this image and never pull one themselves.
       - if: runner.os == 'Linux'
@@ -321,6 +324,7 @@ jobs:
         env:
           # Format and clippy are the `lint` and `clippy` jobs' work.
           IMPERIUM_SKIP_LINT: '1'
+          IMPERIUM_TEST_SHARD: ${{ matrix.shard }}/2
           # The OS isolation tier's tests must run here (bubblewrap, Seatbelt), not skip.
           IMPERIUM_REQUIRE_OS_SANDBOX: ${{ runner.os == 'Windows' && '0' || '1' }}
           # Require the CAS confinement profile on every Rust runner, including Windows.
@@ -341,11 +345,13 @@ jobs:
       # The maths tool over a real environment inside the real confinement. Until uv's digests are
       # in runtimes/cas.env there is nothing to set up, and the step says so.
       - name: Cache of the CAS environment
+        if: matrix.shard == 1
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/cas-data
           key: cas-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtimes/cas.env', 'sidecars/cas.lock.json') }}
       - name: Maths tool under confinement
+        if: matrix.shard == 1
         shell: bash
         env:
           IMPERIUM_CAS_DATA: ${{ runner.temp }}/cas-data
@@ -358,7 +364,7 @@ jobs:
       # The workspace's tests do not require the sandbox on Windows, so the escape suite (which
       # opens the runner's Python to the AppContainer) and the headless tests are required here.
       - name: Throwaway sandbox escape suite (AppContainer)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.shard == 1
         shell: bash
         env:
           IMPERIUM_REQUIRE_THROWAWAY: '1'

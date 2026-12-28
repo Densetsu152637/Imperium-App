@@ -77,6 +77,25 @@ jobs_tsv() {
   fi
 }
 
+# one_leg_per_os: the shards of an OS (`rust (ubuntu-22.04, 1)`, `rust (ubuntu-22.04, 2)`) as the one
+# leg `rust (ubuntu-22.04)`: green only when every shard is, failed as soon as one finished otherwise.
+one_leg_per_os() {
+  awk -F'\t' 'BEGIN { OFS = "\t" }
+    NF {
+      name = $1; sub(/, [0-9]+\)$/, ")", name)
+      total[name]++
+      if ($3 == "success") ok[name]++
+      else if ($2 == "completed") bad[name]++
+    }
+    END {
+      for (name in total) {
+        if (ok[name] == total[name]) print name, "completed", "success"
+        else if (bad[name]) print name, "completed", "failure"
+        else print name, "in_progress", ""
+      }
+    }'
+}
+
 # judge: prints one line per family and sets verdict to pass, fail or pending.
 judge() {
   local tsv fam job legs ok done total
@@ -84,7 +103,7 @@ judge() {
   verdict=pass
   while IFS= read -r fam; do
     [ -n "$fam" ] || continue
-    legs="$(awk -F'\t' -v f="$fam" '$1 == f || index($1, f " (") == 1 || index($1, f " / ") == 1' <<< "$tsv" | grep -v macos || true)"
+    legs="$(awk -F'\t' -v f="$fam" '$1 == f || index($1, f " (") == 1 || index($1, f " / ") == 1' <<< "$tsv" | grep -v macos | one_leg_per_os || true)"
     total="$(grep -c . <<< "$legs" || true)"
     ok="$(awk -F'\t' '$3 == "success"' <<< "$legs" | grep -c . || true)"
     done="$(awk -F'\t' '$2 == "completed"' <<< "$legs" | grep -c . || true)"

@@ -298,7 +298,8 @@ test groups in `.config/nextest.toml`. `cargo test` runs what nextest cannot: `i
 own `main` (`terminal`, `held_exec`, `unit_ledger`) and the doc tests. In CI the run is split into
 shards (`IMPERIUM_TEST_SHARD`); shard 1 also has all of the above and runs
 `scripts/ci/check-test-inventory.py`, which fails unless the nextest partitions and
-`imperium-protocol` together list exactly the tests `cargo test` would.
+`imperium-protocol` together list exactly the tests `cargo test` would. The `rust` job has two shards
+per OS (`rust (ubuntu-22.04, 1)` and `, 2)`); `gate-any-os` counts an OS green only when both are.
 
 **Cache writes.** Every `Swatinem/rust-cache` step of a pull-request workflow has `save-if` for
 `experimental` and `main` only, so pull requests restore the shared cache and never write one (the

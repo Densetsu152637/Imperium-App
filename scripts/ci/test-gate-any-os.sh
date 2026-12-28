@@ -48,6 +48,26 @@ expect "a running macOS leg is not waited for" 1 rust <<EOF2
 rust (ubuntu-22.04)${t}completed${t}failure
 rust (macos-latest)${t}in_progress${t}
 EOF2
+expect "one green shard is not a green OS" 1 rust <<EOF2
+rust (ubuntu-22.04, 1)${t}completed${t}success
+rust (ubuntu-22.04, 2)${t}completed${t}failure
+EOF2
+expect "an OS with a shard still running is waited for" 2 rust <<EOF2
+rust (ubuntu-22.04, 1)${t}completed${t}success
+rust (ubuntu-22.04, 2)${t}in_progress${t}
+EOF2
+expect "one OS with every shard green is enough" 0 rust <<EOF2
+rust (ubuntu-22.04, 1)${t}completed${t}success
+rust (ubuntu-22.04, 2)${t}completed${t}success
+rust (windows-latest, 1)${t}completed${t}success
+rust (windows-latest, 2)${t}completed${t}failure
+EOF2
+SECURITY=true BOTH_OS_FAMILIES=rust expect "security: a failed shard fails its OS" 1 rust <<EOF2
+rust (ubuntu-22.04, 1)${t}completed${t}success
+rust (ubuntu-22.04, 2)${t}completed${t}success
+rust (windows-latest, 1)${t}completed${t}success
+rust (windows-latest, 2)${t}completed${t}cancelled
+EOF2
 expect "a skipped family is not green" 1 rust <<EOF2
 rust${t}completed${t}skipped
 EOF2
