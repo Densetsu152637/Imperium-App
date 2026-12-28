@@ -53,7 +53,7 @@ jobs:
       protocol: ${{ steps.train.outputs.protocol }}
       windows: ${{ steps.train.outputs.full == 'true' || steps.detect.outputs.windows == 'true' }}
       # `lint` runs before the test jobs on an ordinary pull request and a train push. On a release
-      # or main run it is skipped, so no test job waits for it, and `clippy` does Linux too.
+      # or main run it does nothing, so no test job waits for it, and `clippy` does Linux too.
       lint_first: ${{ (github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) || (github.event_name == 'pull_request' && (github.event.pull_request.draft == true || (steps.train.outputs.full != 'true' && github.base_ref != 'main'))) }}
       # The OS legs of `rust` and `limits`, and of `clippy` (Linux there only when `lint` does not run).
       # macOS runs on every one and blocks nothing; Windows where the paths or the label call for it.
@@ -169,22 +169,29 @@ jobs:
   # Rust format and clippy fail fast before the test legs start.
   lint:
     needs: detect
-    if: needs.detect.outputs.lint_first == 'true' && needs.detect.outputs.rust == 'true' && needs.detect.outputs.code == 'true'
+    if: (github.event_name == 'pull_request' || needs.detect.outputs.train_push == 'true') && needs.detect.outputs.rust == 'true' && needs.detect.outputs.code == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     # Evidence for the gate that the protocol step below ran and passed.
     outputs:
       protocol: ${{ steps.protocol.outputs.passed }}
+    # On a release or main run (`lint_first` false) every step is skipped: the job succeeds at once,
+    # so no test job waits, and the `clippy` job does Linux too. It is not skipped as a whole, which
+    # would read as a failed check to the per-OS verdicts (ci-os-verdict.sh).
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.detect.outputs.lint_first == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+      - if: needs.detect.outputs.lint_first == 'true'
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.99.1
           components: rustfmt, clippy
-      - run: bash scripts/ci/install-linux-deps.sh
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - if: needs.detect.outputs.lint_first == 'true'
+        run: bash scripts/ci/install-linux-deps.sh
+      - if: needs.detect.outputs.lint_first == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: lint
           # Only experimental and main write the cache; a pull request restores it (the repository's
@@ -192,9 +199,11 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/experimental' || github.ref == 'refs/heads/main' }}
       # No disk cleanup here: clippy writes no test binaries. The log shows what is left after the
       # cache is restored and again after the build.
-      - run: df -h /
-      - run: bash scripts/check-rust.sh lint
-      - if: ${{ !cancelled() }}
+      - if: needs.detect.outputs.lint_first == 'true'
+        run: df -h /
+      - if: needs.detect.outputs.lint_first == 'true'
+        run: bash scripts/check-rust.sh lint
+      - if: ${{ !cancelled() && needs.detect.outputs.lint_first == 'true' }}
         run: df -h /
       # A pull request into a release train that touches Rust code or the generated protocol
       # types: imperium-protocol's tests rewrite them, and any difference fails. A step of this job
@@ -202,7 +211,7 @@ jobs:
       # gives the test build little to reuse.
       - name: Protocol types are up to date
         id: protocol
-        if: needs.detect.outputs.protocol == 'true'
+        if: ${{ needs.detect.outputs.protocol == 'true' && needs.detect.outputs.lint_first == 'true' }}
         run: |
           bash scripts/check-rust.sh protocol
           echo 'passed=true' >> "$GITHUB_OUTPUT"

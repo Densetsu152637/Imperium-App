@@ -273,9 +273,9 @@ replaces the draft's. The bundle check does not run on drafts either.
 `cargo fmt --check` package by package, since one command for the whole workspace is too long for
 Windows, and clippy on Linux) runs first; `clippy`, `rust`, `limits` and `script-worker` wait for it,
 so a lint failure is reported in minutes and the long legs are skipped. On a release or main run (a
-release train's own pull request, a pull request into `main`, the main merge queue) `lint` is
-skipped and nothing waits (`detect`'s `lint_first`). The `clippy` job runs the same script beside the
-tests on the OS legs `lint` does not cover: Windows and macOS, and Linux too when `lint` is skipped.
+release train's own pull request, a pull request into `main`) `lint` skips all its steps and succeeds
+at once, so nothing waits (`detect`'s `lint_first`). The `clippy` job runs the same script beside the
+tests on the OS legs `lint` does not cover: Windows and macOS, and Linux too when `lint` does nothing.
 The `rust` job runs neither check again (`IMPERIUM_SKIP_LINT`). On a pull request into
 `experimental` the `clippy` legs are informational, except that a `security` pull request requires
 the Windows leg and a release train's own pull request the Linux and Windows legs.
@@ -374,7 +374,7 @@ another platform. The updater does not read the markers yet (a later node).
 | `docs`      | Always               | markdownlint, relative-link check, and a report of lines of code (below) |
 | `workflows` | Always               | actionlint; the publish scripts' tests (`test-experimental-{publish,prepare,report}.sh`) on merge groups, nightly runs and pull requests that change `scripts/ci/` or `.github/workflows/` |
 | `lint`      | Pull requests, `Cargo.toml` exists | Fast-fail stage: `check-rust.sh lint` (fmt and clippy `-D warnings`) on Linux, before the long test legs, which wait for it; also runs on drafts |
-| `clippy`    | `Cargo.toml` exists | Format and clippy (`-D warnings`) on the OS legs `lint` does not cover: Windows and macOS, plus Linux on a release or main run, where `lint` is skipped |
+| `clippy`    | `Cargo.toml` exists | Format and clippy (`-D warnings`) on the OS legs `lint` does not cover: Windows and macOS, plus Linux on a release or main run, where `lint` does nothing |
 | `snapshots` | `Cargo.toml` exists | `check-rust.sh snapshots` on Linux: the checked-in exports (protocol types, tool schemas, method names, command-line help) against what the tests write, beside the tests so it reports early. It gates on every pull request that runs the tests |
 | `rust`      | `Cargo.toml` exists  | Tests on Linux, Windows, macOS (a pull request into `experimental`: Linux and macOS, plus Windows when OS-specific code or the `security` label is involved; macOS reports only) |
 | `deny`      | `Cargo.toml` exists  | `cargo deny check` (advisories, licences, sources; `deny.toml`) and the Monty pin check (`scripts/ci/check-monty-pin.sh`) |
