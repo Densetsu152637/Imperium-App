@@ -463,6 +463,18 @@ pub fn claim_problems(paths: [Untrusted<Str>], commits: [CommitCheck], unchecked
   list.take(problems, MAX_PROBLEMS)
 }
 
+test "only the two fixed git probes of a hex id pass git_probe" {
+  assert(git_probe("git cat-file -t 0123abc"), "the type probe")
+  assert(git_probe("git -c core.quotePath=false diff-tree --root --no-commit-id --name-only -r -m 0123abc"), "the files probe")
+  assert(not git_probe("git cat-file -t 0123abc; rm -rf ."), "a command after the id")
+  assert(not git_probe("git cat-file -t 0123abc\nrm -rf ."), "a second line")
+  assert(not git_probe("git cat-file -t main"), "a name that is no hex id")
+  assert(not git_probe("git cat-file -t 012abc"), "too short")
+  assert(not git_probe("git cat-file -t 0123456789012345678901234567890123456789a"), "too long")
+  assert(not git_probe("git cat-file -p 0123abc"), "another command")
+  assert(not git_probe("git -c core.quotePath=false diff-tree --root --no-commit-id --name-only -r -m 0123abc --output=x"), "one more argument")
+}
+
 test "a claimed path matches the same file, a fuller path of it and its folder" {
   assert(same_path("src/a.rs", "src/a.rs"), "the same path")
   assert(same_path(".\\src\\a.rs", "src/a.rs"), "other separators")

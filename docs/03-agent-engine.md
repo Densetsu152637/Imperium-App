@@ -2728,6 +2728,27 @@ loop, whatever the root agent runs.
   reaching the dispatcher, and the headless
   twins of writer subagents.
 
+## What the engine still decides for Emperor
+
+Emperor declares no hook, so the engine's defaults hold. Its two `obligation`s
+([harnesses](../harnesses/README.md)) add no decision to the engine. Paths are under
+`crates/`.
+
+| Hard-coded for Emperor | Where | Outcome |
+|---|---|---|
+| When to compact | `imperium-engine/src/agent/compaction.rs` | Stays as the default: ENGINE-DELEGATE-2 opened it to `hook_compact`, which Emperor does not declare |
+| Subagent spawn and model | `imperium-engine/src/agent/delegation/spawn.rs` | Stays as the default: ENGINE-DELEGATE-3 opened it to a hook Emperor does not declare |
+| Review and retry of a report | `imperium-engine/src/agent/delegation/retry.rs` | Stays as the default: ENGINE-DELEGATE-4 opened it to a hook Emperor does not declare |
+| Tools offered to an agent | `imperium-engine/src/agent/profile_gate.rs` | Stays as the default: ENGINE-DELEGATE-5 opened it to a hook that can only narrow |
+| Permissions and safety floor | `imperium-engine/src/agent/tools.rs`, `imperium-engine/src/ratio/gate.rs` | Stays: no profile may widen what the user allows |
+| Wallet and token budgets | `imperium-engine/src/agent/delegation.rs` | Stays: spending limits are the user's |
+| Loop guard | `imperium-engine/src/loop_guard.rs` | Stays: it must hold however a harness behaves |
+| Escalation takeover | `imperium-engine/src/agent/delegation/takeover.rs` | Stays: configuration picks the profile that takes over |
+| Package lookup, trust and the built-in profile | `imperium-core/src/harnesses.rs`, `imperium-extensions/src/agents.rs` | Stays: it decides which code runs at all |
+| `mcp-serve` runs `emperor` unless told otherwise | `imperium-cli/src/mcp_serve/profile.rs` | Stays: a default the user can change |
+| The change list `turn.changes`, which Emperor reads | `imperium-engine/src/ratio/gate.rs` | Stays: host interface, not policy |
+| The report headings Emperor matches, and the engine tool names it lists | `imperium-engine/src/agent/delegation/chunks.rs` | Stays: host interface, not policy |
+
 ## Harnesses a model writes (implemented in part)
 
 RatioHost stage 10, without its environment area. Off by default: with `ratio.authored.enabled = true` in the
