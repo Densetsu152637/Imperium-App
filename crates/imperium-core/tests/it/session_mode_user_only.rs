@@ -50,12 +50,12 @@ async fn a_sessions_mode_is_for_the_user_alone() {
     )
     .await
     .unwrap();
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let created = call(&mut connection, "session.create", json!({}))
         .await
         .unwrap();
     let id = created["session_id"].as_str().unwrap().to_owned();
-    imperium_core::treat_every_caller_as_the_user_for_tests(false);
+    state.treat_every_caller_as_the_user_for_tests(false);
 
     let refused = call(
         &mut connection,

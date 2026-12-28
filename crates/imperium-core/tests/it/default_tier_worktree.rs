@@ -80,7 +80,7 @@ async fn a_worktree_session_commits_on_the_default_tier() {
     state.resolve_isolation_default(imperium_tools::probe_os_tier);
     assert_eq!(state.settings().isolation.tier, "os");
 
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(&state));
     call(
         &mut connection,

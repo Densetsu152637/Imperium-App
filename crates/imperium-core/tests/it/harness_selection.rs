@@ -28,7 +28,7 @@ fn daemon_with_secrets(
 }
 
 fn connect(state: &Arc<DaemonState>) -> Connection {
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(state));
     let frame = json!({"jsonrpc": "2.0", "id": 1, "method": "system.handshake", "params":
         {"client": {"name": "test", "version": "0"}, "protocol": {"major": 0, "minor": 103}}});

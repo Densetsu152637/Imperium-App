@@ -505,7 +505,6 @@ async fn a_far_side_killed_between_any_two_steps_goes_on_from_there() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_remote_caller_settles_nothing_on_a_server() {
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
     let there = tempfile::tempdir().unwrap();
     secret_file(
         &there.path().join("secrets"),
@@ -518,6 +517,7 @@ async fn a_remote_caller_settles_nothing_on_a_server() {
         true,
         "[remote.tls]\nlisten = \"127.0.0.1:0\"",
     );
+    state.treat_every_caller_as_the_user_for_tests(true);
     let listener = remote_tls::start(&state)
         .await
         .unwrap()

@@ -162,7 +162,7 @@ pub(crate) fn immediate_value_id_1(
 /// Connect as the local test user and require a successful handshake with the given minor version.
 pub(crate) fn user_connection(state: &Arc<DaemonState>, minor: u32) -> Connection {
     // In these fixtures every caller stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(state));
     immediate_value(
         &mut connection,

@@ -139,7 +139,7 @@ fn daemon(config: &str, key: Option<&str>) -> Daemon {
             .unwrap();
     }
     let state = DaemonState::with_secrets(paths, settings, None, secrets.clone());
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(&state));
     call(
         &mut connection,

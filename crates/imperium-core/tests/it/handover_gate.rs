@@ -20,13 +20,13 @@ async fn refusal(connection: &mut Connection, method: &str, params: Value) -> St
 
 #[tokio::test]
 async fn hand_overs_are_refused_unless_the_file_turned_them_on() {
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
     let home = tempfile::tempdir().unwrap();
     let paths = imperium_config::Paths::under(home.path());
     let loaded =
         imperium_config::load(&paths, None, std::iter::empty::<(String, String)>()).unwrap();
     let state = DaemonState::new(paths, loaded.settings().unwrap(), None);
     state.remember_config(&loaded);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(&state));
     crate::common::rpc::response_20(
         &mut connection,
