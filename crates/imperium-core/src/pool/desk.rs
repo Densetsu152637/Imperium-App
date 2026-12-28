@@ -123,37 +123,31 @@ fn sessions_of(
         }
         ToSession::Request {
             id,
-            request: PoolRequest::SessionStart(start),
+            request,
             out,
             heard,
-        } => {
-            let attach = Attach { id, out, heard };
-            let (daemon, pool) = (Weak::clone(&daemon), Arc::clone(&pool));
-            let (peer, slots) = (peer.clone(), Arc::clone(&slots));
-            // Noted here, in the order the frames came, so a later cancel is not lost.
-            let preparing = pool.sessions.prepare(&peer, &start.task_id, start.epoch);
-            tokio::spawn(async move {
-                let _preparing = preparing;
-                let out = attach.out.clone();
-                if let Err(error) = begin(daemon, pool, peer, slots, start, attach).await {
-                    let _ = out.send(json!({REPLY: {"id": id, "error": error}}));
-                }
-            });
-        }
-        ToSession::Request {
-            id,
-            request: PoolRequest::SessionCancel(task),
-            out,
-            ..
-        } => {
-            pool.sessions.cancel(&peer, &task.task_id);
-            let _ = out.send(json!({REPLY: {"id": id, "result": {}}}));
-        }
-        ToSession::Request {
-            request: PoolRequest::Forget(task),
-            ..
-        } => pool.sessions.forget(&peer, &task),
-        ToSession::Request { .. } => {}
+        } => match *request {
+            PoolRequest::SessionStart(start) => {
+                let attach = Attach { id, out, heard };
+                let (daemon, pool) = (Weak::clone(&daemon), Arc::clone(&pool));
+                let (peer, slots) = (peer.clone(), Arc::clone(&slots));
+                // Noted here, in the order the frames came, so a later cancel is not lost.
+                let preparing = pool.sessions.prepare(&peer, &start.task_id, start.epoch);
+                tokio::spawn(async move {
+                    let _preparing = preparing;
+                    let out = attach.out.clone();
+                    if let Err(error) = begin(daemon, pool, peer, slots, start, attach).await {
+                        let _ = out.send(json!({REPLY: {"id": id, "error": error}}));
+                    }
+                });
+            }
+            PoolRequest::SessionCancel(task) => {
+                pool.sessions.cancel(&peer, &task.task_id);
+                let _ = out.send(json!({REPLY: {"id": id, "result": {}}}));
+            }
+            PoolRequest::Forget(task) => pool.sessions.forget(&peer, &task),
+            _ => {}
+        },
     })
 }
 

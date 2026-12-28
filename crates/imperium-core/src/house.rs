@@ -57,7 +57,7 @@ fn chosen<'a>(
                 ),
                 None => vec!["Local models are off.".to_string()],
             },
-            reason: *reason,
+            reason,
         }),
         None => catalogue.choose(
             dir,

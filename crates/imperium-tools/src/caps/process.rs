@@ -1,5 +1,7 @@
 //! Running a capped command to completion or supervising its process for an owner.
 
+use std::sync::PoisonError;
+
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::*;

@@ -2,6 +2,7 @@
 //! judges its work and its question goes to the dispatcher. A fake endpoint plays the root, the
 //! subagent it delegates to and the critic.
 
+use crate::common;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

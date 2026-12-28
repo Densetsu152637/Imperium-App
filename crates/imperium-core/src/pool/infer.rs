@@ -121,7 +121,7 @@ pub(super) enum ToSession {
     /// A session start or cancel, or a forget, under this request id.
     Request {
         id: u64,
-        request: PoolRequest,
+        request: Box<PoolRequest>,
         out: mpsc::UnboundedSender<Value>,
         heard: Arc<Mutex<Instant>>,
     },
@@ -185,7 +185,7 @@ impl Calls {
         if let Some(sessions) = &self.sessions {
             sessions(ToSession::Request {
                 id,
-                request,
+                request: Box::new(request),
                 out: self.out.clone(),
                 heard: Arc::clone(&self.heard),
             });

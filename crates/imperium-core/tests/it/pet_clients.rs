@@ -352,7 +352,7 @@ fn daemon_with_behaviour(home: &tempfile::TempDir, wasm: &[u8], setting: &str) -
         "#,
         packages.replace('\\', "/")
     );
-    let settings = common::config::settings(config);
+    let settings = crate::common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home.path()), settings, None)
 }
 

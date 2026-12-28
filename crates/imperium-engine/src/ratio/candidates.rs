@@ -544,8 +544,8 @@ fn propose(
         id,
         Checked {
             package: candidate.name().to_owned(),
-            base_closure: candidate.base_closure_hash().map(hex),
-            source_hash: candidate.source_hash().map(hex),
+            base_closure: candidate.base_closure_hash().map(|hash| hex(&hash)),
+            source_hash: candidate.source_hash().map(|hash| hex(&hash)),
         },
     ))
 }

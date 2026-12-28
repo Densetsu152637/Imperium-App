@@ -2,6 +2,7 @@
 //! spent takeover into a resumed session and into a branch, and the engine records what a critic
 //! found whether or not anyone repeats it. A fake endpoint plays the root and its subagents.
 
+use crate::common;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

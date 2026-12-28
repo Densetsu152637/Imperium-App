@@ -247,7 +247,7 @@ mod tests {
                 format!("{method} is not available in this build")
             );
         }
-        let Outcome::Success(status) = send(3, PoolStatus::NAME, json!({})) else {
+        let Outcome::Result(status) = send(3, PoolStatus::NAME, json!({})) else {
             panic!("pool.status was refused");
         };
         assert!(status.get("relay").is_none(), "{status}");

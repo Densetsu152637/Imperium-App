@@ -509,7 +509,8 @@ fn confirmation(session_id: &str, preview: &Value) -> Value {
 
 /// Why an import was refused.
 async fn import_refusal(connection: &mut Connection, params: Value) -> String {
-    let handled = common::rpc::request(connection, 4, "session.browser_cookie_import", params);
+    let handled =
+        crate::common::rpc::request(connection, 4, "session.browser_cookie_import", params);
     let response: Response = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(90), deferred)

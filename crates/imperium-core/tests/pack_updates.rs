@@ -200,7 +200,7 @@ async fn accept_of_another_hash_changes_nothing() {
             .await
             .unwrap_err();
         assert!(refused.contains("nothing was changed"), "{hash}: {refused}");
-        assert_eq!(f.pins(), [first.clone()]);
+        assert_eq!(f.pins(), std::slice::from_ref(&first));
     }
     let row = f.ok("packs.list", json!({})).await;
     assert_eq!(row[0]["pending"]["hash"], json!(second), "still waiting");
@@ -219,7 +219,7 @@ async fn a_loosening_update_needs_its_own_confirmation() {
             refused.contains("may loosen") && refused.contains("nothing was changed"),
             "{refused}"
         );
-        assert_eq!(f.pins(), [first.clone()]);
+        assert_eq!(f.pins(), std::slice::from_ref(&first));
     }
     let row = f
         .ok(

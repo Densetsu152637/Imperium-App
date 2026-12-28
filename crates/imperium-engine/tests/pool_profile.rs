@@ -33,10 +33,13 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The profile (name and hash) and the tape of one ask.
+type Ask = (Option<(String, String)>, Option<String>);
+
 /// What the engine asked of the pool, and the tape as it was kept just before the task ended.
 #[derive(Debug, Default)]
 struct Seen {
-    asks: Vec<(Option<(String, String)>, Option<String>)>,
+    asks: Vec<Ask>,
     tape: Option<String>,
 }
 

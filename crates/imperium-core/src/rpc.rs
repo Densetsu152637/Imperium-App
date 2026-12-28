@@ -160,7 +160,6 @@ use imperium_protocol::workspaces::{
 };
 
 mod access;
-pub(crate) use access::not_built;
 mod agent_files;
 #[cfg(test)]
 mod caller_key_tests;

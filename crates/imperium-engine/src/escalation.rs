@@ -562,12 +562,6 @@ impl Escalation {
             .clone();
         Some((takeover, profile))
     }
-
-    /// Whether `task`'s lineage has been taken over.
-    #[cfg(test)]
-    pub(crate) fn taken_over(&self, task: &str) -> bool {
-        self.lock().taken.contains(&self.lineage(task))
-    }
 }
 
 /// See [`Escalation::lineage`]. A task the store does not know is its own lineage.
