@@ -110,6 +110,8 @@ test("changing the level keeps the reading position, and a subagent's view follo
   const read = session.getByText("Finding 20 of the audit.");
   await read.evaluate((element) => element.scrollIntoView({ block: "start" }));
   await expect(read).toBeInViewport();
+  // The browser's own scroll anchoring would hold the place by itself, and WebKit has none.
+  await page.addStyleTag({ content: "* { overflow-anchor: none !important; }" });
   const top = (await read.boundingBox())!.y;
   await page.keyboard.press("Control+o");
   await expect(session.getByText("Session output: Thinking")).toHaveCount(1);

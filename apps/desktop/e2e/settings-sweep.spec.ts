@@ -265,7 +265,9 @@ test.describe("forced colours, reduced motion and scale 1.5", () => {
           settings.locator(chosen ? ".settings-nav-item.active" : ".settings-nav-item:not(.active)").first().evaluate((element) => {
             const style = getComputedStyle(element);
             const before = getComputedStyle(element, "::before");
-            return [style.backgroundColor, style.borderTopColor, style.borderLeftColor, style.outlineStyle === "none" ? "" : style.outlineColor, style.boxShadow, before.content, before.backgroundColor].join("|");
+            // Only what forced colours draw: they paint a soft background as the canvas and drop
+            // shadows, and the outline is the focus ring, which the chosen entry holds here.
+            return [style.borderTopColor, style.borderLeftColor, before.content, before.backgroundColor].join("|");
           });
         expect(await paint(true), `forced: ${label} is marked in the sidebar`).not.toBe(await paint(false));
         await expect
