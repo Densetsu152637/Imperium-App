@@ -10,6 +10,11 @@ name="imperium-$id"
 stage="dist/stage/$name"
 mkdir -p "$stage"
 
+# Everything released for Linux, the server image included, starts on the oldest supported glibc.
+if [ -n "${CI:-}" ] && [[ "${targets[0]}" == *-linux-gnu ]]; then
+  bash "$(dirname "$0")/check-glibc-baseline.sh"
+fi
+
 for t in "${targets[@]}"; do
   cargo build --release --locked -p imperium-cli -p imperium-core -p imperium-script-worker --target "$t"
 done

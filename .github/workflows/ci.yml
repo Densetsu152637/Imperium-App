@@ -69,6 +69,7 @@ jobs:
           bash scripts/ci/test-check-nsis-hooks.sh
           bash scripts/ci/test-failed-jobs.sh
           bash scripts/ci/test-build-matrix.sh
+          bash scripts/ci/test-check-glibc-baseline.sh
           bash scripts/ci/test-check-protocol.sh
           bash scripts/ci/test-kani-guard.sh
           bash scripts/ci/test-check-cloud-hosts.sh
@@ -444,8 +445,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The release's own builders (build-matrix.sh), never `ubuntu-latest`: that label moves to
+          # a new Ubuntu whose glibc is newer than the image's (check-glibc-baseline.sh).
           - arch: amd64
-            runner: ubuntu-latest
+            runner: ubuntu-22.04
             platform: linux-x64
             rust_target: x86_64-unknown-linux-gnu
           - arch: arm64
@@ -483,6 +486,8 @@ jobs:
       - run: bash scripts/ci/install-linux-deps.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # Objects compiled on one Ubuntu are never linked on another.
+          key: ${{ matrix.runner }}
           # Only experimental and main write the cache; a pull request restores it (the repository's
           # cache quota is shared, and a pull request's own caches evict the ones every run reads).
           save-if: ${{ github.ref == 'refs/heads/experimental' || github.ref == 'refs/heads/main' }}

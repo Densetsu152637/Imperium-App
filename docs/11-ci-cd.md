@@ -870,7 +870,9 @@ Losing the key means installed apps can no longer update, so keep a copy outside
   (`scripts/ci/test-installer-path.ps1`). The Fedora smoke test leaves out weak dependencies.
   It retries DNF repository and dependency download failures up to twice and reports other
   install failures immediately.
-- Linux builds use Ubuntu 22.04 for an older glibc baseline.
+- Linux builds use Ubuntu 22.04 for an older glibc baseline (2.35), and so does the `server` job, which packages
+  the same archives. `scripts/ci/check-glibc-baseline.sh` stops `package-cli.sh` in CI before it compiles when
+  the builder's glibc is newer. The server image's Debian base, pinned by digest, has a newer one.
 - The deb and rpm install polkit's action for plugin approvals' presence check
   (`/usr/share/polkit-1/actions/org.imperium.plugins.approve.policy`, from
   `apps/desktop/src-tauri/linux/`); `scripts/ci/check-linux-packages.sh` fails the Linux bundle job
