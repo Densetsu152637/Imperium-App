@@ -1507,6 +1507,7 @@ mod tests {
     use crate::browser::host::FirstPage;
     use crate::browser::service::{BrowserConfig, BrowserService, ProfileMode};
     use crate::browser::testing::{LISTENING, Reply, Seen, answering, mock_pipe};
+    use crate::browser::tools::BrowserSetup;
 
     use axum::Router;
     use axum::routing::get;
@@ -2119,5 +2120,225 @@ mod tests {
         assert!(browser.last_download().is_none());
         // Told once.
         assert!(browser.notices().await.is_empty());
+    }
+
+    /// 2100-01-01 in seconds since 1970.
+    const LATER: i64 = 4_102_444_800;
+    const COOKIE: &str = "SENTINEL-imported-value-9c2e";
+
+    /// A made-up user folder with one Firefox profile that has one cookie of `example.com`.
+    fn firefox_home() -> tempfile::TempDir {
+        let home = tempfile::tempdir().unwrap();
+        let root = if cfg!(windows) {
+            "AppData/Roaming/Mozilla/Firefox"
+        } else if cfg!(target_os = "macos") {
+            "Library/Application Support/Firefox"
+        } else {
+            ".mozilla/firefox"
+        };
+        let root = home.path().join(root);
+        let profile = root.join("p1");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(
+            root.join("profiles.ini"),
+            "[Profile0]\nName=default\nIsRelative=1\nPath=p1\n",
+        )
+        .unwrap();
+        let store = rusqlite::Connection::open(profile.join("cookies.sqlite")).unwrap();
+        store
+            .execute_batch(&format!(
+                "PRAGMA user_version = 12;
+                 CREATE TABLE moz_cookies(originAttributes TEXT NOT NULL DEFAULT '', name TEXT,
+                     value TEXT, host TEXT, path TEXT, expiry INTEGER, isSecure INTEGER,
+                     isHttpOnly INTEGER, sameSite INTEGER);
+                 INSERT INTO moz_cookies VALUES
+                     ('', 'sid', '{COOKIE}', 'example.com', '/', {LATER}, 1, 1, 0);"
+            ))
+            .unwrap();
+        home
+    }
+
+    /// The parameters of every `Storage.setCookies` the stand-in was sent.
+    type Sets = Arc<std::sync::Mutex<Vec<Value>>>;
+
+    /// A session's browser, signed in to nothing, that has `home`'s profiles to import from.
+    async fn importing(
+        home: &std::path::Path,
+        refuse: bool,
+    ) -> (
+        BrowserSetup,
+        String,
+        Sets,
+        tempfile::TempDir,
+        tempfile::TempDir,
+    ) {
+        let data = tempfile::tempdir().unwrap();
+        let service = BrowserService::new(BrowserConfig::new(
+            "no-browser".into(),
+            data.path().to_path_buf(),
+            true,
+        ));
+        let setup = service.session("s1", ProfileMode::Shared);
+        setup.set_import_home_for_tests(home);
+        let sets = Sets::default();
+        let noted = Arc::clone(&sets);
+        let (browser, log, _) = mock_browser("", false, move |command| {
+            if command["method"] != "Storage.setCookies" {
+                return answering(command);
+            }
+            noted.lock().unwrap().push(command["params"].clone());
+            if refuse {
+                Reply::Refuse("SENTINEL-imported-value-9c2e is not a cookie")
+            } else {
+                Reply::Answer(json!({}))
+            }
+        });
+        *setup.instance.lock().await = Some(browser);
+        let source = setup.import_sources()[0].id().to_string();
+        (setup, source, sets, data, log)
+    }
+
+    /// The import the user confirms after `preview`.
+    async fn confirm(
+        setup: &BrowserSetup,
+        data: &std::path::Path,
+        preview: &crate::browser::cookies::ImportPreview,
+        own_profile: bool,
+    ) -> Result<crate::browser::cookies::Imported, String> {
+        setup
+            .import_cookies(
+                data,
+                &preview.id,
+                &preview.site,
+                &preview.source,
+                preview.count,
+                own_profile,
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn an_import_sets_the_sites_cookies_in_the_browser_and_marks_it_signed_in() {
+        let home = firefox_home();
+        let (setup, source, sets, data, _log) = importing(home.path(), false).await;
+        let preview = setup
+            .preview_import(data.path(), "example.com", &source)
+            .await
+            .unwrap();
+        assert_eq!((preview.count, preview.target), (1, ProfileMode::Shared));
+        assert!(sets.lock().unwrap().is_empty(), "a preview sets nothing");
+        assert!(!setup.is_signed_in());
+        let done = confirm(&setup, data.path(), &preview, false).await.unwrap();
+        assert_eq!((done.imported, done.site.as_str()), (1, "example.com"));
+        assert!(!format!("{preview:?}{done:?}").contains(COOKIE));
+        let sets = sets.lock().unwrap();
+        assert_eq!(sets.len(), 1);
+        assert_eq!(sets[0]["cookies"][0]["name"], "sid");
+        assert_eq!(sets[0]["cookies"][0]["value"], COOKIE);
+        assert!(setup.is_signed_in());
+    }
+
+    #[tokio::test]
+    async fn an_import_is_refused_for_a_session_whose_cookies_are_off() {
+        let home = firefox_home();
+        let (setup, source, sets, data, _log) = importing(home.path(), false).await;
+        let preview = setup
+            .preview_import(data.path(), "example.com", &source)
+            .await
+            .unwrap();
+        // Turned off after the user was shown the preview.
+        setup.set_opted_out();
+        let refused = confirm(&setup, data.path(), &preview, true)
+            .await
+            .unwrap_err();
+        assert!(refused.contains("cookies are off"), "{refused}");
+        let refused = setup
+            .preview_import(data.path(), "example.com", &source)
+            .await
+            .unwrap_err();
+        assert!(refused.contains("cookies are off"), "{refused}");
+        assert!(sets.lock().unwrap().is_empty());
+        assert!(!setup.is_signed_in());
+    }
+
+    #[tokio::test]
+    async fn an_import_into_the_sessions_own_profile_never_goes_to_the_shared_one() {
+        let home = firefox_home();
+        let (setup, source, sets, data, _log) = importing(home.path(), false).await;
+        let preview = setup
+            .preview_import(data.path(), "example.com", &source)
+            .await
+            .unwrap();
+        // The open browser is in the shared profile, so it is closed, and the one of the
+        // session's own cannot start here: nothing is set anywhere, and the session stays.
+        setup.cookies.started(ProfileMode::Shared);
+        assert!(confirm(&setup, data.path(), &preview, true).await.is_err());
+        assert!(sets.lock().unwrap().is_empty());
+        assert!(setup.instance.lock().await.is_none());
+        assert_eq!(setup.next_mode(), ProfileMode::Shared);
+    }
+
+    /// Answers `PerSession` while the browser's lock is free, which it is until the source was
+    /// read, and `after` once the import holds it.
+    #[derive(Debug)]
+    struct ChangedWhileReading {
+        instance: Arc<tokio::sync::Mutex<Option<Browser>>>,
+        after: ProfileMode,
+    }
+
+    impl crate::browser::cookies::BrowserPolicy for ChangedWhileReading {
+        fn mode(&self) -> ProfileMode {
+            match self.instance.try_lock() {
+                Ok(_) => ProfileMode::PerSession,
+                Err(_) => self.after,
+            }
+        }
+        fn unattended_turn(&self) -> bool {
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn an_import_is_refused_when_the_profile_setting_changes_while_the_source_is_read() {
+        for (after, own_profile, reason) in [
+            (ProfileMode::Shared, false, "previewed"),
+            (ProfileMode::Off, false, "cookies are off"),
+            (ProfileMode::Off, true, "cookies are off"),
+        ] {
+            let home = firefox_home();
+            let (setup, source, sets, data, _log) = importing(home.path(), false).await;
+            let policy = ChangedWhileReading {
+                instance: Arc::clone(&setup.instance),
+                after,
+            };
+            let setup = setup.with_policy(Arc::new(policy));
+            let preview = setup
+                .preview_import(data.path(), "example.com", &source)
+                .await
+                .unwrap();
+            assert_eq!(preview.target, ProfileMode::PerSession);
+            let refused = confirm(&setup, data.path(), &preview, own_profile)
+                .await
+                .unwrap_err();
+            assert!(refused.contains(reason), "{after:?}: {refused}");
+            assert!(sets.lock().unwrap().is_empty(), "{after:?}");
+            assert!(setup.instance.lock().await.is_some(), "{after:?}");
+            assert!(!setup.is_signed_in());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_browser_that_refuses_the_cookies_is_not_quoted() {
+        let home = firefox_home();
+        let (setup, source, _sets, data, _log) = importing(home.path(), true).await;
+        let preview = setup
+            .preview_import(data.path(), "example.com", &source)
+            .await
+            .unwrap();
+        let refused = confirm(&setup, data.path(), &preview, false)
+            .await
+            .unwrap_err();
+        assert!(!refused.contains(COOKIE), "{refused}");
+        assert!(!setup.is_signed_in());
     }
 }

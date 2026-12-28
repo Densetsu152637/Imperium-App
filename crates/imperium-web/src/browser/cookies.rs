@@ -1,15 +1,20 @@
 //! Which cookies a session's browser sees: the profile it starts in, the user's per-session
-//! opt-out, turns nobody typed, and what the Browser panel is told about sign-ins.
+//! opt-out, turns nobody typed, what the Browser panel is told about sign-ins, and the user's
+//! confirmed import of one site's cookies from another browser ([`super::import`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::MutexGuard;
 use std::sync::PoisonError;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use reqwest::header::HeaderValue;
 use serde_json::{Value, json};
 use url::Url;
 
+use super::import::{self, Importer, Profile, Site};
 use super::service::ProfileMode;
 use super::session::Browser;
 use super::tools::BrowserSetup;
@@ -27,12 +32,94 @@ pub const SIGNED_IN_REFUSED: &str = "the browser's saved sign-ins are not availa
     nobody typed (a scheduled, background or report turn), so browser tools are refused; carry \
     on without the browser";
 
+/// How long what the user was shown can still be confirmed.
+const PREVIEW_LIFETIME: Duration = Duration::from_secs(120);
+
 #[derive(Debug, Default)]
 pub(super) struct CookieState {
     opted_out: AtomicBool,
     signed_in: AtomicBool,
+    /// The user moved this session to a profile of its own for an import. Kept while the
+    /// daemon runs.
+    own_profile: AtomicBool,
     /// The profile the current browser was started in.
     opened: Mutex<Option<ProfileMode>>,
+    /// The one import offer of this session: a new preview replaces it, an import takes it.
+    offer: Mutex<Option<Offer>>,
+    /// Stands for the user's home folder in tests.
+    home: Mutex<Option<PathBuf>>,
+}
+
+#[derive(Debug)]
+struct Offer {
+    preview: ImportPreview,
+    made: Instant,
+}
+
+/// What an import would do, as the user is shown it: the only thing an import can then name.
+/// Counts and names only, never a cookie.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportPreview {
+    pub id: String,
+    /// The site's host, as [`Site`] reads what the user typed.
+    pub site: String,
+    /// The source profile's [`Profile::id`].
+    pub source: String,
+    /// Cookies that can be tried.
+    pub count: usize,
+    /// Cookies left out, by reason.
+    pub skipped: BTreeMap<&'static str, usize>,
+    /// The profile they would go to.
+    pub target: ProfileMode,
+}
+
+/// What an import did. Counts and the site only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Imported {
+    pub site: String,
+    pub imported: usize,
+    pub skipped: BTreeMap<&'static str, usize>,
+    pub target: ProfileMode,
+}
+
+const OFF_REFUSED: &str = "this session's browser keeps no saved sign-ins (cookies are off for \
+    it), so nothing can be imported";
+const PREVIEW_REFUSED: &str = "the import was not previewed for this session, or the preview \
+    was used or is too old: look at the site again";
+const CHANGED_REFUSED: &str = "the site, source profile, count or target is not what was \
+    previewed: look at the site again";
+
+fn reasons(skipped: &import::Skipped) -> BTreeMap<&'static str, usize> {
+    skipped
+        .iter()
+        .map(|(reason, count)| (reason.as_str(), *count))
+        .collect()
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn preview_id() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| "the system gave no random bytes".to_string())?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Runs a blocking read of another browser's store.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| "reading the other browser stopped".to_string())?
+}
+
+fn profile_of(profiles: Vec<Profile>, source: &str) -> Result<Profile, String> {
+    profiles
+        .into_iter()
+        .find(|profile| profile.id() == source)
+        .ok_or_else(|| "there is no such browser profile".to_string())
 }
 
 /// What the Browser panel shows about a session's cookies. Domain names only, never values.
@@ -67,9 +154,15 @@ impl BrowserSetup {
         if self.opted_out() {
             return ProfileMode::Off;
         }
-        self.policy
+        let mode = self
+            .policy
             .as_ref()
-            .map_or(self.mode, |policy| policy.mode())
+            .map_or(self.mode, |policy| policy.mode());
+        // A profile of its own never turns cookies on for a session that has them off.
+        if mode != ProfileMode::Off && self.cookies.own_profile.load(Ordering::SeqCst) {
+            return ProfileMode::PerSession;
+        }
+        mode
     }
 
     pub fn opted_out(&self) -> bool {
@@ -142,6 +235,181 @@ impl BrowserSetup {
         }
         self.service.end_session(&self.session_id, true).await;
         Ok(())
+    }
+
+    /// The other browsers' profiles an import can read from. Reads files: call it off the
+    /// async runtime.
+    pub fn import_sources(&self) -> Vec<Profile> {
+        match locked(&self.cookies.home).clone() {
+            Some(home) => import::list_profiles_in(import::System::current(), &home),
+            None => import::list_profiles(),
+        }
+    }
+
+    /// Counts what an import of `site` from `source` would bring, and remembers it as the one
+    /// thing the user can confirm. No value is read and no browser started. `copies` is the
+    /// browser data folder.
+    pub async fn preview_import(
+        &self,
+        copies: &Path,
+        site: &str,
+        source: &str,
+    ) -> Result<ImportPreview, String> {
+        // Whatever was offered before is withdrawn, also when this preview fails.
+        *locked(&self.cookies.offer) = None;
+        let target = self.next_mode();
+        if target == ProfileMode::Off {
+            return Err(OFF_REFUSED.into());
+        }
+        let site = Site::parse(site).map_err(|error| error.to_string())?;
+        let importer = Importer::new(copies);
+        let (counted, site) = (site.clone(), site.host().to_string());
+        let (this, wanted) = (self.clone(), source.to_string());
+        let counts = blocking(move || {
+            let profile = profile_of(this.import_sources(), &wanted)?;
+            importer
+                .count(&counted, &profile)
+                .map_err(|error| error.to_string())
+        })
+        .await?;
+        let preview = ImportPreview {
+            id: preview_id()?,
+            site,
+            source: source.to_string(),
+            count: counts.readable,
+            skipped: reasons(&counts.skipped),
+            target,
+        };
+        *locked(&self.cookies.offer) = Some(Offer {
+            preview: preview.clone(),
+            made: Instant::now(),
+        });
+        Ok(preview)
+    }
+
+    /// The offer `id` names, taken: one preview confirms one import.
+    fn take_offer(
+        &self,
+        id: &str,
+        site: &str,
+        source: &str,
+        count: usize,
+    ) -> Result<ImportPreview, String> {
+        let mut offer = locked(&self.cookies.offer);
+        if offer.as_ref().is_none_or(|offer| offer.preview.id != id) {
+            return Err(PREVIEW_REFUSED.into());
+        }
+        let Some(offer) = offer.take() else {
+            return Err(PREVIEW_REFUSED.into());
+        };
+        if offer.made.elapsed() > PREVIEW_LIFETIME {
+            return Err(PREVIEW_REFUSED.into());
+        }
+        let preview = offer.preview;
+        if preview.site != site || preview.source != source || preview.count != count {
+            return Err(CHANGED_REFUSED.into());
+        }
+        Ok(preview)
+    }
+
+    /// Imports what the user confirmed: reads the site's cookies from the source, sets them in
+    /// this session's browser and marks its context as signed in. `id`, `site`, `source` and
+    /// `count` are the preview's; `own_profile` sends them to a profile of this session's own
+    /// instead of the preview's target.
+    pub async fn import_cookies(
+        &self,
+        copies: &Path,
+        id: &str,
+        site: &str,
+        source: &str,
+        count: usize,
+        own_profile: bool,
+    ) -> Result<Imported, String> {
+        let preview = self.take_offer(id, site, source, count)?;
+        if self.next_mode() == ProfileMode::Off {
+            return Err(OFF_REFUSED.into());
+        }
+        if !own_profile && self.next_mode() != preview.target {
+            return Err(CHANGED_REFUSED.into());
+        }
+        let site = Site::parse(&preview.site).map_err(|error| error.to_string())?;
+        let importer = Importer::new(copies);
+        let (this, wanted) = (self.clone(), preview.source.clone());
+        let read = blocking(move || {
+            let profile = profile_of(this.import_sources(), &wanted)?;
+            importer
+                .read(&site, &profile)
+                .map_err(|error| error.to_string())
+        })
+        .await?;
+        if read.cookies.len() > preview.count {
+            return Err(CHANGED_REFUSED.into());
+        }
+        if read.cookies.is_empty() {
+            return Err("none of the site's cookies could be read".into());
+        }
+        // The values leave this process only towards the browser's own pipe.
+        let params: Vec<Value> = read.cookies.iter().map(import::Cookie::param).collect();
+        let imported = params.len();
+
+        let mut guard = self.instance.lock().await;
+        // Looked at again under the lock an opt-out takes: reading can take long (a system key
+        // prompt), and the setting is read live.
+        let mode = self.next_mode();
+        if mode == ProfileMode::Off {
+            return Err(OFF_REFUSED.into());
+        }
+        if !own_profile && mode != preview.target {
+            return Err(CHANGED_REFUSED.into());
+        }
+        let had_own = own_profile && self.cookies.own_profile.swap(true, Ordering::SeqCst);
+        let target = if own_profile {
+            ProfileMode::PerSession
+        } else {
+            mode
+        };
+        // A browser already open in another profile is closed, so the next one is the target's.
+        if self.cookies.opened().is_some_and(|mode| mode != target)
+            && let Some(mut browser) = guard.take()
+        {
+            browser.close_now();
+        }
+        let set = match self.running_in(&mut guard, target).await {
+            Ok(browser) => browser.set_cookies(params).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = set {
+            if own_profile && !had_own {
+                self.cookies.own_profile.store(false, Ordering::SeqCst);
+            }
+            return Err(error);
+        }
+        self.mark_signed_in();
+        Ok(Imported {
+            site: preview.site,
+            imported,
+            skipped: reasons(&read.skipped),
+            target,
+        })
+    }
+
+    /// The running browser, started in `mode` first if there is none. The site judge is
+    /// installed by the next tool call, as for any browser not yet guarded.
+    async fn running_in<'a>(
+        &self,
+        guard: &'a mut Option<Browser>,
+        mode: ProfileMode,
+    ) -> Result<&'a mut Browser, String> {
+        if guard.as_ref().is_some_and(Browser::refusal_lost) {
+            *guard = None;
+        }
+        if guard.is_none() {
+            *guard = Some(self.service.open(mode, &self.session_id).await?);
+            self.cookies.started(mode);
+        }
+        let browser = guard.as_mut().ok_or("the browser is not running")?;
+        browser.touch();
+        Ok(browser)
     }
 
     /// The badge for the running browser.
@@ -248,6 +516,19 @@ impl Browser {
         }
     }
 
+    /// Sets `cookies` (`Storage.setCookies` parameters) in this session's context. The browser's
+    /// own answer is not passed on: it may quote what it was sent.
+    async fn set_cookies(&mut self, cookies: Vec<Value>) -> Result<(), String> {
+        let params = match self.isolated_context() {
+            Some(context) => json!({ "cookies": cookies, "browserContextId": context }),
+            None => json!({ "cookies": cookies }),
+        };
+        self.browser_call("Storage.setCookies", params)
+            .await
+            .map(|_| ())
+            .map_err(|_| "the browser did not take the cookies".to_string())
+    }
+
     /// The domains that have a cookie in this browser's context.
     async fn cookie_sites(&mut self) -> Result<Vec<String>, String> {
         let params = match self.isolated_context() {
@@ -256,6 +537,31 @@ impl Browser {
         };
         let answer = self.browser_call("Storage.getCookies", params).await?;
         Ok(cookie_domains(&answer))
+    }
+}
+
+/// What tests reach into.
+impl BrowserSetup {
+    /// Lists the browser profiles of `home` in place of the user's own.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_import_home_for_tests(&self, home: &Path) {
+        *locked(&self.cookies.home) = Some(home.to_path_buf());
+    }
+
+    /// Makes the standing offer `by` older.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn age_import_offer_for_tests(&self, by: Duration) {
+        if let Some(offer) = locked(&self.cookies.offer).as_mut()
+            && let Some(made) = offer.made.checked_sub(by)
+        {
+            offer.made = made;
+        }
+    }
+
+    /// Whether the context is marked as holding the user's sign-ins.
+    #[cfg(test)]
+    pub(super) fn is_signed_in(&self) -> bool {
+        self.cookies.signed_in.load(Ordering::SeqCst)
     }
 }
 

@@ -1,6 +1,7 @@
 //! The user taking over a session's browser from the Browser panel: the one place the desktop app
 //! asks the daemon for `session.browser_control`, `session.browser_act` and the live pane's
-//! `session.browser_pane`
+//! `session.browser_pane`, and for the import of another browser's cookies
+//! (`session.browser_cookie_sources`, `session.browser_cookie_import`)
 //! (docs/07-desktop-ui.md#preview-and-browser-panels-implemented,
 //! docs/05-tools-and-isolation.md#the-browsers-debugger-pipe-and-profile-implemented).
 //!
@@ -117,6 +118,120 @@ impl Takeover {
         }
         answer
     }
+}
+
+/// How long an import may take: the system may ask for the other browser's key, and the daemon
+/// may start the browser.
+const IMPORT_TIMEOUT: Duration = Duration::from_secs(150);
+
+/// `session.browser_cookie_sources`, as the daemon declares it (`imperium-core`'s
+/// `browser_import`). The answer goes to the dialog as it is: names and counts only.
+struct SessionBrowserCookieSources;
+
+impl Method for SessionBrowserCookieSources {
+    const NAME: &'static str = "session.browser_cookie_sources";
+    type Params = SourcesParams;
+    type Result = serde_json::Value;
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct SourcesParams {
+    session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    site: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+}
+
+/// The site and source profile to preview; neither to list the profiles only.
+#[derive(Deserialize)]
+pub struct Look {
+    site: Option<String>,
+    source: Option<String>,
+}
+
+/// `session.browser_cookie_import`: the preview the user confirmed, with what it showed.
+struct SessionBrowserCookieImport;
+
+impl Method for SessionBrowserCookieImport {
+    const NAME: &'static str = "session.browser_cookie_import";
+    type Params = ImportParams;
+    type Result = serde_json::Value;
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ImportParams {
+    session_id: String,
+    preview: String,
+    site: String,
+    source: String,
+    count: usize,
+    own_profile: bool,
+}
+
+/// What the dialog's import button confirms.
+#[derive(Deserialize)]
+pub struct Confirmed {
+    preview: String,
+    site: String,
+    source: String,
+    count: usize,
+    own: bool,
+}
+
+/// Lists the other browsers' profiles and, given a site and a source, previews its import.
+#[tauri::command]
+pub async fn browser_cookie_sources<R: Runtime>(
+    window: WebviewWindow<R>,
+    app: AppHandle<R>,
+    guard: tauri::State<'_, Guard>,
+    takeover: tauri::State<'_, Takeover>,
+    session: String,
+    look: Look,
+    daemon: String,
+) -> Result<serde_json::Value, String> {
+    check(window.label(), &guard, &session)?;
+    attached_daemon_is_local(&window, &daemon)?;
+    Takeover::call::<SessionBrowserCookieSources>(
+        &takeover.client,
+        app.package_info().version.to_string(),
+        SourcesParams {
+            session_id: session,
+            site: look.site,
+            source: look.source,
+        },
+        IMPORT_TIMEOUT,
+    )
+    .await
+}
+
+/// Imports what the user confirmed into the session's browser.
+#[tauri::command]
+pub async fn browser_cookie_import<R: Runtime>(
+    window: WebviewWindow<R>,
+    app: AppHandle<R>,
+    guard: tauri::State<'_, Guard>,
+    takeover: tauri::State<'_, Takeover>,
+    session: String,
+    confirmed: Confirmed,
+    daemon: String,
+) -> Result<serde_json::Value, String> {
+    check(window.label(), &guard, &session)?;
+    attached_daemon_is_local(&window, &daemon)?;
+    Takeover::call::<SessionBrowserCookieImport>(
+        &takeover.client,
+        app.package_info().version.to_string(),
+        ImportParams {
+            session_id: session,
+            preview: confirmed.preview,
+            site: confirmed.site,
+            source: confirmed.source,
+            count: confirmed.count,
+            own_profile: confirmed.own,
+        },
+        IMPORT_TIMEOUT,
+    )
+    .await
 }
 
 /// Takes the session's browser over (`user` true) or gives it back to the agent.

@@ -19,6 +19,7 @@ use imperium_protocol::session::{
 
 use super::pull_requests::forbidden;
 use crate::browser_control::SessionBrowserPane;
+use crate::browser_import::{SessionBrowserCookieImport, SessionBrowserCookieSources};
 
 use super::*;
 
@@ -731,6 +732,28 @@ impl Connection {
                     async move {
                         gate?;
                         crate::browser_control::control(state, params).await
+                    }
+                })
+            }
+            // The import of another browser's cookies, behind the same gate: refused before any
+            // store is opened.
+            SessionBrowserCookieSources::NAME => {
+                call_later::<SessionBrowserCookieSources, _>(c.params.take(), c.later, |params| {
+                    let gate = self.browser_takeover_gate();
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        gate?;
+                        crate::browser_import::sources(state, params).await
+                    }
+                })
+            }
+            SessionBrowserCookieImport::NAME => {
+                call_later::<SessionBrowserCookieImport, _>(c.params.take(), c.later, |params| {
+                    let gate = self.browser_takeover_gate();
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        gate?;
+                        crate::browser_import::import(state, params).await
                     }
                 })
             }

@@ -1,7 +1,9 @@
 //! `session.browser_control` and `session.browser_act`: the user takes over the session's
 //! browser, drives it, and gives it back; every client hears of it in the session's events. Only
 //! the desktop app may: a paired device, a mod's page, a plain token holder (an agent's command
-//! on the socket) and any caller of a server are refused before anything is looked at.
+//! on the socket) and any caller of a server are refused before anything is looked at. The
+//! import of another browser's cookies (`session.browser_cookie_sources`,
+//! `session.browser_cookie_import`) is behind the same gate.
 
 mod common;
 
@@ -76,8 +78,9 @@ async fn refusal(connection: &mut Connection, method: &str, params: Value) -> (i
     }
 }
 
-/// The takeover calls a refused caller might send: take the browser, reload it, navigate it.
-fn takeover_calls(session_id: &str) -> [(&'static str, Value); 4] {
+/// The takeover calls a refused caller might send: take the browser, reload it, navigate it,
+/// and read or import another browser's cookies.
+fn takeover_calls(session_id: &str) -> [(&'static str, Value); 6] {
     [
         (
             "session.browser_control",
@@ -95,6 +98,15 @@ fn takeover_calls(session_id: &str) -> [(&'static str, Value); 4] {
             "session.browser_act",
             json!({"session_id": session_id,
                    "action": {"type": "navigate", "url": "https://example.com/"}}),
+        ),
+        (
+            "session.browser_cookie_sources",
+            json!({"session_id": session_id, "site": "example.com", "source": "none"}),
+        ),
+        (
+            "session.browser_cookie_import",
+            json!({"session_id": session_id, "preview": "0", "site": "example.com",
+                   "source": "none", "count": 1}),
         ),
     ]
 }
@@ -118,6 +130,8 @@ async fn only_the_desktop_app_may_take_the_browser_over_or_drive_it() {
             "session.browser_control",
             "session.browser_act",
             "session.browser_pane",
+            "session.browser_cookie_sources",
+            "session.browser_cookie_import",
         ],
     ));
     for connection in [&mut plain, &mut device] {
@@ -417,4 +431,303 @@ async fn stopping_the_daemon_leaves_no_browser_process_behind() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(gone, "the browser process {} outlived the daemon", pids[0]);
+}
+
+/// The value of the one cookie in [`FIREFOX_STORE`].
+const COOKIE: &str = "SENTINEL-core-cookie-value-71ab";
+
+/// A Firefox `cookies.sqlite` (schema 12, two pages of 512 bytes) with one cookie, `sid` of
+/// `example.com`, that expires in 2100: the bytes that are not zero, as (offset, hex).
+const FIREFOX_STORE: [(usize, &str); 6] = [
+    (
+        0,
+        "53514c69746520666f726d617420330002000101004020200000000300000002",
+    ),
+    (43, "0100000004"),
+    (59, "010000000c"),
+    (95, "03002e768b0d00000001013e00013e"),
+    (
+        318,
+        "813f01071723230182457461626c656d6f7a5f636f6f6b6965736d6f7a5f636f6f6b69657302435245415445205441424c45206d6f7a5f636f6f6b696573286f726967696e4174747269627574657320544558542c6e616d6520544558542c76616c756520544558542c686f737420544558542c7061746820544558542c65787069727920494e54454745522c697353656375726520494e54454745522c6973487474704f6e6c7920494e54454745522c73616d655369746520494e5445474552290d0000000101c00001c0",
+    ),
+    (
+        960,
+        "3e010a0d134b230f0509090873696453454e54494e454c2d636f72652d636f6f6b69652d76616c75652d373161626578616d706c652e636f6d2f0000f48657",
+    ),
+];
+
+/// A made-up user folder whose one browser profile holds [`FIREFOX_STORE`].
+fn firefox_home() -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    let root = if cfg!(windows) {
+        "AppData/Roaming/Mozilla/Firefox"
+    } else if cfg!(target_os = "macos") {
+        "Library/Application Support/Firefox"
+    } else {
+        ".mozilla/firefox"
+    };
+    let root = home.path().join(root);
+    std::fs::create_dir_all(root.join("p1")).unwrap();
+    std::fs::write(
+        root.join("profiles.ini"),
+        "[Profile0]\nName=default\nIsRelative=1\nPath=p1\n",
+    )
+    .unwrap();
+    let mut store = vec![0u8; 1024];
+    for (offset, hex) in FIREFOX_STORE {
+        for (index, pair) in hex.as_bytes().chunks(2).enumerate() {
+            let pair = std::str::from_utf8(pair).unwrap();
+            store[offset + index] = u8::from_str_radix(pair, 16).unwrap();
+        }
+    }
+    std::fs::write(root.join("p1").join("cookies.sqlite"), store).unwrap();
+    home
+}
+
+/// Previews the import of `example.com` from the one source profile.
+async fn preview(connection: &mut Connection, session_id: &str) -> Value {
+    let listed = call(
+        connection,
+        "session.browser_cookie_sources",
+        json!({"session_id": session_id}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(listed["sources"][0]["browser"], "Firefox", "{listed}");
+    let params = json!({"session_id": session_id, "site": "example.com",
+                        "source": listed["sources"][0]["id"]});
+    let answer = call(connection, "session.browser_cookie_sources", params)
+        .await
+        .unwrap();
+    assert_eq!(answer["preview"]["count"], 1, "{answer}");
+    answer["preview"].clone()
+}
+
+/// The import that confirms `preview` in `session_id`.
+fn confirmation(session_id: &str, preview: &Value) -> Value {
+    json!({"session_id": session_id, "preview": preview["id"], "site": preview["site"],
+           "source": preview["source"], "count": preview["count"]})
+}
+
+/// Why an import was refused.
+async fn import_refusal(connection: &mut Connection, params: Value) -> String {
+    let handled = common::rpc::request(connection, 4, "session.browser_cookie_import", params);
+    let response: Response = match (handled.response, handled.deferred) {
+        (Some(response), _) => response,
+        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(90), deferred)
+            .await
+            .expect("a reply within 90 s"),
+        (None, None) => panic!("no reply"),
+    };
+    match response.outcome {
+        Outcome::Result(value) => panic!("the import was answered: {value}"),
+        Outcome::Error(error) => {
+            assert_eq!(error.code, codes::INVALID_PARAMS, "{}", error.message);
+            error.message
+        }
+    }
+}
+
+/// No browser starts here: the configured program is an empty file, so an import that passes
+/// every check fails where the browser would start, and a refused one never gets that far.
+#[tokio::test]
+async fn an_import_takes_only_the_sessions_own_fresh_preview() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let source_home = firefox_home();
+    let program = home.path().join("not-a-browser");
+    std::fs::write(&program, "").unwrap();
+    let extra = format!("browser_path = '{}'\n", program.display());
+    let state = daemon_with(home.path(), true, &extra);
+    let mut sessions = Vec::new();
+    for _ in 0..2 {
+        let (session, _) = state
+            .create_session(&project.path().display().to_string(), None)
+            .unwrap();
+        state
+            .browser_of(session.id())
+            .expect("the session has a browser")
+            .set_import_home_for_tests(source_home.path());
+        sessions.push(session);
+    }
+    let (first, second) = (sessions[0].id(), sessions[1].id());
+    let mut app = connect(&state);
+    let not_previewed = "was not previewed";
+    let changed = "is not what was previewed";
+
+    // Without a preview, by leaving it out or by naming one nobody made.
+    let never = json!({"session_id": first, "site": "example.com", "source": "x", "count": 1});
+    import_refusal(&mut app, never.clone()).await;
+    let mut invented = never;
+    invented["preview"] = json!("00000000000000000000000000000000");
+    let why = import_refusal(&mut app, invented).await;
+    assert!(why.contains(not_previewed), "{why}");
+
+    // Another session's.
+    let theirs = preview(&mut app, first).await;
+    let why = import_refusal(&mut app, confirmation(second, &theirs)).await;
+    assert!(why.contains(not_previewed), "{why}");
+
+    // A different site, source profile or count; the preview is spent with it.
+    for (field, other) in [
+        ("site", json!("other.example")),
+        ("source", json!("another")),
+        ("count", json!(2)),
+    ] {
+        let shown = preview(&mut app, first).await;
+        let mut wrong = confirmation(first, &shown);
+        wrong[field] = other;
+        let why = import_refusal(&mut app, wrong).await;
+        assert!(why.contains(changed), "{field}: {why}");
+        let why = import_refusal(&mut app, confirmation(first, &shown)).await;
+        assert!(why.contains(not_previewed), "{field}: {why}");
+    }
+
+    // Expired.
+    let shown = preview(&mut app, first).await;
+    state
+        .browser_of(first)
+        .unwrap()
+        .age_import_offer_for_tests(Duration::from_secs(121));
+    let why = import_refusal(&mut app, confirmation(first, &shown)).await;
+    assert!(why.contains(not_previewed), "{why}");
+
+    // Used: the first confirmation gets as far as starting the browser, the second does not.
+    let shown = preview(&mut app, first).await;
+    let why = import_refusal(&mut app, confirmation(first, &shown)).await;
+    assert!(!why.contains("previewed"), "{why}");
+    let why = import_refusal(&mut app, confirmation(first, &shown)).await;
+    assert!(why.contains(not_previewed), "{why}");
+
+    assert!(state.browser_process_ids().is_empty());
+}
+
+/// Every file under `folder`, but those of `skipped`.
+fn files_under(folder: &std::path::Path, skipped: &std::path::Path) -> Vec<Vec<u8>> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap().flatten() {
+        let path = entry.path();
+        if path == skipped {
+            continue;
+        }
+        if path.is_dir() {
+            found.extend(files_under(&path, skipped));
+        } else if let Ok(bytes) = std::fs::read(&path) {
+            found.push(bytes);
+        }
+    }
+    found
+}
+
+/// Collects what is logged.
+#[derive(Clone, Default)]
+struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Runs where Chrome, Chromium, or Edge is installed; skipped elsewhere.
+#[tokio::test]
+async fn an_imported_cookie_value_is_in_no_answer_record_log_or_export() {
+    if imperium_web::browser::browser_for_tests().is_none() {
+        eprintln!("no Chrome, Chromium, or Edge found; skipping");
+        return;
+    }
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _logging = tracing::subscriber::set_default(subscriber);
+
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let source_home = firefox_home();
+    let state = daemon(home.path(), true);
+    let (session, _) = state
+        .create_session(&project.path().display().to_string(), None)
+        .unwrap();
+    let id = session.id().to_string();
+    state
+        .browser_of(&id)
+        .expect("the session has a browser")
+        .set_import_home_for_tests(source_home.path());
+    let mut events = session.subscribe();
+    let mut app = connect(&state);
+
+    let shown = preview(&mut app, &id).await;
+    let done = call(
+        &mut app,
+        "session.browser_cookie_import",
+        confirmation(&id, &shown),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (&done["imported"], &done["site"]),
+        (&json!(1), &json!("example.com")),
+        "{done}"
+    );
+    let notice = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let SessionEvent::Notice { message } = events.recv().await.unwrap().event
+                && message.contains("example.com")
+            {
+                break message;
+            }
+        }
+    })
+    .await
+    .expect("the session hears of the import");
+    // The cookie is in the session's browser.
+    let taken = call(
+        &mut app,
+        "session.browser_control",
+        json!({"session_id": id, "user": true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(taken["view"]["cookie_sites"], json!(["example.com"]));
+    let export = call(
+        &mut app,
+        "session.export",
+        json!({"session_id": id, "format": "json"}),
+    )
+    .await
+    .unwrap();
+
+    for text in [
+        &shown.to_string(),
+        &done.to_string(),
+        &notice,
+        &taken.to_string(),
+        &export.to_string(),
+    ] {
+        assert!(!text.contains(COOKIE), "{text}");
+    }
+    let logged = String::from_utf8_lossy(&log.0.lock().unwrap()).into_owned();
+    assert!(
+        logged.contains("cookies imported"),
+        "the log was not captured"
+    );
+    assert!(!logged.contains(COOKIE), "the value was logged");
+    // Everything the daemon wrote, but the browser's own profile, which holds the cookie.
+    let browser_data = imperium_config::Paths::under(home.path()).browser_profile_dir();
+    for bytes in files_under(home.path(), &browser_data) {
+        assert!(
+            !bytes
+                .windows(COOKIE.len())
+                .any(|part| part == COOKIE.as_bytes()),
+            "a file holds the value"
+        );
+    }
 }
