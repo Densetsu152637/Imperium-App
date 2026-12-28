@@ -478,20 +478,6 @@ impl DaemonState {
         self.run_created(created, prompt, timeout).await
     }
 
-    /// Like [`DaemonState::run_prompt`], in an environment: all its folders, its permissions
-    /// and its own configuration file apply, as to a session started there by hand.
-    pub async fn run_prompt_in_environment(
-        self: &Arc<Self>,
-        environment_id: &str,
-        model: Option<&str>,
-        prompt: String,
-        options: SessionOptions,
-        timeout: std::time::Duration,
-    ) -> (bool, String, Option<String>) {
-        let created = self.create_in_environment(environment_id, model, options);
-        self.run_created(created, prompt, timeout).await
-    }
-
     pub(super) async fn run_created(
         self: &Arc<Self>,
         created: Result<(Arc<Session>, broadcast::Receiver<AgentEvent>), CreateError>,
