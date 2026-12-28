@@ -344,6 +344,24 @@ both tools say so. Neither is offered by `--tools`.
 The server has one connection to the daemon, so other calls wait while a question is answered
 (at most `timeout_s`, default 300 seconds).
 
+## Resources
+
+`initialize` announces the `resources` capability, and `resources/list`,
+`resources/templates/list` (both paged by `cursor`) and `resources/read` answer, so a client can
+attach a transcript or the memory index without a tool call. There are no subscriptions.
+
+| URI | Mode | What it reads |
+| --- | ---- | ------------- |
+| `imperium://session/<id>/transcript` | harness | `get_transcript`, with its default limit of 40,000 characters |
+| `imperium://session/<id>/tools` | harness | `get_tool_log`, the newest 50 entries |
+| `imperium://memory/index` | `--tools` | `Memory.md`, through the bridge session's `memory_read` tool |
+
+A session resource is read only for a session this server started; another id is refused with
+the same text as `get_session`. The memory index goes through the permission rules like any
+bridged call, so a rule that denies `memory_read` denies the resource. Any other URI, or one of
+the other mode, is refused without a daemon call. Every body is inside the untrusted frame, with
+tags of the frame inside it made inert.
+
 ## Setting it up
 
 The daemon must be running (`imperium daemon start`, or the desktop app). Register the server in
@@ -548,7 +566,7 @@ user.
 
 ## Not built
 
-- MCP resources and prompts for sessions (the memory index, the journal), any bridge tool that
+- MCP prompts for sessions, resource subscriptions and list-changed notices, any bridge tool that
   needs a model or delegates (`spawn_agent`, `ask_user`, `ask_agent`), and MCP or plugin tools
   through the bridge.
 - A setting in the environment that turns writes on; today it is the `--allow-write` flag of

@@ -29,7 +29,8 @@
 //! (aedile, apparitor, quaestor) cannot be a root.
 //!
 //! The transport is newline-delimited JSON-RPC 2.0 (the MCP stdio transport), handled by hand:
-//! the harness needs only `initialize`, `ping`, `tools/list` and `tools/call`.
+//! the harness needs only `initialize`, `ping`, `tools/list`, `tools/call` and the
+//! `resources/*` requests ([`resources`]).
 //!
 //! Two things keep a long wait usable. A `tools/call` that carries a `_meta.progressToken` has
 //! the agent's reply streamed back while it waits, as `notifications/progress` for that token
@@ -52,6 +53,7 @@ mod envelope;
 mod knowledge;
 mod models;
 mod profile;
+mod resources;
 mod schedules;
 mod workflows;
 mod workspace;
@@ -863,6 +865,12 @@ async fn handle(hub: &Hub, message: Value, out: &mpsc::UnboundedSender<String>) 
             Some(bridge) => bridge.call(hub, &params).await,
             None => call_tool(hub, &params, out).await,
         },
+        "resources/list" | "resources/templates/list" | "resources/read" => {
+            match resources::handle(hub, method, &params).await {
+                Ok(result) => result,
+                Err((code, message)) => return Some(error_reply(id, code, &message)),
+            }
+        }
         other => {
             return Some(error_reply(
                 id,
@@ -881,17 +889,18 @@ fn initialize(params: &Value, bridge: Option<&Bridge>) -> Value {
         .find(|version| **version == asked)
         .copied()
         .unwrap_or(SUPPORTED[0]);
+    let capabilities = json!({"tools": {}, "resources": {}});
     if let Some(bridge) = bridge {
         return json!({
             "protocolVersion": version,
-            "capabilities": {"tools": {}},
+            "capabilities": capabilities,
             "serverInfo": {"name": "imperium", "version": env!("CARGO_PKG_VERSION")},
             "instructions": bridge.instructions(),
         });
     }
     json!({
         "protocolVersion": version,
-        "capabilities": {"tools": {}},
+        "capabilities": capabilities,
         "serverInfo": {"name": "imperium", "version": env!("CARGO_PKG_VERSION")},
         "instructions": "Drives the running Imperium daemon. Start a session in an environment \
             with start_session (an environment it makes for a project_dir, or that \

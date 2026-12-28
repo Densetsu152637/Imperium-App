@@ -4,6 +4,8 @@
 
 #[path = "mcp_serve/envelope.rs"]
 mod envelope;
+#[path = "mcp_serve/resources.rs"]
+mod resources;
 
 use std::sync::Arc;
 use std::time::Duration;
