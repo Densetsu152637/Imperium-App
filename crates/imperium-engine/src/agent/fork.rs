@@ -354,7 +354,8 @@ impl Agent {
                 };
                 let started = Instant::now();
                 let emitter = &self.shared.emitter;
-                emitter.emit_raw(&forming.asker, forming.restart());
+                let restarted = forming.restart();
+                emitter.emit_raw(&forming.asker, restarted);
                 let mut show = |text: &str| {
                     if let Some(event) = forming.push(text, Instant::now()) {
                         emitter.emit_raw(&forming.asker, event);
