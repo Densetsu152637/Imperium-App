@@ -1,7 +1,7 @@
 # SET-10: Workflow packs and enforcement
 
 Persona: team lead enforcing instruction files; mouse and keyboard.
-Goal: enable workflow packs, add folders, choose the bundled pack, and set enforcement.
+Goal: enable workflow packs, add folders, choose the bundled pack, set enforcement, and review an update of a pack fetched from an outside source.
 Entry state: Settings -> "Agents and workflow" pane open on a connected app with default values (fixture F-DEV).
 Preconditions: A custom pack folder (see docs/18-workflow-contract.md) and the bundled Imperium Doctrine pack. Desktop dev build: every key not marked "user or agent" below is user-only and is saved through the app's own connection, so it fails in the browser preview (README S-01).
 Replaces: none.
@@ -13,6 +13,11 @@ Steps (apply the Settings row protocol, README SRP, to every row in the table)
 | 3 | Prove the effect | Do the proof for each group (see "Effects to confirm") | The behaviour changes as described |
 | 4 | Reset | Click "Reset" on each changed row | The row returns to its default (shown as placeholder or "Default" in a select) and the button disappears |
 | 5 | Persist | Restart the daemon (Restart now) and reload the app | Values and sources persist; no row falls back silently |
+| 6 | See the sources | Scroll below the Workflow rows to "Workflow packs from outside" | With no source: the command `imperium pack add-source <name> <git-url>`. With one (added in a terminal from a local test repository): its name, address, "Nothing pinned yet" or the pinned hash and commit, and "Check for update" |
+| 7 | Check | Activate "Check for update" | "Checking…", then "an update is waiting for your decision" with an "Update waiting" badge and "Review update", or "is up to date" |
+| 8 | Read | Activate "Review update" | Loosening findings first, then notes, then each file's diff as plain text (no links, no formatting); the sentence that running sessions keep the old version until they restart; a shortened diff offers "Show every line" |
+| 9 | Accept | With loosening findings tick "I read the changes...", then "Accept update" | Accept is disabled until ticked; the row shows the new pinned hash. If the pending version changed meanwhile, the screen says so, shows the new diff and accepts nothing |
+| 10 | Reject | On a new update activate "Reject" | No question; the update is gone and the pinned hash is unchanged |
 
 Effects to confirm
 
@@ -42,10 +47,13 @@ Edge and error branches
 | 2 | Daemon not connected | Pane shows "Connect to imperium-core to change these settings." and rows are disabled |
 | 2 | Agent-settable key changed by an agent | Appears in Settings -> Data and changes when logged (POL-04); the row updates on reload |
 | 5 | Browser preview | User-only keys fail with an error from the app bridge (S-01) |
+| 7 | The source cannot be fetched, or another call is still changing the pack | A danger notice shows the daemon's message; nothing changed |
+| 6-10 | Attached to a server | The sources are listed without Check, Review, Accept or Reject |
+| 7-10 | Browser preview | Check, Accept and Reject fail with an error from the app bridge |
 
 Accessibility per step
 | Step | Keyboard only | Screen reader announcement | Contrast | Focus |
-| 1-4 | Tab through rows; Space toggles; select opens with Enter; text commits on Enter/blur; list fields commit on blur | Each control has the row label as its accessible name; switches announce on/off; enum selects announce value | muted descriptions 4.5:1; "set by..." badges 4.5:1 | stays on the edited control; the "reset" link is reachable next in order |
+| 1-4, 6-10 | Tab through rows; Space toggles; select opens with Enter; text commits on Enter/blur; list fields commit on blur; pack buttons with Enter or Space, each diff is focusable and scrolls with the arrow keys | Each control has the row label as its accessible name; switches announce on/off; enum selects announce value | muted descriptions 4.5:1; "set by..." badges 4.5:1 | stays on the edited control; the "reset" link is reachable next in order |
 
 Variants
 
@@ -55,3 +63,4 @@ What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/settings-1: step 1: descriptions no longer end in the key (S-20) and rows that apply after a restart carry a "Needs restart" badge (F-03); step 2 notice is "Restart to apply" and Esc saves a typed value; step 4 button reads "Reset"; the config file row is "Config file". Not walked.
+- 2026-12-28 FU-d/31-packs-ui: steps 6-10 added for reviewing outside pack updates. Not walked.

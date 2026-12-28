@@ -34,6 +34,7 @@ import { BrowserSitesCard } from "./BrowserSitesCard";
 import { LocalSearchCard } from "./LocalSearchCard";
 import { EscalationCard } from "./EscalationCard";
 import { CasCard } from "./CasCard";
+import { PackUpdates } from "./PackUpdates";
 import { FieldRow } from "./FieldRow";
 import { WorkspacesRootRow } from "./WorkspacesRootRow";
 import { DefaultProfileRow } from "./DefaultProfileRow";
@@ -343,6 +344,13 @@ export function SettingsWindow(props: Props) {
           </>
         );
       }
+      if (name === "workflow")
+        return (
+          <>
+            {rows}
+            <PackUpdates client={client} />
+          </>
+        );
       if (name !== "models") return rows;
       return (
         <>

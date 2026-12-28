@@ -603,3 +603,50 @@
   font-weight: var(--fw-regular);
   opacity: var(--opacity-rest);
 }
+
+/* Updates of outside workflow packs (PackUpdates.tsx). Pack text wraps and never widens the pane. */
+.pack-updates,
+.pack-review,
+.pack-file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.pack-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pack-row,
+.pack-actions,
+.pack-consent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+.pack-row-text {
+  display: flex;
+  flex: 1 1 16rem;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pack-review li,
+.pack-file h4 {
+  overflow-wrap: anywhere;
+}
+
+.pack-file h4 {
+  margin: 0;
+}
+
+.pack-lines {
+  max-height: 24rem;
+  overflow: auto;
+}
