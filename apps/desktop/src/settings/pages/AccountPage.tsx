@@ -6,8 +6,8 @@ import { TeamSection } from "../TeamSection";
 import { useSettingsPage } from "./context";
 
 export function CloudPage() {
-  const { client } = useSettingsPage();
-  return client ? <CloudSection client={client} /> : <EmptyState title="Connect to imperium-core to see Imperium Cloud." />;
+  const { client, openSection } = useSettingsPage();
+  return client ? <CloudSection client={client} onDevices={() => openSection("remote")} /> : <EmptyState title="Connect to imperium-core to see Imperium Cloud." />;
 }
 
 export function TeamPage() {

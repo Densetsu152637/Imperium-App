@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { CloudLimits, CloudUsageResult } from "@imperium/protocol";
 
 import { formatUsd } from "../src/models/budgets.ts";
-import { accountValues, ALERT_OFF, checkBalance, loadAlert, parseAmount, raisesCap } from "../src/models/cloudAccount.ts";
+import { ACCOUNT_GIVES, accountValues, ALERT_OFF, isOpen, checkBalance, loadAlert, parseAmount, raisesCap } from "../src/models/cloudAccount.ts";
 
 function view(groups: [string, number][]): CloudUsageResult {
   return {
@@ -52,4 +52,12 @@ test("amounts are parsed, and only a looser cap is a raise", () => {
 
 test("locally priced amounts name US dollars", () => {
   for (const amount of [0, 0.001, 3.1]) assert.match(formatUsd(amount), /US\$/);
+});
+
+test("an account is offered in three lines, and only a daemon that says not open turns it off", () => {
+  assert.equal(ACCOUNT_GIVES.length, 3);
+  assert.match(ACCOUNT_GIVES.join(" "), /Hosted models.*devices, away from home.*One balance/);
+  assert.equal(isOpen({ available: false }), false);
+  assert.equal(isOpen({ available: true }), true);
+  assert.equal(isOpen({}), true);
 });
