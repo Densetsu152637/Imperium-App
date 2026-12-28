@@ -80,3 +80,8 @@ test("a tooltip with no text shows nothing and closes no other one", () => {
   const tooltip = readFileSync(new URL("../../../packages/ui/src/components/Tooltip.tsx", import.meta.url), "utf8");
   assert.match(tooltip, /const open = wanted && text !== undefined && text !== null && text !== false && text !== "";/);
 });
+
+test("a row's label is an element of its own, so its badges are no part of its name", () => {
+  const html = renderToStaticMarkup(createElement(Row, { label: "Phone listener", description: "Words", badge: createElement("span", null, "Needs restart") }));
+  assert.match(html, /<span class="settings-row-label"><span>Phone listener<\/span> <span>Needs restart<\/span><\/span>/);
+});
