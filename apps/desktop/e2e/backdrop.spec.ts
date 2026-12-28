@@ -35,6 +35,14 @@ const LOOKS = [
   ...Object.keys(LIGHT_PALETTES).map((palette) => ({ theme: "light", palette })),
 ] as const;
 
+/**
+ * The looks one test walks. A look costs a redraw, two screenshots and their comparison, so
+ * a test's time grows with them: seven fit the config's timeout, the 28 of the colour table do
+ * not. The groups are cut from `LOOKS`, so a new colour is compared too.
+ */
+const GROUP = 7;
+const GROUPS = Array.from({ length: Math.ceil(LOOKS.length / GROUP) }, (_, index) => LOOKS.slice(index * GROUP, (index + 1) * GROUP));
+
 /** Only the backdrop: everything the window draws over it is hidden. */
 const BARE = ".app > * { visibility: hidden !important; }";
 /** The stylesheet's gradients again, over the inline picture. */
@@ -131,15 +139,17 @@ for (const kind of ["full", "small"] as const) {
     test.describe(`the ${kind} picture at ${deviceScaleFactor} device pixels per pixel`, () => {
       test.use({ deviceScaleFactor });
 
-      test("matches the gradients in every palette of both themes", async ({ page }, testInfo) => {
-        await openFor(page, kind, testInfo);
-        await page.addStyleTag({ content: BARE });
-        for (const { theme, palette } of LOOKS) {
-          await wear(page, theme, palette);
-          await pictured(page, kind);
-          await expectParity(page, testInfo, `${kind} @${deviceScaleFactor} ${theme} ${palette}`, LIMITS[kind].opaque);
-        }
-      });
+      for (const [index, looks] of GROUPS.entries()) {
+        test(`matches the gradients in every palette of both themes (${index + 1} of ${GROUPS.length})`, async ({ page }, testInfo) => {
+          await openFor(page, kind, testInfo);
+          await page.addStyleTag({ content: BARE });
+          for (const { theme, palette } of looks) {
+            await wear(page, theme, palette);
+            await pictured(page, kind);
+            await expectParity(page, testInfo, `${kind} @${deviceScaleFactor} ${theme} ${palette}`, LIMITS[kind].opaque);
+          }
+        });
+      }
 
       for (const through of ["0.5", "1"]) {
         test(`matches the gradients over native glass with the ground thinned by ${through}`, async ({ page }, testInfo) => {
