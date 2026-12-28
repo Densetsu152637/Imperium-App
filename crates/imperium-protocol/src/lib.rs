@@ -6,6 +6,10 @@
 
 #![warn(unreachable_pub)]
 
+// First, so that every module below sees the macros.
+#[macro_use]
+mod macros;
+
 pub mod agents;
 pub mod budgets;
 pub mod clarification;
@@ -33,13 +37,13 @@ pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion {
     minor: 132,
 };
 
-/// Protocol version exchanged in the handshake. Peers are compatible when majors match.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ProtocolVersion {
-    pub major: u32,
-    pub minor: u32,
-}
+wire_copy!(
+    /// Protocol version exchanged in the handshake. Peers are compatible when majors match.
+    pub struct ProtocolVersion {
+        pub major: u32,
+        pub minor: u32,
+    }
+);
 
 impl ProtocolVersion {
     pub fn is_compatible_with(self, other: ProtocolVersion) -> bool {
@@ -128,15 +132,25 @@ mod tests {
         assert_eq!(serde_json::to_value(params).unwrap(), request);
     }
 
-    /// Reads `source` for the method names (`const NAME: &'static str = "..."` in a `Method`
-    /// impl) and the notification names (`pub const X: &str = "area.event"`) it defines.
+    /// The wire name on a `method!` line: `pub Name("area.method"): Params => Result`.
+    fn method_line(line: &str) -> Option<&str> {
+        let line = line.strip_prefix("method!(").unwrap_or(line);
+        let (name, rest) = line.strip_prefix("pub ")?.split_once("(\"")?;
+        let (wire, types) = rest.split_once("\"): ")?;
+        (name.chars().all(|c| c.is_ascii_alphanumeric()) && types.contains(" => ")).then_some(wire)
+    }
+
+    /// Reads `source` for the method names (a `method!` line, or `const NAME: &'static str =
+    /// "..."` in a `Method` impl written out) and the notification names (`pub const X: &str = "area.event"`) it defines.
     fn names_in(source: &str, names: &mut std::collections::BTreeSet<String>) {
         for line in source.lines().map(str::trim) {
             let quoted = |after: &str| {
                 let rest = line.strip_prefix(after)?;
                 Some(rest[..rest.find('"')?].to_string())
             };
-            if let Some(name) = quoted("const NAME: &'static str = \"") {
+            if let Some(name) = quoted("const NAME: &'static str = \"")
+                .or_else(|| method_line(line).map(Into::into))
+            {
                 names.insert(format!("method {name}"));
             } else if line.starts_with("pub const ")
                 && let Some((_, rest)) = line.split_once(": &str = \"")
@@ -149,6 +163,16 @@ mod tests {
                 names.insert(format!("notification {}", &rest[..end]));
             }
         }
+    }
+
+    #[test]
+    fn the_method_scan_reads_method_macro_lines() {
+        let mut names = std::collections::BTreeSet::new();
+        names_in(
+            "method!(\n    pub Sample(\"sample.get\"): u32 => String\n);\n    pub fn f(\"x.y\")\n",
+            &mut names,
+        );
+        assert_eq!(names.into_iter().collect::<Vec<_>>(), ["method sample.get"]);
     }
 
     fn scan(dir: &std::path::Path, names: &mut std::collections::BTreeSet<String>) {

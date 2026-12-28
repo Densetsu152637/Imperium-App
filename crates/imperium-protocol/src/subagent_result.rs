@@ -25,72 +25,72 @@ pub const SCHEMA_ID: &str = "doctrine-result/1";
 /// The schema, as the Doctrine template ships it, and as exported under `schemas/results/`.
 pub const SCHEMA_JSON: &str = include_str!("../schemas/results/doctrine-result-1.schema.json");
 
-/// A subagent's structured result (`doctrine-result/1`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct SubagentResult {
-    pub schema: String,
-    pub task_id: String,
-    pub status: ResultStatus,
-    pub verdicts: Vec<ResultVerdict>,
-    pub commits: Vec<String>,
-    pub paths: Vec<String>,
-    pub next_action: ResultNextAction,
-    pub lessons: Vec<ResultLesson>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub loading: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub gaps: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub processes: Option<Vec<String>>,
-}
+wire_float!(
+    /// A subagent's structured result (`doctrine-result/1`).
+    pub struct SubagentResult {
+        pub schema: String,
+        pub task_id: String,
+        pub status: ResultStatus,
+        pub verdicts: Vec<ResultVerdict>,
+        pub commits: Vec<String>,
+        pub paths: Vec<String>,
+        pub next_action: ResultNextAction,
+        pub lessons: Vec<ResultLesson>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub loading: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub gaps: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub processes: Option<Vec<String>>,
+    }
+);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub enum ResultStatus {
-    #[serde(rename = "ready for review")]
-    ReadyForReview,
-    #[serde(rename = "blocked")]
-    Blocked,
-}
+wire_copy!(
+    pub enum ResultStatus {
+        #[serde(rename = "ready for review")]
+        ReadyForReview,
+        #[serde(rename = "blocked")]
+        Blocked,
+    }
+);
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ResultVerdict {
-    pub goal: String,
-    pub pass: Option<bool>,
-    pub evidence: String,
-}
+wire_float!(
+    pub struct ResultVerdict {
+        pub goal: String,
+        pub pass: Option<bool>,
+        pub evidence: String,
+    }
+);
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ResultNextAction {
-    pub action: String,
-    pub owner: ResultOwner,
-}
+wire_float!(
+    pub struct ResultNextAction {
+        pub action: String,
+        pub owner: ResultOwner,
+    }
+);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "lowercase")]
-pub enum ResultOwner {
-    Root,
-    Leaf,
-    User,
-    None,
-}
+wire_copy!(
+    #[serde(rename_all = "lowercase")]
+    pub enum ResultOwner {
+        Root,
+        Leaf,
+        User,
+        None,
+    }
+);
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ResultLesson {
-    pub trigger: String,
-    pub lesson: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub evidence: Option<String>,
-}
+wire_float!(
+    pub struct ResultLesson {
+        pub trigger: String,
+        pub lesson: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub evidence: Option<String>,
+    }
+);
 
 /// The longest block (in bytes) that is read: the block is untrusted subagent output, and a
 /// longer one is refused as invalid rather than parsed.

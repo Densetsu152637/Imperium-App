@@ -16,19 +16,20 @@ use crate::session::{AgentEvent, SessionEvent};
 pub const REPORT_SCHEMA_JSON: &str =
     include_str!("../schemas/results/escalation-report-1.schema.json");
 
-/// Why a subagent task's work was rejected (`agent_rejected`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum RejectionKind {
-    /// The user declined an approval the task asked for.
-    ApprovalDeclined,
-    /// A tool did not run, or returned an error status (an exit code the task expects is no
-    /// error).
-    ToolFailed,
-    /// A critic the engine started for the task refused its result.
-    CriticRejected,
-}
+wire_copy!(
+    /// Why a subagent task's work was rejected (`agent_rejected`).
+    #[derive(Hash, PartialOrd, Ord)]
+    #[serde(rename_all = "snake_case")]
+    pub enum RejectionKind {
+        /// The user declined an approval the task asked for.
+        ApprovalDeclined,
+        /// A tool did not run, or returned an error status (an exit code the task expects is no
+        /// error).
+        ToolFailed,
+        /// A critic the engine started for the task refused its result.
+        CriticRejected,
+    }
+);
 
 impl RejectionKind {
     /// The kind's name as `escalation.kinds` and `agent_rejected` spell it.
@@ -51,139 +52,140 @@ impl RejectionKind {
     }
 }
 
-/// What a critic's structured result says of the task it reviewed (`critic_verdict`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum CriticOutcome {
-    /// Every goal passed.
-    Accepted,
-    /// At least one goal failed.
-    Rejected,
-    /// The critic gave no structured result, or left a goal open.
-    Unclear,
-}
+wire_copy!(
+    /// What a critic's structured result says of the task it reviewed (`critic_verdict`).
+    #[serde(rename_all = "snake_case")]
+    pub enum CriticOutcome {
+        /// Every goal passed.
+        Accepted,
+        /// At least one goal failed.
+        Rejected,
+        /// The critic gave no structured result, or left a goal open.
+        Unclear,
+    }
+);
 
-/// The harness profile that takes a task over.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct EscalationProfile {
-    pub name: String,
-    /// Where the profile comes from: `user` or the built-in source, never a project or a plugin.
-    pub source: String,
-    /// The SHA-256 (hex) of what the profile says: its harness, its tools and its instructions.
-    pub hash: String,
-}
+wire!(
+    /// The harness profile that takes a task over.
+    pub struct EscalationProfile {
+        pub name: String,
+        /// Where the profile comes from: `user` or the built-in source, never a project or a plugin.
+        pub source: String,
+        /// The SHA-256 (hex) of what the profile says: its harness, its tools and its instructions.
+        pub hash: String,
+    }
+);
 
-/// A task's lineage is taken over, which happens at most once (`escalation_takeover`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct EscalationTakeover {
-    pub task_id: String,
-    pub lineage: String,
-    /// The session's root turn it happened in, counted from 1.
-    pub turn: u32,
-    /// The counted rejections that led to it, oldest first.
-    pub rejections: Vec<RejectionKind>,
-    pub profile: EscalationProfile,
-}
+wire!(
+    /// A task's lineage is taken over, which happens at most once (`escalation_takeover`).
+    pub struct EscalationTakeover {
+        pub task_id: String,
+        pub lineage: String,
+        /// The session's root turn it happened in, counted from 1.
+        pub turn: u32,
+        /// The counted rejections that led to it, oldest first.
+        pub rejections: Vec<RejectionKind>,
+        pub profile: EscalationProfile,
+    }
+);
 
-/// How a takeover ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum HandbackStatus {
-    /// Done, and an independent critic accepted it.
-    Finished,
-    /// The independent critic rejected the result, or the takeover gave up.
-    Failed,
-    /// Done, with no independent critic to judge it.
-    Unverified,
-    /// The user stopped it.
-    Cancelled,
-    /// It could not go on: a question nobody answered, a budget or a cap.
-    Error,
-}
+wire_copy!(
+    /// How a takeover ended.
+    #[serde(rename_all = "snake_case")]
+    pub enum HandbackStatus {
+        /// Done, and an independent critic accepted it.
+        Finished,
+        /// The independent critic rejected the result, or the takeover gave up.
+        Failed,
+        /// Done, with no independent critic to judge it.
+        Unverified,
+        /// The user stopped it.
+        Cancelled,
+        /// It could not go on: a question nobody answered, a budget or a cap.
+        Error,
+    }
+);
 
-/// A takeover gives its task back to the dispatcher (`escalation_handback`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct EscalationHandback {
-    pub task_id: String,
-    pub lineage: String,
-    pub status: HandbackStatus,
-    /// What the takeover cost; absent when its model has no configured prices.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub cost_usd: Option<f64>,
-}
+wire_float!(
+    /// A takeover gives its task back to the dispatcher (`escalation_handback`).
+    pub struct EscalationHandback {
+        pub task_id: String,
+        pub lineage: String,
+        pub status: HandbackStatus,
+        /// What the takeover cost; absent when its model has no configured prices.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub cost_usd: Option<f64>,
+    }
+);
 
-/// A takeover asks its dispatcher (`escalation_question`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct EscalationQuestion {
-    pub task_id: String,
-    pub lineage: String,
-    /// A model's words: shown as plain text, never as markup or an instruction.
-    pub question: String,
-}
+wire!(
+    /// A takeover asks its dispatcher (`escalation_question`).
+    pub struct EscalationQuestion {
+        pub task_id: String,
+        pub lineage: String,
+        /// A model's words: shown as plain text, never as markup or an instruction.
+        pub question: String,
+    }
+);
 
-/// Why a task at the threshold was not taken over.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum EscalationSkipReason {
-    /// The profile cannot be used: not the user's own or a built-in one, or it has no model.
-    Unavailable,
-    /// A limit on takeovers is reached; `cap` says which.
-    Cap,
-    /// Escalation is bound but does not act in this session.
-    Disabled,
-    /// No route is left for an independent critic.
-    NoCriticRoute,
-}
+wire_copy!(
+    /// Why a task at the threshold was not taken over.
+    #[serde(rename_all = "snake_case")]
+    pub enum EscalationSkipReason {
+        /// The profile cannot be used: not the user's own or a built-in one, or it has no model.
+        Unavailable,
+        /// A limit on takeovers is reached; `cap` says which.
+        Cap,
+        /// Escalation is bound but does not act in this session.
+        Disabled,
+        /// No route is left for an independent critic.
+        NoCriticRoute,
+    }
+);
 
-/// What a limit on takeovers covers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum EscalationCapScope {
-    Turn,
-    Session,
-}
+wire_copy!(
+    /// What a limit on takeovers covers.
+    #[serde(rename_all = "snake_case")]
+    pub enum EscalationCapScope {
+        Turn,
+        Session,
+    }
+);
 
-/// The limit that kept a task from being taken over.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct EscalationCap {
-    pub scope: EscalationCapScope,
-    /// The most takeovers `scope` allows.
-    pub limit: u32,
-    /// The takeovers it already had.
-    pub used: u32,
-}
+wire_copy!(
+    /// The limit that kept a task from being taken over.
+    pub struct EscalationCap {
+        pub scope: EscalationCapScope,
+        /// The most takeovers `scope` allows.
+        pub limit: u32,
+        /// The takeovers it already had.
+        pub used: u32,
+    }
+);
 
-/// A task reached the threshold and was not taken over (`escalation_skipped`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct EscalationSkipped {
-    pub task_id: String,
-    pub lineage: String,
-    pub reason: EscalationSkipReason,
-    /// The limit reached, only with the reason `cap`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub cap: Option<EscalationCap>,
-}
+wire!(
+    /// A task reached the threshold and was not taken over (`escalation_skipped`).
+    pub struct EscalationSkipped {
+        pub task_id: String,
+        pub lineage: String,
+        pub reason: EscalationSkipReason,
+        /// The limit reached, only with the reason `cap`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub cap: Option<EscalationCap>,
+    }
+);
 
-/// How often each kind of rejection was counted.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct RejectionCounts {
-    pub approval_declined: u32,
-    pub tool_failed: u32,
-    pub critic_rejected: u32,
-}
+wire_copy!(
+    /// How often each kind of rejection was counted.
+    #[derive(Default)]
+    pub struct RejectionCounts {
+        pub approval_declined: u32,
+        pub tool_failed: u32,
+        pub critic_rejected: u32,
+    }
+);
 
 impl RejectionCounts {
     fn add(&mut self, kind: RejectionKind) {
@@ -196,38 +198,39 @@ impl RejectionCounts {
     }
 }
 
-/// One lineage's rejections in an [`EscalationReport`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct EscalationTask {
-    pub lineage: String,
-    /// The tasks of the lineage that were rejected, in the order they first were.
-    pub task_ids: Vec<String>,
-    /// Counted rejections over the whole run, every turn together.
-    pub counts: RejectionCounts,
-}
+wire!(
+    /// One lineage's rejections in an [`EscalationReport`].
+    pub struct EscalationTask {
+        pub lineage: String,
+        /// The tasks of the lineage that were rejected, in the order they first were.
+        pub task_ids: Vec<String>,
+        /// Counted rejections over the whole run, every turn together.
+        pub counts: RejectionCounts,
+    }
+);
 
-/// The `escalation` object of a run's JSON: what escalation counted and did. With nothing bound
-/// it is there with `enabled: false` and empty lists.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct EscalationReport {
-    /// Whether the user bound escalation for the run.
-    pub enabled: bool,
-    /// The session's mode; absent when it is not known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub mode: Option<SessionMode>,
-    /// The lineages with a counted rejection, in the order of their first one.
-    pub tasks: Vec<EscalationTask>,
-    pub takeovers: Vec<EscalationTakeover>,
-    pub handbacks: Vec<EscalationHandback>,
-    pub skipped: Vec<EscalationSkipped>,
-    /// What the takeovers that were handed back cost together; absent when none has a price.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub cost_usd: Option<f64>,
-}
+wire_float!(
+    /// The `escalation` object of a run's JSON: what escalation counted and did. With nothing bound
+    /// it is there with `enabled: false` and empty lists.
+    #[derive(Default)]
+    pub struct EscalationReport {
+        /// Whether the user bound escalation for the run.
+        pub enabled: bool,
+        /// The session's mode; absent when it is not known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub mode: Option<SessionMode>,
+        /// The lineages with a counted rejection, in the order of their first one.
+        pub tasks: Vec<EscalationTask>,
+        pub takeovers: Vec<EscalationTakeover>,
+        pub handbacks: Vec<EscalationHandback>,
+        pub skipped: Vec<EscalationSkipped>,
+        /// What the takeovers that were handed back cost together; absent when none has a price.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub cost_usd: Option<f64>,
+    }
+);
 
 impl EscalationReport {
     /// The report of a run whose session recorded `events`, oldest first.
