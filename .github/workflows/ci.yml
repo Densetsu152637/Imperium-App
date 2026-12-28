@@ -71,6 +71,7 @@ jobs:
           bash scripts/ci/test-detect.sh
           bash scripts/ci/test-detect-bootstrap.sh
           bash scripts/ci/test-gate.sh
+          bash scripts/ci/test-release-bundles.sh
           bash scripts/ci/test-ci-os-status.sh
           bash scripts/ci/test-gate-any-os.sh
           bash scripts/ci/test-stable-markers.sh
