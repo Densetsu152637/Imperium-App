@@ -319,6 +319,15 @@ fixes forward; the dependency bump the branch is named for does not touch them. 
 
 The runs of 1 to 28 December, classified: [docs/ci/red-trains.md](ci/red-trains.md).
 
+**No local pre-flight before a train push.** The question was whether running
+`scripts/check-rust.sh` on the merged head before each train push would save red trains. The rule,
+fixed before counting, was to drop it if fewer than a third of the red train runs had every failing
+check reproducible on the maintainer's Windows computer. Of the failed runs of 1 to 28 December, 7
+of 48 did (15%), and 7 of 41 (17%) with macOS legs left out, both upper bounds; 59 of 100 failing
+tests failed on the Windows leg. It is recorded as not worth it: no pre-flight receipts, no
+register of failures of that computer and no bisecting tool were built. Count again with
+`red-runs.mjs` if the Linux-only jobs stop making up most red runs.
+
 ### A fault of the base branch
 
 One bad commit (or a new toolchain release) on the base turns every branch red with the same
