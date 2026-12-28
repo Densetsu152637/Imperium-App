@@ -3,11 +3,12 @@
 //! accepts it. Accepted versions are pinned by the SHA-256 of their content, which is checked
 //! again every time a session loads the pack.
 //!
-//! This module holds the parts that need no network: reading a folder into a [`Snapshot`],
-//! hashing it, the [`Diff`] between two snapshots, the user's source list ([`Sources`]) and the
-//! on-disk [`PackStore`] of pins and pending updates. Fetching is the caller's job.
+//! This module holds reading a folder into a [`Snapshot`], hashing it, the [`Diff`] between two
+//! snapshots, the user's source list ([`Sources`]), the on-disk [`PackStore`] of pins and
+//! pending updates, and [`fetch`], the only part that uses the network.
 
 mod diff;
+mod fetch;
 mod findings;
 mod snapshot;
 mod sources;
@@ -18,6 +19,7 @@ mod tests;
 use std::path::Path;
 
 pub use diff::{Area, Change, Diff, FileChange, Finding};
+pub use fetch::fetch;
 pub use snapshot::Snapshot;
 pub use sources::{Source, Sources, check_revision, check_url};
 pub use store::{AcceptError, PackStore, Pending, Pin, Pinned, PinnedPack, PinnedSnapshot};
