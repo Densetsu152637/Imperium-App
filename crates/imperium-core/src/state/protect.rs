@@ -163,6 +163,8 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
     // The signed-in browser profile (its cookies): no file tool reads or writes it, and a command
     // that names it asks every time.
     imperium_policy::permissions::refuse_access_under(&paths.browser_profile_dir());
+    // The bearer tokens of `mcp-serve --http`: whoever reads one may open a session.
+    imperium_policy::permissions::refuse_access_under(&paths.mcp_http_dir());
     // The history of memory (MG/5): it keeps what was forgotten, and a rewritten one could be
     // restored as the user's own text.
     imperium_policy::permissions::refuse_access_under(
@@ -310,12 +312,12 @@ pub(super) fn hide_credentials_from_os_tier(paths: &Paths, settings: &Settings) 
         hidden.push(folder.clone());
     }
     // Only a path that exists when a command starts is hidden from it. The transcripts' folders
-    // and the keys' are made now, so one written while a command runs is not readable; the TLS
+    // the keys' and the HTTP MCP tokens' are made now, so one written while a command runs is not readable; the TLS
     // folders appear when their listener starts with the daemon (their absence says that no
     // listener has a key).
     for folder in transcript_paths(paths)
         .into_iter()
-        .chain([paths.data_dir().join(KEYS_DIR)])
+        .chain([paths.data_dir().join(KEYS_DIR), paths.mcp_http_dir()])
     {
         if let Err(error) = std::fs::create_dir_all(&folder) {
             tracing::warn!(folder = %folder.display(), %error, "could not create the folder");

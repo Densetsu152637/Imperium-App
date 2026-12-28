@@ -158,6 +158,19 @@ fn the_browser_profile_is_a_secret_path_for_file_tools_and_commands() {
     )));
 }
 
+#[test]
+fn the_http_mcp_token_folder_is_kept_from_commands_and_file_tools() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::under(home.path());
+    let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+    let _state = DaemonState::new(paths.clone(), settings, None);
+    let tokens = paths.data_dir().join("mcp-http");
+    // Made at start, so the OS tier hides it from a command that began before the server did.
+    assert!(tokens.is_dir());
+    assert!(imperium_tools::is_daemon_path_registered(&tokens));
+    assert!(refused_access(&slash(&tokens.join("mcp-http-8765.token"))));
+}
+
 #[cfg(unix)]
 fn link_folder(target: &std::path::Path, link: &std::path::Path) {
     std::os::unix::fs::symlink(target, link).unwrap();

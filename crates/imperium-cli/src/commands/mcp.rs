@@ -89,7 +89,7 @@ fn mcp_serve_http(
         // Starts the daemon as the stdio server does; each session then connects for itself.
         drop(connect_mcp(true).await?);
         let paths = imperium_config::Paths::from_env()?;
-        let mut options = http::HttpOptions::new(port, paths.data_dir().to_path_buf());
+        let mut options = http::HttpOptions::for_paths(port, &paths);
         options.bridge = bridge;
         options.harness = harness;
         let server = http::bind(options).await?;

@@ -129,10 +129,17 @@ impl Paths {
         self.data_dir.join("browser")
     }
 
+    /// Where `imperium mcp-serve --http` writes the bearer token of each port it serves, so it is
+    /// a secret path (see [`Self::daemon_credential_paths`]).
+    pub fn mcp_http_dir(&self) -> PathBuf {
+        self.data_dir.join("mcp-http")
+    }
+
     /// What a command an agent runs must not be able to read or open, because it would hand it
     /// the daemon or the user's sign-ins: the endpoint file (it holds the access token), the
     /// local socket's folder, the paired phones' file, the remote daemons' endpoint files (their
-    /// tokens), the encrypted secret store with its key, and the signed-in browser profile. The
+    /// tokens), the encrypted secret store with its key, the signed-in browser profile and the
+    /// HTTP MCP server's tokens. The
     /// OS isolation tier hides them (`imperium_tools::hide_from_os_sandbox`).
     pub fn daemon_credential_paths(&self) -> Vec<PathBuf> {
         vec![
@@ -150,6 +157,8 @@ impl Paths {
             self.data_dir.join("browser-sites.json"),
             // The browser's cookies and saved sign-ins.
             self.browser_profile_dir(),
+            // The tokens of `mcp-serve --http`: its port stays reachable on Linux.
+            self.mcp_http_dir(),
         ]
     }
 }
