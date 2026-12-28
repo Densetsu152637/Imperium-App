@@ -5,8 +5,16 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const gh = (args) =>
-  execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+// GitHub answers a long series of reads with a passing 502 now and then: tried three times.
+export function gh(args) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      if (attempt >= 3 || !/HTTP 5\d\d/.test(String(error.stderr))) throw error;
+    }
+  }
+}
 
 function cached(cache, name, read) {
   if (!cache) return read();
@@ -36,9 +44,10 @@ export function ciRuns({ repo, since, until, cache }) {
         '.workflow_runs[] | {id, event, head_branch, head_sha, conclusion, run_attempt, created_at, run_started_at, updated_at} | @json']))));
 }
 
+// Small pages: GitHub fails a page of 100 for a run with several attempts.
 export function runJobs({ repo, run, cache }) {
   return jsonLines(cached(cache, `jobs-${run}.jsonl`, () =>
-    gh(['api', '--paginate', `repos/${repo}/actions/runs/${run}/jobs?filter=all&per_page=100`, '--jq',
+    gh(['api', '--paginate', `repos/${repo}/actions/runs/${run}/jobs?filter=all&per_page=30`, '--jq',
       '.jobs[] | {id, name, conclusion, run_attempt, started_at, completed_at, steps: [.steps[]? | {name, conclusion}]} | @json'])));
 }
 

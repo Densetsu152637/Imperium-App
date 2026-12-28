@@ -285,6 +285,40 @@ release build on Linux x86-64, Linux aarch64 and Windows (`MEASURE` lines in the
 a 2 second cold-start floor, catches a broken worker), and the 10-minute relay protocol fuzz run. It runs daily on the
 default branch and by hand; a failing job is a red run.
 
+### A red release train
+
+A train run is a CI run of a push to `train/**` or of a pull request from `release/*`.
+`node scripts/ci/red-runs.mjs --since <day> --until <day>` reads them through `gh` and gives each
+failed run one class, the first of these that one of its jobs has:
+
+- **candidate**: the code or the tests failed.
+- **flake**: the same job passed on the same commit.
+- **infrastructure**: the hosted runner or a download failed, or only setup steps did.
+- **timed-out or cancelled leg**: a job ran into its time limit.
+
+A run cancelled with no failed or timed-out job was superseded and is not a failed run.
+
+1. Read every failed job of the run before pushing again: a push cancels the long jobs still
+   running and hides what they would have said.
+2. **Infrastructure, time limit or a registered flake** ([flake register](flakes.md)): rerun the
+   failed jobs once (`gh run rerun <id> --failed`). Never rerun a leg that has not passed on a train
+   or release run in the last 7 days: it costs its whole time again. A second failure is a fault to
+   find.
+3. **Candidate**: take each failing test by name. It belongs to the nodes of the train whose diff
+   reaches the test; for a test that always runs because it scans the tree, to the nodes that
+   changed what it scans. That node's writer fixes forward on the train. Split the train only when
+   the owner of a failure stays unclear.
+4. macOS legs do not block a merge or release.
+
+Applied to run 51989472086 (`train/20261227-cargo-group`, 26 December): the test
+`every_spawn_site_is_in_a_unit_or_listed_with_its_reason` failed in `rust` and `limits`. It scans
+the tree for started processes and named `crates/imperium-local/src/process.rs` and
+`process/server.rs`. The train's members that changed those files are the commits of
+`fix/839-device-loss` (#861), brought in by the merge of `release/0.2.549`, so that node's writer
+fixes forward; the dependency bump the branch is named for does not touch them. No split.
+
+The runs of 1 to 28 December, classified: [docs/ci/red-trains.md](ci/red-trains.md).
+
 ### A fault of the base branch
 
 One bad commit (or a new toolchain release) on the base turns every branch red with the same
