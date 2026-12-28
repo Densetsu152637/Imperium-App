@@ -48,7 +48,8 @@ const MODEL: &str = "root";
 /// The endpoint kind of the client that asks the worker's own model.
 const KIND: &str = "profile-worker";
 
-/// The packages that came with this app and can run as a task, as they came.
+/// The packages that came with this app and can run as a task, as they came: the shipped `user:`
+/// ones and the built-in `std:` ones.
 fn embedded() -> &'static [Resolved] {
     static EMBEDDED: OnceLock<Vec<Resolved>> = OnceLock::new();
     EMBEDDED.get_or_init(|| {
@@ -59,11 +60,16 @@ fn embedded() -> &'static [Resolved] {
             "imperium-shipped-only-{}",
             imperium_api::encoding::hex(&random)
         ));
+        let std = imperium_engine::ratio::lang::std_packages()
+            .iter()
+            .map(|package| format!("std:{}", package.name));
         harnesses::shipped()
             .into_iter()
-            .filter_map(|name| harnesses::resolve(&format!("user:{name}"), &nowhere).ok())
+            .map(|name| format!("user:{name}"))
+            .chain(std)
+            .filter_map(|name| harnesses::resolve(&name, &nowhere).ok())
             .filter(|resolved| {
-                resolved.source == "user (shipped)"
+                matches!(resolved.source.as_str(), "std" | "user (shipped)")
                     && (resolved.program.task_entry().is_some()
                         || resolved.program.turn_entry().is_some())
             })
@@ -71,21 +77,43 @@ fn embedded() -> &'static [Resolved] {
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread judged the embedded packages.
+    static JUDGED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The embedded packages `remote` (`profile.remote`) accepts, by name, with their closure
+/// hashes. Judged once for each value of the list: judging a shipped one compiles it again, and
+/// a report is made on every beat.
+fn taken(remote: &[String]) -> BTreeMap<String, String> {
+    static TAKEN: Mutex<BTreeMap<Vec<String>, BTreeMap<String, String>>> =
+        Mutex::new(BTreeMap::new());
+    lock(&TAKEN)
+        .entry(remote.to_vec())
+        .or_insert_with(|| {
+            #[cfg(test)]
+            JUDGED.with(|judged| judged.set(judged.get() + 1));
+            embedded()
+                .iter()
+                .filter(|resolved| harnesses::accepted_remotely(resolved, remote))
+                .map(|resolved| {
+                    (
+                        resolved.program.name.clone(),
+                        resolved.program.closure_hash.clone(),
+                    )
+                })
+                .collect()
+        })
+        .clone()
+}
+
 /// The shipped profiles this computer takes work with, by name, with their closure hashes.
 pub(super) fn accepted(settings: &Settings) -> BTreeMap<String, String> {
     if !settings.ratio.enabled {
         return BTreeMap::new();
     }
-    embedded()
-        .iter()
-        .filter(|resolved| harnesses::accepted_remotely(resolved, &settings.profile.remote))
-        .map(|resolved| {
-            (
-                resolved.program.name.clone(),
-                resolved.program.closure_hash.clone(),
-            )
-        })
-        .collect()
+    taken(&settings.profile.remote)
 }
 
 /// What this computer says of its profiles in its report: none while the pool resumes no run.
@@ -138,7 +166,7 @@ pub(super) fn check(
         return Err("a profile starts from its brief, not from a conversation".into());
     }
     let found = find(name, start.profile_hash.as_deref().unwrap_or_default())?;
-    if !harnesses::accepted_remotely(found, &settings.profile.remote) {
+    if !taken(&settings.profile.remote).contains_key(&found.program.name) {
         return Err(format!(
             "`profile.remote` on this computer does not accept the profile {}",
             found.program.name

@@ -526,6 +526,33 @@ mod tests {
         assert!(refusal(forged).is_some());
     }
 
+    #[tokio::test]
+    async fn a_signed_answer_is_the_next_event_of_the_task() {
+        let (requester, _outbox) = crate::pool::requests::pair();
+        let mut running = Running {
+            pool: Weak::new(),
+            peer: "w".into(),
+            lease_s: 1,
+            requester,
+            replies: None,
+            task_id: "t".into(),
+            key: RelaySigningKey::generate(),
+            worker_key: [1; KEY_LEN],
+            left_out: Vec::new(),
+            calls: HashMap::from([("0-1".to_string(), ("digest".to_string(), false))]),
+            signed: VecDeque::new(),
+        };
+        running.decide("0-1", true).await;
+        match running.next().await {
+            RemoteEvent::Signed { call_id, decision } => {
+                assert_eq!(call_id, "0-1");
+                assert_eq!(decision["allow"], true, "{decision}");
+                assert!(!decision["signature"].as_str().unwrap().is_empty());
+            }
+            other => panic!("not the signed answer: {other:?}"),
+        }
+    }
+
     #[test]
     fn tape_lines_are_read_and_a_malformed_batch_gives_the_tape_up() {
         let mut calls = HashMap::new();
