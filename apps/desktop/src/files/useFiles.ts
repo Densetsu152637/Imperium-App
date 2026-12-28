@@ -47,7 +47,8 @@ export type Shown =
   | { kind: "none" }
   | { kind: "loading" }
   | { kind: "error"; message: string }
-  | { kind: "file"; view: FileView };
+  /** `root` and `path` name the file `view` was read from. */
+  | { kind: "file"; root: number; path: string; view: FileView };
 
 export type CopyKind = "absolute" | "relative";
 
@@ -149,10 +150,14 @@ export function useFiles({ session, client, active }: { session: SessionState | 
 
   // What was read for another session is not this one's.
   const mine: Held = held.sessionId === sessionId ? held : { ...NOTHING, sessionId };
-  const { roots, rootsError, shown, refreshError, refreshing } = mine;
+  const { roots, rootsError, refreshError, refreshing } = mine;
+  const target = sessionId ? (remembered.current.get(sessionId) ?? null) : null;
+  // Another file was just opened and is not read yet: the last file's text must not be taken for
+  // its text, not even for one render (the editor makes its buffer from what is shown).
+  const other = mine.shown.kind === "file" && target !== null && (mine.shown.root !== target.root || mine.shown.path !== target.path);
+  const shown: Shown = other ? { kind: "loading" } : mine.shown;
   const shownRef = useRef(shown);
   shownRef.current = shown;
-  const target = sessionId ? (remembered.current.get(sessionId) ?? null) : null;
   const targetRef = useRef(target);
   targetRef.current = target;
 
@@ -252,7 +257,7 @@ export function useFiles({ session, client, active }: { session: SessionState | 
         if (ticket !== sequence.current) return;
         if (result.status === "read") {
           onScreen.current = { sessionId, root: wanted.root, path: wanted.path, etag: result.etag };
-          update(sessionId, { shown: { kind: "file", view: result.view }, refreshError: null, refreshing: false });
+          update(sessionId, { shown: { kind: "file", root: wanted.root, path: wanted.path, view: result.view }, refreshError: null, refreshing: false });
         } else update(sessionId, { refreshError: null, refreshing: false });
       } catch (failure) {
         if (ticket !== sequence.current) return;
