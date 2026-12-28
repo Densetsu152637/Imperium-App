@@ -1579,7 +1579,17 @@ and passing it to `Supervisor::with_backends`.
   - Tested with a fake command runner (no `uv`, `pip`, Docker or vLLM runs in tests); not yet
     verified on hardware, so the first real setup, the container arguments and the free-space
     check (none: the requirements are shown, the disk is not measured) are the things to watch.
-    No desktop action yet: the CLI is the only way to set it up.
+  - The daemon offers the same to the desktop app (**Models -> Local models**): `runtime.vllm_status`
+    (what is installed, which modes this machine allows and why not, whether a restart is needed,
+    the running job), `runtime.vllm_setup` and `runtime.vllm_remove`. The last two are the
+    user's own calls. Setup without `approved` returns the plan lines and their hash and installs
+    nothing (WSL mode lists the distributions); an approval must name that hash, so a changed
+    version, image, mode, distribution or line runs nothing. It is refused while local models are
+    off, for Docker on a server, venv mode outside Linux and WSL mode outside Windows. One setup
+    or removal runs at a time, on a blocking thread, and reports `runtime.vllm_progress` (`done`, or
+    `failed` with the step and its last lines, masked). Removal without `approved` only says what
+    would go. A running setup cannot be cancelled, and `restart_needed` covers only what the daemon
+    itself changed, not a change made with the CLI.
 - Each loaded model is a supervised process with a port, health check, idle timeout, and
   memory reservation. Multiple slots (`--parallel`) over one KV pool (`--kv-unified`) let one
   loaded model serve several agents concurrently; an agent holds a slot and a token reservation
