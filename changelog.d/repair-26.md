@@ -1,1 +1,5 @@
-- A Settings page of switches fits its window again: compact rows no longer have an extra gap between them.
+---
+section: Fixed
+---
+
+- Repair 26 The access tests expect the managed vLLM and pack review calls to be served, and still check who is refused them.
