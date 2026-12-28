@@ -23,11 +23,11 @@ test("with nothing offered the suggestion is the card without a model", () => {
   assert.deepEqual(houseModelSuggestion(none, false, { ...house, name: null }), []);
 });
 
-test("the downloaded house model does not end its own suggestion", () => {
-  const rows = [{ path: "/d/house/princeps/w.gguf" }];
-  assert.equal(foundBesides(rows, { ...house, installed: true }), 0);
-  assert.equal(foundBesides(rows, house), 1);
-  assert.equal(foundBesides([{ path: "C:\\m\\other.gguf" }], { ...house, installed: true }), 1);
+test("no file of the house package ends its own suggestion, downloaded or broken off", () => {
+  // Whether the package is installed does not matter: a broken-off download leaves finished files.
+  assert.equal(foundBesides([{ path: "/d/house/princeps/w.gguf" }]), 0);
+  assert.equal(foundBesides([{ path: "C:\\d\\house\\princeps\\w.gguf" }]), 0);
+  assert.equal(foundBesides([{ path: "/d/house/princeps/w.gguf" }, { path: "C:\\m\\other.gguf" }]), 1);
 });
 
 test("both views draw the one card, and the desktop names no download source", () => {

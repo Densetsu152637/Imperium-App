@@ -153,7 +153,7 @@ export function NewSessionPanel({
       ? houseModelSuggestion(
           {
             hostedConfigured: models.filter((row) => row.endpoint_configured).length,
-            localFound: foundBesides(localModels, house.status),
+            localFound: foundBesides(localModels),
             defaultModel: defaultSpec,
             loaded: modelsLoaded,
             localEnabled: localOn,

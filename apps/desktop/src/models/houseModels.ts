@@ -24,11 +24,11 @@ export const hasAnyModel = (inventory: ModelInventory): boolean =>
   inventory.hostedConfigured > 0 || inventory.localFound > 0 || inventory.defaultModel !== null;
 
 /**
- * The local models the user has besides the suggested one: once it is downloaded it must not count
- * against its own suggestion, which still offers to make it the default.
+ * The local models the user has besides the suggested one. No file of the house package counts
+ * against its own suggestion: the card still offers to make a downloaded one the default, and to
+ * resume one that broke off after some of its files were already in place.
  */
-export const foundBesides = (rows: Pick<LocalModelRow, "path">[], house: ModelHouseStatus | null | undefined): number =>
-  rows.filter((row) => !(house?.installed && isHouseRow(row))).length;
+export const foundBesides = (rows: Pick<LocalModelRow, "path">[]): number => rows.filter((row) => !isHouseRow(row)).length;
 
 /**
  * What the new-session view suggests: null for no card (before the model lists have loaded, once
