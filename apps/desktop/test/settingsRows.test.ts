@@ -68,3 +68,8 @@ test("the personality and working folder rows keep their default in the tooltip 
     assert.doesNotMatch(changed, /title="Default/);
   }
 });
+
+test("a row's label is an element of its own, so its badges are no part of its name", () => {
+  const html = renderToStaticMarkup(createElement(Row, { label: "Phone listener", description: "Words", badge: createElement("span", null, "Needs restart") }));
+  assert.match(html, /<span class="settings-row-label"><span>Phone listener<\/span> <span>Needs restart<\/span><\/span>/);
+});

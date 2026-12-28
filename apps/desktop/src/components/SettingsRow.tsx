@@ -65,7 +65,8 @@ export function Row({
     <div className={`settings-row ${controlPlacement}${description ? " described" : ""}${sub ? " sub" : ""}`}>
       <div className="settings-row-text">
         <span className="settings-row-label">
-          {label} {badge}
+          {/* The label has an element of its own: its text is the setting's name, without the badges. */}
+          <span>{label}</span> {badge}
         </span>
         {description && (
           <span ref={text} id={id} className={`settings-row-description${expanded ? " expanded" : ""}`}>
