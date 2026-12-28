@@ -207,7 +207,14 @@ mod tests {
         let key = imperium_remote_proto::keys::RelaySigningKey::from_seed(&[9; 32]);
         let (_, proof) = imperium_remote_proto::keys::PairingSecret::from_bytes(&[2; 32])
             .derive(&imperium_remote_proto::keys::Addr([3; ADDR_LEN]));
-        let ticket = imperium_remote_proto::ticket::Ticket::pairing(&key, &proof, NOW);
+        // A fixed ticket id: `Ticket::pairing` draws a random one, so two calls of this helper
+        // would differ and the link read back could never equal it.
+        let ticket = imperium_remote_proto::ticket::Ticket::pairing_with_id(
+            &key,
+            &proof,
+            NOW + imperium_remote_proto::limits::PAIRING_TICKET_ISSUE_SECS,
+            [7; imperium_remote_proto::ticket::TICKET_ID_LEN],
+        );
         RelayOffer {
             addr: [3; ADDR_LEN],
             host: "relay.example.net".into(),
