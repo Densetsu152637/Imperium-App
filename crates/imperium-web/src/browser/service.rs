@@ -13,8 +13,10 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
+
+use imperium_api::sync::lock as locked;
 
 use super::cleanup::{Lifetime, Retirements, remove_profile_dir};
 use super::host::{DirectLauncher, Launcher, ProcessHost};
@@ -141,10 +143,6 @@ struct Inner {
     /// The removal of the folders left behind at start, which placing waits for.
     cleanup: Mutex<Option<tokio::task::JoinHandle<()>>>,
     retirements: Retirements,
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Drop for Inner {

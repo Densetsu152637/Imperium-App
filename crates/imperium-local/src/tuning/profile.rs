@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use imperium_api::encoding::hex;
 use imperium_config::{ContextLimit, LlamaCppSettings};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -48,10 +49,6 @@ pub enum ProfileError {
 struct File {
     version: u32,
     profiles: BTreeMap<String, Profile>,
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn io_error(path: &Path) -> impl FnOnce(std::io::Error) -> ProfileError {

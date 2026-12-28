@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::bail;
+use imperium_api::time::unix_secs as unix_now;
 use imperium_config::Paths;
 use imperium_local::caller::Verdict;
 use imperium_local::{cursus_release, cursus_runtime};
@@ -226,12 +227,6 @@ pub fn remove() -> anyhow::Result<()> {
         None => println!("No cursus-server release is installed."),
     }
     Ok(())
-}
-
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 /// The lines `status` adds about an installed release and a newer pinned one.

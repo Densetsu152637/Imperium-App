@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeMap, fmt::Write as _, fs::File, io::Read};
 
+pub(crate) use imperium_api::encoding::hex;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -88,14 +89,6 @@ fn escape(text: &str) -> String {
             '\r' => out.push_str("\\r"),
             other => out.push(other),
         }
-    }
-    out
-}
-
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(out, "{byte:02x}");
     }
     out
 }

@@ -5,6 +5,7 @@ use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
 
 use anyhow::{Context, bail};
+use imperium_api::time::unix_ms as now_ms;
 use imperium_cli::client::{Client, ClientError};
 use imperium_protocol::agents::{
     AgentActivityParams, AgentFreshConversationParams, AgentNoteWriteParams, EnvironmentAgent,
@@ -111,12 +112,6 @@ fn ago(at_ms: u64, now_ms: u64) -> String {
         3600..86400 => format!("{} h ago", seconds / 3600),
         _ => format!("{} days ago", seconds / 86400),
     }
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
 /// When the agent's newest activity entry was; none when it has none or it cannot be read.
