@@ -305,15 +305,7 @@ fn event(
                 refused,
             })
         }
-        "tape" => Some(
-            match (
-                event["from"].as_u64(),
-                serde_json::from_value::<Vec<String>>(event["lines"].clone()),
-            ) {
-                (Some(from), Ok(lines)) => RemoteEvent::Tape { from, lines },
-                _ => RemoteEvent::TapeDropped,
-            },
-        ),
+        "tape" => Some(super::ratio_run::tape_event(event)),
         "tape_dropped" => Some(RemoteEvent::TapeDropped),
         "done" => Some(RemoteEvent::Done(text("text"))),
         "failed" => Some(RemoteEvent::Failed(super::plain(&text("error"), 500))),

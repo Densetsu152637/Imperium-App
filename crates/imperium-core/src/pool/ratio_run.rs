@@ -26,7 +26,7 @@ use imperium_engine::ratio::{
 };
 use imperium_engine::{ModelRuntime, ResolvedModel};
 use imperium_models::{
-    ChatClient, ChatClients, ChatFuture, ChatRequest, Completion, Endpoint, ModelError,
+    ChatClient, ChatClients, ChatFuture, ChatRequest, Completion, Endpoint, ModelError, RemoteEvent,
 };
 use imperium_protocol::methods::{PoolInfer, PoolSessionStart};
 use serde_json::{Value, json};
@@ -214,6 +214,18 @@ fn send(task: &Task, sent: &mut u64, lines: Vec<String>) {
     let count = lines.len() as u64;
     task.emit(json!({"kind": "tape", "from": *sent, "lines": lines}));
     *sent += count;
+}
+
+/// A `tape` event of a worker as the engine takes it; a batch that does not read gives the tape
+/// up.
+pub(super) fn tape_event(event: &Value) -> RemoteEvent {
+    match (
+        event["from"].as_u64(),
+        serde_json::from_value::<Vec<String>>(event["lines"].clone()),
+    ) {
+        (Some(from), Ok(lines)) => RemoteEvent::Tape { from, lines },
+        _ => RemoteEvent::TapeDropped,
+    }
 }
 
 /// The worker's local model as the profile's host calls it.
