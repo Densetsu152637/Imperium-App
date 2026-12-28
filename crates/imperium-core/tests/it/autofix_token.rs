@@ -38,6 +38,46 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
     }
 }
 
+/// Sends every log line written on this thread to `logs` until the guard is dropped.
+///
+/// The tests of this program share one process. While only one subscriber is alive, `tracing`
+/// asks the thread that first reaches a log statement whether anyone wants it and caches the
+/// answer for every thread: a test without a subscriber that gets to the daemon's "auto-fix" line
+/// first would silence it here. A second live dispatcher, which records nothing, makes `tracing`
+/// ask every live subscriber instead.
+fn capture(logs: &LogBuffer) -> (tracing::Dispatch, tracing::subscriber::DefaultGuard) {
+    let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new());
+    let guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(logs.clone())
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .finish(),
+    );
+    (second, guard)
+}
+
+/// One log statement, first reached by whichever thread calls this first.
+fn log_from_a_shared_statement() {
+    tracing::info!("a shared log statement");
+}
+
+#[test]
+fn a_log_statement_first_reached_on_a_thread_without_a_subscriber_is_still_captured() {
+    let logs = LogBuffer::default();
+    let _logging = capture(&logs);
+    std::thread::spawn(log_from_a_shared_statement)
+        .join()
+        .unwrap();
+    log_from_a_shared_statement();
+    let logged = String::from_utf8_lossy(&logs.0.lock().unwrap()).into_owned();
+    assert_eq!(
+        logged.matches("a shared log statement").count(),
+        1,
+        "{logged:?}"
+    );
+}
+
 /// Writes `greeting.txt` on the first request and summarises on the second; keeps every request.
 async fn fake_model(requests: Arc<Mutex<Vec<String>>>) -> String {
     crate::common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| {
@@ -80,13 +120,7 @@ async fn the_github_token_is_absent_from_an_auto_fix_runs_journal_notifications_
     // Every log line of the run, at every level, on this thread (a current-thread test runtime
     // runs the daemon's tasks here).
     let logs = LogBuffer::default();
-    let _logging = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_writer(logs.clone())
-            .with_max_level(tracing::Level::TRACE)
-            .with_ansi(false)
-            .finish(),
-    );
+    let _logging = capture(&logs);
     let fake = FakeGithub::start(SENTINEL).await;
     fake.add_repo("owner/repo");
     let github = HttpGitHub::new(&fake.url(), Arc::new(StaticToken::new(SENTINEL))).unwrap();
