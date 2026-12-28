@@ -259,6 +259,7 @@ fn agent_files_are_listed_checked_saved_and_deleted() {
             repo.path().display().to_string()
         ),
     );
+    trusted.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = connect(&trusted);
     let environment = call(
         &mut connection,
