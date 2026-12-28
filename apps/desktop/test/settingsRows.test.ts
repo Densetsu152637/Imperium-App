@@ -19,6 +19,8 @@ register(
 );
 const { Row, describedBy } = await import("../src/components/SettingsRow.tsx");
 const { FieldRow } = await import("../src/settings/FieldRow.tsx");
+const { PersonalityRow } = await import("../src/settings/PersonalityRow.tsx");
+const { WorkspacesRootRow } = await import("../src/settings/WorkspacesRootRow.tsx");
 const { FIELDS } = await import("../src/settings/fields.ts");
 const { DEFAULT_SETTINGS } = await import("../src/settings/settings.ts");
 
@@ -47,4 +49,22 @@ test("the description has an id, added once to what a control is already describ
   assert.equal(describedBy(null, "d"), "d");
   assert.equal(describedBy("why", "d"), "why d");
   assert.equal(describedBy("why d", "d"), "why d");
+});
+
+test("the personality and working folder rows keep their default in the tooltip until it is changed", () => {
+  const client = { daemon: undefined, call: () => new Promise(() => {}), onNotification: () => () => {} };
+  const entry = (key: string, source: "default" | "user") => ({ key, section: key.split(".")[0], label: "Row", description: "Words", kind: "string", value: "other", default: "plain", source, restart: false });
+  const rows = [
+    (source: "default" | "user") => createElement(PersonalityRow, { entry: entry("policy.personality", source) as never, engine: "os", client: client as never, onSet: () => {} }),
+    (source: "default" | "user") => createElement(WorkspacesRootRow, { entry: entry("workspaces.root", source) as never, client: client as never, onSet: async () => {} }),
+  ];
+  for (const render of rows) {
+    const unchanged = renderToStaticMarkup(render("default"));
+    assert.match(unchanged, /title="Default: plain"/);
+    assert.doesNotMatch(unchanged, /settings-default|reset-link/);
+    const changed = renderToStaticMarkup(render("user"));
+    assert.match(changed, /<span class="settings-default">Default: plain<\/span>/);
+    assert.match(changed, /reset-link/);
+    assert.doesNotMatch(changed, /title="Default/);
+  }
 });
