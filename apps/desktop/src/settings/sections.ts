@@ -1,6 +1,6 @@
 // The sections of the Settings window, their order and icons.
 
-import { Archive, Bell, BookOpen, Bot, Brain, Download, Feather, Gauge, GitBranch, Globe, HardDrive, Image, Info, Mic, Cpu, Zap, Network, Keyboard, KeyRound, LayoutGrid, MessageSquare, Palette, PawPrint, Plug, Server, Shield, ShieldCheck, Users, SlidersHorizontal, Smartphone, Boxes, GitPullRequest, History, Workflow, type LucideIcon, FileCode, Cloud } from "lucide-react";
+import { Archive, Bell, BookOpen, Bot, Brain, Download, Feather, Gauge, GitBranch, Globe, HardDrive, Image, Info, Mic, Cpu, Zap, Network, Keyboard, KeyRound, LayoutGrid, MessageSquare, Palette, PawPrint, Plug, Server, ServerCog, Shield, ShieldCheck, Users, SlidersHorizontal, Smartphone, Blocks, Boxes, GitPullRequest, History, Workflow, type LucideIcon, FileCode, Cloud } from "lucide-react";
 
 /**
  * The panes made of daemon settings (`config:<id>` in the sidebar), with their labels. Which
@@ -204,9 +204,11 @@ export const SECTION_ICONS: Record<string, LucideIcon> = {
   chat: MessageSquare,
   notifications: Bell,
   panels: PANELS_ICON,
+  mods: Blocks,
   shortcuts: Keyboard,
   editor: FileCode,
   daemon: Server,
+  servers: ServerCog,
   updates: Download,
   connectors: Plug,
   data: HardDrive,
