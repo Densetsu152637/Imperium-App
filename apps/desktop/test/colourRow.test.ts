@@ -28,6 +28,7 @@ test("a row is a radio group with one tab stop that chooses on a key and writes 
   const row = source("../src/components/ColourRow.tsx");
   assert.match(row, /role="radiogroup" aria-label=\{label\}/);
   assert.match(row, /role="radio"/);
+  assert.match(row, /<Tooltip key=\{option\.value\} text=\{option\.label\} describe=\{false\}>\s*<button/);
   assert.match(row, /tabIndex=\{index === stop \? 0 : -1\}/);
   assert.match(row, /rowKeyTarget\(event\.key, index, options\.length\)/);
   assert.match(row, /onChange\(options\[next\]\.value\);/);

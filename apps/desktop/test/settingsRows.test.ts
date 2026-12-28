@@ -2,6 +2,7 @@
 // that a screen reader always gets whole. Sizes are measured in e2e/settings-density.spec.ts.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { register } from "node:module";
 import { test } from "node:test";
 import { createElement } from "react";
@@ -36,12 +37,12 @@ test("a row's control stands on the label's line unless it needs the width", () 
 
 test("an unchanged row keeps its default in the control's tooltip; a changed one shows it beside Reset", () => {
   const unchanged = row("autoScroll", DEFAULT_SETTINGS.autoScroll);
-  assert.match(unchanged, /title="Default: On"/);
+  assert.match(unchanged, /<span class="tooltip-anchor"><div class="settings-row-control" data-tooltip="Default: On"/);
   assert.doesNotMatch(unchanged, /settings-default|reset-link/);
   const changed = row("autoScroll", false);
   assert.match(changed, /<span class="settings-default">Default: On<\/span>/);
   assert.match(changed, /reset-link/);
-  assert.doesNotMatch(changed, /title="Default/);
+  assert.doesNotMatch(changed, /(title|data-tooltip)="Default/);
 });
 
 test("the description has an id, added once to what a control is already described by", () => {
@@ -60,11 +61,16 @@ test("the personality and working folder rows keep their default in the tooltip 
   ];
   for (const render of rows) {
     const unchanged = renderToStaticMarkup(render("default"));
-    assert.match(unchanged, /title="Default: plain"/);
+    assert.match(unchanged, /<span class="tooltip-anchor"><div class="settings-row-control" data-tooltip="Default: plain"/);
     assert.doesNotMatch(unchanged, /settings-default|reset-link/);
     const changed = renderToStaticMarkup(render("user"));
     assert.match(changed, /<span class="settings-default">Default: plain<\/span>/);
     assert.match(changed, /reset-link/);
-    assert.doesNotMatch(changed, /title="Default/);
+    assert.doesNotMatch(changed, /(title|data-tooltip)="Default/);
   }
+});
+
+test("a tooltip with no text shows nothing and closes no other one", () => {
+  const tooltip = readFileSync(new URL("../../../packages/ui/src/components/Tooltip.tsx", import.meta.url), "utf8");
+  assert.match(tooltip, /const open = wanted && text !== undefined && text !== null && text !== false && text !== "";/);
 });

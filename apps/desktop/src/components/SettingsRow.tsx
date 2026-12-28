@@ -6,6 +6,8 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
+import { Tooltip } from "@imperium/ui";
+
 /** `inline`: the control stands on the label's line. `below`: it keeps a line of its own. */
 export type ControlPlacement = "inline" | "below";
 
@@ -78,10 +80,13 @@ export function Row({
           </button>
         )}
       </div>
+      {/* Always wrapped: a wrapper that came and went with the text would remount the control and drop its focus. */}
       {children !== undefined && (
-        <div ref={control} className="settings-row-control" title={tooltip}>
-          {children}
-        </div>
+        <Tooltip text={tooltip}>
+          <div ref={control} className="settings-row-control" data-tooltip={tooltip}>
+            {children}
+          </div>
+        </Tooltip>
       )}
     </div>
   );
