@@ -1530,7 +1530,8 @@ mod tests {
         // Positive control: a download A's own page starts is A's.
         a.open(&format!("{base}/link"), false).await.unwrap();
         a.click("#dl").await.unwrap();
-        let notices = a.notices().await;
+        // The browser reports it a moment after the click, later on a busy machine.
+        let notices = notices_until_file(&mut a).await;
         assert!(
             notices
                 .iter()
