@@ -19,11 +19,15 @@
 //! to the classifier, never straight to running. It reads only the call (the command line or
 //! the path), never a tool result or a file's contents.
 //!
+//! The workflow pack Imperium ships may be read, and its plan tool asked to read a plan, although
+//! it lies outside the working folders ([`Folders::with_pack`]).
+//!
 //! Version 2 of the classifier (`permissions.auto.classifier = "v2"`) screens with [`screen_v2`],
 //! which lets a few more calls reach it, and also settles an edit inside the working folders ([`plain_edit`]).
 
 mod forms;
 mod globs;
+mod pack;
 mod programs;
 mod v2;
 mod words;
@@ -122,7 +126,12 @@ pub fn screen(target: &Target, reads: bool, scope: &Scope) -> Result<Screened, S
     match target {
         Target::Command(line) => screen_command(line, scope),
         Target::Path { absolute, .. } => {
-            words::check_path(absolute, scope)?;
+            let checked = words::check_path(absolute, scope);
+            if reads && matches!(checked, Err(Stop::Outside(_))) && pack::readable(absolute, scope)
+            {
+                return Ok(Screened::Classify);
+            }
+            checked?;
             if !reads {
                 words::check_write_target(absolute, scope)?;
             }
@@ -247,14 +256,20 @@ fn screen_line(line: &str, scope: &Scope, depth: usize) -> Result<(), Stop> {
                 continue;
             };
             let values: Vec<String> = part.core.iter().map(|raw| value(raw, dialect)).collect();
-            for (raw, value) in part.core.iter().zip(&values) {
+            for (at, (raw, value)) in part.core.iter().zip(&values).enumerate() {
                 if forms::unknown_variable(raw, dialect == Dialect::Posix, cmd_runs)
                     || (dialect == Dialect::Posix && forms::brace_expansion(raw))
                 {
                     return Err(Stop::Unreadable);
                 }
-                words::check_word(raw, scope)?;
-                words::check_word(value, scope)?;
+                let checked =
+                    words::check_word(raw, scope).and_then(|()| words::check_word(value, scope));
+                if matches!(checked, Err(Stop::Outside(_)))
+                    && pack::excuses(line, part, &values, at, scope)
+                {
+                    continue;
+                }
+                checked?;
                 if forms::unquoted_wildcard(raw, dialect == Dialect::Posix) {
                     words::check_glob(value, scope)?;
                 }

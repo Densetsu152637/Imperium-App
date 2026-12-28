@@ -44,7 +44,7 @@ export function EnvironmentAgents({ environment, client, disabled, onOpenSession
   const statusOf = useAgentStatuses(client, environment);
   const s = useAgentState(environment, onDraftChange);
   const suggestions = useAgentSuggestions(client, environment, s.agents);
-  const { choices, failed } = useAgentModels(client, s.agents);
+  const { choices, failed, reload } = useAgentModels(client, s.agents);
   const { modelMarks } = useSettings();
   const { save, remove, open } = useAgentActions(client, environment, s);
   useImperativeHandle(ref, () => ({ save: () => void save() }));
@@ -72,6 +72,7 @@ export function EnvironmentAgents({ environment, client, disabled, onOpenSession
         error={error ?? failed}
         models={choices}
         modelMarks={modelMarks}
+        onReachModels={reload}
         environmentId={environment.id}
         folders={environment.folders}
         client={client}

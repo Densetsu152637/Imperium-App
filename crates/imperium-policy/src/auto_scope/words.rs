@@ -57,6 +57,8 @@ pub struct Folders {
     normal: Vec<String>,
     fold: bool,
     windows: bool,
+    /// The shipped workflow pack, which may be read ([`super::pack`]).
+    pack: Option<String>,
 }
 
 impl Folders {
@@ -67,6 +69,7 @@ impl Folders {
             normal: Vec::new(),
             fold: local && cfg!(any(windows, target_os = "macos")),
             windows: local && cfg!(windows),
+            pack: None,
         };
         for path in paths {
             let text = folders.norm(&path.to_string_lossy());
@@ -78,6 +81,29 @@ impl Folders {
         }
         folders.normal.retain(|folder| !folder.is_empty());
         folders
+    }
+
+    /// The same folders with the workflow pack at `root` open for reading, never for writing.
+    /// The caller has made sure that only administrators can change it: the screen trusts what
+    /// lies there by its place alone. A pack that cannot be resolved is left out.
+    #[must_use]
+    pub fn with_pack(mut self, root: &Path) -> Self {
+        self.pack = root
+            .canonicalize()
+            .ok()
+            .map(|real| self.norm(&real.to_string_lossy()))
+            .filter(|pack| !pack.is_empty());
+        self
+    }
+
+    /// The part of `path` below the shipped pack; `None` outside it or without one.
+    pub(super) fn below_pack(&self, path: &Path) -> Option<String> {
+        let path = self.norm(&path.to_string_lossy());
+        let rest = path.strip_prefix(self.pack.as_deref()?)?;
+        if rest.is_empty() {
+            return Some(String::new());
+        }
+        rest.strip_prefix('/').map(str::to_string)
     }
 
     fn norm(&self, text: &str) -> String {

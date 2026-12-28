@@ -361,8 +361,8 @@ tr.model-hidden-group button {
     display: inline;
   }
 
-  .local-model-table th:nth-child(5),
-  .local-model-table td:nth-child(5) {
+  .local-model-table th:nth-child(6),
+  .local-model-table td:nth-child(6) {
     display: none;
   }
 }
@@ -458,7 +458,9 @@ tr.model-hidden-group button {
   }
 
   .local-model-table tr {
-    display: block;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--sp-2);
     padding: var(--sp-2) 0;
     border-bottom: 1px solid var(--border);
   }
@@ -473,15 +475,29 @@ tr.model-hidden-group button {
     border: 0;
   }
 
-  .models .table.local-model-table td:nth-child(2),
   .models .table.local-model-table td:nth-child(3),
   .models .table.local-model-table td:nth-child(4),
-  .models .table.local-model-table td:nth-child(5) {
+  .models .table.local-model-table td:nth-child(5),
+  .models .table.local-model-table td:nth-child(6) {
     display: none;
   }
 
   .local-model-table .spec-inline {
     display: inline;
+  }
+
+  /* The switch beside the name; everything else of the model under the name. */
+  .models .table.local-model-table td.model-switch {
+    grid-column: 1;
+  }
+
+  .models .table.local-model-table td.model-name,
+  .models .table.local-model-table td.model-actions {
+    grid-column: 2;
+  }
+
+  .models .table.local-model-table td[colspan] {
+    grid-column: 1 / -1;
   }
 
   .models .table.local-model-table td.model-actions {
@@ -1001,4 +1017,16 @@ tr.model-hidden-group button {
 .model-default-choice button.select {
   width: auto;
   min-width: min(100%, calc(224 * var(--px)));
+}
+
+/* The switch column is as narrow as its switch. */
+.local-model-table td.model-switch {
+  width: 1%;
+}
+
+/* The line in the dialog's list that leads to the models that are off. */
+.settings-nav-off {
+  justify-content: flex-start;
+  padding: 0 var(--nav-inset);
+  color: var(--text-muted);
 }

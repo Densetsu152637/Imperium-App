@@ -49,6 +49,26 @@ pub(crate) fn bundled_pack() -> Option<PathBuf> {
         .find(|candidate| candidate.join("AGENTS.md").is_file())
 }
 
+/// The bundled pack where only administrators can change it, as a per-machine install leaves it:
+/// auto mode then lets commands read it. A per-user install or a source tree is the user's to
+/// change, and so an agent's: its pack stays outside the working folders. Looked at once, since
+/// only an administrator could change the answer.
+pub(super) fn protected_pack() -> Option<&'static Path> {
+    static PACK: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    PACK.get_or_init(|| {
+        let pack = bundled_pack()?.canonicalize().ok()?;
+        // The `policy` and install folders above it are looked at as closely.
+        match imperium_local::runtime_shared::folder_admin_only(&pack, 2) {
+            Ok(()) => Some(pack),
+            Err(why) => {
+                tracing::debug!(%why, "the bundled pack is not administrators-only");
+                None
+            }
+        }
+    })
+    .as_deref()
+}
+
 /// Where files shipped with Imperium may be, most specific first: the folder named by
 /// `IMPERIUM_RESOURCE_DIR` (the desktop app sets it to its resource folder when it starts the
 /// daemon, since installers keep resources apart from binaries), then beside the daemon and one

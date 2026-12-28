@@ -27,7 +27,7 @@ Edge and error branches
 | Step | Condition | Expected result and recovery |
 | --- | --- | --- |
 | 1 | Another provider or none is chosen | The badge says "not used", the card says how to choose local, and there is no download button |
-| 3 | The install fails (offline, another digest) | "Installing local search failed" with the reason and the end of its output; "Download and install" is there to try again |
+| 3 | The install fails (offline, another digest) | "Installing local search failed" with the reason and the end of its output; "Download and install" is there to try again. A failed unpack also says to choose another provider and where to report it if it fails again |
 | 5 | An engine asks for a CAPTCHA or limits searches | The badge says "engine paused"; the card names the engine, why, and until when; the other engines answer |
 | 5 | The server fails three times | The badge says "failed"; the end of its log and "Try again" |
 | 6 | An engine that needs a challenge solved, or an unknown name | The daemon refuses it with the reason; the row reverts |

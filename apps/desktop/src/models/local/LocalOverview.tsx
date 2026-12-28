@@ -485,6 +485,7 @@ function ModelTable(props: ModelTableProps) {
       <table className="table compact local-model-table" role="table">
         <thead role="rowgroup">
           <tr role="row">
+            <th role="columnheader">On</th>
             <th role="columnheader">Model</th>
             <th role="columnheader">Quant</th>
             <th role="columnheader">Size</th>
@@ -498,7 +499,7 @@ function ModelTable(props: ModelTableProps) {
         <tbody role="rowgroup">
           {[...arranged.favourites, ...arranged.normal].map((row) => <ModelTableRow key={row.path} row={row} hidden={false} table={table} props={props} />)}
           {arranged.hidden.length > 0 && (
-            <HiddenGroupRow count={arranged.hidden.length} open={showHidden} colSpan={6} onToggle={() => setShowHidden((open) => !open)} />
+            <HiddenGroupRow count={arranged.hidden.length} open={showHidden} colSpan={7} onToggle={() => setShowHidden((open) => !open)} />
           )}
           {showHidden && arranged.hidden.map((row) => <ModelTableRow key={row.path} row={row} hidden table={table} props={props} />)}
         </tbody>
@@ -642,6 +643,9 @@ function ModelRows(props: ModelRowProps) {
   return (
     <>
       <tr role="row" className={[unusable ? "unusable" : null, hidden ? "model-hidden" : null].filter(Boolean).join(" ") || undefined} title={row.path}>
+        <td role="cell" className="model-switch">
+          <Switch checked={row.own_enabled} onChange={props.onSwitch} label={name} />
+        </td>
         <td role="cell" className="model-name">
           <span className="model-id" title={row.alias ? row.id : undefined}>
             {name}
@@ -697,7 +701,7 @@ function ModelRows(props: ModelRowProps) {
 }
 
 function ModelRowActions({
-  row, name, isDefault, blocked, reasonId, ownReason, onUse, onSwitch, busy,
+  row, name, isDefault, blocked, reasonId, ownReason, onUse, busy,
   onUnload, onTest, unusable, globalOff, testing, onSettings, removable,
   onRemove, mark, onMark,
 }: ModelRowProps & { name: string; reasonId: string; ownReason: boolean }) {
@@ -707,7 +711,6 @@ function ModelRowActions({
           <span title={!isDefault && blocked === null ? `Use for new sessions: ${localDescription(row)}` : undefined}>
             <MakeDefault isDefault={isDefault} name={name} reason={blocked} reasonId={reasonId} ownReason={ownReason} onMake={onUse} />
           </span>
-          <Switch checked={row.own_enabled} onChange={onSwitch} label={`Enabled: ${name}`} />
           {row.loaded ? (
             <button className="small" onClick={onUnload} disabled={busy} title="Stop its server and free the memory it holds">
               <Power aria-hidden="true" /> Unload
@@ -741,7 +744,7 @@ function ModelRowNotes({
     <>
       {confirmingRemove && (
         <tr role="row" className="model-note">
-          <td role="cell" colSpan={6}>
+          <td role="cell" colSpan={7}>
             <div className="model-remove-confirm" role="group" aria-label={`Confirm removing ${name}`}>
               <span>{removeQuestion(row)}</span>
               <button className="small danger" onClick={onConfirmRemove}>
@@ -757,14 +760,14 @@ function ModelRowNotes({
       {blockedRow !== null && <DefaultBlockedRow id={reasonId} reason={blockedRow} />}
       {testing && (
         <tr role="row" className="model-note">
-          <td colSpan={6} className="muted" role="status">
+          <td colSpan={7} className="muted" role="status">
             Loading {name} and sending a short prompt…
           </td>
         </tr>
       )}
       {result && (
         <tr role="row" className="model-note">
-          <td role="cell" colSpan={6}>
+          <td role="cell" colSpan={7}>
             {"error" in result ? (
               <Notice tone="danger">Test failed — {result.error}</Notice>
             ) : result.ok ? (

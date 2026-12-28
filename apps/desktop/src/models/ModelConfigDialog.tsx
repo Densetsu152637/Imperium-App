@@ -25,6 +25,7 @@ import { useSave } from "./config/configSave";
 import { closeAction } from "../environments/environmentSections";
 import { useAvailability, useConfigState, useEdits, usePreview, useSelection, type ModelDialogTarget } from "./config/configState";
 import { ModelNav } from "./config/ModelNav";
+import { localEnabled } from "./localModels";
 
 export type { ModelDialogTarget } from "./config/configState";
 
@@ -141,7 +142,7 @@ export function ModelConfigDialog({
     <Dialog
       label="Models"
       title={selected ? (selectedAlias ?? selected) : overview ? "Local models" : "Models"}
-      nav={<ModelNav s={s} sel={sel} off={avail.off} changed={edits.changed} modelMarks={modelMarks} />}
+      nav={<ModelNav s={s} sel={sel} off={avail.off} localOff={listing !== null && !localEnabled(listing)} changed={edits.changed} modelMarks={modelMarks} />}
       footer={
         <ConfigFooter
           file={config?.file}

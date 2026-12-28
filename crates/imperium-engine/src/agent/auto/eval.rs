@@ -274,6 +274,7 @@ where
         &case.tool,
         &input,
         &[cwd.to_string()],
+        None,
     );
     let given = [input.as_str(), &users.join("\n")].join("\n");
     let first = ask(request.clone(), contract.schema).await?;

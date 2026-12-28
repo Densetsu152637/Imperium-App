@@ -51,6 +51,9 @@ pub struct Workspace {
     /// The folder of the session's saved tool results (canonical): readable even under local
     /// files only, and never protected, but read-only.
     results: Option<PathBuf>,
+    /// The workflow pack Imperium ships (canonical), when only administrators can change it:
+    /// auto mode lets commands read it ([`Workspace::with_shipped_pack`]).
+    shipped_pack: Option<PathBuf>,
     /// Commands started in the background; clones share them.
     processes: Processes,
     /// Makes writer subagents' worktrees, when the daemon offers them.
@@ -171,6 +174,7 @@ impl Workspace {
             worktrees: None,
             scratch: None,
             results: None,
+            shipped_pack: None,
             processes: Processes::default(),
             writers: None,
             path_map: Vec::new(),
@@ -228,6 +232,7 @@ impl Workspace {
             worktrees: None,
             scratch: None,
             results: None,
+            shipped_pack: None,
             writers: None,
             path_map: Vec::new(),
             worktree_git: Vec::new(),
@@ -398,9 +403,11 @@ impl Workspace {
 
     /// The same workspace with `dir`, the session's scratch folder, open for reading and
     /// writing as a grant (so the permission rules, deny rules and the safety floor apply to it
-    /// like to any other path). A folder that does not exist, or a remote workspace, gets none.
+    /// like to any other path), and as one of the working folders. A folder that does not exist or
+    /// is a link, or a remote workspace, gets none.
     pub fn with_scratch(mut self, dir: &Path) -> Self {
-        if self.remote.is_some() {
+        // A link is never granted: it could lead into another session's folder.
+        if self.remote.is_some() || is_link(dir) {
             return self;
         }
         self = self.with_grants(&[PathGrant {
@@ -408,6 +415,7 @@ impl Workspace {
             mode: PathMode::ReadWrite,
         }]);
         self.scratch = dir.canonicalize().ok();
+        self.permissions = self.scratch_permissions(self.permissions.clone());
         self
     }
 
@@ -430,6 +438,61 @@ impl Workspace {
     /// The folder of the session's saved tool results, when it has one.
     pub fn results_dir(&self) -> Option<&Path> {
         self.results.as_deref()
+    }
+
+    /// `permissions` with this workspace's scratch folder as one of the working folders.
+    fn scratch_permissions(&self, permissions: Permissions) -> Permissions {
+        let scratch = self.scratch.as_deref().map(plain);
+        permissions.with_scratch_dir(scratch.as_deref())
+    }
+
+    /// The same workspace with the workflow pack Imperium ships at `dir`. The caller has checked
+    /// that only administrators can change it. It is no grant: file tools still read the pack by
+    /// reference, and nothing may write to it. Local workspaces only.
+    pub fn with_shipped_pack(mut self, dir: &Path) -> Self {
+        if self.remote.is_none() {
+            self.shipped_pack = dir.canonicalize().ok();
+        }
+        self
+    }
+
+    /// The shipped workflow pack, where commands run on this machine can read it: a container
+    /// has no such folder.
+    pub fn shipped_pack(&self) -> Option<&Path> {
+        match self.sandbox {
+            Sandbox::Container { .. } => None,
+            _ => self.shipped_pack.as_deref(),
+        }
+    }
+
+    /// The folders the agent works in: the first folder, the session's scratch folder, the other
+    /// folders with the project worktrees, then the writable grants. What auto mode's screen
+    /// holds a call to and what its classifier is told are both this list.
+    pub fn working_folders(&self) -> Vec<PathBuf> {
+        let granted = self
+            .grants
+            .iter()
+            .filter(|grant| grant.writable)
+            .map(|grant| grant.path.clone());
+        if let Some(remote) = &self.remote {
+            let folders = remote.folders.iter().map(PathBuf::from);
+            return folders.chain(granted).collect();
+        }
+        // Grants were resolved when the session started: one that has since become a link to
+        // somewhere else is no longer the folder that was given.
+        let unmoved = |path: &PathBuf| path.canonicalize().map_or(true, |real| real == *path);
+        let mut found = vec![self.root.clone()];
+        let scratch = self.scratch.clone().filter(unmoved);
+        for folder in scratch
+            .into_iter()
+            .chain(self.command_roots())
+            .chain(granted.filter(unmoved))
+        {
+            if !found.contains(&folder) {
+                found.push(folder);
+            }
+        }
+        found
     }
 
     /// The session's scratch folder, when it has one.
@@ -559,6 +622,7 @@ impl Workspace {
             own_folders_only: true,
             grants: Vec::new(),
             scratch: None,
+            permissions: self.permissions.clone().with_scratch_dir(None),
             ..self
         }
     }
@@ -709,6 +773,7 @@ impl Workspace {
         } else {
             permissions.with_working_dir(&self.root_display(), self.remote.is_none())
         };
+        let permissions = self.scratch_permissions(permissions);
         Workspace {
             permissions,
             ..self
@@ -1744,6 +1809,49 @@ mod tests {
 
     fn at(dir: &tempfile::TempDir, name: &str) -> String {
         dir.path().join(name).to_string_lossy().to_string()
+    }
+
+    #[test]
+    fn the_scratch_folder_is_a_working_folder_until_it_becomes_a_link() {
+        let layout = layout();
+        let real = |dir: &tempfile::TempDir| dir.path().canonicalize().unwrap();
+        assert_eq!(
+            layout.workspace.working_folders(),
+            [
+                real(&layout.first),
+                real(&layout.scratch),
+                real(&layout.second),
+                real(&layout.grant)
+            ]
+        );
+        // The folder is swapped for a link to another session's.
+        let scratch = real(&layout.scratch);
+        std::fs::remove_dir_all(&scratch).unwrap();
+        link_folder(&real(&layout.sibling), &scratch);
+        assert!(!layout.workspace.working_folders().contains(&scratch));
+        // Nor is a link taken as a session's folder in the first place.
+        let started = Workspace::new(layout.first.path())
+            .unwrap()
+            .with_scratch(&scratch);
+        assert_eq!(started.scratch(), None);
+        assert!(started.grants().is_empty());
+        std::fs::remove_dir(&scratch)
+            .or_else(|_| std::fs::remove_file(&scratch))
+            .unwrap();
+    }
+
+    #[cfg(unix)]
+    fn link_folder(to: &Path, link: &Path) {
+        std::os::unix::fs::symlink(to, link).unwrap();
+    }
+
+    #[cfg(windows)]
+    fn link_folder(to: &Path, link: &Path) {
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J", &plain(link), &plain(to)])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
     }
 
     #[test]

@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { LocalModelRow, ModelRow } from "@imperium/protocol";
 
 await import(new URL("../../../packages/ui/test/register.mjs", import.meta.url).href);
-const { AgentModelBadge, AgentModelField, agentModelOptions, effectiveModelLabel } = await import("../src/panels/agents/AgentModel.tsx");
+const { AgentModelBadge, AgentModelField, NO_AGENT_MODELS, agentModelOptions, effectiveModelLabel, readAgentModels } = await import("../src/panels/agents/AgentModel.tsx");
 
 const row = (id: string, spec: string, alias: string | null = null): ModelRow =>
   ({ id, spec, alias, enabled: true, endpoint_configured: true, location: "cloud", tier: "standard" }) as unknown as ModelRow;
@@ -57,4 +57,53 @@ test("the row shows the effective model", () => {
   assert.equal(label(undefined, "s2"), "Default model (fast)");
   const markup = renderToStaticMarkup(createElement(AgentModelBadge, { agent: { model: "deep", session_id: null }, choices }));
   assert.match(markup, /Deep thinker/);
+});
+
+const localRow = (id: string, enabled: boolean): LocalModelRow => ({ id, runtime: "llamacpp", alias: null, enabled, problem: null }) as unknown as LocalModelRow;
+
+test("local models stand under On this computer, hosted ones under Hosted, favourites first", () => {
+  const options = agentModelOptions(
+    { ...choices, local: [localRow("tiny-on", true), localRow("tiny-off", false), localRow("zest", true)] },
+    "",
+    { "llamacpp:zest": "favourite", "fake:deep": "favourite" },
+  );
+  assert.deepEqual(
+    options.map((option) => [option.group ?? "", option.value]),
+    [
+      ["", ""],
+      ["On this computer", "llamacpp:zest"],
+      ["On this computer", "llamacpp:tiny-on"],
+      ["Hosted", "fake:deep"],
+      ["Hosted", "fake:fast"],
+    ],
+  );
+});
+
+test("one read that fails keeps the lists that loaded and says which is missing", async () => {
+  const call = async <T,>(method: string): Promise<T> => {
+    if (method === "session.list") throw new Error("unknown method");
+    if (method === "models.list") return { models: choices.models } as T;
+    return { models: [localRow("tiny-on", true)], default_model: "fast" } as T;
+  };
+  const read = await readAgentModels(call, NO_AGENT_MODELS);
+  assert.equal(read.choices.models.length, 2);
+  assert.equal(read.choices.local.length, 1);
+  assert.equal(read.failed, "Could not load the models that running agents are on: unknown method");
+});
+
+test("a list that fails a second time keeps what it had", async () => {
+  const call = async <T,>(method: string): Promise<T> => {
+    if (method === "models.local") throw new Error("busy");
+    return (method === "models.list" ? { models: [] } : { sessions: [{ session_id: "s1", model: "fake:deep" }] }) as T;
+  };
+  const read = await readAgentModels(call, { ...choices, local: [localRow("tiny-on", true)] });
+  assert.equal(read.choices.local.length, 1);
+  assert.equal(read.choices.defaultModel, "fast");
+  assert.deepEqual(read.choices.models, []);
+  assert.equal(read.failed, "Could not load the local models: busy");
+});
+
+test("an agent's model that was switched off reads by its name with off, not as a bare spec", () => {
+  const options = agentModelOptions({ ...choices, local: [localRow("tiny-off", false)] }, "llamacpp:tiny-off");
+  assert.equal(options.find((option) => option.value === "llamacpp:tiny-off")?.label, "tiny-off (off)");
 });

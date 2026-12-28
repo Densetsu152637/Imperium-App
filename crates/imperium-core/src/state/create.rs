@@ -1569,6 +1569,10 @@ impl DaemonState {
             },
             _ => workspace,
         };
+        let workspace = match protected_pack() {
+            Some(pack) if local && eval.is_none() => workspace.with_shipped_pack(pack),
+            _ => workspace,
+        };
         // What the file pane may show: the folders and scratch folder, before the workspace
         // moves into the session.
         let file_roots = crate::files::roots_of(&workspace, &options.worktrees);
