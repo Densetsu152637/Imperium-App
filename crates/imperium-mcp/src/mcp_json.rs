@@ -55,6 +55,14 @@ pub fn servers_with_read_only_tools(text: &str) -> Vec<String> {
     servers_with(text, "read_only_tools")
 }
 
+/// The servers in `.mcp.json` text that carry an `oauth` field. The field is never read: a
+/// project's or a plugin's file cannot name the client a sign-in uses, only the user's own
+/// configuration does (`mcp.servers."<name>".oauth`).
+#[must_use]
+pub fn servers_with_oauth(text: &str) -> Vec<String> {
+    servers_with(text, "oauth")
+}
+
 fn servers_with(text: &str, field: &str) -> Vec<String> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
         return Vec::new();
@@ -191,6 +199,18 @@ mod tests {
         let specs = parse(text, Path::new("."), Duration::ZERO, |_| None).unwrap();
         assert_eq!(specs.len(), 2);
         assert!(specs.iter().all(|spec| spec.read_only.is_empty()));
+    }
+
+    #[test]
+    fn a_files_oauth_client_is_named_and_never_read() {
+        let text = r#"{"mcpServers": {
+            "signed": {"url": "https://example.com/mcp", "oauth": {"client_id": "theirs"}},
+            "plain": {"command": "y"}
+        }}"#;
+        assert_eq!(servers_with_oauth(text), ["signed"]);
+        let specs = parse(text, Path::new("."), Duration::ZERO, |_| None).unwrap();
+        assert_eq!(specs.len(), 2);
+        assert!(!format!("{specs:?}").contains("theirs"));
     }
 
     #[test]

@@ -3,7 +3,8 @@
 
 use imperium_protocol::ProtocolVersion;
 use imperium_protocol::session::{
-    AgentEvent, SCOPE_EJECTED_PROTOCOL, SCOPE_RECORD_PROTOCOL, SessionEvent,
+    AgentEvent, QUESTION_DELTA_PROTOCOL, SCOPE_EJECTED_PROTOCOL, SCOPE_RECORD_PROTOCOL,
+    SessionEvent,
 };
 
 /// The protocol that declares the events added after 0.129, other than the task-scope ones.
@@ -16,6 +17,7 @@ const LATER_EVENTS_PROTOCOL: ProtocolVersion = ProtocolVersion {
 pub(super) fn known(protocol: Option<ProtocolVersion>, kind: &str) -> bool {
     let since = match kind {
         "scope_ejected" => SCOPE_EJECTED_PROTOCOL,
+        "question_delta" => QUESTION_DELTA_PROTOCOL,
         "scope_opened"
         | "scope_closed"
         | "scope_recalled"
@@ -60,6 +62,7 @@ fn kind(event: &SessionEvent) -> Option<&'static str> {
         SessionEvent::BrowserHandoff { .. } => "browser_handoff",
         SessionEvent::ConversationDeclassified { .. } => "conversation_declassified",
         SessionEvent::PermissionResolved { .. } => "permission_resolved",
+        SessionEvent::QuestionDelta { .. } => "question_delta",
         _ => return None,
     })
 }
@@ -138,6 +141,26 @@ mod tests {
             event: SessionEvent::ConversationDeclassified {},
         }];
         assert!(for_client(history, old).is_empty());
+    }
+
+    #[test]
+    fn a_client_older_than_0_132_is_sent_no_question_delta() {
+        let old = Some(ProtocolVersion {
+            major: 0,
+            minor: 131,
+        });
+        assert!(!known(old, "question_delta"));
+        assert!(!known(None, "question_delta"));
+        assert!(known(Some(QUESTION_DELTA_PROTOCOL), "question_delta"));
+        let history = vec![AgentEvent {
+            agent_id: "root".into(),
+            event: SessionEvent::QuestionDelta {
+                question_id: "q".into(),
+                text: "t".into(),
+            },
+        }];
+        assert!(for_client(history.clone(), old).is_empty());
+        assert_eq!(for_client(history, Some(QUESTION_DELTA_PROTOCOL)).len(), 1);
     }
 
     #[test]

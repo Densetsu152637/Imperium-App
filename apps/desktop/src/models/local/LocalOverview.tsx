@@ -30,6 +30,7 @@ import { ModelCheck } from "./ModelCheck";
 import { PrincepsCard } from "./PrincepsCard";
 import { DefaultBlockedRow, MakeDefault } from "./MakeDefault";
 import { RuntimeCard } from "./RuntimeCard";
+import { VllmCard } from "./VllmCard";
 import { SpeechCard } from "./SpeechCard";
 import { TuneState } from "./TuneState";
 import {
@@ -148,6 +149,7 @@ export function LocalOverview({
         <ModelSetup client={client} onChanged={onRefresh} onDownload={browse ? onOpenBrowser! : showDownload} localOff={off} />
         {download}
         {client && <RuntimeCard client={client} onChanged={onRefresh} />}
+        {client && <VllmCard client={client} onChanged={onRefresh} />}
         {client && <SpeechCard client={client} />}
       </div>
     );
@@ -198,6 +200,7 @@ export function LocalOverview({
       )}
       {download}
       {client && <RuntimeCard client={client} onChanged={onRefresh} />}
+      {client && <VllmCard client={client} onChanged={onRefresh} />}
         {client && <SpeechCard client={client} />}
     </div>
   );
@@ -650,7 +653,7 @@ function ModelRows(props: ModelRowProps) {
             {row.alias && <span className="muted">{row.id}</span>}
             {row.repo && <span className="muted">{row.repo}</span>}
             {row.runtime === "vllm" && <Badge>vLLM</Badge>}
-            {row.runtime === "ncm" && <Badge>NCM</Badge>}
+            {row.runtime === "cursus" && <Badge>Cursus</Badge>}
             {row.mmproj && <Badge title={row.mmproj}>vision</Badge>}
             {isDefault && <Badge tone="ok">default</Badge>}
             {row.refusals_removed && (

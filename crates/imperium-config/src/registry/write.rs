@@ -277,7 +277,7 @@ fn to_toml(def: &SettingDef, value: &Json) -> Result<toml_edit::Value, String> {
         });
     }
     if def.key == "runtime.llamacpp.context"
-        || def.key == "runtime.ncm.context"
+        || def.key == "runtime.cursus.context"
         || def.key == "runtime.llamacpp.initial_pool"
     {
         // `auto` or a whole number, written as the number.

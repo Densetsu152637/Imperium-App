@@ -108,6 +108,9 @@ pub fn setting_on(name: Str) -> Bool {
 
 /// Runs the checks. A command already found not to run (`skip`) is not tried again; a refusal, a
 /// missing command tool or a command the shell cannot find is "not verified", never a failure.
+// The plan's own check commands, run under the user's permissions: not commands built from a
+// report, so `git_probe` does not apply.
+@exempt(git_probe)
 @allow(model_guard)
 pub fn run_checks(checks: [StepCheck], skip: [Untrusted<Str>]) -> Checked {
   var failed: [Untrusted<Str>] = []
@@ -211,6 +214,7 @@ pub fn cites_url(answer: Untrusted<Str>) -> Bool { re.is_match(r"https?://[^\s)>
 
 /// One grounding-only Consul pass over an answer that cites URLs, against the turn's tool results.
 /// Findings become one notice; a failed review changes nothing. Whether there were findings.
+@exempt(dispatchable) @exempt(git_probe)
 @allow(model_guard)
 pub fn ground_answer(conv: Conversation, answer: Untrusted<Str>, goals: Untrusted<Str>, sources: Untrusted<Str>, window: Int) -> Bool {
   let who = critic_model()

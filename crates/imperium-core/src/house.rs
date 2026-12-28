@@ -22,11 +22,11 @@ pub(crate) fn status(state: &DaemonState) -> ModelHouseStatus {
         return ModelHouseStatus::default();
     };
     let settings = state.settings();
-    let runtime = imperium_local::ncm_release::installed(state.data_dir())
+    let runtime = imperium_local::cursus_release::installed(state.data_dir())
         .ok()
         .flatten()
         .map(|release| release.tag);
-    let context = match settings.runtime.ncm.context {
+    let context = match settings.runtime.cursus.context {
         ContextLimit::Tokens(tokens) => Some(tokens),
         _ => None,
     };
@@ -48,6 +48,8 @@ pub(crate) fn status(state: &DaemonState) -> ModelHouseStatus {
             .all(|file| dir.join(&file.name).is_file()),
         installing,
         error,
+        done_bytes: None,
+        choice_reason: None,
     }
 }
 

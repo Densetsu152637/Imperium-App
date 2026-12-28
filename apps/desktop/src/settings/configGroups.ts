@@ -15,7 +15,7 @@ const GROUPS: readonly (readonly [prefix: string, heading: string])[] = [
   ["routing.", "Routing"],
   ["runtime.llamacpp.", "llama.cpp"],
   ["runtime.vllm.", "vLLM"],
-  ["runtime.ncm.", "Princeps runtime"],
+  ["runtime.cursus.", "Princeps runtime"],
   ["hardware.", "Hardware"],
   ["gpu.", "GPU profile"],
   ["media.image.", "Images"],

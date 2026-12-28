@@ -45,6 +45,11 @@ struct Inner {
     prm_resource: Option<String>,
     prm_omit_resource: bool,
     issuer_override: Option<String>,
+    token_forms: Vec<HashMap<String, String>>,
+    /// The token endpoint refuses and repeats the client secret it was sent.
+    echo_secret: bool,
+    /// The `WWW-Authenticate` a tool call is refused with, as 403.
+    tool_refusal: Option<String>,
     // a third origin that must never see anything
     evil_hits: u32,
 }
@@ -170,6 +175,15 @@ async fn as_token(State(fake): State<Shared>, body: String) -> Response {
         gate.notified().await;
     }
     let mut inner = fake.lock();
+    inner.token_forms.push(params.clone());
+    if inner.echo_secret {
+        let secret = params.get("client_secret").cloned().unwrap_or_default();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "invalid_client", "error_description": format!("bad {secret}")})),
+        )
+            .into_response();
+    }
     match grant.as_str() {
         "authorization_code" => {
             let Some(challenge) = params.get("code").and_then(|code| inner.codes.remove(code))
@@ -223,6 +237,7 @@ fn answer(request: &Value) -> Option<Value> {
         "initialize" => json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
                                "serverInfo": {"name": "fake", "version": "1"}}),
         "tools/list" => json!({"tools": [{"name": "echo", "description": "Echo text"}]}),
+        "tools/call" => json!({"content": []}),
         _ => {
             return Some(
                 json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "no"}}),
@@ -263,6 +278,15 @@ async fn mcp_post(State(fake): State<Shared>, headers: HeaderMap, body: String) 
             .into_response();
     }
     let request: Value = serde_json::from_str(&body).unwrap();
+    if request["method"] == "tools/call"
+        && let Some(refusal) = &inner.tool_refusal
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            [(header::WWW_AUTHENTICATE, refusal.clone())],
+        )
+            .into_response();
+    }
     match answer(&request) {
         Some(reply) => Json(reply).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
@@ -426,6 +450,174 @@ impl Env {
 }
 
 // ---- tests ----
+
+fn own_client(secret: Option<&str>, callback_port: Option<u16>) -> oauth::LoginOptions {
+    oauth::LoginOptions {
+        client: Some(oauth::OwnClient {
+            client_id: "my-app".into(),
+            client_secret: secret.map(str::to_string),
+            callback_port,
+        }),
+        add_scope: None,
+    }
+}
+
+impl Env {
+    async fn begin_with(
+        &self,
+        options: oauth::LoginOptions,
+    ) -> Result<oauth::PendingLogin, oauth::OAuthError> {
+        oauth::begin_with("remote", &self.mcp_url, Arc::clone(&self.store), options).await
+    }
+
+    async fn finish(&self, pending: oauth::PendingLogin) -> Result<(), oauth::OAuthError> {
+        let address = pending.authorization_url().to_string();
+        let finishing = tokio::spawn(pending.finish());
+        self.browser(&address).await;
+        finishing.await.unwrap()
+    }
+}
+
+fn query_of(address: &str) -> HashMap<String, String> {
+    reqwest::Url::parse(address)
+        .unwrap()
+        .query_pairs()
+        .map(|(name, value)| (name.into_owned(), value.into_owned()))
+        .collect()
+}
+
+async fn free_port() -> u16 {
+    let (listener, _) = listener().await;
+    listener.local_addr().unwrap().port()
+}
+
+#[tokio::test]
+async fn a_client_of_the_users_signs_in_without_a_registration_request() {
+    let env = setup().await;
+    env.fake.lock().no_registration = true;
+    let port = free_port().await;
+    let pending = env
+        .begin_with(own_client(Some("s3cret-of-the-app"), Some(port)))
+        .await
+        .unwrap();
+    let query = query_of(pending.authorization_url());
+    assert_eq!(query["client_id"], "my-app");
+    assert_eq!(query["code_challenge_method"], "S256");
+    assert_eq!(query["resource"], env.mcp_url);
+    assert!(query["state"].len() >= 32);
+    assert_eq!(
+        query["redirect_uri"],
+        format!("http://127.0.0.1:{port}/callback")
+    );
+    env.finish(pending).await.unwrap();
+    let requests = env.as_requests();
+    assert!(!requests.contains(&"register".to_string()), "{requests:?}");
+    let form = env.fake.lock().token_forms[0].clone();
+    assert_eq!(form["client_id"], "my-app");
+    assert_eq!(form["client_secret"], "s3cret-of-the-app");
+    assert_eq!(env.stored("remote", "access").as_deref(), Some("at-1"));
+    assert_eq!(env.stored("remote", "client"), None);
+}
+
+#[tokio::test]
+async fn without_a_client_id_the_refusal_names_the_setting() {
+    let env = setup().await;
+    env.fake.lock().no_registration = true;
+    let error = env.begin_with(oauth::LoginOptions::default()).await;
+    let error = error.map(|_| ()).unwrap_err();
+    assert!(
+        error.0.contains("mcp.servers.remote.oauth.client_id"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_taken_callback_port_is_named_and_no_other_port_is_used() {
+    let env = setup().await;
+    let (taken, _) = listener().await;
+    let port = taken.local_addr().unwrap().port();
+    let error = env
+        .begin_with(own_client(None, Some(port)))
+        .await
+        .map(|_| ())
+        .unwrap_err();
+    assert!(error.0.contains(&format!("port {port}")), "{error}");
+}
+
+#[tokio::test]
+async fn a_failed_sign_in_with_the_users_client_keeps_it_and_never_repeats_the_secret() {
+    let env = setup().await;
+    env.fake.lock().echo_secret = true;
+    let options = own_client(Some("s3cret-of-the-app"), None);
+    let pending = env.begin_with(options.clone()).await.unwrap();
+    let error = env.finish(pending).await.unwrap_err();
+    assert!(!error.0.contains("s3cret"), "{error}");
+    assert!(!format!("{options:?}").contains("s3cret"));
+    env.fake.lock().echo_secret = false;
+    let pending = env.begin_with(options).await.unwrap();
+    assert_eq!(query_of(pending.authorization_url())["client_id"], "my-app");
+    assert!(!env.as_requests().contains(&"register".to_string()));
+}
+
+#[tokio::test]
+async fn a_403_for_too_little_scope_is_reported_and_starts_no_sign_in() {
+    let env = setup().await;
+    env.sign_in("remote").await;
+    let source = Arc::new(OAuthSource::new("remote", Arc::clone(&env.store)));
+    let auth: Arc<dyn TokenSource> = source.clone();
+    let client = imperium_mcp::Client::over_http_with(
+        env.mcp_url.clone(),
+        Vec::new(),
+        Duration::from_secs(10),
+        Some(auth),
+    );
+    let call = || client.request("tools/call", json!({"name": "echo", "arguments": {}}));
+    let before = env.as_requests();
+
+    env.fake.lock().tool_refusal = Some("Bearer error=\"forbidden_by_policy\"".into());
+    let error = call().await.unwrap_err();
+    assert!(
+        matches!(error, imperium_mcp::McpError::Transport(ref text) if text.starts_with("HTTP 403")),
+        "{error:?}"
+    );
+    assert_eq!(source.needed_scope(), None);
+
+    env.fake.lock().tool_refusal =
+        Some("Bearer error=\"insufficient_scope\", scope=\"repo:write\"".into());
+    let error = call().await.unwrap_err();
+    assert!(error.to_string().contains("repo:write"), "{error}");
+    assert_eq!(source.needed_scope().as_deref(), Some("repo:write"));
+    assert_eq!(env.as_requests(), before, "no authorization request");
+
+    // The sign-in still serves other calls.
+    env.fake.lock().tool_refusal = None;
+    call().await.unwrap();
+}
+
+#[tokio::test]
+async fn signing_in_again_asks_for_the_granted_and_the_missing_scopes() {
+    let env = setup().await;
+    let first = env
+        .begin_with(oauth::LoginOptions {
+            client: None,
+            add_scope: Some("read".into()),
+        })
+        .await
+        .unwrap();
+    env.finish(first).await.unwrap();
+    let again = env
+        .begin_with(oauth::LoginOptions {
+            client: None,
+            add_scope: Some("write read".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(query_of(again.authorization_url())["scope"], "read write");
+    // The old tokens stay until the new sign-in succeeds.
+    assert_eq!(env.stored("remote", "access").as_deref(), Some("at-1"));
+    drop(again);
+    assert_eq!(env.stored("remote", "access").as_deref(), Some("at-1"));
+}
 
 #[tokio::test]
 async fn signing_in_stores_tokens_and_the_server_then_accepts_them() {

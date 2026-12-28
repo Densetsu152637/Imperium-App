@@ -103,6 +103,9 @@ keep arriving, and the app lock holds the call until the user has authenticated.
 one-time secret. `--url` gives another address; `phone.public_url` saves one. Behind `tailscale serve`,
 add `--trust system`: the phone then checks the publicly trusted certificate instead of pinning a key.
 This works only for `*.ts.net` addresses.
+The desktop app shows the same link under Settings, Away from home, "Pair a phone", for read and
+approve, with a box that adds `resume`; `interact`, `--url`, system trust and a new certificate stay in the
+CLI.
 
 **The phone app** (`apps/phone`, Tauri 2) pairs from that link, with one or
 more computers. Its native side owns the connections, over TLS 1.3 pinned to the paired key
@@ -277,6 +280,17 @@ each worker (remembered in `<data>/pool/notices.json`).
 `-32005`, and so does everyone on a server. A build without the `pool` feature answers every
 `pool.*` call with "not available in this build" and has no pool listener.
 
+In a build with the `pool-relay` feature too (not a release build), two computers that are not on
+one network can pair and work through the relay once both users turned that on:
+`imperium pool relay on` (`pool.relay.set`; `off` and `status` likewise, and these are the user's
+own calls). It is off until then. The switch is kept in the signed `<data>/remote/state.json`, so
+no setting, environment variable or edited file turns it on. It needs a relay host and a signed-in
+Imperium Cloud account; the computer that takes work also needs `imperium phone away on`. The relay
+carries encrypted channel frames and keeps which computers connect, when and how much. A pair moves
+to the local network when the two see each other there, and `off` ends relayed channels at once.
+When the month's relay limit is used up, `imperium pool status` says so; the local network still
+works.
+
 ### When a worker takes work
 
 By default (`pool.worker.when = "idle_or_away"`) a worker takes work only while none of its
@@ -413,5 +427,7 @@ end-to-end channel and answers with `relay.push_handle` `{handle, titles}`; a `n
 it. Without `titles: true` the request carries no title. With it, the first line of the approval's
 summary is sealed (XChaCha20-Poly1305, associated data `imperium-push/v1 || handle || counter`,
 at most 256 bytes), which `imperium_remote_client::open_push` opens, refusing forged and replayed
-blobs. The phone app does not register for push yet: the iOS notification extension and the FCM
-service need store setup.
+blobs. On the phone, a bound relay session registers the platform push token and answers the
+computer; key, handle and last counter of each computer are kept in the credential store and go
+with sign-out and with forgetting the computer. The app has no platform push code yet, so it has
+no token and registers nothing: the iOS notification extension and the FCM service need store setup.

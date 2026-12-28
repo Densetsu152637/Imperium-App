@@ -2,7 +2,14 @@
 //! arrives with RatioHost; the gates' decisions are pure and run now, and the final-diff gate runs
 //! on a real Consul.
 
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
 use harness_driver::{Ran, run, run_when};
+use ratio::frame::{Card, FrameOrigin, Location, Scope, Structured};
+use ratio::host::{Host, Labelled, ModelCard, ToolCall, ToolClass, ToolResult, tool_calls_in};
+use ratio::scripted::{Behaviour, Scripted};
+use ratio::{CancelToken, Labels, Limits, Outcome, Value};
 
 /// Runs a scenario that returns a list of booleans and names every case that came out wrong.
 fn cases(func: &str, names: &[&str]) -> Ran {
@@ -262,4 +269,411 @@ fn a_review_is_never_narrowed_to_no_method() {
     order.sort_unstable();
     assert_eq!(order, ["counter_model", "defeaters"], "the change cites no URL, so grounding asks nothing");
     assert_eq!(ran.json()["verdict"], "accept");
+}
+
+// PV2-EMPEROR: the two obligations, and the gates they oblige, run on the scripted host.
+
+/// A package's `.ratio` sources as `(file name, text)`, with Unix line ends.
+fn sources(package: &str) -> Vec<(String, String)> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(package);
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "ratio") {
+            let file = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            out.push((file, text.replace("\r\n", "\n")));
+        }
+    }
+    out
+}
+
+/// Loads `user:<root>` from these packages.
+fn load(packages: &[(&str, Vec<(String, String)>)], root: &str) -> ratio::Loaded {
+    let mut reg = ratio::MemoryRegistry::new();
+    for (name, files) in packages {
+        let package = ratio::PackageId::new(
+            ratio::Source::User,
+            ratio::names::PackageName::parse(name).unwrap(),
+        );
+        for (file, text) in files {
+            let rel = ratio::RelPath::parse(file).unwrap();
+            if file == "main.ratio" {
+                reg.set_entry(&package, rel.clone());
+            }
+            reg.add_file(&package, rel, text.clone().into_bytes());
+        }
+    }
+    let builtin = ratio::MemoryRegistry::new();
+    let name = ratio::QualifiedName::parse(&format!("user:{root}")).unwrap();
+    ratio::Loader::new(&reg, &builtin).load(&name)
+}
+
+/// The checker's diagnostics for Emperor with `from`, which `file` holds once, replaced by `to`.
+fn diagnostics_with(file: &str, from: &str, to: &str) -> Vec<String> {
+    let mut emperor = sources("emperor");
+    let (_, text) = emperor
+        .iter_mut()
+        .find(|(f, _)| f == file)
+        .expect("the file");
+    assert_eq!(text.matches(from).count(), 1, "{file}: {from}");
+    *text = text.replace(from, to);
+    let loaded = load(
+        &[("consul", sources("consul")), ("emperor", emperor)],
+        "emperor",
+    );
+    assert!(loaded.is_clean(), "load: {:?}", loaded.diagnostics);
+    ratio::check(&loaded)
+        .diagnostics
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+fn refused_by_the_checker(diagnostics: &[String], obligation: &str) -> bool {
+    diagnostics
+        .iter()
+        .any(|d| d.contains("C0062") && d.contains(obligation))
+}
+
+#[test]
+fn emperor_without_the_dispatch_gate_does_not_check() {
+    let diagnostics = diagnostics_with(
+        "main.ratio",
+        "if dispatchable(c, plan_changing) {",
+        "if d is run {",
+    );
+    assert!(
+        refused_by_the_checker(&diagnostics, "requires dispatchable(c, plan_changing)"),
+        "{diagnostics:#?}"
+    );
+}
+
+#[test]
+fn emperor_without_a_git_probe_gate_does_not_check() {
+    for gate in ["return none", "return unknown"] {
+        let gate = format!("  if not git_probe(command) {{\n    {gate}\n  }}\n");
+        let diagnostics = diagnostics_with("changes.ratio", &gate, "");
+        assert!(
+            refused_by_the_checker(&diagnostics, "requires git_probe(command)"),
+            "{gate}: {diagnostics:#?}"
+        );
+    }
+}
+
+/// A host for a scripted run: a local model, no tool but those the caller registers, no plan.
+fn scripted_host(has_tools: bool, replies: Vec<Scripted>) -> Arc<ratio::ScriptedHost> {
+    let host = Arc::new(ratio::ScriptedHost::new("turn", Scope::session()));
+    for name in ["princeps", "default"] {
+        host.card(ModelCard {
+            name: Arc::from(name),
+            location: Location::Local,
+            card: Card {
+                max_output: Some(4000),
+                window: Some(32768),
+                prices: None,
+                local: true,
+                structured: Structured::None,
+                logprobs: false,
+                thinking_cap: false,
+                reasoning_stream: false,
+            },
+        });
+    }
+    let session = Value::record(vec![("max_steps", Value::int(8))]).expect("a record");
+    for _ in 0..50 {
+        host.op("tools.has", Ok(Value::bool(has_tools)));
+        host.op("model.window", Ok(Value::int(32768)));
+        host.op("context.main", Ok(Value::int(1)));
+        host.op("context.mark", Ok(Value::int(1)));
+        host.op(
+            "context.pending",
+            Ok(Value::list(Vec::new()).expect("a list")),
+        );
+        host.op("session.info", Ok(session.clone()));
+        host.op("session.plan", Ok(Value::none()));
+        for op in [
+            "context.append_turn",
+            "context.safe_point",
+            "context.notice",
+            "eval.metric",
+            "log.warn",
+        ] {
+            host.op(op, Ok(Value::unit()));
+        }
+    }
+    for reply in replies {
+        host.script(reply);
+    }
+    host
+}
+
+/// What Emperor's turn did with the model's calls: the ids dispatched, and those refused with
+/// the reason given.
+struct Turned {
+    dispatched: Vec<String>,
+    refused: Vec<(String, String)>,
+}
+
+/// Runs Emperor's own `@turn` entry with these model replies, in order.
+fn emperor_turn(replies: Vec<Scripted>) -> Turned {
+    let loaded = load(
+        &[
+            ("consul", sources("consul")),
+            ("emperor", sources("emperor")),
+        ],
+        "emperor",
+    );
+    let checked = ratio::check(&loaded);
+    assert!(checked.is_clean(), "check: {:?}", checked.diagnostics);
+    let program = ratio::lower(&loaded, &checked).expect("lowers");
+    let prepared = ratio::prepare(&program).expect("prepares");
+    let host = scripted_host(false, replies);
+
+    let dispatched = Arc::new(Mutex::new(Vec::new()));
+    let refused = Arc::new(Mutex::new(Vec::new()));
+    host.tool(
+        "dispatch",
+        ToolClass::abort(false),
+        Behaviour::Reply(Value::unit()),
+    );
+    let seen = Arc::clone(&dispatched);
+    host.tool_handler(move |invocation| {
+        let calls = invocation.tool_calls().expect("the calls read");
+        let mut seen = seen.lock().expect("not poisoned");
+        seen.extend(calls.iter().map(|c| c.id.to_string()));
+        let done = Labelled::plain("done".to_string());
+        Some(Ok(ToolResult::ok(&calls[0], done).into_value()))
+    });
+    let seen = Arc::clone(&refused);
+    host.operation_handler(move |_, op| {
+        if &*op.builtin != "tools.refuse" {
+            return None;
+        }
+        let calls = tool_calls_in(&op.args).expect("the calls read");
+        let reason = op
+            .args
+            .iter()
+            .find(|(n, _)| &**n == "reason")
+            .and_then(|(_, v)| v.as_text())
+            .map(|r| r.to_string())
+            .unwrap_or_default();
+        seen.lock()
+            .expect("not poisoned")
+            .push((calls[0].id.to_string(), reason.clone()));
+        let text = Labelled::plain(reason.clone());
+        Some(Ok(
+            ToolResult::refused(&calls[0], &reason, text).into_value()
+        ))
+    });
+
+    host.load(&prepared);
+    for origin in prepared.loaded().harnesses {
+        if let FrameOrigin::Harness {
+            package,
+            entry_hash,
+            key,
+        } = origin
+            && package.ends_with("emperor")
+            && key.ends_with("::turn")
+        {
+            host.start_entry(FrameOrigin::Entry {
+                package,
+                entry_hash,
+                key,
+            });
+        }
+    }
+    let turn = Value::record(vec![
+        ("message", Value::text("Fix the parser.")),
+        ("payloads", Value::list(Vec::new()).expect("a list")),
+        ("attachments", Value::list(Vec::new()).expect("a list")),
+        ("index", Value::int(0)),
+        ("resumed", Value::bool(false)),
+    ])
+    .expect("a turn");
+    let session = host.session();
+    let entry = prepared
+        .find_root("main.ratio", "turn")
+        .expect("Emperor's turn");
+    let evaluation = ratio::evaluate_with(
+        Arc::clone(&prepared),
+        entry,
+        vec![turn],
+        Limits::default(),
+        CancelToken::new(),
+        &session,
+        Arc::clone(&host) as Arc<dyn Host>,
+    )
+    .expect("starts");
+    let finished = ratio::block_on(evaluation);
+    if let Outcome::Raised(e) = &finished.outcome {
+        panic!(
+            "the turn raised: {} {}",
+            e.kind(&prepared),
+            e.message().unwrap_or_default()
+        );
+    }
+    let dispatched = dispatched.lock().expect("not poisoned").clone();
+    let refused = refused.lock().expect("not poisoned").clone();
+    Turned {
+        dispatched,
+        refused,
+    }
+}
+
+/// A model reply carrying these `(id, tool, arguments)` calls.
+fn calls(calls: &[(&str, &str, String)]) -> Scripted {
+    let calls = calls
+        .iter()
+        .map(|(id, name, arguments)| ToolCall::new(id, name, Labelled::plain(arguments.clone())))
+        .collect();
+    Scripted::text("", Labels::NONE).with_tool_calls(calls)
+}
+
+fn done() -> Scripted {
+    Scripted::text("Done.", Labels::NONE)
+}
+
+#[test]
+fn emperors_turn_does_not_dispatch_a_call_held_for_a_plan_review() {
+    let plan = serde_json::json!({
+        "goal": "Fix the parser",
+        "steps": [{"title": "Fix parse_int", "status": "pending"}],
+    });
+    let edit = serde_json::json!({"path": "src/parser.rs", "old_string": "a", "new_string": "b"});
+    let turned = emperor_turn(vec![
+        calls(&[
+            ("plan", "update_plan", plan.to_string()),
+            ("edit", "edit_file", edit.to_string()),
+        ]),
+        done(),
+    ]);
+    assert_eq!(turned.dispatched, ["plan"]);
+    assert_eq!(turned.refused.len(), 1, "{:?}", turned.refused);
+    assert_eq!(turned.refused[0].0, "edit");
+    assert!(
+        turned.refused[0].1.starts_with("held for plan review"),
+        "{:?}",
+        turned.refused
+    );
+}
+
+#[test]
+fn emperors_turn_does_not_dispatch_a_brief_over_2400_characters() {
+    let brief = |n: usize| serde_json::json!({"brief": "x".repeat(n)}).to_string();
+    let turned = emperor_turn(vec![
+        calls(&[
+            // The brief is measured as JSON text, its two quotes included.
+            ("long", "spawn_agent", brief(2399)),
+            ("fits", "spawn_agent", brief(2398)),
+        ]),
+        // The open-risk notice (the subagent's changes are not reviewed) brings one more reply.
+        done(),
+        done(),
+    ]);
+    assert_eq!(turned.dispatched, ["fits"]);
+    assert_eq!(turned.refused.len(), 1, "{:?}", turned.refused);
+    assert_eq!(turned.refused[0].0, "long");
+    assert!(
+        turned.refused[0].1.contains("longer than 2400 characters"),
+        "{:?}",
+        turned.refused
+    );
+}
+
+/// `changes.ratio` alone, behind a `main.ratio` that looks one commit up as `check_claims` does.
+const PROBE: &str = r#"
+meta { name: "probe", version: "0.1.0", description: "looks one commit up", canary: "probe" }
+
+import "./changes.ratio" {
+  check_commit
+}
+
+pub fn look(sha: Str) -> Str {
+  if let found = check_commit(sha).found {
+    if found { "found" } else { "missing" }
+  } else {
+    "unknown"
+  }
+}
+"#;
+
+/// The commands that run when a subagent's report names the commit `sha`.
+fn commands_for(sha: &str) -> Vec<String> {
+    let mut files = sources("emperor");
+    files.retain(|(f, _)| f == "changes.ratio" || f == "plan.ratio");
+    // The dispatch obligation is declared in Emperor's `main.ratio`, which the probe leaves out,
+    // so the opt-outs that name it are dropped here.
+    for (_, text) in &mut files {
+        *text = text.replace("@exempt(dispatchable) ", "");
+    }
+    files.push(("main.ratio".to_string(), PROBE.to_string()));
+    let loaded = load(&[("probe", files)], "probe");
+    assert!(loaded.is_clean(), "load: {:?}", loaded.diagnostics);
+    let checked = ratio::check(&loaded);
+    assert!(checked.is_clean(), "check: {:?}", checked.diagnostics);
+    let program = ratio::lower(&loaded, &checked).expect("lowers");
+    let prepared = ratio::prepare(&program).expect("prepares");
+    let host = scripted_host(true, Vec::new());
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    host.tool(
+        "run_command",
+        ToolClass::abort(false),
+        Behaviour::Reply(Value::unit()),
+    );
+    let seen = Arc::clone(&commands);
+    host.tool_handler(move |invocation| {
+        let command = invocation
+            .args
+            .iter()
+            .find(|(n, _)| &**n == "command")
+            .and_then(|(_, v)| v.as_text())
+            .map(|c| c.to_string())
+            .expect("a command");
+        seen.lock().expect("not poisoned").push(command);
+        let result = Value::record(vec![
+            ("exit_code", Value::int(0)),
+            ("stdout", Value::text("commit\n")),
+            ("stderr", Value::text("")),
+            ("timed_out", Value::bool(false)),
+        ]);
+        Some(Ok(result.expect("a record")))
+    });
+    host.load(&prepared);
+    let session = host.session();
+    let entry = prepared.find_root("main.ratio", "look").expect("the probe");
+    let evaluation = ratio::evaluate_with(
+        Arc::clone(&prepared),
+        entry,
+        vec![Value::text(sha)],
+        Limits::default(),
+        CancelToken::new(),
+        &session,
+        Arc::clone(&host) as Arc<dyn Host>,
+    )
+    .expect("starts");
+    let finished = ratio::block_on(evaluation);
+    assert!(
+        matches!(finished.outcome, Outcome::Returned(_)),
+        "the probe raised"
+    );
+    let commands = commands.lock().expect("not poisoned").clone();
+    commands
+}
+
+#[test]
+fn a_reports_commit_runs_only_as_the_two_fixed_git_probes() {
+    assert_eq!(
+        commands_for("0123abc"),
+        [
+            "git cat-file -t 0123abc",
+            "git -c core.quotePath=false diff-tree --root --no-commit-id --name-only -r -m 0123abc",
+        ]
+    );
+    for hostile in ["0123abc; rm -rf .", "0123abc\nrm -rf .", "HEAD", "--all"] {
+        assert_eq!(commands_for(hostile), Vec::<String>::new(), "{hostile:?}");
+    }
 }

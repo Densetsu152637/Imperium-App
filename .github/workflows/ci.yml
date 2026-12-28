@@ -124,7 +124,7 @@ jobs:
       - name: No default relay host outside its one definition
         run: bash scripts/ci/test-check-relay-host.sh && bash scripts/ci/check-relay-host.sh .
       - name: Lines-of-code report tests
-        run: node --test scripts/ci/loc-report.test.mjs scripts/knob-prompt.test.mjs scripts/ncm-pin.test.mjs
+        run: node --test scripts/ci/loc-report.test.mjs scripts/knob-prompt.test.mjs scripts/cursus-pin.test.mjs scripts/harness-freeze.test.mjs
       - name: Lookup evaluation runner tests
         run: node --test tools/lookup-eval/lookup-eval.test.mjs
       - name: Lines of code by crate and kind

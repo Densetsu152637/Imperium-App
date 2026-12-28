@@ -459,7 +459,12 @@ pub(crate) fn device_key(state: &DaemonState) -> Option<String> {
 
 pub(crate) fn status(state: &DaemonState) -> CloudStatusResult {
     let key = stored_key(state);
-    let account: Option<AccountRecord> = key.as_ref().and_then(|_| read_json(&account_file(state)));
+    // The record belongs to the key it was written for: under any other key the account is
+    // unknown, never the earlier one.
+    let account: Option<AccountRecord> = key.as_ref().and_then(|key| {
+        read_json(&account_file(state))
+            .filter(|record: &AccountRecord| record.key_hint == key.to_string())
+    });
     CloudStatusResult {
         signed_in: key.is_some(),
         account: account.as_ref().map(|account| CloudAccount {

@@ -387,7 +387,7 @@ fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// The local model id a spec names (`llamacpp:<id>`, `vllm:<id>` or `ncm:<id>`).
+/// The local model id a spec names (`llamacpp:<id>`, `vllm:<id>` or `cursus:<id>`).
 fn local_model(spec: &str) -> Option<&str> {
     let (endpoint, model) = spec.split_once(':')?;
     imperium_config::is_local_endpoint(endpoint).then_some(model)

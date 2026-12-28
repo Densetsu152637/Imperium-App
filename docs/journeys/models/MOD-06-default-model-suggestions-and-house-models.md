@@ -42,7 +42,7 @@ Accessibility per step
 Princeps card (local models view)
 
 - Shown only when the daemon offers an approved package with a source; none is shipped yet, so the view is unchanged.
-- It names the package and its download size, lists each unmet requirement (memory, GPU, ncm-server release, context), and offers Download only when none is left. Download is the user's own call; no default model changes.
+- It names the package and its download size, lists each unmet requirement (memory, GPU, cursus-server release, context), and offers Download only when none is left. Download is the user's own call; no default model changes.
 
 Variants
 

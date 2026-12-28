@@ -263,6 +263,61 @@ pub fn restates(x: Finding, y: Finding) -> Bool {
     and text.similarity(x.impact, y.impact) >= 0.8
 }
 
+/// How many answers a sampled method gives (the `sample_methods` setting), and how many of them must
+/// hold a finding that would change acceptance.
+pub const SAMPLES = 3
+pub const AGREEING = 2
+
+/// The answers of one sampled method as one: its findings, and how many findings that would change
+/// acceptance were left out because too few answers held them.
+pub type Agreement = { findings: [Finding], unagreed: Int }
+
+/// A finding and the answer that gave it, by the answer's place among the good ones.
+type Held = { nth: Int, found: Finding }
+
+/// The vote over `answers`, the good answers of one sampled method in the order they were asked.
+/// Copies of one finding are grouped by `restates` (the same place, nearly the same impact), an exact
+/// copy first, and a group takes at most one finding of each answer, so two objections that one answer
+/// keeps apart stay apart. A group holding a finding that would change acceptance is kept when at least
+/// AGREEING answers are in it, with the second highest severity they give (the lower of two, the middle
+/// of three), and is otherwise counted in `unagreed`. Every other finding comes from the first answer
+/// alone, so it is never tripled. The caller labels and demotes each answer's findings first, so a
+/// blocker is one that would change acceptance.
+pub fn agreed(answers: [[Finding]]) -> Agreement {
+  var groups: [[Held]] = []
+  for (i, answer) in list.enumerate(answers) {
+    for x in answer {
+      var at = list.find_index(groups, |g| not list.any(g, |h| h.nth == i) and same_finding(g[0].found, x))
+      if at == none {
+        at = list.find_index(groups, |g| not list.any(g, |h| h.nth == i) and restates(x, g[0].found))
+      }
+      if let n = at {
+        groups = list.map_indexed(groups, |j, g| if j == n { list.push(g, { nth: i, found: x }) } else { g })
+      } else {
+        groups = list.push(groups, [{ nth: i, found: x }])
+      }
+    }
+  }
+  var kept: [Finding] = []
+  var unagreed = 0
+  for g in groups {
+    if not list.any(g, |h| h.found.severity is acceptance_changing) {
+      if g[0].nth == 0 {
+        kept = list.push(kept, g[0].found)
+      }
+    } else if list.len(g) < AGREEING {
+      unagreed = unagreed + 1
+    } else {
+      let ranked = list.sort_by(g, |h| severity_rank(h.found.severity))
+      let middle = severity_rank(ranked[1].found.severity)
+      if let h = list.find(g, |h| severity_rank(h.found.severity) == middle) {
+        kept = list.push(kept, h.found)
+      }
+    }
+  }
+  { findings: kept, unagreed: unagreed }
+}
+
 /// Whether `held` already says all that `x` says: the same finding, at least as serious. A blocker is
 /// never covered by a copy that does not block.
 pub fn covers(held: Finding, x: Finding) -> Bool {
@@ -656,6 +711,30 @@ test "a finding is restated by near-equal words at the same place only" {
   assert(not same_finding(reworded, a), "yet not the same finding")
   assert(not restates({ ..reworded, location: "Boundary 2" }, a), "another place")
   assert(not restates({ ..a, impact: "The row counts are never compared." }, a), "another impact")
+}
+
+test "agreement keeps a blocker two answers hold, with the second highest severity" {
+  let a = { ..boundary(1, Severity.acceptance_changing), impact: "Copying while writes continue loses rows." }
+  let reworded = { ..a, impact: "Copying while writes continue loses some rows." }
+  let eased = { ..reworded, severity: Severity.improvement }
+  let lone = boundary(2, Severity.acceptance_changing)
+  let two = agreed([[a, lone], [reworded], []])
+  assert_eq(list.len(two.findings), 1)
+  assert(two.findings[0].severity is acceptance_changing, "both answers block")
+  assert_eq(two.unagreed, 1)
+  assert(agreed([[a], [eased]]).findings[0].severity is improvement, "the lower of two")
+  assert(agreed([[a], [eased], [a]]).findings[0].severity is acceptance_changing, "the middle of three")
+  assert(agreed([[a], [eased], [eased]]).findings[0].severity is improvement, "the middle of three")
+}
+
+test "agreement takes other findings from the first answer and keeps one answer's objections apart" {
+  let zero = { ..boundary(1, Severity.acceptance_changing), fix_or_check: "Test input zero." }
+  let upper = { ..zero, fix_or_check: "Test the upper boundary." }
+  let minor = boundary(3, Severity.improvement)
+  let late = boundary(4, Severity.improvement)
+  let out = agreed([[zero, upper, minor], [upper, zero, minor, late], [minor, late]])
+  assert_eq([x.fix_or_check for x in out.findings], ["Test input zero.", "Test the upper boundary.", minor.fix_or_check])
+  assert_eq(out.unagreed, 0)
 }
 
 test "a view shows a quote only where it tells two findings apart" {

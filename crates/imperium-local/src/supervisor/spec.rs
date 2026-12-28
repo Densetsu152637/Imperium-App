@@ -291,11 +291,11 @@ pub struct Runtimes {
     /// vLLM is supported on Linux (including WSL2); elsewhere Hugging Face models are listed
     /// but cannot be loaded.
     pub vllm_available: bool,
-    /// `runtime.ncm.*`, for NCM weight files.
-    pub ncm: NcmSettings,
-    /// Whether the approved `ncm-server` has CUDA; without it `device = "auto"` runs NCM models
+    /// `runtime.cursus.*`, for Cursus weight files.
+    pub cursus: CursusSettings,
+    /// Whether the approved `cursus-server` has CUDA; without it `device = "auto"` runs Cursus models
     /// on the CPU.
-    pub ncm_cuda: bool,
+    pub cursus_cuda: bool,
 }
 
 /// A loaded model as the status view shows it.

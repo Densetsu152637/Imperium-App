@@ -1,7 +1,7 @@
 //! Conversion between connector file settings and the public RPC input.
 
 use imperium_config::NamedLimits;
-use imperium_protocol::methods::McpServerLimits;
+use imperium_protocol::methods::{McpOAuthConfig, McpServerLimits};
 
 use super::{ErrorObject, McpServerConfig, McpServerSettings, SecretName, SecretRef, invalid};
 
@@ -31,6 +31,12 @@ pub(super) fn to_wire(server: &McpServerSettings) -> McpServerConfig {
             })
         }),
         catalog: server.catalog.clone(),
+        oauth: server.oauth.as_ref().map(|oauth| McpOAuthConfig {
+            client_id: oauth.client_id.clone(),
+            client_secret_set: oauth.client_secret.is_some(),
+            callback_port: oauth.callback_port,
+            client_secret: None,
+        }),
     }
 }
 
@@ -47,7 +53,7 @@ pub(super) fn from_wire(config: &McpServerConfig) -> Result<McpServerSettings, E
             .filter(|text| !text.trim().is_empty())
             .cloned()
     };
-    Ok(McpServerSettings {
+    let mut server = McpServerSettings {
         command: blank(&config.command),
         args: config.args.clone(),
         env: config.env.clone(),
@@ -76,5 +82,21 @@ pub(super) fn from_wire(config: &McpServerConfig) -> Result<McpServerSettings, E
         sampling: false,
         read_only_tools: Vec::new(),
         catalog: blank(&config.catalog),
-    })
+        oauth: None,
+    };
+    // The client secret's reference is `save`'s: the form only ever sends a new value.
+    if let Some(oauth) = &config.oauth {
+        let client_id = oauth.client_id.trim();
+        if !client_id.is_empty() {
+            server.set_oauth(client_id, None, oauth.callback_port);
+        } else if oauth.callback_port.is_some()
+            || oauth
+                .client_secret
+                .as_ref()
+                .is_some_and(|secret| !secret.is_empty())
+        {
+            return Err(invalid("a sign-in client needs its client id"));
+        }
+    }
+    Ok(server)
 }

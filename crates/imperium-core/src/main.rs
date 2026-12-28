@@ -188,6 +188,16 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
         Ok(None) => {}
         Err(error) => tracing::warn!(%error, "could not migrate models.local.enabled"),
     }
+    // Moves settings written under the names Cursus had before; until then they are read as they
+    // are.
+    match imperium_config::migrate_runtime_name(&paths, std::env::vars()) {
+        Ok(true) => tracing::info!("moved the earlier runtime settings to runtime.cursus"),
+        Ok(false) => {}
+        Err(error) => tracing::warn!(
+            %error,
+            "could not move the earlier runtime settings to runtime.cursus; they are still read"
+        ),
+    }
     let config = imperium_config::load(&paths, None, std::env::vars())?;
     for warning in config.warnings() {
         tracing::warn!("{warning}");

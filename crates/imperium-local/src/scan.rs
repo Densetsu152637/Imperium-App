@@ -1,4 +1,4 @@
-//! Finds GGUF models, Hugging Face folders and NCM weight files in the configured folders.
+//! Finds GGUF models, Hugging Face folders and Cursus weight files in the configured folders.
 //!
 //! Layouts recognised besides plain folders of files: LM Studio's and the download folder's
 //! `<publisher>/<repo>/<file>.gguf`, and the Hugging Face cache
@@ -6,7 +6,8 @@
 //! names is scanned. Hidden folders (the cache's `.no_exist` placeholders, `.locks`), the
 //! cache's `blobs`, diffusers pipelines (`model_index.json`), and GGUF files that are not
 //! language models (image models such as FLUX) are left out. A lone `.safetensors` file is an
-//! NCM model only when its header carries the NCM marker ([`crate::ncm`]); others stay unlisted.
+//! Cursus model only when its header carries the Cursus keys ([`crate::cursus`]); others stay
+//! unlisted.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -71,9 +72,9 @@ pub enum Format {
     Gguf,
     /// A Hugging Face folder (`config.json` and safetensors), served by vLLM.
     Safetensors,
-    /// One NCM weight file (`ncm_format = "ncm-safetensors-v1"` in its header) with
-    /// `tokenizer.json` beside it, served by `ncm-server`.
-    NcmSafetensors,
+    /// One Cursus weight file (`cursus_format = "cursus-loop-v1"` in its header) with
+    /// `tokenizer.json` beside it, served by `cursus-server`.
+    CursusSafetensors,
 }
 
 impl Format {
@@ -83,7 +84,7 @@ impl Format {
         match self {
             Format::Gguf => imperium_config::LLAMACPP_ENDPOINT,
             Format::Safetensors => imperium_config::VLLM_ENDPOINT,
-            Format::NcmSafetensors => imperium_config::NCM_ENDPOINT,
+            Format::CursusSafetensors => imperium_config::CURSUS_ENDPOINT,
         }
     }
 }
@@ -113,7 +114,7 @@ struct Found {
 struct Walk {
     files: Vec<Found>,
     hf_dirs: Vec<Found>,
-    /// Lone `.safetensors` files, outside Hugging Face folders: NCM candidates.
+    /// Lone `.safetensors` files, outside Hugging Face folders: Cursus candidates.
     safetensors: Vec<Found>,
 }
 
@@ -135,7 +136,7 @@ pub fn scan(folders: &[PathBuf]) -> Scan {
             add_hf_dir(dir, &mut scan, &mut ids);
         }
         for file in &walk.safetensors {
-            add_ncm(file, &mut scan, &mut ids);
+            add_cursus(file, &mut scan, &mut ids);
         }
     }
     scan.models.sort_by(|a, b| a.id.cmp(&b.id));
@@ -517,18 +518,18 @@ fn add_hf_dir(found: &Found, scan: &mut Scan, ids: &mut BTreeMap<String, PathBuf
     });
 }
 
-/// Adds a lone `.safetensors` file when its header marks it as an NCM model; an NCM file that
+/// Adds a lone `.safetensors` file whose header carries a Cursus key; a Cursus file that
 /// cannot be used is listed with its problem ([`GgufInfo::load_problem`]), any other file is left
 /// out. The id is the file's stem.
-fn add_ncm(found: &Found, scan: &mut Scan, ids: &mut BTreeMap<String, PathBuf>) {
+fn add_cursus(found: &Found, scan: &mut Scan, ids: &mut BTreeMap<String, PathBuf>) {
     let path = found.path.as_path();
-    let (shape, problem) = match crate::ncm::read_header(path) {
-        crate::ncm::Header::NotNcm => return,
-        crate::ncm::Header::Ncm(shape) => {
-            let problem = crate::ncm::missing_tokenizer(path);
+    let (shape, problem) = match crate::cursus::read_header(path) {
+        crate::cursus::Header::NotCursus => return,
+        crate::cursus::Header::Cursus(shape) => {
+            let problem = crate::cursus::missing_tokenizer(path);
             (Some(shape), problem)
         }
-        crate::ncm::Header::Problem(problem) => (None, Some(problem)),
+        crate::cursus::Header::Problem(problem) => (None, Some(problem)),
     };
     let id = path
         .file_stem()
@@ -543,13 +544,13 @@ fn add_ncm(found: &Found, scan: &mut Scan, ids: &mut BTreeMap<String, PathBuf>) 
     }
     let size_bytes = fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
     let info = GgufInfo {
-        architecture: shape.as_ref().map(|shape| shape.arch.name().to_string()),
+        architecture: shape.as_ref().map(|_| "looped".to_string()),
         name: Some(id.clone()),
-        context_length: Some(crate::ncm::NCM_MAX_CONTEXT),
-        vocab_size: shape.as_ref().map(|shape| u64::from(shape.vocab_size)),
+        context_length: Some(crate::cursus::CURSUS_MAX_CONTEXT),
+        vocab_size: shape.as_ref().map(|shape| u64::from(shape.vocab)),
         // Princeps is trained to reason (`<think>`, read as reasoning_content).
         template_reasons: Some(true),
-        ncm: shape,
+        cursus: shape,
         load_problem: problem,
         ..GgufInfo::default()
     };
@@ -561,7 +562,7 @@ fn add_ncm(found: &Found, scan: &mut Scan, ids: &mut BTreeMap<String, PathBuf>) 
         size_bytes,
         info,
         mmproj: None,
-        format: Format::NcmSafetensors,
+        format: Format::CursusSafetensors,
         repo: found.repo.clone(),
     });
 }
@@ -915,20 +916,20 @@ mod tests {
     }
 
     #[test]
-    fn ncm_files_are_found_by_their_marker_and_ordinary_safetensors_are_not() {
+    fn cursus_files_are_found_by_their_marker_and_ordinary_safetensors_are_not() {
         let root = tempfile::tempdir().unwrap();
         let princeps = root.path().join("princeps");
         fs::create_dir_all(&princeps).unwrap();
         fs::write(
-            princeps.join("princeps-ncm-250m.safetensors"),
-            crate::ncm::fixture::ncm(),
+            princeps.join("princeps-cursus-250m.safetensors"),
+            crate::cursus::fixture::looped(),
         )
         .unwrap();
         fs::write(princeps.join("tokenizer.json"), "{}").unwrap();
-        // Named like an NCM file, but without the marker: not an NCM model.
+        // Named like a Cursus file, but without the marker: not a Cursus model.
         fs::write(
             princeps.join("princeps-tok-250m.safetensors"),
-            crate::ncm::fixture::file(&serde_json::json!({"format": "pt"})),
+            crate::cursus::fixture::file(&serde_json::json!({"format": "pt"})),
         )
         .unwrap();
         // A marked file without a tokenizer beside it is listed with its problem.
@@ -936,13 +937,15 @@ mod tests {
         fs::create_dir_all(&loose).unwrap();
         fs::write(
             loose.join("renamed.safetensors"),
-            crate::ncm::fixture::ncm(),
+            crate::cursus::fixture::looped(),
         )
         .unwrap();
-        // An oversized marked header is listed with a problem, never read whole.
-        let mut big = (crate::ncm::MAX_HEADER_BYTES * 4).to_le_bytes().to_vec();
-        big.extend(br#"{"__metadata__":{"ncm_format":"ncm-safetensors-v1"}}"#);
-        fs::write(loose.join("huge.safetensors"), big).unwrap();
+        // A version this Imperium does not read is listed with a problem.
+        fs::write(
+            loose.join("newer.safetensors"),
+            crate::cursus::fixture::file(&serde_json::json!({"cursus_format": "cursus-loop-v2"})),
+        )
+        .unwrap();
         // A Hugging Face folder stays vLLM's, and a GGUF file llama.cpp's.
         let hf = root.path().join("Qwen3-0.6B");
         fs::create_dir_all(&hf).unwrap();
@@ -951,7 +954,11 @@ mod tests {
             r#"{"architectures": ["Qwen3ForCausalLM"], "num_hidden_layers": 28}"#,
         )
         .unwrap();
-        fs::write(hf.join("model.safetensors"), crate::ncm::fixture::ncm()).unwrap();
+        fs::write(
+            hf.join("model.safetensors"),
+            crate::cursus::fixture::looped(),
+        )
+        .unwrap();
         fs::write(root.path().join("small.gguf"), llama("small")).unwrap();
 
         let scan = scan(&[root.path().to_path_buf()]);
@@ -964,25 +971,25 @@ mod tests {
             found,
             [
                 ("Qwen3-0.6B", Format::Safetensors, false),
-                ("huge", Format::NcmSafetensors, true),
-                ("princeps-ncm-250m", Format::NcmSafetensors, false),
-                ("renamed", Format::NcmSafetensors, true),
+                ("newer", Format::CursusSafetensors, true),
+                ("princeps-cursus-250m", Format::CursusSafetensors, false),
+                ("renamed", Format::CursusSafetensors, true),
                 ("small", Format::Gguf, false),
             ]
         );
         let princeps = &scan.models[2];
-        assert_eq!(princeps.info.architecture.as_deref(), Some("ncm"));
+        assert_eq!(princeps.info.architecture.as_deref(), Some("looped"));
         assert_eq!(
             princeps.info.context_length,
-            Some(crate::ncm::NCM_MAX_CONTEXT)
+            Some(crate::cursus::CURSUS_MAX_CONTEXT)
         );
-        assert!(princeps.info.ncm.is_some());
+        assert!(princeps.info.cursus.is_some());
         assert!(
             scan.models[1]
                 .info
                 .load_problem
                 .as_deref()
-                .is_some_and(|p| p.contains("too large"))
+                .is_some_and(|p| p.contains("not one this Imperium reads"))
         );
         assert!(
             scan.models[3]
@@ -992,8 +999,8 @@ mod tests {
                 .is_some_and(|p| p.contains("tokenizer.json"))
         );
         assert_eq!(
-            [Format::Gguf, Format::Safetensors, Format::NcmSafetensors].map(Format::endpoint),
-            ["llamacpp", "vllm", "ncm"]
+            [Format::Gguf, Format::Safetensors, Format::CursusSafetensors].map(Format::endpoint),
+            ["llamacpp", "vllm", "cursus"]
         );
         assert!(scan.skipped.is_empty(), "{:?}", scan.skipped);
     }

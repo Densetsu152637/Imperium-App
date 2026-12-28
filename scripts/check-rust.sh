@@ -179,6 +179,9 @@ grep -qF 'imperium-protocol feature "pool"' <<<"$tree" || {
   echo "cargo tree no longer lists imperium-protocol's pool feature; fix the leak check." >&2
   exit 1
 }
+# The pool without its inner features (pool-relay, handover) still compiles. The tests and clippy
+# turn them on through the crate's own dev-dependency, so only this line builds it that way.
+cargo check --locked -p imperium-core --features pool
 cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
 
 # Every test program runs, also after one failed, so a single run shows all there is to repair.

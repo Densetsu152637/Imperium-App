@@ -7,11 +7,13 @@ use imperium_protocol::methods::{
     Accepted, PoolAudit, PoolAuditParams, PoolAuditResult, PoolDispatchDecide,
     PoolDispatchDecideParams, PoolDispatchPreviewGet, PoolDispatchPreviewParams,
     PoolDispatchPreviewResult, PoolPairAccept, PoolPairAcceptResult, PoolPairBegin,
-    PoolPairBeginResult, PoolPeers, PoolPeersParams, PoolPeersResult, PoolRevoke, PoolRevokeResult,
-    PoolStatus, PoolStatusParams, PoolStatusResult, PoolWorkerEnable, PoolWorkerPause,
-    PoolWorkerStatus, PoolWorkerStatusParams,
+    PoolPairBeginResult, PoolPeers, PoolPeersParams, PoolPeersResult, PoolRelaySet,
+    PoolRelaySetParams, PoolRelayState, PoolRelayStatus, PoolRelayStatusParams, PoolRevoke,
+    PoolRevokeResult, PoolStatus, PoolStatusParams, PoolStatusResult, PoolWorkerEnable,
+    PoolWorkerPause, PoolWorkerStatus, PoolWorkerStatusParams,
 };
 
+use super::access::not_built;
 use super::*;
 use crate::pool::{self, PoolError};
 
@@ -33,6 +35,31 @@ fn address(listen: Option<String>) -> Result<Option<SocketAddr>, ErrorObject> {
             let message = "listen is not an address and port such as 192.168.1.20:7700";
             ErrorObject::new(codes::INVALID_PARAMS, message)
         })
+}
+
+/// The relay switch and its state; `None` when the pool was built without the relay.
+fn relay_state(state: &DaemonState, pool: &pool::Pool) -> Option<PoolRelayState> {
+    #[cfg(feature = "pool-relay")]
+    if pool.relay_in_this_build() {
+        return Some(pool::relay::state_of(state, pool));
+    }
+    #[cfg(not(feature = "pool-relay"))]
+    let _ = (state, pool);
+    None
+}
+
+fn set_relay(
+    state: &DaemonState,
+    pool: &Arc<pool::Pool>,
+    on: bool,
+) -> Result<PoolRelayState, ErrorObject> {
+    #[cfg(feature = "pool-relay")]
+    if pool.relay_in_this_build() {
+        return pool::relay::switch(state, pool, on);
+    }
+    #[cfg(not(feature = "pool-relay"))]
+    let _ = (state, pool, on);
+    Err(not_built(PoolRelaySet::NAME))
 }
 
 impl Connection {
@@ -83,6 +110,7 @@ impl Connection {
                 let pool = pool::of(&state).map_err(refused)?;
                 Ok(PoolStatusResult {
                     workers: pool.workers(),
+                    relay: relay_state(&state, &pool),
                 })
             }),
             PoolRevoke::NAME => call_later::<PoolRevoke, _>(c.params.take(), c.later, |params| {
@@ -138,6 +166,20 @@ impl Connection {
                     })?;
                 Ok(PoolAuditResult { entries })
             }),
+            PoolRelaySet::NAME => {
+                call::<PoolRelaySet>(c.params.take(), |params: PoolRelaySetParams| {
+                    self.user_only("turn the pool's relay on or off")?;
+                    let pool = pool::of(&state).map_err(refused)?;
+                    set_relay(&state, &pool, params.on)
+                })
+            }
+            PoolRelayStatus::NAME => {
+                call::<PoolRelayStatus>(c.params.take(), |_: PoolRelayStatusParams| {
+                    self.user_only("see the pool's relay switch")?;
+                    let pool = pool::of(&state).map_err(refused)?;
+                    relay_state(&state, &pool).ok_or_else(|| not_built(PoolRelayStatus::NAME))
+                })
+            }
             // Nothing queues a preview yet, so none waits and there is none to answer.
             PoolDispatchPreviewGet::NAME => {
                 call::<PoolDispatchPreviewGet>(c.params.take(), |_: PoolDispatchPreviewParams| {
@@ -154,5 +196,72 @@ impl Connection {
             }
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use imperium_config::{Config, Layer, Paths};
+    use imperium_protocol::jsonrpc::Outcome;
+    use imperium_protocol::methods::Method;
+
+    use super::*;
+
+    fn daemon(home: &std::path::Path) -> Arc<DaemonState> {
+        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        DaemonState::new(Paths::under(home), settings, None)
+    }
+
+    #[test]
+    fn the_relay_calls_are_not_available_with_the_relay_left_out() {
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon(home.path());
+        pool::of(&state).unwrap().leave_out_the_relay();
+        let mut connection = Connection::new(Arc::clone(&state)).as_desktop_app_for_tests();
+        let mut send = |id: i64, method: &str, params: Value| {
+            let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+            connection
+                .handle_text(&request.to_string())
+                .response
+                .expect("an immediate reply")
+                .outcome
+        };
+        send(
+            1,
+            Handshake::NAME,
+            json!({
+                "client": {"name": "test", "version": "0"},
+                "protocol": {"major": PROTOCOL_VERSION.major, "minor": PROTOCOL_VERSION.minor}
+            }),
+        );
+        for (method, params) in [
+            (PoolRelaySet::NAME, json!({"on": true})),
+            (PoolRelayStatus::NAME, json!({})),
+        ] {
+            let Outcome::Error(error) = send(2, method, params) else {
+                panic!("{method} was answered");
+            };
+            assert_eq!(error.code, codes::METHOD_NOT_FOUND, "{method}");
+            assert_eq!(
+                error.message,
+                format!("{method} is not available in this build")
+            );
+        }
+        let Outcome::Success(status) = send(3, PoolStatus::NAME, json!({})) else {
+            panic!("pool.status was refused");
+        };
+        assert!(status.get("relay").is_none(), "{status}");
+        assert!(!state.data_dir().join("remote").exists());
+    }
+
+    #[test]
+    fn the_relay_of_one_pool_can_be_left_out_without_touching_another() {
+        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (one, two) = (daemon(one.path()), daemon(two.path()));
+        let (first, second) = (pool::of(&one).unwrap(), pool::of(&two).unwrap());
+        assert_eq!(first.relay_in_this_build(), cfg!(feature = "pool-relay"));
+        first.leave_out_the_relay();
+        assert!(!first.relay_in_this_build());
+        assert_eq!(second.relay_in_this_build(), cfg!(feature = "pool-relay"));
     }
 }

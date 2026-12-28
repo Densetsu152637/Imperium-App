@@ -1,5 +1,5 @@
 //! Local models: GGUF discovery, Hugging Face downloads, hardware probe, memory planning,
-//! runtime packs, and the supervised llama.cpp, vLLM and ncm-server servers that serve them.
+//! runtime packs, and the supervised llama.cpp, vLLM and cursus-server servers that serve them.
 
 #![warn(unreachable_pub)]
 
@@ -12,6 +12,9 @@ pub mod caps;
 pub mod card;
 pub mod cas_env;
 pub mod context;
+pub mod cursus;
+pub mod cursus_release;
+pub mod cursus_runtime;
 pub mod elastic;
 pub mod gguf;
 pub mod gpu;
@@ -25,9 +28,6 @@ pub mod ledger;
 pub mod media_sidecar;
 pub mod moe_fit;
 pub mod monitor;
-pub mod ncm;
-pub mod ncm_release;
-pub mod ncm_runtime;
 pub mod planner;
 pub mod preflight;
 pub mod process;

@@ -209,6 +209,12 @@ fn secret_refs(server: &McpServerSettings) -> impl Iterator<Item = &SecretRef> {
         .secret_env
         .values()
         .chain(server.bearer_token.as_ref())
+        .chain(
+            server
+                .oauth
+                .as_ref()
+                .and_then(|oauth| oauth.client_secret.as_ref()),
+        )
 }
 
 fn info(state: &DaemonState, name: &str, server: &McpServerSettings) -> McpServerInfo {
@@ -226,12 +232,20 @@ fn info(state: &DaemonState, name: &str, server: &McpServerSettings) -> McpServe
             checked_at: None,
             missing_secrets: Vec::new(),
             sign_in: None,
+            needs_scope: None,
         });
     if !server.enabled {
         status.state = "disabled".into();
     }
     status.missing_secrets = missing_secrets;
     status.sign_in = sign_in_state(state, name, server, &status);
+    status.needs_scope = match status.sign_in.as_deref() {
+        Some("signed_in") => state
+            .connector_status()
+            .oauth_source(name, state.secrets())
+            .needed_scope(),
+        _ => None,
+    };
     McpServerInfo {
         name: name.to_string(),
         config: to_wire(server),
@@ -280,7 +294,7 @@ fn sign_in_state(
 mod wire;
 use wire::{from_wire, secret_ref, to_wire};
 
-/// Every secret `server` names (its bearer token and `secret_env`) is its own: an
+/// Every secret `server` names (its bearer token, `secret_env` and client secret) is its own: an
 /// `mcp.<name>.…` secret, or a reference the saved server already had (one the user wrote in
 /// their own file). Anything else is refused, so a connector saved over the protocol never names
 /// another owner's secret, which its URL or command would carry away; the configuration's own
@@ -291,10 +305,7 @@ fn own_references(
     existing: Option<&McpServerSettings>,
 ) -> Result<(), ErrorObject> {
     let references = |server: &McpServerSettings| -> Vec<SecretName> {
-        server
-            .bearer_token
-            .iter()
-            .chain(server.secret_env.values())
+        secret_refs(server)
             .map(|reference| reference.secret.clone())
             .collect()
     };
@@ -347,7 +358,42 @@ pub(crate) fn save(
         )));
     }
     let existing = saved.mcp.servers.get(&params.name).cloned();
+    let client_secret = params
+        .config
+        .oauth
+        .as_ref()
+        .and_then(|oauth| oauth.client_secret.as_deref())
+        .filter(|value| !value.is_empty());
+    // The client the file names now; its secret stays only with the same client id.
+    let client = existing.as_ref().and_then(|server| server.oauth.clone());
+    let mut new_client_secret = None;
+    if let Some(oauth) = &mut server.oauth {
+        let kept = client
+            .as_ref()
+            .filter(|client| client.client_id == oauth.client_id)
+            .and_then(|client| client.client_secret.clone());
+        oauth.client_secret = match client_secret {
+            Some(value) => {
+                let own = kept.filter(|reference| {
+                    imperium_config::connector_owns(&params.name, reference.secret.as_str())
+                });
+                let reference = match own {
+                    Some(reference) => reference,
+                    None => secret_ref(
+                        &format!("mcp.{}.oauth-client-secret", params.name).replace('_', "-"),
+                    )?,
+                };
+                new_client_secret = Some((reference.secret.clone(), value));
+                Some(reference)
+            }
+            None => kept,
+        };
+    }
     own_references(&params.name, &server, existing.as_ref())?;
+    // Another client id (or none) ends the sign-in made with the old one.
+    let client_changed = existing.is_some()
+        && client.as_ref().map(|client| &client.client_id)
+            != server.oauth.as_ref().map(|oauth| &oauth.client_id);
     if params.create && existing.is_some() {
         return Err(invalid(format!(
             "a connector named {} already exists",
@@ -361,6 +407,7 @@ pub(crate) fn save(
         server.read_only_tools = existing.read_only_tools;
     }
     server.validate_limits(&params.name).map_err(invalid)?;
+    server.validate_oauth(&params.name).map_err(invalid)?;
     // Secrets are stored first, so the saved server never refers to a secret that was refused.
     let mut secrets = Vec::new();
     for (name, value) in &params.secrets {
@@ -376,8 +423,9 @@ pub(crate) fn save(
         if value.is_empty() {
             return Err(invalid(format!("secret {name} is empty")));
         }
-        secrets.push((reference.secret, value));
+        secrets.push((reference.secret, value.as_str()));
     }
+    secrets.extend(new_client_secret);
     for (name, value) in secrets {
         state.secrets().store(&name, value).map_err(|error| {
             crate::rpc::errors::secret_failure(&error, "could not store the secret")
@@ -389,6 +437,22 @@ pub(crate) fn save(
         imperium_config::save_mcp_server_preserving_limits
     };
     let saved = save(state.paths(), &params.name, &server, std::env::vars()).map_err(set_error)?;
+    if client_changed {
+        forget_sign_in(state, &params.name);
+        // A replaced client secret nothing names any more goes with its client.
+        let old = client
+            .and_then(|client| client.client_secret)
+            .filter(|old| {
+                imperium_config::connector_owns(&params.name, old.secret.as_str())
+                    && !secret_refs(&saved).any(|kept| kept.secret == old.secret)
+            });
+        if let Some(old) = old
+            && !state.secrets().read_only()
+            && let Err(error) = state.secrets().delete(&old.secret)
+        {
+            tracing::warn!(secret = %old.secret, %error, "could not delete a connector's secret");
+        }
+    }
     state.connector_status().forget(&params.name);
     state.connector_status().runtime.forget(&params.name);
     tracing::info!(server = %params.name, "a client saved an MCP server in the user config");
@@ -465,31 +529,7 @@ pub(crate) fn remove(
         return Ok(McpRemoveResult { removed: false });
     };
     // A removed server's sign-in goes with it: its tokens are not kept for a server that is gone.
-    state.connector_status().cancel_sign_in(&params.name);
-    let source = state
-        .connector_status()
-        .oauth_source(&params.name, state.secrets());
-    state.connector_status().drop_source(&params.name);
-    state.connector_status().forget_signed_in(&params.name);
-    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-        // Under the source's refresh lock, so a refresh in flight cannot store tokens for a
-        // server that is gone; then the token is revoked where the authorization server allows.
-        let name = params.name.clone();
-        runtime.spawn(async move {
-            match source.forget_for_removal().await {
-                Ok(Some(revocation)) => revocation.send().await,
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(server = %name, %error, "could not delete a connector's sign-in");
-                }
-            }
-        });
-    } else {
-        let store = crate::mcp::KeychainCredentials(Arc::clone(state.secrets()));
-        if let Err(error) = imperium_mcp::oauth::forget_for_removal(&store, &params.name) {
-            tracing::warn!(server = %params.name, %error, "could not delete a connector's sign-in");
-        }
-    }
+    forget_sign_in(state, &params.name);
     if params.forget_secrets && state.secrets().read_only() {
         // Docker secrets are the stack's files, not the daemon's: the server is removed from the
         // config and its secret files are left for the operator to remove.
@@ -503,6 +543,34 @@ pub(crate) fn remove(
     }
     tracing::info!(server = %params.name, "a client removed an MCP server from the user config");
     Ok(McpRemoveResult { removed: true })
+}
+
+/// Ends `name`'s sign-in: cancels one in progress, forgets what is stored, and revokes the token
+/// where the authorization server allows.
+fn forget_sign_in(state: &DaemonState, name: &str) {
+    state.connector_status().cancel_sign_in(name);
+    let source = state.connector_status().oauth_source(name, state.secrets());
+    state.connector_status().drop_source(name);
+    state.connector_status().forget_signed_in(name);
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        // Under the source's refresh lock, so a refresh in flight cannot store tokens
+        // afterwards.
+        let name = name.to_string();
+        runtime.spawn(async move {
+            match source.forget_for_removal().await {
+                Ok(Some(revocation)) => revocation.send().await,
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(server = %name, %error, "could not delete a connector's sign-in");
+                }
+            }
+        });
+    } else {
+        let store = crate::mcp::KeychainCredentials(Arc::clone(state.secrets()));
+        if let Err(error) = imperium_mcp::oauth::forget_for_removal(&store, name) {
+            tracing::warn!(server = %name, %error, "could not delete a connector's sign-in");
+        }
+    }
 }
 
 // ---- mcp.test ----
@@ -555,6 +623,7 @@ pub(crate) async fn test(
                 checked_at: Some(unix_ms()),
                 missing_secrets: Vec::new(),
                 sign_in: None,
+                needs_scope: None,
             },
             Err(error) => McpStatus {
                 state: "error".into(),
@@ -563,6 +632,7 @@ pub(crate) async fn test(
                 checked_at: Some(unix_ms()),
                 missing_secrets: Vec::new(),
                 sign_in: None,
+                needs_scope: None,
             },
         };
         state.connector_status().set(&params.name, status);
@@ -734,6 +804,7 @@ fn expand(
             timeout_s: None,
             limits: None,
             catalog: Some(entry.id.clone()),
+            oauth: None,
         },
         secrets,
     ))
@@ -908,6 +979,7 @@ mod tests {
                 timeout_s: None,
                 limits: None,
                 catalog: None,
+                oauth: None,
             },
             secrets: BTreeMap::new(),
             create,
@@ -934,5 +1006,96 @@ mod tests {
 
         save(&state, params("fresh", true)).unwrap();
         assert!(!current(&state).unwrap().mcp.servers["fresh"].sampling);
+    }
+
+    #[test]
+    fn a_saved_client_secret_stays_in_the_keychain_and_goes_with_its_client() {
+        use imperium_config::{Config, Layer, MemorySecrets};
+        use imperium_protocol::methods::McpOAuthConfig;
+        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let secrets: Arc<dyn SecretStore> = Arc::new(MemorySecrets::default());
+        let state = DaemonState::with_secrets(
+            Paths::under(home.path()),
+            settings,
+            None,
+            Arc::clone(&secrets),
+        );
+        let params = |client_id: &str, secret: Option<&str>| McpSaveParams {
+            name: "gh".into(),
+            config: McpServerConfig {
+                command: None,
+                args: Vec::new(),
+                env: BTreeMap::new(),
+                secret_env: BTreeMap::new(),
+                url: Some("https://example.invalid/mcp".into()),
+                headers: BTreeMap::new(),
+                bearer_secret: None,
+                allow: Vec::new(),
+                enabled: true,
+                timeout_s: None,
+                limits: None,
+                catalog: None,
+                oauth: Some(McpOAuthConfig {
+                    client_id: client_id.into(),
+                    client_secret_set: false,
+                    callback_port: Some(8123),
+                    client_secret: secret.map(str::to_string),
+                }),
+            },
+            secrets: BTreeMap::new(),
+            create: false,
+        };
+        let name: SecretName = "mcp.gh.oauth-client-secret".parse().unwrap();
+        let row = save(&state, params("app", Some("hunter2"))).unwrap().server;
+        let oauth = row.config.oauth.clone().unwrap();
+        assert!(oauth.client_secret_set && oauth.client_secret.is_none());
+        assert_eq!(secrets.load(&name).unwrap().as_deref(), Some("hunter2"));
+        let file = std::fs::read_to_string(state.paths().user_config_file()).unwrap();
+        assert!(!file.contains("hunter2"), "{file}");
+        assert!(
+            !serde_json::to_string(&list(&state))
+                .unwrap()
+                .contains("hunter2")
+        );
+
+        // Saving again without a secret keeps it; a missing one is named.
+        let row = save(&state, params("app", None)).unwrap().server;
+        assert!(row.config.oauth.unwrap().client_secret_set);
+        secrets.delete(&name).unwrap();
+        let row = info(&state, "gh", &current(&state).unwrap().mcp.servers["gh"]);
+        assert_eq!(row.status.missing_secrets, [name.to_string()]);
+
+        // Another client id drops the old secret and the stored sign-in.
+        save(&state, params("app", Some("hunter2"))).unwrap();
+        let store = crate::mcp::KeychainCredentials(Arc::clone(&secrets));
+        store.store("mcp.gh.oauth.access", "token").unwrap();
+        let row = save(&state, params("other", None)).unwrap().server;
+        assert!(!row.config.oauth.unwrap().client_secret_set);
+        assert_eq!(secrets.load(&name).unwrap(), None);
+        assert_eq!(store.load("mcp.gh.oauth.access").unwrap(), None);
+
+        // Removing the server with its secrets deletes the client secret.
+        save(&state, params("other", Some("hunter3"))).unwrap();
+        let gone = McpRemoveParams {
+            name: "gh".into(),
+            forget_secrets: true,
+        };
+        remove(&state, gone).unwrap();
+        assert_eq!(secrets.load(&name).unwrap(), None);
+    }
+
+    #[test]
+    fn a_client_secret_of_another_owner_is_not_this_servers() {
+        let mut server = McpServerSettings {
+            url: Some("https://example.invalid/mcp".into()),
+            ..McpServerSettings::default()
+        };
+        let theirs = secret_ref("mcp.slack.client-secret").unwrap();
+        server.set_oauth("app", Some(theirs), None);
+        assert!(own_references("gh", &server, None).is_err());
+        let ours = secret_ref("mcp.gh.client-secret").unwrap();
+        server.set_oauth("app", Some(ours), None);
+        assert!(own_references("gh", &server, None).is_ok());
     }
 }

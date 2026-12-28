@@ -890,3 +890,231 @@ fn the_shots_come_from_the_kind_not_the_text_and_the_artifact_stays_data() {
         assert!(r.matches("Example output:").count() == 3 && last_shot > data);
     }
 }
+
+/// A warrant finding that blocks, at `location`, quoting words of the plan.
+fn planted(severity: &str, location: &str, impact: &str, quote: &str) -> String {
+    format!(
+        r#"{{"severity": "{severity}", "location": "{location}", "impact": "{impact}", "confidence": "high",
+            "basis": "check", "fix_or_check": "Fix it.", "quote": "{quote}"}}"#
+    )
+}
+
+fn answer(found: &[&str]) -> String {
+    format!(r#"{{"findings": [{}]}}"#, found.join(", "))
+}
+
+const COPY: &str = "Copy the rows to MySQL.";
+const BACKUP: &str = "Back up PostgreSQL and test a restore.";
+
+/// The replies of a sampled warrant check, in the order asked, and enough verify replies.
+fn sampled_replies<'a>(samples: [&'a str; 3], verify: &'a str) -> Vec<(&'a str, &'a str)> {
+    let mut first: Vec<(&str, &str)> = samples.iter().map(|s| (WARRANT, *s)).collect();
+    first.extend([(VERIFY, verify); 9]);
+    plan_replies(&first)
+}
+
+fn warrant_calls(ran: &Ran) -> usize {
+    order(ran).iter().filter(|m| **m == "warrant").count()
+}
+
+#[test]
+fn a_sampled_method_is_asked_three_times_and_every_other_once() {
+    let plain = run_when("clean_plan", &plan_replies(&[]));
+    let sampled = run_when("sampled_warrant", &sampled_replies([EMPTY; 3], UNKNOWN));
+    assert_eq!(
+        called(&plain),
+        PLAN_METHODS,
+        "without the setting each method is asked once"
+    );
+    let mut expected = PLAN_METHODS.to_vec();
+    expected.extend(["warrant", "warrant"]);
+    expected.sort_unstable();
+    assert_eq!(called(&sampled), expected);
+    // The extra requests are the method's own request again, and every other request is today's.
+    let warrant = plain
+        .requests
+        .iter()
+        .find(|r| r.contains(WARRANT))
+        .expect("warrant ran")
+        .clone();
+    let mut today = plain.requests.clone();
+    today.extend([warrant.clone(), warrant]);
+    today.sort();
+    let mut asked = sampled.requests.clone();
+    asked.sort();
+    assert_eq!(asked, today);
+    assert_eq!(sampled.json()["failed"], serde_json::json!([]));
+}
+
+#[test]
+fn a_blocker_two_of_three_answers_hold_is_kept_and_one_seen_once_is_counted() {
+    let held = answer(&[&planted(
+        "acceptance_changing",
+        "Step 2",
+        "Copying while writes continue loses rows.",
+        COPY,
+    )]);
+    let lone = planted(
+        "acceptance_changing",
+        "Step 1",
+        "The restore is never tested.",
+        BACKUP,
+    );
+    let reworded = answer(&[
+        &planted(
+            "acceptance_changing",
+            "Step 2",
+            "Copying while writes continue loses some rows.",
+            COPY,
+        ),
+        &lone,
+    ]);
+    let ran = run_when(
+        "sampled_warrant",
+        &sampled_replies([&held, &reworded, EMPTY], SUPPORTED),
+    );
+    let c = ran.json();
+    assert_eq!(findings(&c).len(), 1, "{c}");
+    assert_eq!(findings(&c)[0]["location"], "Step 2");
+    assert_eq!(c["verdict"], "revise");
+    assert!(
+        c["summary"]
+            .as_str()
+            .unwrap()
+            .contains("dropped 1 acceptance-changing finding(s) only one answer"),
+        "{c}"
+    );
+}
+
+#[test]
+fn findings_that_do_not_block_come_from_the_first_answer_once() {
+    let x = planted("improvement", "Step 2", "The copy could be batched.", COPY);
+    let y = planted(
+        "improvement",
+        "Step 1",
+        "The restore could be timed.",
+        BACKUP,
+    );
+    let first = answer(&[&x]);
+    let other = answer(&[&x, &y]);
+    let ran = run_when(
+        "sampled_warrant",
+        &sampled_replies([&first, &other, &other], UNKNOWN),
+    );
+    let c = ran.json();
+    let impacts: Vec<&str> = findings(&c)
+        .iter()
+        .map(|f| f["impact"].as_str().unwrap())
+        .collect();
+    assert_eq!(impacts, ["The copy could be batched."], "{c}");
+    assert_eq!(c["verdict"], "accept");
+}
+
+#[test]
+fn agreeing_answers_with_different_severities_take_the_second_highest() {
+    let blocks = answer(&[&planted(
+        "acceptance_changing",
+        "Step 2",
+        "Copying loses rows.",
+        COPY,
+    )]);
+    let eased = answer(&[&planted(
+        "improvement",
+        "Step 2",
+        "Copying loses rows.",
+        COPY,
+    )]);
+    let two = run_when(
+        "sampled_warrant",
+        &sampled_replies([&blocks, &eased, EMPTY], SUPPORTED),
+    )
+    .json();
+    assert_eq!(
+        findings(&two)[0]["severity"],
+        "improvement",
+        "the lower of two: {two}"
+    );
+    assert_eq!(two["verdict"], "accept");
+    let three = run_when(
+        "sampled_warrant",
+        &sampled_replies([&blocks, &eased, &blocks], SUPPORTED),
+    )
+    .json();
+    assert_eq!(
+        findings(&three)[0]["severity"],
+        "acceptance_changing",
+        "the middle of three: {three}"
+    );
+    assert_eq!(three["verdict"], "revise");
+}
+
+#[test]
+fn with_one_failed_answer_the_two_others_must_agree() {
+    let held = answer(&[&planted(
+        "acceptance_changing",
+        "Step 2",
+        "Copying loses rows.",
+        COPY,
+    )]);
+    // The first asking is refused, which is not retried; the other two answer.
+    let replies = |third: &str| {
+        let mut all = vec![(WARRANT, held.as_str()), (WARRANT, third)];
+        all.extend([(VERIFY, SUPPORTED); 4]);
+        run_denied("sampled_warrant", &plan_replies(&all), &[WARRANT]).json()
+    };
+    let agreed = replies(&held);
+    assert_eq!(agreed["failed"], serde_json::json!([]), "{agreed}");
+    assert_eq!(findings(&agreed).len(), 1, "{agreed}");
+    let alone = replies(EMPTY);
+    assert_eq!(alone["failed"], serde_json::json!([]), "{alone}");
+    assert!(findings(&alone).is_empty(), "{alone}");
+    assert!(
+        alone["summary"]
+            .as_str()
+            .unwrap()
+            .contains("dropped 1 acceptance-changing"),
+        "{alone}"
+    );
+}
+
+#[test]
+fn with_two_failed_answers_the_method_fails_and_the_review_is_incomplete() {
+    let held = answer(&[&planted(
+        "acceptance_changing",
+        "Step 2",
+        "Copying loses rows.",
+        COPY,
+    )]);
+    let ran = run_denied(
+        "sampled_warrant",
+        &plan_replies(&[(WARRANT, &held), (VERIFY, SUPPORTED)]),
+        &[WARRANT, WARRANT],
+    );
+    let c = ran.json();
+    assert_eq!(c["failed"], serde_json::json!(["warrant"]), "{c}");
+    assert!(findings(&c).is_empty(), "{c}");
+    assert_eq!(c["verdict"], "revise");
+    assert!(
+        c["summary"].as_str().unwrap().starts_with("Incomplete"),
+        "{c}"
+    );
+}
+
+#[test]
+fn the_sampled_calls_are_charged_to_the_reviews_budget() {
+    let samples = [(WARRANT, EMPTY); 3];
+    // One asking fits the budget with room to spare.
+    let once = run_when("warrant_on_the_same_budget", &samples).json();
+    assert_eq!(once["failed"], serde_json::json!([]), "{once}");
+    assert_eq!(once["verdict"], "accept");
+    // Three do not: the budget runs out during them, and the review is incomplete, never an accept
+    // on the answers that fitted.
+    let ran = run_when("sampled_warrant_on_a_spent_budget", &samples);
+    assert_eq!(warrant_calls(&ran), 2, "{:?}", order(&ran));
+    let c = ran.json();
+    assert_eq!(c["failed"], serde_json::json!(["warrant"]), "{c}");
+    assert_eq!(c["verdict"], "revise");
+    let roomy = run_when("sampled_warrant_with_room", &samples);
+    assert_eq!(warrant_calls(&roomy), 3);
+    assert_eq!(roomy.json()["failed"], serde_json::json!([]));
+}

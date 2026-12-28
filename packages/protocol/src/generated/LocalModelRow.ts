@@ -21,9 +21,9 @@ alias: string | null,
  */
 reasoning: boolean, 
 /**
- * `llamacpp` for GGUF files, `vllm` for Hugging Face folders, `ncm` for NCM safetensors.
+ * `llamacpp` for GGUF files, `vllm` for Hugging Face folders, `cursus` for NCM safetensors.
  */
-runtime: "llamacpp" | "vllm" | "ncm", path: string, 
+runtime: "llamacpp" | "vllm" | "cursus", path: string, 
 /**
  * The repository it came from, such as `unsloth/Qwen3-8B-GGUF`, from the Hugging Face
  * cache or the `<publisher>/<repo>` folders above the file.

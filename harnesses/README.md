@@ -67,6 +67,8 @@ skip_method = "rivals"
 
 A headless Consul review (the `@turn` entry) then runs every triaged method but that one, and the critique's `methods` shows what ran. The names are `critical_questions`, `warrant`, `defeaters`, `counter_model`, `reproduce`, `grounding`, `rivals`, `coherence`, `granularity` and `precedent`; delta review cannot be skipped, and any other name fails the run. Reviews that gate work, such as Emperor's, never read it.
 
+**Asking noisy methods three times (setting `sample_methods`).** `sample_methods = "warrant,defeaters"` under `[harness.settings."user:consul"]` makes a headless Consul review (the `@turn` entry) ask each named method three times, from the same review budget, the second and third time warmer. A finding that would change acceptance is kept when two answers hold it (same place, nearly the same impact), with the second highest severity they give; one seen once is dropped and counted in the summary; other findings come from the first good answer. The method fails when two of its three askings fail or the budget runs out on any. The names are `critical_questions`, `warrant`, `defeaters`, `counter_model`, `coherence`, `granularity` and `precedent`; any other name fails the run. Reviews that gate work never read it.
+
 **Arithmetic through an MCP tool (setting `calculator`).** Consul's reproduce method and Quaestor both recompute arithmetic. To use an MCP calculator instead, name the tool in the user or environment configuration:
 
 ```toml
@@ -164,7 +166,7 @@ Untested here: a host whose embedding fails when the pool is built (Ratio's scri
 
 ## Harness-language status and engine delegation
 
-The worker and critic profiles offer no tool of their own (the engine's and MCP tools stay named) and are not Lite files. Only Apparitor states an `obligation`: a tool call is dispatched only past the gate for its brief's `Tools:` line. Lite files are ruled out because Lite cuts a frame to the read tools and forbids tool declarations. `driver/tests/profiles.rs` checks this.
+The worker and critic profiles offer no tool of their own (the engine's and MCP tools stay named) and are not Lite files. Apparitor and Emperor state `obligation`s: Apparitor dispatches a tool call only past the gate for its brief's `Tools:` line; Emperor dispatches none that is held for a plan review or carries too long a brief, and runs a command built from a subagent's report only as one of its two git probes. Lite files are ruled out because Lite cuts a frame to the read tools and forbids tool declarations. `driver/tests/profiles.rs` checks this.
 
 Aedile is subagent-only by the owner's choice: it has no `@turn` entry, and `start_session` refuses it as a root.
 
@@ -193,3 +195,7 @@ Hold the machine's GPU lease for the run. The report names the build commit, the
 
 `crates/imperium-core/tests/shipped_harness_parity.rs` runs every package here on Ratio's scripted host
 with one fixed task per entry kind. A new package is covered without changing the test.
+
+## Frozen-harness manifest
+
+`node scripts/harness-freeze.mjs --write` makes `harnesses/FROZEN.md`: `RATIO_REV`, the SHA-256 (CRLF read as LF) of every `.ratio` file of the five packages and of each file under `crates/imperium-protocol/schemas/prompts` (`.md`) and `schemas/tools` (`.json`), and the sampling settings the packages state. `--check` names each changed, added or missing file and exits non-zero; without a `FROZEN.md` it passes and says so. The harnesses are not frozen yet, so no manifest is committed.

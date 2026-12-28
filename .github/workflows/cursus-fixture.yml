@@ -1,0 +1,70 @@
+name: Cursus CPU fixture
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+    branches: [experimental, main]
+    paths:
+      - ".github/workflows/cursus-fixture.yml"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - "crates/imperium-local/**"
+      - "crates/imperium-limits/**"
+      - "crates/imperium-config/**"
+      - "crates/imperium-ipc/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  cursus-fixture:
+    name: Cursus fixture (${{ matrix.os }})
+    if: >-
+      ${{ startsWith(github.head_ref, 'release/') &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          !github.event.pull_request.draft }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      # imperium-local reads keys through the secret service, which links libdbus.
+      - if: runner.os == 'Linux'
+        run: bash scripts/ci/install-linux-deps.sh
+      - name: Build the Windows CPU fixture
+        if: runner.os == 'Windows'
+        env:
+          IMPERIUM_TEST_CURSUS_FIXTURE: ${{ runner.temp }}/cursus-fixture.exe
+        shell: pwsh
+        run: rustc --edition 2024 -D warnings crates/imperium-local/tests/fixtures/cursus_server/main.rs -o "$env:IMPERIUM_TEST_CURSUS_FIXTURE"
+      - name: Build the Linux CPU fixture and data-only library
+        if: runner.os == 'Linux'
+        env:
+          IMPERIUM_TEST_CURSUS_FIXTURE: ${{ runner.temp }}/cursus-fixture.exe
+        shell: bash
+        run: |
+          rustc --edition 2024 -D warnings -C "link-arg=-Wl,-rpath,\$ORIGIN" \
+            crates/imperium-local/tests/fixtures/cursus_server/main.rs -o "$IMPERIUM_TEST_CURSUS_FIXTURE"
+          printf '%s\n' 'const unsigned char imperium_cursus_fixture_marker = 1;' |
+            cc -shared -nostdlib -x c - -o "${IMPERIUM_TEST_CURSUS_FIXTURE%/*}/libimperium_cursus_fixture_resource.so"
+      - name: Test the approved runtime
+        env:
+          IMPERIUM_TEST_CURSUS_FIXTURE: ${{ runner.temp }}/cursus-fixture.exe
+          LANG: C
+          LD_LIBRARY_PATH: ''
+          LD_PRELOAD: ''
+        run: cargo test --locked -p imperium-local --test cursus_fixture -- --ignored --nocapture

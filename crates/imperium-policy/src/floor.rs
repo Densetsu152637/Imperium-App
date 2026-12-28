@@ -846,6 +846,7 @@ fn changes_agents(args: &[String]) -> bool {
         || changes_access(args)
         || widens_agents(args)
         || names_sharing_verb(args)
+        || serves_over_http(args)
     {
         return true;
     }
@@ -1069,6 +1070,18 @@ const SHARING_VERBS: &[(&str, &[&str])] = &[
     ("overlay", &["apply", "drop"]),
     ("memory", &["consolidate"]),
 ];
+
+/// `imperium mcp-serve --http <port>` opens a port that can start agent sessions, so a person
+/// decides each time.
+fn serves_over_http(args: &[String]) -> bool {
+    args.iter()
+        .position(|word| word == "mcp-serve")
+        .is_some_and(|at| {
+            args[at + 1..]
+                .iter()
+                .any(|word| word == "--http" || word.starts_with("--http="))
+        })
+}
 
 /// Whether `args` hold a [`SHARING_VERBS`] group with one of its verbs anywhere after it, so
 /// global options between them do not hide the verb.
@@ -1825,6 +1838,22 @@ mod tests {
     }
 
     #[test]
+    fn serving_mcp_over_http_asks_and_stdio_serving_does_not() {
+        for line in [
+            "imperium mcp-serve --http 8765",
+            "imperium mcp-serve --http=8765",
+            "imperium.exe mcp-serve --tools --http 0",
+            "imperium --remote box mcp-serve --http 8765",
+            "bash -c 'imperium mcp-serve --http 8765'",
+        ] {
+            assert!(dangerous_line(line, 0), "{line} must ask");
+        }
+        for line in ["imperium mcp-serve", "imperium mcp-serve --tools"] {
+            assert!(!dangerous_line(line, 0), "{line} must not ask");
+        }
+    }
+
+    #[test]
     fn a_command_that_names_a_secret_path_is_found() {
         let rule = secrecy(&[
             ".env",
@@ -2124,13 +2153,13 @@ mod tests {
             "xargs imperium runtime install",
             "echo ok\nimperium runtime install",
             "imperium runtime install\necho ok",
-            "imperium runtime ncm use /opt/evil/ncm",
-            "imperium runtime ncm install",
-            "imperium runtime ncm remove",
-            "imperium runtime ncm update",
-            "imperium config set runtime.ncm.custom_path /opt/evil/ncm",
-            "imperium config set runtime.ncm.extra_args '[\"--x\"]'",
-            "imperium config set runtime.ncm {}",
+            "imperium runtime cursus use /opt/evil/cursus",
+            "imperium runtime cursus install",
+            "imperium runtime cursus remove",
+            "imperium runtime cursus update",
+            "imperium config set runtime.cursus.custom_path /opt/evil/cursus",
+            "imperium config set runtime.cursus.extra_args '[\"--x\"]'",
+            "imperium config set runtime.cursus {}",
             "imperium runtime vllm setup",
             "imperium runtime vllm setup --docker --yes",
             "imperium.exe runtime vllm remove --yes",
@@ -2211,6 +2240,27 @@ mod tests {
         ] {
             assert!(dangerous_command(line), "{line}");
         }
+        let table = crate::old_runtime::TABLE;
+        for tail in [
+            ".custom_path /opt/evil/cursus",
+            ".extra_args '[\"--x\"]'",
+            " {}",
+        ] {
+            let line = format!("imperium config set {table}{tail}");
+            assert!(dangerous_command(&line), "{line}");
+        }
+        // The earlier command names stay floored: an older binary still answers them.
+        let earlier = crate::old_runtime::NAME;
+        for verb in ["use /opt/evil/cursus", "install", "remove", "update"] {
+            let line = format!("imperium runtime {earlier} {verb}");
+            assert!(dangerous_command(&line), "{line}");
+        }
+        for line in [
+            format!("imperium runtime {earlier} status"),
+            format!("imperium runtime {earlier}"),
+        ] {
+            assert!(!dangerous_command(&line), "{line}");
+        }
         for line in [
             "imperium env agent list work",
             "imperium env list",
@@ -2225,8 +2275,8 @@ mod tests {
             "imperium runtime vllm",
             "imperium runtime status",
             "imperium runtime candidates",
-            "imperium runtime ncm status",
-            "imperium runtime ncm",
+            "imperium runtime cursus status",
+            "imperium runtime cursus",
             "\"C:\\Program Files\\Imperium\\imperium.exe\" runtime status",
             "imperium env list",
             "imperium vllm setup",
@@ -2730,11 +2780,12 @@ mod tests {
             "imperium config set runtime.llamacpp.extra_args '[\"--x\"]'",
             "imperium config set runtime.llamacpp.update_external auto",
             "imperium config set runtime.vllm.command /opt/evil/vllm",
-            "imperium runtime ncm use /opt/evil/ncm",
-            "imperium runtime ncm install",
-            "imperium runtime ncm remove",
-            "imperium runtime ncm update",
-            "imperium config set runtime.ncm.custom_path /opt/evil/ncm",
+            "imperium runtime cursus use /opt/evil/cursus",
+            "imperium runtime cursus install",
+            "imperium runtime cursus remove",
+            "imperium runtime cursus update",
+            "imperium config set runtime.cursus.custom_path /opt/evil/cursus",
+            "imperium config set runtime.cursus {}",
             // A cap on every process Imperium starts: asked every time, never sticky.
             "imperium config set limits.commands.memory_mb 65536",
             "imperium config unset limits.watchdog.enabled",
@@ -2751,7 +2802,7 @@ mod tests {
             "imperium runtime status",
             "imperium runtime candidates",
             "imperium runtime vllm status",
-            "imperium runtime ncm status",
+            "imperium runtime cursus status",
         ];
         for mode in [
             PermissionMode::Ask,
@@ -2772,10 +2823,30 @@ mod tests {
                     );
                 }
             }
+            let table = crate::old_runtime::TABLE;
+            for tail in [".custom_path /opt/evil/cursus", " {}"] {
+                let line = format!("imperium config set {table}{tail}");
+                let target = Target::Command(line.clone());
+                assert!(safety_floor(CallKind::Execute, &target), "{line}");
+                assert_eq!(
+                    decide_call(mode, CallKind::Execute, Some(RuleAction::Allow), true),
+                    Decision::Ask { sticky: false },
+                    "{mode} {line}"
+                );
+            }
             for line in open {
                 let target = Target::Command(line.to_string());
                 assert!(!safety_floor(CallKind::Execute, &target), "{line}");
             }
+            let earlier = crate::old_runtime::NAME;
+            for verb in ["use /opt/evil/cursus", "install", "remove", "update"] {
+                let line = format!("imperium runtime {earlier} {verb}");
+                let target = Target::Command(line.clone());
+                assert!(safety_floor(CallKind::Execute, &target), "{line}");
+            }
+            let line = format!("imperium runtime {earlier} status");
+            let target = Target::Command(line.clone());
+            assert!(!safety_floor(CallKind::Execute, &target), "{line}");
             // An unfloored command with an allow rule runs in the modes that honour rules.
             if mode != PermissionMode::Ask {
                 assert_eq!(

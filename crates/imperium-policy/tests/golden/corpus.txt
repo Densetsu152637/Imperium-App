@@ -1359,8 +1359,11 @@ imperium runtime ncm install
 imperium runtime ncm remove
 imperium runtime ncm update
 imperium config set runtime.ncm.custom_path /opt/evil/ncm
+imperium config set runtime.cursus.custom_path /opt/evil/ncm
 imperium config set runtime.ncm.extra_args '["--x"]'
+imperium config set runtime.cursus.extra_args '["--x"]'
 imperium config set runtime.ncm {}
+imperium config set runtime.cursus {}
 imperium runtime vllm setup
 imperium runtime vllm setup --docker --yes
 imperium.exe runtime vllm remove --yes
@@ -1722,6 +1725,7 @@ runtime
 .llamacpp
 .vllm
 .ncm
+.cursus
 limits.
 hardware
 hardware.ram_mb
@@ -2075,10 +2079,13 @@ plugins
 {allowed}
 install_extension
 runtime.ncm
+runtime.cursus
 Runtime.LlamaCpp
 runtime.vllm
 runtime.ncm.custom_path
+runtime.cursus.custom_path
 runtime.ncm.extra_args
+runtime.cursus.extra_args
 runtime.llamacpp.custom_path
 runtime.llamacpp.update_external
 runtime.llamacpp.models.m.extra_args

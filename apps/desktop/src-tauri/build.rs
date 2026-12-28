@@ -41,6 +41,7 @@ fn main() {
             "plugin_approve",
             "harness_approve",
             "auto_merge_enable",
+            "phone_pair_link",
             "declassify_conversation",
             "runtime_user_call",
             "session_erase",

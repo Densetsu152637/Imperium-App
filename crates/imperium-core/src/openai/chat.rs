@@ -132,7 +132,15 @@ async fn handle(api: &ApiState, body: &[u8]) -> Result<Response, ApiError> {
     } else {
         None
     };
+    // Asked of the server only when the request could keep a strict output.
+    let strict = match &lease {
+        Some(lease) if serves_cursus(&resolved) => {
+            strict_support(&api.http, &lease.base_url, request, options.streaming).await
+        }
+        _ => Strict::default(),
+    };
     let outgoing = Outgoing {
+        strict,
         api,
         request,
         resolved: &resolved,
@@ -176,6 +184,8 @@ struct Outgoing<'a> {
     options: &'a RequestOptions,
     /// The model takes the effort the client asked for.
     reasons: bool,
+    /// What the Cursus server of the call holds a reply to.
+    strict: Strict,
     /// For an Imperium Cloud call: its request id and the reply cap it was held for.
     cloud: Option<(String, u32)>,
 }
@@ -243,6 +253,7 @@ impl Outgoing<'_> {
             lease,
             base_url,
             self.reasons,
+            self.strict,
         );
         if let Some((_, max_tokens)) = &self.cloud {
             upstream["max_tokens"] = json!(max_tokens);
@@ -354,14 +365,11 @@ fn prepare_upstream(
     lease: Option<&LocalLease>,
     base_url: &str,
     reasons: bool,
+    strict: Strict,
 ) -> Value {
     let mut upstream = relayed_body(request, &resolved.model, options.streaming);
-    if resolved
-        .spec
-        .split_once(':')
-        .is_some_and(|(endpoint, _)| endpoint == imperium_config::NCM_ENDPOINT)
-    {
-        ncm_compatible(&mut upstream);
+    if serves_cursus(resolved) {
+        cursus_compatible(&mut upstream, strict);
     }
     if let Some(lease) = &lease {
         // The reservation the runtime made for this call caps its reply; the slot pins the
@@ -523,20 +531,107 @@ fn relayed_body(request: &Map<String, Value>, model: &str, streaming: bool) -> V
     Value::Object(body)
 }
 
-/// Fits a request to what `ncm-server` takes: `tool_choice` only `none` or `auto` (a forced or
-/// named tool falls back to `auto`), and no `stop` strings or `response_format`, which it does
-/// not implement; it stops at its own end markers.
-fn ncm_compatible(body: &mut Value) {
+/// Whether the model is served by `cursus-server`.
+fn serves_cursus(resolved: &ResolvedModel) -> bool {
+    resolved
+        .spec
+        .split_once(':')
+        .is_some_and(|(endpoint, _)| endpoint == imperium_config::CURSUS_ENDPOINT)
+}
+
+/// What a running Cursus server says it holds a reply to (`GET /props`, `capabilities`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Strict {
+    json_schema: bool,
+    required_tool: bool,
+}
+
+impl Strict {
+    fn from_props(props: &Value) -> Self {
+        let says = |name: &str| props["capabilities"][name].as_bool() == Some(true);
+        Self {
+            json_schema: says("json_schema"),
+            required_tool: says("tool_choice_required"),
+        }
+    }
+}
+
+/// Longest a running server may take to answer `GET /props`.
+const PROPS_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The [`Strict`] support of the server at `base_url`, asked only for a request that asks for a
+/// strict output and does not stream (`cursus-server` refuses one that does). A server that
+/// does not answer holds a reply to nothing.
+async fn strict_support(
+    http: &reqwest::Client,
+    base_url: &str,
+    request: &Map<String, Value>,
+    streaming: bool,
+) -> Strict {
+    let asks = request
+        .get("response_format")
+        .is_some_and(|format| format["type"] == "json_schema")
+        || request.get("tool_choice").and_then(Value::as_str) == Some("required");
+    if streaming || !asks {
+        return Strict::default();
+    }
+    let base = base_url.trim_end_matches('/');
+    let url = format!("{}/props", base.strip_suffix("/v1").unwrap_or(base));
+    let props = async {
+        let response = http.get(url).timeout(PROPS_TIMEOUT).send().await?;
+        response.error_for_status()?.json::<Value>().await
+    };
+    props
+        .await
+        .map(|props| Strict::from_props(&props))
+        .unwrap_or_default()
+}
+
+/// Fits a request to what `cursus-server` takes: never `stop`, which it does not implement, and
+/// a `json_schema` `response_format` or a required `tool_choice` only as far as `strict` says the
+/// server holds a reply to it, the request does not stream and asks for no token scores, and
+/// never both: a required tool goes without a schema, and a schema without tools to call. Any
+/// other `response_format` is dropped, and any other forced or named tool falls back to `auto`.
+fn cursus_compatible(body: &mut Value, strict: Strict) {
     let Some(body) = body.as_object_mut() else {
         return;
     };
+    let strictly = body.get("stream").and_then(Value::as_bool) != Some(true)
+        && body.get("logprobs").and_then(Value::as_bool) != Some(true);
+    let has_tools = body
+        .get("tools")
+        .and_then(Value::as_array)
+        .is_some_and(|tools| !tools.is_empty());
+    let functions_only = body
+        .get("tools")
+        .and_then(Value::as_array)
+        .is_some_and(|tools| {
+            tools
+                .iter()
+                .all(|tool| tool.get("type").is_none_or(|kind| kind == "function"))
+        });
+    let required = strictly
+        && strict.required_tool
+        && has_tools
+        && functions_only
+        && body.get("tool_choice").and_then(Value::as_str) == Some("required");
     if let Some(choice) = body.get("tool_choice")
+        && !required
         && !matches!(choice.as_str(), Some("none" | "auto"))
     {
         body.insert("tool_choice".into(), json!("auto"));
     }
+    let calls_tools = has_tools && body.get("tool_choice").and_then(Value::as_str) != Some("none");
+    let schema = strictly
+        && strict.json_schema
+        && !calls_tools
+        && body
+            .get("response_format")
+            .is_some_and(|format| format["type"] == "json_schema");
     body.remove("stop");
-    body.remove("response_format");
+    if !schema {
+        body.remove("response_format");
+    }
 }
 
 /// One call to the model, with what it takes to account for it when it ends.
@@ -911,25 +1006,101 @@ mod tests {
         assert_eq!(streamed["stream_options"], json!({"include_usage": true}));
     }
 
-    #[test]
-    fn ncm_requests_drop_what_ncm_server_does_not_take() {
-        let mut body = json!({
-            "model": "princeps-ncm-250m",
+    const BOTH: Strict = Strict {
+        json_schema: true,
+        required_tool: true,
+    };
+
+    fn asking(streaming: bool) -> Value {
+        json!({
+            "model": "princeps-lite",
             "messages": [],
-            "tools": [{"type": "function", "function": {"name": "f"}}],
-            "tool_choice": {"type": "function", "function": {"name": "f"}},
+            "stream": streaming,
             "stop": ["END"],
+            "response_format": {"type": "json_schema", "json_schema": {"name": "a", "schema": {}}},
+        })
+    }
+
+    fn calling(streaming: bool) -> Value {
+        json!({
+            "stream": streaming,
+            "stop": ["END"],
+            "tools": [{"type": "function", "function": {"name": "f"}}],
+            "tool_choice": "required",
+        })
+    }
+
+    #[test]
+    fn a_cursus_request_keeps_a_strict_output_only_where_the_server_holds_it() {
+        let mut body = asking(false);
+        cursus_compatible(&mut body, BOTH);
+        assert!(body.get("stop").is_none());
+        assert_eq!(body["response_format"]["type"], "json_schema");
+        let mut body = calling(false);
+        cursus_compatible(&mut body, BOTH);
+        assert!(body.get("stop").is_none());
+        assert_eq!(body["tool_choice"], "required");
+        for (mut schema, mut tool, strict) in [
+            (asking(false), calling(false), Strict::default()),
+            (asking(true), calling(true), BOTH),
+        ] {
+            cursus_compatible(&mut schema, strict);
+            cursus_compatible(&mut tool, strict);
+            assert!(schema.get("stop").is_none() && schema.get("response_format").is_none());
+            assert!(tool.get("stop").is_none());
+            assert_eq!(tool["tool_choice"], "auto");
+        }
+        // Never both: the required tool goes without the schema, and a schema never with tools.
+        let mut both = calling(false);
+        both["response_format"] = asking(false)["response_format"].clone();
+        let mut auto = both.clone();
+        cursus_compatible(&mut both, BOTH);
+        assert_eq!(both["tool_choice"], "required");
+        assert!(both.get("response_format").is_none());
+        auto["tool_choice"] = json!("auto");
+        cursus_compatible(&mut auto, BOTH);
+        assert!(auto.get("response_format").is_none());
+        // Other formats and named tools are fitted whatever the server says.
+        let mut other = json!({
             "response_format": {"type": "json_object"},
+            "tool_choice": {"type": "function", "function": {"name": "f"}},
         });
-        ncm_compatible(&mut body);
-        assert_eq!(body["tool_choice"], "auto");
-        assert!(body.get("stop").is_none() && body.get("response_format").is_none());
-        let mut required = json!({"tool_choice": "required"});
-        ncm_compatible(&mut required);
-        assert_eq!(required["tool_choice"], "auto");
-        let mut none = json!({"tool_choice": "none"});
-        ncm_compatible(&mut none);
-        assert_eq!(none["tool_choice"], "none");
+        cursus_compatible(&mut other, BOTH);
+        assert!(other.get("response_format").is_none());
+        assert_eq!(other["tool_choice"], "auto");
+        let mut scored = asking(false);
+        scored["logprobs"] = json!(true);
+        cursus_compatible(&mut scored, BOTH);
+        assert!(scored.get("response_format").is_none());
+    }
+
+    #[tokio::test]
+    async fn strict_support_is_read_from_the_running_servers_props() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = axum::Router::new().route(
+            "/props",
+            axum::routing::get(|| async {
+                axum::Json(json!({"capabilities": {
+                    "json_schema": true, "tool_choice_required": false}}))
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+        let http = reqwest::Client::new();
+        let request = asking(false);
+        let request = request.as_object().unwrap();
+        assert_eq!(
+            strict_support(&http, &base, request, false).await,
+            Strict {
+                json_schema: true,
+                required_tool: false,
+            }
+        );
+        // A streamed request is not asked about, and keeps nothing.
+        assert_eq!(
+            strict_support(&http, &base, request, true).await,
+            Strict::default()
+        );
     }
 
     #[test]

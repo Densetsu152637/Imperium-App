@@ -2625,6 +2625,7 @@ Commands:
   status  Show the computers this one sends work to: whether each is connected, and what it reports
   revoke  Take back a pairing: both directions, or the one named with --right
   worker  Worker mode: whether this computer answers the paired ones that may send it work
+  relay   Pooling through the relay: whether paired computers reach each other when they are not on one network
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2637,7 +2638,7 @@ Options:
 ===== imperium pool pair =====
 Without a code: show one, on the computer that will take work, and wait for it to be used. With the code: enter it, on the computer that will send work.
 
-A pairing goes one way. For the other direction, pair again the other way round. Both computers must be on the same local network.
+A pairing goes one way. For the other direction, pair again the other way round. Both computers must be on the same local network, unless both turned pooling through the relay on (`imperium pool relay on`).
 
 Usage: imperium pool pair [OPTIONS] [CODE]
 
@@ -2829,6 +2830,91 @@ Print this message or the help of the given subcommand(s)
 
 Usage: imperium pool worker help help
 
+===== imperium pool relay =====
+Pooling through the relay: whether paired computers reach each other when they are not on one network
+
+Usage: imperium pool relay [OPTIONS] <COMMAND>
+
+Commands:
+  on      Let this computer pool through the relay. Off until you run this
+  off     Stop: relayed channels close at once and the local network keeps working
+  status  Show whether pooling through the relay is on
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool relay on =====
+Let this computer pool through the relay. Off until you run this
+
+Usage: imperium pool relay on [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool relay off =====
+Stop: relayed channels close at once and the local network keeps working
+
+Usage: imperium pool relay off [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool relay status =====
+Show whether pooling through the relay is on
+
+Usage: imperium pool relay status [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool relay help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium pool relay help [COMMAND]
+
+Commands:
+  on      Let this computer pool through the relay. Off until you run this
+  off     Stop: relayed channels close at once and the local network keeps working
+  status  Show whether pooling through the relay is on
+  help    Print this message or the help of the given subcommand(s)
+
+===== imperium pool relay help on =====
+Let this computer pool through the relay. Off until you run this
+
+Usage: imperium pool relay help on
+
+===== imperium pool relay help off =====
+Stop: relayed channels close at once and the local network keeps working
+
+Usage: imperium pool relay help off
+
+===== imperium pool relay help status =====
+Show whether pooling through the relay is on
+
+Usage: imperium pool relay help status
+
+===== imperium pool relay help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium pool relay help help
+
 ===== imperium pool help =====
 Print this message or the help of the given subcommand(s)
 
@@ -2840,6 +2926,7 @@ Commands:
   status  Show the computers this one sends work to: whether each is connected, and what it reports
   revoke  Take back a pairing: both directions, or the one named with --right
   worker  Worker mode: whether this computer answers the paired ones that may send it work
+  relay   Pooling through the relay: whether paired computers reach each other when they are not on one network
   help    Print this message or the help of the given subcommand(s)
 
 ===== imperium pool help pair =====
@@ -2898,6 +2985,31 @@ Usage: imperium pool help worker resume
 Show whether worker mode is on and whether this computer takes work now
 
 Usage: imperium pool help worker status
+
+===== imperium pool help relay =====
+Pooling through the relay: whether paired computers reach each other when they are not on one network
+
+Usage: imperium pool help relay [COMMAND]
+
+Commands:
+  on      Let this computer pool through the relay. Off until you run this
+  off     Stop: relayed channels close at once and the local network keeps working
+  status  Show whether pooling through the relay is on
+
+===== imperium pool help relay on =====
+Let this computer pool through the relay. Off until you run this
+
+Usage: imperium pool help relay on
+
+===== imperium pool help relay off =====
+Stop: relayed channels close at once and the local network keeps working
+
+Usage: imperium pool help relay off
+
+===== imperium pool help relay status =====
+Show whether pooling through the relay is on
+
+Usage: imperium pool help relay status
 
 ===== imperium pool help help =====
 Print this message or the help of the given subcommand(s)
@@ -6382,7 +6494,7 @@ Commands:
   use         Use an existing llama-server (runtime.llamacpp.custom_path), or with `--build` an installed llama.cpp build (a rollback to the one kept before an update); with neither, go back to the installed runtime
   whisper     The managed `whisper-server` for dictation on this computer, from github.com/ggml-org/whisper.cpp. Nothing is downloaded unless you confirm
   vllm        The managed vLLM environment for Hugging Face model folders (`vllm:<id>`). Nothing is downloaded unless you run `setup` and confirm
-  ncm         The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
+  cursus      The cursus-server for Cursus (Princeps) models (`cursus:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p cursus-server --features cuda` in Imperium-Models models/cursus) and approve it with `use`. Nothing is searched for on PATH
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -6668,17 +6780,17 @@ Print this message or the help of the given subcommand(s)
 
 Usage: imperium runtime vllm help help
 
-===== imperium runtime ncm =====
-The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
+===== imperium runtime cursus =====
+The cursus-server for Cursus (Princeps) models (`cursus:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p cursus-server --features cuda` in Imperium-Models models/cursus) and approve it with `use`. Nothing is searched for on PATH
 
-Usage: imperium runtime ncm [OPTIONS] <COMMAND>
+Usage: imperium runtime cursus [OPTIONS] <COMMAND>
 
 Commands:
-  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
-  install  Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+  use      Approve a cursus-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
+  install  Download and install the cursus-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
   update   Replace the installed release with the pinned one, at a terminal
   remove   Remove the installed release, at a terminal. A build you approved with `use` stays
-  status   Show the approved ncm-server and whether its copy is intact
+  status   Show the approved cursus-server and whether its copy is intact
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -6688,10 +6800,10 @@ Options:
   -h, --help
           Print help
 
-===== imperium runtime ncm use =====
-Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+===== imperium runtime cursus use =====
+Approve a cursus-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
 
-Usage: imperium runtime ncm use [OPTIONS] <PATH>
+Usage: imperium runtime cursus use [OPTIONS] <PATH>
 
 Arguments:
   <PATH>
@@ -6704,10 +6816,10 @@ Options:
   -h, --help
           Print help
 
-===== imperium runtime ncm install =====
-Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+===== imperium runtime cursus install =====
+Download and install the cursus-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
 
-Usage: imperium runtime ncm install [OPTIONS]
+Usage: imperium runtime cursus install [OPTIONS]
 
 Options:
       --remote <REMOTE>
@@ -6716,10 +6828,10 @@ Options:
   -h, --help
           Print help
 
-===== imperium runtime ncm update =====
+===== imperium runtime cursus update =====
 Replace the installed release with the pinned one, at a terminal
 
-Usage: imperium runtime ncm update [OPTIONS]
+Usage: imperium runtime cursus update [OPTIONS]
 
 Options:
       --remote <REMOTE>
@@ -6728,10 +6840,10 @@ Options:
   -h, --help
           Print help
 
-===== imperium runtime ncm remove =====
+===== imperium runtime cursus remove =====
 Remove the installed release, at a terminal. A build you approved with `use` stays
 
-Usage: imperium runtime ncm remove [OPTIONS]
+Usage: imperium runtime cursus remove [OPTIONS]
 
 Options:
       --remote <REMOTE>
@@ -6740,10 +6852,10 @@ Options:
   -h, --help
           Print help
 
-===== imperium runtime ncm status =====
-Show the approved ncm-server and whether its copy is intact
+===== imperium runtime cursus status =====
+Show the approved cursus-server and whether its copy is intact
 
-Usage: imperium runtime ncm status [OPTIONS]
+Usage: imperium runtime cursus status [OPTIONS]
 
 Options:
       --remote <REMOTE>
@@ -6752,48 +6864,48 @@ Options:
   -h, --help
           Print help
 
-===== imperium runtime ncm help =====
+===== imperium runtime cursus help =====
 Print this message or the help of the given subcommand(s)
 
-Usage: imperium runtime ncm help [COMMAND]
+Usage: imperium runtime cursus help [COMMAND]
 
 Commands:
-  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
-  install  Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+  use      Approve a cursus-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
+  install  Download and install the cursus-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
   update   Replace the installed release with the pinned one, at a terminal
   remove   Remove the installed release, at a terminal. A build you approved with `use` stays
-  status   Show the approved ncm-server and whether its copy is intact
+  status   Show the approved cursus-server and whether its copy is intact
   help     Print this message or the help of the given subcommand(s)
 
-===== imperium runtime ncm help use =====
-Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+===== imperium runtime cursus help use =====
+Approve a cursus-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
 
-Usage: imperium runtime ncm help use
+Usage: imperium runtime cursus help use
 
-===== imperium runtime ncm help install =====
-Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+===== imperium runtime cursus help install =====
+Download and install the cursus-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
 
-Usage: imperium runtime ncm help install
+Usage: imperium runtime cursus help install
 
-===== imperium runtime ncm help update =====
+===== imperium runtime cursus help update =====
 Replace the installed release with the pinned one, at a terminal
 
-Usage: imperium runtime ncm help update
+Usage: imperium runtime cursus help update
 
-===== imperium runtime ncm help remove =====
+===== imperium runtime cursus help remove =====
 Remove the installed release, at a terminal. A build you approved with `use` stays
 
-Usage: imperium runtime ncm help remove
+Usage: imperium runtime cursus help remove
 
-===== imperium runtime ncm help status =====
-Show the approved ncm-server and whether its copy is intact
+===== imperium runtime cursus help status =====
+Show the approved cursus-server and whether its copy is intact
 
-Usage: imperium runtime ncm help status
+Usage: imperium runtime cursus help status
 
-===== imperium runtime ncm help help =====
+===== imperium runtime cursus help help =====
 Print this message or the help of the given subcommand(s)
 
-Usage: imperium runtime ncm help help
+Usage: imperium runtime cursus help help
 
 ===== imperium runtime help =====
 Print this message or the help of the given subcommand(s)
@@ -6808,7 +6920,7 @@ Commands:
   use         Use an existing llama-server (runtime.llamacpp.custom_path), or with `--build` an installed llama.cpp build (a rollback to the one kept before an update); with neither, go back to the installed runtime
   whisper     The managed `whisper-server` for dictation on this computer, from github.com/ggml-org/whisper.cpp. Nothing is downloaded unless you confirm
   vllm        The managed vLLM environment for Hugging Face model folders (`vllm:<id>`). Nothing is downloaded unless you run `setup` and confirm
-  ncm         The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
+  cursus      The cursus-server for Cursus (Princeps) models (`cursus:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p cursus-server --features cuda` in Imperium-Models models/cursus) and approve it with `use`. Nothing is searched for on PATH
   help        Print this message or the help of the given subcommand(s)
 
 ===== imperium runtime help install =====
@@ -6886,42 +6998,42 @@ Remove the managed environment (its folder, or the Docker image)
 
 Usage: imperium runtime help vllm remove
 
-===== imperium runtime help ncm =====
-The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
+===== imperium runtime help cursus =====
+The cursus-server for Cursus (Princeps) models (`cursus:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p cursus-server --features cuda` in Imperium-Models models/cursus) and approve it with `use`. Nothing is searched for on PATH
 
-Usage: imperium runtime help ncm [COMMAND]
+Usage: imperium runtime help cursus [COMMAND]
 
 Commands:
-  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
-  install  Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+  use      Approve a cursus-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
+  install  Download and install the cursus-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
   update   Replace the installed release with the pinned one, at a terminal
   remove   Remove the installed release, at a terminal. A build you approved with `use` stays
-  status   Show the approved ncm-server and whether its copy is intact
+  status   Show the approved cursus-server and whether its copy is intact
 
-===== imperium runtime help ncm use =====
-Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+===== imperium runtime help cursus use =====
+Approve a cursus-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
 
-Usage: imperium runtime help ncm use
+Usage: imperium runtime help cursus use
 
-===== imperium runtime help ncm install =====
-Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+===== imperium runtime help cursus install =====
+Download and install the cursus-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
 
-Usage: imperium runtime help ncm install
+Usage: imperium runtime help cursus install
 
-===== imperium runtime help ncm update =====
+===== imperium runtime help cursus update =====
 Replace the installed release with the pinned one, at a terminal
 
-Usage: imperium runtime help ncm update
+Usage: imperium runtime help cursus update
 
-===== imperium runtime help ncm remove =====
+===== imperium runtime help cursus remove =====
 Remove the installed release, at a terminal. A build you approved with `use` stays
 
-Usage: imperium runtime help ncm remove
+Usage: imperium runtime help cursus remove
 
-===== imperium runtime help ncm status =====
-Show the approved ncm-server and whether its copy is intact
+===== imperium runtime help cursus status =====
+Show the approved cursus-server and whether its copy is intact
 
-Usage: imperium runtime help ncm status
+Usage: imperium runtime help cursus status
 
 ===== imperium runtime help help =====
 Print this message or the help of the given subcommand(s)
@@ -7165,6 +7277,9 @@ Options:
 
       --allow-models
           Offer the model tools that spend bandwidth or disk (download_model, remove_model); without it they say how to turn them on. Not with --tools
+
+      --http <PORT>
+          Serve over HTTP on 127.0.0.1 at this port (0 picks one) instead of standard input and output. Every request needs the bearer token in the file whose path is printed
 
   -h, --help
           Print help
@@ -9922,7 +10037,7 @@ Commands:
   use         Use an existing llama-server (runtime.llamacpp.custom_path), or with `--build` an installed llama.cpp build (a rollback to the one kept before an update); with neither, go back to the installed runtime
   whisper     The managed `whisper-server` for dictation on this computer, from github.com/ggml-org/whisper.cpp. Nothing is downloaded unless you confirm
   vllm        The managed vLLM environment for Hugging Face model folders (`vllm:<id>`). Nothing is downloaded unless you run `setup` and confirm
-  ncm         The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
+  cursus      The cursus-server for Cursus (Princeps) models (`cursus:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p cursus-server --features cuda` in Imperium-Models models/cursus) and approve it with `use`. Nothing is searched for on PATH
 
 ===== imperium help runtime install =====
 Download llama.cpp's latest release for this machine from github.com/ggml-org/llama.cpp, verified against the release's SHA-256 digests; falls back to the next build (CUDA 13, CUDA 12, Vulkan, CPU) when one does not run here, and to Imperium's pinned release when the latest has no build that runs. Shows the size and asks first
@@ -9999,42 +10114,42 @@ Remove the managed environment (its folder, or the Docker image)
 
 Usage: imperium help runtime vllm remove
 
-===== imperium help runtime ncm =====
-The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models models/ncm) and approve it with `use`. Nothing is searched for on PATH
+===== imperium help runtime cursus =====
+The cursus-server for Cursus (Princeps) models (`cursus:<id>`). There are no release builds yet (`install` refuses until Imperium pins one): build it (`cargo build --release -p cursus-server --features cuda` in Imperium-Models models/cursus) and approve it with `use`. Nothing is searched for on PATH
 
-Usage: imperium help runtime ncm [COMMAND]
+Usage: imperium help runtime cursus [COMMAND]
 
 Commands:
-  use      Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
-  install  Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+  use      Approve a cursus-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
+  install  Download and install the cursus-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
   update   Replace the installed release with the pinned one, at a terminal
   remove   Remove the installed release, at a terminal. A build you approved with `use` stays
-  status   Show the approved ncm-server and whether its copy is intact
+  status   Show the approved cursus-server and whether its copy is intact
 
-===== imperium help runtime ncm use =====
-Approve an ncm-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.ncm.custom_path
+===== imperium help runtime cursus use =====
+Approve a cursus-server you built, at a terminal (there is no --yes): shows its path, size and SHA-256 without running it, then copies it into Imperium's data folder (the copy is what runs, re-checked at every launch), records whether it has CUDA, and sets runtime.cursus.custom_path
 
-Usage: imperium help runtime ncm use
+Usage: imperium help runtime cursus use
 
-===== imperium help runtime ncm install =====
-Download and install the ncm-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
+===== imperium help runtime cursus install =====
+Download and install the cursus-server release Imperium pins, at a terminal (there is no --yes). With no release pinned it refuses
 
-Usage: imperium help runtime ncm install
+Usage: imperium help runtime cursus install
 
-===== imperium help runtime ncm update =====
+===== imperium help runtime cursus update =====
 Replace the installed release with the pinned one, at a terminal
 
-Usage: imperium help runtime ncm update
+Usage: imperium help runtime cursus update
 
-===== imperium help runtime ncm remove =====
+===== imperium help runtime cursus remove =====
 Remove the installed release, at a terminal. A build you approved with `use` stays
 
-Usage: imperium help runtime ncm remove
+Usage: imperium help runtime cursus remove
 
-===== imperium help runtime ncm status =====
-Show the approved ncm-server and whether its copy is intact
+===== imperium help runtime cursus status =====
+Show the approved cursus-server and whether its copy is intact
 
-Usage: imperium help runtime ncm status
+Usage: imperium help runtime cursus status
 
 ===== imperium help search =====
 Web search on this computer: SearXNG, run by Imperium

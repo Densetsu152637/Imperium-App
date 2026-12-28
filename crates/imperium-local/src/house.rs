@@ -15,6 +15,7 @@ use imperium_api::encoding::hex;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use crate::cursus_runtime::RUNTIME_COMMAND;
 use crate::hardware::Hardware;
 
 /// The model id the approved package is served as, and its folder under [`FOLDER`].
@@ -32,7 +33,7 @@ pub struct Catalogue {
 pub struct Package {
     pub alias: String,
     pub name: String,
-    /// The `ncm-server` release it runs on ([`crate::ncm_release`]).
+    /// The `cursus-server` release it runs on ([`crate::cursus_release`]).
     pub runtime: String,
     /// The most tokens one call may use with this package.
     pub context: u32,
@@ -98,7 +99,7 @@ pub fn package_dir(download_dir: &Path) -> PathBuf {
 }
 
 /// What this computer and its settings lack for `package`, in words; empty when it fits.
-/// `runtime` is the installed `ncm-server` release, `context` the configured tokens per call
+/// `runtime` is the installed `cursus-server` release, `context` the configured tokens per call
 /// (`None` for `auto`).
 pub fn unmet(
     package: &Package,
@@ -130,13 +131,13 @@ pub fn unmet(
     }
     if runtime != Some(package.runtime.as_str()) {
         unmet.push(format!(
-            "Needs ncm-server release {}: run `imperium runtime ncm install`.",
+            "Needs cursus-server release {}: run `{RUNTIME_COMMAND} install`.",
             package.runtime
         ));
     }
     if context.is_some_and(|tokens| tokens > package.context) {
         unmet.push(format!(
-            "Takes at most {} tokens per call: lower runtime.ncm.context.",
+            "Takes at most {} tokens per call: lower runtime.cursus.context.",
             package.context
         ));
     }
@@ -179,7 +180,7 @@ pub fn governed(model_path: &Path) -> bool {
         .is_some_and(|dir| dir.ends_with(Path::new(FOLDER).join(ALIAS)))
 }
 
-/// The check before a [`governed`] model loads. `runtime` is the version of the `ncm-server`
+/// The check before a [`governed`] model loads. `runtime` is the version of the `cursus-server`
 /// about to run it, `context` the tokens per call it is launched with.
 pub fn check_launch(
     catalogue: &Catalogue,
@@ -202,7 +203,7 @@ pub fn check_launch(
     }
     if runtime != Some(package.runtime.as_str()) {
         return Err(format!(
-            "{} needs ncm-server release {}: run `imperium runtime ncm update`",
+            "{} needs cursus-server release {}: run `{RUNTIME_COMMAND} update`",
             package.name, package.runtime
         ));
     }

@@ -109,7 +109,7 @@ Keyboard only: every control reachable by Tab in reading order with a visible fo
 | [SET-03](settings/SET-03-resource-limits.md) | Resource caps for commands, MCP servers, hooks, browser, daemon tools, models and the watchdog | user on a small machine who wants runaway tools capped | set the cap mode and the per-class memory, process and CPU limits, model caps, session/total caps and the low-memory watchdog | Daemon settings panes | written, not walked | - |
 | [SET-04](settings/SET-04-personality.md) | Agent personality | user choosing how the root agent talks | pick a personality, see replies change, and set it to none | Daemon settings panes | written, not walked | - |
 | [SET-05](settings/SET-05-models-defaults-and-routing.md) | Model defaults, folders, downloads and routing | user steering which model runs and how work is routed | set the default model, model folders, download folder, reasoning effort, suggestions and agent model list, and the router preferences (cheapest, lo... | Daemon settings panes | written, not walked | - |
-| [SET-06](settings/SET-06-runtimes-llamacpp-vllm-ncm.md) | Runtime settings: llama.cpp, vLLM and NCM | user tuning the local inference runtimes | set backend, custom path, update policy, parallel slots, KV cache type, idle unload, GPU rebalance, RAM headroom and extra arguments for llama.cpp,... | Daemon settings panes | written, not walked | - |
+| [SET-06](settings/SET-06-runtimes-llamacpp-vllm-cursus.md) | Runtime settings: llama.cpp, vLLM and Cursus | user tuning the local inference runtimes | set backend, custom path, update policy, parallel slots, KV cache type, idle unload, GPU rebalance, RAM headroom and extra arguments for llama.cpp,... | Daemon settings panes | written, not walked | - |
 | [SET-07](settings/SET-07-hardware-overrides-and-gpu-profiles.md) | Hardware overrides and GPU compute profiles | user with a GPU tool such as MSI Afterburner | override detected VRAM/RAM, and set the GPU compute profile switching (Afterburner path, profile numbers, clock warning) | Daemon settings panes | written, not walked | - |
 | [SET-08](settings/SET-08-knowledge-agents.md) | Knowledge agents | user who keeps finished subagents as question-answering experts | enable knowledge agents and set their limits and the model they prefer | Daemon settings panes | written, not walked | - |
 | [SET-09](settings/SET-09-memory.md) | Memory: what agents may save and recall | privacy-aware user controlling what agents remember | set memory on/off, write policy for global and environment memories, recall, token budgets, session search and the embedding model | Daemon settings panes | written, not walked | - |
@@ -228,10 +228,10 @@ Per journey: SCHD-03: 1, SCHD-07: 1, SCHD-09: 3, EXT-01: 5, POL-02: 10, REM-02: 
 | `runtime.vllm.version` | Models | SET-06 |
 | `runtime.vllm.docker_image` | Models | SET-06 |
 | `runtime.vllm.wsl_distro` | Models | SET-06 |
-| `runtime.ncm.custom_path` | Models | SET-06 |
-| `runtime.ncm.device` | Models | SET-06 |
-| `runtime.ncm.context` | Models | SET-06 |
-| `runtime.ncm.extra_args` | Models | SET-06 |
+| `runtime.cursus.custom_path` | Models | SET-06 |
+| `runtime.cursus.device` | Models | SET-06 |
+| `runtime.cursus.context` | Models | SET-06 |
+| `runtime.cursus.extra_args` | Models | SET-06 |
 | `limits.mode` | Agents | SET-03 |
 | `limits.commands.memory_mb` | Agents | SET-03 |
 | `limits.commands.processes` | Agents | SET-03 |

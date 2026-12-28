@@ -1,6 +1,6 @@
 //! `imperium pool`: pair this computer with another of the user's own on the local network, list
-//! the paired ones, see which can be reached, revoke them, and turn worker mode on or off. Only in
-//! a build with the `pool` feature.
+//! the paired ones, see which can be reached, revoke them, and turn worker mode and pooling
+//! through the relay on or off. Only in a build with the `pool` feature.
 
 use std::io::Read;
 use std::net::SocketAddr;
@@ -10,17 +10,24 @@ use anyhow::{Context, bail};
 use clap::{Subcommand, ValueEnum};
 use imperium_cli::client::Client;
 use imperium_protocol::methods::{
-    PoolPairAccept, PoolPairAcceptParams, PoolPairBegin, PoolPairBeginParams, PoolPeer, PoolPeers,
-    PoolPeersParams, PoolPeersResult, PoolRevoke, PoolRevokeParams, PoolRight, PoolStatus,
-    PoolStatusParams, PoolUnavailable, PoolWorker, PoolWorkerEnable, PoolWorkerEnableParams,
-    PoolWorkerLoad, PoolWorkerMode, PoolWorkerPause, PoolWorkerPauseParams, PoolWorkerReport,
-    PoolWorkerState, PoolWorkerStatus, PoolWorkerStatusParams,
+    PoolPairAccept, PoolPairAcceptParams, PoolPairBegin, PoolPairBeginParams, PoolPath, PoolPeer,
+    PoolPeers, PoolPeersParams, PoolPeersResult, PoolRelaySet, PoolRelaySetParams, PoolRelayState,
+    PoolRelayStatus, PoolRelayStatusParams, PoolRevoke, PoolRevokeParams, PoolRight, PoolStatus,
+    PoolStatusParams, PoolStatusResult, PoolUnavailable, PoolWorker, PoolWorkerEnable,
+    PoolWorkerEnableParams, PoolWorkerLoad, PoolWorkerMode, PoolWorkerPause, PoolWorkerPauseParams,
+    PoolWorkerReport, PoolWorkerState, PoolWorkerStatus, PoolWorkerStatusParams,
 };
 
 use crate::rpc::{block_on, connect};
 
 /// How often `imperium pool pair` asks whether its code was used.
 const POLL: Duration = Duration::from_secs(1);
+
+/// What `imperium pool relay on` says about the relay, once.
+const RELAY_DISCLOSURE: &str = "Pooling through the relay sends the connection between your paired \
+     computers through the Imperium relay. The relay cannot read what they send, but it keeps \
+     metadata linked to your account: which computers connect, when, and how much. Software on \
+     this computer can evade the gates that keep agents from turning this on.";
 
 /// One of a pairing's two rights, as this computer holds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -37,7 +44,8 @@ pub(crate) enum PoolCommand {
     /// With the code: enter it, on the computer that will send work.
     ///
     /// A pairing goes one way. For the other direction, pair again the other way round. Both
-    /// computers must be on the same local network.
+    /// computers must be on the same local network, unless both turned pooling through the relay
+    /// on (`imperium pool relay on`).
     Pair {
         /// The code the other computer shows; `-` reads it from standard input.
         code: Option<String>,
@@ -61,6 +69,21 @@ pub(crate) enum PoolCommand {
         #[command(subcommand)]
         command: WorkerCommand,
     },
+    /// Pooling through the relay: whether paired computers reach each other when they are not on one network
+    Relay {
+        #[command(subcommand)]
+        command: RelayCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum RelayCommand {
+    /// Let this computer pool through the relay. Off until you run this.
+    On,
+    /// Stop: relayed channels close at once and the local network keeps working.
+    Off,
+    /// Show whether pooling through the relay is on.
+    Status,
 }
 
 #[derive(Debug, Subcommand)]
@@ -95,8 +118,51 @@ pub(crate) fn run(command: PoolCommand) -> anyhow::Result<()> {
         PoolCommand::Status => status(),
         PoolCommand::Revoke { id, right } => revoke(id, right),
         PoolCommand::Worker { command } => worker(command),
+        PoolCommand::Relay { command } => relay(command),
     }
 }
+
+fn relay(command: RelayCommand) -> anyhow::Result<()> {
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let turned_on = matches!(command, RelayCommand::On);
+        let state = match command {
+            RelayCommand::On | RelayCommand::Off => {
+                let params = PoolRelaySetParams { on: turned_on };
+                client.call::<PoolRelaySet>(params).await?
+            }
+            RelayCommand::Status => {
+                client
+                    .call::<PoolRelayStatus>(PoolRelayStatusParams {})
+                    .await?
+            }
+        };
+        println!("{}", relay_text(state, turned_on));
+        Ok(())
+    })
+}
+
+/// What `imperium pool relay` prints; `turned_on` by `relay on`, which adds what the relay keeps.
+fn relay_text(state: PoolRelayState, turned_on: bool) -> String {
+    if !state.on {
+        return "Pooling through the relay is off.".into();
+    }
+    let mut text = "Pooling through the relay is on.".to_string();
+    if turned_on {
+        text += &format!("\n{RELAY_DISCLOSURE}");
+    }
+    if !state.remote_access {
+        text += "\nA computer that takes work also needs remote access: run `imperium phone away \
+                 on` on it.";
+    }
+    if state.capped {
+        text += &format!("\n{CAPPED}");
+    }
+    text
+}
+
+const CAPPED: &str =
+    "The relay's monthly limit is used up; the pool still works on the local network.";
 
 /// Shows a code and stays until it is used or expires: the daemon this command may have started
 /// waits for the other computer only while a client is connected.
@@ -213,6 +279,9 @@ fn status_lines(worker: &PoolWorker) -> String {
         PoolWorkerState::Lost => "lost",
     };
     let mut text = format!("{}  {}  {state}", worker.id, worker.name);
+    if worker.path == Some(PoolPath::Relay) {
+        text += ", through the relay";
+    }
     if let Some(us) = worker.round_trip_us {
         text += &format!(", {:.1} ms away", f64::from(us) / 1000.0);
     }
@@ -262,18 +331,22 @@ fn report_lines(report: &PoolWorkerReport) -> String {
 fn status() -> anyhow::Result<()> {
     block_on(async {
         let (mut client, _) = connect().await?;
-        let workers = client
-            .call::<PoolStatus>(PoolStatusParams {})
-            .await?
-            .workers;
-        if workers.is_empty() {
-            println!("This computer sends work to no other one.");
-        }
-        for worker in &workers {
-            println!("{}", status_lines(worker));
-        }
+        let status = client.call::<PoolStatus>(PoolStatusParams {}).await?;
+        println!("{}", status_text(&status));
         Ok(())
     })
+}
+
+/// What `imperium pool status` prints.
+fn status_text(status: &PoolStatusResult) -> String {
+    let mut lines: Vec<String> = status.workers.iter().map(status_lines).collect();
+    if lines.is_empty() {
+        lines.push("This computer sends work to no other one.".into());
+    }
+    if status.relay.is_some_and(|relay| relay.capped) {
+        lines.push(CAPPED.into());
+    }
+    lines.join("\n")
 }
 
 fn revoke(id: String, right: Option<Right>) -> anyhow::Result<()> {
@@ -468,6 +541,63 @@ mod tests {
     }
 
     #[test]
+    fn the_relay_lines_say_what_is_on_and_what_is_still_needed() {
+        let mut state = PoolRelayState {
+            on: false,
+            remote_access: false,
+            capped: false,
+        };
+        assert_eq!(
+            relay_text(state, false),
+            "Pooling through the relay is off."
+        );
+        state.on = true;
+        let text = relay_text(state, true);
+        assert!(
+            text.contains("which computers connect, when, and how much"),
+            "{text}"
+        );
+        assert!(text.contains("imperium phone away on"), "{text}");
+        let later = relay_text(state, false);
+        assert!(!later.contains("how much"), "{later}");
+        state.remote_access = true;
+        assert_eq!(relay_text(state, false), "Pooling through the relay is on.");
+        state.capped = true;
+        assert!(relay_text(state, false).contains("monthly limit is used up"));
+    }
+
+    #[test]
+    fn status_says_a_worker_is_reached_through_the_relay_and_that_the_month_is_used_up() {
+        let mut worker = PoolWorker {
+            id: "a".into(),
+            name: "desk".into(),
+            state: PoolWorkerState::Lost,
+            last_heard: None,
+            round_trip_us: None,
+            report: None,
+            path: Some(PoolPath::Relay),
+        };
+        assert_eq!(status_lines(&worker), "a  desk  lost, through the relay");
+        worker.path = Some(PoolPath::Lan);
+        assert_eq!(status_lines(&worker), "a  desk  lost");
+
+        let mut status = PoolStatusResult {
+            workers: vec![worker],
+            relay: Some(PoolRelayState {
+                on: true,
+                remote_access: false,
+                capped: true,
+            }),
+        };
+        let text = status_text(&status);
+        assert!(text.starts_with("a  desk  lost\n"), "{text}");
+        assert!(text.contains("monthly limit is used up"), "{text}");
+        assert!(text.contains("still works on the local network"), "{text}");
+        status.relay = None;
+        assert_eq!(status_text(&status), "a  desk  lost");
+    }
+
+    #[test]
     fn a_code_and_an_address_to_wait_on_exclude_each_other() {
         let parse = |args: &[&str]| Cli::try_parse_from(args).is_ok();
         assert!(parse(&["imperium", "pool", "pair"]));
@@ -501,5 +631,9 @@ mod tests {
             "--on-battery"
         ]));
         assert!(!parse(&["imperium", "pool", "worker"]));
+        for command in ["on", "off", "status"] {
+            assert!(parse(&["imperium", "pool", "relay", command]));
+        }
+        assert!(!parse(&["imperium", "pool", "relay"]));
     }
 }

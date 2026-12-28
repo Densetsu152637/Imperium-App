@@ -41,7 +41,7 @@ fn generate(
 }
 
 /// A schema call is sent with its schema and reported enforced where the card says the backend
-/// enforces one; an `ncm:` row is sent none and a call that requires enforcement on it fails
+/// enforces one; an `cursus:` row is sent none and a call that requires enforcement on it fails
 /// before any request.
 #[test]
 fn a_schema_goes_to_a_backend_that_enforces_it_and_never_to_an_ncm_row() {
@@ -79,7 +79,7 @@ fn a_schema_goes_to_a_backend_that_enforces_it_and_never_to_an_ncm_row() {
     let host = new_host(
         &rt,
         vec![entry(
-            "ncm:princeps-lite-ncm-250m",
+            "cursus:princeps-lite-ncm-250m",
             ncm.clone(),
             Location::Local,
             card(Structured::JsonSchema, true, true),
@@ -90,7 +90,7 @@ fn a_schema_goes_to_a_backend_that_enforces_it_and_never_to_an_ncm_row() {
     assert_eq!(
         ncm.calls()[0].seam.schema,
         None,
-        "an `ncm:` row is sent no schema"
+        "an `cursus:` row is sent no schema"
     );
     let mut required = model_request(Some(schema));
     required.require_schema = true;

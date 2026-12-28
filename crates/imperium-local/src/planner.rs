@@ -244,16 +244,16 @@ impl Footprint {
     /// What `model` needs started with `launch`: the KV cache is one pool of `pool_tokens`,
     /// whatever the slots.
     pub fn of(model: &LocalModel, launch: &ModelLaunch) -> Self {
-        if let Some(shape) = &model.info.ncm {
-            // ncm-server casts dense weights to f32 on the CPU (bf16 on CUDA, as stored) and
-            // allocates its whole cache at launch; planned at f32 so either device fits. A
-            // quantised file (`ncm_quant`) loads as it is stored. Never split by layer.
-            let weights_factor = if shape.quant.is_some() { 1 } else { 2 };
+        if let Some(shape) = &model.info.cursus {
+            // cursus-server casts the stored floats to the run dtype (bf16 on CUDA, f32 on the
+            // CPU) and caches a full context; planned at f32 so either device fits. One slot
+            // holds the whole pool. Never split by layer.
+            let parameters = shape.unique_parameters().unwrap_or(u64::MAX / 4);
             return Footprint {
                 host_bytes: 0,
                 experts: Experts::default(),
-                weights_bytes: model.size_bytes.saturating_mul(weights_factor),
-                kv_bytes: crate::ncm::cache_bytes(shape, u64::from(launch.pool_tokens), 4)
+                weights_bytes: model.size_bytes.max(parameters.saturating_mul(4)),
+                kv_bytes: crate::cursus::cache_bytes(shape, u64::from(launch.pool_tokens), 4)
                     .unwrap_or(u64::MAX / 4),
                 layers: None,
                 max_gpu_layers: None,
@@ -1185,32 +1185,33 @@ mod tests {
     }
 
     #[test]
-    fn an_ncm_model_is_one_piece_with_its_weights_by_how_they_are_stored() {
-        let shape = crate::ncm::NcmShape {
-            arch: crate::ncm::NcmArch::Ncm,
-            vocab_size: 32000,
-            layers: 16,
-            width: 1024,
-            k: 4,
-            quant: None,
+    fn a_cursus_model_is_one_piece_with_the_footprint_of_its_loop_config() {
+        let shape = crate::cursus::CursusShape {
+            vocab: 32000,
+            width: 512,
+            heads: 8,
+            kv_heads: 2,
+            head_dim: 64,
+            ff: 1408,
+            middle_passes: 4,
+            untied: false,
+            window: None,
         };
+        let parameters = shape.unique_parameters().unwrap();
         let mut model = kv_model();
-        model.size_bytes = GIB / 2;
-        model.format = crate::scan::Format::NcmSafetensors;
-        model.info.ncm = Some(shape.clone());
-        let dense = Footprint::of(&model, &launch(1, 32768, "f16", "f16"));
-        assert_eq!(dense.weights_bytes, GIB);
-        assert_eq!(dense.layers, None);
+        model.size_bytes = parameters * 2;
+        model.format = crate::scan::Format::CursusSafetensors;
+        model.info.cursus = Some(shape.clone());
+        let planned = Footprint::of(&model, &launch(1, 32768, "f16", "f16"));
+        assert_eq!(planned.weights_bytes, parameters * 4);
+        assert_eq!(planned.layers, None);
         assert_eq!(
-            dense.kv_bytes,
-            crate::ncm::cache_bytes(&shape, 32768, 4).unwrap()
+            planned.kv_bytes,
+            crate::cursus::cache_bytes(&shape, 32768, 4).unwrap()
         );
-        model.info.ncm = Some(crate::ncm::NcmShape {
-            quant: Some("q4-g64".into()),
-            ..shape
-        });
-        let quantised = Footprint::of(&model, &launch(1, 32768, "f16", "f16"));
-        assert_eq!(quantised.weights_bytes, GIB / 2);
+        // The one slot has the whole pool, whatever the number of slots asked for.
+        let four = Footprint::of(&model, &launch(4, 32768, "f16", "f16"));
+        assert_eq!(four.kv_bytes, planned.kv_bytes);
     }
 
     #[test]

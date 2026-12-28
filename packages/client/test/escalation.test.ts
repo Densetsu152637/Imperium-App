@@ -21,3 +21,15 @@ test("a question and a hand-back are notices that keep markdown and links as wri
   assert.ok(text.includes("Consul handed t1 back: cancelled"));
   assert.ok(text.includes('"kind":"notice"'));
 });
+
+test("a critic's verdict reasons reach the task as the report's own characters, and the verdict adds no entry", () => {
+  const reason = "**not done** [fix](javascript:alert(1)) <img src=x onerror=alert(2)> http://example.test";
+  const root = (event: unknown) => ({ session_id: "s", agent_id: "root", event }) as unknown as AgentEvent;
+  let state = applyEvent(newSession(summary), root({ type: "task_spawned", task_id: "t1", title: "critic of t0", brief: "b", model: "m" }));
+  state = applyEvent(state, at({ type: "task_finished", task_id: "t1", ok: true, report: reason, usage: {} } as unknown as SessionEvent));
+  assert.equal(state.tasks.t1.report, reason);
+  const before = JSON.stringify(state.tasks.t1.entries);
+  state = applyEvent(state, at({ type: "critic_verdict", task_id: "t1", critiques: "t0", lineage: "ab", outcome: "rejected" }));
+  assert.equal(JSON.stringify(state.tasks.t1.entries), before);
+  assert.equal(state.tasks.t1.report, reason);
+});
