@@ -178,4 +178,9 @@ imported_from?: ImportedFrom,
 /**
  * Set while the conversation is on another computer.
  */
-away?: SessionAway, };
+away?: SessionAway, 
+/**
+ * How many of the user's requests are still open in the session (`session.requests`);
+ * absent with none, and from daemons that predate it.
+ */
+open_requests?: number, };

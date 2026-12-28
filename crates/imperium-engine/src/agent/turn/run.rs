@@ -12,7 +12,7 @@ use super::*;
 use crate::breakdown::{INLINED_CLOSE, INLINED_OPEN};
 
 /// What the user is told when their bare No ended the turn.
-pub(super) const DECLINED_NOTICE: &str = "You declined a call, so the turn stopped. Say what to \
+pub(crate) const DECLINED_NOTICE: &str = "You declined a call, so the turn stopped. Say what to \
      do instead; a No with a comment lets the agent go on.";
 
 /// What a turn carries from one model call to the next.

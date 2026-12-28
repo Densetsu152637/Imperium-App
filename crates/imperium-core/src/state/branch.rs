@@ -242,6 +242,8 @@ impl DaemonState {
             cleanup(self);
             return Err(error.to_string());
         }
+        // The user's requests go with the branch, as a copy of its own.
+        self.copy_requests(source, &new_id);
         let mut made_worktree = false;
         if request.worktree {
             let records = self.placement(&new_id).worktrees;

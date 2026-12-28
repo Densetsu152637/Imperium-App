@@ -107,6 +107,7 @@ mod redaction_digests;
 mod redaction_leaks;
 mod remote_tls;
 mod request_ids;
+mod requests;
 mod review;
 mod review_replies;
 mod review_wake;

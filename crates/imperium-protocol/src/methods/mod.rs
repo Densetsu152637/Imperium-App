@@ -53,6 +53,7 @@ mod pool;
 #[cfg(any(test, feature = "pool"))]
 mod pool_dispatch;
 mod pull_requests;
+mod requests;
 mod resources;
 mod review;
 mod schedules;
@@ -100,6 +101,7 @@ pub use pool::*;
 #[cfg(any(test, feature = "pool"))]
 pub use pool_dispatch::*;
 pub use pull_requests::*;
+pub use requests::*;
 pub use resources::*;
 pub use review::*;
 pub use schedules::*;

@@ -69,6 +69,7 @@ const hoverLines = (
   [
     title,
     statusText(session),
+    session.summary.open_requests ? `${session.summary.open_requests} open ${session.summary.open_requests === 1 ? "request" : "requests"}` : null,
     session.summary.away ? `Runs on ${plain(session.summary.away.computer)}` : null,
     place,
     `${session.summary.model ? modelName(modelAliases(), session.summary.model) : "No model"} · ${formatCost(totals(session.calls).costUsd)}`,
@@ -213,6 +214,7 @@ export function SessionRow({
               <span className={`status-dot ${session.status}`} role="img" aria-label={statusText(session)} />
               <span className="name">{title}</span>
               {!!session.summary.pinned && <Pin className="pin-mark" aria-label="Pinned" />}
+              {!!session.summary.open_requests && <span className="session-open">{session.summary.open_requests} open</span>}
               <span className="session-ago">{formatAgo(at)}</span>
             </button>
           </Tooltip>

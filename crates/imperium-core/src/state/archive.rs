@@ -201,6 +201,7 @@ impl DaemonState {
             workflow: self.workflow_runs.shown(id, marks.workflow),
             imported_from: marks.imported_from,
             away: marks.away,
+            open_requests: None,
         };
         self.archived_map().insert(id.to_string(), summary);
     }

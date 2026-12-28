@@ -75,6 +75,8 @@ mod specs;
 mod tools;
 mod turn;
 
+pub(crate) use turn::DECLINED_NOTICE;
+
 use crate::runtime::{DEFAULT_WINDOW_TOKENS, currency_of, millis, token_usage};
 use crate::thinking::ThinkingAllowance;
 use authored::*;

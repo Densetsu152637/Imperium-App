@@ -10,6 +10,9 @@ use imperium_protocol::methods::{
 use imperium_protocol::methods::{SessionImport, SessionImportParams};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
 use imperium_protocol::methods::{
+    SessionRequestUpdate, SessionRequestUpdateParams, SessionRequests, SessionRequestsParams,
+};
+use imperium_protocol::methods::{
     SigningPin, SigningPinEntry, SigningPins, SigningPinsParams, SigningPinsResult,
 };
 use imperium_protocol::session::{
@@ -455,6 +458,38 @@ impl Connection {
                     crate::attachments::transcribe(Arc::clone(&self.state), params)
                 })
             }
+            // The requests hold the user's words and steer the agent: a process of an agent's
+            // neither reads another session's nor changes any.
+            SessionRequests::NAME => {
+                call::<SessionRequests>(c.params.take(), |params: SessionRequestsParams| {
+                    self.not_an_agents_process("read a session's requests")?;
+                    self.session(&params.session_id)?;
+                    Ok(self.state.requests(&params.session_id))
+                })
+            }
+            SessionRequestUpdate::NAME => call::<SessionRequestUpdate>(
+                c.params.take(),
+                |params: SessionRequestUpdateParams| {
+                    let what = "change a session's requests";
+                    self.not_an_agents_process(what)?;
+                    if self.allowed.is_some() {
+                        return Err(forbidden(
+                            "a paired device cannot change a session's requests",
+                        ));
+                    }
+                    // Like a message to the session: it steers what the agent does there.
+                    self.steering_gate(&params.session_id, what)?;
+                    self.session(&params.session_id)?;
+                    self.state
+                        .change_request(
+                            &params.session_id,
+                            &params.action,
+                            params.id.as_deref(),
+                            params.words.as_deref(),
+                        )
+                        .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
+                },
+            ),
             SessionQueue::NAME => {
                 call::<SessionQueue>(c.params.take(), |params: SessionQueueParams| {
                     self.queue(params)
@@ -1849,9 +1884,24 @@ impl Connection {
                 .as_deref()
                 .ok_or_else(|| ErrorObject::new(codes::INVALID_PARAMS, "this action needs id"))
         };
+        // The requests follow the user's queued message: gone with it, or in its new words.
+        let root = agent.is_none_or(|agent| agent == imperium_protocol::session::ROOT_AGENT);
+        let users = root && self.not_an_agents_process("change a request").is_ok();
+        let queued = || {
+            let messages = session.queue(agent).ok()?;
+            let id = params.id.as_deref()?;
+            messages.into_iter().find(|message| message.id == id)
+        };
         match params.action.as_str() {
             "list" => {}
-            "remove" => session.remove_queued(agent, id()?).map_err(queue_error)?,
+            "remove" => {
+                let removed = queued();
+                session.remove_queued(agent, id()?).map_err(queue_error)?;
+                if let Some(message) = removed.filter(|message| users && message.user_typed) {
+                    self.state
+                        .forget_requests(&params.session_id, &message.text);
+                }
+            }
             // Steering a queued message into the running turn, or rewriting one, is a turn's
             // text like `session.send`'s: the same gate.
             "steer" => {
@@ -1864,9 +1914,18 @@ impl Connection {
                     .text
                     .clone()
                     .ok_or_else(|| ErrorObject::new(codes::INVALID_PARAMS, "edit needs text"))?;
+                let edited = queued();
                 session
-                    .edit_queued(agent, id()?, text)
+                    .edit_queued(agent, id()?, text.clone())
                     .map_err(queue_error)?;
+                if let Some(message) = edited.filter(|message| users && message.user_typed) {
+                    self.state
+                        .forget_requests(&params.session_id, &message.text);
+                    if let Err(error) = self.state.record_requests(&params.session_id, &text) {
+                        tracing::warn!(session = %params.session_id, %error,
+                            "could not record the requests");
+                    }
+                }
             }
             other => {
                 return Err(ErrorObject::new(
@@ -1969,18 +2028,33 @@ impl Connection {
             return Err(queue_full_error());
         }
         let attachments = crate::attachments::verify(&self.state, &session, &params.attachments)?;
+        // What a person typed is recorded before the turn can start.
+        let recorded = self.types_a_request(&params).then(|| params.text.clone());
+        if let Some(text) = &recorded
+            && let Err(error) = self.state.record_requests(&params.session_id, text)
+        {
+            tracing::warn!(session = %params.session_id, %error, "could not record the requests");
+        }
+        let forget = || {
+            if let Some(text) = &recorded {
+                self.state.forget_requests(&params.session_id, text);
+            }
+        };
         if !steering
             && self.may_trigger_workflow(&params)
             && let Some(offer) = self.state.workflow_offer(&params.session_id, &params.text)
         {
             let id = session
-                .send_with_offer(params.text, attachments, offer)
-                .map_err(|_| queue_error(QueueError::Closed))?;
+                .send_with_offer(params.text.clone(), attachments, offer)
+                .map_err(|_| {
+                    forget();
+                    queue_error(QueueError::Closed)
+                })?;
             return Ok(SessionSendResult { id });
         }
         let id = session
             .send_with_attachments(
-                params.text,
+                params.text.clone(),
                 attachments,
                 params.mode.unwrap_or_default(),
                 params.agent_id.as_deref(),
@@ -1989,8 +2063,33 @@ impl Connection {
                 // older client, any other caller) the text reaches the model as written.
                 params.typed,
             )
-            .map_err(queue_error)?;
+            .map_err(|error| {
+                forget();
+                queue_error(error)
+            })?;
         Ok(SessionSendResult { id })
+    }
+
+    /// Whether the message's requests are the user's to keep: a client says a person typed it,
+    /// to the root agent. Schedules, hooks, workflows, other agents, mods and tools never set
+    /// `typed`. The app's own composer comes over loopback TCP, so this does not ask for
+    /// [`Self::is_the_user`]; an agent's process on the local socket is not believed.
+    fn types_a_request(&self, params: &SessionSendParams) -> bool {
+        params.typed
+            && params
+                .agent_id
+                .as_deref()
+                .is_none_or(|id| id == imperium_protocol::session::ROOT_AGENT)
+            && self.not_an_agents_process("record a request").is_ok()
+    }
+
+    /// Refuses a caller on the local socket that is not the user: an agent's command. A paired
+    /// device and a connection without a process of its own (the app's window) pass.
+    fn not_an_agents_process(&self, what: &str) -> Result<(), ErrorObject> {
+        if self.peer.is_none() || self.allowed.is_some() {
+            return Ok(());
+        }
+        self.user_only_widening(false, what)
     }
 
     /// Whether this message's words may offer a workflow run: a person typed it, to the root

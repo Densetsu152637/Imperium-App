@@ -437,6 +437,11 @@ wire!(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub away: Option<super::SessionAway>,
+        /// How many of the user's requests are still open in the session (`session.requests`);
+        /// absent with none, and from daemons that predate it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub open_requests: Option<u32>,
     }
 );
 
