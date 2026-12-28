@@ -9,6 +9,7 @@ import type {
   PoolPairBeginResult,
   PoolPeer,
   PoolPeersResult,
+  PoolRelayState,
   PoolRevokeResult,
   PoolRight,
   PoolStatusResult,
@@ -18,10 +19,12 @@ import { callAsUser, type Caller } from "../daemon/userCall";
 import { Row } from "../components/SettingsRow";
 import { LoadingState } from "../components/LoadingState";
 import { UNAVAILABLE, WHEN_CHOICES, newlyPaired, reachability, revokeQuestion } from "./model";
+import { relayMark, relayNotBuilt } from "./view";
 import { PoolAudit } from "./PoolAudit";
+import { RelayRow, type RelayRead } from "./RelayRow";
 import { publishWorkerMode } from "./workerMode";
 
-type Data = { peers: PoolPeersResult; status: PoolStatusResult; mode: PoolWorkerMode };
+type Data = { peers: PoolPeersResult; status: PoolStatusResult; mode: PoolWorkerMode; relay: RelayRead };
 
 type Props = {
   client: Caller;
@@ -53,12 +56,17 @@ export function PoolSection({ client, when, rows }: Props) {
   const call = useCallback(<Result,>(method: string, params: unknown = {}) => callAsUser<Result>(client, method, params), [client]);
 
   const load = useCallback(async () => {
-    const [peers, status, mode] = await Promise.all([
+    const [peers, status, mode, relay] = await Promise.all([
       call<PoolPeersResult>("pool.peers"),
       call<PoolStatusResult>("pool.status"),
       call<PoolWorkerMode>("pool.worker.status"),
+      // Its failure is the row's own: a build without the relay has none, and the rest works.
+      call<PoolRelayState>("pool.relay.status").then(
+        (state): RelayRead => ({ state }),
+        (failure: unknown): RelayRead => (relayNotBuilt(failure) ? null : { failed: message(failure) }),
+      ),
     ]);
-    setData({ peers, status, mode });
+    setData({ peers, status, mode, relay });
     publishWorkerMode(mode);
     return peers;
   }, [call]);
@@ -133,12 +141,17 @@ export function PoolSection({ client, when, rows }: Props) {
       publishWorkerMode(await call<PoolWorkerMode>("pool.worker.enable", { enabled, on_battery: battery }));
     });
 
+  const relayTo = (on: boolean) =>
+    run(async () => {
+      await call<PoolRelayState>("pool.relay.set", { on });
+    });
+
   if (!data) {
     if (!unavailable) return <LoadingState />;
     return <Notice tone="info">The machine pool is not available here: {unavailable}</Notice>;
   }
 
-  const { peers, status, mode } = data;
+  const { peers, status, mode, relay } = data;
   const battery = onBattery ?? mode.on_battery;
   const own = `${peers.self_name ?? "This computer"}: ${peers.self_id ?? "fingerprint not reported by imperium-core"}`;
 
@@ -187,11 +200,13 @@ export function PoolSection({ client, when, rows }: Props) {
       ) : (
         <ul aria-label="Paired computers">
           {peers.peers.map((peer) => {
-            const reach = peer.uses ? reachability(status.workers.find((worker) => worker.id === peer.id), when_seen) : undefined;
+            const worker = peer.uses ? status.workers.find((each) => each.id === peer.id) : undefined;
+            const reach = peer.uses ? reachability(worker, when_seen) : undefined;
+            const mark = relayMark(worker);
             return (
               <li key={peer.id} aria-label={peer.name}>
                 <strong>{peer.name}</strong>{" "}
-                {peer.serves && <Badge>Sends work here</Badge>} {peer.uses && <Badge>Takes work from here</Badge>}
+                {peer.serves && <Badge>Sends work here</Badge>} {peer.uses && <Badge>Takes work from here</Badge>} {mark && <Badge>{mark}</Badge>}
                 <div className="muted"><code>{peer.id}</code></div>
                 {reach && <div>{reach}</div>}
                 {peer.serves && <button type="button" disabled={busy} onClick={() => void revoke(peer, "serves")}>Stop taking work from it</button>}
@@ -202,6 +217,8 @@ export function PoolSection({ client, when, rows }: Props) {
           })}
         </ul>
       )}
+
+      {relay && <RelayRow read={relay} busy={busy} onSet={(on) => void relayTo(on)} />}
 
       <h3 className="settings-subhead">Worker mode</h3>
       <Row label="Worker mode" description="Answer the paired computers that may send work here. Off until you turn it on.">

@@ -1,6 +1,6 @@
 # SET-16: Pair computers and turn worker mode on (Settings -> Machine pool)
 
-Persona: a user with two computers on one local network; mouse and keyboard.
+Persona: a user with two computers, usually on one local network; mouse and keyboard.
 Goal: let one computer send work to the other, see them, take one direction back.
 Entry state: connected app on both computers, the local daemon built with the `pool` feature.
 Automated: `apps/desktop/e2e/pool.spec.ts` (scripted daemon).
@@ -18,6 +18,7 @@ Steps
 | 9 | See the workers | Resources panel | Pool group with each worker's state, load and GPU |
 | 10 | Send a read-only task | The agent delegates to a worker; read the preview | Files sent and left out, secrets unticked; "Send" sends, "Cancel" sends nothing |
 | 11 | Approve its request | "Allow" on the request marked "on <computer>" | The worker's task goes on; the subagent has a machine chip |
+| 12 | Reach them away from the local network | Switch "Reach paired computers through the relay" (off until then), with what the relay keeps written beside it | "The relay is on." is announced; a worker reached that way is marked "Through the relay" |
 
 Edge and error branches
 | Step | Condition | Expected result and recovery |
@@ -25,5 +26,9 @@ Edge and error branches
 | 2 | Code expires unused | "The code expired or was not used. Nothing was paired." |
 | 1 | A computer this one sends to is off | "Unreachable: ..." with "Last seen" when known |
 | 7 | The other computer is not connected | Note that its list still shows the pairing |
+| 12 | Daemon built without the relay | No relay row; the rest of the section works |
+| 12 | The month's relay limit is used up | "This month's relay limit is used up. Your local network still works." |
+| 12 | Relay on, "Away from home" off on this computer | A note that taking work through the relay needs "Away from home" |
+| 12 | The switch is refused | The daemon's reason; the switch stays as it was |
 
 Accessibility: every control is reachable by keyboard and labelled; state changes are in status or alert regions.

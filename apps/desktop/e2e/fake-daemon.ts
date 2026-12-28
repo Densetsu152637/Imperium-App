@@ -433,6 +433,8 @@ export class FakeDaemon {
     });
     this.on("scope.list", () => ({ scopes: [], pins: [] }));
     this.on("pool.status", () => ({ workers: [] }));
+    this.on("pool.relay.status", () => ({ on: false, remote_access: false, capped: false }));
+    this.on("pool.relay.set", (params) => ({ on: (params as { on: boolean }).on, remote_access: false, capped: false }));
     this.on(
       "budgets.get",
       (): BudgetsResult => ({
