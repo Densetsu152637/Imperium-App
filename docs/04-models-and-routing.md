@@ -1743,6 +1743,10 @@ use the same adapter.
   named release and within its context. Knowledge agents prefer a `princeps` row, then Emperor,
   unless `routing.knowledge_model` or a rule says otherwise. A model of the user's own that is
   called `princeps` loads as any of their models does.
+- **Sizes.** The file may list several packages served as `princeps`. The one offered is the
+  installed one, else the largest whose memory, release and context needs this computer meets,
+  else the smallest with what is missing. A download that broke off is continued from its `.part`
+  file, and a load is checked against the package the file belongs to.
 - **Trust anchor.** The design rests on the data folder, and its protection is in place
   (#304, #330): `<data>/runtimes/` (`cursus-server/user.json` and the copies included) is refused to
   agent file tools in every mode, and a command line naming it asks every time in modes that

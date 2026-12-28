@@ -13,7 +13,11 @@ Steps
 | 3 | Default turned off | Switch the default model off in Local models | New session shows "Your default model is off; pick one." |
 | 4 | Suggestion card | In a session an entry "Model download suggestion" appears with a table Model, Quant, Size, Fit, a progress area and buttons "Download", "Not now", "Don't ask again" | "Download" starts a job (progress "<label> progress"), then the card offers to switch the session; "Not now" hides this one ("Not now."); "Don't ask again" turns the setting off |
 | 5 | Suggestions off | After "Don't ask again" | Card text "Suggestions are off; turn them on again in Settings (Suggest model downloads)." where the card still shows; Settings -> Models "Suggest model downloads" is off |
-| 6 | House-model card | New session with nothing set up: card "Imperium's own models" | Text "No model is set up yet. Emperor and Consul are the models Imperium is built around." rows Model and Action; status "Not yet available: still in training"; "Dismiss the model suggestion" removes it permanently (stored as `houseModelsDismissed`) |
+| 6 | House-model card, nothing offered (as shipped) | New session with nothing set up: card "Imperium's own models" | "Imperium's own model is still in training; choose another model to start." with no download button; the model setup follows; "Dismiss the model suggestion" removes it (stored as `houseModelsDismissed`) |
+| 6a | Offered model (test catalogue) | New session, then "Download" | Name, "N GiB download.", one sentence why this version fits; while running "Downloading: N of M GiB." with a progress bar |
+| 6b | Failed download | Stop the server, then "Resume" | The failure is shown and the button reads "Resume"; it continues from where it stopped |
+| 6c | Installed | "Make default" | Text "As the default model, the Emperor and Consul profiles use it too."; only the press changes the default |
+| 6d | After dismissal | Open the Local models page | The same card, with "Suggest again on new sessions" |
 | 7 | Model list for agents | Settings -> Models "Model list for agents" (root, all, off) | Controls how much of the model table agents can see |
 | 8 | Effort default | Settings -> Models "Reasoning effort" (low, medium, high, max) | New sessions start at that effort (SES-05) |
 
@@ -31,8 +35,8 @@ Edge and error branches
 | 1 | Chosen model has a problem (no runtime) | "Make default" unavailable with the reason |
 | 4 | Download fails | Card shows the failure with Retry via Download; session continues |
 | 4 | Disk space insufficient | Fit column says so; Download still allowed or disabled (record) |
-| 6 | Text mentions Emperor/Consul as models while the Doctrine says Emperor is a Ratio profile and Princeps is the model | Stale wording: suspected issue S-11 |
-| 6 | Once a model exists | Card never shows |
+| 6 | Once another model exists | The new-session card does not show |
+| 6b | Local models off | The new-session card does not show; the Local models page says "Local models are off." |
 
 Accessibility per step
 | Step | Keyboard only | Screen reader announcement | Contrast | Focus |
@@ -44,6 +48,8 @@ Princeps card (local models view)
 - Shown only when the daemon offers an approved package with a source; none is shipped yet, so the view is unchanged.
 - It names the package and its download size, lists each unmet requirement (memory, GPU, cursus-server release, context), and offers Download only when none is left. Download is the user's own call; no default model changes.
 
+Test catalogue: `house_models.json` with packages served as `princeps` whose addresses a local build can reach; the shipped file is empty.
+
 Variants
 
 - 560px; light/dark.
@@ -51,5 +57,6 @@ Variants
 What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
+- 2026-12-28 FU-j/44: one house-model card in both views, with resume and Make default; the two-model table is gone (S-11 resolved). Not walked.
 - 2026-12-27 P-3: the Princeps card (hidden until a package is approved). Not walked.
 - 2026-12-23 LAND-547: "Use" is "Make default"; models the runtime is too old for. Not walked.
