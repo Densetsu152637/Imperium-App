@@ -23,6 +23,8 @@ export type KnowledgeQuestion = {
   askedAt: number;
   /** Null while it waits or is being answered. */
   outcome: QuestionOutcome | null;
+  /** The answer as it is being written, from `question_delta`; unverified, and empty once it ended. */
+  forming: string;
   /** The answer (or why there is none), clipped by the daemon to 2,000 characters. */
   answer: string;
   degraded: boolean;
@@ -61,6 +63,7 @@ export function applyKnowledge(state: KnowledgeState, event: SessionEvent): Know
         text: event.text,
         askedAt: event.at_ms,
         outcome: null,
+        forming: "",
         answer: "",
         degraded: false,
         untrustedWeb: false,
@@ -80,6 +83,7 @@ export function applyKnowledge(state: KnowledgeState, event: SessionEvent): Know
             ? {
                 ...question,
                 outcome: event.outcome,
+                forming: "",
                 answer: event.answer,
                 degraded: event.degraded,
                 untrustedWeb: event.untrusted_web,
@@ -89,6 +93,17 @@ export function applyKnowledge(state: KnowledgeState, event: SessionEvent): Know
               }
             : question,
         ),
+      };
+    }
+    case "question_delta": {
+      const asked = state.questions.find((question) => question.id === event.question_id);
+      if (!asked || asked.outcome !== null) return state;
+      // An empty piece starts the text over: what came before it was not the answer.
+      const forming = event.text === "" ? "" : asked.forming + event.text;
+      if (forming === asked.forming) return state;
+      return {
+        ...state,
+        questions: state.questions.map((question) => (question === asked ? { ...question, forming } : question)),
       };
     }
     default:
