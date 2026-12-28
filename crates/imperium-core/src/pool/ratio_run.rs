@@ -609,8 +609,7 @@ pub(super) async fn run(
         tape: Arc::clone(&tape),
         steps: AtomicUsize::new(0),
     });
-    let mut clients = ChatClients::default();
-    clients.register(KIND, move |_, _| Arc::new(Client(Arc::clone(&client))));
+    let clients = ChatClients::only(KIND, move |_, _| Arc::new(Client(Arc::clone(&client))));
     let runtime = Arc::new(ModelRuntime::new(clients, reqwest::Client::new(), None));
     let resolved = ResolvedModel {
         spec: format!("local:{model}"),
