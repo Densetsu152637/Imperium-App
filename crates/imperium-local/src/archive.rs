@@ -306,6 +306,18 @@ impl Link {
     }
 }
 
+/// Whether `path` is `base` or lies under it, without regard to case: Windows and macOS read
+/// `dir` and `Dir` as one folder.
+fn is_under(path: &Path, base: &Path) -> bool {
+    let mut parts = path.components();
+    base.components().all(|wanted| {
+        parts.next().is_some_and(|part| {
+            part.as_os_str().to_string_lossy().to_lowercase()
+                == wanted.as_os_str().to_string_lossy().to_lowercase()
+        })
+    })
+}
+
 /// Copies what each link points to into its place, and returns how many were left out because
 /// nothing lies behind them. A link waits for the links at or under its target, so a chain or a
 /// folder holding links copies whole; what never stops waiting is a circle.
@@ -318,9 +330,9 @@ fn copy_links(into: &Path, mut pending: Vec<Link>, mut budget: Limits) -> std::i
             let Link { at, target } = &pending[index];
             let source = into.join(target);
             // A device name is never opened, and a folder is never copied into itself.
-            if has_windows_unsafe_component(target) || at.starts_with(target) {
+            if has_windows_unsafe_component(target) || is_under(at, target) {
                 left_out += 1;
-            } else if pending.iter().any(|other| other.at.starts_with(target))
+            } else if pending.iter().any(|other| is_under(&other.at, target))
                 || source.symlink_metadata().is_err()
             {
                 index += 1;

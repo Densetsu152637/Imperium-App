@@ -975,6 +975,26 @@ fn a_failed_unpack_names_the_cause_and_what_to_do() {
         error.contains("choose another web search provider"),
         "{error}"
     );
+    // The message is asked into a public report: paths start at the data folder.
+    let folder = data.path().file_name().unwrap().to_string_lossy();
+    assert!(!error.contains(folder.as_ref()), "{error}");
+    assert!(error.contains("searxng-source.tar.gz"), "{error}");
+}
+
+/// Windows and macOS read `dir` and `Dir` as one folder: a link to its own folder under another
+/// case must not copy the folder into itself.
+#[test]
+fn a_link_to_its_own_folder_under_another_case_is_left_out() {
+    let data = tempfile::tempdir().unwrap();
+    let archive = linked_tarball(&[
+        Item::File("s-a/requirements.txt", ""),
+        Item::File("s-a/Dir/x", "x"),
+        Item::Symlink("s-a/Dir/self", "../dir"),
+    ]);
+    let plan = plan_for(COMMIT_A, &archive);
+    let fetch = fetch_with_source(COMMIT_A, &archive);
+    run_install(data.path(), &plan, &runner(), &fetch, &FakeSmoke::ok()).unwrap();
+    assert!(!src_dir(data.path(), COMMIT_A).join("Dir/self").exists());
 }
 
 /// A virus scanner that still reads a file just unpacked holds up the rename of its folder.

@@ -56,8 +56,31 @@ pub(super) fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// `text` with paths under `data_dir` shown from the data folder on: the folder holds the
+/// account name, and the message is asked into a public report.
+fn without_data_folder(mut text: String, data_dir: &Path) -> String {
+    let mut folders = vec![data_dir.to_string_lossy().into_owned()];
+    if let Ok(real) = data_dir.canonicalize() {
+        let real = real.to_string_lossy().into_owned();
+        // Windows gives `\\?\C:\...`; the same folder is also named without the prefix.
+        let plain = real.strip_prefix(r"\\?\").map(str::to_string);
+        folders.insert(0, real);
+        folders.extend(plain);
+    }
+    for folder in folders {
+        // As written, and as a `{:?}` of the path writes it.
+        for said in [folder.clone(), folder.replace('\\', r"\\")] {
+            for separator in [r"\\", r"\", "/"] {
+                text = text.replace(&format!("{said}{separator}"), "");
+            }
+            text = text.replace(&said, "the data folder");
+        }
+    }
+    text
+}
+
 /// Why unpacking failed, down to the operating system's own words, and what the user can do.
-fn unpack_failure(error: &InstallError) -> String {
+fn unpack_failure(error: &InstallError, data_dir: &Path) -> String {
     use std::error::Error;
     let mut text = error.to_string();
     let mut cause = match error {
@@ -71,6 +94,7 @@ fn unpack_failure(error: &InstallError) -> String {
         }
         cause = deeper.source();
     }
+    let text = without_data_folder(text, data_dir);
     format!(
         "{text}. Nothing was installed. Try again; if it fails the same way, choose another web \
          search provider in Settings and report this message at \
@@ -172,7 +196,7 @@ impl Build<'_> {
         }
         let unpacked = dir.join("unpacked");
         let skipped = crate::runtime::extract_source(&archive, &unpacked)
-            .map_err(|error| unpack_failure(&error))?;
+            .map_err(|error| unpack_failure(&error, self.data_dir))?;
         if skipped.unsafe_names > 0 {
             on_event(Event::Step(format!(
                 "Skipped {} archive entries whose names Windows reads as devices or streams",
