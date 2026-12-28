@@ -112,7 +112,8 @@ deleting files is not offered, and edits outside the project folder are dropped.
 asks for on its own is discarded.
 
 `editor.lang.<language>.format_on_save` and `fix_on_save` are `off` (default), `explicit` (your
-saves) or `always` (auto saves too); only your own settings count. A request that takes over 2 s is
+saves) or `always` (auto saves too); only your own settings count. The languages are `cpp` (C too),
+`go`, `python`, `rust` and `typescript` (JavaScript too). A request that takes over 2 s is
 left and the file is saved as it is, with a note. `fix_on_save` runs the server's first preferred
 action and writes no other file. `lang_request` also passes on `actions`, `run_action` and `format`.
 
