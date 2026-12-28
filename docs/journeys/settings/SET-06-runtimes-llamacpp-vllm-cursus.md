@@ -2,13 +2,13 @@
 
 Persona: user tuning the local inference runtimes; mouse and keyboard.
 Goal: set backend, custom path, update policy, parallel slots, KV cache type, idle unload, GPU rebalance, RAM headroom and extra arguments for llama.cpp, and the vLLM and Cursus options.
-Entry state: Settings -> "Models" pane open on a connected app with default values (fixture F-DEV).
+Entry state: Settings -> "llama.cpp" (or "vLLM", "Princeps") section open on a connected app with default values (fixture F-DEV).
 Preconditions: llama.cpp installed (MOD-03). vLLM and Cursus are optional (Linux/WSL2; Cursus has no public build): record "not walked" when absent. Desktop dev build: every key not marked "user or agent" below is user-only and is saved through the app's own connection, so it fails in the browser preview (README S-01).
 Replaces: none.
 
 Steps (apply the Settings row protocol, README SRP, to every row in the table)
 | # | Intent | Action | Expected visible result |
-| 1 | Find the rows | Ctrl+, then "Models", or type a row label in "Search settings" | Each row shows its label, a plain description (no key), a "Needs restart" badge when a change applies only after imperium-core restarts, and its control, under the sub-headings "llama.cpp", "vLLM" and "Princeps runtime". These rows are in the Models pane under the routing rows. Many need a restart (rows marked "Needs restart"; after a change the notice "Restart to apply"). File-only runtime keys (pool tokens, slots, flash attention, swap cache, residency, swap gain...) are in CLI-03. |
+| 1 | Find the rows | Ctrl+, then "llama.cpp", "vLLM" or "Princeps" in the Models group, or type a row label in "Search settings" | A section is listed while its runtime is installed or one of its keys is set (when not installed it says "<runtime> is not installed."); a runtime that is not listed is under "Not installed" in "Models" with "Set up", which opens its section. Each section starts with the runtime's status card (the one of Local models; the Princeps card names the cursus-server and the terminal commands that install, update and remove it), then its rows under "Loading", "Memory" and "Advanced"; "Use tuned profiles" is under llama.cpp "Loading". After an install the section appears, and after a removal it goes, without a restart. Rows marked "Needs restart" show the notice "Restart to apply" after a change. File-only runtime keys (pool tokens, slots, flash attention, swap cache, residency, swap gain...) are in CLI-03. |
 | 2 | Change a value | Edit each row in the table below by its control type | Saved without a button: toggles and selects at once, text/number/list on Enter, on blur, or when Esc closes Settings. No error notice. A "Reset" button appears and, for a row marked "Needs restart", the warn notice "Restart to apply" with "Restart now" (desktop app running imperium-core) or the words "Restart it from the desktop app or where it runs" |
 | 3 | Prove the effect | Do the proof for each group (see "Effects to confirm") | The behaviour changes as described |
 | 4 | Reset | Click "Reset" on each changed row | The row returns to its default (shown as placeholder or "Default" in a select) and the button disappears |
@@ -99,3 +99,4 @@ What changed
 - 2026-12-20 UX-REWORK/settings-1: step 1: descriptions no longer end in the key (S-20) and rows that apply after a restart carry a "Needs restart" badge (F-03); step 2 notice is "Restart to apply" and Esc saves a typed value; step 4 button reads "Reset"; the config file row is "Config file". Rows now sit under sub-headings (S-19). Not walked.
 - 2026-12-28 FU-b: the vLLM card sets up and removes vLLM (steps V1-V5). Not walked.
 - 2026-12-28 CURSUS-APP/c: the runtime and its command are named Cursus; steps C1-C4 walk approval, start and the refusal of an unapproved build. Not walked.
+- 2026-12-28 UX1/RUN-1: each runtime has its own section with its status card and rows under Loading, Memory and Advanced; runtimes not installed are offered in Models. Not walked.

@@ -97,3 +97,14 @@ test("nothing makes the model the default but the press", () => {
   make();
   assert.equal(pressed, 1);
 });
+
+test("in the Princeps section the card says where cursus-server is and who updates it", () => {
+  const here = draw({ runtime: { serverPath: "/data/cursus-server", onServer: false } });
+  assert.match(here, /\/data\/cursus-server/);
+  assert.match(here, /imperium runtime cursus install/);
+  assert.doesNotMatch(here, /owner manages/);
+  const server = draw({ runtime: { serverPath: "", onServer: true } });
+  assert.match(server, /No cursus-server is set up\./);
+  assert.match(server, /on the server, which its owner manages\./);
+  assert.doesNotMatch(draw(), /cursus-server/);
+});

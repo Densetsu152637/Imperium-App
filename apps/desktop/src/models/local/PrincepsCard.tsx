@@ -4,7 +4,7 @@
 
 import { X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import type { LocalModelRow, ModelHouseStatus } from "@imperium/protocol";
+import type { LocalModelListResult, LocalModelRow, ModelHouseStatus } from "@imperium/protocol";
 import type { DaemonClient } from "@imperium/client";
 import { IconButton, Notice } from "@imperium/ui";
 import { wideningCaller } from "../../daemon/userCall.ts";
@@ -67,10 +67,12 @@ type ViewProps = {
   onDismiss?: () => void;
   /** Present on the Local models page after the suggestion was dismissed. */
   onSuggestAgain?: () => void;
+  /** Present in the Princeps settings section: the card also says where cursus-server stands. */
+  runtime?: { serverPath: string; onServer: boolean };
 };
 
 /** The card as drawn, from what the daemon said. */
-export function PrincepsView({ status, error, rows, defaultModel, onInstall, onMakeDefault, onDismiss, onSuggestAgain }: ViewProps) {
+export function PrincepsView({ status, error, rows, defaultModel, onInstall, onMakeDefault, onDismiss, onSuggestAgain, runtime }: ViewProps) {
   const row = rows.find(isHouseRow);
   const failure = error ?? status?.error;
   return (
@@ -128,6 +130,24 @@ export function PrincepsView({ status, error, rows, defaultModel, onInstall, onM
           )}
         </>
       )}
+      {runtime && (
+        <>
+          <p className="runtime-path">
+            {runtime.serverPath ? (
+              <>
+                cursus-server: <code>{runtime.serverPath}</code>
+              </>
+            ) : (
+              "No cursus-server is set up."
+            )}
+          </p>
+          <p className="muted">
+            imperium-core does not report its version here. See it with <code>imperium runtime cursus status</code>; install, update or remove it with{" "}
+            <code>imperium runtime cursus install</code>, <code>update</code> or <code>remove</code>, at a terminal
+            {runtime.onServer ? " on the server, which its owner manages." : "."}
+          </p>
+        </>
+      )}
       {onSuggestAgain && (
         <div>
           <button type="button" className="small" onClick={onSuggestAgain}>
@@ -144,7 +164,7 @@ export function PrincepsCard({
   client,
   onChanged,
   ...view
-}: Pick<ViewProps, "rows" | "defaultModel" | "onDismiss" | "onSuggestAgain"> & {
+}: Pick<ViewProps, "rows" | "defaultModel" | "onDismiss" | "onSuggestAgain" | "runtime"> & {
   house: House;
   client: DaemonClient | null;
   /** Reads the model lists again, after a download or a new default. */
@@ -172,4 +192,36 @@ export function PrincepsCard({
   };
 
   return <PrincepsView {...view} status={house.status} error={error ?? house.error} onInstall={house.install} onMakeDefault={use} />;
+}
+
+/** The card at the head of the Princeps settings section, which reads the model list itself. */
+export function PrincepsRuntimeCard({ client, serverPath, onChanged }: { client: DaemonClient; serverPath: string; onChanged: () => void }) {
+  const house = useHouse(client);
+  const [listing, setListing] = useState<LocalModelListResult | null>(null);
+  const [read, setRead] = useState(0);
+  useEffect(() => {
+    let current = true;
+    void Promise.resolve()
+      .then(() => client.call<LocalModelListResult>("models.local"))
+      .then(
+        (next) => current && setListing(next),
+        () => undefined,
+      );
+    return () => {
+      current = false;
+    };
+  }, [client, read]);
+  return (
+    <PrincepsCard
+      house={house}
+      client={client}
+      rows={listing?.models ?? []}
+      defaultModel={listing?.default_model ?? null}
+      onChanged={() => {
+        setRead((count) => count + 1);
+        onChanged();
+      }}
+      runtime={{ serverPath, onServer: client.daemon?.server === true }}
+    />
+  );
 }

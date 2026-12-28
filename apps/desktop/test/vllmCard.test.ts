@@ -122,3 +122,7 @@ test("the Local models page holds the vLLM card, with local models off too", () 
   const overview = src("models/local/LocalOverview.tsx");
   assert.equal(overview.match(/<VllmCard client=\{client\}/g)?.length, 2);
 });
+
+test("on a server the card says who manages vLLM", () => {
+  assert.match(card, /its owner manages it there/);
+});
