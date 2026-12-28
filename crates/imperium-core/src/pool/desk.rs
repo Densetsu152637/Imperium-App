@@ -424,7 +424,9 @@ impl Desk {
 
     /// Reads what this computer reports of itself to one that sends it work. It is to be run where
     /// it may block: the first one of a process compiles the shipped profiles.
-    pub(super) fn report(&self) -> impl FnOnce() -> Option<PoolWorkerReport> + Send + 'static {
+    pub(super) fn report(
+        &self,
+    ) -> impl FnOnce() -> Option<PoolWorkerReport> + Send + 'static + use<> {
         let (daemon, pool) = (Weak::clone(&self.daemon), Arc::clone(&self.pool));
         move || report_of(&daemon, &pool)
     }
