@@ -239,11 +239,15 @@ impl Pool {
     fn load(dir: PathBuf, owner: Weak<DaemonState>) -> Result<Self, PoolError> {
         // Snapshot git folders of tasks a stopped daemon left behind.
         let _ = std::fs::remove_dir_all(dir.join("git"));
+        #[cfg(feature = "pool-relay")]
+        let relay_on = owner
+            .upgrade()
+            .is_some_and(|daemon| crate::remote::pool_relay_on(&daemon));
         Ok(Pool {
             owner,
             peers: Peers::load(dir.join("peers.json"))?,
             #[cfg(feature = "pool-relay")]
-            relay: relay::State::new(&dir),
+            relay: relay::State::new(&dir, relay_on),
             audit: Audit::new(dir.clone()),
             dir,
             infer_slots: OnceLock::new(),
@@ -276,8 +280,7 @@ impl Pool {
     }
 
     /// Whether this pool was built with the relay.
-    // The relay switch of `pool.*` is what will ask.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(feature = "pool-relay"), allow(dead_code))]
     pub(crate) fn relay_in_this_build(&self) -> bool {
         cfg!(feature = "pool-relay") && !self.relay_left_out.load(Ordering::Relaxed)
     }
@@ -524,6 +527,12 @@ impl Pool {
         desk: Option<Desk>,
         pairing: bool,
     ) {
+        // One that connected while the relay was turned off replaces nothing.
+        #[cfg(feature = "pool-relay")]
+        if S::OVER_RELAY && !self.relay_on() {
+            self.dropped_relayed(&peer.id, right);
+            return;
+        }
         let number = self.next_number();
         let (close, closing) = oneshot::channel();
         // Dropping the earlier one's `close` ends it without a word to the peer.
@@ -532,12 +541,19 @@ impl Pool {
             PoolRight::Uses => Some(requests::pair()).unzip(),
             PoolRight::Serves => (None, None),
         };
+        let mut channels = lock(&self.channels);
         // Before the channel is listed, so that it is never taken for one on the local network.
+        // Checked with the list held: one that connected while the relay was turned off is dropped.
         #[cfg(feature = "pool-relay")]
         if S::OVER_RELAY {
+            if !self.relay_on() {
+                drop(channels);
+                self.dropped_relayed(&peer.id, right);
+                return;
+            }
             self.mark_relayed(number);
         }
-        lock(&self.channels).push(OpenChannel {
+        channels.push(OpenChannel {
             number,
             peer: peer.id.clone(),
             right,
@@ -546,6 +562,7 @@ impl Pool {
             live: Live::default(),
             requester,
         });
+        drop(channels);
         let pool = Arc::clone(self);
         tokio::spawn(async move {
             let audit = |event, note| pool.audit.record(event, Some(about(&peer, right)), note);
