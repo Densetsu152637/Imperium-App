@@ -592,11 +592,6 @@ import "./changes.ratio" {
   check_commit
 }
 
-// `changes.ratio` opts out of this check, which its package declares in its `main.ratio`.
-obligation before(tools.dispatch(call: c)) requires dispatchable(c)
-
-fn dispatchable(c: ToolCall) -> Bool { c.name == "" }
-
 pub fn look(sha: Str) -> Str {
   if let found = check_commit(sha).found {
     if found { "found" } else { "missing" }
@@ -610,6 +605,11 @@ pub fn look(sha: Str) -> Str {
 fn commands_for(sha: &str) -> Vec<String> {
     let mut files = sources("emperor");
     files.retain(|(f, _)| f == "changes.ratio" || f == "plan.ratio");
+    // The dispatch obligation is declared in Emperor's `main.ratio`, which the probe leaves out,
+    // so the opt-outs that name it are dropped here.
+    for (_, text) in &mut files {
+        *text = text.replace("@exempt(dispatchable) ", "");
+    }
     files.push(("main.ratio".to_string(), PROBE.to_string()));
     let loaded = load(&[("probe", files)], "probe");
     assert!(loaded.is_clean(), "load: {:?}", loaded.diagnostics);
