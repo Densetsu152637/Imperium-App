@@ -77,9 +77,8 @@ fn embedded() -> &'static [Resolved] {
     })
 }
 
-#[cfg(test)]
 thread_local! {
-    /// How often this thread judged the embedded packages.
+    /// How often this thread judged the embedded packages; counted in tests only.
     static JUDGED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -92,8 +91,9 @@ fn taken(remote: &[String]) -> BTreeMap<String, String> {
     lock(&TAKEN)
         .entry(remote.to_vec())
         .or_insert_with(|| {
-            #[cfg(test)]
-            JUDGED.with(|judged| judged.set(judged.get() + 1));
+            if cfg!(test) {
+                JUDGED.with(|judged| judged.set(judged.get() + 1));
+            }
             embedded()
                 .iter()
                 .filter(|resolved| harnesses::accepted_remotely(resolved, remote))
