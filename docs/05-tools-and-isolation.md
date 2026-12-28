@@ -1151,11 +1151,28 @@ it was fetched for, and an issuer with a query or fragment is refused). A server
 no resource metadata at all is treated, as the earlier revision of the specification has it, as
 its own authorization server. The authorization
 server must advertise PKCE with `S256`, or Imperium refuses to sign in. It registers itself there
-as a public native client (RFC 7591 dynamic client registration; a server without a registration
-endpoint is not supported yet) and runs the authorization code flow. The registration is kept
+as a public native client (RFC 7591 dynamic client registration), or uses the client you
+registered there yourself (below), and runs the authorization code flow. A registration is kept
 (with the port it was made for) and reused by the next sign-in to the same authorization server
 when that port is free, and dropped if a sign-in that used it fails:
 
+- **A client you registered yourself.** A server with no registration endpoint (GitHub's, for
+  one) needs `[mcp.servers.<name>.oauth]`: `client_id`, for a confidential client
+  `client_secret = { secret = "mcp.<name>.oauth-client-secret" }` (Connectors stores the value in
+  the keychain; it is never in a file, a log, an answer or an error), and `callback_port` when the
+  server wants the exact redirect address `http://127.0.0.1:<port>/callback`. A taken port fails
+  the sign-in and no other is tried. No registration request is made, and a failed sign-in keeps
+  the client id. Saving a different id in Connectors ends the sign-in made with the old one (after
+  editing the file by hand, sign out). Only your own config counts: a repository's environment
+  file, `.mcp.json` or plugin cannot name a client, and their servers cannot be signed in to (add
+  the server to your own config). Other grants, such as client credentials, are left out: they
+  sign in without a person.
+- **Too little access.** A 403 with `WWW-Authenticate: Bearer error="insufficient_scope"` to a
+  request with a token fails the call with the missing scopes (the server's text, shown plain,
+  without control characters, at most 500 characters) and the server shows **Needs more access**.
+  The sign-in keeps working for other calls, nothing is retried and no browser opens. **Sign in
+  again** asks for the granted and the missing scopes together; the old tokens stay until the new
+  sign-in succeeds.
 - **The user's own browser.** The daemon listens on `127.0.0.1` on a random port, builds the
   authorization URL (`response_type=code`, the client id, the loopback `redirect_uri`, a random
   `state`, the `S256` `code_challenge`, the `resource` indicator of RFC 8707 set to the server's
