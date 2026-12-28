@@ -41,6 +41,7 @@ pub(super) const WIDENING_SETTINGS: &[&str] = &[
     "harness.offered",
     "profile.select",
     "profile.offered",
+    "profile.remote",
     "harness.settings",
     // Resource caps: a raised cap, `limits.mode` and the watchdog's switch are the user's own
     // call, never an agent's (its command carries the spawn mark, so it is not the user).
@@ -997,7 +998,7 @@ mod profile_name_tests {
 
     #[test]
     fn only_the_user_sets_the_profile_keys() {
-        for key in ["profile.select", "profile.offered"] {
+        for key in ["profile.select", "profile.offered", "profile.remote"] {
             assert!(imperium_policy::settings::user_only_class(key), "{key}");
             assert!(widening_setting(key), "{key}");
         }

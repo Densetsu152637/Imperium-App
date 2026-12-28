@@ -7,7 +7,10 @@ use imperium_engine::ratio::{
     Harness, HarnessTape, HarnessWatch, MainSystemText, MemoryJournal, Program, ROOT_MODEL,
     StoreJournal,
 };
-use imperium_protocol::methods::{HarnessConstant, HarnessInfo, HarnessPromptPreview};
+use imperium_protocol::methods::{
+    HarnessConstant, HarnessInfo, HarnessPackage, HarnessProfile, HarnessPromptPreview,
+    HarnessesListResult,
+};
 
 use std::collections::BTreeMap;
 
@@ -130,6 +133,25 @@ impl RootProfile {
                 .map_err(|e| format!("the session's recorded start profile does not read: {e}")),
         }
     }
+}
+
+/// Whether `chosen` can use no tool that the profile `own` keeps from a session's root.
+fn keeps_tool_limit(
+    own: &imperium_extensions::AgentDef,
+    chosen: Option<&imperium_extensions::AgentDef>,
+) -> bool {
+    if own.tools.is_none() && !own.no_tools {
+        return true;
+    }
+    let Some(chosen) = chosen else {
+        return false;
+    };
+    chosen.no_tools
+        || !own.no_tools
+            && chosen.tools.as_ref().is_some_and(|tools| {
+                let mine = own.tools.as_deref().unwrap_or_default();
+                tools.iter().all(|tool| mine.contains(tool))
+            })
 }
 
 /// What a selection's pinned package is, as clients see it.
@@ -365,6 +387,111 @@ impl DaemonState {
             }
         }
         sources
+    }
+
+    /// Whether a paired phone or another computer may start a session with `spec`: the package
+    /// it resolves to, as `settings` and `project` select it, is one `profile.remote` accepts
+    /// and `spec` does not take away a tool limit of the user's `harness.select`. Returns that
+    /// package's qualified name. A file path is refused unread, and a profile that runs the
+    /// native loop is not a package.
+    ///
+    /// # Errors
+    ///
+    /// Why not, in words safe to answer another device with: no path and no diagnostics.
+    pub(crate) fn remote_profile(
+        &self,
+        spec: &str,
+        settings: &imperium_config::Settings,
+        project: Option<&Path>,
+        environment_id: Option<&str>,
+    ) -> Result<String, String> {
+        let spec = spec.trim();
+        let own_settings = self.settings();
+        let accepted = &own_settings.profile.remote;
+        let not_accepted = || {
+            format!(
+                "the profile {spec} is not accepted from other devices: `profile.remote` on the \
+                 computer that runs sessions does not list it"
+            )
+        };
+        if spec.ends_with(".ratio") {
+            return Err(not_accepted());
+        }
+        if !settings.ratio.enabled {
+            return Err(format!(
+                "the profile {spec} cannot run: `ratio.enabled` is off on this computer"
+            ));
+        }
+        let choice = self
+            .select_harness(spec, settings, project, environment_id)
+            .map_err(|why| {
+                tracing::debug!(%why, "a profile another device named does not select");
+                format!(
+                    "the profile {spec} cannot run on this computer: it is unknown, does not \
+                     compile or has no `@turn` entry (`profile.remote` names what it accepts)"
+                )
+            })?;
+        let Choice::Ratio(selection) = &choice else {
+            return Err(not_accepted());
+        };
+        if !crate::harnesses::accepted_remotely(&selection.resolved, accepted) {
+            return Err(not_accepted());
+        }
+        if let Some(own) = self.selected_profile()
+            && !keeps_tool_limit(&own, choice.agent())
+        {
+            return Err(format!(
+                "the profile {spec} would lift the tool limit of this computer's own default \
+                 profile ({}), so only the computer itself may choose it",
+                own.name
+            ));
+        }
+        Ok(selection.resolved.program.name.clone())
+    }
+
+    /// `harnesses.list` as a paired phone sees it: only what [`Self::remote_profile`] accepts,
+    /// without paths, hashes, diagnostics or settings.
+    pub(crate) fn harnesses_list_remote(&self) -> HarnessesListResult {
+        let settings = self.settings();
+        let accepted = |spec: &str| self.remote_profile(spec, &settings, None, None).ok();
+        let full = self.harnesses_list();
+        let packages = full
+            .packages
+            .into_iter()
+            .filter(|p| p.active && p.has_turn && p.diagnostics.is_none())
+            .filter(|p| accepted(&p.name).is_some())
+            .map(|p| HarnessPackage {
+                path: None,
+                hash: None,
+                closure_hash: None,
+                diagnostics: None,
+                offered: false,
+                ..p
+            })
+            .collect();
+        let profiles = full
+            .profiles
+            .into_iter()
+            .filter_map(|p| {
+                let package = accepted(&p.name)?;
+                Some(HarnessProfile {
+                    // The profile's own words may name a file.
+                    harness: format!("ratio:{package}"),
+                    settings: Vec::new(),
+                    ..p
+                })
+            })
+            .collect();
+        let select = match accepted(&full.select) {
+            Some(_) => full.select,
+            None => "native".into(),
+        };
+        HarnessesListResult {
+            packages,
+            profiles,
+            enabled: full.enabled,
+            select,
+        }
     }
 
     /// Resolves a selection against `settings` (the user's, narrowed by the environment's):

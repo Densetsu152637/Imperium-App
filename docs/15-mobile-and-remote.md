@@ -91,7 +91,8 @@ these four actions wait for the phone to be unlocked.
 default stays `read,approve`, and a device paired before keeps it. `interact` is paired by the QR
 link only (no numeric code is made) and adds `session.send` (no attachments, budget confirmation or
 reference expansion), `session.answer`, `session.control` with `stop` or `resume`, and
-`session.create` with `environment_id` alone, never for an environment whose own permissions allow
+`session.create` with `environment_id` and optionally a `profile` this computer accepts
+(`profile.remote`, listed for it by `harnesses.list`), never for an environment whose own permissions allow
 more. A session that reaches further than a plain one stays read-only, and `interact` approves no
 tool call. With the app lock on, each of these waits for the phone to be unlocked.
 

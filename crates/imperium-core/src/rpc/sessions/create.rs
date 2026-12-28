@@ -67,6 +67,16 @@ impl Connection {
         mut params: SessionCreateParams,
     ) -> Result<(SessionCreateResult, broadcast::Receiver<AgentEvent>), ErrorObject> {
         let envelope_root = self.bind_approved_envelope(&mut params)?;
+        // A phone's `native` names no profile: it must not lift what the session would have
+        // without one.
+        if self.allowed.is_some()
+            && params
+                .harness
+                .as_deref()
+                .is_some_and(|spec| spec.trim() == "native")
+        {
+            params.harness = None;
+        }
         let target = self.session_create_target(&params)?;
         self.refuse_unmet_strict_worktree(&params, target.as_ref())?;
         let model = params.model.as_deref();
@@ -212,13 +222,6 @@ impl Connection {
         if params.mode.is_some() {
             self.user_only("select a session's mode")?;
         }
-        if params
-            .harness
-            .as_deref()
-            .is_some_and(|spec| spec.trim() != "native")
-        {
-            self.user_only("select a session's harness")?;
-        }
         if params.permission_envelope.is_some() {
             self.user_only("grant a session permission envelope")?;
         }
@@ -241,6 +244,13 @@ impl Connection {
                 "start a session in an environment whose own permissions allow more",
             )?;
         }
+        if let Some(spec) = params
+            .harness
+            .as_deref()
+            .filter(|spec| spec.trim() != "native")
+        {
+            self.profile_gate(spec, params, target.as_ref())?;
+        }
         if let Some(envelope) = &params.permission_envelope {
             if target.as_ref().is_some_and(|env| env.runtime.is_remote()) {
                 return Err(ErrorObject::new(
@@ -252,6 +262,38 @@ impl Connection {
                 .map_err(|why| ErrorObject::new(codes::INVALID_PARAMS, why))?;
         }
         Ok(target)
+    }
+
+    /// Who may choose a session's profile: the user's own process any one; a paired phone that
+    /// may create sessions, and a client of the remote TLS listener or of a server, one this
+    /// computer accepts (`profile.remote`); nobody else.
+    fn profile_gate(
+        &self,
+        spec: &str,
+        params: &SessionCreateParams,
+        target: Option<&EnvironmentInfo>,
+    ) -> Result<(), ErrorObject> {
+        let Err(refused) = self.user_only("select a session's harness") else {
+            return Ok(());
+        };
+        let may_choose = match &self.allowed {
+            Some(methods) => methods.contains(&SessionCreate::NAME),
+            None => self.remote_tls || self.on_server(),
+        };
+        if !may_choose {
+            return Err(refused);
+        }
+        // Judged as the session will select it: in its environment, with its project.
+        let environment = target.map(|env| env.id.as_str());
+        let settings = self.state.environment_settings(environment).settings;
+        let project = target
+            .and_then(|env| env.folders.first())
+            .or(params.project_dir.as_ref())
+            .map(Path::new);
+        self.state
+            .remote_profile(spec, &settings, project, environment)
+            .map(|_| ())
+            .map_err(forbidden)
     }
 
     /// `worktree_strict`: what would keep the requested worktree from being made is found
