@@ -49,6 +49,8 @@ fn main() {
             "browser_pane",
             "browser_cookies_opt_out",
             "browser_clear_data",
+            "browser_cookie_sources",
+            "browser_cookie_import",
             "terminal_open",
             "terminal_attach",
             "terminal_detach",

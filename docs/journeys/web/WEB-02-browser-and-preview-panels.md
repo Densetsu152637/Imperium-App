@@ -17,6 +17,7 @@ Steps
 | 7 | Preview panel | Panel "Preview" | "No preview yet" with tool name `preview_open`; field "Preview address" (placeholder <http://localhost:5173>) and "Show" are fully visible on one row when the panel is in view, including at 860x700. When you Tab to the address or Show in a crowded rail, the rail moves just enough to show the full row. "Reload the preview" button; "Live preview" title when active |
 | 8 | Show a local app | Type the address, "Show" | The page appears inside the panel |
 | 9 | Files preview | Open a Markdown or image file in Files (WT/SHL) | Preview of the rendered file; remote images are not loaded ("Remote image not loaded: <name> (<host>)" with "Open in browser"); links ask first (dialog "Open this address?" with Address, Host, Link text; "Open in browser" / Cancel) |
+| 10 | Bring a sign-in over | Browser panel "Cookies" -> "Import from another browser…", pick a browser and profile, type a site, "Look", then "Import N cookies" (the walk uses a throwaway source profile and a test site only) | Dialog "Import cookies" lists the profiles; the preview shows site, cookies to import, left out and "Goes to" (the shared profile says every session sees it, with a choice of the session's own); nothing is imported before the button; then "Imported N cookies for <site>." and a session notice |
 
 Success criteria
 
@@ -31,11 +32,15 @@ Edge and error branches
 | 8 | Invalid address in a crowded rail | The address stays visible and focused alongside the wrapped error. For a long error, Tab to its text and scroll to read the rest. |
 | 9 | Unsafe HTML in Markdown | Sanitised; no scripts run |
 | any | Headless browser on | Page is rendered as screenshots or a remote view (record fidelity) |
+| 10 | No supported browser profile | "No Chrome, Chromium, Edge, Brave or Firefox profile with cookies was found on this computer." |
+| 10 | The source browser seals its cookies | The dialog names the browser, says how many are left out and to sign in here by hand; with all of them sealed there is no import button |
+| 10 | Cookies are off for the session, or the preview is old or used | A message in the dialog; look again |
 
 Accessibility per step
 | Step | Keyboard only | Screen reader announcement | Contrast | Focus |
 | 1-6 | Toolbar buttons labelled Back/Forward/Reload; address field labelled | read | n/a | after Take over, focus enters the page; Esc/Tab out documented (verify) |
 | 3 | Banner is a status | read | warn text 4.5:1 | n/a |
+| 10 | Menu, radios, site field, Look (Enter), checkbox and Import by keyboard | dialog "Import cookies"; the preview is a status | warn text 4.5:1 | stays in the dialog; returns to the menu on close |
 
 Variants
 
@@ -43,6 +48,7 @@ Variants
 
 What changed
 
+- 2026-12-28 BR/11.s/b: step 10, importing one site's cookies from another browser. Scenario `browser-takeover` (cookie-import). Not yet walked.
 - 2026-12-27 BR/7: while the panel is on screen the active tab moves live (no interaction needed); a hidden window or closed panel stops it. Scenario `browser-takeover`. Not yet walked.
 - 2026-12-27 BR/5a-1: Settings -> Web and browser lists saved browser sites, each with Remove (the site asks again). Not yet walked.
 - 2026-12-27 BR/8: the panel's "Cookies" menu lists the sites that have a cookie (names only, after the user takes over or acts), opts the session out of saved sign-ins, and clears browsing data after a confirmation. Scenario `browser-shared-indicator` not yet written; not yet walked.

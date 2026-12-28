@@ -227,3 +227,31 @@
   max-width: 100%;
   white-space: normal;
 }
+
+/* The cookie import dialog: its profiles one under another, and the preview as a short list. */
+.cookie-import fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.cookie-import form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.cookie-import dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.25rem 0.75rem;
+}
+
+.cookie-import dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
