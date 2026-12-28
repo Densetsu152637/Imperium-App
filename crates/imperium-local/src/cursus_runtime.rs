@@ -45,7 +45,7 @@ use crate::caller::Verdict;
 /// changes this line.
 macro_rules! runtime_command {
     () => {
-        "imperium runtime ncm"
+        "imperium runtime cursus"
     };
 }
 pub(crate) use runtime_command;
