@@ -156,6 +156,35 @@ mod help_snapshot {
     }
 }
 
+/// The test that writes `snapshots/help.txt` runs on Linux only, so a command added elsewhere can
+/// miss from it. This one runs everywhere and names each command the checked-in file lacks.
+#[cfg(test)]
+mod help_snapshot_covers_commands {
+    use clap::CommandFactory;
+
+    use crate::cli::Cli;
+
+    fn missing(command: &clap::Command, snapshot: &str, out: &mut Vec<String>) {
+        let name = command.get_bin_name().unwrap_or_else(|| command.get_name());
+        let header = format!("===== {name} =====");
+        if !snapshot.lines().any(|line| line == header) {
+            out.push(name.to_owned());
+        }
+        for subcommand in command.get_subcommands() {
+            missing(subcommand, snapshot, out);
+        }
+    }
+
+    #[test]
+    fn help_snapshot_has_every_command() {
+        let mut root = Cli::command();
+        root.build();
+        let mut out = Vec::new();
+        missing(&root, include_str!("../snapshots/help.txt"), &mut out);
+        assert!(out.is_empty(), "help.txt has no {out:?}");
+    }
+}
+
 /// `imperium remote add` takes the remote's token from standard input only: no argument carries
 /// one, so it is never in the process list.
 #[cfg(test)]
