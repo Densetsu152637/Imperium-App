@@ -19,7 +19,8 @@ async function openSettings(page: Page, pane: string): Promise<Locator> {
 }
 
 const box = async (locator: Locator) => (await locator.boundingBox())!;
-const rowOf = (settings: Locator, name: string) => settings.locator(".settings-row").filter({ has: settings.getByRole("switch", { name, exact: true }) });
+// `has` is looked up inside each row, so it starts at the page: one that starts at the dialog finds no row.
+const rowOf = (settings: Locator, name: string) => settings.locator(".settings-row").filter({ has: settings.page().getByRole("switch", { name, exact: true }) });
 const sideways = (settings: Locator) => settings.locator(".dialog-body").evaluate((body) => body.scrollWidth - body.clientWidth);
 
 test("a switch is on its label's line and a row is at most 56 px", async ({ page }) => {
@@ -66,7 +67,7 @@ test("a cut description is read whole with More, by keyboard, and describes the 
   const settings = await openSettings(page, "Appearance");
   const slider = settings.getByRole("slider", { name: "Window transparency" });
   await expect(slider).toHaveAccessibleDescription(/elsewhere the window stays solid\.$/);
-  const row = settings.locator(".settings-row").filter({ has: slider });
+  const row = settings.locator(".settings-row").filter({ has: page.getByRole("slider", { name: "Window transparency" }) });
   await page.setViewportSize({ width: 600, height: 800 });
   const more = row.getByRole("button", { name: "More" });
   await expect(more).toHaveAttribute("aria-expanded", "false");
@@ -93,8 +94,9 @@ for (const [density, uiScale] of [["compact", 0.8], ["spacious", 1.5]] as const)
       const { x, y, width, height } = await box(control);
       const centre = { x: x + width / 2, y: y + height / 2 };
       for (const offset of [-11.5, 11.5]) {
-        const hit = await control.evaluate((node, point) => document.elementFromPoint(point.x, point.y) === node, { x: centre.x, y: centre.y + offset });
-        expect(hit).toBe(true);
+        // Polled: while the dialog's page fades in (a view transition), a point hits no element of the page.
+        const hit = () => control.evaluate((node, point) => document.elementFromPoint(point.x, point.y) === node, { x: centre.x, y: centre.y + offset });
+        await expect.poll(hit).toBe(true);
       }
       expect(await sideways(settings)).toBeLessThanOrEqual(0);
     });
