@@ -2,6 +2,7 @@
 // above the composer says, what a change sends, and where focus goes after a drop. Pure, so the
 // rules are tested without a window (test/requests.test.ts).
 
+import type { DaemonClient } from "@imperium/client";
 import type {
   SessionRequest,
   SessionRequestListResult,
@@ -52,7 +53,7 @@ export const requestParams = (sessionId: string, change: RequestChange): Session
  */
 export const changeRequest = (
   summary: Pick<SessionSummary, "reaches_further">,
-  webview: Caller,
+  webview: Pick<DaemonClient, "call" | "daemon">,
   sessionId: string,
   change: RequestChange,
   own: Caller = wideningCaller(webview),
