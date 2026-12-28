@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Start creating | Projects panel "New environment" button (or Ctrl+K "New environment"; Ctrl+Shift+E opens the panel) | Window with nav group "New environment" and sections General, Folders & runtime, Agents (no Memory, Configuration file or Danger zone yet); footer buttons Cancel and Create (disabled while Name is empty) |
+| 1 | Start creating | Projects panel "New environment" button (or Ctrl+K "New environment"; Ctrl+Shift+E opens the panel) | Window with nav group "New environment" and sections General, Folders & runtime, Sessions, Agents, Permissions (no Memory, Configuration file or Danger zone yet); footer buttons Cancel and Create (disabled while Name is empty) |
 | 2 | Name it | Field "Name" (placeholder "Environment name"; hint "Shown in the Projects panel and wherever the environment is picked.") | Create enables |
 | 3 | Pick colour and icon | Radio group "Colour" (the 14 named colours of Appearance), search box "Search icons", radio group "Icon" (glyph names) | Preview tile updates; the chosen colour/glyph is marked selected |
 | 4 | Choose a pet | Select "Pet": "Nursery default" or an installed pet | The Nursery shows it for this environment (when the Nursery mod is on) |

@@ -12,7 +12,7 @@ Steps
 | 2 | Read the warning | Read | "Removes the environment and its settings. Its folders on disk are untouched. Worktrees made for its sessions are removed unless they hold work." |
 | 3 | Confirm | Button "Delete environment" (title "Delete environment (your folders are untouched)") then the confirm group "Confirm delete": "Delete" / "Keep" | After Delete the window closes and Scratch is gone from Environments; its sessions are archived or removed per the dialog text (record which) |
 | 4 | Keep | Choose "Keep" instead | Nothing changes |
-| 5 | Open Home's editor | Edit Home | Sections General, Folders & runtime, Agents, Memory..., Permissions; no "Danger zone"; folders text "Home has no project folders: its sessions work in their own scratch folders. Add a folder only to open a project to them." |
+| 5 | Open Home's editor | Edit Home | Sections General, Folders & runtime, Sessions, Agents, Memory..., Permissions; no "Danger zone"; folders text "Home has no project folders: its sessions work in their own scratch folders. Add a folder only to open a project to them." |
 | 6 | New session in Home | New session with Home | Subfolder and Read-only controls absent; Environment select describes Home "Built in: web files and connectors" |
 
 Success criteria
