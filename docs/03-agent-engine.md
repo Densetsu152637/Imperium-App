@@ -1810,16 +1810,28 @@ files that talk to a server. Requests other programs send through the
   - Each request is compared with the kept entries themselves, those of every environment. Eight of
     their words in a row are left out, or a whole line or entry of at least three words and 20
     letters, however it is escaped, spaced or quoted: a memory read as a file, repeated in a
-    subagent's brief or put into a tool call. A notice says so. What the user typed is sent as
-    typed; after the daemon restarts, a kept text quoted in an earlier message is left out.
-- **Limits.** What a model wrote about a memory in its own words (a reply, a subagent's report) is
-  sent, and so are parts of a memory shorter than the above, translations, and text inside images.
+    subagent's brief or put into a tool call. A notice names the memory, once per session. A memory
+    that quotes code or a licence therefore leaves that text out of files too: shorten such an
+    entry, or take its mark off. What the user typed is sent as typed; after the daemon restarts, a
+    kept text quoted in an earlier message is left out. The entries are read again when one of their
+    files changes. When an environment's `Memory.md` cannot be read, no request is sent, and the
+    error names it.
+- A tool call that would write the place of left-out memory into a file, a command, a memory, a
+  harness or another program's tool is refused, so the user's own text is not written over.
+- **Limits.** Sent or not covered:
+  - what a model wrote about a memory in its own words (a reply, a subagent's report), and the
+    reply of a harness that uses only local models, except where it repeats the memory's text;
+  - parts of a memory shorter than the above, translations, and text inside images;
+  - the descriptions of the tools a request offers, which are not compared with memory;
+  - a session handed over to another computer: that computer does not know the entries kept here,
+    so its own requests are not compared with them. The marks go along and still count there.
 - A Ratio harness that can call a hosted model gets no memory the user keeps here: `memory.read`
   refuses it, `memory.search`, `memory.recall`, `memory.index` and `memory.environment` leave it out
   with a notice, and the agent's own memory tools do the same for it. With `ratio.secrets.enabled`
   the first three give it as a labelled value instead, which reaches no hosted model.
-- `imperium mcp-serve` leaves the same marked parts out of the tool log and transcript it gives the
-  program that drives a session.
+- `imperium mcp-serve` leaves the same marked parts, and the names in those notices, out of what it
+  gives the program that drives a session: tool results, the tool log and the transcript.
+- A reply read aloud by a hosted speech service goes through the same filter.
 - The stored conversation is not changed.
 - Each send is recorded beside the session's journal (provider, model, first and last time, event
   range). The record survives a restart, a branch inherits it, and it is deleted with the session.
