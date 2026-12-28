@@ -1,7 +1,7 @@
 // Reads the history of CI runs through `gh` (read only) and parses job logs. Shared by
 // base-faults.mjs and red-runs.mjs. Answers are cached in the directory given with --cache, so a
 // second report over the same window reads the same records.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -51,15 +51,42 @@ export function runJobs({ repo, run, cache }) {
       '.jobs[] | {id, name, conclusion, run_attempt, started_at, completed_at, steps: [.steps[]? | {name, conclusion}]} | @json'])));
 }
 
-// The log of a job's failed steps; empty when GitHub has none (a job that never ran a step).
-export function jobLog({ repo, job, cache }) {
-  return cached(cache, `log-${job}.txt`, () => {
-    try {
-      return gh(['run', 'view', '--repo', repo, '--job', String(job), '--log-failed']);
-    } catch {
-      return '';
+// The log of a job's failed steps. Empty when GitHub has none (a job that never ran a step), null
+// when it could not be read (rate limit, network, run still in progress); the caller counts both.
+// Neither is cached, so a later report asks again.
+export function jobLog({ repo, job, cache, read = gh }) {
+  const file = cache && path.join(cache, `log-${job}.txt`);
+  if (file && fs.existsSync(file) && fs.statSync(file).size > 0) return fs.readFileSync(file, 'utf8');
+  let text;
+  try {
+    text = read(['run', 'view', '--repo', repo, '--job', String(job), '--log-failed']);
+  } catch (error) {
+    const said = String(error.stderr ?? error.message);
+    if (/log not found|HTTP 410/i.test(said)) return '';
+    console.error(`log of job ${job} not read: ${said.trim().split('\n')[0]}`);
+    return null;
+  }
+  if (file && text) {
+    fs.mkdirSync(cache, { recursive: true });
+    fs.writeFileSync(file, text);
+  }
+  return text;
+}
+
+// Whether `older` is an ancestor of `newer`. git answers only with 0 or 1; any other status (128:
+// a commit this clone lacks) is no answer, so the commits are fetched once and then it fails.
+export function isAncestor(older, newer, git = (...args) => spawnSync('git', args, { encoding: 'utf8' })) {
+  const ask = () => git('merge-base', '--is-ancestor', older, newer);
+  let done = ask();
+  if (done.status !== 0 && done.status !== 1) {
+    for (const sha of [older, newer]) {
+      if (git('cat-file', '-e', `${sha}^{commit}`).status !== 0) git('fetch', '--quiet', 'origin', sha);
     }
-  });
+    done = ask();
+  }
+  if (done.status === 0 || done.status === 1) return done.status === 0;
+  const missing = [older, newer].filter((sha) => git('cat-file', '-e', `${sha}^{commit}`).status !== 0);
+  throw new Error(`cannot compare ${older} with ${newer}${missing.length ? `: ${missing.join(', ')} is not in this clone, fetch it first` : `: git exited ${done.status}`}`);
 }
 
 export function annotations({ repo, job, cache }) {

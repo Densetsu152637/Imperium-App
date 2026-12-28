@@ -3,12 +3,13 @@
 // the base branch"). A failure is keyed by check, diagnostic code or test id, path and normalised
 // span text, never by the base tree; a key seen on two or more unrelated branches is a base fault.
 //   node scripts/ci/base-faults.mjs --since 2026-12-23 --until 2026-12-27 [--repo owner/name]
-//     [--cache <dir>] [--open] [--fix <sha>] [--fix-green <ISO time>] [--json]
+//     [--cache <dir>] [--open] [--fix <sha>] [--fix-green <ISO time>] [--fix-merged <ISO time>] [--json]
 // --open: only branches with an open pull request. --fix: list the open pull request branches that
 // lack that commit. --fix-green: when the fix first passed CI; runs started after it are counted.
-import { spawnSync } from 'node:child_process';
+// --fix-merged: when the fix reached the base branches update from; only runs started after that
+// could the procedure have avoided.
 import { pathToFileURL } from 'node:url';
-import { ciRuns, diagnostics, gh, jobLog, keyOf, options, runJobs } from './run-history.mjs';
+import { ciRuns, diagnostics, gh, isAncestor, jobLog, keyOf, options, runJobs } from './run-history.mjs';
 
 const BASES = /^(experimental|main|release\/.*|train\/.*)$/;
 
@@ -71,17 +72,23 @@ export function baseFaults(failures, isAncestor = () => false) {
   }).sort((a, b) => b.unrelated - a.unrelated || a.fault.localeCompare(b.fault));
 }
 
-// Red runs that started after the fix was green, and those of them the procedure avoids: the ones
-// whose head lacked the fix, which an update before the push would have carried to it.
-export function avoided(fault, fixGreen, containsFix) {
-  const after = fault.runs.filter((r) => r.started > fixGreen);
-  return { runs: fault.runs.length, afterFix: after.length, avoidable: after.filter((r) => !containsFix(r.sha)).length };
+// Red runs of a fault: those started after the fix was first green, and those the procedure could
+// have avoided. Writers update only from a base that has the fix, so an avoidable run is one of a
+// branch other than a base, started after the fix was merged, whose head lacked it. `ifMergedAtGreen`
+// is the same count had the fix been merged the moment it was green.
+export function avoided(fault, { green, merged }, containsFix) {
+  const lacking = (since) => fault.runs.filter((r) => r.started > since && !BASES.test(r.branch) && !containsFix(r.sha)).length;
+  return {
+    runs: fault.runs.length,
+    ...(green ? { afterGreen: fault.runs.filter((r) => r.started > green).length, ifMergedAtGreen: lacking(green) } : {}),
+    ...(merged ? { avoidable: lacking(merged) } : {}),
+  };
 }
 
 const asked = new Map();
 function ancestor(older, newer) {
   const pair = `${older} ${newer}`;
-  if (!asked.has(pair)) asked.set(pair, spawnSync('git', ['merge-base', '--is-ancestor', older, newer]).status === 0);
+  if (!asked.has(pair)) asked.set(pair, isAncestor(older, newer));
   return asked.get(pair);
 }
 
@@ -97,13 +104,16 @@ function main(argv) {
     : [];
   const failures = [];
   let unkeyed = 0;
+  let unread = 0;
   for (const run of ciRuns({ repo, since: opt.since, until: opt.until, cache })) {
     if (run.conclusion === 'success' || run.conclusion === 'skipped') continue;
     if (opt.open && !open.some((pr) => pr.headRefName === run.head_branch)) continue;
     for (const job of runJobs({ repo, run: run.id, cache })) {
       if (job.conclusion !== 'failure' || job.name.startsWith('CI gate')) continue;
-      const found = diagnostics(jobLog({ repo, job: job.id, cache }));
-      if (!found.length) unkeyed++;
+      const log = jobLog({ repo, job: job.id, cache });
+      if (!log) unread++;
+      const found = diagnostics(log ?? '');
+      if (log && !found.length) unkeyed++;
       for (const d of found) {
         failures.push({ run: run.id, branch: run.head_branch, sha: run.head_sha, started: run.created_at, key: keyOf(d), ...d });
       }
@@ -111,18 +121,22 @@ function main(argv) {
   }
   const faults = baseFaults(failures, ancestor).map((fault) => ({
     ...fault,
-    ...(opt['fix-green'] ? { counts: avoided(fault, opt['fix-green'], (sha) => opt.fix && ancestor(opt.fix, sha)) } : {}),
+    ...(opt['fix-green'] || opt['fix-merged']
+      ? { counts: avoided(fault, { green: opt['fix-green'], merged: opt['fix-merged'] }, (sha) => Boolean(opt.fix) && ancestor(opt.fix, sha)) }
+      : {}),
   }));
   const lacking = opt.fix ? open.filter((pr) => !BASES.test(pr.headRefName) && !ancestor(opt.fix, pr.headRefOid)) : [];
   if (opt.json) {
-    console.log(JSON.stringify({ faults, unkeyed, lacking }, null, 2));
+    console.log(JSON.stringify({ faults, unkeyed, unread, lacking }, null, 2));
     return;
   }
-  console.log(`${faults.length} base fault(s); ${unkeyed} failed job(s) name no diagnostic or test.`);
+  console.log(`${faults.length} base fault(s); ${unkeyed} failed job(s) name no diagnostic or test; ${unread} job log(s) could not be read.`);
   for (const fault of faults) {
     console.log(`\n${fault.fault}\n  ${fault.branches.length} branches (${fault.unrelated} unrelated), ${fault.runs.length} red runs, ${fault.keys.length} key(s)`);
     console.log(`  ${fault.branches.join(', ')}`);
-    if (fault.counts) console.log(`  started after the fix was green: ${fault.counts.afterFix}; avoidable: ${fault.counts.avoidable}`);
+    const { afterGreen, ifMergedAtGreen, avoidable } = fault.counts ?? {};
+    if (afterGreen !== undefined) console.log(`  started after the fix was first green: ${afterGreen}; avoidable had it been merged then: ${ifMergedAtGreen}`);
+    if (avoidable !== undefined) console.log(`  avoidable (started after the fix was merged, without it): ${avoidable}`);
   }
   if (opt.fix) {
     console.log(`\nOpen branches without ${opt.fix} (their writer updates them before the next push):`);

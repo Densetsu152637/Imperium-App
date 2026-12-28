@@ -1,8 +1,12 @@
 // node --test scripts/ci/base-faults.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { avoided, baseFaults } from './base-faults.mjs';
-import { diagnostics, keyOf, options } from './run-history.mjs';
+import { diagnostics, isAncestor, jobLog, keyOf, options } from './run-history.mjs';
 
 const clippy = (prefix, file, line) => [
   `${prefix}error: unnecessary closure used with \`bool::then\``,
@@ -54,9 +58,43 @@ test('one branch, stacked branches, base branches and two different places are n
   assert.deepEqual(baseFaults([failure(1, 'node/a', 's1'), failure(2, 'node/b', 's2', 'b.rs')]), []);
 });
 
-test('avoidable runs started after the fix was green and lack it', () => {
-  const [fault] = baseFaults([failure(1, 'node/a', 's1'), failure(2, 'node/b', 's2'), failure(3, 'node/c', 's3')]);
-  assert.deepEqual(avoided(fault, '2026-12-25T01:30:00Z', (sha) => sha === 's3'), { runs: 3, afterFix: 2, avoidable: 1 });
+test('avoidable runs started after the fix was merged, lack it and are not the base', () => {
+  const [fault] = baseFaults([failure(1, 'node/a', 's1'), failure(2, 'node/b', 's2'), failure(3, 'node/c', 's3'), failure(4, 'experimental', 's4')]);
+  const times = { green: '2026-12-25T01:30:00Z', merged: '2026-12-25T02:30:00Z' };
+  assert.deepEqual(avoided(fault, times, (sha) => sha === 's2'), { runs: 4, afterGreen: 3, ifMergedAtGreen: 1, avoidable: 1 });
+  assert.equal(avoided(fault, { ...times, merged: '2026-12-25T09:00:00Z' }, () => false).avoidable, 0);
+});
+
+test('a commit this clone lacks is fetched, and then an error, never "not an ancestor"', () => {
+  const calls = [];
+  const git = (...args) => {
+    calls.push(args.join(' '));
+    return args[0] === 'merge-base' ? { status: 128 } : { status: args[2]?.startsWith('gone') ? 1 : 0 };
+  };
+  assert.throws(() => isAncestor('here', 'gone', git), /gone is not in this clone/);
+  assert.ok(calls.includes('fetch --quiet origin gone'));
+  assert.ok(!calls.includes('fetch --quiet origin here'));
+  // Real git answers 128 for an unknown commit.
+  const real = (...args) => (args[0] === 'fetch' ? { status: 1 } : spawnSync('git', args, { encoding: 'utf8' }));
+  assert.throws(() => isAncestor('HEAD', '0123456789012345678901234567890123456789', real), /is not in this clone/);
+  assert.equal(isAncestor('HEAD', 'HEAD', real), true);
+});
+
+test('only a log that was read is cached', () => {
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'joblog-'));
+  const fails = (stderr) => () => { throw Object.assign(new Error('gh'), { stderr }); };
+  const of = (read) => jobLog({ repo: 'o/r', job: 7, cache, read });
+  try {
+    assert.equal(of(fails('HTTP 403: rate limit exceeded')), null);
+    assert.equal(of(fails('failed to get run log: log not found')), '');
+    assert.equal(of(() => ''), '');
+    assert.deepEqual(fs.readdirSync(cache), []);
+    fs.writeFileSync(path.join(cache, 'log-7.txt'), '');
+    assert.equal(of(() => 'text'), 'text');
+    assert.equal(of(fails('offline')), 'text');
+  } finally {
+    fs.rmSync(cache, { recursive: true, force: true });
+  }
 });
 
 test('options take values and flags', () => {

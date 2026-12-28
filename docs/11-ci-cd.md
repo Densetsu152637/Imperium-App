@@ -318,7 +318,8 @@ timed yet. It builds for hours, so run it only on an otherwise idle computer:
 3. `node scripts/measure-local-verify.mjs run --work <dir> --out <results.json>`, with `<dir>` a
    scratch folder on the repository's disk (it holds the worktrees and build folders, which are
    removed afterwards). `--only edit`, `full`, `incremental` or `parallel` runs one group and adds
-   to the same file; `list` shows the rows.
+   to the same file, replacing the rows of a case run again and keeping the higher peak; a file of
+   another commit or toolchain is refused. `list` shows the rows.
 4. `node scripts/measure-local-verify.mjs report <results.json>` gives the table with each row's
    command, the toolchain, peak committed memory and the go rule.
 
@@ -372,14 +373,26 @@ fixes forward; the dependency bump the branch is named for does not touch them. 
 
 The runs of 1 to 28 December, classified: [docs/ci/red-trains.md](ci/red-trains.md).
 
-**No local pre-flight before a train push.** The question was whether running
+**A local pre-flight before a train push: not decided against.** The question was whether running
 `scripts/check-rust.sh` on the merged head before each train push would save red trains. The rule,
 fixed before counting, was to drop it if fewer than a third of the red train runs had every failing
-check reproducible on the maintainer's Windows computer. Of the failed runs of 1 to 28 December, 7
-of 48 did (15%), and 7 of 41 (17%) with macOS legs left out, both upper bounds; 59 of 100 failing
-tests failed on the Windows leg. It is recorded as not worth it: no pre-flight receipts, no
-register of failures of that computer and no bisecting tool were built. Count again with
-`red-runs.mjs` if the Linux-only jobs stop making up most red runs.
+check reproducible on the maintainer's Windows computer. `red-runs.mjs` answers yes, no or unknown
+for each failing check: no needs a reason (macOS, infrastructure, a time limit, a job tied to Linux,
+or a Windows leg of the same job that passed), and a failure nobody parsed is unknown. Of the failed
+runs of 1 to 28 December:
+
+| Runs counted | Every check yes | Upper bound (unknown counted as yes) |
+| --- | --- | --- |
+| all 48 | 13 (27%) | 14 (29%) |
+| 41 with macOS legs left out | 16 (39%) | 19 (46%) |
+
+macOS legs do not block a merge or release, so the second row is the one that counts, and it is over
+a third: the rule does not drop the pre-flight. Two limits of the figure. "Yes" is itself an upper
+bound: `web-e2e` is taken to fail the same way on Windows (Playwright against a fake daemon) and was
+not run there, and the same holds for every Windows leg. And the rule counts every check, whereas
+`check-rust.sh` alone covers the `rust` and `lint` legs: only 3 of the 41 runs (7%) failed in
+nothing else. 59 of 100 failing tests failed on the Windows leg. No pre-flight receipts, register of
+failures of that computer or bisecting tool has been built.
 
 ### A fault of the base branch
 
@@ -394,16 +407,22 @@ For a base fault:
 
 1. Start no fix round on a branch for it.
 2. Fix it once, in its own pull request into the base.
-3. Once that is green and merged, run the script again with `--fix <merge commit>` to list the open
-   branches that lack the fix.
+3. Merge it as soon as it is green, ahead of other work: no branch can take the fix before that.
+   Then `git fetch origin` and run the script again with `--fix <merge commit>` to list the open
+   branches that lack the fix. A commit the clone lacks is fetched; if that fails the script stops
+   and names it.
 4. Each branch's own writer updates that branch (merge or rebase of the base) before its next push.
    No second writer commits into a branch an agent is editing.
 
 Replay on 23 to 27 December (`--since 2026-12-23 --until 2026-12-27 --fix
-61b8bc63b50d87da74f736c63ea039f5f4e87a1f --fix-green 2026-12-26T03:17:21Z`):
-`unnecessary_lazy_evaluations` is one fault on 18 branches (the fix's own branch included), with 39
-red runs; 28 of them started after the fix was first green on its pull request, and all 28 lacked
-it, so the procedure would have avoided 28.
+61b8bc63b50d87da74f736c63ea039f5f4e87a1f --fix-green 2026-12-26T03:17:21Z --fix-merged
+2026-12-26T17:43:48Z`): `unnecessary_lazy_evaluations` is one fault on 18 branches (the fix's own
+branch included), with 39 red runs, 28 of them started after the fix was first green on its pull
+request. **As the incident happened the procedure would have avoided none**: the fix was merged into
+`release/0.2.549` at 17:43 UTC, after the last of those runs. Had it been merged the moment it was
+green, up to 27 of the 28 could have been avoided (the other is a run of `experimental` itself, which
+no branch update reaches), and only if every writer had updated before its next push. Hence step 3:
+merge the fix at once.
 
 ### Post-merge checks and where a failure shows
 

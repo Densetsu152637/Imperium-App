@@ -151,6 +151,22 @@ async function step(commands, options) {
   };
 }
 
+// The results file across invocations: only one commit and toolchain, the rows of a case that is
+// run again replaced, the peak memory kept.
+export function recorder(previous, head, toolchain) {
+  if (previous && (previous.head !== head || previous.toolchain !== toolchain)) {
+    throw new Error(`--out holds timings of ${previous.head} with ${previous.toolchain}, this run is ${head} with ${toolchain}: use another file`);
+  }
+  let results = previous?.results ?? [];
+  let peak = previous?.peakCommittedMiB ?? 0;
+  return {
+    replace: (id) => { results = results.filter((r) => r.id !== id); },
+    add: (row) => { results.push(row); },
+    sample: (mib) => { peak = Math.max(peak, Number(mib) || 0); },
+    data: () => ({ head, toolchain, peakCommittedMiB: peak, results }),
+  };
+}
+
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 
 async function run({ work, out, only }) {
@@ -160,12 +176,11 @@ async function run({ work, out, only }) {
     throw new Error('--work must be on the disk of the repository');
   }
   fs.mkdirSync(root, { recursive: true });
-  const results = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')).results : [];
   const head = git(repo, 'rev-parse', 'HEAD');
   const toolchain = execFileSync('rustc', ['-V'], { cwd: repo, encoding: 'utf8' }).trim();
-  let peak = 0;
-  const memory = setInterval(() => { peak = Math.max(peak, Number(committedMiB()) || 0); }, 15_000);
-  const save = () => fs.writeFileSync(out, JSON.stringify({ head, toolchain, peakCommittedMiB: peak, results }, null, 2));
+  const record = recorder(fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : null, head, toolchain);
+  const memory = setInterval(() => record.sample(committedMiB()), 15_000);
+  const save = () => fs.writeFileSync(out, JSON.stringify(record.data(), null, 2));
   const made = [];
   const checkout = (name) => {
     const dir = path.join(root, `wt-${name}`);
@@ -184,6 +199,7 @@ async function run({ work, out, only }) {
   try {
     for (const [index, item] of plan().entries()) {
       if (only && item.group !== only) continue;
+      record.replace(item.id);
       const { dir, env } = checkout(index);
       for (const [name, value] of Object.entries(item.env)) env[name] = value.replace('{work}', root);
       for (const next of item.steps) {
@@ -195,7 +211,7 @@ async function run({ work, out, only }) {
         if (next.ref) git(dir, 'checkout', '--quiet', '--detach', next.ref === 'HEAD' ? head : `${head}~1`);
         const done = await step(next.commands, { cwd: dir, env });
         if (next.measured) {
-          results.push({ id: item.id, ...done, commands: next.commands.map((c) => c.join(' ')), env: item.env });
+          record.add({ id: item.id, ...done, commands: next.commands.map((c) => c.join(' ')), env: item.env });
           save();
         }
       }
@@ -203,6 +219,7 @@ async function run({ work, out, only }) {
     }
     if (!only || only === 'parallel') {
       for (const item of PARALLEL) {
+        record.replace(item.id);
         const checkouts = Array.from({ length: item.checkouts }, (_, i) => checkout(`parallel-${i}`));
         const command = parallelCommand(item.jobs);
         for (const { dir, env } of checkouts) await step([command.concat('--no-run')], { cwd: dir, env });
@@ -210,7 +227,7 @@ async function run({ work, out, only }) {
         const runs = checkouts.flatMap(({ dir, env }) =>
           Array.from({ length: item.copies ?? 1 }, () => step([command], { cwd: dir, env })));
         const done = await Promise.all(runs);
-        results.push({
+        record.add({
           id: item.id, ok: done.every((d) => d.ok), agree: new Set(done.map((d) => d.ok)).size === 1,
           seconds: (Date.now() - started) / 1000, verdicts: done.map((d) => d.ok), commands: [command.join(' ')],
         });
