@@ -305,6 +305,14 @@ fn gateway(state: &DaemonState) -> Result<String, String> {
     Ok(imperium_cloud_client::origin(&url))
 }
 
+/// Whether `origin` names a host that can exist: `.invalid` is reserved and resolves nowhere, which
+/// is what the built-in host is while Imperium Cloud has no public address.
+fn is_public(origin: &str) -> bool {
+    let rest = origin.split_once("://").map_or(origin, |(_, rest)| rest);
+    let host = rest.split(['/', ':']).next().unwrap_or_default();
+    !host.trim_end_matches('.').ends_with(".invalid")
+}
+
 /// The HTTP client for the gateway: certificate verification on (the default), no redirects
 /// followed (a redirect could carry a request elsewhere), bounded waits.
 fn http() -> Result<reqwest::Client, String> {
@@ -476,6 +484,7 @@ pub(crate) fn status(state: &DaemonState) -> CloudStatusResult {
             .is_some(),
         limits: limits(state),
         notices: lock(&state.cloud().notices).clone(),
+        available: Some(gateway(state).is_ok_and(|origin| is_public(&origin))),
     }
 }
 
@@ -528,6 +537,7 @@ pub(crate) fn open_top_up(
     let url = match params.page {
         CloudPortalPage::TopUp => format!("{PORTAL_URL}/top-up"),
         CloudPortalPage::Subscribe => format!("{PORTAL_URL}/subscribe"),
+        CloudPortalPage::Account => format!("{PORTAL_URL}/account"),
     };
     let opened = match state.cloud().opener().open(&url) {
         Ok(()) => true,
@@ -646,6 +656,9 @@ pub(crate) async fn sign_in_start(
         ));
     }
     let origin = gateway(&state).map_err(invalid)?;
+    if !is_public(&origin) {
+        return Err(invalid("Imperium Cloud is not open yet"));
+    }
     let earlier: Vec<String> = lock(&state.cloud().sign_ins).keys().cloned().collect();
     abandon(&state, &earlier);
     let timeout = state.cloud().timing().sign_in;

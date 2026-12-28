@@ -3,4 +3,4 @@
 /**
  * Which page of the web portal to open.
  */
-export type CloudPortalPage = "top_up" | "subscribe";
+export type CloudPortalPage = "top_up" | "subscribe" | "account";

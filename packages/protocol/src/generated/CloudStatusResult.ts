@@ -29,4 +29,9 @@ limits: CloudLimits,
 /**
  * Security notices from the gateway, newest first.
  */
-notices: Array<CloudNotice>, };
+notices: Array<CloudNotice>, 
+/**
+ * Whether a sign-in can reach Imperium Cloud: `false` while the gateway this computer
+ * would use has no public address. Absent from an older daemon.
+ */
+available?: boolean, };
