@@ -13,7 +13,7 @@ use imperium_config::{HarnessMode, HarnessSettings, MemorySettings};
 use imperium_engine::{Session, SessionConfig, SessionMemory, SessionOptions};
 use imperium_memory::environment::EnvironmentMemory;
 use imperium_memory::{NewEntry, Scope, Store};
-use imperium_protocol::session::SessionEvent;
+use imperium_protocol::session::{ROOT_AGENT, SessionEvent};
 use imperium_script::{Call, FakeRunner, FakeStep, MontyObject, ScriptRunner};
 use imperium_tools::Workspace;
 use serde_json::{Value, json};
@@ -187,8 +187,10 @@ async fn run(
             match event.event {
                 SessionEvent::Notice { message } => notices.push(message),
                 SessionEvent::ToolFinished { output, .. } => results.push(output),
-                SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message, .. } => panic!("the turn failed: {message}"),
+                SessionEvent::TurnCompleted { .. } if event.agent_id == ROOT_AGENT => break,
+                SessionEvent::TurnFailed { message, .. } if event.agent_id == ROOT_AGENT => {
+                    panic!("the turn failed: {message}")
+                }
                 _ => {}
             }
         }
