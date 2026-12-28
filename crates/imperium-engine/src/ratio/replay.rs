@@ -24,7 +24,7 @@ use super::*;
 use ::ratio::frame::{Amounts, Caps, Card, Prices, Structured};
 use ::ratio::interp::EffectRequest;
 use ::ratio::tape::{
-    CacheDecision, Decision, Event, FitRec, RecordMode, RecordOptions, ReplayOptions,
+    CacheDecision, Decision, Event, FitRec, RecordMode, RecordOptions, ReplayOptions, Resolver,
     ResumeOptions, SelectRec, Tape, TapeHost, TapeSink,
 };
 use ::ratio::{CancelToken, Limits, Outcome};
@@ -85,6 +85,9 @@ pub async fn run_entry_durable(
 /// # Errors
 ///
 /// As [`run_entry_durable`], and a tape Ratio refuses, or a host with secrecy labels on.
+///
+/// A tool dispatch open at the cut is answered as failed, call by call; a daemon's own resume
+/// raises it instead.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_entry_resumed(
     host: &Arc<RatioHost>,
@@ -97,7 +100,8 @@ pub async fn run_entry_resumed(
     since_start: std::time::Duration,
     sink: Arc<dyn TapeSink>,
 ) -> Result<TurnOutcome, String> {
-    let taped = Taped::going_on(host, recorded, key, since_start, sink)?;
+    let onward = Arc::new(resume::Onward(Arc::clone(host)));
+    let taped = Taped::going_on(host, recorded, key, since_start, sink, onward)?;
     run_taped(host, program, input, limits, cancel, None, Some(taped)).await
 }
 
@@ -194,6 +198,7 @@ impl Taped {
             key,
             claimed.header.since_start(),
             Arc::new(resume::Discard),
+            Arc::new(resume::Interrupted),
         )
     }
 
@@ -204,6 +209,7 @@ impl Taped {
         key: [u8; 32],
         since_start: std::time::Duration,
         sink: Arc<dyn TapeSink>,
+        resolver: Arc<dyn Resolver>,
     ) -> Result<Taped, String> {
         // A tape from before the setting was turned on would be continued in clear.
         if live.secrecy.is_some() {
@@ -217,14 +223,8 @@ impl Taped {
             permute: None,
         };
         let inner: Arc<dyn Host> = Arc::clone(live) as Arc<dyn Host>;
-        let tape = TapeHost::resume(
-            inner,
-            recorded,
-            options,
-            sink,
-            Arc::new(resume::Interrupted),
-        )
-        .map_err(|e| e.to_string())?;
+        let tape = TapeHost::resume(inner, recorded, options, sink, resolver)
+            .map_err(|e| e.to_string())?;
         live.watch_asked();
         let (entries, redacted) = counted(recorded);
         Ok(Taped::Resumed(Arc::new(Replayer {
