@@ -368,6 +368,8 @@ listed; edit them in the file.
 | `limits.models.mode`, `limits.models.margin_mb` | `"warn"`, `2048` | Local model servers' own mode (`"enforce"`, `"warn"` or `"off"`) and the margin added to their cap, which is 1.5 times the planner's estimate plus the margin. It stays `warn` until the evidence in [resource caps](05-tools-and-isolation.md#moving-model-caps-to-enforce) exists |
 | `limits.watchdog.enabled`, `limits.watchdog.reserve_mb` | `true`, `"auto"` | The low-memory watchdog's switch and the free memory it keeps (8% of RAM, at least 2 GiB) |
 
+`sessions.requests` (on by default) keeps every request of your messages until it is settled; off records, adds and holds back nothing.
+
 Remote access through the relay has no setting: there are no `remote.*` relay keys. Its switch is a
 signed state file, turned on and off by `imperium phone away` (see [mobile](15-mobile-and-remote.md#remote-access-through-the-relay)).
 
