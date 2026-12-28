@@ -288,6 +288,8 @@ fn main() {
             browser_takeover::browser_pane,
             browser_takeover::browser_cookies_opt_out,
             browser_takeover::browser_clear_data,
+            browser_takeover::browser_cookie_sources,
+            browser_takeover::browser_cookie_import,
             terminal::terminal_open,
             terminal::terminal_attach,
             terminal::terminal_detach,
