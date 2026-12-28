@@ -34,8 +34,10 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime, WebviewWindow};
 use tokio::sync::Mutex;
 
-use crate::plugin_approval::{Guard, ask, connect, own_window};
-use crate::runtime_call::attached_daemon_is_local;
+use crate::plugin_approval::{Guard, ask, connect};
+use crate::runtime_call::{
+    NOT_PLAIN_ID, attached_daemon_is_local, plain_id, window_and_environment,
+};
 
 /// How long taking the browser over may take: the daemon may start the browser first.
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(150);
@@ -74,24 +76,17 @@ pub struct Takeover {
     pane: Mutex<Option<Client>>,
 }
 
-/// Whether `session` is a plain-text session id: 1 to 256 characters, none a control character.
-fn plain_id(session: &str) -> bool {
-    !session.is_empty() && session.chars().count() <= 256 && !session.chars().any(char::is_control)
-}
-
 /// The checks every call makes before anything is sent (steps 1 to 3).
 fn check(window: &str, guard: &Guard, session: &str) -> Result<(), String> {
-    if !own_window(window) {
-        return Err("the browser is driven only from the app's own windows".into());
-    }
-    if let Some(variable) = guard.refused() {
-        return Err(format!(
-            "{variable} is set in this app's environment, which could change what the app loads: \
-             start Imperium without it"
-        ));
+    if let Some(refused) = window_and_environment(
+        window,
+        guard,
+        "the browser is driven only from the app's own windows",
+    )? {
+        return Err(refused);
     }
     if !plain_id(session) {
-        return Err("the session id must be 1 to 256 characters of plain text".into());
+        return Err(NOT_PLAIN_ID.into());
     }
     Ok(())
 }
