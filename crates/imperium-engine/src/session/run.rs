@@ -122,6 +122,7 @@ pub(super) async fn run(
         settings: &settings,
         messages_path,
         latch: Latch::load(&shared),
+        resumed: settings.resume,
     };
     // A blocked turn is continued once its latch clears, also after a restart.
     held |= idle.latch.as_ref().is_some_and(|latch| latch.held);

@@ -557,6 +557,8 @@ impl DaemonState {
         // So does its creator's right to answer its requests.
         self.forget_caller_key(id);
         self.forget_release(id);
+        // The user's requests go with it.
+        self.remove_requests(id);
         // Files copied into its attachments folder go with it.
         let _ = std::fs::remove_dir_all(crate::attachments::store_dir(self.paths.data_dir(), id));
         let sessions = self.paths.data_dir().join("sessions");
@@ -1069,6 +1071,7 @@ impl DaemonState {
             created_at: created_at(&self.journal_path(session.id())),
             further_by_mode_only: self.further_by_mode_only(session.id()).then_some(true),
             reaches_further: self.session_reaches_further(session.id()),
+            open_requests: self.open_requests(session.id()),
             harness: Some(harness.clone()),
             mode: Some(harness.mode()),
             title: placement
@@ -1305,6 +1308,7 @@ impl DaemonState {
             let _ = std::fs::remove_file(imperium_engine::messages_path(&new_journal));
             let _ = std::fs::remove_file(state.meta_path(&new_id));
             state.forget_saved_results(&new_id);
+            state.remove_requests(&new_id);
         };
         let made = (|| -> Result<(), String> {
             // The tool results the new conversation points at: its messages when it is given
@@ -1325,6 +1329,7 @@ impl DaemonState {
                 &new_journal,
             )
             .map_err(|error| error.to_string())?;
+            self.copy_requests(id, &new_id);
             if let Some(messages) = messages {
                 let messages = match String::from_utf8(messages) {
                     Ok(text) => rewrite_results_prefix(&text, id, &new_id).into_bytes(),

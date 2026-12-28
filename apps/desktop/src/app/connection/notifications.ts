@@ -15,6 +15,7 @@ import type {
   ModelResidency,
   RuntimeInstallJob,
   SessionEventParams,
+  SessionRequestListResult,
   SessionSubscribeResult,
   SessionSummary,
 } from "@imperium/protocol";
@@ -25,6 +26,7 @@ import { downloadNotice, initiativeNotice, sessionNotice } from "../../shared/at
 import { failureNotice } from "../../shared/failureNotices";
 import { withdrawApproval } from "../../sessions/approvals";
 import { notify } from "../../shared/notify";
+import { openRequests } from "../../sessions/requests";
 import { sessionOptions } from "../migrateProjects";
 import type { ConnectionSinks } from "./sinks";
 
@@ -109,6 +111,16 @@ const sessionDeleted = (ctx: NotificationContext): NotificationHandler => (param
   ctx.setDeleting((asked) => (asked === session_id ? null : asked));
 };
 
+/** Keeps the session list's count of open requests as the daemon reports them. */
+const requestsChanged = (ctx: NotificationContext): NotificationHandler => (params) => {
+  const { session_id, items } = params as SessionRequestListResult;
+  ctx.setSessions((all) =>
+    all[session_id]
+      ? { ...all, [session_id]: { ...all[session_id], summary: { ...all[session_id].summary, open_requests: openRequests(items) } } }
+      : all,
+  );
+};
+
 /** Puts the daemon's summary on a session this window lists. */
 const takeSummary = (ctx: NotificationContext, summary: SessionSummary) =>
   ctx.setSessions((all) => (all[summary.session_id] ? { ...all, [summary.session_id]: { ...all[summary.session_id], summary } } : all));
@@ -186,6 +198,7 @@ export function notificationHandlers(ctx: NotificationContext): ReadonlyMap<stri
     ["environments.changed", environmentsChanged(ctx)],
     ["session.deleted", sessionDeleted(ctx)],
     ["session.updated", sessionUpdated(ctx)],
+    ["session.requests_changed", requestsChanged(ctx)],
     ["session.created", sessionCreated(ctx)],
     ["runtime.install_progress", (params) => ctx.setRuntimeInstall(params as RuntimeInstallJob)],
     ["model.residency", modelResidency(ctx)],

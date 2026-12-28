@@ -114,6 +114,17 @@ impl Agent {
 
     /// The tools offered to the model, and their definitions by breakdown category. Activated
     /// plugins' tools join from the call after their activation.
+    /// Whether `request_update` is this agent's to call now: the root of a session a person
+    /// reads, in a turn with requests to settle.
+    fn may_settle_requests(&self) -> bool {
+        self.id == ROOT_AGENT
+            && self.fork.is_none()
+            && !self.single_call
+            && self.shared.holds_requests()
+            && !self.profile_hides(REQUEST_UPDATE)
+            && crate::requests::offered(&self.shared.request_book())
+    }
+
     pub(super) fn offered_tools(&self) -> (Vec<ToolSpec>, Vec<(Category, String)>) {
         self.enforce_lock();
         let (mut specs, mut groups): (Vec<_>, Vec<_>) = {
@@ -141,6 +152,12 @@ impl Agent {
                 .unwrap_or(groups.len());
             specs.insert(at, tool);
             groups.insert(at, Category::ToolsBuiltin);
+        }
+        // Offered to the root of a held turn only while there is something to settle, and last,
+        // so it leaves the prefix of every other turn as it was.
+        if self.may_settle_requests() {
+            specs.push(request_update_spec());
+            groups.push(Category::ToolsBuiltin);
         }
         // The variant's edits change what the model reads, so the accounting counts the tools
         // as sent (the engine keeps its own names in `specs`).
@@ -2866,7 +2883,7 @@ impl Agent {
                 "error: {name} is not one of your tools; it was not run"
             ));
         }
-        if self.reactive() && !self.in_universe(name) {
+        if self.reactive() && name != REQUEST_UPDATE && !self.in_universe(name) {
             return Some(format!(
                 "error: {name} is not one of your tools; it was not run"
             ));
@@ -2977,6 +2994,7 @@ impl Agent {
         }
         let tool = match name {
             "update_plan" => AgentTool::UpdatePlan,
+            REQUEST_UPDATE if self.may_settle_requests() => AgentTool::RequestUpdate,
             "spawn_agent" if self.can_delegate => AgentTool::SpawnAgent,
             "await_tasks" if self.can_delegate => AgentTool::AwaitTasks,
             "steer_agent" if self.can_delegate => AgentTool::SteerAgent,
@@ -3056,6 +3074,7 @@ impl Agent {
         };
         let summary = match tool {
             AgentTool::UpdatePlan => "update the plan",
+            AgentTool::RequestUpdate => "settle a request",
             AgentTool::SpawnAgent => "delegate a task",
             AgentTool::AwaitTasks => "wait for subagents",
             AgentTool::SteerAgent => "steer a subagent",
@@ -3132,6 +3151,7 @@ impl Agent {
             && matches!(
                 tool,
                 AgentTool::UpdatePlan
+                    | AgentTool::RequestUpdate
                     | AgentTool::UpdateState
                     | AgentTool::BeginTask
                     | AgentTool::EndTask
@@ -3171,6 +3191,9 @@ impl Agent {
         };
         let result = match tool {
             AgentTool::UpdatePlan => self.update_plan(arguments),
+            AgentTool::RequestUpdate => {
+                crate::requests::settle(&self.shared.request_book(), arguments)
+            }
             AgentTool::SpawnAgent => self.spawn_agent(arguments).await,
             AgentTool::AwaitTasks => self.await_tasks(arguments).await,
             AgentTool::SteerAgent => self.message_agent(arguments, true),
@@ -3604,9 +3627,32 @@ fn with_comment(text: &str, comment: Option<&str>) -> String {
 pub(super) const DECLINED_BEFORE_RUNNING: &str =
     "The user declined an earlier call and stopped the turn; this one was not run.";
 
+const REQUEST_UPDATE: &str = "request_update";
+
+fn request_update_spec() -> ToolSpec {
+    ToolSpec {
+        name: REQUEST_UPDATE.into(),
+        description: "Settle one of the user's open requests: done with the evidence, active \
+                      with the next step, or waiting with the reason. Only the user adds, edits \
+                      or drops one."
+            .into(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "The request, such as r2."},
+                "state": {"type": "string", "enum": ["active", "waiting", "done"]},
+                "note": {"type": "string", "description": "Evidence, next step or reason."}
+            },
+            "required": ["id", "state", "note"],
+            "additionalProperties": false
+        }),
+    }
+}
+
 /// Tools the agent loop handles itself rather than `imperium-tools`.
 pub(super) enum AgentTool {
     UpdatePlan,
+    RequestUpdate,
     SpawnAgent,
     AwaitTasks,
     SteerAgent,
@@ -3652,6 +3698,7 @@ impl AgentTool {
     fn kind(&self) -> CallKind {
         match self {
             Self::UpdatePlan
+            | Self::RequestUpdate
             | Self::UpdateState
             | Self::BeginTask
             | Self::EndTask

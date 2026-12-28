@@ -659,6 +659,10 @@ impl Agent {
                 reattach_state(&mut messages, &mut spans, &self.state);
             }
             crate::plan::reattach(&mut messages, &mut spans, lock(&self.plan).as_ref());
+            // The user's open requests, word for word, whatever the summary made of them.
+            if self.id == ROOT_AGENT && self.shared.holds_requests() {
+                reattach_requests(&mut messages, &mut spans, &self.shared.request_book());
+            }
             if self.scopes.enabled() {
                 crate::scope_eject::reattach_index(&mut messages, &mut spans, self.scopes.index());
             }
@@ -806,6 +810,28 @@ fn manifest_notice(manifest: &imperium_workflow::LoadManifest, window: u64) -> S
         ));
     }
     format!("Workflow context: {}", parts.join("; "))
+}
+
+/// Puts the open requests of `book` before the first user message of a rebuilt conversation.
+fn reattach_requests(
+    messages: &mut [ChatMessage],
+    spans: &mut HashMap<usize, crate::breakdown::Spans>,
+    book: &std::path::Path,
+) {
+    let Some(block) = crate::requests::open_block(book) else {
+        return;
+    };
+    let Some(index) = messages.iter().position(|message| {
+        matches!(message, ChatMessage::User { .. }) && !crate::instructions::is_message(message)
+    }) else {
+        return;
+    };
+    if let ChatMessage::User { content, .. } = &mut messages[index]
+        && !content.contains(&block)
+    {
+        let new = format!("{block}\n\n{content}");
+        crate::breakdown::put_block(content, new, spans, index);
+    }
 }
 
 #[cfg(test)]
