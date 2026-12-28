@@ -82,7 +82,8 @@ What changed
 
 When files that decide what a language server runs change, a notice names the project and the
 files. **Resume** accepts them and starts the servers again; **Keep paused** closes the notice and
-leaves them stopped. Only the desktop app can answer.
+leaves them stopped. Only the desktop app can answer. The notice is a card in the bottom right corner,
+and its buttons work with the mouse and the keyboard.
 
 After a restart of the app, opening the Files panel of a paused project shows the notice again.
 
@@ -102,7 +103,7 @@ With a language server running for the open file:
 1. Press `Ctrl+.` on a problem. The fixes are listed, the preferred one first; with no server, the list says why.
 2. Pick one. The text changes, the tab is marked unsaved and nothing is written. `Ctrl+Z` undoes it in one step.
 3. Pick a fix that touches other files. *Review changes* shows one diff each; files that configure the agent are unticked. *Apply* writes the ticked ones; a file changed meanwhile is not written.
-4. With format on save set to *explicit*, `Ctrl+S` formats and then saves. A server silent for 2 s leaves the save unformatted, with a note.
+4. With the language's format on save set to *explicit* (Rust, TypeScript and JavaScript, Python, Go, C and C++), `Ctrl+S` formats and then saves. A server silent for 2 s leaves the save unformatted, with a note.
 
 ## Semantic highlighting (66/E14b)
 

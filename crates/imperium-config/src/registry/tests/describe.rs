@@ -113,6 +113,33 @@ fn every_local_search_key_is_described() {
     assert_eq!(described, keys);
 }
 
+/// The desktop editor reads these from the described settings alone: one that is missing is off
+/// whatever the user wrote.
+#[test]
+fn every_editor_language_has_its_save_settings() {
+    let (_home, paths) = home();
+    for language in ["cpp", "go", "python", "rust", "typescript"] {
+        for (name, default, chosen) in [
+            ("format_on_save", "off", "explicit"),
+            ("fix_on_save", "off", "always"),
+            ("lint_on", "type", "save"),
+        ] {
+            let key = format!("editor.lang.{language}.{name}");
+            let config = load(&paths, None, []).unwrap();
+            let listed = describe_key(&config, &key).unwrap_or_else(|| panic!("{key} is listed"));
+            assert_eq!(listed.default, Json::from(default), "{key}");
+            set_user_setting(&paths, &key, &Json::from(chosen), []).unwrap();
+            let config = load(&paths, None, []).unwrap();
+            let set = describe_key(&config, &key).unwrap();
+            assert_eq!(
+                (set.value, set.source.kind()),
+                (Json::from(chosen), "user"),
+                "{key}"
+            );
+        }
+    }
+}
+
 #[test]
 fn github_session_gh_names_environments_and_is_off_by_default() {
     let (_home, paths) = home();

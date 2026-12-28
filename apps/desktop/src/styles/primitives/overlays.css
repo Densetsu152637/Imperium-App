@@ -63,7 +63,8 @@
 }
 
 .toast-list > .toast,
-.toast-host > .download-tray {
+.toast-host > .download-tray,
+.toast-host > .lang-paused {
   pointer-events: auto;
   border-radius: var(--radius);
   box-shadow: var(--elev-2);
@@ -73,6 +74,12 @@
 .toast {
   border: 1px solid var(--border-strong);
   animation: rise-in var(--dur-base) var(--ease-enter);
+}
+
+/* Paused language servers: a card like a toast, whose buttons only the user may press. */
+.lang-paused {
+  padding: var(--sp-3);
+  border: 1px solid var(--border-strong);
 }
 
 /* The toast is the surface (glass.css tier 3); its notice draws only the icon, words and action. */
