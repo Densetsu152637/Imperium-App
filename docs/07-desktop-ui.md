@@ -3294,7 +3294,9 @@ unchanged. A notice already shown keeps the name it was written with.
 
 Settings, Agents has a "Consul escalation" switch that asks before turning on and writes the
 user's own `escalation.*` keys. A takeover's question and hand-back show in the conversation as
-plain-text notices (the takeover and a skip have the daemon's own notices).
+plain-text notices (the takeover and a skip have the daemon's own notices). A takeover's and a
+critic's replies are also ordinary agent text in the transcript, rendered as Markdown like any
+other.
 
 ### Waiting on you (implemented)
 
