@@ -224,6 +224,8 @@ method pool.dispatch_preview
 method pool.pair_accept
 method pool.pair_begin
 method pool.peers
+method pool.relay.set
+method pool.relay.status
 method pool.revoke
 method pool.status
 method pool.worker.enable

@@ -172,6 +172,8 @@ pub(super) const USER_ONLY_METHODS: &[&str] = &[
     "memory.overlay_drop",
     "pool.dispatch_decide",
     "pool.audit",
+    "pool.relay.set",
+    "pool.relay.status",
     "runtime.vllm_setup",
     "runtime.vllm_remove",
     "packs.check",
