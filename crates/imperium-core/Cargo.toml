@@ -129,6 +129,9 @@ pool = ["imperium-protocol/pool", "imperium-engine/pool"]
 # The pool through the relay (`pool/relay.rs`), with its own switch on top. Off by default and in
 # release builds, also once `pool` is on there.
 pool-relay = ["pool"]
+# Carrying an interrupted Ratio run to another worker (`pool/resign.rs`). Off by default and in
+# release builds; this crate's tests turn it on.
+pool-ratio-resume = ["pool"]
 
 [lints]
 workspace = true
@@ -145,7 +148,7 @@ imperium-api = { path = "../imperium-api", features = ["cloud-test-origins"] }
 imperium-client = { path = "../imperium-client" }
 imperium-cloud-fake = { path = "../imperium-cloud-fake" }
 imperium-config = { path = "../imperium-config" }
-imperium-core = { path = ".", features = ["testing", "test-hooks", "pool", "pool-relay", "handover"] }
+imperium-core = { path = ".", features = ["testing", "test-hooks", "pool", "pool-relay", "pool-ratio-resume", "handover"] }
 imperium-github = { path = "../imperium-github", features = ["test-host"] }
 imperium-github-fake = { path = "../imperium-github-fake" }
 imperium-relay-fake = { path = "../imperium-relay-fake" }
