@@ -1,4 +1,4 @@
-# ENV-02: Runtime (this machine, Docker, WSL, SSH) and per-environment worktree settings
+# ENV-02: Runtime (this machine, Docker, WSL, SSH), worktree settings and how sessions start
 
 Persona: developer whose tools must run in a container, WSL distribution or over SSH.
 Goal: point an environment at a runtime, prove it is reachable, and set its worktree behaviour.
@@ -18,6 +18,9 @@ Steps
 | 8 | Folder override | Field "Worktree folder override" (placeholder "Inherited: <location>" or "Inherited from Settings -> Sessions and worktrees") | New worktrees for this environment go to <folder>/<repo>/<branch>; empty returns to the setting |
 | 9 | Remote runtime and override | With a remote runtime type an override | Notice "A worktree folder override applies only when the runtime is this machine: <path> is not saved with this runtime. Clear it, or choose This machine." |
 | 10 | Back to this machine | Runtime -> "This machine" ("Under the configured isolation tier") | Fields hide; the isolation tier from Settings -> Permissions and budgets applies |
+| 11 | How sessions start | "General" -> heading "Sessions" (also while creating an environment) | "New sessions start in" (Chat / Code), "Ratio profile" and "Code mode (agents may run small scripts)", each on "Follow Settings (now: ...)" until changed |
+| 12 | Set Code on Consul | Choose "Code", "Consul", code mode "On", Save; then New session for the environment | The Profile picker starts on Consul ("This environment's default"); the started session says "Consul profile" |
+| 13 | A pick wins | In that New session pick "Native" | This session runs the native loop; the environment's record is unchanged |
 
 Success criteria
 
@@ -32,6 +35,10 @@ Edge and error branches
 | 6 | SSH password prompt | Test reports it cannot prompt; use keys |
 | 2 | Home (built-in) | Runtime is a fixed "This machine" row (no select) |
 | 5 | Unsaved runtime change | Add-folder and Test blocked with reasons |
+| 11 | Ratio profiles off | "Ratio profile" is disabled; the note names Settings -> Agents -> Ratio profiles, and its "Open Settings" closes the window (asking about unsaved changes first) and opens Settings on Agents |
+| 11 | Script worker not installed | A note under Code mode says to install imperium-script beside Imperium Core |
+| 12 | Unsaved changes, close | "Discard changes?" as for every other field |
+| 12 | Profile no longer resolves | Save refuses it; a session started with a saved one that stopped resolving starts in chat with a notice, and a start that names code mode is refused |
 
 Accessibility per step
 | Step | Keyboard only | Screen reader announcement | Contrast | Focus |
@@ -45,3 +52,4 @@ Variants
 What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
+- 2026-12-28 UX1/ENV-2: steps 11 to 13, how an environment's sessions start; not walked yet.

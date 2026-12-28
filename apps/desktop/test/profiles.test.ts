@@ -168,3 +168,14 @@ test("every offered profile has a description, with or without a profile naming 
     for (const option of options) assert.ok(option.description.length > 0, option.value);
   }
 });
+
+test("an environment's own mode and profile decide what an untouched picker starts on", () => {
+  const choices = profileChoices(shipped({ select: "emperor" }));
+  assert.equal(shownProfile(choices, null, false, { mode: "code", profile: "consul" }), "consul", "over harness.select");
+  assert.equal(shownProfile(choices, null, true, { mode: "code", profile: "consul" }), "consul", "over Home's chat");
+  assert.equal(shownProfile(choices, null, false, { mode: "chat", profile: "consul" }), "native", "chat is the native loop");
+  assert.equal(shownProfile(choices, null, false, { profile: "consul" }), "consul");
+  assert.equal(shownProfile(choices, null, false, {}), "emperor", "nothing named follows Settings");
+  assert.equal(shownProfile(choices, "emperor", false, { mode: "code", profile: "consul" }), "emperor", "a pick wins");
+  assert.equal(harnessToSend(choices, null, false, { mode: "code", profile: "consul" }), null, "untouched sends nothing");
+});

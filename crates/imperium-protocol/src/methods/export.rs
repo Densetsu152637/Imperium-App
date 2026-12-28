@@ -465,6 +465,42 @@ wire!(
         /// Added in 0.110.
         #[serde(default)]
         pub temporary: bool,
+        /// How a session a person starts here begins; none (the default) follows Settings.
+        /// Added in 0.133.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub sessions: Option<EnvironmentSessionDefaults>,
+    }
+);
+
+wire_copy!(
+    /// Whether an environment's new sessions are offered `run_script`: `auto` gives it to a
+    /// model that runs on this machine.
+    #[serde(rename_all = "snake_case")]
+    pub enum EnvironmentCodeMode {
+        Off,
+        On,
+        Auto,
+    }
+);
+
+wire_default!(
+    /// How a session a person starts in an environment begins. The user's own record: only the
+    /// user sets it, never an agent, a mod, a paired phone or a project's configuration. A pick
+    /// made for one session wins over it; an empty field follows Settings.
+    pub struct EnvironmentSessionDefaults {
+        /// Chat or code.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub mode: Option<SessionMode>,
+        /// The profile, as `session.create` takes it in `harness` (`consul`, `native`, ...).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub profile: Option<String>,
+        /// Overrides `harness.code_mode`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub code_mode: Option<EnvironmentCodeMode>,
     }
 );
 

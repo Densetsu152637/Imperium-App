@@ -182,8 +182,9 @@ fn applied_entry(daemon: &DaemonState, state: &SettingState) -> ConfigEntry {
         entry.default = tier.clone();
         entry.value = tier;
     }
+    // Whatever the global value is: an environment can turn code mode on while it is off here.
     if state.def.key == "harness.code_mode"
-        && let Some(reason) = crate::code_mode::unavailable(daemon.settings().harness.code_mode)
+        && let Some(reason) = crate::code_mode::unavailable(imperium_config::HarnessMode::On)
     {
         entry.description = format!("{} {reason}", entry.description);
     }

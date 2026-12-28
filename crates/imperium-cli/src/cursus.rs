@@ -439,6 +439,7 @@ mod tests {
             plugins: Default::default(),
             builtin: false,
             temporary: false,
+            sessions: None,
         }
     }
 

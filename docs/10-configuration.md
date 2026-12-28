@@ -375,6 +375,26 @@ signed state file, turned on and off by `imperium phone away` (see [mobile](15-m
 The old names still work. When both are set the new one wins with a warning, and writing either
 writes `profile.*` and removes the old key. Only your own settings set them.
 
+### How an environment's sessions start
+
+An environment's own record (Environment window, or `imperium env sessions <env>`, not a config
+key) can name how a session **you** start there begins: `mode` (`chat` or `code`), `profile` (as
+`harness.select` takes it; `native` for none) and `code_mode` (`on`, `off`, or `auto` for local
+models only). A pick made for one session wins over the environment, the environment over your
+settings, and those over the built-in default; a value left unset follows your settings.
+
+```
+imperium env sessions Work --mode code --profile consul --code-mode auto
+imperium env sessions Work --code-mode follow
+```
+
+It is your own record: an agent, a mod, a paired phone and a project's `.imperium/config.toml`
+cannot set it, and a profile that does not resolve is refused when you save it. With `ratio.enabled`
+off, or a profile that no longer resolves, the session starts in chat with a notice; a start that
+names `code` mode is refused instead. `code_mode = on`
+without the worker says so in the session instead of failing it. A running or resumed session keeps
+what it recorded.
+
 `profile.remote` (default `["shipped"]`) lists what a paired phone or another computer may choose as a
 new session's profile: `shipped` (the packages that came with the app and are not replaced by a folder
 of yours), qualified names (`user:mine`) and source prefixes (`plugin:p/*`); an empty list accepts none.

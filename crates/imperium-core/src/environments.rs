@@ -10,7 +10,8 @@ use std::sync::Mutex;
 use imperium_protocol::agents::{AgentPermissions, EnvironmentAgent};
 use imperium_protocol::initiative::Initiative;
 use imperium_protocol::methods::{
-    EnvironmentCreateParams, EnvironmentInfo, EnvironmentRuntime, EnvironmentUpdateParams,
+    EnvironmentCreateParams, EnvironmentInfo, EnvironmentRuntime, EnvironmentSessionDefaults,
+    EnvironmentUpdateParams,
 };
 use imperium_tools::runtime::{normalize_posix, wsl_path};
 use serde::{Deserialize, Serialize};
@@ -68,6 +69,7 @@ fn home() -> EnvironmentInfo {
         builtin: true,
         plugins: Default::default(),
         temporary: false,
+        sessions: None,
     }
 }
 
@@ -322,6 +324,7 @@ impl Environments {
             builtin: false,
             plugins: Default::default(),
             temporary: params.temporary == Some(true),
+            sessions: params.sessions,
         };
         if params.persistent_agent == Some(true) {
             add_default_agent(&mut env)?;
@@ -404,6 +407,10 @@ impl Environments {
             }
             if let Some(on) = params.project_worktrees {
                 env.project_worktrees = on;
+            }
+            // The whole record is replaced; an absent one changes nothing.
+            if let Some(sessions) = params.sessions {
+                env.sessions = Some(sessions);
             }
             if let Some(dir) = worktree_dir {
                 env.worktree_dir = (!dir.is_empty()).then_some(dir);
@@ -1230,6 +1237,17 @@ fn same_in(runtime: &EnvironmentRuntime, a: &str, b: &str) -> bool {
 /// an environment saved with its persistent agent turned off keeps the (archived) session's id,
 /// and turning the deprecated switch on again continues that session.
 fn normalize(env: &mut EnvironmentInfo) {
+    // A record that follows Settings in everything is no record.
+    if let Some(sessions) = &mut env.sessions {
+        sessions.profile = sessions
+            .profile
+            .take()
+            .map(|profile| profile.trim().to_string())
+            .filter(|profile| !profile.is_empty());
+        if *sessions == EnvironmentSessionDefaults::default() {
+            env.sessions = None;
+        }
+    }
     env.persistent_agent = !env.agents.is_empty();
     if let Some(first) = env.agents.first() {
         env.agent_session_id = first.session_id.clone();
