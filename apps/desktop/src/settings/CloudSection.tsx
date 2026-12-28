@@ -38,7 +38,7 @@ export function CloudAccountRows({ values }: { values: Map<string, AccountValue>
   );
 }
 
-export function CloudSection({ client, saveOn }: { client: DaemonClient; saveOn?: DaemonClient }) {
+export function CloudSection({ client, saveOn, onDevices }: { client: DaemonClient; saveOn?: DaemonClient; onDevices?: () => void }) {
   const [status, setStatus] = useState<CloudStatusResult | null>(null);
   const [view, setView] = useState<CloudUsageResult | null>(null);
   const [drafts, setDrafts] = useState<Record<CapKey, string> | null>(null);
@@ -82,11 +82,11 @@ export function CloudSection({ client, saveOn }: { client: DaemonClient; saveOn?
     }
   };
 
-  const topUp = async () => {
+  const openPortal = async (page: "top_up" | "account") => {
     setError(null);
     try {
-      const result = await wideningCaller(saveOn ?? client).call<CloudOpenTopUpResult>("cloud.open_top_up", { page: "top_up" });
-      setInfo(result.opened ? null : `Open this page to add credit: ${result.url}`);
+      const result = await wideningCaller(saveOn ?? client).call<CloudOpenTopUpResult>("cloud.open_top_up", { page });
+      setInfo(result.opened ? null : `Open this page in your browser: ${result.url}`);
     } catch (failed) {
       setError(message(failed));
     }
@@ -103,14 +103,21 @@ export function CloudSection({ client, saveOn }: { client: DaemonClient; saveOn?
       {question}
       {error && <Notice tone="danger">{error}</Notice>}
       {info && <Notice tone="info">{info}</Notice>}
-      <Row label="Account" description={status.key_hint ?? undefined}>
-        {status.signed_in ? (status.account?.email ?? "Signed in") : "Not signed in"}
-      </Row>
-      <CloudSignInRow caller={wideningCaller(saveOn ?? client)} signedIn={status.signed_in} onChange={load} />
+      {!status.signed_in && status.revocation_pending && <Notice tone="info">Signed out here. The key is revoked when the gateway can be reached.</Notice>}
+      {status.signed_in ? (
+        <>
+          <Row label="Account" description={status.key_hint ?? undefined}>
+            {status.account?.email ?? "Signed in"}
+          </Row>
+          {status.account && <Row label="Signed in with">{status.account.provider}</Row>}
+        </>
+      ) : (
+        <CloudSignInRow caller={wideningCaller(saveOn ?? client)} signedIn={false} available={status.available} onChange={load} />
+      )}
       <CloudAccountRows values={values} />
       {status.signed_in && (
         <Row label="Add credit" description="Payment happens only on the web portal.">
-          <button type="button" onClick={() => void topUp()}>Top up</button>
+          <button type="button" onClick={() => void openPortal("top_up")}>Top up</button>
         </Row>
       )}
       {drafts && (
@@ -130,6 +137,19 @@ export function CloudSection({ client, saveOn }: { client: DaemonClient; saveOn?
       {status.notices.map((notice) => (
         <Notice key={notice.id} tone="info">{notice.message}</Notice>
       ))}
+      {status.signed_in && (
+        <>
+          {onDevices && (
+            <Row label="Devices" description="Your computers and phones.">
+              <button type="button" onClick={onDevices}>Open Devices</button>
+            </Row>
+          )}
+          <Row label="Manage account" description="In the web portal: passkeys, sign out everywhere, delete the account.">
+            <button type="button" onClick={() => void openPortal("account")}>Manage account</button>
+          </Row>
+          <CloudSignInRow caller={wideningCaller(saveOn ?? client)} signedIn onChange={load} />
+        </>
+      )}
     </>
   );
 }

@@ -39,6 +39,11 @@ wire!(
         pub limits: CloudLimits,
         /// Security notices from the gateway, newest first.
         pub notices: Vec<CloudNotice>,
+        /// Whether a sign-in can reach Imperium Cloud: `false` while the gateway this computer
+        /// would use has no public address. Absent from an older daemon.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub available: Option<bool>,
     }
 );
 
@@ -283,6 +288,8 @@ wire_copy!(
         TopUp,
         /// The relay subscription.
         Subscribe,
+        /// The account: passkeys, sign out everywhere, deletion.
+        Account,
     }
 );
 

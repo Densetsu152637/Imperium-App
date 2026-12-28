@@ -189,3 +189,8 @@ test("the note says why the list is empty or old", () => {
   assert.match(catalogueNote({ ...base, error: "Imperium Cloud answered 500" }) ?? "", /^Could not fetch the catalogue: Imperium Cloud answered 500$/);
   assert.match(catalogueNote({ ...base, error: "x", stale: true }) ?? "", /^Could not refresh the catalogue, so this is the last one fetched: x$/);
 });
+
+test("signed out, the picker offers the dialog in place and names no command line or Connectors", () => {
+  assert.doesNotMatch(SIGNED_OUT_NOTE, /imperium cloud|command|Connectors/i);
+  assert.match(src("panels/CloudModelPicker.tsx"), /<CloudSignInRow caller=\{signInCaller\} signedIn=\{false\}/);
+});
