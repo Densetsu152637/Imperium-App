@@ -171,7 +171,13 @@ async fn observed(case: &Case, harness: Option<&str>) -> Value {
         // Both as given and resolved: a temporary folder is often reached through a link.
         paths.push(dir.display().to_string());
         if let Ok(real) = dir.canonicalize() {
-            paths.push(real.display().to_string());
+            let real = real.display().to_string();
+            // As people write it, which differs from both where the folder was given by a short
+            // name (`RUNNER~1` on Windows).
+            if let Some(plain) = real.strip_prefix(r"\\?\") {
+                paths.push(plain.to_owned());
+            }
+            paths.push(real);
         }
     }
     paths.sort_by_key(|p| std::cmp::Reverse(p.len()));
