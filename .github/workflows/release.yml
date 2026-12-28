@@ -30,7 +30,7 @@ jobs:
       - id: prepare
         run: bash scripts/ci/release-prepare.sh "$GITHUB_REF_NAME"
       # No CI runs on main or on tags: the promotion pull request into main must have passed on
-      # every OS, on the tree the tag holds.
+      # Linux and Windows, on the tree the tag holds. macOS is reported and does not hold a release.
       - name: Require the promotion's CI
         if: steps.prepare.outputs.prerelease == 'false'
         env:
@@ -39,7 +39,10 @@ jobs:
         run: |
           for os in linux windows macos; do
             GITHUB_OUTPUT="$RUNNER_TEMP/ci-$os" bash scripts/ci/ci-os-status.sh "$GITHUB_SHA" "$os"
-            grep -qx passed=true "$RUNNER_TEMP/ci-$os"
+            if ! grep -qx passed=true "$RUNNER_TEMP/ci-$os"; then
+              [ "$os" = macos ] || exit 1
+              echo "::warning::CI did not pass on macOS; the release goes ahead (macOS blocks nothing)."
+            fi
           done
 
   build:

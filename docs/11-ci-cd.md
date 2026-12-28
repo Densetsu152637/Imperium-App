@@ -91,10 +91,15 @@ families are `rust`, `script-worker`, `limits`, `python-cas` and `presence-e2e`;
 (`docs`, `web`, `python`, `deny`, `workflows`, `harnesses`, `server`, ...) is OS-independent. On a pull request
 into `experimental` only some of them gate (below); on every other event all of them must pass.
 
-**macOS legs run for main, the main merge queue, tags and temporary merge-train branches.**
+**macOS runs and reports, and blocks nothing** (owner decision, 28 December 2026). Every macOS leg
+(`clippy`, `rust`, `script-worker`, `limits`, `python-cas`, the presence check, the CLI PATH check and
+the bundle) has `continue-on-error`, so a red one shows on the pull request and no gate fails on it.
+`gate-any-os` leaves macOS legs out altogether, so a green one passes no family either. A main release
+requires the promotion's CI on Linux and Windows and only warns about macOS; a macOS bundle that fails
+there leaves the release without a macOS download. `gate` still waits for every leg of a matrix job,
+so it can report late, never red, because of macOS.
 
-`needs:` waits for every leg of a matrix job, so a stuck macOS runner would hold a gate that needs
-`rust`. The gate jobs have distinct names:
+The gate jobs have distinct names:
 
 | Event | `CI gate` (`gate`) | `CI gate (experimental)` (`gate-any-os`) |
 | ----- | ------------------ | ---------------------------------------- |

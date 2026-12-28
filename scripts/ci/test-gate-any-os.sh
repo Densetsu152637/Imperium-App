@@ -40,6 +40,14 @@ rust (ubuntu-22.04)${t}completed${t}failure
 rust (windows-latest)${t}in_progress${t}
 EOF2
 expect "no leg listed yet" 2 rust < /dev/null
+expect "a green macOS leg alone passes no family" 1 rust <<EOF2
+rust (ubuntu-22.04)${t}completed${t}failure
+rust (macos-latest)${t}completed${t}success
+EOF2
+expect "a running macOS leg is not waited for" 1 rust <<EOF2
+rust (ubuntu-22.04)${t}completed${t}failure
+rust (macos-latest)${t}in_progress${t}
+EOF2
 expect "a skipped family is not green" 1 rust <<EOF2
 rust${t}completed${t}skipped
 EOF2

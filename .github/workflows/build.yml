@@ -63,6 +63,10 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
+    # A macOS bundle that fails blocks neither a pull request nor a main release, which then has no
+    # macOS download (the updater feed lists only what was built). The experimental builds keep the
+    # result: their macOS publish job depends on it.
+    continue-on-error: ${{ startsWith(matrix.id, 'macos') && inputs.channel != 'experimental' }}
     timeout-minutes: 90
     env:
       # `imperium --version` and `imperium-core --version` print these (build-support/build_version.rs).

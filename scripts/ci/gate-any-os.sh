@@ -7,6 +7,7 @@
 #   - a leg concluded `success`            -> the family passes now; slower or stuck legs are ignored;
 #   - every leg completed, none succeeded  -> the family fails (a skipped leg counts as not green);
 #   - otherwise (a leg running or queued, or no leg listed yet) -> wait, until the deadline.
+# A macOS leg is left out: macOS blocks nothing, so it neither fails a family nor passes one.
 # Legs of a family are the jobs named `<family>` or `<family> (...)` (a matrix leg per OS of ONE test)
 # or `<family> / ...` (a reusable workflow's jobs). Only like-for-like legs belong to a family: a test
 # that runs on one OS only, or a different test per OS, is not a family but a REQUIRED_JOBS entry,
@@ -83,7 +84,7 @@ judge() {
   verdict=pass
   while IFS= read -r fam; do
     [ -n "$fam" ] || continue
-    legs="$(awk -F'\t' -v f="$fam" '$1 == f || index($1, f " (") == 1 || index($1, f " / ") == 1' <<< "$tsv")"
+    legs="$(awk -F'\t' -v f="$fam" '$1 == f || index($1, f " (") == 1 || index($1, f " / ") == 1' <<< "$tsv" | grep -v macos || true)"
     total="$(grep -c . <<< "$legs" || true)"
     ok="$(awk -F'\t' '$3 == "success"' <<< "$legs" | grep -c . || true)"
     done="$(awk -F'\t' '$2 == "completed"' <<< "$legs" | grep -c . || true)"

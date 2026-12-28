@@ -216,6 +216,8 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.detect.outputs.clippy_os) }}
     runs-on: ${{ matrix.os }}
+    # macOS runs and reports, and blocks nothing (docs/11-ci-cd.md, macOS).
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 45
     steps:
       - if: runner.os == 'Linux'
@@ -270,6 +272,8 @@ jobs:
         # OS-specific paths or the `security` label (scripts/ci/detect.sh).
         os: ${{ fromJSON(needs.detect.outputs.rust_os) }}
     runs-on: ${{ matrix.os }}
+    # macOS runs and reports, and blocks nothing (docs/11-ci-cd.md, macOS).
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 70
     steps:
       # The hosted Linux runner's disk fills during the workspace build ("No space left on
@@ -332,6 +336,7 @@ jobs:
           # Hosted Windows runners have no Windows Hello, so its presence check raises no prompt.
           IMPERIUM_TEST_WINDOWS_HELLO: ${{ runner.os == 'Windows' && '1' || '0' }}
         run: bash scripts/check-rust.sh
+        timeout-minutes: ${{ runner.os == 'macOS' && 60 || 70 }}
       # The maths tool over a real environment inside the real confinement. Until uv's digests are
       # in runtimes/cas.env there is nothing to set up, and the step says so.
       - name: Cache of the CAS environment
@@ -488,6 +493,8 @@ jobs:
         # Full train and main validation include macOS. Experimental runs use Linux and Windows.
         os: ${{ fromJSON((needs.detect.outputs.train_push == 'true' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
+    # macOS runs and reports, and blocks nothing (docs/11-ci-cd.md, macOS).
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -679,6 +686,8 @@ jobs:
         # The same OS rules as the Rust matrix above, with a Linux ARM64 leg.
         os: ${{ fromJSON((needs.detect.outputs.train_push == 'true' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && '["ubuntu-22.04","ubuntu-24.04-arm","macos-latest","windows-latest"]' || (needs.detect.outputs.windows == 'true' && '["ubuntu-22.04","ubuntu-24.04-arm","windows-latest"]' || '["ubuntu-22.04","ubuntu-24.04-arm"]')) }}
     runs-on: ${{ matrix.os }}
+    # macOS runs and reports, and blocks nothing (docs/11-ci-cd.md, macOS).
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -712,6 +721,8 @@ jobs:
         # OS-specific paths or the `security` label (scripts/ci/detect.sh).
         os: ${{ fromJSON((needs.detect.outputs.train_push == 'true' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && '["ubuntu-22.04","windows-latest","macos-latest"]' || (needs.detect.outputs.windows == 'true' && '["ubuntu-22.04","windows-latest"]' || '["ubuntu-22.04"]')) }}
     runs-on: ${{ matrix.os }}
+    # macOS runs and reports, and blocks nothing (docs/11-ci-cd.md, macOS).
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
