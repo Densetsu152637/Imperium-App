@@ -304,6 +304,9 @@ impl Loop<'_> {
         // be told: a message taken off the queue is never out of sight.
         shared.controls.set_turn_message(Some(message_id.clone()));
         root.set_turn_author(user_typed);
+        if user_typed {
+            shared.controls.hosted.typed(&text);
+        }
         let user_waits = shared.inboxes.open(ROOT_AGENT).user_waits();
         let priority = if shared.controls.always_unattended() {
             TurnPriority::Unattended

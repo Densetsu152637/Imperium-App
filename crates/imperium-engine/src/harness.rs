@@ -361,7 +361,7 @@ fn clip(text: &str, max: usize) -> String {
 pub(crate) fn digest(messages: &[ChatMessage], budget: usize) -> String {
     let mut lines: Vec<String> = Vec::new();
     let mut used = 0;
-    for message in messages.iter().rev() {
+    for message in crate::hosted::settled_messages(messages).iter().rev() {
         let line = match message {
             ChatMessage::System { .. } => continue,
             ChatMessage::User { content, .. } => {

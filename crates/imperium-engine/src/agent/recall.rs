@@ -122,11 +122,13 @@ impl Agent {
     }
 
     fn found_scope(&self, store: &ScopeStore, scope: ScopeRef) -> Result<Found, String> {
-        match &self.fork {
+        let mut found = match &self.fork {
             // A fork has no book of its source: the inherited conversation must name the copy.
             Some(_) => scope_recall::find_named(store, &[], &self.messages, scope),
             None => scope_recall::find(store, &self.scopes, &self.messages, scope),
-        }
+        }?;
+        found.stored = found.stored.settled();
+        Ok(found)
     }
 
     fn render_found(
@@ -169,6 +171,7 @@ impl Agent {
             let Some(micro) = store.get_micro(id).filter(|micro| self.culled_named(micro)) else {
                 continue;
             };
+            let part = micro.part.settled();
             let at = self
                 .messages
                 .iter()
@@ -184,11 +187,11 @@ impl Agent {
                     id: format!("m{id}"),
                     tool: micro.tool,
                     key: micro.key,
-                    label: micro.part.label,
-                    untrusted: micro.part.untrusted,
-                    local_only: micro.part.local_only,
+                    label: part.label,
+                    untrusted: part.untrusted,
+                    local_only: part.local_only,
                     about: String::new(),
-                    content: micro.part.content,
+                    content: part.content,
                 },
             ));
         }

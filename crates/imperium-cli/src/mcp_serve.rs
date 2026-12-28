@@ -1643,14 +1643,15 @@ async fn get_transcript(hub: &Hub, args: &Value) -> Result<Value, String> {
             json!({"session_id": session_id, "format": format}),
         )
         .await?;
-    let content = exported["content"].as_str().unwrap_or_default();
+    let content =
+        imperium_engine::text_for_others(exported["content"].as_str().unwrap_or_default());
     let total = content.chars().count();
     // The end is what a caller reading a long run wants, so a long transcript loses its start.
     let (shown, omitted) = if total > limit {
         let tail: String = content.chars().skip(total - limit).collect();
         (tail, total - limit)
     } else {
-        (content.to_string(), 0)
+        (content, 0)
     };
     let mut result = json!({
         "format": format,
@@ -2035,10 +2036,13 @@ fn analyze(
                 if counting {
                     let mut finished =
                         entry("tool_finished", agent, body, &["call_id", "tool", "ok"]);
-                    finished["output"] = json!(clip(
+                    // The caller is most likely a hosted model's harness: it reads what such a
+                    // model of the session's own would.
+                    let output = imperium_engine::result_for_others(
+                        body["tool"].as_str().unwrap_or_default(),
                         body["output"].as_str().unwrap_or_default(),
-                        OUTPUT_LIMIT
-                    ));
+                    );
+                    finished["output"] = json!(clip(&output, OUTPUT_LIMIT));
                     log.push(finished);
                 }
             }
@@ -2100,10 +2104,9 @@ fn analyze(
                 questions.retain(|(waiting, _)| *waiting != request_id);
             }
             "notice" if counting => {
-                notices.push(json!(clip(
-                    body["message"].as_str().unwrap_or_default(),
-                    OUTPUT_LIMIT
-                )));
+                let notice = body["message"].as_str().unwrap_or_default();
+                let notice = imperium_engine::text_for_others(notice);
+                notices.push(json!(clip(&notice, OUTPUT_LIMIT)));
             }
             "turn_completed" if root && started && outcome.is_none() => {
                 outcome = Some("completed");

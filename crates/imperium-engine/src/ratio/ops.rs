@@ -968,9 +968,7 @@ impl RatioHost {
             "memory.propose" => ready(self.propose_memory(op)),
             "memory.index" => ready(self.memory_index(&memory, op)),
             "memory.environment" => ready(match &memory.environment {
-                Some(environment) => {
-                    Ok(Value::text(&environment::for_context(&environment.read())))
-                }
+                Some(environment) => Ok(Value::text(&self.environment_memory(&environment.read()))),
                 None => Err(not_found("this session is not in an environment")),
             }),
             other => ready(Err(HostError::unsupported(format!(
@@ -1009,11 +1007,41 @@ impl RatioHost {
 
     /// The label of what is read from `entry`.
     fn memory_label(&self, entry: &Entry) -> Labels {
-        if entry.private && self.secrecy.is_some() {
+        if entry.stays_here() && self.secrecy.is_some() {
             PRIVATE_MEMORY
         } else {
             Labels::NONE
         }
+    }
+
+    /// Whether the harness is not given `entry`: the user keeps it on this computer, no label
+    /// would keep the program from sending it, and the program can call a model elsewhere.
+    fn held_back(&self, entry: &Entry) -> bool {
+        entry.stays_here() && self.secrecy.is_none() && self.reaches_hosted()
+    }
+
+    /// Tells the user, once, that the harness was not given all of their memory.
+    fn note_held_back(&self) {
+        if super::lock(&self.dropped).insert("memory kept on this computer") {
+            self.notice(format!(
+                "{}: {}",
+                self.entry_package,
+                crate::hosted::KEPT_FROM_HARNESS
+            ));
+        }
+    }
+
+    /// The environment's `Memory.md` for `memory.environment`, which carries no label.
+    fn environment_memory(&self, text: &str) -> String {
+        let shown = environment::for_context(text);
+        if !self.reaches_hosted() {
+            return shown;
+        }
+        let marked = crate::hosted::withhold_sections(&shown, text);
+        if crate::hosted::holds_kept(&marked) {
+            self.note_held_back();
+        }
+        crate::hosted::strip(&marked)
     }
 
     /// `memory.search` and `memory.recall`, decided as `memory_search`.
@@ -1046,6 +1074,12 @@ impl RatioHost {
             "search memory".to_owned(),
             move || {
                 let mut hits = memory_hits(&memory, &query, scope, kind.as_deref(), limit);
+                let all = hits.len();
+                hits.retain(|(_, entry)| !host.held_back(entry));
+                let held_back = hits.len() < all;
+                if held_back {
+                    host.note_held_back();
+                }
                 if let Some(budget) = budget {
                     let mut left = u64::try_from(budget).unwrap_or(u64::MAX);
                     hits.retain(|(_, entry)| {
@@ -1072,11 +1106,14 @@ impl RatioHost {
                         hit_value(*score, entry, &query, host.memory_label(entry))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let shown = if shown.is_empty() {
+                let mut shown = if shown.is_empty() {
                     "No memories match.".to_owned()
                 } else {
                     shown.join("\n")
                 };
+                if held_back {
+                    shown.push_str(&format!("\n({})", crate::hosted::KEPT_FROM_HARNESS));
+                }
                 Ok((Value::list(values).map_err(too_large)?, shown))
             },
         )
@@ -1107,6 +1144,12 @@ impl RatioHost {
             move || {
                 let entry = named_memory(&memory, &name, scope)
                     .ok_or_else(|| not_found(&format!("no memory named {name:?}")))?;
+                if host.held_back(&entry) {
+                    return Err(HostError::secrecy(format!(
+                        "{name:?} was not read: {}",
+                        crate::hosted::KEPT_FROM_HARNESS
+                    )));
+                }
                 host.note_memories([&entry]);
                 let labels = host.memory_label(&entry);
                 let shown = if labels.is_empty() {
@@ -1202,9 +1245,15 @@ impl RatioHost {
     /// `memory.index`: the entries of a scope that are not private.
     fn memory_index(&self, memory: &SessionMemory, op: &Operation) -> Result<Value, HostError> {
         let scope = self.scope_arg(op)?.unwrap_or(MemoryScope::Global);
-        let lines = entries_of(memory, Some(scope))
+        let mut entries = entries_of(memory, Some(scope));
+        entries.retain(|entry| !entry.private);
+        // An index carries no label, whatever the user's setting.
+        if self.reaches_hosted() && entries.iter().any(Entry::stays_here) {
+            entries.retain(|entry| !entry.stays_here());
+            self.note_held_back();
+        }
+        let lines = entries
             .iter()
-            .filter(|entry| !entry.private)
             .map(|entry| {
                 Value::record(vec![
                     ("name", Value::text(&entry.name)),
@@ -1217,12 +1266,18 @@ impl RatioHost {
         Value::list(lines).map_err(too_large)
     }
 
-    /// Whether the tool call would put a private memory into a plain result, while secrecy labels
-    /// are on: an early refusal that names the built-ins to use instead. A wrapped call is read as
+    /// Whether the tool call would put a private memory into a plain result while secrecy labels
+    /// are on, or read by name one the harness is not given ([`Self::held_back`]; a search leaves
+    /// those out): an early refusal that names the built-ins to use instead. A wrapped call is read as
     /// the one it stands for. What it does not see (a program's own calls, a subagent's) the
     /// agent's memory tools refuse themselves (`agent/memory.rs`).
     pub(super) fn reads_private_memory(&self, tool: &str, arguments: &str) -> bool {
-        let Some(memory) = self.memory.as_ref().filter(|_| self.secrecy.is_some()) else {
+        let labels = self.secrecy.is_some();
+        let Some(memory) = self
+            .memory
+            .as_ref()
+            .filter(|_| labels || self.reaches_hosted())
+        else {
             return false;
         };
         let call = imperium_api::ToolCall {
@@ -1238,8 +1293,10 @@ impl RatioHost {
             serde_json::from_str(&call.function.arguments).unwrap_or_default();
         let given = |name: &str| given[name].as_str().unwrap_or_default();
         match call.function.name.as_str() {
-            "memory_read" => private_named(memory, given("name")),
-            "memory_search" => memory_hits(memory, given("query"), None, None, MAX_HITS)
+            "memory_read" if labels => private_named(memory, given("name")),
+            "memory_read" => named_memory(memory, given("name"), None)
+                .is_some_and(|entry| self.held_back(&entry)),
+            "memory_search" if labels => memory_hits(memory, given("query"), None, None, MAX_HITS)
                 .iter()
                 .any(|(_, entry)| entry.private),
             _ => false,
@@ -1260,10 +1317,10 @@ impl RatioHost {
         let hits = |query: &str| {
             memory_hits(memory, query, None, None, MAX_HITS)
                 .iter()
-                .any(|(_, entry)| entry.private)
+                .any(|(_, entry)| entry.stays_here())
         };
         let private = match builtin {
-            "memory.read" => private_named(memory, given("name")),
+            "memory.read" => kept_named(memory, given("name")),
             "memory.search" => hits(given("query")),
             "memory.recall" => hits(given("text")),
             _ => false,
@@ -1730,6 +1787,14 @@ fn named_memory(memory: &SessionMemory, name: &str, scope: Option<MemoryScope>) 
     entries_of(memory, scope)
         .into_iter()
         .find(|entry| entry.name == name)
+}
+
+/// Whether any memory called `name`, in either scope, stays on this computer.
+fn kept_named(memory: &SessionMemory, name: &str) -> bool {
+    named_memory(memory, name, None).is_some_and(|entry| entry.stays_here())
+        || entries_of(memory, None)
+            .iter()
+            .any(|entry| entry.name == name && entry.stays_here())
 }
 
 /// Whether any memory called `name`, in either scope, is private.

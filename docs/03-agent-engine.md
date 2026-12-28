@@ -1791,15 +1791,47 @@ one continues on the session's local model.
 ## What a hosted model is sent
 
 Every request to a model that is not on this computer goes through one filter: turns, subagents,
-summaries, titles, the permission classifier and MCP sampling alike.
+summaries, titles, the permission classifier, MCP sampling and embeddings alike. A model's client is
+made in one function, which puts the filter on it (`hosted.rs`), and a test keeps the list of the
+files that talk to a server. Requests other programs send through the
+[local API](10-configuration.md) are theirs and are passed on as they are.
 
 - Secrets the daemon holds and certain credentials are replaced by `[redacted]`, the same way in
   every request, so a provider's prompt cache stays valid. A passage that only looks like a secret
   is sent as it is, and images are not looked into.
-- Memory the user keeps private or `share: local-only` is left out. Memory blocks and `memory_read`
-  and `memory_search` results carry hidden marks around those parts; ones stored before the marks
-  existed are left out whole. A compaction summary or a subagent's report that restates a memory
-  carries no mark and is sent.
+- Memory the user keeps private or `share: local-only` is left out, in three steps:
+  - Memory blocks and `memory_read` and `memory_search` results carry hidden marks around those
+    parts. A result stored before the marks existed is left out whole, judged by the call that made
+    it, a `run_script` program's calls included. What a program printed after it read such a memory
+    is left out whole too.
+  - Whatever shortens, summarises, stores or quotes a conversation (compaction, scope summaries,
+    stored scopes and their search and recall, saved large results) works on it without those
+    parts, on a local model as well. A local model reads the memory again when it needs it.
+  - Each request is compared with the kept entries themselves, those of every environment. Eight of
+    their words in a row are left out, or a whole line or entry of at least three words and 20
+    letters, however it is escaped, spaced or quoted: a memory read as a file, repeated in a
+    subagent's brief or put into a tool call. A notice names the memory, once per session. A memory
+    that quotes code or a licence therefore leaves that text out of files too: shorten such an
+    entry, or take its mark off. What the user typed is sent as typed; after the daemon restarts, a
+    kept text quoted in an earlier message is left out. The entries are read again when one of their
+    files changes. When an environment's `Memory.md` cannot be read, no request is sent, and the
+    error names it.
+- A tool call that would write the place of left-out memory into a file, a command, a memory, a
+  harness or another program's tool is refused, so the user's own text is not written over.
+- **Limits.** Sent or not covered:
+  - what a model wrote about a memory in its own words (a reply, a subagent's report), and the
+    reply of a harness that uses only local models, except where it repeats the memory's text;
+  - parts of a memory shorter than the above, translations, and text inside images;
+  - the descriptions of the tools a request offers, which are not compared with memory;
+  - a session handed over to another computer: that computer does not know the entries kept here,
+    so its own requests are not compared with them. The marks go along and still count there.
+- A Ratio harness that can call a hosted model gets no memory the user keeps here: `memory.read`
+  refuses it, `memory.search`, `memory.recall`, `memory.index` and `memory.environment` leave it out
+  with a notice, and the agent's own memory tools do the same for it. With `ratio.secrets.enabled`
+  the first three give it as a labelled value instead, which reaches no hosted model.
+- `imperium mcp-serve` leaves the same marked parts, and the names in those notices, out of what it
+  gives the program that drives a session: tool results, the tool log and the transcript.
+- A reply read aloud by a hosted speech service goes through the same filter.
 - The stored conversation is not changed.
 - Each send is recorded beside the session's journal (provider, model, first and last time, event
   range). The record survives a restart, a branch inherits it, and it is deleted with the session.

@@ -257,6 +257,21 @@ pub(crate) struct StoredPart {
     pub(crate) local_only: bool,
 }
 
+impl StoredPart {
+    /// The part without the memory the user keeps on this computer. Every part is stored so, and
+    /// one an earlier release stored is read so.
+    #[must_use]
+    pub(crate) fn settled(mut self) -> StoredPart {
+        self.content = crate::hosted::settled(
+            self.tool_name.as_deref().unwrap_or_default(),
+            self.arguments.as_deref().unwrap_or_default(),
+            &self.content,
+        )
+        .into_owned();
+        self
+    }
+}
+
 /// A scope as it is kept on disk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct StoredScope {
@@ -307,6 +322,14 @@ impl StoredScope {
         };
         stored.fingerprint = fingerprint_of(&stored);
         stored
+    }
+
+    /// The scope as it may be shown, once its fingerprint was checked: see
+    /// [`StoredPart::settled`].
+    #[must_use]
+    pub(crate) fn settled(mut self) -> StoredScope {
+        self.parts = self.parts.into_iter().map(StoredPart::settled).collect();
+        self
     }
 
     /// The fingerprint of `scope` as it is now, for one whose parts were added to.

@@ -9,7 +9,6 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
-use imperium_api::secrets::mask_hosted;
 use imperium_config::SecretName;
 use imperium_models::{RemoteAsk, RemoteEvent, RemoteFuture, RemoteOffer, RemoteTask};
 use imperium_protocol::methods::{PoolRequest, PoolRight, PoolSessionStart, PoolTaskRef};
@@ -22,7 +21,7 @@ use super::infer::{APPROVAL_KEY, DECIDE};
 use super::requests::{Pending, Requester};
 use super::{Pool, cache, snapshot};
 use crate::DaemonState;
-use crate::export::redaction::{FinalScan, hosted_spans};
+use crate::export::redaction::{FinalScan, SessionSecrets};
 
 /// The secret that holds the key this computer signs its answers to a worker with.
 const SIGN_SECRET: &str = "imperium.pool.sign";
@@ -159,13 +158,16 @@ impl RemoteOffer for Offer {
         prompt: String,
     ) -> RemoteFuture<'static, Result<Box<dyn RemoteTask>, String>> {
         Box::pin(async move {
-            // The brief leaves this computer, so it is masked as a hosted model's request is.
-            let (daemon, session) = (Arc::clone(&self.daemon), self.session.clone());
-            let spans = tokio::task::spawn_blocking(move || hosted_spans(&daemon, &session))
-                .await
-                .map_err(|_| "the stored secrets could not be read".to_string())?
-                .map_err(|error| error.to_string())?;
-            let prompt = mask_hosted(&prompt, &*spans).0.into_owned();
+            // The brief leaves this computer, so it is filtered as a hosted model's request is.
+            let secrets = Arc::new(SessionSecrets {
+                state: Arc::downgrade(&self.daemon),
+                session_id: self.session.clone(),
+            });
+            let prompt = tokio::task::spawn_blocking(move || {
+                imperium_engine::text_for_hosted(&prompt, "the paired computer", secrets)
+            })
+            .await
+            .map_err(|_| "the stored secrets could not be read".to_string())??;
             let data = self.daemon.data_dir().to_path_buf();
             snapshot::record_approved(&data, &self.peer, &self.project)?;
             let daemon = Arc::clone(&self.daemon);

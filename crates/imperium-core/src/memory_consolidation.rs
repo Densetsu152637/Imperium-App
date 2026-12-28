@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use imperium_api::{ChatMessage, LocalRequest, Priority, Usage};
 use imperium_config::{MemoryCloud, MemoryConsolidate};
-use imperium_engine::{ChatClients, ChatRequest, Endpoint, ResolvedModel};
+use imperium_engine::{ChatRequest, Endpoint, ResolvedModel};
 use imperium_memory::consolidate::{self, Reach};
 use imperium_memory::policy::Cloud;
 use imperium_protocol::methods::MemoryConsolidateResult;
@@ -111,17 +111,13 @@ async fn complete(
     } else {
         (model.endpoint.clone(), None)
     };
-    let mut client = ChatClients::default()
-        .build(&model.kind, &reqwest::Client::new(), endpoint)
-        .ok_or("no client for this kind of model")?;
     // A hosted model is sent no stored secret, as in every other call to one.
-    if !model.local {
-        let secrets = crate::export::redaction::SessionSecrets {
-            state: state.me.clone(),
-            session_id: PROPOSALS.to_string(),
-        };
-        client = imperium_engine::hosted_client(client, &model.spec, Arc::new(secrets), None);
-    }
+    let secrets = Arc::new(crate::export::redaction::SessionSecrets {
+        state: state.me.clone(),
+        session_id: PROPOSALS.to_string(),
+    });
+    let client = imperium_engine::model_client(model, endpoint, secrets, None)
+        .ok_or("no client for this kind of model")?;
     let messages = [ChatMessage::user(prompt.to_string())];
     let max_tokens = lease
         .as_ref()

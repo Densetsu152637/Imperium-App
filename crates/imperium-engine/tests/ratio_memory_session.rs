@@ -553,10 +553,52 @@ async fn a_private_memory_is_a_secret_source_while_labels_are_on() {
         "{seen:?}"
     );
 
-    // Labels are the user's to turn on: without them nothing is secret.
+    // Labels are the user's to turn on. Without them nothing keeps the program from sending
+    // what it reads, and this session's model is a hosted one, so it is not given the memory.
     let seen = run(private(None), PRIVATE_READ).await;
-    assert_eq!(seen.reply, "The code is 1234.");
+    assert!(seen.reply.starts_with("raised Denied"), "{seen:?}");
+    assert!(seen.reply.contains("not on it"), "{seen:?}");
+    assert!(
+        !seen.shown.iter().any(|text| text.contains("1234")),
+        "{seen:?}"
+    );
     assert!(seen.labels.is_empty(), "{seen:?}");
+}
+
+/// With a hosted model and no labels, every built-in that reads memory leaves out what the user
+/// keeps on this computer, private or local-only, and gives the rest.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_harness_with_a_hosted_model_gets_no_memory_that_stays_here() {
+    let body = [
+        "  let hits = memory.search(\"code\")\n  let recalled = memory.recall(\"code\")\n  let index = memory.index()\n  let notes = memory.environment()\n  let named = ",
+        &said(r#"tools.call_tool("memory_read", json.encode({ name: "alarm" }))"#),
+        "\n  let local = ",
+        &said(r#"memory.read("gate")"#),
+        "\n  let found = tools.call_tool(\"memory_search\", json.encode({ query: \"code\" }))\n",
+        r#"  { text: "{text.show(hits)} | {text.show(recalled)} | {text.show(index)} | {notes} | {found.text} | {named} | {local}", status: ReplyStatus.done }"#,
+    ]
+    .concat();
+    let seen = run(
+        Setup {
+            memory_file: Some(
+                "## alarm\n_The alarm (project, private)_\n\nThe code is also 1234.\n\n\
+                 ## gate\n_The gate (project)_\n<!-- share: local-only -->\n\n\
+                 The code is 1234 too.\n\n\
+                 ## bell\n_The bell (project)_\n\nThe code is a long ring.\n",
+            ),
+            ..both_scopes(None)
+        },
+        &body,
+    )
+    .await;
+    assert!(!seen.reply.contains("1234"), "{seen:?}");
+    assert!(seen.reply.contains("The window"), "{seen:?}");
+    assert!(seen.reply.contains("a long ring"), "{seen:?}");
+    assert_eq!(seen.reply.matches("err: ").count(), 2, "{seen:?}");
+    assert!(
+        seen.shown.iter().any(|text| text.contains("was left out")),
+        "the user is told: {seen:?}"
+    );
 }
 
 /// A private and a public memory in each scope, `1234` in the private ones only.

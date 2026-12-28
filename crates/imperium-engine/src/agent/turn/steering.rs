@@ -32,6 +32,9 @@ impl Agent {
         for (index, message) in steering.into_iter().enumerate() {
             let text = steering_text(&message.text);
             let author = self.author(message.user_typed);
+            if message.user_typed {
+                self.shared.controls.hosted.typed(&message.text);
+            }
             let with_status = index == 0 && !stopped.is_empty();
             let listed = if with_status {
                 paused.clone()

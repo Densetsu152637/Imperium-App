@@ -172,7 +172,15 @@ impl Agent {
         let texts = remove
             .iter()
             .map(|at| match &self.messages[*at] {
-                ChatMessage::Tool { content, .. } => ("tool", content.clone()),
+                ChatMessage::Tool {
+                    tool_call_id,
+                    content,
+                } => {
+                    let (tool, arguments) =
+                        scope_eject::call_of(&self.messages, *at, tool_call_id).unwrap_or_default();
+                    let left = crate::hosted::settled(&tool, &arguments, content);
+                    ("tool", left.into_owned())
+                }
                 message => (
                     "assistant",
                     serde_json::to_string(message).unwrap_or_default(),

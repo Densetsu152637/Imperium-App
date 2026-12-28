@@ -528,7 +528,7 @@ impl Agent {
         if !named {
             return Err(gone());
         }
-        let part = &micro.part;
+        let part = micro.part.settled();
         if part.local_only && !self.model.local {
             return Err(format!(
                 "m{id} may only be read by a model that runs on this machine"

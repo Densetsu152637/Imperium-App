@@ -186,8 +186,11 @@ impl Agent {
         if !spill::worth_saving(dir, &output, threshold) {
             return output;
         }
-        match spill::save(dir, &name, &output) {
-            Ok(path) => spill::notice(&path, &output, threshold),
+        // What is saved is read again by lines, which say nothing of where they come from.
+        let arguments = effective_call(call).function.arguments.clone();
+        let saved = crate::hosted::settled(&name, &arguments, &output);
+        match spill::save(dir, &name, &saved) {
+            Ok(path) => spill::notice(&path, &saved, threshold),
             Err(error) => {
                 tracing::warn!(%error, tool = %name, "could not save a large tool result");
                 output

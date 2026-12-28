@@ -398,7 +398,11 @@ impl Material {
 
 /// The name and arguments of the call `id` that the result at `index` answers: from the
 /// nearest assistant message before it (call ids can repeat in later turns).
-fn call_of(messages: &[ChatMessage], index: usize, id: &str) -> Option<(String, String)> {
+pub(crate) fn call_of(
+    messages: &[ChatMessage],
+    index: usize,
+    id: &str,
+) -> Option<(String, String)> {
     messages
         .get(..index)?
         .iter()
@@ -493,7 +497,7 @@ pub(crate) fn material(
         let label = label_of(&name, subagent, (lookup.provided)(&name));
         let label = recalled.map_or(label, |recalled| recalled.label.max(label));
         out.indices.push(index);
-        out.parts.push(StoredPart {
+        let part = StoredPart {
             role: "tool".into(),
             tool_name: Some(name),
             arguments: Some(arguments),
@@ -502,7 +506,9 @@ pub(crate) fn material(
             label,
             untrusted: untrusted(label) || recalled.is_some_and(|recalled| recalled.untrusted),
             local_only: local_only || recalled.is_some_and(|recalled| recalled.local_only),
-        });
+        };
+        // Here, before a summary, a stub or the store takes any of it.
+        out.parts.push(part.settled());
     }
     out
 }
@@ -609,6 +615,7 @@ pub(crate) fn summary_request(
     let mut material = String::new();
     let mut left_out = 0usize;
     for part in parts {
+        let part = &part.clone().settled();
         let name = part.tool_name.as_deref().unwrap_or("tool");
         let arguments = part
             .arguments

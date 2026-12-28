@@ -351,6 +351,9 @@
 - A server's operator can pair a phone from the server's own shell (`imperium server phone-pair`, `phone-list`, `phone-unpair`); the phone listener must be on in its configuration. The phone app shows a handed-over session as one entry that follows the computer running it.
 - Requests to hosted models now mask stored secrets and certain credentials, leave out private and
   local-only memory, and are recorded per provider and model. The stored conversation is unchanged.
+  Summaries and stored results are written without that memory, a Ratio harness that can call a
+  hosted model is refused it, and a notice says when its text was left out of something else. What a
+  model wrote about a memory in its own words is still sent.
 - Picking a hosted model for a local session now shows what would be sent and asks first, in the
   desktop app and the CLI; the model selector says whether a model is local or hosted.
 - Teams can share an extension lock list and environment templates; each entry waits for your yes, and `imperium team bind` makes an environment from a template with your own folders.
