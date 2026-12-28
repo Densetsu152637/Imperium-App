@@ -828,14 +828,34 @@ mod tests {
                 );
             }
             let mut user = greeted(Connection::new(Arc::clone(&state))).as_desktop_app_for_tests();
-            let error = error_of(&mut user, method, params).await;
-            // `packs.*` is served: no source is configured here, so no pack has that name.
-            let expected = if method.starts_with("packs.") {
-                codes::INVALID_PARAMS
-            } else {
-                codes::METHOD_NOT_FOUND
-            };
-            assert_eq!(error.code, expected, "{method}: {}", error.message);
+            match (method, outcome_of(&mut user, method, params).await) {
+                // Local models are off by default, so no install is planned or run.
+                ("runtime.vllm_setup", Outcome::Error(error)) => assert_eq!(
+                    (error.code, error.message),
+                    (
+                        codes::INVALID_PARAMS,
+                        crate::onboarding::local_off_message("setting up vLLM")
+                    )
+                ),
+                // Without `approved` a removal only says what would go: nothing is set up here.
+                ("runtime.vllm_remove", Outcome::Result(result)) => assert_eq!(
+                    result,
+                    json!({
+                        "would_remove": "No managed vLLM environment is set up.",
+                        "removed": false
+                    })
+                ),
+                // No pack source is configured here, so no pack has that name.
+                (_, Outcome::Error(error)) if method.starts_with("packs.") => {
+                    assert_eq!(
+                        error.code,
+                        codes::INVALID_PARAMS,
+                        "{method}: {}",
+                        error.message
+                    );
+                }
+                (_, outcome) => panic!("{method}: {outcome:?}"),
+            }
         }
         let _ = agent.kill();
         let _ = agent.wait();
@@ -847,39 +867,46 @@ mod tests {
         let state = daemon_state(home.path());
         for (method, params) in reads_of_0_132() {
             let mut local = greeted(Connection::new(Arc::clone(&state)));
-            match outcome_of(&mut local, method, params.clone()).await {
-                Outcome::Result(result) => {
-                    assert_eq!((method, result), ("packs.list", json!([])));
+            match (method, outcome_of(&mut local, method, params.clone()).await) {
+                ("packs.list", Outcome::Result(result)) => assert_eq!(result, json!([])),
+                ("packs.diff", Outcome::Error(error)) => assert_eq!(
+                    error.code,
+                    codes::INVALID_PARAMS,
+                    "{method}: {}",
+                    error.message
+                ),
+                // Nothing is set up here, and with local models off no mode is allowed.
+                ("runtime.vllm_status", Outcome::Result(result)) => {
+                    assert!(result["managed"].is_null(), "{result}");
+                    let modes = result["modes"].as_array().expect("modes");
+                    assert!(!modes.is_empty(), "{result}");
+                    assert!(
+                        modes.iter().all(|mode| mode["allowed"] == json!(false)),
+                        "{result}"
+                    );
                 }
-                Outcome::Error(error) => {
-                    let expected = match method {
-                        "packs.diff" => codes::INVALID_PARAMS,
-                        "runtime.vllm_status" => codes::METHOD_NOT_FOUND,
-                        _ => panic!("{method} was refused: {}", error.message),
-                    };
-                    assert_eq!(error.code, expected, "{method}: {}", error.message);
-                }
+                (_, outcome) => panic!("{method}: {outcome:?}"),
             }
             let error = error_of(&mut phone(&state, None), method, params).await;
             assert_eq!(error.code, codes::FORBIDDEN, "{method}: {}", error.message);
         }
     }
 
-    /// Each new method says it is not built yet, until the node that fills it.
+    /// Every method of protocol 0.132 is built: none is answered as one this build lacks.
     #[tokio::test]
-    async fn every_new_method_says_it_is_not_available_in_this_build() {
+    async fn no_method_of_0_132_says_it_is_not_available_in_this_build() {
         let home = tempfile::tempdir().unwrap();
         let state = daemon_state(home.path());
         let mut user = greeted(Connection::new(state)).as_desktop_app_for_tests();
-        let methods = user_only_of_0_132().into_iter().chain(reads_of_0_132());
-        // `packs.*` is built.
-        for (method, params) in methods.filter(|(method, _)| !method.starts_with("packs.")) {
-            let error = error_of(&mut user, method, params).await;
-            assert_eq!(error.code, codes::METHOD_NOT_FOUND, "{method}");
-            assert_eq!(
-                error.message,
-                format!("{method} is not available in this build")
-            );
+        for (method, params) in user_only_of_0_132().into_iter().chain(reads_of_0_132()) {
+            if let Outcome::Error(error) = outcome_of(&mut user, method, params).await {
+                assert_ne!(
+                    error.code,
+                    codes::METHOD_NOT_FOUND,
+                    "{method}: {}",
+                    error.message
+                );
+            }
         }
     }
 
