@@ -80,6 +80,27 @@ failed_tests() {
   '
 }
 
+# Checks the formatting of every workspace member, one package at a time: `cargo fmt --all` names
+# every target's file in a single rustfmt command, which is longer than Windows allows (32,767
+# characters). All packages are checked before the script fails, so one run shows all there is to
+# format; a list that cannot be read or is empty fails.
+check_format() {
+  local listed packages package unformatted=0
+  listed="$(cargo tree --workspace --locked --depth 0 --prefix none --format '{p}')"
+  packages="$(awk 'NF { print $1 }' <<<"$listed" | sort -u)"
+  if [ -z "$packages" ]; then
+    echo "cargo tree lists no workspace members; the formatting was not checked." >&2
+    exit 1
+  fi
+  for package in $packages; do
+    cargo fmt --package "$package" --check || unformatted=1
+  done
+  if [ "$unformatted" != 0 ]; then
+    echo "Run cargo fmt on the packages above (cargo fmt --package <name>)." >&2
+    exit 1
+  fi
+}
+
 # `protocol` as the first argument regenerates and compares only imperium-protocol's exports (CI's
 # `lint` job of a pull request into a release train). The generated types are removed first: ts-rs
 # never deletes, so a type that no longer exists would otherwise leave its file unnoticed.
@@ -92,7 +113,7 @@ fi
 
 # `lint` as the first argument runs only the formatting and clippy checks (CI's fast-fail `lint` job
 # of a pull request); the full run below repeats them before the tests.
-cargo fmt --all --check
+check_format
 if [ "${1:-}" = lint ]; then
   cargo clippy --workspace --all-targets --locked -- -D warnings
   exit 0
