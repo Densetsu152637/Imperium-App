@@ -85,7 +85,7 @@ def run(project: Path, session: str) -> None:
     def save() -> None:
         """Opens the file, types a first line and saves it with the keyboard."""
         with normal_start.started("app-editor"):
-            normal_start.click(normal_start.named("Find a file"))
+            normal_start.find_file()
             normal_start.xdotool("type", "--delay", "40", "lib.rs")
             normal_start.named("Matching files")
             normal_start.xdotool("key", "Return")
