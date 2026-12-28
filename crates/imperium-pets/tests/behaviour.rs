@@ -256,7 +256,7 @@ fn a_packages_behaviour_is_read_from_inside_its_folder_only() {
     // A file that would load, beside the pet folder.
     std::fs::create_dir(dir.join("outside")).unwrap();
     std::fs::write(dir.join("outside/walk.wasm"), &module).unwrap();
-    link_directory(&dir.join("outside"), &dir.join("pet/link"));
+    link_directory(&dir.join("outside"), &dir.join("pet").join("link"));
     let absolute = dir.join("outside/walk.wasm").display().to_string();
     for name in [
         "../outside/walk.wasm",
