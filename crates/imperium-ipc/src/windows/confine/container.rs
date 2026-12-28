@@ -19,6 +19,7 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath};
 
 use super::{LocalMemory, hresult, wide, win32};
 
@@ -26,14 +27,28 @@ use super::{LocalMemory, hresult, wide, win32};
 /// the one `imperium-script` locks around making and deleting profiles.
 const PROFILE_LOCK: &str = "imperium-appcontainer-profile.lock";
 
+/// The user's local application data (`FOLDERID_LocalAppData`), asked of the system: the
+/// launcher's environment is cleared, so `LOCALAPPDATA` is not in it.
+fn local_app_data_of_the_user() -> io::Result<PathBuf> {
+    let mut path: *mut u16 = std::ptr::null_mut();
+    // SAFETY: the GUID is a constant, the token is null (the current user) and `path` is a valid
+    // out pointer. The result is CoTaskMem memory (it may be set on failure too), read until its
+    // nul only after success and freed once below.
+    let result =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, std::ptr::null_mut(), &mut path) };
+    let folder = (result >= 0 && !path.is_null()).then(|| PathBuf::from(read_wide_raw(path)));
+    // SAFETY: `path` is null or was allocated by `SHGetKnownFolderPath` with CoTaskMemAlloc.
+    unsafe { CoTaskMemFree(path.cast()) };
+    hresult(result, "SHGetKnownFolderPath")?;
+    folder.ok_or_else(|| io::Error::other("the local application data folder is unknown"))
+}
+
 /// Waits for the user's one lock on making and deleting profiles; it is released when the file
 /// is dropped, or with the process that holds it. Two of those calls at the same time, from any
 /// of the user's processes, can delete a profile that exists (`CreateAppContainerProfile` rolls
 /// back what it could not make), and its folder is then "file not found".
 fn profile_lock() -> io::Result<File> {
-    let data = std::env::var_os("LOCALAPPDATA")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is not set"))?;
-    let path = Path::new(&data).join(PROFILE_LOCK);
+    let path = local_app_data_of_the_user()?.join(PROFILE_LOCK);
     let named =
         |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", path.display()));
     let file = File::options()
