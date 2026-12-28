@@ -257,7 +257,7 @@ export function SessionPanel(props: SessionPanelProps) {
       <SessionNotices {...props} archived={archived} stopped={stopped} />
       {session.queue.length > 0 && <QueueView queue={session.queue} busy={session.busy} onChange={onChangeQueued} />}
       {client && !archived && !session.summary.imported_from && (
-        <RequestList key={`requests-${sessionId}`} sessionId={sessionId} client={client} revision={`${entryCount}:${session.busy}`} />
+        <RequestList key={`requests-${sessionId}`} summary={session.summary} client={client} revision={`${entryCount}:${session.busy}`} />
       )}
 
       {drawer && (

@@ -2,7 +2,14 @@
 // above the composer says, what a change sends, and where focus goes after a drop. Pure, so the
 // rules are tested without a window (test/requests.test.ts).
 
-import type { SessionRequest, SessionRequestUpdateParams } from "@imperium/protocol";
+import type {
+  SessionRequest,
+  SessionRequestListResult,
+  SessionRequestUpdateParams,
+  SessionSummary,
+} from "@imperium/protocol";
+
+import { turnCallerFor, wideningCaller, type Caller } from "../daemon/userCall.ts";
 
 /** A change the user makes to the session's requests. */
 export type RequestChange =
@@ -37,6 +44,23 @@ export const requestParams = (sessionId: string, change: RequestChange): Session
   session_id: sessionId,
   ...change,
 });
+
+/**
+ * Makes a change. It steers the agent like a message, so in a session that reaches further than a
+ * plain one it goes on the app's own connection (`turnCallerFor`), which alone the daemon takes it
+ * from there.
+ */
+export const changeRequest = (
+  summary: Pick<SessionSummary, "reaches_further">,
+  webview: Caller,
+  sessionId: string,
+  change: RequestChange,
+  own: Caller = wideningCaller(webview),
+): Promise<SessionRequestListResult> =>
+  turnCallerFor(summary, own, webview).call<SessionRequestListResult>(
+    "session.request_update",
+    requestParams(sessionId, change),
+  );
 
 /** What a screen reader hears once a change is made. */
 export function requestAnnouncement(change: RequestChange, items: readonly SessionRequest[]): string {
