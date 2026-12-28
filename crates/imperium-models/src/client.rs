@@ -484,6 +484,18 @@ pub trait PoolPlacer: Send + Sync {
         Ok(())
     }
 
+    /// Whether a start may name a Ratio profile (the seam `ratio_resume_on`).
+    fn profiles_on(&self) -> bool {
+        false
+    }
+
+    /// Whether `worker` (as [`Placed::id`]) said it runs the shipped profile `name` of the
+    /// closure hash `closure_hash`; why not.
+    fn accepts_profile(&self, worker: &str, name: &str, closure_hash: &str) -> Result<(), String> {
+        let _ = (worker, closure_hash);
+        Err(format!("this pool runs no profile `{name}` on its workers"))
+    }
+
     /// Ends a lost worker's task; the worker is told to stop when next connected.
     fn drop_task(&self, task: &LostTask) {
         let _ = task;
@@ -520,6 +532,10 @@ pub struct RemoteAsk {
     pub project: std::path::PathBuf,
     /// Whether the user's rules call a project path secret; such a file is not sent.
     pub guarded: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    /// The shipped Ratio profile the task runs, by name and closure hash, never its source.
+    pub profile: Option<(String, String)>,
+    /// The key of the tape the worker sends, in hex; `None` asks for no tape.
+    pub tape_key: Option<String>,
 }
 
 /// A snapshot made and not yet sent.
@@ -550,6 +566,18 @@ pub enum RemoteEvent {
         tool: String,
         arguments: serde_json::Value,
         refused: Option<String>,
+    },
+    /// Lines of the profile's tape, the first at `from`. The worker is not trusted with them.
+    Tape {
+        from: u64,
+        lines: Vec<String>,
+    },
+    /// The worker stopped sending its tape.
+    TapeDropped,
+    /// An answer this computer signed, to be kept beside the call it answers.
+    Signed {
+        call_id: String,
+        decision: serde_json::Value,
     },
     Done(String),
     Failed(String),

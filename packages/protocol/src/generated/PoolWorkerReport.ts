@@ -25,4 +25,8 @@ offered_models?: Array<string>,
 /**
  * Free GPU memory.
  */
-free_vram_mb?: number, };
+free_vram_mb?: number, 
+/**
+ * The shipped Ratio profiles it runs tasks with, by name, with their closure hashes.
+ */
+profiles?: { [key in string]: string }, };

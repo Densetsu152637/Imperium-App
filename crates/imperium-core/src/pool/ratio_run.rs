@@ -1,0 +1,532 @@
+//! A Ratio profile run by the computer that takes a pool task (`pool.session_start` with
+//! `profile`). Only the packages that came with the app run, named by their closure hash and
+//! never sent as source: sending source would let one computer run programs on another.
+//!
+//! The profile gets exactly the session's own tools ([`super::session`]): each call goes through
+//! [`session::run_tool`], so the sandbox, the network, the granted secrets and the sender's
+//! signed answer to each command are those of the same task without a profile. Its model calls
+//! run on this computer's local model. Its tape goes back as `tape` events at each turn boundary
+//! (before a model call, before a tool call and at the end), unless the sender asked for none,
+//! the task was granted secrets or secrecy labels are on here.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use imperium_api::ToolSpec;
+use imperium_config::Settings;
+use imperium_engine::ratio::lang::frame::{Card, Location, Scope, Structured, ToolPat, ToolSet};
+use imperium_engine::ratio::lang::tape::{TapeError, TapeSink};
+use imperium_engine::ratio::lang::{CancelToken, Limits};
+use imperium_engine::ratio::{
+    CallOutcome, DispatchCall, DispatchFuture, Dispatched, Dispatcher, EntryInput, HostConfig,
+    ModelEntry, RatioHost, SessionFacts, TaskStart, TurnExtras, TurnInput, run_entry,
+    run_entry_durable,
+};
+use imperium_engine::{ModelRuntime, ResolvedModel};
+use imperium_models::{
+    ChatClient, ChatClients, ChatFuture, ChatRequest, Completion, Endpoint, ModelError,
+};
+use imperium_protocol::methods::{PoolInfer, PoolSessionStart};
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot};
+
+use super::approvals;
+use super::infer::Runner;
+use super::session::{self, Place, Task};
+use super::{Pool, lock};
+use crate::DaemonState;
+use crate::harnesses::{self, Resolved};
+
+/// Most bytes of a tape that are sent; past it the tape is given up.
+const MAX_TAPE: usize = 16 * 1024 * 1024;
+/// Most bytes of tape lines in one event, but for a single longer line.
+const TAPE_EVENT: usize = 256 * 1024;
+/// The name the worker's model has in the profile's host.
+const MODEL: &str = "root";
+/// The endpoint kind of the client that asks the worker's own model.
+const KIND: &str = "profile-worker";
+
+/// The packages that came with this app and can run as a task, as they came.
+fn embedded() -> &'static [Resolved] {
+    static EMBEDDED: OnceLock<Vec<Resolved>> = OnceLock::new();
+    EMBEDDED.get_or_init(|| {
+        // A folder that is never made: no folder of the user's stands in for a package.
+        let mut random = [0u8; 16];
+        let _ = getrandom::fill(&mut random);
+        let nowhere: PathBuf = std::env::temp_dir().join(format!(
+            "imperium-shipped-only-{}",
+            imperium_api::encoding::hex(&random)
+        ));
+        harnesses::shipped()
+            .into_iter()
+            .filter_map(|name| harnesses::resolve(&format!("user:{name}"), &nowhere).ok())
+            .filter(|resolved| {
+                resolved.source == "user (shipped)"
+                    && (resolved.program.task_entry().is_some()
+                        || resolved.program.turn_entry().is_some())
+            })
+            .collect()
+    })
+}
+
+/// The shipped profiles this computer takes work with, by name, with their closure hashes.
+pub(super) fn accepted(settings: &Settings) -> BTreeMap<String, String> {
+    if !settings.ratio.enabled {
+        return BTreeMap::new();
+    }
+    embedded()
+        .iter()
+        .filter(|resolved| harnesses::accepted_remotely(resolved, &settings.profile.remote))
+        .map(|resolved| {
+            (
+                resolved.program.name.clone(),
+                resolved.program.closure_hash.clone(),
+            )
+        })
+        .collect()
+}
+
+/// What this computer says of its profiles in its report: none while the pool resumes no run.
+pub(super) fn reported(daemon: &DaemonState, pool: &Pool) -> BTreeMap<String, String> {
+    if pool.ratio_resume_on() {
+        accepted(&daemon.settings())
+    } else {
+        BTreeMap::new()
+    }
+}
+
+/// The embedded package `name` of closure hash `hash`; why there is none.
+fn find(name: &str, hash: &str) -> Result<&'static Resolved, String> {
+    let shown = super::plain(name, 100);
+    let found = embedded()
+        .iter()
+        .find(|resolved| resolved.program.name == name)
+        .ok_or_else(|| {
+            format!(
+                "this computer runs only the profiles that came with the app, and {shown} is not \
+                 one of them"
+            )
+        })?;
+    if found.program.closure_hash != hash {
+        return Err(format!(
+            "this computer has another version of the profile {shown}: its closure hash differs"
+        ));
+    }
+    Ok(found)
+}
+
+/// Whether the computer that takes the work runs the profile `start` names, by its own settings.
+/// A start that names none passes. No tape is kept while secrecy labels are on here, as for
+/// `ratio.resume`.
+pub(super) fn check(
+    settings: &Settings,
+    on: bool,
+    start: &mut PoolSessionStart,
+) -> Result<(), String> {
+    let Some(name) = &start.profile else {
+        return Ok(());
+    };
+    if !on {
+        return Err("this computer runs no profiles for another one".into());
+    }
+    if !settings.ratio.enabled {
+        return Err("`ratio.enabled` is off on this computer, so it runs no profile".into());
+    }
+    if start.transcript.is_some() {
+        return Err("a profile starts from its brief, not from a conversation".into());
+    }
+    let found = find(name, start.profile_hash.as_deref().unwrap_or_default())?;
+    if !harnesses::accepted_remotely(found, &settings.profile.remote) {
+        return Err(format!(
+            "`profile.remote` on this computer does not accept the profile {}",
+            found.program.name
+        ));
+    }
+    if settings.ratio.secrets.enabled {
+        start.tape_key = None;
+    }
+    Ok(())
+}
+
+/// The tape lines not yet sent.
+#[derive(Default)]
+struct Lines {
+    pending: Vec<String>,
+    bytes: usize,
+    sent: u64,
+    over: bool,
+    told: bool,
+}
+
+#[derive(Default)]
+struct Tape(Mutex<Lines>);
+
+impl std::fmt::Debug for Tape {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Tape")
+    }
+}
+
+impl TapeSink for Tape {
+    fn append(&self, line: &str) -> Result<(), TapeError> {
+        let mut lines = lock(&self.0);
+        lines.bytes = lines.bytes.saturating_add(line.len());
+        // The run goes on without its tape; only a resume is lost.
+        if lines.bytes > MAX_TAPE {
+            lines.over = true;
+            lines.pending.clear();
+        } else {
+            lines.pending.push(line.to_string());
+        }
+        Ok(())
+    }
+}
+
+impl Tape {
+    fn flush(&self, task: &Task) {
+        let mut lines = lock(&self.0);
+        if lines.over {
+            if !std::mem::replace(&mut lines.told, true) {
+                task.emit(json!({"kind": "tape_dropped"}));
+            }
+            return;
+        }
+        let pending = std::mem::take(&mut lines.pending);
+        let mut chunk: Vec<String> = Vec::new();
+        let mut size = 0;
+        for line in pending {
+            if size + line.len() > TAPE_EVENT && !chunk.is_empty() {
+                send(task, &mut lines.sent, std::mem::take(&mut chunk));
+                size = 0;
+            }
+            size += line.len();
+            chunk.push(line);
+        }
+        if !chunk.is_empty() {
+            send(task, &mut lines.sent, chunk);
+        }
+    }
+}
+
+fn send(task: &Task, sent: &mut u64, lines: Vec<String>) {
+    let count = lines.len() as u64;
+    task.emit(json!({"kind": "tape", "from": *sent, "lines": lines}));
+    *sent += count;
+}
+
+/// The worker's local model as the profile's host calls it.
+struct Model {
+    runner: Arc<dyn Runner>,
+    model: String,
+    task: Arc<Task>,
+    tape: Arc<Tape>,
+    steps: AtomicUsize,
+}
+
+impl std::fmt::Debug for Model {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Model")
+    }
+}
+
+struct Client(Arc<Model>);
+
+impl std::fmt::Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Client")
+    }
+}
+
+impl ChatClient for Client {
+    fn stream<'a>(
+        &'a self,
+        request: ChatRequest<'a>,
+        on_text: &'a mut (dyn FnMut(&str) + Send),
+    ) -> ChatFuture<'a> {
+        Box::pin(async move {
+            let model = &self.0;
+            model.task.until_live().await;
+            model.tape.flush(&model.task);
+            if model.steps.fetch_add(1, Ordering::SeqCst) >= session::MAX_STEPS {
+                return Err(ModelError::NoAnswer("the task took too many steps".into()));
+            }
+            let tools: Vec<Value> = request
+                .tools
+                .iter()
+                .map(|tool| {
+                    json!({"name": tool.name, "description": tool.description,
+                        "parameters": tool.parameters})
+                })
+                .collect();
+            let infer = PoolInfer {
+                model: model.model.clone(),
+                request: json!({
+                    "messages": request.messages,
+                    "tools": tools,
+                    "max_tokens": request.max_tokens,
+                    "effort": request.effort,
+                }),
+            };
+            let (deltas, _unread) = mpsc::unbounded_channel();
+            let reply: Completion = model
+                .runner
+                .run(infer, deltas)
+                .await
+                .map_err(ModelError::NoAnswer)?;
+            if !reply.text.is_empty() {
+                on_text(&reply.text);
+                model.task.emit(json!({"kind": "text", "text": reply.text}));
+            }
+            Ok(reply)
+        })
+    }
+}
+
+type Job = (DispatchCall, oneshot::Sender<Dispatched>);
+
+/// Hands the profile's tool calls to the task's own loop, which runs them one at a time.
+#[derive(Debug)]
+struct Jobs(mpsc::UnboundedSender<Job>);
+
+impl Dispatcher for Jobs {
+    fn dispatch(&self, call: DispatchCall) -> DispatchFuture {
+        let (reply, answer) = oneshot::channel();
+        let sent = self.0.send((call, reply)).is_ok();
+        Box::pin(async move {
+            let gone = || Dispatched {
+                text: "The task ended before this call ran, so it did not run.".to_owned(),
+                outcome: CallOutcome::Failed,
+            };
+            if !sent {
+                return gone();
+            }
+            answer.await.unwrap_or_else(|_| gone())
+        })
+    }
+}
+
+/// Runs one call of the profile as the session's own loop runs one of its model's.
+async fn serve(
+    task: &Task,
+    place: &Place,
+    tape: &Tape,
+    call: &DispatchCall,
+    at: usize,
+) -> Dispatched {
+    let refused = |text: &str| Dispatched {
+        text: text.to_owned(),
+        outcome: CallOutcome::Failed,
+    };
+    // The built-ins and agents a daemon session has are not this task's.
+    if call.host.is_some() || call.agents || !call.gate.start() {
+        return refused("this task has no such tool: it has read_file, list_files and run_command");
+    }
+    tape.flush(task);
+    // The sender signs its answer over this id, so no two calls of a task share one.
+    let call_id = format!("{at}-{}", call.id);
+    let text = match serde_json::from_str::<Value>(&call.arguments) {
+        Ok(arguments) => session::run_tool(task, place, &call_id, &call.name, &arguments).await,
+        Err(_) => return refused("the arguments are not JSON"),
+    };
+    if call.name == "run_command"
+        && let Err(error) = session::capture(task, place).await
+    {
+        task.emit(json!({"kind": "text", "text": format!("Not saved: {error}")}));
+    }
+    task.emit(json!({"kind": "result", "call_id": call_id, "text": text}));
+    Dispatched {
+        text,
+        outcome: CallOutcome::Ok,
+    }
+}
+
+/// Stops the profile's calls in flight when the task is dropped.
+struct Stop(Arc<RatioHost>, CancelToken);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.0.stop_session();
+        self.1.cancel();
+    }
+}
+
+/// The tools of the session, as the profile's model is offered them.
+fn specs() -> Vec<ToolSpec> {
+    session::tools()
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|tool| ToolSpec {
+            name: tool["name"].as_str().unwrap_or_default().to_string(),
+            description: tool["description"].as_str().unwrap_or_default().to_string(),
+            parameters: tool["parameters"].clone(),
+        })
+        .collect()
+}
+
+fn scope(tools: &[ToolSpec]) -> Scope {
+    Scope {
+        tools: ToolSet::of(tools.iter().filter_map(|tool| ToolPat::parse(&tool.name))),
+        location: Location::Local,
+        attended: false,
+        memory_writes: false,
+        ..Scope::session()
+    }
+}
+
+/// Runs the profile `start` names, which [`check`] passed, and returns its reply.
+pub(super) async fn run(
+    task: &Arc<Task>,
+    start: &PoolSessionStart,
+    model: &str,
+    place: &Place,
+    runner: &Arc<dyn Runner>,
+) -> Result<String, String> {
+    let name = start.profile.as_deref().unwrap_or_default();
+    let found = find(name, start.profile_hash.as_deref().unwrap_or_default())?;
+    let program = &found.program;
+    let key = start
+        .tape_key
+        .as_deref()
+        .and_then(approvals::hex_bytes::<32>)
+        .filter(|_| start.grants.is_empty());
+    let tape = Arc::new(Tape::default());
+    let client = Arc::new(Model {
+        runner: Arc::clone(runner),
+        model: model.to_string(),
+        task: Arc::clone(task),
+        tape: Arc::clone(&tape),
+        steps: AtomicUsize::new(0),
+    });
+    let mut clients = ChatClients::default();
+    clients.register(KIND, move |_, _| Arc::new(Client(Arc::clone(&client))));
+    let runtime = Arc::new(ModelRuntime::new(clients, reqwest::Client::new(), None));
+    let resolved = ResolvedModel {
+        spec: format!("local:{model}"),
+        // Never asked: the client of this kind asks the task's own runner.
+        endpoint: Endpoint {
+            base_url: "http://127.0.0.1:0".to_string(),
+            api_key: None,
+        },
+        model: model.to_string(),
+        pricing: None,
+        local: false,
+        context_window: None,
+        kind: KIND.to_string(),
+        reasoning: None,
+    };
+    let card = Card {
+        max_output: None,
+        window: None,
+        prices: None,
+        local: true,
+        structured: Structured::None,
+        logprobs: false,
+        thinking_cap: false,
+        reasoning_stream: false,
+    };
+    let mut entry = ModelEntry::new(MODEL, resolved, runtime, card);
+    entry.location = Location::Local;
+    let tools = specs();
+    let (jobs, mut waiting) = mpsc::unbounded_channel::<Job>();
+    let mut config = HostConfig::new(tokio::runtime::Handle::current(), scope(&tools));
+    config.models = vec![entry];
+    config.aliases = ["princeps", "default"]
+        .into_iter()
+        .map(|alias| (alias.to_string(), MODEL.to_string()))
+        .collect();
+    config.headless = true;
+    config.dispatcher = Some(Arc::new(Jobs(jobs)));
+    config.tool_specs = tools;
+    config.system_default = if place.writer.is_some() {
+        session::WRITER_SYSTEM
+    } else {
+        session::SYSTEM
+    }
+    .to_string();
+    config.entry_package = program.name.clone();
+    config.entry_may_replace = true;
+    config.info = SessionFacts {
+        id: start.task_id.clone(),
+        model: model.to_string(),
+        max_steps: u32::try_from(session::MAX_STEPS).unwrap_or(u32::MAX),
+        ..SessionFacts::default()
+    };
+    let host = RatioHost::new(config);
+    let cancel = CancelToken::new();
+    let _stop = Stop(Arc::clone(&host), cancel.clone());
+    let input = if program.task_entry().is_some() {
+        EntryInput::Task(TaskStart {
+            brief: start.prompt.clone(),
+            title: "task".to_string(),
+            ..TaskStart::default()
+        })
+    } else {
+        EntryInput::Turn(TurnInput {
+            message: start.prompt.clone(),
+            index: 0,
+            resumed: false,
+        })
+    };
+    let turn = async {
+        match key {
+            Some(key) => {
+                let sink = Arc::clone(&tape) as Arc<dyn TapeSink>;
+                run_entry_durable(
+                    &host,
+                    program,
+                    &input,
+                    Limits::default(),
+                    cancel.clone(),
+                    key,
+                    sink,
+                )
+                .await
+            }
+            None => {
+                run_entry(
+                    &host,
+                    program,
+                    &input,
+                    Limits::default(),
+                    cancel.clone(),
+                    TurnExtras::default(),
+                )
+                .await
+            }
+        }
+    };
+    let calls = async {
+        let mut at = 0;
+        while let Some((call, mut reply)) = waiting.recv().await {
+            at += 1;
+            tokio::select! {
+                biased;
+                // The profile gave the call up: what runs for it stops.
+                () = reply.closed() => {}
+                done = serve(task, place, &tape, &call, at) => {
+                    let _ = reply.send(done);
+                }
+            }
+        }
+        std::future::pending::<()>().await;
+    };
+    let outcome = tokio::select! {
+        outcome = turn => outcome,
+        () = calls => Err("the task's tools are gone".to_string()),
+    };
+    tape.flush(task);
+    match outcome?.reply {
+        Ok(reply) => Ok(reply.text),
+        Err((kind, message)) => Err(format!(
+            "the profile {} failed: {kind}: {message}",
+            program.name
+        )),
+    }
+}
+
+#[cfg(test)]
+#[path = "ratio_run/tests.rs"]
+mod tests;
