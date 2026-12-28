@@ -2,7 +2,7 @@
 // agent's row saying which model it runs on. Imports carry their extensions so the component
 // test can load this module (test/agentModel.test.ts).
 
-import type { LocalModelRow, ModelRow } from "@imperium/protocol";
+import type { LocalModelListResult, LocalModelRow, ModelListResult, ModelRow, SessionListResult } from "@imperium/protocol";
 import { Badge, Field, Select, type SelectOption } from "@imperium/ui";
 
 import type { ModelMarks } from "../../models/modelPrefs.ts";
@@ -39,7 +39,55 @@ const defaultLabel = (choices: AgentModels): string => {
   return spec ? `Default model (${labelOf(choices, spec)})` : "Default model";
 };
 
-/** The form's choices: the default first, then the composer's list. */
+type Read = <T>(method: string) => Promise<T>;
+
+/**
+ * Reads the three lists the form and rows need. A list that cannot be read keeps what `previous`
+ * had and is named in `failed`; the others are still offered.
+ */
+export async function readAgentModels(call: Read, previous: AgentModels): Promise<{ choices: AgentModels; failed: string | null }> {
+  const [table, local, listed] = await Promise.allSettled([
+    call<ModelListResult>("models.list"),
+    call<LocalModelListResult>("models.local"),
+    call<SessionListResult>("session.list"),
+  ]);
+  const choices = { ...previous };
+  if (table.status === "fulfilled") choices.models = table.value.models;
+  if (local.status === "fulfilled") {
+    choices.local = local.value.models;
+    choices.defaultModel = local.value.default_model;
+  }
+  if (listed.status === "fulfilled") {
+    choices.sessionModels = Object.fromEntries(
+      listed.value.sessions.flatMap((session) => (session.model ? [[session.session_id, session.model]] : [])),
+    );
+  }
+  const missing = (
+    [
+      [table, "the hosted models"],
+      [local, "the local models"],
+      [listed, "the models that running agents are on"],
+    ] as const
+  ).flatMap(([result, what]) =>
+    result.status === "rejected"
+      ? [`Could not load ${what}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`]
+      : [],
+  );
+  return { choices, failed: missing.join(". ") || null };
+}
+
+/** The composer's options under "On this computer" and "Hosted", each in the order it came in. */
+function byPlace({ models, local }: AgentModels, options: SelectOption[]): SelectOption[] {
+  const here = new Set([...local.map(localSpec), ...models.filter((row) => row.location === "local").map((row) => row.spec)]);
+  const hosted = new Set(models.filter((row) => row.location !== "local").map((row) => row.spec));
+  const group = (name: string, of: Set<string>) =>
+    options.filter((option) => of.has(option.value)).map((option) => ({ ...option, group: name }));
+  // A saved name no list knows stays as it is, above both headings.
+  const unknown = options.filter((option) => !here.has(option.value) && !hosted.has(option.value));
+  return [...unknown, ...group("On this computer", here), ...group("Hosted", hosted)];
+}
+
+/** The form's choices: the default first, then the composer's list by where each model runs. */
 export function agentModelOptions(choices: AgentModels, value: string, marks?: ModelMarks): SelectOption[] {
   const current = agentModelSpec(choices, value) || null;
   return [
@@ -49,7 +97,7 @@ export function agentModelOptions(choices: AgentModels, value: string, marks?: M
       description:
         "A new agent starts on the default model. A running conversation keeps its model; if that one is removed, the default takes over only when both are local or both hosted.",
     },
-    ...modelOptions(choices.models, choices.local, current, marks),
+    ...byPlace(choices, modelOptions(choices.models, choices.local, current, marks, true)),
   ];
 }
 
@@ -75,16 +123,21 @@ export function AgentModelField({
   choices,
   marks,
   onChange,
+  onReach,
 }: {
   value: string;
   choices: AgentModels;
   marks?: ModelMarks;
   onChange: (model: string) => void;
+  /** The field was reached (focus or pointer): the lists are read again. */
+  onReach?: () => void;
 }) {
   return (
-    <Field label="Model" hint="A change applies from the agent's next turn and keeps its conversation.">
-      <Select value={agentModelSpec(choices, value)} options={agentModelOptions(choices, value, marks)} onChange={onChange} />
-    </Field>
+    <div onFocus={onReach} onPointerDown={onReach}>
+      <Field label="Model" hint="A change applies from the agent's next turn and keeps its conversation.">
+        <Select value={agentModelSpec(choices, value)} options={agentModelOptions(choices, value, marks)} onChange={onChange} />
+      </Field>
+    </div>
   );
 }
 

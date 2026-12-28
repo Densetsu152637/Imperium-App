@@ -1,7 +1,7 @@
 // The Agents section's state and actions: the open agent form, the daemon calls that save and
 // delete agents, and the suggestion counts shown on each row.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DaemonClient } from "@imperium/client";
 import type {
   EnvironmentAgent,
@@ -9,17 +9,14 @@ import type {
   EnvironmentInfo,
   InitiativeState,
   PersistentAgentStatus,
-  LocalModelListResult,
-  ModelListResult,
   Notification,
-  SessionListResult,
 } from "@imperium/protocol";
 
 import { agentDraftDirty, notStartedNotice, openSuggestions } from "../../sessions/agents.ts";
 import { type AgentDraft, saveAgentDraft } from "../../sessions/agentForm.ts";
 import { callGated, wideningCaller } from "../../daemon/userCall.ts";
 import { statusOfNotification } from "../../sessions/agentPage.ts";
-import { type AgentModels, NO_AGENT_MODELS } from "./AgentModel.tsx";
+import { type AgentModels, NO_AGENT_MODELS, readAgentModels } from "./AgentModel.tsx";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -114,45 +111,39 @@ export function useAgentStatuses(client: DaemonClient | null, environment: Envir
 
 /**
  * The models to choose from and what each agent's session runs on; read again when an agent or
- * its session changes. A list that cannot be read is reported, and the form still saves.
+ * its session changes, when the window is focused and on `reload` (no event says a model was
+ * switched on). A list that cannot be read is reported, and the form still saves.
  */
 export function useAgentModels(client: DaemonClient | null, agents: EnvironmentAgent[]) {
   const [choices, setChoices] = useState<AgentModels>(NO_AGENT_MODELS);
   const [failed, setFailed] = useState<string | null>(null);
+  const latest = useRef(NO_AGENT_MODELS);
+  const reads = useRef(0);
+  const reload = useCallback(() => {
+    if (!client) return;
+    const read = ++reads.current;
+    void readAgentModels((method) => client.call(method), latest.current).then((next) => {
+      // A newer read leaves this one out of date.
+      if (read !== reads.current) return;
+      latest.current = next.choices;
+      setChoices(next.choices);
+      setFailed(next.failed);
+    });
+  }, [client]);
   const watched = agents.map((agent) => `${agent.session_id ?? ""}:${agent.model ?? ""}`).join(",");
   useEffect(() => {
     if (!client) return;
-    let live = true;
-    const load = () =>
-      Promise.all([
-        client.call<ModelListResult>("models.list"),
-        client.call<LocalModelListResult>("models.local"),
-        client.call<SessionListResult>("sessions.list"),
-      ]).then(
-        ([table, local, listed]) => {
-          if (!live) return;
-          setFailed(null);
-          setChoices({
-            models: table.models,
-            local: local.models,
-            defaultModel: local.default_model,
-            sessionModels: Object.fromEntries(
-              listed.sessions.flatMap((session) => (session.model ? [[session.session_id, session.model]] : [])),
-            ),
-          });
-        },
-        (failure) => live && setFailed(`Could not load the models: ${message(failure)}`),
-      );
-    void load();
+    reload();
+    window.addEventListener("focus", reload);
     const stop = client.onNotification((notification: Notification) => {
-      if (notification.method === "session.updated") void load();
+      if (notification.method === "session.updated") reload();
     });
     return () => {
-      live = false;
+      window.removeEventListener("focus", reload);
       stop();
     };
-  }, [client, watched]);
-  return { choices, failed };
+  }, [client, reload, watched]);
+  return { choices, failed, reload };
 }
 
 /** Saving and deleting agents; each is its own daemon call that applies at once. */

@@ -18,6 +18,38 @@ pub fn admin_only(path: &Path, strict: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// `Ok` when nobody but an administrator can change anything in the folder `root`, the folders
+/// above it, or a file in the `above` nearest of them, and this process cannot either (it runs
+/// without administrator rights, so what it starts cannot). Every file is looked at, since one can
+/// be more open than its folder; a link is refused, for what it leads to is not looked at.
+/// Otherwise why not. The answer holds while the process runs: only an administrator can change it.
+pub fn folder_admin_only(root: &Path, above: usize) -> Result<(), String> {
+    let root =
+        std::fs::canonicalize(root).map_err(|error| format!("{}: {error}", root.display()))?;
+    admin_only(&root, above + 1)?;
+    let mut folders = vec![root];
+    while let Some(folder) = folders.pop() {
+        let failed = |error: std::io::Error| format!("{}: {error}", folder.display());
+        for entry in std::fs::read_dir(&folder).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let (path, kind) = (entry.path(), entry.file_type().map_err(failed)?);
+            if kind.is_dir() {
+                part_admin_only(&path, true)?;
+                folders.push(path);
+            } else if kind.is_file() {
+                part_admin_only(&path, true)?;
+                // Opened, never changed: an elevated process passes the check of the accounts.
+                if std::fs::OpenOptions::new().write(true).open(&path).is_ok() {
+                    return Err(format!("this process can change {}", path.display()));
+                }
+            } else {
+                return Err(format!("{} is a link", path.display()));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 pub(super) fn part_admin_only(part: &Path, strict: bool) -> Result<(), String> {
     let guard = if strict {
