@@ -83,6 +83,9 @@ struct StateFile {
     /// Phones' push handles, by device id.
     #[serde(default)]
     push: BTreeMap<String, PushTarget>,
+    /// The user's switch for pooling through the relay (`pool.relay.set`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pool_relay: bool,
 }
 
 /// Where one phone's pushes go.
@@ -135,6 +138,11 @@ fn signed_text(file: &StateFile) -> Vec<u8> {
         for (device, target) in &file.push {
             text.push_str(&format!("\n{device} {} {}", target.handle, target.titles));
         }
+    }
+    // The last line, only while on, so an older file still verifies. A device line ends in
+    // `true` or `false` after two spaces and a counter line is digits, so neither reads as it.
+    if file.pool_relay {
+        text.push_str("\npool_relay");
     }
     text.into_bytes()
 }
@@ -199,18 +207,76 @@ pub(crate) fn write_state(
     on: bool,
     host: &str,
 ) -> Result<(), String> {
-    // Push handles and the counter outlive turning remote access off and on.
-    let old = read_state(data_dir, secrets).filter(|file| file.relay == host);
-    let (push_counter, push) =
-        old.map_or_else(Default::default, |old| (old.push_counter, old.push));
-    let file = StateFile {
-        on,
-        relay: host.to_string(),
-        mac: String::new(),
-        push_counter,
-        push,
-    };
+    let mut file = kept_state(data_dir, secrets, host);
+    file.on = on;
     save_state(data_dir, secrets, file)
+}
+
+/// What the signed file holds for the relay at `host`, or an empty one that is off: push
+/// handles, the counter and the pool's switch outlive turning remote access off and on.
+fn kept_state(data_dir: &Path, secrets: &dyn SecretStore, host: &str) -> StateFile {
+    read_state(data_dir, secrets)
+        .filter(|file| file.relay == host)
+        .unwrap_or_else(|| StateFile {
+            on: false,
+            relay: host.to_string(),
+            mac: String::new(),
+            push_counter: 0,
+            push: BTreeMap::new(),
+            pool_relay: false,
+        })
+}
+
+/// Writes the pool's relay switch. The caller holds the writing lock.
+#[cfg(any(test, feature = "pool-relay"))]
+fn write_pool_relay(
+    data_dir: &Path,
+    secrets: &dyn SecretStore,
+    on: bool,
+    host: &str,
+) -> Result<(), String> {
+    let mut file = kept_state(data_dir, secrets, host);
+    file.pool_relay = on;
+    save_state(data_dir, secrets, file)
+}
+
+/// Whether the user turned pooling through the relay on. Only the signed file says so.
+#[cfg(feature = "pool-relay")]
+pub(crate) fn pool_relay_on(state: &DaemonState) -> bool {
+    !state.settings().daemon.server
+        && read_state(state.data_dir(), state.secrets().as_ref())
+            .is_some_and(|file| file.pool_relay && file.relay == state.remote().relay().0)
+}
+
+/// Writes the pool's relay switch and hands it to `apply`, both under the writing lock, so the
+/// file and the running pool cannot disagree. Turning it on needs what remote access needs: a
+/// relay host and an account. Turning it off applies even when the file cannot be written.
+#[cfg(feature = "pool-relay")]
+pub(crate) fn set_pool_relay<T>(
+    state: &DaemonState,
+    on: bool,
+    apply: impl FnOnce(bool) -> T,
+) -> Result<T, ErrorObject> {
+    let host = if on {
+        usable_relay(state)?
+    } else {
+        state.remote().relay().0
+    };
+    let remote = state.remote();
+    let _writing = remote
+        .writing
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let secrets = state.secrets().as_ref();
+    let written = write_pool_relay(state.data_dir(), secrets, on, &host);
+    if on {
+        written.map_err(internal)?;
+        Ok(apply(true))
+    } else {
+        let applied = apply(false);
+        written.map_err(internal)?;
+        Ok(applied)
+    }
 }
 
 /// Signs and replaces `state.json`. The caller holds the writing lock.
@@ -257,8 +323,9 @@ fn internal(message: String) -> ErrorObject {
     ErrorObject::new(codes::INTERNAL_ERROR, message)
 }
 
-/// `remote.enable`, whose caller the gate already admitted.
-pub(crate) fn enable(state: &DaemonState) -> Result<RemoteStatusResult, ErrorObject> {
+/// The relay's host, when this daemon can use it: the build names one and an account is signed
+/// in.
+fn usable_relay(state: &DaemonState) -> Result<String, ErrorObject> {
     let (host, _) = state.remote().relay();
     if host.ends_with(".invalid") {
         return Err(internal(
@@ -271,6 +338,12 @@ pub(crate) fn enable(state: &DaemonState) -> Result<RemoteStatusResult, ErrorObj
             "remote access needs Imperium Cloud: run `imperium cloud login` first".to_string(),
         ));
     }
+    Ok(host)
+}
+
+/// `remote.enable`, whose caller the gate already admitted.
+pub(crate) fn enable(state: &DaemonState) -> Result<RemoteStatusResult, ErrorObject> {
+    let host = usable_relay(state)?;
     {
         let remote = state.remote();
         let _writing = remote
@@ -379,6 +452,49 @@ mod tests {
         );
         std::fs::write(&file, "not json").unwrap();
         assert!(!read_on(dir.path(), &secrets, "relay.test"), "unreadable");
+    }
+
+    #[test]
+    fn the_pool_relay_switch_is_signed_and_outlives_remote_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = MemorySecrets::default();
+        let switch = || read_state(dir.path(), &secrets).map(|file| (file.on, file.pool_relay));
+        write_pool_relay(dir.path(), &secrets, true, "relay.test").unwrap();
+        assert_eq!(switch(), Some((false, true)), "remote access stays off");
+        write_state(dir.path(), &secrets, true, "relay.test").unwrap();
+        write_state(dir.path(), &secrets, false, "relay.test").unwrap();
+        assert_eq!(switch(), Some((false, true)), "after remote.disable");
+
+        // Neither the field added by hand nor taken away verifies.
+        let file = folder(dir.path()).join("state.json");
+        let signed = std::fs::read_to_string(&file).unwrap();
+        let removed = signed.replace(",\"pool_relay\":true", "");
+        assert_ne!(removed, signed);
+        std::fs::write(&file, removed).unwrap();
+        assert_eq!(switch(), None);
+        std::fs::write(&file, &signed).unwrap();
+        write_pool_relay(dir.path(), &secrets, false, "relay.test").unwrap();
+        let off = std::fs::read_to_string(&file).unwrap();
+        assert!(!off.contains("pool_relay"), "{off}");
+        std::fs::write(&file, off.replacen('{', "{\"pool_relay\":true,", 1)).unwrap();
+        assert_eq!(switch(), None);
+    }
+
+    #[test]
+    fn a_state_file_from_before_the_pool_switch_still_verifies() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = MemorySecrets::default();
+        let key = secret(&secrets, STATE_SECRET, true).unwrap().unwrap();
+        let mac = mac(&key, b"imperium.remote.state\ntrue\nrelay.test");
+        std::fs::create_dir_all(folder(dir.path())).unwrap();
+        std::fs::write(
+            folder(dir.path()).join("state.json"),
+            format!("{{\"on\":true,\"relay\":\"relay.test\",\"mac\":\"{mac}\"}}"),
+        )
+        .unwrap();
+        let file = read_state(dir.path(), &secrets).unwrap();
+        assert!(file.on);
+        assert!(!file.pool_relay);
     }
 
     #[test]
