@@ -13,12 +13,17 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.104"
+# The HTTP transport of `mcp-serve --http`, on 127.0.0.1 only.
+axum = "0.8.9"
 # The parts of a session bundle fetched from the daemon (`imperium session bundle -o`).
 base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 clap = { version = "4.6.7", features = ["derive"] }
 # The download of `imperium update` and its signature.
 flate2 = "1.1.11"
+# The event stream of `mcp-serve --http` and its token and session ids.
+futures-util = "0.3.34"
+getrandom = "0.4.3"
 imperium-api = { version = "0.2.0", path = "../imperium-api" }
 imperium-client = { version = "0.2.0", path = "../imperium-client" }
 imperium-engine = { version = "0.2.0", path = "../imperium-engine" }
