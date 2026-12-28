@@ -131,6 +131,8 @@ pub const USER_ONLY_ROOTS: &[&str] = &[
     "knowledge.default_timeout_s",
     // When a stopped session starts again by itself.
     "resume",
+    // Whether a turn is held to the user's open requests: the agent must not switch that off.
+    "sessions.requests",
 ];
 
 /// Every setting an agent may change, and no other. Checked by a test in `imperium-core`
