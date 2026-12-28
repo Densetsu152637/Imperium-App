@@ -5,8 +5,7 @@
 }
 
 /* A narrow window at a large interface scale has no room for one row: the tools wrap rather than
-   leave the window (J17). */
-.app[data-narrow] .titlebar,
+   leave the window (J17). The bar itself wraps at every width (titlebar.css). */
 .app[data-narrow] .titlebar-tools {
   flex-wrap: wrap;
   justify-content: flex-end;

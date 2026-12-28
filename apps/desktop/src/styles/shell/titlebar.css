@@ -18,6 +18,10 @@
   position: relative;
   z-index: var(--z-raised);
   display: flex;
+  /* A window too small for one row (from 600 px up, or at a large interface scale) wraps the bar
+     rather than scrolling the page sideways. */
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--sp-3);
   min-height: var(--panel-header-h);

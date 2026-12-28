@@ -60,7 +60,7 @@ export function useAccountButton(client: DaemonClient | null, openSettings: (sec
   return {
     /** For the Help menu of a narrow window. */
     items: narrow ? items : [],
-    button: model && !narrow ? <Menu label={model.label} icon={CircleUser} className="account-button" text={model.text || undefined} items={items} /> : null,
+    button: model ? <Menu label={model.label} icon={CircleUser} className="account-button" text={model.text || undefined} items={items} /> : null,
     dialog: (
       <>
         {question}
