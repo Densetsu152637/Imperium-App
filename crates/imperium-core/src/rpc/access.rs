@@ -753,15 +753,20 @@ mod tests {
         connection
     }
 
-    /// The error `method` is answered with.
-    async fn error_of(connection: &mut Connection, method: &str, params: Value) -> ErrorObject {
+    /// What `method` is answered with.
+    async fn outcome_of(connection: &mut Connection, method: &str, params: Value) -> Outcome {
         let request = json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params});
         let handled = connection.handle_text(&request.to_string());
         let response = match handled.deferred {
             Some(later) => later.await,
             None => handled.response.expect("an immediate reply"),
         };
-        match response.outcome {
+        response.outcome
+    }
+
+    /// The error `method` is answered with.
+    async fn error_of(connection: &mut Connection, method: &str, params: Value) -> ErrorObject {
+        match outcome_of(connection, method, params).await {
             Outcome::Error(error) => error,
             Outcome::Result(result) => panic!("{method} was answered: {result}"),
         }
@@ -824,7 +829,13 @@ mod tests {
             }
             let mut user = greeted(Connection::new(Arc::clone(&state))).as_desktop_app_for_tests();
             let error = error_of(&mut user, method, params).await;
-            assert_eq!(error.code, codes::METHOD_NOT_FOUND, "{method}");
+            // `packs.*` is served: no source is configured here, so no pack has that name.
+            let expected = if method.starts_with("packs.") {
+                codes::INVALID_PARAMS
+            } else {
+                codes::METHOD_NOT_FOUND
+            };
+            assert_eq!(error.code, expected, "{method}: {}", error.message);
         }
         let _ = agent.kill();
         let _ = agent.wait();
@@ -836,8 +847,19 @@ mod tests {
         let state = daemon_state(home.path());
         for (method, params) in reads_of_0_132() {
             let mut local = greeted(Connection::new(Arc::clone(&state)));
-            let error = error_of(&mut local, method, params.clone()).await;
-            assert_eq!(error.code, codes::METHOD_NOT_FOUND, "{method}");
+            match outcome_of(&mut local, method, params.clone()).await {
+                Outcome::Result(result) => {
+                    assert_eq!((method, result), ("packs.list", json!([])));
+                }
+                Outcome::Error(error) => {
+                    let expected = match method {
+                        "packs.diff" => codes::INVALID_PARAMS,
+                        "runtime.vllm_status" => codes::METHOD_NOT_FOUND,
+                        _ => panic!("{method} was refused: {}", error.message),
+                    };
+                    assert_eq!(error.code, expected, "{method}: {}", error.message);
+                }
+            }
             let error = error_of(&mut phone(&state, None), method, params).await;
             assert_eq!(error.code, codes::FORBIDDEN, "{method}: {}", error.message);
         }
@@ -849,7 +871,9 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let state = daemon_state(home.path());
         let mut user = greeted(Connection::new(state)).as_desktop_app_for_tests();
-        for (method, params) in user_only_of_0_132().into_iter().chain(reads_of_0_132()) {
+        let methods = user_only_of_0_132().into_iter().chain(reads_of_0_132());
+        // `packs.*` is built.
+        for (method, params) in methods.filter(|(method, _)| !method.starts_with("packs.")) {
             let error = error_of(&mut user, method, params).await;
             assert_eq!(error.code, codes::METHOD_NOT_FOUND, "{method}");
             assert_eq!(
