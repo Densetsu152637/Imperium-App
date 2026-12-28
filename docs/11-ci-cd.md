@@ -285,6 +285,30 @@ release build on Linux x86-64, Linux aarch64 and Windows (`MEASURE` lines in the
 a 2 second cold-start floor, catches a broken worker), and the 10-minute relay protocol fuzz run. It runs daily on the
 default branch and by hand; a failing job is a red run.
 
+### A fault of the base branch
+
+One bad commit (or a new toolchain release) on the base turns every branch red with the same
+diagnostic. `node scripts/ci/base-faults.mjs --since <day> --until <day>` reads the failed CI runs
+of that window through `gh` and keys each failure by check, diagnostic code or test id, path and
+normalised span text, never by the base tree. A key seen on two or more unrelated branches (not
+stacked on each other; release, train and base branches do not count) is a base fault; a clippy
+lint counts as one fault across its places. It only reports.
+
+For a base fault:
+
+1. Start no fix round on a branch for it.
+2. Fix it once, in its own pull request into the base.
+3. Once that is green and merged, run the script again with `--fix <merge commit>` to list the open
+   branches that lack the fix.
+4. Each branch's own writer updates that branch (merge or rebase of the base) before its next push.
+   No second writer commits into a branch an agent is editing.
+
+Replay on 23 to 27 December (`--since 2026-12-23 --until 2026-12-27 --fix
+61b8bc63b50d87da74f736c63ea039f5f4e87a1f --fix-green 2026-12-26T03:17:21Z`):
+`unnecessary_lazy_evaluations` is one fault on 18 branches (the fix's own branch included), with 39
+red runs; 28 of them started after the fix was first green on its pull request, and all 28 lacked
+it, so the procedure would have avoided 28.
+
 ### Post-merge checks and where a failure shows
 
 After a release train merges, nothing is tested again; these runs say which job failed:
