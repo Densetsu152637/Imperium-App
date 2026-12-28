@@ -372,6 +372,7 @@ Per journey: SCHD-03: 1, SCHD-07: 1, SCHD-09: 3, EXT-01: 5, POL-02: 10, REM-02: 
 | `pets.folders` | Pets | SET-14 |
 | `pets.sleep_after_minutes` | Pets | SET-14 |
 | `pets.fidget` | Pets | SET-14 |
+| `pets.behaviours` | Pets | SET-14 |
 | `resume.mode` | Sessions | SET-15 |
 | `resume.at_time` | Sessions | SET-15 |
 | `resume.retry_every_minutes` | Sessions | SET-15 |

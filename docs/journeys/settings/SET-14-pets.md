@@ -1,14 +1,14 @@
 # SET-14: Pets (the Nursery)
 
 Persona: user enjoying the Nursery pets; mouse and keyboard.
-Goal: turn pets on, choose a pet, add pet folders, tune sleep and fidget behaviour, and open a pet's session from the Nursery.
+Goal: turn pets on, choose a pet, add pet folders, tune sleep and fidget behaviour, allow a pet package's own behaviour, and open a pet's session from the Nursery.
 Entry state: Settings -> "Appearance" pane open on a connected app with default values (fixture F-DEV).
 Preconditions: The Nursery mod enabled (EXT-03); a pet in a custom folder optional. For steps 6-10: two sessions, one with a running subagent, and at least one extra pet added in the Nursery panel. Desktop dev build: every key not marked "user or agent" below is user-only and is saved through the app's own connection, so it fails in the browser preview (README S-01).
 Replaces: none.
 
 Steps (apply the Settings row protocol, README SRP, to every row in the table)
 | # | Intent | Action | Expected visible result |
-| 1 | Find the rows | Ctrl+, then "Pets", or type a row label in "Search settings" | Each row shows its label, a plain description (no key), a "Needs restart" badge when a change applies only after imperium-core restarts, and its control. Agents may set all pets keys. |
+| 1 | Find the rows | Ctrl+, then "Pets", or type a row label in "Search settings" | Each row shows its label, a plain description (no key), a "Needs restart" badge when a change applies only after imperium-core restarts, and its control. Agents may set all pets keys but `pets.behaviours`, which is the user's alone. |
 | 2 | Change a value | Edit each row in the table below by its control type | Saved without a button: toggles and selects at once, text/number/list on Enter, on blur, or when Esc closes Settings. No error notice. A "Reset" button appears and, for a row marked "Needs restart", the warn notice "Restart to apply" with "Restart now" (desktop app running imperium-core) or the words "Restart it from the desktop app or where it runs" |
 | 3 | Prove the effect | Do the proof for each group (see "Effects to confirm") | The behaviour changes as described |
 | 4 | Reset | Click "Reset" on each changed row | The row returns to its default (shown as placeholder or "Default" in a select) and the button disappears |
@@ -22,7 +22,7 @@ Steps (apply the Settings row protocol, README SRP, to every row in the table)
 Effects to confirm
 
 - `pets.enabled` off: the Nursery shows nothing.
-- `pets.pet`: the default pet (environments can override in ENV-01 "Pet"); `pets.folders`: extra folders scanned for pets; `pets.sleep_after_minutes`: the pet sleeps after idle; `pets.fidget`: idle animations on/off (also off under Reduce motion, check).
+- `pets.pet`: the default pet (environments can override in ENV-01 "Pet"); `pets.folders`: extra folders scanned for pets; `pets.sleep_after_minutes`: the pet sleeps after idle; `pets.fidget`: idle animations on/off (also off under Reduce motion, check); `pets.behaviours` (needs restart): a selected pet whose `pet.json` names `imperium.behaviour` now and then waves, jumps, celebrates or fidgets while idle, never over another animation; a refused or failing module changes nothing but a log line.
 
 Settings in this journey
 
@@ -33,6 +33,7 @@ Settings in this journey
 | `pets.folders` | Pet folders | list, one per line | More folders of Pixel Pets v3 packages, besides <config>/pets. | user or agent |
 | `pets.sleep_after_minutes` | Pet sleeps after (minutes) | number | Idle minutes before the pet sleeps. | user or agent |
 | `pets.fidget` | Pet fidgets | toggle | Idle fidget animations. | user or agent |
+| `pets.behaviours` | Pet behaviours | toggle | Run the WebAssembly behaviour of the selected pet's package (code from the package, sandboxed and metered). | user only |
 
 Success criteria
 
@@ -66,3 +67,4 @@ What changed
 - 2026-12-20 UX-REWORK/settings-1: step 1: descriptions no longer end in the key (S-20) and rows that apply after a restart carry a "Needs restart" badge (F-03); step 2 notice is "Restart to apply" and Esc saves a typed value; step 4 button reads "Reset"; the config file row is "Config file". Not walked.
 - 2026-12-22 NURSERY/dblclick-session: added steps 6-10 (double-click or Enter on a pet opens its session, the hint line, panel windows). Not walked.
 - 2026-12-22 PR-577: a switch needs your own press in the panel; permission buttons pause briefly after it. Not walked.
+- 2026-12-28 FU-j/b: added the `pets.behaviours` row (user only, off by default) and its effect. Not walked.
