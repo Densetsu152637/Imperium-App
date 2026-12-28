@@ -1268,9 +1268,12 @@ buf = ctypes.create_string_buffer(1 << 20)
 size = ctypes.c_size_t(len(buf))
 r = libc.sysctl(mib, 3, buf, ctypes.byref(size), None, ctypes.c_size_t(0))
 print('procargs', r, ctypes.get_errno() if r else size.value)
+size = ctypes.c_size_t(len(buf))
+print('unlisted', libc.sysctlbyname(b'kern.corefile', buf, ctypes.byref(size), None, ctypes.c_size_t(0)))
 ";
 
-    /// Line 5: `KERN_PROCARGS2` of the parent, which the host reads, fails in the sandbox.
+    /// Line 5: `KERN_PROCARGS2` of the parent, which the host reads, fails in the sandbox. The
+    /// script's second line only helps to read a failure: whether a value on no list opens at all.
     #[tokio::test]
     async fn the_parents_arguments_and_environment_are_unreadable() {
         let (_serial, lab) = lab!();

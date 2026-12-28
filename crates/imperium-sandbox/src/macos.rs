@@ -114,7 +114,7 @@ const NETWORK_SERVICES: [&str; 2] = [
 
 /// The kernel values a command may read by name: the machine's shape and the system's version.
 /// `kern.proc*` is left out, which holds the host's process list and, in `kern.procargs2`, every
-/// process's arguments and environment.
+/// process's arguments and environment; [`profile`] denies it by name as well.
 const SYSCTL_NAMES: [&str; 16] = [
     "kern.argmax",
     "kern.bootargs",
@@ -232,6 +232,10 @@ fn profile(opened: &Opened) -> Result<String, SandboxError> {
             names("sysctl-name", &SYSCTL_NAMES),
             names("sysctl-name-prefix", &SYSCTL_PREFIXES)
         ),
+        // By name too, after every rule that allows a value: the imported rules are the system's and
+        // differ between versions. The kernel names a request with the process id after it, so this
+        // is a prefix.
+        "(deny sysctl-read (sysctl-name-prefix \"kern.proc\"))".to_owned(),
         format!("(allow mach-lookup{})", names("global-name", &SERVICES)),
     ];
     if opened.network {
@@ -650,7 +654,18 @@ mod tests {
         ] {
             assert!(!text.contains(closed), "{closed}");
         }
-        assert!(!text.contains("kern.proc"), "{text}");
+        let processes: Vec<&str> = text
+            .lines()
+            .filter(|rule| rule.contains("kern.proc"))
+            .collect();
+        let denied = "(deny sysctl-read (sysctl-name-prefix \"kern.proc\"))";
+        assert_eq!(processes, [denied], "{text}");
+        // The last rule that matches decides.
+        assert!(
+            text.rfind("(allow sysctl-read") < text.find(denied),
+            "{text}"
+        );
+        assert!(text.find("(import ") < text.find(denied), "{text}");
         assert!(!text.contains("(allow sysctl-read)"), "{text}");
         assert!(text.contains("(allow process-info* (target same-sandbox))"));
         assert!(text.contains("(allow signal (target same-sandbox))"));
