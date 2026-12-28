@@ -212,7 +212,7 @@ test("the Voice and personality settings pass axe, and a preview is announced on
   const settings = page.getByRole("dialog", { name: "Settings" });
   const sections = settings.getByRole("navigation", { name: "Settings sections" });
 
-  await sections.getByRole("button", { name: "Media and voice" }).click();
+  await sections.getByRole("button", { name: "Speech" }).click();
   await expect(settings.getByRole("region", { name: "Speech sent to hosted services" })).toBeVisible();
   await expectAccessible(page, "voice settings");
 

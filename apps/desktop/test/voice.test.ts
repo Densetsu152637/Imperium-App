@@ -90,6 +90,6 @@ test("a window with no usable microphone and a daemon without speech-to-text say
   assert.match(microphoneError(unsupported), /cannot use a microphone/);
   assert.doesNotMatch(microphoneError(unsupported), /^Not supported$/);
   const notSetUp = new Error('speech-to-text is not set up: add [media.transcription] (an OpenAI-compatible /audio/transcriptions endpoint) to the configuration, or set voice.transcription = "local"');
-  assert.equal(transcribeError(notSetUp), "Speech-to-text is not set up. Turn it on in Settings → Media and voice, then hold the microphone again.");
+  assert.equal(transcribeError(notSetUp), "Speech-to-text is not set up. Turn it on in Settings → Speech, then hold the microphone again.");
   assert.equal(transcribeError(new Error("the recording is too long")), "the recording is too long");
 });

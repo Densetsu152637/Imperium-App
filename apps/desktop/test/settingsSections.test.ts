@@ -31,7 +31,7 @@ const SIDEBAR = new Set([
 
 test("the registry fixture is the whole table", () => {
   const entries = registry();
-  assert.ok(entries.length > 200, `${entries.length} keys`);
+  assert.ok(entries.length >= 362, `${entries.length} keys`);
   assert.equal(new Set(entries.map((entry) => entry.key)).size, entries.length);
 });
 
@@ -75,8 +75,8 @@ test("connectors, daemon and knowledge keys each have one home", () => {
     assert.ok(!SETTINGS_SECTIONS.some((section) => section.id === gone), gone);
   }
   // The auto-start option sits with the rest of the daemon's settings.
-  // (fields.ts imports the app settings, which node cannot load here, so its text is read.)
-  const fields = readFileSync(join(root, "apps/desktop/src/settings/fields.ts"), "utf8");
+  // (The rows are read as text from their file.)
+  const fields = readFileSync(join(root, "apps/desktop/src/settings/fields/general.ts"), "utf8");
   assert.match(fields, /key: "autoStartDaemon",\s+section: "daemon",/);
   for (const id of Object.keys(CONFIG_SECTIONS)) assert.ok(SECTION_ICONS[`config:${id}`], id);
 });

@@ -650,3 +650,8 @@
   max-height: 24rem;
   overflow: auto;
 }
+
+/* The keyboard handling's wrapper round the sidebar's entries: no box of its own. */
+.settings-nav-keys {
+  display: contents;
+}
