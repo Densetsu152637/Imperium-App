@@ -103,8 +103,9 @@ tab. Outside the desktop app there are no servers.
 
 ## Quick fixes and format on save
 
-`Ctrl+.` lists the server's code actions, preferred first. The open file's part of an edit changes the
-buffer as one undo step and writes nothing until you save. Other files open in a review dialog with
+`Ctrl+.` lists the server's code actions, preferred first. The request names the problems the server
+reported at the cursor or in the selection, by which it finds their fixes; after an edit there are none
+until it has reported again. The open file's part of an edit changes the buffer as one undo step and writes nothing until you save. Other files open in a review dialog with
 one diff each; files that configure the agent or hold secrets start unticked, and a file that changed
 since the server's edit is not written. An edit is at most 50 files and 4 MiB; creating, renaming and
 deleting files is not offered, and edits outside the project folder are dropped. An edit a server
