@@ -66,7 +66,7 @@ async fn an_equation_is_solved_inside_the_confinement_and_limits_end_one_call_on
     for answer in [first.unwrap(), second.unwrap()] {
         assert!(answer.contains("-2") && answer.contains('2'), "{answer}");
     }
-    // The determinant of a generic 14 by 14 matrix has about 10^11 terms.
+    // A symbolic 14 by 14 determinant is refused by the guard before SymPy starts.
     let rows: Vec<String> = (0..14)
         .map(|row| {
             let cells: Vec<String> = (0..14).map(|column| format!("a{row}x{column}")).collect();
@@ -75,11 +75,27 @@ async fn an_equation_is_solved_inside_the_confinement_and_limits_end_one_call_on
         .collect();
     let huge = serde_json::json!({"function": "matrix", "args":
         {"matrix": format!("[{}]", rows.join(",")), "operation": "det"}});
-    let ended = match call(&tool, &huge.to_string()).await {
-        Ok(text) | Err(text) => text,
-    };
-    assert!(ended.contains("limit"), "{ended}");
+    let refused = result(&tool, &huge.to_string()).await;
+    assert_eq!(refused["category"], "math", "{refused}");
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.contains("at most 8 rows and columns"), "{refused}");
+
+    // The guard passes an integer of up to 100 digits, but SymPy cannot factor this product of
+    // two 40 digit primes: the worker runs until its CPU time (15 s) or wall clock (20 s) limit.
+    let endless = r#"{"function":"factor","args":{"expression":"12193263113702179522618503273386678861948712085003622923179237463785811263562633"}}"#;
+    let ended = result(&tool, endless).await;
+    assert_eq!(ended["category"], "limit", "{ended}");
+    let limit = ended["limit"].as_str().unwrap();
+    assert!(["cpu", "wall clock"].contains(&limit), "{ended}");
+
     assert!(call(&tool, solve).await.unwrap().contains("-2"));
+}
+
+/// The one result of a call with one calculation.
+async fn result(tool: &CasTool, arguments: &str) -> serde_json::Value {
+    let text = call(tool, arguments).await.unwrap();
+    let mut answer: serde_json::Value = serde_json::from_str(&text).unwrap();
+    answer["results"][0].take()
 }
 
 /// What the probe reads: each line is `name=yes` when the interpreter could do it.
