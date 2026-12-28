@@ -637,6 +637,20 @@ impl Default for ChatClients {
 }
 
 impl ChatClients {
+    /// A registry that holds one client and none of the built-in ones, so it can reach only
+    /// what `builder` does.
+    pub fn only(
+        kind: &str,
+        builder: impl Fn(&reqwest::Client, Endpoint) -> Arc<dyn ChatClient> + Send + Sync + 'static,
+    ) -> Self {
+        let mut clients = ChatClients {
+            builders: Vec::new(),
+            placer: None,
+        };
+        clients.register(kind, builder);
+        clients
+    }
+
     /// Adds a client under `kind`, replacing any client already registered for it.
     pub fn set_placer(&mut self, placer: Arc<dyn PoolPlacer>) {
         self.placer = Some(placer);
@@ -1132,6 +1146,19 @@ mod tests {
             format!("{clients:?}"),
             r#"["openai", "llamacpp", "imperium", "anthropic"]"#
         );
+    }
+
+    #[test]
+    fn a_registry_of_one_client_builds_no_built_in_one() {
+        let clients = ChatClients::only("own", |_, endpoint| {
+            Arc::new(AnthropicMessages::new(endpoint))
+        });
+        let http = reqwest::Client::new();
+        let build = |kind: &str| clients.build(kind, &http, endpoint("https://x"));
+        assert!(build("own").is_some());
+        for kind in ["openai", "llamacpp", "imperium", "anthropic"] {
+            assert!(build(kind).is_none(), "{kind}");
+        }
     }
 }
 
