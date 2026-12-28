@@ -1,4 +1,4 @@
-//! What the media sidecar promises outside the daemon's own code: the config refusal, the clear
+//! What the media sidecar promises outside the daemon's own code: the config check, the clear
 //! error without `uv`, and the offline, scrubbed environment. Speech through the sidecar and the
 //! setup approval are tested beside their code in `src/media_sidecar.rs`.
 
@@ -25,16 +25,34 @@ impl Runner for NoUv {
 }
 
 #[test]
-fn an_image_sidecar_backend_is_refused_naming_the_supported_ones() {
-    let table = "[media.image]\nbackend = \"sidecar\"\n".parse().unwrap();
-    let layer = Layer::new(Source::User("config.toml".into()), table);
-    let error = Config::from_layers([Layer::defaults(), layer])
-        .settings()
+fn an_image_sidecar_backend_is_ignored_on_load_and_refused_on_write_naming_the_supported_ones() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = imperium_config::Paths::under(home.path());
+    let file = paths.user_config_file();
+    std::fs::create_dir_all(paths.config_dir()).unwrap();
+
+    let sidecar = serde_json::json!("sidecar");
+    let error = imperium_config::set_user_setting(&paths, "media.image.backend", &sidecar, [])
         .unwrap_err()
         .to_string();
     assert!(
         error.contains("openai") && error.contains("comfyui"),
         "{error}"
+    );
+    assert!(!file.exists(), "nothing was written");
+
+    // A file that an older version accepted still starts the daemon, which says what it left out.
+    std::fs::write(&file, "[media.image]\nbackend = \"sidecar\"\n").unwrap();
+    let config = imperium_config::load(&paths, None, []).unwrap();
+    assert!(config.settings().unwrap().media.image.is_none());
+    let warnings = config.warnings();
+    assert!(
+        warnings.iter().any(|warning| {
+            warning.contains("media.image")
+                && warning.contains("openai")
+                && warning.contains("comfyui")
+        }),
+        "{warnings:?}"
     );
 }
 

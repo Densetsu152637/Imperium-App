@@ -1,13 +1,15 @@
 use super::super::*;
 use crate::{Config, Layer, Source};
 
-fn load(text: &str) -> Result<Settings, String> {
+fn config(text: &str) -> Config {
     Config::from_layers([
         Layer::defaults(),
         Layer::new(Source::User("u".into()), text.parse().unwrap()),
     ])
-    .settings()
-    .map_err(|error| error.to_string())
+}
+
+fn load(text: &str) -> Result<Settings, String> {
+    config(text).settings().map_err(|error| error.to_string())
 }
 
 #[test]
@@ -30,7 +32,10 @@ fn values_outside_what_is_offered_are_refused() {
     assert!(load("[update]\nchannel = 'experimental'").is_ok());
     assert!(load("[update]\nchannel = 'nightly'").is_err());
     assert!(load("[scheduler]\nmax_running = 33").is_err());
-    let error = load("[media.image]\nbackend = 'sidecar'").unwrap_err();
+    // A file that holds this one keeps starting, without it; writing it is refused.
+    let sidecar = "[media.image]\nbackend = 'sidecar'";
+    assert!(load(sidecar).unwrap().media.image.is_none());
+    let error = config(sidecar).settings_strict().unwrap_err().to_string();
     assert!(error.contains("openai or comfyui"), "{error}");
 }
 
