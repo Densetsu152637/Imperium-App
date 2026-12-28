@@ -81,7 +81,7 @@
   min-width: 0;
 }
 
-/* ---- Icon and colour pickers ---- */
+/* ---- Icon picker (the colour row is components/ColourRow.tsx) ---- */
 .environment-icon-picker {
   display: flex;
   flex-direction: column;
@@ -112,7 +112,7 @@
   max-width: calc(256 * var(--px));
 }
 
-/* Icon and colour choices share one look: rounded-square tiles in a grid. */
+/* Icon choices: rounded-square tiles in a grid. */
 .tile-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(calc(36 * var(--px)), 1fr));
@@ -157,22 +157,6 @@ button.tile-choice:hover:not(:disabled) {
 button.tile-choice[aria-checked="true"] {
   border-color: var(--accent-strong);
   background: var(--accent-soft);
-}
-
-/* The chosen colour carries a double ring, a shape cue as well as a colour one. */
-button.colour-choice {
-  border-color: var(--border-strong);
-}
-
-button.colour-choice:hover:not(:disabled) {
-  border-color: var(--text);
-}
-
-button.colour-choice[aria-checked="true"] {
-  border-color: var(--text);
-  box-shadow:
-    0 0 0 calc(2 * var(--px)) var(--surface),
-    0 0 0 calc(4 * var(--px)) var(--text);
 }
 
 /* ---- Rows: folders and agents, each at least --row-h tall ---- */
