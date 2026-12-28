@@ -1,6 +1,6 @@
-//! Installing a released `ncm-server`, checked against the pin Imperium ships.
+//! Installing a released `cursus-server`, checked against the pin Imperium ships.
 //!
-//! The pin ([`PinFile`], `ncm_pin.json`) names one release, the SHA-256 of each of its archives
+//! The pin ([`PinFile`], `cursus_pin.json`) names one release, the SHA-256 of each of its archives
 //! and the releases withdrawn since. It names no release yet, so every install refuses. An
 //! archive is used only when its bytes hash to both the pin and the digest GitHub publishes for
 //! it, and it is unpacked by the extractor the llama.cpp installer uses ([`crate::archive`]).
@@ -18,15 +18,21 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::caller::Verdict;
-use crate::ncm_runtime::{self, Approval, Verified, hash, open_held};
+use crate::cursus_runtime::{
+    self, Approval, RUNTIME_COMMAND, Verified, hash, open_held, runtime_command,
+};
 use crate::runtime::{Asset, Release, content_root, expected_sha256};
 
-/// The installed release's record, in [`ncm_runtime::runtime_dir`].
+/// The installed release's record, in [`cursus_runtime::runtime_dir`].
 pub const RECORD: &str = "release.json";
 
 /// Why nothing can be installed.
-pub const NO_PIN: &str = "this Imperium pins no ncm-server release, so none is downloaded or \
-     installed; approve a build of your own with `imperium runtime ncm use <path>`";
+pub const NO_PIN: &str = concat!(
+    "this Imperium pins no cursus-server release, so none is downloaded or installed; approve a \
+     build of your own with `",
+    runtime_command!(),
+    " use <path>`"
+);
 
 /// The pin as shipped.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -60,7 +66,7 @@ pub struct PinAsset {
 
 /// The pin this program was built with; one that cannot be read pins nothing.
 pub fn pin_file() -> PinFile {
-    serde_json::from_str(include_str!("ncm_pin.json")).unwrap_or_default()
+    serde_json::from_str(include_str!("cursus_pin.json")).unwrap_or_default()
 }
 
 impl PinFile {
@@ -79,7 +85,7 @@ impl PinFile {
             .filter(|asset| asset.platform == platform)
             .collect();
         if assets.is_empty() {
-            return Err(format!("{} has no ncm-server for {platform}", pin.tag));
+            return Err(format!("{} has no cursus-server for {platform}", pin.tag));
         }
         Ok((pin, assets))
     }
@@ -87,7 +93,7 @@ impl PinFile {
 
 fn revoked(tag: &str) -> String {
     format!(
-        "ncm-server {tag} was withdrawn; it is not installed or run. Run `imperium runtime ncm \
+        "cursus-server {tag} was withdrawn; it is not installed or run. Run `{RUNTIME_COMMAND} \
          update` once a newer release is pinned"
     )
 }
@@ -108,12 +114,14 @@ pub struct Installed {
 
 /// Where release `tag` is unpacked.
 pub fn build_dir(data_dir: &Path, tag: &str) -> PathBuf {
-    ncm_runtime::runtime_dir(data_dir).join("release").join(tag)
+    cursus_runtime::runtime_dir(data_dir)
+        .join("release")
+        .join(tag)
 }
 
 /// The installed release, if one is recorded.
 pub fn installed(data_dir: &Path) -> Result<Option<Installed>, String> {
-    let record = ncm_runtime::runtime_dir(data_dir).join(RECORD);
+    let record = cursus_runtime::runtime_dir(data_dir).join(RECORD);
     let text = match fs::read_to_string(&record) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -214,7 +222,7 @@ pub fn place(
     caller: Verdict,
 ) -> Result<Installed, String> {
     let (pin, assets) = file.select(platform)?;
-    let runtime = ncm_runtime::runtime_dir(data_dir);
+    let runtime = cursus_runtime::runtime_dir(data_dir);
     let releases = runtime.join("release");
     let fail = |path: &Path| {
         let path = path.display().to_string();
@@ -246,9 +254,12 @@ pub fn place(
     let files = crate::runtime_shared::tree_digests(&built).map_err(fail(&built))?;
     if !files
         .iter()
-        .any(|(path, ..)| path == ncm_runtime::exe_name())
+        .any(|(path, ..)| path == cursus_runtime::exe_name())
     {
-        return Err(format!("the release holds no {}", ncm_runtime::exe_name()));
+        return Err(format!(
+            "the release holds no {}",
+            cursus_runtime::exe_name()
+        ));
     }
     let record = Installed {
         tag: pin.tag.clone(),
@@ -282,7 +293,7 @@ pub fn remove(data_dir: &Path) -> Result<Option<String>, String> {
     let Some(current) = installed(data_dir)? else {
         return Ok(None);
     };
-    let record = ncm_runtime::runtime_dir(data_dir).join(RECORD);
+    let record = cursus_runtime::runtime_dir(data_dir).join(RECORD);
     fs::remove_file(&record).map_err(|error| format!("{}: {error}", record.display()))?;
     let dir = build_dir(data_dir, &current.tag);
     fs::remove_dir_all(&dir)
@@ -327,8 +338,8 @@ fn verify_with(data_dir: &Path, withdrawn: &[String]) -> Result<Option<Verified>
     let dir = build_dir(data_dir, &current.tag);
     let changed = |what: &str| {
         format!(
-            "the installed ncm-server in {} {what}; it is not run. Install it again with \
-             `imperium runtime ncm install`",
+            "the installed cursus-server in {} {what}; it is not run. Install it again with \
+             `{RUNTIME_COMMAND} install`",
             dir.display()
         )
     };
@@ -352,7 +363,7 @@ fn verify_with(data_dir: &Path, withdrawn: &[String]) -> Result<Option<Verified>
         if actual != *sha256 {
             return Err(changed(&format!("has a changed {path}")));
         }
-        if path == ncm_runtime::exe_name() {
+        if path == cursus_runtime::exe_name() {
             server = Some((held, actual, size));
         } else {
             others.push(held);
@@ -360,7 +371,7 @@ fn verify_with(data_dir: &Path, withdrawn: &[String]) -> Result<Option<Verified>
     }
     let (held, sha256, size) = server.ok_or_else(|| changed("has no server"))?;
     Ok(Some(Verified {
-        program: dir.join(ncm_runtime::exe_name()),
+        program: dir.join(cursus_runtime::exe_name()),
         approval: Approval {
             source: dir.clone(),
             sha256,

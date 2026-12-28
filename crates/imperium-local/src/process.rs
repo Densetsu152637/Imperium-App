@@ -16,7 +16,7 @@ mod server;
 
 use self::output::{CommandLine, last_lines};
 use self::server::{ContainerGuard, ExitLog, HealthWatch, ProcessServer, WslGuard};
-use crate::backend::{LLAMA_CPP, NCM, VLLM};
+use crate::backend::{CURSUS, LLAMA_CPP, VLLM};
 use crate::caps::{self, Process, Setup};
 use crate::residency::device_lost;
 use crate::supervisor::{LaunchError, LaunchFuture, LaunchSpec, Launcher, Server};
@@ -60,9 +60,9 @@ pub struct ProcessLauncher {
     logs: PathBuf,
     /// Where llama.cpp servers save slots when their model is swapped out.
     slots: Option<PathBuf>,
-    /// The data folder, whose `runtimes/ncm-server` holds the approved `ncm-server` copy
-    /// ([`crate::ncm_runtime`]); `None` until set, when NCM models cannot load.
-    ncm_data: Mutex<Option<PathBuf>>,
+    /// The data folder, whose `runtimes/cursus-server` holds the approved `cursus-server` copy
+    /// ([`crate::cursus_runtime`]); `None` until set, when Cursus models cannot load.
+    cursus_data: Mutex<Option<PathBuf>>,
     http: reqwest::Client,
 }
 
@@ -77,29 +77,32 @@ impl ProcessLauncher {
             hooks: Mutex::new(None),
             logs,
             slots: None,
-            ncm_data: Mutex::new(None),
+            cursus_data: Mutex::new(None),
             http: reqwest::Client::new(),
         }
     }
 
-    /// Runs NCM models with the `ncm-server` approved under `data_dir`
-    /// ([`crate::ncm_runtime::verify`]), checked again at every launch.
-    pub fn with_ncm_data_dir(self, data_dir: PathBuf) -> Self {
-        *self.ncm_data.lock().unwrap_or_else(PoisonError::into_inner) = Some(data_dir);
+    /// Runs Cursus models with the `cursus-server` approved under `data_dir`
+    /// ([`crate::cursus_runtime::verify`]), checked again at every launch.
+    pub fn with_cursus_data_dir(self, data_dir: PathBuf) -> Self {
+        *self
+            .cursus_data
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(data_dir);
         self
     }
 
-    /// The approved `ncm-server` copy, verified for one launch (hashed off the async threads).
-    async fn verified_ncm(&self) -> Result<crate::ncm_runtime::Verified, String> {
+    /// The approved `cursus-server` copy, verified for one launch (hashed off the async threads).
+    async fn verified_cursus(&self) -> Result<crate::cursus_runtime::Verified, String> {
         let data = self
-            .ncm_data
+            .cursus_data
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .ok_or_else(|| crate::ncm_runtime::HOW_TO_INSTALL.to_string())?;
-        tokio::task::spawn_blocking(move || crate::ncm_runtime::verify(&data))
+            .ok_or_else(|| crate::cursus_runtime::HOW_TO_INSTALL.to_string())?;
+        tokio::task::spawn_blocking(move || crate::cursus_runtime::verify(&data))
             .await
-            .map_err(|error| format!("checking the approved ncm-server failed: {error}"))?
+            .map_err(|error| format!("checking the approved cursus-server failed: {error}"))?
     }
 
     /// Saves the slots of models swapped out to `dir` (see [`Launcher::slot_dir`]).
@@ -196,26 +199,26 @@ impl ProcessLauncher {
         let RuntimeProgram {
             program,
             hooks,
-            ncm,
+            cursus,
         } = self.runtime_program(spec).await?;
         let plan = self.launch_command(spec, program)?;
         let base = format!("http://127.0.0.1:{}", plan.port);
         let program = plan.program.clone();
-        let mut spawned = self.spawn_process(spec, plan, ncm.as_ref()).await?;
+        let mut spawned = self.spawn_process(spec, plan, cursus.as_ref()).await?;
         let ready =
             tokio::time::timeout(LOAD_TIMEOUT, self.wait_ready(&base, &mut spawned.child)).await;
         if let (Ok(Ok(())), Some(hooks)) = (&ready, &hooks) {
             hooks.started(&program);
         }
-        self.finish_start(spec, ncm, base, spawned, ready).await
+        self.finish_start(spec, cursus, base, spawned, ready).await
     }
 
     async fn runtime_program(&self, spec: &LaunchSpec) -> Result<RuntimeProgram, LaunchError> {
-        // An NCM model runs the approved copy of ncm-server, hashed through a handle held for
+        // A Cursus model runs the approved copy of cursus-server, hashed through a handle held for
         // the server's life, from its own folder; nothing beside the binary the user named is
         // loaded.
-        let ncm = if spec.backend.id() == NCM {
-            let verified = self.verified_ncm().await?;
+        let cursus = if spec.backend.id() == CURSUS {
+            let verified = self.verified_cursus().await?;
             if !verified.approval.cuda
                 && spec
                     .args()
@@ -223,11 +226,12 @@ impl ProcessLauncher {
                     .any(|pair| pair[0] == "--device" && pair[1] == "cuda")
             {
                 return Err(format!(
-                    "the approved ncm-server ({}) was approved as a build without CUDA, so it \
+                    "the approved cursus-server ({}) was approved as a build without CUDA, so it \
                      cannot run this model on the GPU: set runtime.cursus.device to auto or cpu, or \
-                     build it with `--features cuda` and approve it again with `imperium runtime \
-                     ncm use <path>`",
-                    verified.approval.source.display()
+                     build it with `--features cuda` and approve it again with `{} \
+                     use <path>`",
+                    verified.approval.source.display(),
+                    crate::cursus_runtime::RUNTIME_COMMAND
                 )
                 .into());
             }
@@ -236,9 +240,9 @@ impl ProcessLauncher {
             None
         };
         // The approved package's folder loads only as the package: every file as
-        // approved, on the `ncm-server` release it names, within its context.
+        // approved, on the `cursus-server` release it names, within its context.
         if crate::house::governed(&spec.model_path) {
-            let runtime = ncm
+            let runtime = cursus
                 .as_ref()
                 .and_then(|verified| verified.approval.version.clone());
             let (path, context) = (spec.model_path.clone(), spec.context);
@@ -249,7 +253,7 @@ impl ProcessLauncher {
             .await
             .map_err(|error| format!("checking the model package failed: {error}"))??;
         }
-        let mut program = match &ncm {
+        let mut program = match &cursus {
             Some(verified) => verified.program.clone(),
             None => self.program(spec.backend.id())?,
         };
@@ -263,7 +267,7 @@ impl ProcessLauncher {
         Ok(RuntimeProgram {
             program,
             hooks,
-            ncm,
+            cursus,
         })
     }
 
@@ -337,18 +341,18 @@ impl ProcessLauncher {
         &self,
         spec: &LaunchSpec,
         plan: LaunchCommand,
-        ncm: Option<&crate::ncm_runtime::Verified>,
+        cursus: Option<&crate::cursus_runtime::Verified>,
     ) -> Result<SpawnedProcess, LaunchError> {
         let program = plan.program.as_path();
         std::fs::create_dir_all(&self.logs).map_err(|error| error.to_string())?;
-        let prefix = if ncm.is_some() { "ncm" } else { "llama" };
+        let prefix = if cursus.is_some() { "cursus" } else { "llama" };
         let log_path = self.logs.join(format!("{prefix}-{}.log", spec.model_id));
         let log = std::fs::File::create(&log_path).map_err(|error| error.to_string())?;
-        // On Linux an NCM server runs from the descriptor it was hashed through, so the verified
-        // file is the one that executes ([`crate::ncm_runtime::Verified::exec_path`]).
-        let exec = ncm.map_or_else(|| program.to_path_buf(), |verified| verified.exec_path());
+        // On Linux a Cursus server runs from the descriptor it was hashed through, so the verified
+        // file is the one that executes ([`crate::cursus_runtime::Verified::exec_path`]).
+        let exec = cursus.map_or_else(|| program.to_path_buf(), |verified| verified.exec_path());
         let (mut setup, args) = Self::configure_caps(spec, &plan, &exec).await?;
-        Self::configure_command(setup.command(), spec, &plan, &args, log, ncm)?;
+        Self::configure_command(setup.command(), spec, &plan, &args, log, cursus)?;
         let line = CommandLine::of(program, &args);
         tracing::info!(model = %spec.model_id, argv = %line.shown, "starting the model server");
         let mut child = setup.spawn().map_err(|error| {
@@ -429,7 +433,7 @@ impl ProcessLauncher {
         plan: &LaunchCommand,
         args: &[String],
         log: std::fs::File,
-        ncm: Option<&crate::ncm_runtime::Verified>,
+        cursus: Option<&crate::cursus_runtime::Verified>,
     ) -> Result<(), LaunchError> {
         command
             .args(args)
@@ -459,7 +463,7 @@ impl ProcessLauncher {
                 cfg!(windows),
             ));
         }
-        if let Some(verified) = ncm {
+        if let Some(verified) = cursus {
             command.current_dir(&verified.dir);
         } else if plan.container.is_none() && plan.in_wsl.is_none() {
             library_path(command, &plan.program);
@@ -476,7 +480,7 @@ impl ProcessLauncher {
     async fn finish_start(
         &self,
         spec: &LaunchSpec,
-        ncm: Option<crate::ncm_runtime::Verified>,
+        cursus: Option<crate::cursus_runtime::Verified>,
         base: String,
         spawned: SpawnedProcess,
         ready: Result<Result<(), String>, tokio::time::error::Elapsed>,
@@ -492,9 +496,9 @@ impl ProcessLauncher {
             Ok(Ok(())) => Ok(Box::new(ProcessServer {
                 container,
                 wsl: wsl_guard,
-                watch: HealthWatch::start(&self.http, &base, ncm.is_some(), spec),
+                watch: HealthWatch::start(&self.http, &base, cursus.is_some(), spec),
                 exit_log: Some(ExitLog::new(log_path, line)),
-                _held: ncm.map(|verified| (verified.held, verified.others)),
+                _held: cursus.map(|verified| (verified.held, verified.others)),
                 pid: child.id(),
                 child: Mutex::new(Some(child)),
                 base_url: format!("{base}/v1"),
@@ -594,7 +598,7 @@ impl ProcessLauncher {
 struct RuntimeProgram {
     program: PathBuf,
     hooks: Option<Arc<dyn RuntimeHooks>>,
-    ncm: Option<crate::ncm_runtime::Verified>,
+    cursus: Option<crate::cursus_runtime::Verified>,
 }
 
 struct LaunchCommand {
@@ -887,9 +891,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_ncm_server_answering_503_after_it_was_ready_counts_as_crashed() {
+    async fn a_cursus_server_answering_503_after_it_was_ready_counts_as_crashed() {
         use std::sync::atomic::AtomicUsize;
-        // ncm-server after an internal error: 200 while it serves, then 503 to everything.
+        // cursus-server after an internal error: 200 while it serves, then 503 to everything.
         let calls = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&calls);
         let app = axum::Router::new().route(

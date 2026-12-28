@@ -24,8 +24,8 @@ const HEALTH_EVERY: Duration = Duration::from_secs(2);
 pub(super) const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a `GET /slots` KV read may take before the residency controller gives up on it.
 const KV_READ_TIMEOUT: Duration = Duration::from_secs(5);
-/// `/health` timeouts in a row after which a loaded `ncm-server` is taken for hung.
-const NCM_HUNG_AFTER: u32 = 3;
+/// `/health` timeouts in a row after which a loaded `cursus-server` is taken for hung.
+const CURSUS_HUNG_AFTER: u32 = 3;
 
 /// A running server process; dropping it kills the process.
 pub(super) struct ProcessServer {
@@ -33,7 +33,7 @@ pub(super) struct ProcessServer {
     pub(super) container: Option<ContainerGuard>,
     /// The `vllm` process inside WSL2 of a model run there; killed by [`Server::stop`] or on drop.
     pub(super) wsl: Option<WslGuard>,
-    /// The handle the approved `ncm-server` copy was hashed through, held while the server
+    /// The handle the approved `cursus-server` copy was hashed through, held while the server
     /// runs so the file cannot be replaced under it (Windows).
     pub(super) _held: Option<(std::fs::File, Vec<std::fs::File>)>,
     /// The server's background health check.
@@ -232,7 +232,7 @@ impl HealthWatch {
     pub(super) fn start(
         http: &reqwest::Client,
         root: &str,
-        ncm: bool,
+        cursus: bool,
         spec: &LaunchSpec,
     ) -> Option<Self> {
         let gpu = !spec.cpu_only
@@ -241,7 +241,7 @@ impl HealthWatch {
                     .draft
                     .as_ref()
                     .is_some_and(|draft| draft.gpu_layers != Some(0)));
-        if !ncm && !gpu {
+        if !cursus && !gpu {
             return None;
         }
         let poisoned = Arc::new(Mutex::new(None));
@@ -251,7 +251,7 @@ impl HealthWatch {
             HealthLimits {
                 every: HEALTH_EVERY,
                 timeout: HEALTH_TIMEOUT,
-                hung_after: ncm.then_some(NCM_HUNG_AFTER),
+                hung_after: cursus.then_some(CURSUS_HUNG_AFTER),
             },
             Arc::clone(&poisoned),
         );
@@ -294,7 +294,7 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// Probe cadence and timeout. Only NCM treats repeated timeouts or a generic 503 as a crash.
+/// Probe cadence and timeout. Only Cursus treats repeated timeouts or a generic 503 as a crash.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct HealthLimits {
     pub(super) every: Duration,
@@ -311,7 +311,7 @@ async fn accepts(root: &str, limit: Duration) -> bool {
     )
 }
 
-/// Watches health replies for explicit device loss across runtimes. NCM also reports an
+/// Watches health replies for explicit device loss across runtimes. Cursus also reports an
 /// internal error as 503 or hangs after the engine stops, even while the process is still up.
 pub(super) fn watch_health(
     http: reqwest::Client,

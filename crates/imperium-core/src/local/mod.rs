@@ -48,9 +48,9 @@ pub struct LocalRuntime {
     launcher: Option<Arc<ProcessLauncher>>,
     /// Whether vLLM models can load here: Linux, or Windows with vLLM set up in WSL2.
     vllm_available: bool,
-    /// The data folder, where an approved `ncm-server` is recorded
-    /// ([`imperium_local::ncm_runtime`]); `None` in tests.
-    ncm_data: Option<PathBuf>,
+    /// The data folder, where an approved `cursus-server` is recorded
+    /// ([`imperium_local::cursus_runtime`]); `None` in tests.
+    cursus_data: Option<PathBuf>,
     /// Tuning runs and the tuned-profile files ([`tune`]).
     tuning: Arc<tune::Tuning>,
     /// Which models the server in use is too old for.
@@ -128,7 +128,7 @@ impl LocalRuntime {
             server: Arc::new(Mutex::new(("cpu".into(), PathBuf::from("llama-server")))),
             launcher: None,
             vllm_available: VLLM_NATIVE,
-            ncm_data: None,
+            cursus_data: None,
             tuning: Arc::new(tune::Tuning::new(None)),
             support: Arc::default(),
         }
@@ -162,9 +162,9 @@ impl LocalRuntime {
         let runtimes = Runtimes {
             vllm: vllm.clone(),
             vllm_available,
-            ncm: settings.runtime.cursus.clone(),
+            cursus: settings.runtime.cursus.clone(),
             // Read when the daemon starts, like the rest of runtime.cursus.
-            ncm_cuda: imperium_local::ncm_runtime::approved_cuda(paths.data_dir()),
+            cursus_cuda: imperium_local::cursus_runtime::approved_cuda(paths.data_dir()),
         };
         // Model servers that use the GPU select the compute clock profile while they live
         // (`[gpu]`, off by default; docs/plans/gpu-clock-profiles.md).
@@ -202,7 +202,7 @@ impl LocalRuntime {
             server: Arc::new(Mutex::new((pack, server))),
             launcher: Some(launcher),
             vllm_available,
-            ncm_data: Some(paths.data_dir().to_path_buf()),
+            cursus_data: Some(paths.data_dir().to_path_buf()),
             tuning: Arc::new(tune::Tuning::new(Some(paths.data_dir().to_path_buf()))),
             support: Arc::default(),
         };
@@ -217,21 +217,21 @@ impl LocalRuntime {
         Some(local)
     }
 
-    /// Why an NCM model cannot load, if it cannot: its file's own problem, or no approved
-    /// `ncm-server` (there are no releases yet; the user builds and approves one).
-    fn ncm_problem(&self, model: &imperium_local::scan::LocalModel) -> Option<String> {
-        if model.format != Format::NcmSafetensors {
+    /// Why a Cursus model cannot load, if it cannot: its file's own problem, or no approved
+    /// `cursus-server` (there are no releases yet; the user builds and approves one).
+    fn cursus_problem(&self, model: &imperium_local::scan::LocalModel) -> Option<String> {
+        if model.format != Format::CursusSafetensors {
             return model.info.load_problem.clone();
         }
         if let Some(problem) = &model.info.load_problem {
             return Some(problem.clone());
         }
-        let data = self.ncm_data.as_deref()?;
-        match imperium_local::ncm_runtime::approved(data) {
+        let data = self.cursus_data.as_deref()?;
+        match imperium_local::cursus_runtime::approved(data) {
             Ok(Some(_)) => None,
-            Ok(None) => match imperium_local::ncm_release::installed(data) {
+            Ok(None) => match imperium_local::cursus_release::installed(data) {
                 Ok(Some(_)) => None,
-                Ok(None) => Some(imperium_local::ncm_runtime::HOW_TO_INSTALL.to_string()),
+                Ok(None) => Some(imperium_local::cursus_runtime::HOW_TO_INSTALL.to_string()),
                 Err(problem) => Some(problem),
             },
             Err(problem) => Some(problem),
@@ -425,7 +425,7 @@ impl LocalRuntime {
         if let Some(cause) = self.supervisor.unusable_cause(&model.id) {
             return Some(format!("unusable: it failed to load twice with {cause}"));
         }
-        self.ncm_problem(model).or_else(|| {
+        self.cursus_problem(model).or_else(|| {
             (model.format == Format::Safetensors && !self.vllm_available).then(|| {
                 let message = if cfg!(windows) {
                     "vLLM, which serves Hugging Face folders, runs inside WSL2 on \
@@ -648,8 +648,8 @@ fn launcher_for(paths: &Paths, settings: &Settings, server: &Path) -> (Arc<Proce
         paths.data_dir().join("logs"),
     )
     .with_slot_dir(paths.data_dir().join("swap"))
-    // NCM models run only the ncm-server the user approved, never one found on PATH.
-    .with_ncm_data_dir(paths.data_dir().to_path_buf());
+    // Cursus models run only the cursus-server the user approved, never one found on PATH.
+    .with_cursus_data_dir(paths.data_dir().to_path_buf());
     let mut vllm_available = VLLM_NATIVE;
     // On Windows vLLM runs in WSL2 when the managed environment was set up there (or the
     // command points into WSL); anything else leaves its models unavailable.

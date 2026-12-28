@@ -1,6 +1,6 @@
 //! Resource caps on local model servers: the `model` class of `imperium-limits`.
 //!
-//! A server (llama.cpp, `ncm-server`, whisper, vLLM natively, in Docker or in WSL2) starts inside
+//! A server (llama.cpp, `cursus-server`, whisper, vLLM natively, in Docker or in WSL2) starts inside
 //! a cap unit whose memory cap comes from the residency planner's own estimate: one and a half
 //! times the estimate plus a margin, at most what the machine can give. The daemon decides the
 //! mode and holds the units ([`ModelCapSource`], installed at start); this module asks it per

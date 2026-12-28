@@ -84,8 +84,8 @@ pub fn metadata_card(model: &LocalModel) -> String {
             .then(|| "Reads images: a vision projector (mmproj) is beside it.".to_string()),
         (model.format == Format::Safetensors)
             .then(|| "A Hugging Face folder, served by vLLM.".to_string()),
-        (model.format == Format::NcmSafetensors)
-            .then(|| "An NCM weight file (Princeps), served by ncm-server.".to_string()),
+        (model.format == Format::CursusSafetensors)
+            .then(|| "A Cursus weight file (Princeps), served by cursus-server.".to_string()),
         list_line("Tags", &unique(about.tags.iter().chain(&readme.tags))),
         list_line(
             "Languages",

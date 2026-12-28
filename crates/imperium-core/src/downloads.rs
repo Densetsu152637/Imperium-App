@@ -383,7 +383,7 @@ impl Kv {
 
     /// The estimate for a local model's header at its planned context.
     pub(crate) fn of_local(info: &imperium_local::gguf::GgufInfo, context: u32) -> Kv {
-        if info.ncm.is_some() {
+        if info.cursus.is_some() {
             return Kv::unknown("a Cursus model sizes its own cache".into());
         }
         let mut kv = match KvShape::from_gguf(info) {

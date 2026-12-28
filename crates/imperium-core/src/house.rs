@@ -22,7 +22,7 @@ pub(crate) fn status(state: &DaemonState) -> ModelHouseStatus {
         return ModelHouseStatus::default();
     };
     let settings = state.settings();
-    let runtime = imperium_local::ncm_release::installed(state.data_dir())
+    let runtime = imperium_local::cursus_release::installed(state.data_dir())
         .ok()
         .flatten()
         .map(|release| release.tag);

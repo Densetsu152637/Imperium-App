@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Writes the ncm-server pin (crates/imperium-local/src/ncm_pin.json) from release archives and
+// Writes the cursus-server pin (crates/imperium-local/src/cursus_pin.json) from release archives and
 // the output of `gh attestation verify <archive> --format json` for each. It refuses an archive
 // with no attestation of its bytes, or one signed by another workflow.
 //
-//   node scripts/ncm-pin.mjs --repository owner/name --tag v1 --signer owner/name/.github/workflows/release.yml \
+//   node scripts/cursus-pin.mjs --repository owner/name --tag v1 --signer owner/name/.github/workflows/release.yml \
 //     --asset windows-x64:path/to/archive.zip:path/to/attestation.json[:cuda] ...
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -68,7 +68,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     main(process.argv.slice(2));
   } catch (error) {
-    process.stderr.write(`ncm-pin: ${error.message}\n`);
+    process.stderr.write(`cursus-pin: ${error.message}\n`);
     process.exitCode = 1;
   }
 }
