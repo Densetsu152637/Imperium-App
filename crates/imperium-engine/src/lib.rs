@@ -43,6 +43,7 @@ pub mod ratio;
 mod read_gate;
 mod replay;
 mod report_inbox;
+pub mod requests;
 mod review;
 mod runtime;
 mod sampling_summary;

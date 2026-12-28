@@ -25,6 +25,9 @@ pub struct SessionSettings {
     pub checkpoints: bool,
     /// The largest file that can be attached to a message, in MiB.
     pub attachment_max_mib: u32,
+    /// Keep every request of the user's messages until it is settled, and hold a turn that
+    /// would end over an open one.
+    pub requests: bool,
 }
 
 impl SessionSettings {
@@ -75,6 +78,7 @@ impl Default for SessionSettings {
             agent_state_keep: true,
             checkpoints: true,
             attachment_max_mib: 10,
+            requests: true,
         }
     }
 }

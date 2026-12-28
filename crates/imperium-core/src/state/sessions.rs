@@ -557,6 +557,8 @@ impl DaemonState {
         // So does its creator's right to answer its requests.
         self.forget_caller_key(id);
         self.forget_release(id);
+        // The user's requests go with it.
+        self.remove_requests(id);
         // Files copied into its attachments folder go with it.
         let _ = std::fs::remove_dir_all(crate::attachments::store_dir(self.paths.data_dir(), id));
         let sessions = self.paths.data_dir().join("sessions");
