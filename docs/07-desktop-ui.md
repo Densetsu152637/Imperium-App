@@ -86,7 +86,8 @@ conversations that leave no room for answers, and the reason is shown). A kept a
 its card (topic, model, what it read with the changed files marked, the share of its files that
 changed, its context, what one question costs, how much of the last one was cached, and any web
 pages or tool results in its context), its questions newest first with who asked, how each ended,
-what it cost and the answer (marked when degraded or possibly holding outside material), an
+what it cost and the answer (marked when degraded or possibly holding outside material; while it is
+written, the text so far, labelled unverified), an
 **Ask** box that asks it as you (`session.agent_ask`; the question and answer appear in the list),
 and **Retire**. The cards and questions come from the session's events (`packages/client/src/sessions/knowledge.ts`).
 

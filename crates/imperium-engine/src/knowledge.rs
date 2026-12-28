@@ -39,7 +39,7 @@ const MAX_SOURCES: usize = 50;
 /// Longest answer handed back, in characters (as a report).
 const ANSWER_CHARS: usize = 8_000;
 /// Longest question or answer in an event, in characters.
-const EVENT_CHARS: usize = 2_000;
+pub(crate) const EVENT_CHARS: usize = 2_000;
 /// How long a hosted provider keeps a prompt cached when the model table does not say, in seconds.
 const DEFAULT_CACHE_LIFETIME_S: u64 = 300;
 /// What a typical question and its answer take, in tokens, for a card's cost estimate.
@@ -1305,6 +1305,9 @@ pub(crate) struct ForkRequest {
     pub question: String,
     pub max_steps: u32,
     pub stop: watch::Receiver<Option<Stop>>,
+    /// Who the question's events are under, and its id: the forming answer is sent to them.
+    pub asker: String,
+    pub question_id: String,
 }
 
 pub(crate) async fn stopped(stop: &mut watch::Receiver<Option<Stop>>) -> Stop {
@@ -1564,6 +1567,8 @@ async fn answer_in_lane(
             question,
             max_steps: shared.knowledge.settings().answer_max_steps.max(1),
             stop: stop.clone(),
+            asker: asker_event_id(&job.asker.id).to_string(),
+            question_id: job.question_id.clone(),
         },
     )
     .await;
