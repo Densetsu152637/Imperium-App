@@ -139,8 +139,9 @@ const CHECKS: Check[] = [
     async findings(page) {
       const settings = page.getByRole("dialog", { name: "Settings" });
       const motion = settings.getByRole("switch", { name: "Reduce motion" });
-      const violet = settings.getByRole("radio", { name: "Violet" });
-      const cyan = settings.getByRole("radio", { name: "Cyan" });
+      const accents = settings.getByRole("radiogroup", { name: "Accent" });
+      const violet = accents.getByRole("radio", { name: "Violet" });
+      const cyan = accents.getByRole("radio", { name: "Cyan" });
       const sections = settings.getByRole("navigation", { name: "Settings sections" });
       let picked = false;
       // The control: two entries in the same state are painted alike, so the signature tells states

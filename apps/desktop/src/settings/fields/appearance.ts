@@ -1,8 +1,9 @@
 // Settings → Appearance.
 
 import { windowFrameChoices } from "../appearance.ts";
+import { COLOUR_IDS, COLOURS } from "../colours.ts";
 import { WINDOW_SAFE_LIMIT } from "../glass";
-import { DARK_PALETTES, LIGHT_PALETTES, paletteOptions } from "../palettes";
+import { DARK_PALETTES, paletteOptions } from "../palettes";
 import { ACCENTS } from "../settings";
 import { choices, percent, type Field } from "./types.ts";
 
@@ -18,29 +19,24 @@ export const APPEARANCE_FIELDS: Field[] = [
     key: "theme",
     section: "appearance",
     label: "Theme",
-    description: "System follows the operating system. Each theme has its own palette, chosen below.",
+    description: "System follows the operating system.",
     control: { type: "select", options: choices([["system", "System"], ["light", "Light"], ["dark", "Dark"]]) },
   },
+  // Background and Accent: AppearancePage draws these two as colour rows that follow the theme;
+  // a search result draws these options. One background serves both themes (palettes.ts).
   {
     key: "darkPalette",
     section: "appearance",
-    label: "Dark palette",
-    description: "The backdrop's glow and the surfaces of the dark theme. Navy is the default.",
+    label: "Background",
+    description: "The colour of the backdrop's glow and the surfaces, in both themes. Blue is the default.",
     control: { type: "swatches", options: paletteOptions(DARK_PALETTES) },
-  },
-  {
-    key: "lightPalette",
-    section: "appearance",
-    label: "Light palette",
-    description: "The backdrop's glow and the surfaces of the light theme. Lilac is the default.",
-    control: { type: "swatches", options: paletteOptions(LIGHT_PALETTES) },
   },
   {
     key: "accent",
     section: "appearance",
-    label: "Accent colour",
+    label: "Accent",
     description: "Buttons, highlights, and the connection light. White is the default; on the light themes it draws as dark ink.",
-    control: { type: "swatches", options: Object.entries(ACCENTS).map(([value, { label, base }]) => ({ value, label, color: base })) },
+    control: { type: "swatches", options: COLOUR_IDS.map((id) => ({ value: id, label: COLOURS[id].label, color: ACCENTS[id].base })) },
   },
   {
     key: "transparency",
