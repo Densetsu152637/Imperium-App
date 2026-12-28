@@ -320,6 +320,159 @@ release build on Linux x86-64, Linux aarch64 and Windows (`MEASURE` lines in the
 a 2 second cold-start floor, catches a broken worker), and the 10-minute relay protocol fuzz run. It runs daily on the
 default branch and by hand; a failing job is a red run.
 
+### Formatting before a push
+
+Run `bash scripts/install-hooks.sh` once in a clone. It copies the tracked hooks of `.githooks/`
+into the shared Git directory and sets `core.hooksPath` to that copy, which covers every linked
+worktree, also one on a branch cut before the hooks. Run it again after `.githooks/` changes.
+
+The pre-push hook checks the Rust formatting of every commit about to be sent (not of the working
+tree) with the toolchain its `rust-toolchain.toml` names, one package at a time because
+`cargo fmt --all` is too long a command for Windows, and refuses the push when a file is not
+formatted. It builds nothing and takes about a minute on this repository. It does not reach
+Dependabot or cloud sessions; the `lint` job stays the check of record.
+`scripts/ci/test-pre-push.sh` tests it, including a linked worktree and a branch without the hook;
+the `docs` job runs it on every pull request.
+
+### Idle capacity
+
+A background verification class is added only if the computer has the room. `node
+scripts/idle-sample.mjs sample --out <file>` writes one line a minute (busy cores, committed memory,
+GPU use) for eight days; `report <file>` gives the idle core-hours by hour of day and applies the
+rule, fixed on 28 December 2026 before the first sample: **add the class only if at least 4 hours a
+day have 12 or more idle cores**, on the median day of at least a week. An hour with fewer than 45
+samples does not count. No week of samples has been taken yet.
+
+### Timing local verification
+
+`scripts/measure-local-verify.mjs` times warm against fresh local verification. Nothing has been
+timed yet. It builds for hours, so run it only on an otherwise idle computer:
+
+1. Take one exclusive cpu lease for the whole run, and stop other builds.
+2. In a clean checkout on an up-to-date toolchain (`rustup update`, the channel of
+   `rust-toolchain.toml` as CI installs it), with `sccache` and `cargo-nextest` on `PATH`.
+3. `node scripts/measure-local-verify.mjs run --work <dir> --out <results.json>`, with `<dir>` a
+   scratch folder on the repository's disk (it holds the worktrees and build folders, which are
+   removed afterwards). `--only edit`, `full`, `incremental` or `parallel` runs one group and adds
+   to the same file, replacing the rows of a case run again and keeping the higher peak; a file of
+   another commit or toolchain is refused. `list` shows the rows.
+4. `node scripts/measure-local-verify.mjs report <results.json>` gives the table with each row's
+   command and cache state (compiler wrapper, incremental setting and, for sccache, its counts and
+   full statistics), the toolchain, peak committed memory and the go rule.
+
+Whatever the computer's cargo config names, only the rows called sccache use a compiler wrapper.
+Each of those runs its own sccache server (port 4227) on an empty cache under `<dir>`, warmed by the
+same commands on the unedited commit in another worktree; the computer's own cache is not touched.
+
+The go rule, fixed before timing: a pool is worth building only if the warm one-line edit of
+`imperium-core` reaches its first test result in under 3 minutes and in at most half the
+fresh-worktree time, and the warm full check is at least 4 minutes shorter than the fresh one. Two
+checkouts only at 1.6 times the throughput of one or better, with equal verdicts; the sccache
+base-directory rival wins within 20 percent. The `imperium-cli` rows are reported and decide
+nothing. For the mode of candidate builds, compare the five no-op checks (fixed seconds) and the
+five one-line edits (marginal seconds) with incremental compilation on and off.
+
+A local two-tier verdict service for a head (CI-VERDICT) is **not started**. Its condition is
+receipt runs filling half the available hours (13 a day) or at least 5 red runs a week that a local
+Windows compile or test would have shown, and this timing passing its go rule. So far: one App
+receipt run exists (27.8 minutes); 18 red train runs of 22 to 28 December had a failing Rust check
+that a Windows computer could have shown (an upper bound from
+[the red train runs](ci/red-trains.md), not the baseline count, which has not been made); and
+nothing has been timed.
+
+### A red release train
+
+A train run is a CI run of a push to `train/**` or of a pull request from `release/*`.
+`node scripts/ci/red-runs.mjs --since <day> --until <day>` reads them through `gh` and gives each
+failed run one class, the first of these that one of its jobs has:
+
+- **candidate**: the code or the tests failed.
+- **flake**: the same job passed on the same commit.
+- **infrastructure**: the hosted runner or a download failed, or only setup steps did.
+- **timed-out or cancelled leg**: a job ran into its time limit.
+
+A run cancelled with no failed or timed-out job was superseded and is not a failed run.
+
+1. Read every failed job of the run before pushing again: a push cancels the long jobs still
+   running and hides what they would have said.
+2. **Infrastructure, time limit or a registered flake** ([flake register](flakes.md)): rerun that
+   job, once. `gh run view <id> --json jobs` gives each job's `databaseId`;
+   `gh run rerun --job <databaseId>` reruns it and the jobs that need it, one such job after another.
+   `gh run rerun <id> --failed` reruns every failed job of the run, so use it only when every one of
+   them qualifies. Never rerun a leg that has not passed on a train or release run in the last 7
+   days: it costs its whole time again. A second failure is a fault to find. A candidate job that
+   passes on a rerun is not cleared: explain its failure or register it before the merge.
+3. **Candidate**: take each failing test by name. It belongs to the nodes of the train whose diff
+   reaches the test; for a test that always runs because it scans the tree, to the nodes that
+   changed what it scans. That node's writer fixes forward on the train. Split the train only when
+   the owner of a failure stays unclear.
+4. macOS legs do not block a merge or release.
+
+Applied to run 51989472086 (`train/20261227-cargo-group`, 26 December): the test
+`every_spawn_site_is_in_a_unit_or_listed_with_its_reason` failed in `rust` and `limits`. It scans
+the tree for started processes and named `crates/imperium-local/src/process.rs` and
+`process/server.rs`. The train's members that changed those files are the commits of
+`fix/839-device-loss` (#861), brought in by the merge of `release/0.2.549`, so that node's writer
+fixes forward; the dependency bump the branch is named for does not touch them. No split.
+
+The runs of 1 to 28 December, classified: [docs/ci/red-trains.md](ci/red-trains.md).
+
+**A local pre-flight before a train push: undecided.** The question was whether running
+`scripts/check-rust.sh` on the merged head before each train push would save red trains. The rule,
+fixed before counting, was to drop it if fewer than a third of the red train runs had every failing
+check reproducible on the maintainer's Windows computer. `red-runs.mjs` answers yes, no or unknown
+for each failing check: no needs a reason (macOS, infrastructure, a time limit, a job tied to Linux,
+or a Windows leg of the same job that passed), and a failure nobody parsed is unknown. Of the failed
+runs of 1 to 28 December:
+
+| Runs counted | Every check yes | Upper bound (unknown counted as yes) |
+| --- | --- | --- |
+| all 48 | 13 (27%) | 14 (29%) |
+| 41 with macOS legs left out | 16 (39%) | 19 (46%) |
+| the same, `web-e2e` not counted as yes | 8 (20%) | 19 (46%) |
+
+By the rule as written (every failing check of the red train runs) the share is under a third, upper
+bound included. Leaving macOS legs out, because they block no merge or release, is a reading of the
+rule made after counting and is for the owner to confirm. On that reading the share lies between 20%
+and 46%, on both sides of the threshold, so the figures decide nothing. `web-e2e` is assumed to fail
+the same way on Windows (Playwright against a fake daemon) and was not run there, and every Windows
+leg is taken to reproduce, although some failures depend on the hosted runner (short `RUNNER~1`
+paths, administrator rights); running the listed `web-e2e` failures on Windows would narrow the
+range. The rule also counts every check, whereas `check-rust.sh` alone covers the `rust` and `lint`
+legs: only 3 of the 41 runs (7%) failed in nothing else. 59 of 100 failing tests failed on the
+Windows leg. No pre-flight receipts, register of failures of that computer or bisecting tool has
+been built.
+
+### A fault of the base branch
+
+One bad commit (or a new toolchain release) on the base turns every branch red with the same
+diagnostic. `node scripts/ci/base-faults.mjs --since <day> --until <day>` reads the failed CI runs
+of that window through `gh` and keys each failure by check, diagnostic code or test id, path and
+normalised span text, never by the base tree. A key seen on two or more unrelated branches (not
+stacked on each other; release, train and base branches do not count) is a base fault; a clippy
+lint counts as one fault across its places. It only reports.
+
+For a base fault:
+
+1. Start no fix round on a branch for it.
+2. Fix it once, in its own pull request into the base.
+3. Merge it as soon as it is green, ahead of other work: no branch can take the fix before that.
+   Then `git fetch origin` and run the script again with `--fix <merge commit>` to list the open
+   branches that lack the fix. A commit the clone lacks is fetched; if that fails the script stops
+   and names it.
+4. Each branch's own writer updates that branch (merge or rebase of the base) before its next push.
+   No second writer commits into a branch an agent is editing.
+
+Replay on 23 to 27 December (`--since 2026-12-23 --until 2026-12-27 --fix
+61b8bc63b50d87da74f736c63ea039f5f4e87a1f --fix-green 2026-12-26T03:17:21Z --fix-merged
+2026-12-26T17:43:48Z`): `unnecessary_lazy_evaluations` is one fault on 18 branches (the fix's own
+branch included), with 39 red runs, 28 of them started after the fix was first green on its pull
+request. **As the incident happened the procedure would have avoided none**: the fix was merged into
+`release/0.2.549` at 17:43 UTC, after the last of those runs. Had it been merged the moment it was
+green, up to 27 of the 28 could have been avoided (the other is a run of `experimental` itself, which
+no branch update reaches), and only if every writer had updated before its next push. Hence step 3:
+merge the fix at once.
+
 ### Post-merge checks and where a failure shows
 
 After a release train merges, nothing is tested again; these runs say which job failed:
