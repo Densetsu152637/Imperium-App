@@ -22,6 +22,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderValue, header};
 
+use crate::push::Push;
 use crate::ticket::{decode_hex, encode_hex};
 
 const CONNECT: Duration = Duration::from_secs(12);
@@ -63,6 +64,7 @@ pub struct RelayTransport {
     account: Token,
     phone: RelaySigningKey,
     ticket: Arc<Mutex<Vec<u8>>>,
+    push: Option<Arc<Push>>,
 }
 
 impl RelayTransport {
@@ -80,7 +82,15 @@ impl RelayTransport {
             account,
             phone,
             ticket,
+            push: None,
         }
+    }
+
+    /// Registers for push on each bound session.
+    #[must_use]
+    pub fn with_push(mut self, push: Arc<Push>) -> Self {
+        self.push = Some(push);
+        self
     }
 
     async fn open(&self, token: &Token) -> Result<Box<dyn Duplex>, LinkError> {
@@ -98,6 +108,7 @@ impl RelayTransport {
         let (mut socket, challenge) = dial(&self.route.url, &self.account).await?;
         let connect = Connect::bound(&self.phone, addr, ticket, &challenge, &host);
         admit(&mut socket, connect).await?;
+        let mut asked = register_push(&mut socket, self.push.as_ref()).await?;
         let mut credit = 0;
         let channel = handshake(
             &mut socket,
@@ -106,6 +117,7 @@ impl RelayTransport {
             &self.daemon,
             &addr,
             &mut credit,
+            &mut asked,
         )
         .await?;
         Ok(Box::new(RelayDuplex {
@@ -114,6 +126,7 @@ impl RelayTransport {
             owed: 0,
             ready: VecDeque::new(),
             credit,
+            asked,
         }))
     }
 }
@@ -166,6 +179,7 @@ pub async fn pair_through_relay(
             daemon,
             &addr,
             &mut credit,
+            &mut None,
         )
         .await?;
         let mut duplex = RelayDuplex {
@@ -174,6 +188,7 @@ pub async fn pair_through_relay(
             owed: 0,
             ready: VecDeque::new(),
             credit,
+            asked: None,
         };
         let hello = serde_json::json!({
             "name": name,
@@ -247,6 +262,26 @@ async fn control(socket: &mut Socket) -> Result<Control, LinkError> {
     }
 }
 
+/// Sends what push asks of the relay; `Some` while the relay still owes the handle.
+async fn register_push(
+    socket: &mut Socket,
+    push: Option<&Arc<Push>>,
+) -> Result<Option<Arc<Push>>, LinkError> {
+    let Some(push) = push else {
+        return Ok(None);
+    };
+    let Some(request) = push.relay_request() else {
+        return Ok(None);
+    };
+    let registering = matches!(request, Control::PushRegister { .. });
+    send(socket, request.encode()).await?;
+    if registering {
+        return Ok(Some(Arc::clone(push)));
+    }
+    push.unregistered();
+    Ok(None)
+}
+
 async fn handshake(
     socket: &mut Socket,
     mode: Mode<'_>,
@@ -254,6 +289,7 @@ async fn handshake(
     daemon: &[u8; KEY_LEN],
     addr: &Addr,
     credit: &mut u64,
+    asked: &mut Option<Arc<Push>>,
 ) -> Result<Channel, LinkError> {
     let (initiator, first) =
         Initiator::start(mode, key, &NoisePublicKey(*daemon), Some(addr)).map_err(|_| refused())?;
@@ -262,7 +298,7 @@ async fn handshake(
     grant(socket, CREDIT_WINDOW as usize).await;
     socket.flush().await.map_err(|_| refused())?;
     while (*credit as usize) < first.len() {
-        match next_frame(socket).await? {
+        match next_frame(socket, asked).await? {
             Some(Incoming::Credit(bytes)) => *credit += u64::from(bytes),
             _ => return Err(refused()),
         }
@@ -270,7 +306,7 @@ async fn handshake(
     *credit -= first.len() as u64;
     send_data(socket, first).await?;
     let reply = loop {
-        match next_frame(socket).await? {
+        match next_frame(socket, asked).await? {
             Some(Incoming::Credit(bytes)) => *credit += u64::from(bytes),
             Some(Incoming::Data(message)) => break message,
             None => return Err(refused()),
@@ -317,7 +353,11 @@ enum Incoming {
 }
 
 /// The next Noise message or grant of the computer, `None` when the link closed. Safe to cancel.
-async fn next_frame(socket: &mut Socket) -> Result<Option<Incoming>, LinkError> {
+/// A push handle is taken only while one is `asked` for, once; it never reaches the channel.
+async fn next_frame(
+    socket: &mut Socket,
+    asked: &mut Option<Arc<Push>>,
+) -> Result<Option<Incoming>, LinkError> {
     loop {
         let Some(bytes) = binary(socket).await? else {
             return Ok(None);
@@ -327,7 +367,17 @@ async fn next_frame(socket: &mut Socket) -> Result<Option<Incoming>, LinkError> 
             Ok(RelayMessage::Credit { bytes, .. }) => return Ok(Some(Incoming::Credit(bytes))),
             Ok(RelayMessage::Close { .. }) => return Ok(None),
             Ok(RelayMessage::Ping { .. }) => {}
-            _ => return Err(refused()),
+            _ => match LinkMessage::decode(&bytes) {
+                Ok(LinkMessage::Control(control)) => match *control {
+                    Control::PushRegistered { handle } => {
+                        if let Some(push) = asked.take() {
+                            push.registered(handle);
+                        }
+                    }
+                    _ => return Err(refused()),
+                },
+                _ => return Err(refused()),
+            },
         }
     }
 }
@@ -350,6 +400,8 @@ struct RelayDuplex {
     ready: VecDeque<Vec<u8>>,
     /// What the computer lets this side send before it grants more.
     credit: u64,
+    /// Set while the relay owes a push handle.
+    asked: Option<Arc<Push>>,
 }
 
 impl RelayDuplex {
@@ -383,7 +435,10 @@ impl Duplex for RelayDuplex {
                 // `recv` and granted back, or neither side could go on.
                 while self.credit < part.len() as u64 {
                     self.grant_owed().await;
-                    match next_frame(&mut self.socket).await?.ok_or_else(refused)? {
+                    match next_frame(&mut self.socket, &mut self.asked)
+                        .await?
+                        .ok_or_else(refused)?
+                    {
                         Incoming::Credit(bytes) => self.credit += u64::from(bytes),
                         Incoming::Data(data) => self.take(&data)?,
                     }
@@ -402,7 +457,7 @@ impl Duplex for RelayDuplex {
                 if let Some(message) = self.ready.pop_front() {
                     return String::from_utf8(message).map(Some).map_err(|_| refused());
                 }
-                match next_frame(&mut self.socket).await? {
+                match next_frame(&mut self.socket, &mut self.asked).await? {
                     None => return Ok(None),
                     Some(Incoming::Credit(bytes)) => self.credit += u64::from(bytes),
                     Some(Incoming::Data(part)) => self.take(&part)?,

@@ -14,7 +14,9 @@ tauri-build = { version = "2", features = [] }
 imperium-client = { version = "0.2.0", path = "../../../crates/imperium-client" }
 imperium-config = { version = "0.2.0", path = "../../../crates/imperium-config" }
 imperium-ipc = { version = "0.2.0", path = "../../../crates/imperium-ipc" }
+imperium-phone-link = { version = "0.2.0", path = "../../../crates/imperium-phone-link" }
 imperium-protocol = { version = "0.2.0", path = "../../../crates/imperium-protocol" }
+qrcodegen = "1.8.0"
 reqwest = "0.13.5"
 semver = "1"
 serde = { version = "1.0.229", features = ["derive"] }

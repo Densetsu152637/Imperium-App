@@ -163,7 +163,7 @@ pub fn settle(conv: Conversation, before: Mark, question: Str, drafted: Untruste
 }
 
 /// What the guard does once the probe has run: the reply stands unless a lookup is needed.
-@allow(model_guard)
+@allow(model_guard, obligation_guard)
 fn after_probe(question: Str, drafted: Untrusted<Str>, need: LookupNeed) -> Untrusted<Str> {
   if not need.needed {
     return drafted

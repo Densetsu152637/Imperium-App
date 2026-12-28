@@ -1,11 +1,10 @@
 //! `imperium phone`: pair phones with this computer, list them, and revoke them.
 
-use std::net::IpAddr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use imperium_phone_link::{
-    NoiseOffer, PairAddress, PairTrust, PairUri, RelayOffer, SpkiPin, hex_key,
+    NoiseOffer, PairAddress, PairingError, RelayOffer, pairing_link, pairing_offers,
 };
 use imperium_protocol::methods::Method;
 use imperium_protocol::methods::{
@@ -103,15 +102,7 @@ pub fn pair(
             params["noise"] = true.into();
         }
         let answer = client.call_value(PhonePair::NAME, params).await?;
-        let key = |field: &str| answer.get(field).and_then(|v| v.as_str()).and_then(hex_key);
-        let offer = key("noise_key")
-            .zip(key("pair_secret"))
-            .map(|(daemon_key, secret)| NoiseOffer { daemon_key, secret });
-        let text = |field: &str| answer.get(field).and_then(|v| v.as_str());
-        let relay = text("relay_addr")
-            .zip(text("relay_host"))
-            .zip(text("relay_ticket"))
-            .and_then(|((addr, host), ticket)| RelayOffer::from_text(addr, host, ticket));
+        let (offer, relay) = pairing_offers(&answer);
         let result: PhonePairResult = serde_json::from_value(answer)?;
         if new_certificate && result.fingerprint.is_some() {
             println!(
@@ -179,59 +170,47 @@ pub fn pair(
     })
 }
 
-/// Reads an address for the pairing QR code: `wss://`, or `https://` as `tailscale serve` prints
-/// it. With system trust only a `*.ts.net` host is accepted, since the phone would otherwise
-/// trust any certificate its platform does. The text is not repeated in an error: it may hold
-/// a password.
-fn pair_address(url: &str, system_trust: bool) -> anyhow::Result<PairAddress> {
-    let url = url.trim();
-    let address = match url.strip_prefix("https://") {
-        Some(rest) => PairAddress::parse(&format!("wss://{rest}")),
-        None => PairAddress::parse(url),
-    };
-    let Ok(address) = address else {
-        bail!(
+/// The CLI's own sentence for why there is no pairing link: it names the flags that help.
+fn say(error: PairingError) -> anyhow::Error {
+    match error {
+        PairingError::BadAddress => anyhow!(
             "not an address the phone app can use: write it as wss://<host> or \
              wss://<host>:<port>, with no other path. Addresses without TLS (ws, http) are \
              refused"
-        );
-    };
-    if system_trust && !address.is_tailnet() {
-        bail!(
+        ),
+        PairingError::SystemTrustHost => anyhow!(
             "--trust system is only for *.ts.net addresses, whose certificate `tailscale serve` \
              obtains. For any other address leave it out, so the phone pins this computer's key"
-        );
-    }
-    Ok(address)
-}
-
-/// The phone listener's own address, for a QR code made without `--url` or a saved address.
-fn listener_address(result: &PhonePairResult) -> anyhow::Result<PairAddress> {
-    let Some(url) = &result.url else {
-        bail!(
+        ),
+        PairingError::ListenerOff => anyhow!(
             "the phone listener is off: set phone.bind and restart the daemon, or give the \
              address with --url"
-        );
-    };
-    if result.spki_sha256.is_none() {
-        bail!(
+        ),
+        PairingError::ListenerNoTls => anyhow!(
             "the phone listener does not serve TLS, so the phone app cannot use it directly. \
              Behind `tailscale serve`, give its address with --url https://<name>.ts.net \
              --trust system; on your own network, set phone.allow_lan"
-        );
-    }
-    let address = pair_address(url, false)?;
-    let unreachable = address
-        .host()
-        .parse::<IpAddr>()
-        .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified());
-    if unreachable {
-        bail!(
+        ),
+        PairingError::Unreachable { url } => anyhow!(
             "the phone listener's own address ({url}) is not one a phone can reach: give this \
              computer's address with --url, or save it as {PUBLIC_URL}"
-        );
+        ),
+        PairingError::NoKey => anyhow!(
+            "the phone listener does not serve TLS, so there is no key for the phone to pin. \
+             Behind `tailscale serve`, add --trust system; on your own network, set \
+             phone.allow_lan"
+        ),
+        PairingError::NoOffer => anyhow!(
+            "the daemon did not send the keys a pairing link needs: restart it with this version \
+             of Imperium"
+        ),
+        other => other.into(),
     }
-    Ok(address)
+}
+
+/// An address the user gave, as [`imperium_phone_link::pair_address`] reads it.
+fn pair_address(url: &str, system_trust: bool) -> anyhow::Result<PairAddress> {
+    imperium_phone_link::pair_address(url, system_trust).map_err(say)
 }
 
 /// What `imperium phone pair --qr` prints: the QR code and the same link for pasting. It holds the
@@ -244,36 +223,7 @@ fn qr_text(
     relay: Option<RelayOffer>,
     now: u64,
 ) -> anyhow::Result<String> {
-    let address = match address {
-        Some(address) => address,
-        None => listener_address(result)?,
-    };
-    let trust = if system_trust {
-        PairTrust::System
-    } else {
-        let Some(spki) = &result.spki_sha256 else {
-            bail!(
-                "the phone listener does not serve TLS, so there is no key for the phone to pin. \
-                 Behind `tailscale serve`, add --trust system; on your own network, set \
-                 phone.allow_lan"
-            );
-        };
-        let pin = SpkiPin::parse(spki).context("the daemon sent a key hash that is not valid")?;
-        PairTrust::Pinned(pin)
-    };
-    let expires_at = now.saturating_add(result.pairing.expires_in_s);
-    // The app pairs only by Noise keys: there is no link to show without them.
-    let Some(offer) = offer else {
-        bail!(
-            "the daemon did not send the keys a pairing link needs: restart it with this version \
-             of Imperium"
-        );
-    };
-    let mut link = PairUri::new_noise(address, trust, offer, expires_at)?;
-    if let Some(relay) = relay {
-        link = link.with_relay(relay);
-    }
-    let link = link.to_uri();
+    let link = pairing_link(result, address, system_trust, offer, relay, now).map_err(say)?;
     let qr = terminal_qr(&link)?;
     let minutes = result.pairing.expires_in_s / 60;
     Ok(format!(
@@ -383,6 +333,7 @@ pub fn revoke(id: String) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
+    use imperium_phone_link::{PairTrust, PairUri};
     use imperium_protocol::methods::PairingCode;
 
     use super::*;
@@ -438,6 +389,20 @@ mod tests {
         assert!(!text.contains(CODE) && !text.contains("by hand"), "{text}");
         let refused = qr_text(&listener, Some(address), false, None, None, NOW).unwrap_err();
         assert!(refused.to_string().contains("restart it"), "{refused}");
+    }
+
+    #[test]
+    fn the_printed_link_is_the_one_the_desktop_panel_shows() {
+        let listener = answer(Some("https://192.168.1.5:9443/"), true);
+        let relay = Some(RelayOffer {
+            addr: Default::default(),
+            host: "relay.example.net".into(),
+            ticket: vec![4, 5],
+        });
+        let text = qr_text(&listener, None, false, offer(), relay.clone(), NOW).unwrap();
+        let link = pairing_link(&listener, None, false, offer(), relay, NOW).unwrap();
+        assert!(link.contains("h=relay.example.net"), "{link}");
+        assert!(text.lines().any(|line| line.trim() == link), "{text}");
     }
 
     #[test]

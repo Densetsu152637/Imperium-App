@@ -29,7 +29,8 @@
 //! (aedile, apparitor, quaestor) cannot be a root.
 //!
 //! The transport is newline-delimited JSON-RPC 2.0 (the MCP stdio transport), handled by hand:
-//! the harness needs only `initialize`, `ping`, `tools/list` and `tools/call`.
+//! the harness needs only `initialize`, `ping`, `tools/list`, `tools/call` and the
+//! `resources/*` requests ([`resources`]).
 //!
 //! Two things keep a long wait usable. A `tools/call` that carries a `_meta.progressToken` has
 //! the agent's reply streamed back while it waits, as `notifications/progress` for that token
@@ -49,8 +50,10 @@ use std::time::Duration;
 
 mod access;
 mod envelope;
+mod knowledge;
 mod models;
 mod profile;
+mod resources;
 mod schedules;
 mod workflows;
 mod workspace;
@@ -862,6 +865,12 @@ async fn handle(hub: &Hub, message: Value, out: &mpsc::UnboundedSender<String>) 
             Some(bridge) => bridge.call(hub, &params).await,
             None => call_tool(hub, &params, out).await,
         },
+        "resources/list" | "resources/templates/list" | "resources/read" => {
+            match resources::handle(hub, method, &params).await {
+                Ok(result) => result,
+                Err((code, message)) => return Some(error_reply(id, code, &message)),
+            }
+        }
         other => {
             return Some(error_reply(
                 id,
@@ -880,17 +889,18 @@ fn initialize(params: &Value, bridge: Option<&Bridge>) -> Value {
         .find(|version| **version == asked)
         .copied()
         .unwrap_or(SUPPORTED[0]);
+    let capabilities = json!({"tools": {}, "resources": {}});
     if let Some(bridge) = bridge {
         return json!({
             "protocolVersion": version,
-            "capabilities": {"tools": {}},
+            "capabilities": capabilities,
             "serverInfo": {"name": "imperium", "version": env!("CARGO_PKG_VERSION")},
             "instructions": bridge.instructions(),
         });
     }
     json!({
         "protocolVersion": version,
-        "capabilities": {"tools": {}},
+        "capabilities": capabilities,
         "serverInfo": {"name": "imperium", "version": env!("CARGO_PKG_VERSION")},
         "instructions": "Drives the running Imperium daemon. Start a session in an environment \
             with start_session (an environment it makes for a project_dir, or that \
@@ -971,6 +981,9 @@ async fn run_tool(
                 return result;
             }
             if let Some(result) = schedules::run(hub, other, args).await {
+                return result;
+            }
+            if let Some(result) = knowledge::run(hub, other, args).await {
                 return result;
             }
             match workspace::run(hub, other, args).await {
@@ -2331,6 +2344,7 @@ fn tools() -> Vec<Value> {
     .chain(workspace::tools())
     .chain(schedules::tools())
     .chain(workflows::tools())
+    .chain(knowledge::tools())
     .collect()
 }
 
@@ -2418,6 +2432,8 @@ mod tests {
             "wait_for_workflow",
             "stop_workflow",
             "resume_workflow",
+            "list_knowledge_agents",
+            "ask_agent",
         ];
         let mut sorted = names.clone();
         sorted.sort();
@@ -2745,6 +2761,12 @@ mod tests {
         assert!(!repeatable("session.send"));
         assert!(!repeatable("session.respond"));
         assert!(!repeatable("session.control"));
+    }
+
+    /// A question is a model call that costs money: a dropped connection must not send it again.
+    #[test]
+    fn a_reconnect_never_sends_a_question_twice() {
+        assert!(!repeatable("session.agent_ask"));
     }
 
     #[test]

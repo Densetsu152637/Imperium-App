@@ -7,6 +7,7 @@ import { Notice, useConfirm } from "@imperium/ui";
 import { LoadingState } from "../components/LoadingState";
 import { Row } from "../components/SettingsRow";
 import { wideningCaller } from "../daemon/userCall";
+import { PhonePairing } from "./PhonePairing";
 import { REMOTE_DISCLOSURE } from "./remote";
 
 export function RemoteSection({ client }: { client: DaemonClient }) {
@@ -48,7 +49,7 @@ export function RemoteSection({ client }: { client: DaemonClient }) {
         <Notice tone="warn">Not signed in to Imperium Cloud. Sign in under Connectors (or run imperium cloud login), then turn this on.</Notice>
       )}
       {status.fingerprint !== undefined && <Row label="This computer" description={`Fingerprint ${status.fingerprint}`} />}
-      <Row label="Pair a phone" description="Run imperium phone pair on this computer and scan the QR code it shows with the phone app." />
+      <PhonePairing client={client} />
       {devices.map((device) => (
         <Row key={device.id} label={device.name} description={`Paired ${device.paired_at}. May ${device.scopes.join(", ")}.`}>
           <button type="button" className="danger small" aria-label={`Revoke ${device.name}`} onClick={() => void revoke(device.id, device.name)}>

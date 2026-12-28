@@ -96,10 +96,12 @@ impl Default for LocalModelsSettings {
     }
 }
 
-/// Whether `spec` names a local model (`llamacpp:<id>` or `vllm:<id>`).
+/// Whether `spec` names a local model: one on a [`LOCAL_ENDPOINTS`] id, or a recorded spec
+/// under the id Cursus had before.
 pub fn is_local_spec(spec: &str) -> bool {
-    spec.split_once(':')
-        .is_some_and(|(endpoint, _)| endpoint == LLAMACPP_ENDPOINT || endpoint == VLLM_ENDPOINT)
+    spec.split_once(':').is_some_and(|(endpoint, _)| {
+        is_local_endpoint(endpoint) || endpoint == imperium_policy::old_runtime::NAME
+    })
 }
 
 impl ModelSettings {

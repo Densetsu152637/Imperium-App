@@ -1,5 +1,6 @@
 // The settings the window shows as plain fields, by section.
 
+import { windowFrameChoices } from "./appearance.ts";
 import { WINDOW_SAFE_LIMIT } from "./glass";
 import { DARK_PALETTES, LIGHT_PALETTES, paletteOptions } from "./palettes";
 import { ACCENTS, type AppSettings } from "./settings";
@@ -18,6 +19,12 @@ export type Field = { key: keyof AppSettings; section: string; label: string; de
 const percent = (value: number) => `${Math.round(value * 100)}%`;
 
 const choices = (entries: [string, string][]) => entries.map(([value, label]) => ({ value, label }));
+
+/** The `Window frame` row for a system, named by its user agent. */
+export function windowFrameField(userAgent: string): Field {
+  const { description, options } = windowFrameChoices(userAgent);
+  return { key: "windowFrame", section: "appearance", label: "Window frame", description, control: { type: "select", options } };
+}
 
 export const FIELDS: Field[] = [
   // General
@@ -94,6 +101,7 @@ export const FIELDS: Field[] = [
     description: "How see-through the panes are over the backdrop. At 0% they are solid; 100% is the most that keeps text readable.",
     control: { type: "slider", min: 0, max: 1, step: 0.05, format: percent, preview: true },
   },
+  windowFrameField(typeof navigator === "undefined" ? "" : navigator.userAgent),
   {
     key: "uiScale",
     section: "appearance",

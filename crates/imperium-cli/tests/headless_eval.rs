@@ -2699,6 +2699,88 @@ async fn consuls_skip_method_setting_leaves_one_method_out_of_a_headless_review(
     assert!(consul.iter().any(|b| b.to_string().contains(rivals)));
 }
 
+/// Consul's `sample_methods` setting asks a method three times in a headless review, read from the
+/// user's own configuration only, and no review that gates work reads it.
+#[tokio::test]
+async fn consuls_sample_methods_setting_is_the_users_own_and_for_the_headless_entry_only() {
+    let setting =
+        |names: &str| format!("[harness.settings.\"user:consul\"]\nsample_methods = \"{names}\"");
+    let warrant = "does a rule actually license";
+    let task = harnesses_dir().join("consul/fixtures/h2-plan.json");
+    let task = task.display().to_string();
+    let workspace = tempfile::tempdir().unwrap();
+    let review = |url: &str, workspace: &std::path::Path| {
+        run_args(
+            &task,
+            workspace,
+            url,
+            &[
+                "--json",
+                "--context-tokens",
+                "32768",
+                "--harness",
+                "consul",
+                "--model-alias",
+                "princeps=root",
+            ],
+        )
+    };
+    let asked_of = |requests: &[Value], phrase: &str| {
+        requests
+            .iter()
+            .filter(|b| b.to_string().contains(phrase))
+            .count()
+    };
+
+    let daemon = Daemon::start(&format!("{RATIO_ON}\n{}", setting("warrant"))).await;
+    let (url, seen) = endpoint_with(|_, body| consul_reply(body)).await;
+    try_run(&daemon, &review(&url, workspace.path()))
+        .await
+        .expect("runs");
+    let sampled = seen.lock().unwrap().clone();
+    assert_eq!(asked_of(&sampled, warrant), 3);
+    assert_eq!(asked_of(&sampled, "what defeats"), 1);
+
+    // An environment's configuration is not the user's own.
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(repo.path().join(".imperium")).unwrap();
+    std::fs::write(
+        repo.path().join(".imperium/config.toml"),
+        setting("warrant"),
+    )
+    .unwrap();
+    let plain = Daemon::start(RATIO_ON).await;
+    let (url, seen) = endpoint_with(|_, body| consul_reply(body)).await;
+    try_run(&plain, &review(&url, repo.path()))
+        .await
+        .expect("runs");
+    let unsampled = seen.lock().unwrap().clone();
+    assert_eq!(asked_of(&unsampled, warrant), 1);
+    assert_eq!(unsampled.len() + 2, sampled.len());
+
+    for name in ["warrant,grounding", "delta"] {
+        let wrong = Daemon::start(&format!("{RATIO_ON}\n{}", setting(name))).await;
+        let (url, seen) = endpoint_with(|_, body| consul_reply(body)).await;
+        let said = match try_run(&wrong, &review(&url, workspace.path())).await {
+            Ok(outcome) => outcome.json.to_string(),
+            Err(error) => format!("{error:#}"),
+        };
+        assert!(
+            said.contains("can be sampled")
+                && said.contains(
+                    "critical_questions, warrant, defeaters, counter_model, coherence, granularity, precedent"
+                ),
+            "{said}"
+        );
+        assert!(seen.lock().unwrap().is_empty(), "no model was called");
+    }
+
+    // Emperor's calls ask each method as before.
+    let (_, gated) = emperor_reviewing_a_plan(&setting("warrant")).await;
+    let (_, control) = emperor_reviewing_a_plan("").await;
+    assert_eq!(asked_of(&gated, warrant), asked_of(&control, warrant));
+}
+
 /// The run's harness refused: `ratio.enabled` off in the user's configuration, or on in an
 /// environment's configuration only, or turned off by the environment's.
 #[tokio::test]
