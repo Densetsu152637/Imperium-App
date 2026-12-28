@@ -1,6 +1,7 @@
 //! The AppContainer profile and the ACL grant to its SID.
 
 use std::ffi::OsStr;
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -20,6 +21,30 @@ use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 
 use super::{LocalMemory, hresult, wide, win32};
+
+/// The file, in the user's local application data, that is locked while a profile is made. It is
+/// the one `imperium-script` locks around making and deleting profiles.
+const PROFILE_LOCK: &str = "imperium-appcontainer-profile.lock";
+
+/// Waits for the user's one lock on making and deleting profiles; it is released when the file
+/// is dropped, or with the process that holds it. Two of those calls at the same time, from any
+/// of the user's processes, can delete a profile that exists (`CreateAppContainerProfile` rolls
+/// back what it could not make), and its folder is then "file not found".
+fn profile_lock() -> io::Result<File> {
+    let data = std::env::var_os("LOCALAPPDATA")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is not set"))?;
+    let path = Path::new(&data).join(PROFILE_LOCK);
+    let named =
+        |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", path.display()));
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(named)?;
+    file.lock().map_err(named)?;
+    Ok(file)
+}
 
 /// An AppContainer profile of the current user, with no capabilities: no network (loopback too),
 /// no home folder and no other user data, whatever the user's own access.
@@ -51,6 +76,8 @@ impl AppContainer {
             ));
         }
         let wide_name = wide(OsStr::new(name))?;
+        // Held until the profile's folder has been checked.
+        let _lock = profile_lock()?;
         let mut sid: PSID = std::ptr::null_mut();
         // SAFETY: `wide_name` is nul-terminated and outlives the call; the capability list is
         // empty (null with a count of 0); `sid` is a valid out pointer. On success the SID is
