@@ -239,6 +239,9 @@ test.describe("with Files in a column of its own", () => {
       fake.editable.set("part-1.txt", {});
       fake.untrusted = true;
       await openApp(page);
+      // As long a folder name as the hosted run's, and two files open before this one.
+      fake.roots[0] = { ...fake.roots[0], path: "/home/runner/work/_temp/editor-lint-hostile" };
+      for (const name of ["part-2.txt", "part-3.txt"]) await open(page, name);
       const { files, code } = await open(page, "part-1.txt");
       // The panel's own padding takes the rest of the column's width.
       await page.addStyleTag({ content: `.files { max-width: ${width - 18}px !important; }` });
@@ -259,6 +262,10 @@ test.describe("with Files in a column of its own", () => {
       };
       await laidOut("Trust this project?");
       await editorInView();
+      // Both answers can be given without scrolling, at the width the real window has.
+      if (width === 320) {
+        for (const name of ["Trust project", "Not now"]) await expect(files.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+      }
 
       // With the longest notice as well: the file changes under unsaved text, four buttons.
       await typeAtEnd(page, code, "mine");

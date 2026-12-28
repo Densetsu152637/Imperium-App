@@ -169,7 +169,7 @@
 
 /* With an editor the open file keeps room for it: the tree gives way first, then the panel scrolls. */
 .files-open:has(.files-editor) {
-  min-height: calc(320 * var(--px));
+  min-height: calc(400 * var(--px));
 }
 
 .files-notices {
