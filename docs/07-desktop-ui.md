@@ -457,7 +457,9 @@ is read again when the connection returns.
   and encoding (UTF-8, UTF-16 LE or BE) and the daemon's note (invalid bytes shown as U+FFFD). A
   binary file is a card with the daemon's reason. An image the daemon sniffs (PNG, JPEG, GIF, WebP,
   BMP, ICO) is drawn from a `data:` URL; one over 10 MiB, or in any other format, is a card.
-- **Caps.** Up to 4 MiB is loaded, in 1 MiB reads; a larger file shows its first 4 MiB and says so.
+- **Caps.** Up to 4 MiB is loaded: a text file of that size comes in one read, which names no offset or
+  length so that the daemon gives the editable one; a larger file is read in 1 MiB pages, shows its
+  first 4 MiB read-only and says so.
   Highlighting is off above 1 MiB or for a line over 10,000 characters.
 - **Markers.** Bidirectional controls, zero-width characters and control characters are drawn as
   visible `U+XXXX` markers named for assistive technology, and a notice counts the first two kinds

@@ -57,7 +57,9 @@ fn a_terminal_runs_in_an_uncapped_unit_that_ends_everything_in_it() {
     assert!(limits.adopted_capped("s1").is_empty());
     #[cfg(unix)]
     {
-        pty.write(b"sleep 60 & echo JOB:$!:END\n").unwrap();
+        // Two lines: to an interactive bash 3.2 (macOS) `!:` is a history reference.
+        pty.write(b"sleep 60 & job=$!\necho JOB:$job:END\n")
+            .unwrap();
         let job = common::wait_for_number(&pty, "JOB:", ":END");
         assert!(common::alive(job));
         pty.end();

@@ -595,16 +595,19 @@ mod tests {
         })
     }
 
-    /// Only Linux has a backend switched on. The Seatbelt one stays off until the escape suite
-    /// has passed on macOS.
+    /// Bubblewrap on Linux and Seatbelt on macOS. The AppContainer on Windows needs a launcher,
+    /// which this test program is not: without one there is no backend.
     #[test]
-    fn only_linux_has_a_backend_switched_on() {
+    fn each_system_has_its_own_backend_and_windows_none_without_a_launcher() {
         let name = backend(None).map(|(backend, _)| backend.name());
-        if cfg!(target_os = "linux") {
-            assert_eq!(name.as_deref(), Ok("bwrap"));
+        let expected = if cfg!(target_os = "linux") {
+            "bwrap"
+        } else if cfg!(target_os = "macos") {
+            "seatbelt"
         } else {
-            assert_eq!(name.as_deref(), Ok("no backend"));
-        }
+            "no backend"
+        };
+        assert_eq!(name.as_deref(), Ok(expected));
     }
 
     /// Fail closed: where no command can be confined the run still works in a copy, its commands

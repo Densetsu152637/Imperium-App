@@ -358,11 +358,15 @@ mod tests {
     fn an_edit_or_a_writable_folder_voids_the_allow() {
         let data = tempfile::tempdir().unwrap();
         let folder = tempfile::tempdir().unwrap();
-        let script = folder.path().join("check.cmd");
+        // The long spelling: a temporary folder given by its short name (`RUNNER~1`) holds a `~`,
+        // and a line with one is never approved.
+        let real = std::fs::canonicalize(folder.path()).unwrap();
+        let real = real.display().to_string();
+        let here = Path::new(real.strip_prefix(r"\\?\").unwrap_or(&real));
+        let script = here.join("check.cmd");
         std::fs::write(&script, "one").unwrap();
         let command = format!("'{}'", script.display());
         let secrets = MemorySecrets::default();
-        let here = folder.path();
         let allows =
             |writable: &[PathBuf]| approved(data.path(), &secrets, &command, None, here, writable);
         assert!(!allows(&[]));

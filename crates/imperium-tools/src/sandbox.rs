@@ -1725,6 +1725,8 @@ fn seatbelt_profile(
     // Services that would start a process outside the sandbox for the command. Last, so no
     // allow above wins.
     profile.push_str(PROCESS_SPAWNING);
+    // Other processes' arguments and environments. The process list stays, for `ps` and the like.
+    profile.push_str(imperium_sandbox::SEATBELT_PROCESS_ARGUMENTS);
     if !network {
         profile.push_str("(deny network*)");
     }
@@ -1966,7 +1968,8 @@ mod tests {
         assert!(profile.contains("(subpath \"/data/scratch\")"), "{profile}");
         assert!(
             profile.ends_with(&format!(
-                "(deny file-write* file-link (subpath \"/home/me/project\")){TERMINAL_DEVICES}{PROCESS_SPAWNING}(deny network*)"
+                "(deny file-write* file-link (subpath \"/home/me/project\")){TERMINAL_DEVICES}{PROCESS_SPAWNING}{}(deny network*)",
+                imperium_sandbox::SEATBELT_PROCESS_ARGUMENTS
             )),
             "{profile}"
         );
@@ -2139,7 +2142,10 @@ mod tests {
         );
         // Other terminals' devices are refused after every allow; `/dev/tty` itself is not.
         assert!(
-            profile.ends_with(&format!("{TERMINAL_DEVICES}{PROCESS_SPAWNING}")),
+            profile.ends_with(&format!(
+                "{TERMINAL_DEVICES}{PROCESS_SPAWNING}{}",
+                imperium_sandbox::SEATBELT_PROCESS_ARGUMENTS
+            )),
             "{profile}"
         );
         assert!(TERMINAL_DEVICES.contains(r#"(regex #"^/dev/tty.+")"#));

@@ -4,7 +4,7 @@
 // case), the paths the panel copies, and which finished tool calls changed the open file. Pure
 // apart from the calls it is handed, so node's test runner covers it (test/filesView.test.ts).
 
-import type { FileContent, FileRoot, FilesReadParams, SessionFile } from "@imperium/protocol";
+import type { FileContent, FileEncoding, FileRoot, FilesReadParams, SessionFile } from "@imperium/protocol";
 
 import type { Disk } from "../editor/save.ts";
 import type { GatedMethod } from "../daemon/userCall.ts";
@@ -46,6 +46,9 @@ export function encodingLabel(encoding: string | undefined): string {
       return (encoding ?? "").toUpperCase();
   }
 }
+
+/** The encodings `files.read` reports, as `files.write` takes them: the two are spelled differently. */
+const WIRE_ENCODINGS: Readonly<Record<string, FileEncoding>> = { "utf-8": "utf8", "utf-16le": "utf16le", "utf-16be": "utf16be" };
 
 // ---- markers ------------------------------------------------------------------------------------
 
@@ -156,7 +159,9 @@ export type FileView =
   | {
       kind: "text";
       text: string;
-      encoding: string;
+      /** What a save sends. `encodingName` is for display only. */
+      encoding: FileEncoding;
+      encodingName: string;
       /** Bytes in the file. */
       size: number;
       lines: number;
@@ -217,10 +222,13 @@ export function viewOf(content: FileContent, text: string = content.text ?? "", 
     return { kind: "image", size: content.size, mime: image.mime, src: `data:${image.mime};base64,${image.data}`, note: content.note ?? null };
   }
   const cut = loadedBytes < content.size ? { shown: loadedBytes, total: content.size } : null;
+  const encoding = WIRE_ENCODINGS[(content.encoding ?? "utf-8").toLowerCase()];
+  const encodingName = encodingLabel(content.encoding);
   return {
     kind: "text",
     text,
-    encoding: encodingLabel(content.encoding),
+    encoding: encoding ?? "utf8",
+    encodingName,
     size: content.size,
     lines: countLines(text),
     cut,
@@ -233,8 +241,9 @@ export function viewOf(content: FileContent, text: string = content.text ?? "", 
         bom: content.bom,
         eol: content.eol,
         eolMajority: content.eol_majority,
-        writable: content.writable,
-        refusal: content.write_refusal,
+        // An encoding a save cannot name is never saved as another one.
+        writable: encoding === undefined ? false : content.writable,
+        refusal: encoding === undefined ? `A ${encodingName} file cannot be saved here.` : content.write_refusal,
         needs: content.needs,
       },
     ...(content.project_trusted === false && { askTrust: true as const }),
@@ -247,16 +256,25 @@ export const cutNotice = (cut: { shown: number; total: number }): string =>
 
 // ---- reading ------------------------------------------------------------------------------------
 
+/** JSON-RPC's code for a request the daemon will not serve as asked. */
+const INVALID_PARAMS = -32602;
+
 export type ReadResult =
   /** The etag is the one the caller already has: nothing else was read. */
   | { status: "unchanged"; etag: string }
   | { status: "read"; etag: string; view: FileView; modifiedMs: number };
 
 /**
- * Reads the file `path` of `root` in `sessionId`: one read for an image or binary file, and for
- * text up to [`TEXT_CAP_BYTES`] in pages that follow each `next_offset`. A read whose etag is
- * `known` stops at the first page. A file that changes between pages is read again from the
+ * Reads the file `path` of `root` in `sessionId`. The first read names neither `offset` nor
+ * `length`: only that one is the daemon's editable read, which gives a text file of at most 4 MiB
+ * whole, and an image or binary file as ever. Anything else comes as a first page (so does every
+ * text file from an older daemon), and text is then read up to [`TEXT_CAP_BYTES`] in pages that
+ * follow each `next_offset`. A read whose etag is `known` stops at the first read. A file that changes between pages is read again from the
  * start, once; the second attempt is kept whatever happens.
+ *
+ * The editable read is judged more strictly than a page: it refuses, among others, a file mounted
+ * by itself and a Windows short name. A file whose whole read is refused this way but whose first
+ * page is not is shown from its pages, read-only, with the refusal as the reason.
  */
 export async function readFile(
   caller: FileCaller,
@@ -265,19 +283,27 @@ export async function readFile(
   path: string,
   known: string | null = null,
 ): Promise<ReadResult> {
-  const page = (offset: number): Promise<FileContent> => {
-    const params: FilesReadParams = { session_id: sessionId, root, path, ...(offset > 0 ? { offset } : {}), length: PAGE_BYTES };
+  const read = (offset?: number): Promise<FileContent> => {
+    const params: FilesReadParams = { session_id: sessionId, root, path, ...(offset === undefined ? {} : { offset, length: PAGE_BYTES }) };
     return caller.call<FileContent>("files.read", params);
   };
   for (let attempt = 0; ; attempt += 1) {
-    const first = await page(0);
+    let refused: string | null = null;
+    let first = await read().catch(async (failure: unknown) => {
+      if ((failure as { code?: unknown }).code !== INVALID_PARAMS) throw failure;
+      // A file no page shows either keeps the first answer.
+      const page = await read(0).catch(() => Promise.reject(failure));
+      refused = (failure as Error).message;
+      return page;
+    });
+    if (refused !== null) first = { ...first, writable: false, write_refusal: refused };
     if (known !== null && first.etag === known) return { status: "unchanged", etag: known };
     if (first.kind !== "text") return { status: "read", etag: first.etag, view: viewOf(first), modifiedMs: first.modified_ms };
     let text = first.text ?? "";
     let next = first.next_offset;
     let changed = false;
     while (next !== undefined && next < TEXT_CAP_BYTES) {
-      const more = await page(next);
+      const more = await read(next);
       if (more.etag !== first.etag) {
         changed = true;
         break;

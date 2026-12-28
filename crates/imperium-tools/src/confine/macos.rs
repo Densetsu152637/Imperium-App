@@ -83,7 +83,10 @@ pub(crate) fn seatbelt_profile(profile: &Profile) -> String {
     if profile.program().is_none() {
         text.push_str("(allow process-fork)");
     }
+    // Every value but the process list and the arguments and environments of other processes.
     text.push_str("(allow sysctl-read)");
+    text.push_str(imperium_sandbox::SEATBELT_PROCESS_ARGUMENTS);
+    text.push_str(imperium_sandbox::SEATBELT_PROCESS_LIST);
     // So the front can kill a worker and read its resource usage, and nothing outside the sandbox.
     text.push_str("(allow signal (target same-sandbox))");
     text.push_str("(allow process-info* (target same-sandbox))");
@@ -203,7 +206,11 @@ mod tests {
         assert!(text.contains("(subpath \"/usr/lib\")"));
         assert!(text.contains("(subpath \"/System\")"));
         assert!(text.contains("(allow process-fork)"));
-        assert!(text.contains("(allow sysctl-read)"));
+        assert!(text.contains(&format!(
+            "(allow sysctl-read){}{}",
+            imperium_sandbox::SEATBELT_PROCESS_ARGUMENTS,
+            imperium_sandbox::SEATBELT_PROCESS_LIST
+        )));
     }
 
     #[test]

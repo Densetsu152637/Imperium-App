@@ -44,11 +44,7 @@ pub(crate) fn run(command: HooksCommand) -> anyhow::Result<()> {
                 _ => bail!("give the command line as one quoted word, or use --exec"),
             };
             let Some((hash, files)) = hook_approvals::definition(program, args, &cwd) else {
-                bail!(
-                    "this command can never allow: it uses shell syntax, names no program, or \
-                     runs code that no file it names covers (a script runner, a wrapper or \
-                     inline code)"
-                );
+                bail!(why_never(program, args.is_none() && cfg!(windows)));
             };
             println!("Command: {}", command.join(" ").escape_default());
             for file in &files {
@@ -78,4 +74,35 @@ pub(crate) fn run(command: HooksCommand) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Why a command is refused for good. `windows_line`: it is one line for the Windows shell, where a
+/// `~` is most often part of a short path.
+fn why_never(command: &str, windows_line: bool) -> String {
+    if windows_line && command.contains('~') {
+        return "this command can never allow: it holds a `~`, as a short Windows path such as \
+                C:\\Users\\RUNNER~1 does; use the long path"
+            .into();
+    }
+    "this command can never allow: it uses shell syntax, names no program, or runs code that no \
+     file it names covers (a script runner, a wrapper or inline code)"
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::why_never;
+
+    #[test]
+    fn a_short_windows_path_is_named_as_the_reason() {
+        let short = r"C:\Users\RUNNER~1\check.cmd";
+        let why = why_never(short, true);
+        assert!(
+            why.contains('~') && why.contains("use the long path"),
+            "{why}"
+        );
+        // Elsewhere a `~` is the home folder, which the shell expands.
+        assert!(why_never(short, false).contains("shell syntax"));
+        assert!(why_never("a; b", true).contains("shell syntax"));
+    }
 }

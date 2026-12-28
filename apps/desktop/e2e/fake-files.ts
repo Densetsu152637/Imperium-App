@@ -10,16 +10,23 @@ import { posix } from "node:path";
 import type { FileContent, FileEntry, FileRoot, FilesListParams, FilesListResult, FilesLocateParams, FilesLocateResult, FilesReadParams, FilesStatParams, FilesStatResult, SessionFile, SessionFilesParams, SessionFilesResult, FilesWriteParams } from "@imperium/protocol";
 
 import { type FakeDaemon, INVALID_PARAMS, RpcFailure } from "./fake-daemon.ts";
+import { READ_ENCODINGS, refusedWrite } from "./fake-write.ts";
 
 /** A one-pixel PNG. */
 export const PIXEL_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 type Stored =
-  | { kind: "text"; text: string; encoding?: string; note?: string }
+  | { kind: "text"; text: string; encoding?: string; bom?: boolean; note?: string }
   | { kind: "binary"; size: number; note?: string }
   | { kind: "image"; size: number; mime: string; data: string };
 
 const ROOT: FileRoot = { index: 0, label: "demo", path: "/work/demo", kind: "folder" };
+
+/** The daemon's limits and words (crates/imperium-core/src/files/read.rs). */
+const MAX_PAGE = 1_048_576;
+const MAX_EDITABLE = 4 * MAX_PAGE;
+const PAGED = "a paged read is not an editable one; read the whole file to edit it";
+const TOO_LARGE = "the file is over 4 MiB; larger files are shown read-only";
 
 export class FakeFiles {
   readonly roots: FileRoot[] = [ROOT];
@@ -69,11 +76,18 @@ export class FakeFiles {
 
   private write(params: FilesWriteParams): unknown {
     this.writes.push(params);
-    const entry = this.files.get(params.path);
-    if (params.create && entry) return { refusal: { code: -32011, message: "the file exists", data: { hash: `h${entry.version}` } } };
-    if (params.base && params.base.hash !== `h${entry?.version ?? 0}`)
-      return { refusal: { code: -32011, message: "the file changed", data: { hash: `h${entry?.version ?? 0}` } } };
-    this.set(params.path, { kind: "text", text: params.text, encoding: params.encoding });
+    const refusal = refusedWrite(
+      params,
+      (path) => {
+        const entry = this.files.get(path);
+        if (!entry) return undefined;
+        const size = entry.stored.kind === "text" ? entry.stored.text.length : entry.stored.size;
+        return { hash: `h${entry.version}`, fileId: path, size };
+      },
+      (path) => this.editable.get(path),
+    );
+    if (refusal) return { refusal };
+    this.set(params.path, { kind: "text", text: params.text, encoding: READ_ENCODINGS[params.encoding], bom: params.bom });
     const version = this.files.get(params.path)!.version;
     return { hash: `h${version}`, file_id: params.path, size: params.text.length, modified_ms: version };
   }
@@ -134,14 +148,20 @@ export class FakeFiles {
     if (stored.kind === "binary") return { kind: "binary", size: stored.size, ...base, ...(stored.note ? { note: stored.note } : {}) };
     if (stored.kind === "image") return { kind: "image", size: stored.size, ...base, image: { mime: stored.mime, data: stored.data } };
     // ASCII and BMP text: a character is a byte for the paging, as the tests that need exact sizes use ASCII.
-    const length = Math.min(params.length ?? 1_048_576, 1_048_576);
+    // As the daemon: only a read with neither `offset` nor `length` of a file of at most 4 MiB is
+    // the editable one, and it is whole. Any other is a page, never writable.
+    const paged = params.offset !== undefined || params.length !== undefined;
+    const tooLarge = stored.text.length > MAX_EDITABLE;
+    const whole = !paged && !tooLarge;
+    const length = whole ? stored.text.length : Math.min(params.length ?? MAX_PAGE, MAX_PAGE);
     const end = Math.min(base.offset + length, stored.text.length);
     return {
       kind: "text",
       size: stored.text.length,
       ...base,
       encoding: stored.encoding ?? "utf-8",
-      ...this.saveFields(params.path, stored.text, entry.version),
+      bom: stored.bom ?? stored.encoding?.startsWith("utf-16") === true,
+      ...(whole ? this.saveFields(params.path, stored.text, entry.version) : { writable: false, write_refusal: paged ? PAGED : TOO_LARGE }),
       text: stored.text.slice(base.offset, end),
       ...(end < stored.text.length ? { next_offset: end } : {}),
       ...(stored.note ? { note: stored.note } : {}),

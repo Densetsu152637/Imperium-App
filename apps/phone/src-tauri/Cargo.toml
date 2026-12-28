@@ -34,7 +34,7 @@ tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 # Opens a link in the system browser. Called from Rust only: the page has no permission for it.
 tauri-plugin-opener = "2"
-# Posted from Rust only: the page has no permission for it.
+# Posted from Rust only. Its injected script asks whether that is allowed, and the page may do no more.
 tauri-plugin-notification = "2"
 # Reads the pairing QR code; the page may only scan (capabilities/mobile.json).
 tauri-plugin-barcode-scanner = "=2.4.6"

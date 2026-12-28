@@ -65,7 +65,7 @@ pub use host_program::{
     BWRAP_FIXED_PATHS, PROBE_TIME_LIMIT, bubblewrap_program, output_within, trusted_program,
 };
 pub use linux::{BWRAP_ENV, Bubblewrap, BubblewrapVersion};
-pub use macos::Seatbelt;
+pub use macos::{SEATBELT_PROCESS_ARGUMENTS, SEATBELT_PROCESS_LIST, Seatbelt};
 pub use manifest::{Manifest, ManifestEntry};
 pub use names::HostRules;
 pub use paths::{HostPaths, check_read_grant, check_workspace};

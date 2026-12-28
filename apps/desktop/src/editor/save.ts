@@ -56,7 +56,7 @@ export function writeParams(
   text: string,
   disk: Disk,
   base: FilesWriteBase,
-  encoding: string,
+  encoding: FileEncoding,
   needs: FileNeeds | undefined,
 ): FilesWriteParams {
   return {
@@ -65,7 +65,7 @@ export function writeParams(
     path: file.path,
     base,
     text: withEndings(text, disk.eol, disk.eolMajority),
-    encoding: encoding as FileEncoding,
+    encoding,
     bom: disk.bom === true,
     ...(needs ? { confirmed: [needs] } : {}),
   };

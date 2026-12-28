@@ -1,13 +1,14 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "scanner",
-  "description": "Scanning the pairing QR code with the camera",
+  "description": "Scanning the pairing QR code with the camera, and the notification plugin's own start-up question",
   "platforms": ["android", "iOS"],
   "windows": ["main"],
   "permissions": [
     "barcode-scanner:allow-scan",
     "barcode-scanner:allow-cancel",
     "barcode-scanner:allow-check-permissions",
-    "barcode-scanner:allow-request-permissions"
+    "barcode-scanner:allow-request-permissions",
+    "notification:allow-is-permission-granted"
   ]
 }

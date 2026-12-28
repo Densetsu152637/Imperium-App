@@ -17,7 +17,7 @@ import type {
 import { MODEL_TABLE } from "../fake-data.ts";
 import { fakeSession } from "../fake-daemon.ts";
 import { expect } from "../fixtures.ts";
-import { choose, messageBox, openApp, panel, type Journey } from "./journey.ts";
+import { choose, fromScrollEnd, messageBox, openApp, panel, type Journey } from "./journey.ts";
 import { standInAudio } from "../voice-standin.ts";
 
 /** J3. New session: pick a model, type, send. End: the first reply streams. */
@@ -386,6 +386,7 @@ export const J16: Journey = {
     await session.getByText("Finding 60 of the audit.").hover();
     await page.mouse.wheel(0, -600);
     await expect(session.getByRole("button", { name: /Jump to latest/ })).toBeVisible();
+    await expect.poll(() => fromScrollEnd(session.getByText("Finding 60 of the audit."))).toBe(600);
     // The findings wholly inside the transcript's scrolling area, read in one step so a transcript
     // that changes meanwhile cannot leave a stale element behind.
     const inView = (): Promise<string[]> =>

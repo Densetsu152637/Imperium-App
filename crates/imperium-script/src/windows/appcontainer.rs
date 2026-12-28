@@ -815,7 +815,18 @@ unsafe fn grants(dacl: *const ACL, sids: &[&Sid]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, fs, io, os::windows::process::CommandExt, path::PathBuf, process};
+    use std::{
+        cell::RefCell, fs, io, os::windows::process::CommandExt, path::PathBuf, process, ptr,
+    };
+
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE, LUID},
+        Security::{
+            AdjustTokenPrivileges, ImpersonateSelf, LUID_AND_ATTRIBUTES, RevertToSelf,
+            SecurityImpersonation, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+        },
+        System::Threading::{GetCurrentThread, OpenThreadToken},
+    };
 
     use super::{
         Closing, NO_SUCH_PROFILE, delete_profile, folder_or_remade, is_protected,
@@ -823,6 +834,76 @@ mod tests {
         set_protected_alone,
     };
     use crate::windows::labels::access_of;
+
+    /// Takes from this thread, until dropped, the rights to read and restore whatever an access
+    /// list says. An administrator's program may have them switched on (a hosted runner's does), and
+    /// is then not shut out by any list.
+    struct HeldToAccessLists;
+
+    impl HeldToAccessLists {
+        fn new() -> io::Result<Self> {
+            // `SeBackupPrivilege` and `SeRestorePrivilege`, the same on every Windows.
+            const BACKUP: u32 = 17;
+            const RESTORE: u32 = 18;
+            // SAFETY: takes a level only; this thread then runs under a copy of its own token.
+            if unsafe { ImpersonateSelf(SecurityImpersonation) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // Dropped, and so reverted, on every return from here.
+            let held = Self;
+            let mut token: HANDLE = ptr::null_mut();
+            // SAFETY: the pseudo handle of this thread and a valid out-pointer.
+            let opened = unsafe {
+                OpenThreadToken(
+                    GetCurrentThread(),
+                    TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+                    1,
+                    &raw mut token,
+                )
+            };
+            if opened == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut changed = Ok(());
+            for right in [BACKUP, RESTORE] {
+                let off = TOKEN_PRIVILEGES {
+                    PrivilegeCount: 1,
+                    Privileges: [LUID_AND_ATTRIBUTES {
+                        Luid: LUID {
+                            LowPart: right,
+                            HighPart: 0,
+                        },
+                        Attributes: 0,
+                    }],
+                };
+                // SAFETY: an open token and a valid list of one; no previous state is asked for. A
+                // right the token does not have is no error.
+                let set = unsafe {
+                    AdjustTokenPrivileges(
+                        token,
+                        0,
+                        &raw const off,
+                        0,
+                        ptr::null_mut(),
+                        ptr::null_mut(),
+                    )
+                };
+                if set == 0 {
+                    changed = Err(io::Error::last_os_error());
+                }
+            }
+            // SAFETY: the handle opened above, closed once.
+            unsafe { CloseHandle(token) };
+            changed.map(|()| held)
+        }
+    }
+
+    impl Drop for HeldToAccessLists {
+        fn drop(&mut self) {
+            // SAFETY: no arguments; ends what `ImpersonateSelf` began on this thread.
+            unsafe { RevertToSelf() };
+        }
+    }
 
     /// A folder `Packages\<name>` and a folder beside it, removed however the test ends.
     struct HalfMade {
@@ -872,6 +953,7 @@ mod tests {
         let shut = format!("D:P(A;OICI;FA;;;{package})");
         set_protected_alone(&temp, &shut).unwrap();
         set_protected_alone(&ac, &shut).unwrap();
+        let _held = HeldToAccessLists::new().unwrap();
         assert!(fs::read_dir(&ac).is_err());
 
         let (_, folder) = make_profile_with_folder(&made.name, "Imperium test").unwrap();
