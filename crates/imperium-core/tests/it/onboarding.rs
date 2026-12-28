@@ -19,11 +19,15 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::private_home::private_home;
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+/// A client of one daemon; the daemon is what `call` turns the user's switch of.
+struct Socket {
+    ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    daemon: Arc<imperium_core::DaemonState>,
+}
 
-/// Held by every test in this file: the switch that makes a TCP caller count as the user is
-/// process-wide, and `call` turns it on around each call that only the user's own process may
-/// make (see [`AS_THE_USER`]), while one test checks that a plain TCP caller is refused.
+/// Held by the tests in this file, which run one at a time. The switch that makes a TCP caller
+/// count as the user is each daemon's own: `call` turns it on around each call that only the
+/// user's own process may make (see [`AS_THE_USER`]).
 static USER_SWITCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The calls these tests make as the user's own process (a TCP caller stands in for it): they
@@ -85,7 +89,11 @@ async fn start_daemon(home: &Path, config: &str) -> (Socket, Arc<imperium_core::
     request
         .headers_mut()
         .insert("Authorization", "Bearer t".parse().unwrap());
-    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let (ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let mut socket = Socket {
+        ws,
+        daemon: Arc::clone(&daemon),
+    };
     let handshake =
         json!({"client": {"name": "test", "version": "0"}, "protocol": PROTOCOL_VERSION});
     call(&mut socket, "system.handshake", handshake)
@@ -99,11 +107,13 @@ static NEXT_ID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new
 async fn call(socket: &mut Socket, method: &str, params: Value) -> Result<Value, Value> {
     let as_user = AS_THE_USER.contains(&method);
     if as_user {
-        imperium_core::treat_every_caller_as_the_user_for_tests(true);
+        socket.daemon.treat_every_caller_as_the_user_for_tests(true);
     }
     let answer = call_plainly(socket, method, params).await;
     if as_user {
-        imperium_core::treat_every_caller_as_the_user_for_tests(false);
+        socket
+            .daemon
+            .treat_every_caller_as_the_user_for_tests(false);
     }
     answer
 }
@@ -113,11 +123,12 @@ async fn call_plainly(socket: &mut Socket, method: &str, params: Value) -> Resul
     let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
     socket
+        .ws
         .send(Message::Text(request.to_string().into()))
         .await
         .unwrap();
     loop {
-        let message = tokio::time::timeout(std::time::Duration::from_secs(60), socket.next())
+        let message = tokio::time::timeout(std::time::Duration::from_secs(60), socket.ws.next())
             .await
             .expect("the daemon answers")
             .unwrap()
@@ -510,14 +521,14 @@ async fn local_models_are_off_by_default_but_listed_and_a_rescan_finds_new_files
     .await
     .unwrap_err();
     assert_eq!(refused["code"], -32013, "{refused}");
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    daemon.treat_every_caller_as_the_user_for_tests(true);
     let turned_on = call(
         &mut socket,
         "config.set",
         json!({"key": "models.local.enabled", "value": true}),
     )
     .await;
-    imperium_core::treat_every_caller_as_the_user_for_tests(false);
+    daemon.treat_every_caller_as_the_user_for_tests(false);
     turned_on.unwrap();
     assert!(!daemon.settings().models.is_disabled("llamacpp:tiny"));
     let on = call(&mut socket, "models.local", json!({})).await.unwrap();

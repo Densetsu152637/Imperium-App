@@ -102,10 +102,22 @@ pub(super) fn widening_setting(key: &str) -> bool {
 static EVERY_CALLER_IS_THE_USER: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Turns [`EVERY_CALLER_IS_THE_USER`] on or off, for the whole process.
+/// Turns [`EVERY_CALLER_IS_THE_USER`] on or off, for the whole process. A test program whose
+/// tests run side by side uses [`DaemonState::treat_every_caller_as_the_user_for_tests`]
+/// instead.
 #[cfg(any(test, feature = "testing"))]
 pub fn treat_every_caller_as_the_user_for_tests(on: bool) {
     EVERY_CALLER_IS_THE_USER.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl DaemonState {
+    /// Tests only: as [`treat_every_caller_as_the_user_for_tests`], for the connections of this
+    /// daemon alone.
+    pub fn treat_every_caller_as_the_user_for_tests(&self, on: bool) {
+        self.every_caller_is_the_user
+            .store(on, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// The answer to every `pool.*` call in a build without the machine pool; `None` for any other
@@ -630,6 +642,10 @@ impl Connection {
         #[cfg(feature = "testing")]
         if self.desktop_app_for_tests
             || EVERY_CALLER_IS_THE_USER.load(std::sync::atomic::Ordering::SeqCst)
+            || self
+                .state
+                .every_caller_is_the_user
+                .load(std::sync::atomic::Ordering::SeqCst)
         {
             return Ok(());
         }

@@ -107,7 +107,7 @@ async fn used_up_budgets_ask_then_block_new_turns_and_usage_survives_a_restart()
     let state = daemon(home.path(), &url);
     // These tests drive the daemon as the user would: answers, rules, profiles and modes are
     // the user's own calls now, so every caller here stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(&state));
     handshake(&mut connection);
     let mut alerts = state.announcements();
@@ -215,7 +215,7 @@ async fn used_up_budgets_ask_then_block_new_turns_and_usage_survives_a_restart()
     let state = daemon(home.path(), &url);
     // These tests drive the daemon as the user would: answers, rules, profiles and modes are
     // the user's own calls now, so every caller here stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(&state));
     handshake(&mut connection);
     let status = call(&mut connection, 2, "budgets.get", json!({}));
@@ -232,7 +232,7 @@ async fn a_used_up_budget_stops_calls_to_its_scope_not_only_new_turns() {
     let state = daemon(home.path(), &url);
     // These tests drive the daemon as the user would: answers, rules, profiles and modes are
     // the user's own calls now, so every caller here stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(&state));
     handshake(&mut connection);
     // Endpoint `other` blocks and endpoint `asked` asks once 100 tokens are spent; they have been.
@@ -297,7 +297,7 @@ async fn several_used_up_ask_budgets_are_each_asked_and_confirmed_covers_all() {
     let state = daemon(home.path(), &url);
     // These tests drive the daemon as the user would: answers, rules, profiles and modes are
     // the user's own calls now, so every caller here stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(&state));
     handshake(&mut connection);
     let limit = |name: &str| {
@@ -353,7 +353,7 @@ async fn an_api_budget_does_not_stop_a_sessions_calls() {
     let state = daemon(home.path(), &url);
     // These tests drive the daemon as the user would: answers, rules, profiles and modes are
     // the user's own calls now, so every caller here stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(&state));
     handshake(&mut connection);
     call(
@@ -400,7 +400,7 @@ async fn an_approval_ends_when_the_budget_window_rolls_over() {
     let state = daemon(home.path(), &url);
     // These tests drive the daemon as the user would: answers, rules, profiles and modes are
     // the user's own calls now, so every caller here stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(&state));
     handshake(&mut connection);
     call(
@@ -466,7 +466,7 @@ async fn a_turn_start_approval_ends_when_the_budget_window_rolls_over() {
     let state = daemon(home.path(), &url);
     // These tests drive the daemon as the user would: answers, rules, profiles and modes are
     // the user's own calls now, so every caller here stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(&state));
     handshake(&mut connection);
     call(

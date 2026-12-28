@@ -29,7 +29,6 @@ fn gguf() -> Vec<u8> {
 /// loopback TCP stands in for the user's own process: saved model settings and `models.default`
 /// are the user's own to change (no test in this file is about who may).
 async fn start_daemon(home: &Path) -> (Socket, Arc<imperium_core::DaemonState>) {
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
     let models = home.join("models");
     std::fs::create_dir_all(&models).unwrap();
     std::fs::write(models.join("tiny.gguf"), gguf()).unwrap();
@@ -52,6 +51,7 @@ base_url = "https://example.invalid/v1"
     std::fs::write(paths.user_config_file(), text).unwrap();
     let config = imperium_config::load(&paths, None, []).unwrap();
     let daemon = imperium_core::DaemonState::new(paths, config.settings().unwrap(), None);
+    daemon.treat_every_caller_as_the_user_for_tests(true);
     daemon.remember_config(&config);
     daemon.rescan_local_models();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

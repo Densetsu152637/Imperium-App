@@ -311,6 +311,10 @@ pub struct DaemonState {
     /// An evaluation client over loopback TCP stands in for the user, for tests.
     #[cfg(feature = "testing")]
     eval_as_user_tcp: std::sync::atomic::AtomicBool,
+    /// Tests only: this daemon treats every caller as the user's own process. It is a switch of
+    /// one daemon, so tests that run side by side in one program do not reach each other's.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) every_caller_is_the_user: std::sync::atomic::AtomicBool,
     environments: Environments,
     /// Set at start when there are model folders, or after the first download.
     local: OnceLock<LocalRuntime>,
@@ -559,6 +563,8 @@ impl DaemonState {
             eval_tcp: std::sync::atomic::AtomicBool::new(false),
             #[cfg(feature = "testing")]
             eval_as_user_tcp: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(any(test, feature = "testing"))]
+            every_caller_is_the_user: std::sync::atomic::AtomicBool::new(false),
             environments,
             local: local.map(OnceLock::from).unwrap_or_default(),
             local_start_closed: Mutex::default(),

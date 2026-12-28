@@ -147,10 +147,10 @@ async fn start_daemon_with(
     adjust(&mut settings);
     // Local models are off by default, and nothing downloads while they are.
     settings.models.local.enabled = true;
-    // `models.remove` is the user's own call; this test client stands in for the user.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
     let daemon =
         imperium_core::DaemonState::new(imperium_config::Paths::under(home), settings, None);
+    // `models.remove` is the user's own call; this test client stands in for the user.
+    daemon.treat_every_caller_as_the_user_for_tests(true);
     daemon.use_hub(imperium_local::hf::Hub::new(hub, None));
     tokio::spawn(imperium_core::serve(
         listener,
