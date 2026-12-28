@@ -673,6 +673,75 @@ mod tests {
         assert_eq!(inner.0.lock().unwrap()[0].temperature, Some(0.4));
     }
 
+    /// An endpoint that takes a temperature and a completions route, and keeps the seam it got.
+    #[derive(Debug, Default)]
+    struct Endpoint(std::sync::Mutex<Option<RequestSeam>>);
+
+    impl ChatClient for Endpoint {
+        fn stream<'a>(
+            &'a self,
+            _: ChatRequest<'a>,
+            _: &'a mut (dyn FnMut(&str) + Send),
+        ) -> ChatFuture<'a> {
+            Box::pin(async { Ok(Completion::default()) })
+        }
+
+        fn seam_support(&self) -> SeamSupport {
+            SeamSupport {
+                temperature: true,
+                raw: true,
+                ..SeamSupport::default()
+            }
+        }
+
+        fn stream_seam<'a>(
+            &'a self,
+            _: ChatRequest<'a>,
+            seam: &'a RequestSeam,
+            _: &'a mut (dyn FnMut(StreamDelta<'_>) + Send),
+        ) -> SeamFuture<'a> {
+            *self.0.lock().unwrap() = Some(seam.clone());
+            Box::pin(async { Ok(SeamCompletion::default()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_recorder_hands_the_request_seam_to_the_endpoint_and_offers_no_raw_route() {
+        let endpoint = Arc::new(Endpoint::default());
+        let recorder = Recorder {
+            inner: Some(Arc::clone(&endpoint) as Arc<dyn ChatClient>),
+            record: Shared::default(),
+            variant: Arc::default(),
+            placeholders: Placeholders {
+                context_tokens: None,
+            },
+            pricing: None,
+            unpriced: Arc::from(Vec::new()),
+        };
+        let support = recorder.seam_support();
+        assert!(support.temperature);
+        assert!(!support.raw);
+        let seam = RequestSeam {
+            temperature: Some(0.4),
+            ..RequestSeam::default()
+        };
+        let request = ChatRequest {
+            model: "root",
+            messages: &[],
+            tools: &[],
+            slot: None,
+            max_tokens: None,
+            effort: None,
+        };
+        let mut on_delta = |_: StreamDelta<'_>| {};
+        recorder
+            .stream_seam(request, &seam, &mut on_delta)
+            .await
+            .unwrap();
+        let sent = endpoint.0.lock().unwrap().clone().expect("a seam");
+        assert_eq!(sent.temperature, Some(0.4));
+    }
+
     #[test]
     fn a_run_without_secrets_shows_everything_as_it_was_sent() {
         let sent = request(vec![json!({"role": "user", "content": "hello"})]);
