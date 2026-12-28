@@ -102,3 +102,8 @@ test("a list that fails a second time keeps what it had", async () => {
   assert.deepEqual(read.choices.models, []);
   assert.equal(read.failed, "Could not load the local models: busy");
 });
+
+test("an agent's model that was switched off reads by its name with off, not as a bare spec", () => {
+  const options = agentModelOptions({ ...choices, local: [localRow("tiny-off", false)] }, "llamacpp:tiny-off");
+  assert.equal(options.find((option) => option.value === "llamacpp:tiny-off")?.label, "tiny-off (off)");
+});

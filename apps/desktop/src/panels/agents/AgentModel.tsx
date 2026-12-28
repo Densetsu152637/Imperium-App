@@ -97,7 +97,7 @@ export function agentModelOptions(choices: AgentModels, value: string, marks?: M
       description:
         "A new agent starts on the default model. A running conversation keeps its model; if that one is removed, the default takes over only when both are local or both hosted.",
     },
-    ...byPlace(choices, modelOptions(choices.models, choices.local, current, marks)),
+    ...byPlace(choices, modelOptions(choices.models, choices.local, current, marks, true)),
   ];
 }
 
