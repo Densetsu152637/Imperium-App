@@ -1518,11 +1518,12 @@ mod relay_only {
         };
         link.send(&Control::Connect(connect(challenge)).encode())
             .unwrap();
-        matches!(
-            LinkMessage::decode(&next(&link).await),
+        let reply = next(&link).await;
+        let accepted = matches!(
+            LinkMessage::decode(&reply),
             Ok(LinkMessage::Control(control)) if *control == Control::Accepted
-        )
-        .then_some(link)
+        );
+        accepted.then_some(link)
     }
 
     /// The next message of the computer that answers `id` or is named `method`.
