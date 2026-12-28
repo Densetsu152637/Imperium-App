@@ -105,6 +105,34 @@ impl Method for MemoryHistoryPurge {
     type Result = Accepted;
 }
 
+/// `memory.forget`: the user's own call: delete a global entry and record it in the history
+/// (protocol 0.132).
+#[derive(Debug)]
+pub struct MemoryForget;
+
+impl Method for MemoryForget {
+    const NAME: &'static str = "memory.forget";
+    type Params = MemoryForgetParams;
+    type Result = MemoryForgetResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MemoryForgetParams {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MemoryForgetResult {
+    /// False when no entry has that name.
+    pub forgotten: bool,
+    /// The history could not be written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub warning: Option<String>,
+}
+
 /// `memory.consolidate`: the user's own call: run memory consolidation now.
 #[derive(Debug)]
 pub struct MemoryConsolidate;

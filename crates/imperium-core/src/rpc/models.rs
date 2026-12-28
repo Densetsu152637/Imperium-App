@@ -1,7 +1,8 @@
 use super::*;
 use imperium_protocol::methods::{ModelCheckStep, ModelsCheck};
 use imperium_protocol::methods::{
-    RuntimeWhisperInstall, RuntimeWhisperInstallParams, RuntimeWhisperStatus, RuntimeWhisperUpdate,
+    RuntimeVllmRemove, RuntimeVllmSetup, RuntimeVllmStatus, RuntimeWhisperInstall,
+    RuntimeWhisperInstallParams, RuntimeWhisperStatus, RuntimeWhisperUpdate,
 };
 
 impl Connection {
@@ -272,6 +273,22 @@ impl Connection {
                     }
                 },
             ),
+            RuntimeVllmStatus::NAME => {
+                call_later::<RuntimeVllmStatus, _>(c.params.take(), c.later, |params| {
+                    crate::vllm_setup::status(Arc::clone(&self.state), params)
+                })
+            }
+            // Both are the user's own calls (`access.rs`).
+            RuntimeVllmSetup::NAME => {
+                call_later::<RuntimeVllmSetup, _>(c.params.take(), c.later, |params| {
+                    crate::vllm_setup::setup(Arc::clone(&self.state), params)
+                })
+            }
+            RuntimeVllmRemove::NAME => {
+                call_later::<RuntimeVllmRemove, _>(c.params.take(), c.later, |params| {
+                    crate::vllm_setup::remove(Arc::clone(&self.state), params)
+                })
+            }
             RuntimeWhisperStatus::NAME => {
                 call_later::<RuntimeWhisperStatus, _>(c.params.take(), c.later, |_| {
                     crate::whisper::status(Arc::clone(&self.state))
