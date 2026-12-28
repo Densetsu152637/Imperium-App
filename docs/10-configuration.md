@@ -374,6 +374,11 @@ signed state file, turned on and off by `imperium phone away` (see [mobile](15-m
 The old names still work. When both are set the new one wins with a warning, and writing either
 writes `profile.*` and removes the old key. Only your own settings set them.
 
+`profile.remote` (default `["shipped"]`) lists what a paired phone or another computer may choose as a
+new session's profile: `shipped` (the packages that came with the app and are not replaced by a folder
+of yours), qualified names (`user:mine`) and source prefixes (`plugin:p/*`); an empty list accepts none.
+Accepting a profile accepts the model it names, too. Only your own settings set it.
+
 Configuration is read when the daemon starts; restart it after editing.
 
 ### Permission rules, old and new shape
