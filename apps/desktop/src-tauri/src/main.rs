@@ -29,6 +29,7 @@ mod terminal;
 mod update;
 mod upload;
 mod webview2_policy;
+mod window_frame;
 mod window_glass;
 
 use tauri::Manager;
@@ -144,8 +145,18 @@ fn open_windows(app: &tauri::App) -> tauri::Result<()> {
     for window in &app.config().app.windows {
         // Built hidden and shown once its native background matches the theme, so
         // the system's white never shows before the interface paints.
-        let mut builder =
+        let builder =
             tauri::WebviewWindowBuilder::from_config(app.handle(), window)?.visible(false);
+        // The frame is decided before the window exists (see `window_frame`).
+        let frame = window_frame::Frame::choose(
+            &window.label,
+            store::saved_imperium_frame(),
+            std::env::consts::OS,
+        );
+        let mut builder = frame.apply(builder);
+        if let Some(script) = frame.script() {
+            builder = builder.initialization_script(script);
+        }
         // With nothing remembered in the webview (first launch after an upgrade,
         // cleared data) the saved look is handed to boot.js before the first paint.
         builder = builder.initialization_script(seed_script(&saved_first_paint()));

@@ -1506,6 +1506,13 @@ click away, never removed.
   (the [model configuration dialog](#model-configuration-dialog-implemented) on its Local models
   page), Connectors, Plugins, the panel editor toggle and Settings are one group of `IconButton`s, each with a tooltip that also shows on keyboard focus. A project layout is marked
   with an accent `Badge`.
+- **Window frame:** *Settings → Appearance → Window frame* is **System** (default) or **Imperium**
+  (`windowFrame`), read before the main window is built, so it applies at the next start. On Windows
+  the system decorations go (the shadow keeps the resize edges) and the title bar ends in minimise,
+  maximise or restore and close; close asks about unsaved files like the system button. On macOS the
+  traffic lights stay over an overlay title bar. Linux offers only System, and detached panel windows
+  always keep the system frame. The bar's empty parts drag the window and double-click maximises it.
+  The snap layout flyout is not offered on the maximise button (Win+Z and drag to an edge remain).
 - **Launch focus:** once the panels have rendered, the app asks for document focus and moves it to
   the app's root element (`useLaunchFocus` in `shared/useWindows.ts`) unless a field already has it,
   so Ctrl+, and Ctrl+K do not need a click first. Only the web view's own focus is requested; if
