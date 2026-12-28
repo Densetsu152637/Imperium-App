@@ -1,4 +1,4 @@
-// Settings → Web and browser: the local search card in each of its states, against a scripted
+// Settings → Web and search: the local search card in each of its states, against a scripted
 // daemon. It downloads nothing by itself: only its button calls `local_search.install`, with the
 // commit it shows.
 
