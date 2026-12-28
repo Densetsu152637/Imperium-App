@@ -73,6 +73,6 @@ export function serverRefusesSetting(key: string): boolean {
   const lower = key.toLowerCase();
   if (["phone", "api", "terminal"].some((group) => under(key, group))) return true;
   if (lower === "mcp" || lower.startsWith("mcp.trusted_projects")) return true;
-  if (["runtime", "runtime.llamacpp", "runtime.vllm", "runtime.ncm"].includes(lower)) return true;
+  if (["runtime", "runtime.llamacpp", "runtime.vllm", "runtime.cursus", "runtime.ncm"].includes(lower)) return true;
   return lower.startsWith("runtime.") && RUNTIME_PROGRAM.some((part) => lower.slice("runtime".length).includes(part));
 }

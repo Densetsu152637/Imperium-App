@@ -128,7 +128,7 @@ pub fn installed(data_dir: &Path) -> Result<Option<Installed>, String> {
 }
 
 /// The pinned release waiting for the user: one that is not the installed one. Nothing installs
-/// it until the user runs `runtime ncm update`; with `runtime.ncm.update = "off"` it is not
+/// it until the user runs `runtime ncm update`; with `runtime.cursus.update = "off"` it is not
 /// mentioned either.
 pub fn waiting(file: &PinFile, installed: Option<&Installed>, update: &str) -> Option<String> {
     let pin = file.release.as_ref()?;

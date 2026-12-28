@@ -348,12 +348,12 @@ fn runtime_name(format: imperium_local::scan::Format) -> &'static str {
     match format {
         imperium_local::scan::Format::Gguf => "llama.cpp",
         imperium_local::scan::Format::Safetensors => "vLLM",
-        imperium_local::scan::Format::NcmSafetensors => "NCM",
+        imperium_local::scan::Format::NcmSafetensors => "Cursus",
     }
 }
 
 /// Finds where `model` keeps its card: a model table row by id (or by spec), else a local model
-/// by id (or by its `llamacpp:` / `vllm:` / `ncm:` spec).
+/// by id (or by its `llamacpp:` / `vllm:` / `cursus:` spec).
 pub(crate) fn card_target(state: &DaemonState, model: &str) -> Result<(String, CardKind), String> {
     let model = model.trim();
     let settings = state.settings();
@@ -363,7 +363,8 @@ pub(crate) fn card_target(state: &DaemonState, model: &str) -> Result<(String, C
     let local_id = model
         .strip_prefix("llamacpp:")
         .or_else(|| model.strip_prefix("vllm:"))
-        .or_else(|| model.strip_prefix("ncm:"))
+        .or_else(|| model.strip_prefix(imperium_policy::old_runtime::NEW_PREFIX))
+        .or_else(|| model.strip_prefix(imperium_policy::old_runtime::PREFIX))
         .unwrap_or(model);
     let local = state.local_runtime().and_then(|local| {
         local

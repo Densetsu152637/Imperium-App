@@ -12,7 +12,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use imperium_config::{LlamaCppSettings, ModelLaunch, NcmSettings, VllmSettings};
+use imperium_config::{CursusSettings, LlamaCppSettings, ModelLaunch, VllmSettings};
 
 use crate::planner::{Budget, Footprint, Placement, place, place_on_cpu, place_on_gpu};
 use crate::scan::Format;
@@ -23,7 +23,7 @@ pub const LLAMA_CPP: &str = "llamacpp";
 /// The id of the vLLM runtime ([`Vllm`]).
 pub const VLLM: &str = "vllm";
 /// The id of the NCM runtime ([`Ncm`]), `ncm-server`.
-pub const NCM: &str = "ncm";
+pub const NCM: &str = imperium_config::CURSUS_ENDPOINT;
 
 /// Why a llama.cpp model cannot load when `program` (the `llama-server` looked for) is missing,
 /// with what to do in the app and on the command line.
@@ -459,8 +459,8 @@ pub fn without_listener_args(args: &[String]) -> Vec<String> {
 /// slot and calls queue in Imperium. A model goes wholly on the GPU or wholly on the CPU.
 #[derive(Debug, Clone, Default)]
 pub struct Ncm {
-    /// `runtime.ncm.*`.
-    pub settings: NcmSettings,
+    /// `runtime.cursus.*`.
+    pub settings: CursusSettings,
     /// Whether the approved `ncm-server` has CUDA ([`crate::ncm_runtime::Approval::cuda`]).
     /// Without it `device = "auto"` places every model on the CPU.
     pub cuda: bool,
@@ -508,7 +508,7 @@ impl RuntimeBackend for Ncm {
         without_listener_args(&self.settings.extra_args)
     }
 
-    /// One slot with the whole context, `runtime.ncm.context` unless the model's own settings
+    /// One slot with the whole context, `runtime.cursus.context` unless the model's own settings
     /// fix one, and nothing of llama.cpp's draft.
     fn adjust_launch(&self, mut launch: ModelLaunch) -> ModelLaunch {
         launch.slots = 1;
@@ -722,9 +722,9 @@ mod tests {
         }
 
         let tuned = Ncm {
-            settings: NcmSettings {
+            settings: CursusSettings {
                 extra_args: strings(&["--prefill-chunk", "512"]),
-                ..NcmSettings::default()
+                ..CursusSettings::default()
             },
             cuda: true,
         };
@@ -758,9 +758,9 @@ mod tests {
             strings(&["--prefill-chunk", "512"])
         );
         let ncm = Ncm {
-            settings: NcmSettings {
+            settings: CursusSettings {
                 extra_args: sneaky.clone(),
-                ..NcmSettings::default()
+                ..CursusSettings::default()
             },
             cuda: true,
         };
@@ -855,17 +855,17 @@ mod tests {
         let on_cpu = auto.place(footprint, tight).unwrap();
         assert_eq!((on_cpu.gpu_layers, on_cpu.vram_bytes), (0, 0));
         let cuda_only = Ncm {
-            settings: NcmSettings {
+            settings: CursusSettings {
                 device: "cuda".into(),
-                ..NcmSettings::default()
+                ..CursusSettings::default()
             },
             cuda: true,
         };
         assert!(cuda_only.place(footprint, tight).is_none());
         let cpu_only = Ncm {
-            settings: NcmSettings {
+            settings: CursusSettings {
                 device: "cpu".into(),
-                ..NcmSettings::default()
+                ..CursusSettings::default()
             },
             cuda: true,
         };
@@ -882,8 +882,11 @@ mod tests {
         let launch = defaults().default_launch();
         let adjusted = ncm.adjust_launch(launch.clone());
         assert_eq!(adjusted.slots, 1);
-        assert_eq!(adjusted.context, imperium_config::NCM_DEFAULT_CONTEXT);
-        assert_eq!(adjusted.pool_tokens, imperium_config::NCM_DEFAULT_CONTEXT);
+        assert_eq!(adjusted.context, imperium_config::CURSUS_DEFAULT_CONTEXT);
+        assert_eq!(
+            adjusted.pool_tokens,
+            imperium_config::CURSUS_DEFAULT_CONTEXT
+        );
         assert!(adjusted.draft.is_none());
         // A context the model's own settings fix is kept.
         let own = ModelLaunch {

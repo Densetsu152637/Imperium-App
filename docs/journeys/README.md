@@ -228,10 +228,10 @@ Per journey: SCHD-03: 1, SCHD-07: 1, SCHD-09: 3, EXT-01: 5, POL-02: 10, REM-02: 
 | `runtime.vllm.version` | Models | SET-06 |
 | `runtime.vllm.docker_image` | Models | SET-06 |
 | `runtime.vllm.wsl_distro` | Models | SET-06 |
-| `runtime.ncm.custom_path` | Models | SET-06 |
-| `runtime.ncm.device` | Models | SET-06 |
-| `runtime.ncm.context` | Models | SET-06 |
-| `runtime.ncm.extra_args` | Models | SET-06 |
+| `runtime.cursus.custom_path` | Models | SET-06 |
+| `runtime.cursus.device` | Models | SET-06 |
+| `runtime.cursus.context` | Models | SET-06 |
+| `runtime.cursus.extra_args` | Models | SET-06 |
 | `limits.mode` | Agents | SET-03 |
 | `limits.commands.memory_mb` | Agents | SET-03 |
 | `limits.commands.processes` | Agents | SET-03 |

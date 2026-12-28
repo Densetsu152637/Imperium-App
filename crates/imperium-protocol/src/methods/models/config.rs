@@ -59,7 +59,7 @@ pub struct ModelConfigResult {
 pub struct LocalModelConfig {
     /// The id in `models.local`.
     pub id: String,
-    #[ts(type = "\"llamacpp\" | \"vllm\" | \"ncm\"")]
+    #[ts(type = "\"llamacpp\" | \"vllm\" | \"cursus\"")]
     pub runtime: String,
     /// What the app's settings file sets; null fields take the effective value from elsewhere.
     pub saved: LocalLaunchSettings,

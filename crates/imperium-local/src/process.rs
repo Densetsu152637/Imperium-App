@@ -224,7 +224,7 @@ impl ProcessLauncher {
             {
                 return Err(format!(
                     "the approved ncm-server ({}) was approved as a build without CUDA, so it \
-                     cannot run this model on the GPU: set runtime.ncm.device to auto or cpu, or \
+                     cannot run this model on the GPU: set runtime.cursus.device to auto or cpu, or \
                      build it with `--features cuda` and approve it again with `imperium runtime \
                      ncm use <path>`",
                     verified.approval.source.display()

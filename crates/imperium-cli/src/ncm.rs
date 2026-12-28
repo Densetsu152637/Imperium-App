@@ -71,7 +71,7 @@ fn environment_overrides(paths: &Paths) -> Vec<EnvironmentInfo> {
 /// `imperium runtime ncm use <path>`: shows the binary's path, size and SHA-256 without running
 /// it; once the user approves at a terminal, copies it into the data folder, asks the copy for
 /// its version (and, when that does not say, the user whether it has CUDA), and sets
-/// `runtime.ncm.custom_path`.
+/// `runtime.cursus.custom_path`.
 pub fn use_server(path: PathBuf) -> anyhow::Result<()> {
     use_server_with(
         path,
@@ -133,7 +133,7 @@ fn use_server_with(
     .map_err(anyhow::Error::msg)?;
     imperium_config::set_user_setting(
         &paths,
-        "runtime.ncm.custom_path",
+        "runtime.cursus.custom_path",
         &serde_json::Value::from(approval.source.display().to_string()),
         std::env::vars(),
     )
@@ -145,7 +145,7 @@ fn use_server_with(
     };
     println!(
         "Approved (SHA-256 {}, {build}). NCM models load with it from their next load; restart \
-         the daemon for runtime.ncm.device = auto to {gpu} the GPU.",
+         the daemon for runtime.cursus.device = auto to {gpu} the GPU.",
         approval.sha256
     );
     Ok(())
@@ -244,7 +244,7 @@ fn release_status(paths: &Paths) -> anyhow::Result<()> {
     let update = imperium_config::load(paths, None, std::env::vars())?
         .settings()?
         .runtime
-        .ncm
+        .cursus
         .update;
     if let Some(tag) = ncm_release::waiting(&ncm_release::pin_file(), Some(&current), &update) {
         println!("Release {tag} is pinned: run `imperium runtime ncm update` to install it.");
@@ -335,7 +335,7 @@ mod tests {
         use sha2::{Digest, Sha256};
 
         const BUILD: &[u8] = b"test build";
-        const SETTINGS: &str = "[runtime.ncm]\ndevice = \"cpu\"\n";
+        const SETTINGS: &str = "[runtime.cursus]\ndevice = \"cpu\"\n";
 
         for assent in [false, true] {
             let home = tempfile::tempdir().unwrap();
@@ -385,10 +385,10 @@ mod tests {
                     .settings()
                     .unwrap();
                 assert_eq!(
-                    saved.runtime.ncm.custom_path.as_deref(),
+                    saved.runtime.cursus.custom_path.as_deref(),
                     Some(program.as_path())
                 );
-                assert_eq!(saved.runtime.ncm.device, "cpu");
+                assert_eq!(saved.runtime.cursus.device, "cpu");
             } else {
                 let error = result.unwrap_err();
                 assert_eq!(error.to_string(), "not approved; nothing changed");

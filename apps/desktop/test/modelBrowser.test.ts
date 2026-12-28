@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import type { LocalModelRow } from "@imperium/protocol";
+
 import {
   CONTEXT_STEPS,
   DEFAULT_FILTERS,
@@ -49,6 +51,8 @@ import {
   variantStatus,
   overheadOf,
 } from "../src/models/browser/browserModel.ts";
+import { localDescription, localSpec } from "../src/models/modelOptions.ts";
+import { isLocalModel } from "../src/models/telemetry.ts";
 
 import { appSource } from "./appSource.ts";
 
@@ -245,7 +249,7 @@ test("safetensors (vLLM) fit as the daemon has it: never off Linux, and only all
   assert.equal(fitOf(5 * GIB, 1 * GIB, budget, "vllm", false).fit, "none");
   assert.equal(fitOf(5 * GIB, 1 * GIB, budget, "vllm", true).fit, "gpu");
   assert.equal(fitOf(28 * GIB, 1 * GIB, budget, "vllm", true).fit, "none", "no split across RAM");
-  assert.equal(fitOf(5 * GIB, 1 * GIB, { ...budget, vram: 0 }, "ncm", true).fit, "none");
+  assert.equal(fitOf(5 * GIB, 1 * GIB, { ...budget, vram: 0 }, "cursus", true).fit, "none");
   // Moving the slider or the cache type never turns a vLLM variant into one that fits off Linux.
   const refused = variant({ name: "safetensors", runtime: "vllm", fit: "none", size_bytes: 2 * GIB });
   for (const context of [2048, 4096, 16384]) {
@@ -595,4 +599,11 @@ test("a model whose refusals were removed says so, with the reason, on its card 
   const badge = (value: string) => new RegExp(`\\{${value} && \\(\\s*<Badge tone="warn" title=\\{refusalsRemovedTitle\\(${value}\\)\\}>\\s*refusals removed`);
   assert.match(src("models/browser/ResultCard.tsx"), badge("item\\.refusalsRemoved"));
   assert.match(src("models/browser/RepoTitle.tsx"), badge("refusalsRemoved"));
+});
+
+test("the Cursus runtime is labelled, local, and named in the specs the desktop builds", () => {
+  const listed = { id: "princeps", runtime: "cursus", quantization: null, context: null, vram_bytes: 0, ram_bytes: 0, gpu_layers: 0, loaded: false, problem: "x" } as unknown as LocalModelRow;
+  assert.equal(localSpec(listed), "cursus:princeps");
+  assert.ok(localDescription(listed).endsWith("Cursus"), localDescription(listed));
+  assert.equal(isLocalModel(localSpec(listed), []), true);
 });

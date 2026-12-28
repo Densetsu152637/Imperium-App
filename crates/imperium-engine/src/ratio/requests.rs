@@ -369,9 +369,12 @@ pub(super) fn sampling_u8(frame: &FrameCtx, opts: Option<&Value>, name: &str) ->
 }
 
 /// Whether a schema may be sent to the model: its card says the backend enforces one, and it is
-/// not a row Imperium never sends one to (`ncm:`: no schema route, the reply is validated).
+/// not a row Imperium never sends one to (`cursus:`: no schema route, the reply is validated).
 pub(super) fn structured_of(entry: &ModelEntry) -> bool {
-    entry.card.structured != ::ratio::host::Structured::None && !entry.spec.starts_with("ncm:")
+    entry.card.structured != ::ratio::host::Structured::None
+        && !entry
+            .spec
+            .starts_with(imperium_policy::old_runtime::NEW_PREFIX)
 }
 
 /// The labels of a model request: its rendered parts' and its options'.

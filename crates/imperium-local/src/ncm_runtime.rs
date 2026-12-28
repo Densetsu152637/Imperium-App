@@ -16,7 +16,7 @@
 //! `<data>/runtimes/` is refused to agent file tools in every mode and named in a command line
 //! only after asking, `imperium runtime ncm use` is floored (it asks in every permission mode,
 //! every time) and refused outright in a process an agent's command started, and the daemon
-//! answers runtime changes and `runtime.ncm.custom_path` only to a process of the user's own.
+//! answers runtime changes and `runtime.cursus.custom_path` only to a process of the user's own.
 //! These are guards, not boundaries. Residuals, recorded: another process of the same user
 //! running outside Imperium's tools can write the data folder; the floor reads command lines, so
 //! a path built by an interpreter or from a `$VAR` is not seen; and the caller checks decide from
@@ -49,7 +49,7 @@ pub const HOW_TO_INSTALL: &str = "ncm-server is not installed: there are no rele
      so build it yourself in Imperium-Models models/ncm (`cargo build --release -p ncm-server \
      --features cuda` for an NVIDIA GPU, or without `--features cuda` for a CPU-only build) and \
      approve it at a terminal with `imperium runtime ncm use <path to ncm-server>`, which also \
-     records whether the build has CUDA and sets runtime.ncm.custom_path";
+     records whether the build has CUDA and sets runtime.cursus.custom_path";
 
 /// Longest `ncm-server --version` may take.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);

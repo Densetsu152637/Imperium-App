@@ -74,7 +74,7 @@ pub(crate) enum RuntimeCommand {
         #[command(subcommand)]
         command: VllmCommand,
     },
-    /// The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet
+    /// The ncm-server for NCM (Princeps) models (`cursus:<id>`). There are no release builds yet
     /// (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models
     /// models/ncm) and approve it with `use`. Nothing is searched for on PATH.
     Ncm {
@@ -107,7 +107,7 @@ pub(crate) enum NcmCommand {
     /// Approve an ncm-server you built, at a terminal (there is no --yes): shows its path,
     /// size and SHA-256 without running it, then copies it into Imperium's data folder (the copy
     /// is what runs, re-checked at every launch), records whether it has CUDA, and sets
-    /// runtime.ncm.custom_path.
+    /// runtime.cursus.custom_path.
     Use { path: PathBuf },
     /// Download and install the ncm-server release Imperium pins, at a terminal (there is no
     /// --yes). With no release pinned it refuses.

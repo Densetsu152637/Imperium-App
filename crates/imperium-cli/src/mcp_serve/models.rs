@@ -428,7 +428,10 @@ async fn remove_model(hub: &Hub, args: &Value) -> Result<Value, String> {
     let model = required(args, "model")?;
     let id = model
         .split_once(':')
-        .filter(|(runtime, _)| matches!(*runtime, "llamacpp" | "vllm" | "ncm"))
+        .filter(|(runtime, _)| {
+            matches!(*runtime, "llamacpp" | "vllm" | "cursus")
+                || *runtime == imperium_policy::old_runtime::NAME
+        })
         .map_or(model, |(_, id)| id);
     let listing = hub.call("models.local", json!({})).await?;
     let rows: Vec<&Value> = listing["models"]

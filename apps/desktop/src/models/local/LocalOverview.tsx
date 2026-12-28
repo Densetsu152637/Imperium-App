@@ -650,7 +650,7 @@ function ModelRows(props: ModelRowProps) {
             {row.alias && <span className="muted">{row.id}</span>}
             {row.repo && <span className="muted">{row.repo}</span>}
             {row.runtime === "vllm" && <Badge>vLLM</Badge>}
-            {row.runtime === "ncm" && <Badge>NCM</Badge>}
+            {row.runtime === "cursus" && <Badge>Cursus</Badge>}
             {row.mmproj && <Badge title={row.mmproj}>vision</Badge>}
             {isDefault && <Badge tone="ok">default</Badge>}
             {row.refusals_removed && (

@@ -9,7 +9,7 @@ export type HfVariant = {
 /**
  * The quantisation, such as `Q4_K_M`, or `safetensors`.
  */
-name: string, runtime: "llamacpp" | "vllm" | "ncm", 
+name: string, runtime: "llamacpp" | "vllm" | "cursus", 
 /**
  * The id the model will have in `models.local`.
  */
