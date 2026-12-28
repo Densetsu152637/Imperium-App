@@ -13,11 +13,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use imperium_phone_link::{PairAddress, PairingError, pair_address, pairing_link, pairing_offers};
 use imperium_protocol::methods::{
-    ConfigDescribe, ConfigDescribeParams, Method, PhonePair, PhonePairParams, PhonePairResult,
+    ConfigDescribe, ConfigDescribeParams, Method, PhonePair, PhonePairResult,
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tauri::{AppHandle, Runtime, WebviewWindow};
 
 use crate::plugin_approval::{Guard, ask, connect, own_window};
@@ -70,15 +70,13 @@ fn refusal(window: &str, guard: &Guard, scopes: &[String]) -> Result<(), String>
 }
 
 /// The parameters of `phone.pair`: no scopes leaves the daemon's default, read and approve.
-fn pair_params(scopes: Vec<String>) -> Result<Value, String> {
-    let mut params = serde_json::to_value(PhonePairParams {
-        new_certificate: None,
-        scopes: (!scopes.is_empty()).then_some(scopes),
-    })
-    .map_err(|error| error.to_string())?;
-    // Asks the daemon for what a Noise pairing link needs (see its `phone.pair`).
-    params["noise"] = true.into();
-    Ok(params)
+fn pair_params(scopes: Vec<String>) -> Value {
+    // `noise` asks the daemon for what a Noise pairing link needs (see its `phone.pair`).
+    let mut params = json!({"noise": true});
+    if !scopes.is_empty() {
+        params["scopes"] = scopes.into();
+    }
+    params
 }
 
 /// Why there is no code, naming the setting to change.
@@ -156,7 +154,7 @@ async fn flow(version: String, scopes: Vec<String>) -> Result<PairLink, String> 
         .and_then(|entry| entry.value.as_str());
     // A bad address is found before a code is made.
     let address = saved_address(public_url)?;
-    let params = pair_params(scopes)?;
+    let params = pair_params(scopes);
     let answer = tokio::time::timeout(LIMIT, client.call_value(PhonePair::NAME, params))
         .await
         .map_err(|_| format!("{} did not answer in time", PhonePair::NAME))?
@@ -185,8 +183,6 @@ pub async fn phone_pair_link<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     const NOW: u64 = 1_800_000_000;
@@ -233,9 +229,9 @@ mod tests {
 
     #[test]
     fn the_request_asks_for_a_noise_link_and_only_the_named_scopes() {
-        assert_eq!(pair_params(Vec::new()).unwrap(), json!({"noise": true}));
+        assert_eq!(pair_params(Vec::new()), json!({"noise": true}));
         assert_eq!(
-            pair_params(scopes(&["read", "approve", "resume"])).unwrap(),
+            pair_params(scopes(&["read", "approve", "resume"])),
             json!({"noise": true, "scopes": ["read", "approve", "resume"]})
         );
     }
