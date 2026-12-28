@@ -386,6 +386,19 @@ async fn a_cancelled_takeover_hands_back_cancelled() {
 /// which is also the only other critic route, is never called.
 #[tokio::test]
 async fn local_work_reaches_no_hosted_takeover_and_no_hosted_critic() {
+    local_subagent_reaches_nothing_hosted(true).await;
+}
+
+/// The same for a subagent on a local model in a session whose own model is hosted: nothing but
+/// the subagent's own model keeps the takeover and its critic on this computer.
+#[tokio::test]
+async fn a_local_subagent_of_a_hosted_session_reaches_no_hosted_takeover_and_no_hosted_critic() {
+    local_subagent_reaches_nothing_hosted(false).await;
+}
+
+/// A subagent on the local model `m` is taken over while the takeover's profile names a hosted
+/// model, which is also the only frontier row. `root_local`: the session's model is `m` too.
+async fn local_subagent_reaches_nothing_hosted(root_local: bool) {
     let hosted = Arc::new(AtomicUsize::new(0));
     let calls = Arc::clone(&hosted);
     let hosted_url = common::serve_chat(Router::new().route(
@@ -406,6 +419,11 @@ async fn local_work_reaches_no_hosted_takeover_and_no_hosted_critic() {
     let dir = tempfile::tempdir().unwrap();
     let mut model = common::openai_model("m", url.clone());
     model.local = true;
+    let root = if root_local {
+        model.clone()
+    } else {
+        common::openai_model("root", url.clone())
+    };
     let row = |id: &str, model, tier, location| CatalogModel {
         id: id.into(),
         model,
@@ -421,7 +439,7 @@ async fn local_work_reaches_no_hosted_takeover_and_no_hosted_critic() {
     let session = Session::spawn_with(
         SessionConfig {
             local: Some(Arc::new(Runtime { url }) as Arc<dyn LocalModels>),
-            model: Some(model.clone()),
+            model: Some(root),
             catalog: vec![
                 row("m", model, Tier::Standard, Location::Local),
                 row("hosted", remote, Tier::Frontier, Location::Cloud),

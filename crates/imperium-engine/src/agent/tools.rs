@@ -2750,13 +2750,13 @@ impl Agent {
         };
         self.call_started.store(false, Ordering::SeqCst);
         self.call_args_failed.store(false, Ordering::SeqCst);
-        // A takeover never asks again for what the user declined, nor answers it for them.
-        if self.takeover.is_some()
-            && self.shared.escalation.was_declined(
-                &self.id,
-                &effective.function.name,
-                &effective.function.arguments,
-            )
+        // A takeover never asks again for what the user declined, nor answers it for them; the
+        // task it took over does not either when it is resumed after the hand-back.
+        if self.shared.escalation.was_declined(
+            &self.id,
+            &effective.function.name,
+            &effective.function.arguments,
+        ) && (self.takeover.is_some() || self.shared.escalation.taken_over(&self.id))
         {
             let text = self.denied(DeniedBy::User, rejections::ALREADY_DENIED.into());
             return self.tool_finished(call, &effective.function.name, false, text, None);

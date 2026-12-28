@@ -11,7 +11,11 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use imperium_phone_link::{PairAddress, PairingError, pair_address, pairing_link, pairing_offers};
+use imperium_phone_link::{
+    PairAddress, PairingError, SCOPES_MINOR, ignores_scopes, pair_address, pairing_link,
+    pairing_offers,
+};
+use imperium_protocol::ProtocolVersion;
 use imperium_protocol::methods::{
     ConfigDescribe, ConfigDescribeParams, Method, PhonePair, PhonePairResult,
 };
@@ -65,6 +69,20 @@ fn refusal(window: &str, guard: &Guard, scopes: &[String]) -> Result<(), String>
              for more"
                 .into(),
         );
+    }
+    Ok(())
+}
+
+/// Why nothing is asked of a daemon that drops `scopes`: it would grant its own default set,
+/// which may hold more than what the panel says the phone may do, also with its box unticked.
+fn old_daemon(protocol: ProtocolVersion) -> Result<(), String> {
+    if ignores_scopes(protocol) {
+        return Err(format!(
+            "The running Imperium Core speaks protocol {}.{}, older than 0.{SCOPES_MINOR}, and \
+             could give the phone more than this panel says: restart Imperium Core, then try \
+             again.",
+            protocol.major, protocol.minor
+        ));
     }
     Ok(())
 }
@@ -146,6 +164,7 @@ fn answer_link(answer: Value, address: Option<PairAddress>, now: u64) -> Result<
 
 async fn flow(version: String, scopes: Vec<String>) -> Result<PairLink, String> {
     let mut client = connect(version).await?;
+    old_daemon(client.daemon().protocol)?;
     let settings = ask::<ConfigDescribe>(&mut client, ConfigDescribeParams {}, LIMIT).await?;
     let public_url = settings
         .entries
@@ -225,6 +244,16 @@ mod tests {
             let refused = refusal("main", &clean, &scopes(asked)).unwrap_err();
             assert!(refused.contains("read, approve and resume"), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_daemon_that_drops_scopes_is_not_asked_to_pair() {
+        let version = |major, minor| ProtocolVersion { major, minor };
+        let refused = old_daemon(version(0, 130)).unwrap_err();
+        assert!(refused.contains("0.130"), "{refused}");
+        assert!(refused.contains("restart Imperium Core"), "{refused}");
+        assert_eq!(old_daemon(version(0, 131)), Ok(()));
+        assert_eq!(old_daemon(version(1, 0)), Ok(()));
     }
 
     #[test]

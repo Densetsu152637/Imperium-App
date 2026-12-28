@@ -4,6 +4,7 @@
 //! phone's credential store, so a sealed title opens once, also after a restart.
 
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures_util::future::BoxFuture;
@@ -125,12 +126,21 @@ impl Answer {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct State {
+    handles: u64,
+    token: bool,
+    titles: bool,
+}
+
 /// Push for one computer.
 pub struct Push {
     store: Arc<dyn Credential>,
     computer: String,
     token: Arc<dyn PushToken>,
     keep: Box<dyn Fn() -> bool + Send + Sync>,
+    /// How often the relay gave or took away the handle.
+    handles: AtomicU64,
 }
 
 impl fmt::Debug for Push {
@@ -155,6 +165,7 @@ impl Push {
             computer: computer.into(),
             token,
             keep: Box::new(keep),
+            handles: AtomicU64::new(0),
         }
     }
 
@@ -212,10 +223,12 @@ impl Push {
 
     pub(crate) fn registered(&self, handle: [u8; 16]) {
         self.update(|record| record.handle = Some(handle));
+        self.handles.fetch_add(1, Ordering::Release);
     }
 
     pub(crate) fn unregistered(&self) {
         self.update(|record| record.handle = None);
+        self.handles.fetch_add(1, Ordering::Release);
     }
 
     fn keep_key(&self, key: [u8; 32]) {
@@ -224,6 +237,16 @@ impl Push {
 
     fn told(&self, holds_handle: bool) {
         self.update(|record| record.told = holds_handle);
+    }
+
+    /// What an answer depends on that can change without a key notice: the handle, the token
+    /// and the titles. Reads no store, so it may be looked at on every frame.
+    fn state(&self) -> State {
+        State {
+            handles: self.handles.load(Ordering::Acquire),
+            token: self.token().is_some(),
+            titles: self.token.titles(),
+        }
     }
 
     fn answer(&self) -> Option<Answer> {
@@ -269,6 +292,7 @@ impl Transport for PushTransport {
                 inner: self.inner.connect(token).await?,
                 push: Arc::clone(&self.push),
                 asked: false,
+                looked: None,
                 sent: None,
                 held: None,
             }) as Box<dyn Duplex>)
@@ -281,6 +305,8 @@ struct PushDuplex {
     push: Arc<Push>,
     /// The computer sent its key on this link.
     asked: bool,
+    /// What the answer depended on when it was last looked up since that key.
+    looked: Option<State>,
     /// The last answer on this link.
     sent: Option<Answer>,
     /// A frame that waits while the answer goes out, so a dropped `recv` loses none.
@@ -296,13 +322,20 @@ impl Duplex for PushDuplex {
         Box::pin(async move {
             loop {
                 // The relay's handle may come after the computer's key: looked at each turn.
-                if self.asked
-                    && let Some(answer) = self.push.answer()
-                    && self.sent.as_ref() != Some(&answer)
-                {
-                    self.inner.send(answer.frame()).await?;
-                    self.push.told(answer.handle.is_some());
-                    self.sent = Some(answer);
+                // The store is read only when something the answer depends on changed, never
+                // for every frame.
+                if self.asked {
+                    let state = self.push.state();
+                    if self.looked != Some(state) {
+                        if let Some(answer) = self.push.answer()
+                            && self.sent.as_ref() != Some(&answer)
+                        {
+                            self.inner.send(answer.frame()).await?;
+                            self.push.told(answer.handle.is_some());
+                            self.sent = Some(answer);
+                        }
+                        self.looked = Some(state);
+                    }
                 }
                 if let Some(frame) = self.held.take() {
                     return Ok(Some(frame));
@@ -315,6 +348,7 @@ impl Duplex for PushDuplex {
                         if let Some(key) = key {
                             self.push.keep_key(key);
                             self.asked = true;
+                            self.looked = None;
                             self.sent = None;
                         }
                     }
