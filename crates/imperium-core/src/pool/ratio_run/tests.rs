@@ -296,11 +296,12 @@ fn a_second_report_does_not_judge_the_packages_again() {
     let mut listed = settings();
     // A list no other test uses, so nothing has judged it yet.
     listed.profile.remote = vec!["shipped".into(), "user:only-of-this-test".into()];
+    // Made before the count is read: its hash judges the default list, if nothing has yet.
+    let mut start = start(true);
     let before = JUDGED.with(std::cell::Cell::get);
     let first = accepted(&listed);
     assert!(first.contains_key(PROFILE));
     assert_eq!(accepted(&listed), first);
-    let mut start = start(true);
     assert_eq!(check(&listed, true, &mut start), Ok(()));
     assert_eq!(JUDGED.with(std::cell::Cell::get), before + 1);
 }
