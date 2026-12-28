@@ -2740,6 +2740,14 @@ async fn consuls_sample_methods_setting_is_the_users_own_and_for_the_headless_en
     let sampled = seen.lock().unwrap().clone();
     assert_eq!(asked_of(&sampled, warrant), 3);
     assert_eq!(asked_of(&sampled, "what defeats"), 1);
+    // The first asking is greedy; the second and third are warmer, at RETRY_TEMPERATURE.
+    let mut warmth: Vec<f64> = sampled
+        .iter()
+        .filter(|b| b.to_string().contains(warrant))
+        .map(|b| b["temperature"].as_f64().expect("a temperature"))
+        .collect();
+    warmth.sort_by(f64::total_cmp);
+    assert_eq!(warmth, [0.0, 0.4, 0.4]);
 
     // An environment's configuration is not the user's own.
     let repo = tempfile::tempdir().unwrap();
