@@ -91,6 +91,11 @@ from Settings, Web and browser or with `imperium search local install`; both sho
 its source, size and digest, and the licence (AGPL-3.0; Imperium does not ship SearXNG). Until it is
 installed, `web_search` says so and tells the agent to ask the user.
 
+The source archive is unpacked without making links, so an ordinary Windows user can install: a link
+in it becomes a copy of what it points to inside the archive, or is left out when nothing lies
+behind it, and a link that leads out of the archive refuses the install. A failed unpack gives the
+operating system's own reason and says what to do.
+
 Searches go from this computer's address straight to the engines that are on, which see the address
 and the search but no cookies or account. SearXNG presents itself as a web browser; the honest
 `User-Agent` above is that of Imperium's own requests. An engine that shows a CAPTCHA or refuses

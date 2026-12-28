@@ -1,7 +1,7 @@
 //! Unpacking a downloaded release archive safely: capped in size, entries and compression ratio,
 //! with entries that leave the destination refused. Shared by every installer of a release.
 
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use crate::runtime::{InstallError, io};
 
@@ -51,12 +51,6 @@ pub(crate) fn too_many_bytes(limits: Limits) -> std::io::Error {
 /// Unpacks a `.zip` or `.tar.gz`; both refuse entries that would land outside `into` and
 /// archives that go past [`LIMITS`].
 pub(crate) fn extract(archive: &Path, into: &Path) -> Result<(), InstallError> {
-    extract_counting(archive, into).map(|_skipped| ())
-}
-
-/// [`extract`], also returning how many entries were skipped because their names mean something
-/// else on Windows (see [`windows_unsafe_name`]).
-pub(crate) fn extract_counting(archive: &Path, into: &Path) -> Result<usize, InstallError> {
     let context = || format!("unpacking {}", archive.display());
     let file = std::fs::File::open(archive).map_err(io(archive.display().to_string()))?;
     std::fs::create_dir_all(into).map_err(io(into.display().to_string()))?;
@@ -65,6 +59,26 @@ pub(crate) fn extract_counting(archive: &Path, into: &Path) -> Result<usize, Ins
     } else {
         extract_tar(flate2::read::GzDecoder::new(file), into, LIMITS).map_err(io(context()))
     }
+    .map(|_skipped| ())
+}
+
+/// What [`extract_source`] did not unpack as the archive has it.
+pub(crate) struct Skipped {
+    /// Entries whose names mean something else on Windows (see [`windows_unsafe_name`]).
+    pub(crate) unsafe_names: usize,
+    /// Links with nothing behind them in the archive: dangling or circular.
+    pub(crate) links: usize,
+}
+
+/// Unpacks a source `.tar.gz` into the empty folder `into` without making any link, which an
+/// ordinary Windows user may not do: each link becomes a copy of what it points to in the
+/// archive, or is left out when nothing lies behind it. A link that leads out is refused.
+pub(crate) fn extract_source(archive: &Path, into: &Path) -> Result<Skipped, InstallError> {
+    let file = std::fs::File::open(archive).map_err(io(archive.display().to_string()))?;
+    std::fs::create_dir_all(into).map_err(io(into.display().to_string()))?;
+    let reader = flate2::read::GzDecoder::new(file);
+    unpack_tar(reader, into, LIMITS, Links::Copy)
+        .map_err(io(format!("unpacking {}", archive.display())))
 }
 
 /// Fails with `InvalidData` once more than `left` bytes have been read through it, and records
@@ -120,7 +134,6 @@ pub(crate) fn has_windows_unsafe_component(path: &Path) -> bool {
 /// sparse files, devices, FIFOs and unknown types (which the tar crate would write as regular
 /// files), and symlinks or hard links whose target is absolute or contains `..`.
 pub(crate) fn check_tar_entry<R: std::io::Read>(entry: &tar::Entry<'_, R>) -> std::io::Result<()> {
-    use std::path::Component;
     let kind = entry.header().entry_type();
     let name = || String::from_utf8_lossy(&entry.path_bytes()).into_owned();
     let refuse = |why: &str| over_limit(format!("refusing tar entry {:?}: {why}", name()));
@@ -161,14 +174,34 @@ pub(crate) fn extract_tar(
     into: &Path,
     limits: Limits,
 ) -> std::io::Result<usize> {
+    unpack_tar(reader, into, limits, Links::Create).map(|skipped| skipped.unsafe_names)
+}
+
+/// What a tar unpacking does with a link.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Links {
+    /// Made as the archive has it, under [`check_tar_entry`].
+    Create,
+    /// Never made: copied from inside the archive afterwards (see [`copy_links`]).
+    Copy,
+}
+
+fn unpack_tar(
+    reader: impl std::io::Read,
+    into: &Path,
+    limits: Limits,
+    links: Links,
+) -> std::io::Result<Skipped> {
     let tripped = std::rc::Rc::new(std::cell::Cell::new(false));
     let capped = CappedReader {
         inner: reader,
         left: limits.bytes,
         tripped: tripped.clone(),
     };
-    let unpack = || -> std::io::Result<usize> {
+    let unpack = || -> std::io::Result<Skipped> {
         let mut skipped = 0;
+        let mut pending = Vec::new();
+        let (mut entries, mut bytes) = (0, 0);
         let mut archive = tar::Archive::new(capped);
         for (count, entry) in archive.entries()?.enumerate() {
             if count >= limits.entries {
@@ -178,7 +211,12 @@ pub(crate) fn extract_tar(
                 )));
             }
             let mut entry = entry?;
-            check_tar_entry(&entry)?;
+            entries += 1;
+            let kind = entry.header().entry_type();
+            let copied = links == Links::Copy && (kind.is_symlink() || kind.is_hard_link());
+            if !copied {
+                check_tar_entry(&entry)?;
+            }
             // The archive is checked against a digest the caller pinned, so an entry whose name
             // Windows would read as a device or a data stream is skipped, not a reason to refuse
             // the whole archive (SearXNG ships files named `...searxng.conf:socket`). Traversal,
@@ -190,6 +228,11 @@ pub(crate) fn extract_tar(
                 skipped += 1;
                 continue;
             }
+            if copied {
+                pending.push(Link::of(&entry)?);
+                continue;
+            }
+            bytes += entry.size();
             if !entry.unpack_in(into)? {
                 let name = entry.path_bytes().into_owned();
                 return Err(over_limit(format!(
@@ -198,7 +241,15 @@ pub(crate) fn extract_tar(
                 )));
             }
         }
-        Ok(skipped)
+        let budget = Limits {
+            bytes: limits.bytes.saturating_sub(bytes),
+            entries: limits.entries.saturating_sub(entries),
+            ..limits
+        };
+        Ok(Skipped {
+            unsafe_names: skipped,
+            links: copy_links(into, pending, budget)?,
+        })
     };
     unpack().map_err(|error| {
         if tripped.get() {
@@ -207,6 +258,114 @@ pub(crate) fn extract_tar(
             error
         }
     })
+}
+
+/// A link of a tar that is to be copied: both paths relative to the destination.
+struct Link {
+    at: PathBuf,
+    target: PathBuf,
+}
+
+impl Link {
+    /// Reads the link without touching the disk, refusing one whose own path or whose target
+    /// leads out of the archive. `..` is resolved by name, which is safe as no link is made.
+    fn of<R: std::io::Read>(entry: &tar::Entry<'_, R>) -> std::io::Result<Self> {
+        let path = entry.path()?;
+        let refuse = |why: &str| {
+            over_limit(format!(
+                "refusing tar entry {:?}: {why}",
+                path.to_string_lossy()
+            ))
+        };
+        let mut at = PathBuf::new();
+        for part in path.components() {
+            match part {
+                Component::Normal(name) => at.push(name),
+                Component::CurDir => {}
+                _ => return Err(refuse("path leads out of the archive")),
+            }
+        }
+        let link = entry
+            .link_name()?
+            .ok_or_else(|| refuse("link has no target"))?;
+        // A symlink is read from its own folder, a hard link from the top of the archive.
+        let mut target = if entry.header().entry_type().is_symlink() {
+            at.parent().map(Path::to_path_buf).unwrap_or_default()
+        } else {
+            PathBuf::new()
+        };
+        for part in link.components() {
+            match part {
+                Component::Normal(name) => target.push(name),
+                Component::CurDir => {}
+                Component::ParentDir if target.pop() => {}
+                _ => return Err(refuse("link target leads out of the archive")),
+            }
+        }
+        Ok(Link { at, target })
+    }
+}
+
+/// Copies what each link points to into its place, and returns how many were left out because
+/// nothing lies behind them. A link waits for the links at or under its target, so a chain or a
+/// folder holding links copies whole; what never stops waiting is a circle.
+fn copy_links(into: &Path, mut pending: Vec<Link>, mut budget: Limits) -> std::io::Result<usize> {
+    let mut left_out = 0;
+    loop {
+        let before = pending.len();
+        let mut index = 0;
+        while index < pending.len() {
+            let Link { at, target } = &pending[index];
+            let source = into.join(target);
+            // A device name is never opened, and a folder is never copied into itself.
+            if has_windows_unsafe_component(target) || at.starts_with(target) {
+                left_out += 1;
+            } else if pending.iter().any(|other| other.at.starts_with(target))
+                || source.symlink_metadata().is_err()
+            {
+                index += 1;
+                continue;
+            } else {
+                let to = into.join(at);
+                if to.symlink_metadata().is_ok() {
+                    left_out += 1;
+                } else {
+                    if let Some(parent) = to.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    copy_tree(&source, &to, &mut budget)?;
+                }
+            }
+            pending.remove(index);
+        }
+        if pending.len() == before {
+            return Ok(left_out + pending.len());
+        }
+    }
+}
+
+/// Copies a file or folder this unpacking wrote, within what is left of the archive's limits, so
+/// many links to a large folder cannot fill the disk.
+fn copy_tree(from: &Path, to: &Path, budget: &mut Limits) -> std::io::Result<()> {
+    let found = from.symlink_metadata()?;
+    budget.entries = budget
+        .entries
+        .checked_sub(1)
+        .ok_or_else(|| over_limit("the archive's links hold too many entries".into()))?;
+    if found.is_dir() {
+        std::fs::create_dir(to)?;
+        for child in std::fs::read_dir(from)? {
+            let child = child?;
+            copy_tree(&child.path(), &to.join(child.file_name()), budget)?;
+        }
+    } else if found.is_file() {
+        budget.bytes = budget
+            .bytes
+            .checked_sub(found.len())
+            .ok_or_else(|| over_limit("the archive's links hold too many bytes".into()))?;
+        std::fs::copy(from, to)?;
+    }
+    Ok(())
 }
 
 /// Unpacks a zip into `into`, writing only regular files and folders beneath it.
@@ -222,7 +381,6 @@ pub(crate) fn extract_zip(
     limits: Limits,
 ) -> std::io::Result<usize> {
     use std::io::Read;
-    use std::path::Component;
     let refuse = |name: &str, why: &str| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
