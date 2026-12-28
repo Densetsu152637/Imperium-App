@@ -207,6 +207,7 @@ async fn the_switch_needs_a_relay_and_an_account_and_survives_a_restart() {
         .await
         .unwrap_err();
     assert!(refused.contains("imperium cloud login"), "{refused}");
+    assert!(refused.contains("Settings, Imperium Cloud"), "{refused}");
     assert_eq!(computer.relay_state().await["on"], false);
     computer.restart();
     assert_eq!(computer.relay_state().await["on"], false);

@@ -75,7 +75,8 @@ const TAIL_BYTES: u64 = 16 * 1024;
 const TAIL_LINES: usize = 12;
 
 const NOT_INSTALLED: &str = "local search is not installed, so this search did not run: do not \
-    retry it. Ask the user to install it, or to choose another search provider in Settings, Web";
+    retry it. Ask the user to install it, or to choose another search provider in Settings, \
+    Web and search";
 const SQUATTED: &str = "another program is listening on the port local search chose, so the \
     server was stopped and this search was not sent; the next search tries another port";
 const STOPPING: &str = "the daemon is stopping";

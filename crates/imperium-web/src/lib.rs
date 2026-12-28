@@ -152,7 +152,7 @@ pub struct SearchOutcome {
 #[derive(Debug, thiserror::Error)]
 pub enum WebError {
     #[error(
-        "no search provider is configured, so web_search cannot work: do not retry it. Use web_fetch on a URL you know, or ask the user to set a provider up in Settings, Web (a SearXNG URL, or a Brave, Tavily, Kagi or Exa key)"
+        "no search provider is configured, so web_search cannot work: do not retry it. Use web_fetch on a URL you know, or ask the user to set a provider up in Settings, Web and search (a SearXNG URL, or a Brave, Tavily, Kagi or Exa key)"
     )]
     NoProvider,
     #[error("{0} is not an http or https URL")]

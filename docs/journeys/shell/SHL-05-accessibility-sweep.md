@@ -46,3 +46,27 @@ What changed
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: a panel body that clips its content is a Tab stop named by its panel (role group, e.g. "Agents"); arrow keys and Page Up/Down scroll it; a body that fits adds no stop. axe scrollable-region-focusable no longer fires (F-01). Off model rows read muted, not faded (F-05).
 - 2026-12-20 UX-REWORK/shell-1/fix-r1: at 1440x900 in the default arrangement, the empty-state hints of Agents, Models, Usage and Worktrees show whole: shorter hints and tighter compact empty states. Content beyond a panel's height scrolls by keyboard.
+- 2026-12-28 UX1/END-1: `apps/desktop/e2e/settings-sweep.spec.ts` walks every settings page, the environment window, Local models, the account dialog and a session at each output level by keyboard at 1280, 600 and 400 px in dark and light; the settings under forced colours, reduced motion and scale 1.5; and photographs every background. It does not replace this manual walk (screen reader, Windows contrast themes).
+
+## The UX1 requests, q116 to q138
+
+Each was walked once on 2026-12-28 against the build records and the sources, not in a running app.
+
+| Request | Nodes | Result |
+| --- | --- | --- |
+| q116 | REQ-1 to REQ-3 | Request queue built. Open: changes by the user are refused in a local session that reaches further |
+| q117 | MOD-2 | Built |
+| q118 | BASE-2, END-1 | Compact rows built |
+| q119, q120, q123 to q126, q133, q134 | BASE-1 | Built |
+| q121, q122 | COL-1, COL-2 | Built. Open: the Background and Accent rows found by Settings search are not the colour rows |
+| q127 | BASE-1, RUN-1 | Built. Open: the Princeps card shows no installed version |
+| q128 | none in UX1 | Local web search, fixed in 0.2.562 |
+| q129 | WEB-1 | Built |
+| q130 | DEV-1, DEV-2 | Built; the phone's network settings are under Self-hosting |
+| q131 | ACC-1 to ACC-3 | Built |
+| q132 | ACC-1, DEV-2 | Built |
+| q135 | COL-3 | Built |
+| q136 | MOD-1 | Built |
+| q137 | ENV-1, ENV-2 | Built. Open: Sessions is a heading under General in the environment window; the button from a refused Ratio profile and the CLI help snapshot are missing |
+| q138 | VIEW-1 to VIEW-3 | Built |
+

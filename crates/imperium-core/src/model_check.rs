@@ -381,7 +381,7 @@ pub(crate) async fn check(
     let off = !state.settings().models.local.enabled;
     if off && params.step == ModelCheckStep::Smoke {
         return Err(invalid(
-            "local models are off; turn them on first (models.local.enabled, or Settings → Local models)"
+            "local models are off; turn them on first (models.local.enabled, or the desktop app's Local models page)"
                 .into(),
         ));
     }

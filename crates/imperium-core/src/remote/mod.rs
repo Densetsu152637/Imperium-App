@@ -339,7 +339,9 @@ fn usable_relay(state: &DaemonState) -> Result<String, ErrorObject> {
     }
     if crate::cloud::device_key(state).is_none() {
         return Err(internal(
-            "remote access needs Imperium Cloud: run `imperium cloud login` first".to_string(),
+            "remote access needs Imperium Cloud: sign in under Settings, Imperium Cloud, or run \
+             `imperium cloud login`"
+                .to_string(),
         ));
     }
     Ok(host)

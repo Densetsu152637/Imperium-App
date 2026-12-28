@@ -47,7 +47,7 @@ reviews, are in [22, UI design principles](22-ui-design-principles.md).
   stored per viewer in local storage for now and move into the daemon's configuration with
   the settings UI.
 - Light and dark themes follow the system: glass panes over the app's own backdrop, in a
-  palette chosen per theme (dark: Navy by default; light: Lilac by default), quiet hairline borders and
+  background colour chosen once for both themes (Blue by default), quiet hairline borders and
   one accent (white by default), with the chrome finish kept to the wordmark.
   Side columns are plain panels; the conversation is a centred column with the user's turns
   as pills on the right.
@@ -1108,16 +1108,16 @@ Appearance → UI scale zooms everything. Spacing, row and control heights also 
 `--panel`, `--fg`, `--muted`, `--space` and `--radius` are the names UI mods read
 ([06](06-extensibility.md#ui-mods)); they keep their meaning for good. No other alias remains.
 The title-bar wordmark is the one gradient on a component (`--wordmark`). `--bg` is `#040813`
-(dark, Navy) and `#f1edfa` (light, Lilac), and each other palette has its own (`settings/palettes.ts`);
+(dark, Blue) and `#e7f0fc` (light, Blue), and each other colour has its own (`settings/colours.ts`);
 the loading screen (`boot.css`), `main.rs` and, for the default dark one, `tauri.conf.json` repeat
 them (`test/boot.test.ts`). The surface tokens (`--bg`, `--surface`,
 `--surface-raised`, `--surface-sunken`, `--surface-overlay`, `--code-bg`) are opaque, because mod
 frames, the native window and every `color-mix` read them.
 
-**Palettes (implemented):** each theme has several palettes, chosen in Settings → Appearance
-(*Dark palette*, *Light palette*; one picker a theme, because *System* may show either). Dark:
-Navy (the default), Aubergine, Deep teal and Ember. Light: Lilac (the default), Peach and Mint; no
-light palette is blue, so light is not dark turned pale. A palette is one token set in `tokens.css`:
+**Palettes (implemented):** fourteen colours (`settings/colours.ts`), each with a dark and a
+light palette. Settings → Appearance has two rows of the same swatches, *Background* and *Accent*,
+painted for the theme in use; one background serves both themes, and Blue is the default for people
+who never chose one. A palette is one token set in `tokens.css`:
 the opaque surfaces, the backdrop with its glows, the glass tints, the link, the wordmark and, in
 light, the text, borders, state layers and the ink the white accent inverts to. The default of each
 theme is the theme's own block; the others are `:root:where([data-dark="…"])` and
@@ -1466,8 +1466,7 @@ takes a moment) nothing shows white:
   cleared data), `main.rs` seeds that key from the saved `settings.json` with an initialization
   script, with both palettes (only names this version knows) and, where nothing is remembered, the
   two transparency sliders (`seed_script`). With "System", `prefers-color-scheme` decides. The
-  loading screen uses the palette's accent (`#ffffff` dark; light `#2a1a66` Lilac, `#4a2410` Peach,
-  `#0c3b2e` Mint).
+  loading screen uses the palette's accent (`#ffffff` dark; in light, the palette's ink).
 - **Native window:** the configuration makes the main window `transparent`, so it can become
   glass later, and gives it no `backgroundColor`: the shell (tauri-runtime-wry) repaints a
   transparent window's surface with its build-time colour on every redraw, under the page, and a
@@ -1829,19 +1828,20 @@ The rules and the daemon calls live in `plugins/model.ts` and `plugins/trust.ts`
 ## Settings and persistence (implemented)
 
 **Settings** (title bar, or Ctrl+,) opens a window with sections on the left and search across
-every setting. The sidebar has 31 pages in six groups; a page holding several sections shows
-each under its own sub-heading, and a section named by the command palette opens its page scrolled
-to it (`SETTINGS_PAGES` in `src/settings/sections.ts`):
+every setting. The sidebar lists the pages below in six groups; a page holding several sections
+shows each under its own sub-heading, and a section named by the command palette opens its page
+scrolled to it (`SETTINGS_PAGES` in `src/settings/sections.ts`):
 
 - **App:** General (General, Chat), Appearance, Panels, Notifications, Keyboard, Editor, Speech,
   Pets, Mods.
-- **Account:** Imperium Cloud, Devices (Phone, Away from home, Machine pool), Team.
-- **Agents:** Agents and workflow, Personality, Knowledge and memory, Permissions (with
-  Isolation), Budgets, Images and video.
-- **Models:** Models, llama.cpp, vLLM, Princeps.
+- **Account:** Imperium Cloud, Devices (Away from home, Machine pool), Team.
+- **Agents:** Agents and workflow (Agents, Workflow), Personality, Knowledge and memory, Permissions
+  (with Isolation), Budgets, Images and video.
+- **Models:** Models, llama.cpp, vLLM, Princeps. A runtime has its page only while it is installed or
+  one of its keys is set; Models lists the others with a button that sets them up.
 - **Connections:** Connectors, Web and search, GitHub.
-- **System:** Sessions, Worktrees, Data and changes (with Changes by agents), Daemon,
-  Self-hosting (Servers, API), Updates and about.
+- **System:** Sessions, Worktrees, Data and changes (Data and storage, Changes by agents), Daemon,
+  Self-hosting (Servers, Phone, API), Updates and about (Updates, About).
 
 A row at its default says "Default: <value>"; a changed row has a labelled **Reset**. The sections:
 
@@ -1859,9 +1859,9 @@ A row at its default says "Default: <value>"; a changed row has a labelled **Res
   which build it would install, notes when the number is older, and installs only after
   **Install** is pressed, and a channel with no release says so), and Connectors (opens the Connectors
   window; the `mcp.*` and `extensions.*` settings are here and nowhere else).
-- **Accent colours:** thirteen, shown as a row of swatches: white (the default), then in hue
-  order cyan, teal, green, lime, amber, orange, rose, magenta, violet, indigo, blue and silver;
-  the chosen one is ringed.
+- **Accent colours:** the same fourteen as the backgrounds, in the same order: white (the default),
+  silver, cyan, teal, green, lime, amber, orange, rose, magenta, violet, indigo, blue and sky; the
+  chosen one is ringed.
 - **Layout:** every section uses the same rows, and every row starts on one left edge, the
   dialog's gutter (`--dialog-gutter`, the same inset as the title, notices and footer): the
   setting's title and description, then its control under them, flush left (text fields, selects
@@ -1876,12 +1876,14 @@ A row at its default says "Default: <value>"; a changed row has a labelled **Res
   sections to panes, many to one (`SECTION_PANES` in `src/settings/sections.ts`, with per-key
   overrides), and the sidebar, each pane and search all go through that map: Agents (`agents`,
   `harness`, `ratio`, `context`, `limits`), Personality, Models (`models`, `routing`, `runtime`,
-  `hardware`), Knowledge (`knowledge`, and `routing.knowledge_model`), Memory, Workflow, Web and
-  browser, Images and video (`media`), Speech (`voice`), Isolation, GitHub, Pets, Phone, Sessions
-  (`sessions`, `resume`, `attachments`, `terminal`) and Worktrees. `daemon.*` shows under
-  Daemon, `mcp.*` and `extensions.*` under Connectors, `permissions.*` under Permissions, `api.*`
-  in the API section's own controls, and `workspaces.root` under Data and storage. Search matches
-  a key's label, description, key and the label of the pane it shows in. The deprecated
+  `hardware`), llama.cpp (`runtime.llamacpp.*`), vLLM (`runtime.vllm.*`), Princeps
+  (`runtime.cursus.*`), Knowledge (`knowledge`, and `routing.knowledge_model`), Memory, Workflow,
+  Web and search (`web`, `browser`), Speech (`media`, `voice`), Images and video, Isolation, GitHub,
+  Pets, Phone, Sessions (`sessions`, `resume`, `attachments`, `terminal`) and Worktrees. The
+  push-to-talk key and mode show in Keyboard. `daemon.*` shows under Daemon, `mcp.*` and
+  `extensions.*` under Connectors, `permissions.*` under Permissions, `api.*` in the API section's
+  own controls, and `workspaces.root` under Data and storage. Search matches a key's label,
+  description, key and the label of the pane it shows in. The deprecated
   `sessions.worktree_dir` shows in no pane (Settings → Worktrees offers to move it; see
   [worktrees](14-projects-and-automation.md#worktrees)). *Personality* is a select of the personalities `personalities.list`
   returns, by name, with the default marked, local ones labelled, and None. *Default profile*
@@ -2063,7 +2065,7 @@ settings)` in `apps/desktop/src/shared/notify.ts`, which applies these settings;
 
 ## API settings (implemented)
 
-**Settings → Self-hosting** manages the [OpenAI-compatible local API](04-models-and-routing.md#openai-compatible-local-api-implemented)
+**Settings → Self-hosting**, under API, manages the [OpenAI-compatible local API](04-models-and-routing.md#openai-compatible-local-api-implemented)
 that lets other tools use the local models (`api.get`, `api.set`, `api.token`; the settings are
 saved to `[api.openai_compatible]` in the user config and apply at once):
 

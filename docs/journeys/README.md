@@ -104,6 +104,7 @@ Keyboard only: every control reachable by Tab in reading order with a visible fo
 | [SES-12](sessions/SES-12-reading-the-transcript.md) | Reading the transcript: thinking, tool calls, plan, failures and assumptions | developer following an agent's work | understand what the agent thought, which tools it ran with what result, its plan, and why a turn failed, without drowning in detail | Sessions and chat | written, not walked | - |
 | [SES-13](sessions/SES-13-workflow-runs.md) | Run, watch, stop and resume a workflow | developer using bundled workflows | start a workflow by chat, follow its agents, stop and resume it | Sessions and chat | written, not walked | - |
 | [SES-13](sessions/SES-13-continue-on-another-computer.md) | Continue a session on another computer and bring it back | desktop user with their own server | hand over, bring back, keep or erase the other copy | Session panel | written, not walked | - |
+| [SES-14](sessions/SES-14-request-queue.md) | See and settle the requests of a session | user who asks for several things at once | see each request's state, correct, add, drop and settle them | Sessions and chat | written, not walked | - |
 | [SET-01](settings/SET-01-agent-loop-context-and-escalation.md) | Agent turn limits, loop guard, resume window, auto-compaction and escalation | power user tuning how long agents run and when they stop themselves | set the step cap, loop guard, resume window, compaction point and escalation rules, and see each take effect in a session | Daemon settings panes | written, not walked | - |
 | [SET-02](settings/SET-02-ratio-profiles-and-small-model-aids.md) | Ratio profiles and the small-model harness aids | power user of local small models who wants prompt rewriting | toggle Ratio profiles, pick the default profile, and set each harness aid (auto / on / off) and its limits | Daemon settings panes | written, not walked | - |
 | [SET-03](settings/SET-03-resource-limits.md) | Resource caps for commands, MCP servers, hooks, browser, daemon tools, models and the watchdog | user on a small machine who wants runaway tools capped | set the cap mode and the per-class memory, process and CPU limits, model caps, session/total caps and the low-memory watchdog | Daemon settings panes | written, not walked | - |
@@ -316,30 +317,30 @@ Per journey: SCHD-03: 1, SCHD-07: 1, SCHD-09: 3, EXT-01: 5, POL-02: 10, REM-02: 
 | `isolation.container_runtime` | Isolation | SET-12 |
 | `isolation.container_image` | Isolation | SET-12 |
 | `isolation.network` | Isolation | SET-12 |
-| `web.enabled` | Web and browser | WEB-01 |
-| `web.search` | Web and browser | WEB-01 |
-| `web.searxng_url` | Web and browser | WEB-01 |
-| `web.api_key` | Web and browser | WEB-01 |
-| `web.search_fallback` | Web and browser | WEB-01 |
-| `web.local.engines` | Web and browser | WEB-01 |
-| `web.local.safe_search` | Web and browser | WEB-01 |
-| `web.local.timeout_s` | Web and browser | WEB-01 |
-| `web.local.idle_stop_s` | Web and browser | WEB-01 |
-| `web.brave_key` | Web and browser | WEB-01 |
-| `web.tavily_key` | Web and browser | WEB-01 |
-| `web.kagi_key` | Web and browser | WEB-01 |
-| `web.exa_key` | Web and browser | WEB-01 |
-| `web.archive_fallback` | Web and browser | WEB-01 |
-| `web.allow_domains` | Web and browser | WEB-01 |
-| `web.cache_ttl_s` | Web and browser | WEB-01 |
-| `web.cache_max_mb` | Web and browser | WEB-01 |
-| `web.robots` | Web and browser | WEB-01 |
-| `web.robots_unreachable` | Web and browser | WEB-01 |
-| `web.browser` | Web and browser | WEB-01 |
-| `web.browser_path` | Web and browser | WEB-01 |
-| `web.headless` | Web and browser | WEB-01 |
-| `web.download_dir` | Web and browser | WEB-01 |
-| `web.download_max_mb` | Web and browser | WEB-01 |
+| `web.enabled` | Web and search | WEB-01 |
+| `web.search` | Web and search | WEB-01 |
+| `web.searxng_url` | Web and search | WEB-01 |
+| `web.api_key` | Web and search | WEB-01 |
+| `web.search_fallback` | Web and search | WEB-01 |
+| `web.local.engines` | Web and search | WEB-01 |
+| `web.local.safe_search` | Web and search | WEB-01 |
+| `web.local.timeout_s` | Web and search | WEB-01 |
+| `web.local.idle_stop_s` | Web and search | WEB-01 |
+| `web.brave_key` | Web and search | WEB-01 |
+| `web.tavily_key` | Web and search | WEB-01 |
+| `web.kagi_key` | Web and search | WEB-01 |
+| `web.exa_key` | Web and search | WEB-01 |
+| `web.archive_fallback` | Web and search | WEB-01 |
+| `web.allow_domains` | Web and search | WEB-01 |
+| `web.cache_ttl_s` | Web and search | WEB-01 |
+| `web.cache_max_mb` | Web and search | WEB-01 |
+| `web.robots` | Web and search | WEB-01 |
+| `web.robots_unreachable` | Web and search | WEB-01 |
+| `web.browser` | Web and search | WEB-01 |
+| `web.browser_path` | Web and search | WEB-01 |
+| `web.headless` | Web and search | WEB-01 |
+| `web.download_dir` | Web and search | WEB-01 |
+| `web.download_max_mb` | Web and search | WEB-01 |
 | `media.image.backend` | Images and video | SET-11 |
 | `media.image.endpoint` | Images and video | SET-11 |
 | `media.image.model` | Images and video | SET-11 |
