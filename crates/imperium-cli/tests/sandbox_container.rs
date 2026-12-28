@@ -54,9 +54,15 @@ impl Scratch {
 
     /// Runs a command that would leave a file on the host, and checks that it was refused.
     fn refused(&self, why: &str) {
+        self.refused_with(&[], why);
+    }
+
+    /// [`Scratch::refused`] with `env` set for the command.
+    fn refused_with(&self, env: &[(&str, &str)], why: &str) {
         let marker = self.path("home").join("ran");
         let out = self
             .exec(&["touch", marker.to_str().unwrap()])
+            .envs(env.iter().copied())
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -82,8 +88,9 @@ fn it_refuses_and_never_runs_on_the_host() {
     Scratch::new("").refused("isolation.container_image is not set");
     Scratch::new("[isolation]\ncontainer_image = 'x'\ncontainer_runtime = '/nonexistent/docker'\n")
         .refused("container runtime missing");
-    Scratch::new("[isolation]\ncontainer_image = 'x'\n[daemon]\nserver = true\n")
-        .refused("daemon.server");
+    // Server mode is read from the environment only, never from a file.
+    Scratch::new("[isolation]\ncontainer_image = 'x'\n")
+        .refused_with(&[("IMPERIUM_DAEMON__SERVER", "true")], "daemon.server");
     if docker_ready() {
         Scratch::new("[isolation]\ncontainer_image = 'imperium-test/absent:none'\n")
             .refused("is not present locally");
