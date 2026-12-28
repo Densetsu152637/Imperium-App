@@ -59,7 +59,7 @@ test.describe("light theme", () => {
     await page.getByRole("banner").getByRole("button", { name: "Local models" }).click();
     const models = page.getByRole("dialog", { name: "Models" });
     const off = models.getByRole("row", { name: /^tiny-off / });
-    await expect(off.getByRole("cell").first()).toContainText("off (Switched off for this model");
+    await expect(off.getByRole("cell").nth(1)).toContainText("off (Switched off for this model");
     // Every row's controls stay inside the dialog (F-08: Test overhung it by 8 px).
     const edge = await models.evaluate((dialog) => dialog.getBoundingClientRect().right);
     for (const test of await models.getByRole("button", { name: "Test", exact: true }).all()) {
@@ -397,7 +397,7 @@ test.describe("light Sky on checked controls", () => {
 
     // A checked switch: a model's own Enabled switch in Local models.
     await page.getByRole("banner").getByRole("button", { name: "Local models" }).click();
-    const toggle = page.getByRole("dialog", { name: "Models" }).getByRole("switch", { name: "Enabled: tiny-on" });
+    const toggle = page.getByRole("dialog", { name: "Models" }).getByRole("switch", { name: "tiny-on", exact: true });
     await expect(toggle).toBeChecked();
     await expect
       .poll(() =>

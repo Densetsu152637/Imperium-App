@@ -79,13 +79,15 @@ interface ModelNavProps {
   s: ConfigState;
   sel: Selection;
   off: Set<string>;
+  /** Local models are off as a whole. */
+  localOff: boolean;
   changed: (id: string, kind: "local" | "table") => boolean;
   modelMarks: ModelMarks;
 }
 
 /** The dialog's navigation (it fills the Dialog's `nav`). */
-export function ModelNav({ s, sel, off, changed, modelMarks }: ModelNavProps) {
-  const { config, query, setQuery, setTab, setSelected } = s;
+export function ModelNav({ s, sel, off, localOff, changed, modelMarks }: ModelNavProps) {
+  const { config, query, setQuery, tab, selected, setTab, setSelected } = s;
   // Favourites first and hidden models last, as in the model panels (modelPrefs.ts).
   const arrange = <T extends Item>(list: T[]): T[] => {
     const arranged = arrangeModels<T>(
@@ -95,7 +97,17 @@ export function ModelNav({ s, sel, off, changed, modelMarks }: ModelNavProps) {
     );
     return [...arranged.favourites, ...arranged.normal, ...arranged.hidden];
   };
-  const localItems = arrange(config?.local ?? []);
+  // Only the models that are on stand here; one that is open or has unsaved edits stays until
+  // it is left or saved, so no edit is lost. The rest are switched on on the Local models page.
+  const onLeft = (item: Item) =>
+    (!localOff && !off.has(specOf(item))) || changed(item.id, "local") || (tab === "local" && selected === item.id);
+  const locals = config?.local ?? [];
+  const localItems = arrange(locals).filter(onLeft);
+  const offCount = locals.length - locals.filter(onLeft).length;
+  const showOverview = () => {
+    setTab("local");
+    setSelected(null);
+  };
   const tableItems = arrange(config?.table ?? []);
   const entry = (item: Item, kind: "local" | "table") => (
     <NavEntry key={`${kind}:${item.id}`} item={item} kind={kind} s={s} off={off} changed={changed} modelMarks={modelMarks} />
@@ -117,17 +129,19 @@ export function ModelNav({ s, sel, off, changed, modelMarks }: ModelNavProps) {
         <DialogNavItem
           icon={HardDrive}
           active={sel.overview}
-          onClick={() => {
-            setTab("local");
-            setSelected(null);
-          }}
+          onClick={showOverview}
           title="Folders, downloads, the runtime, and every local model's actions"
         >
           Local models
         </DialogNavItem>
         {localItems.map((item) => entry(item, "local"))}
-        {config && localItems.length === 0 && (
+        {config && !localOff && localItems.length === 0 && (locals.length === 0 || arrange(locals).length === 0) && (
           <span className="settings-nav-empty">{query.trim() ? "No matches." : "No local models found."}</span>
+        )}
+        {!localOff && offCount > 0 && (
+          <button type="button" className="ghost small settings-nav-off" onClick={showOverview}>
+            {offCount} off, see Local models
+          </button>
         )}
       </DialogNavGroup>
       <DialogNavGroup label="Model table">
