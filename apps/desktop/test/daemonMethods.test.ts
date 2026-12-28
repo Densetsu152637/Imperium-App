@@ -18,8 +18,9 @@ function sources(dir: string, extension: RegExp, skip: RegExp | null = null): { 
 const CALL = /\b\w*[cC]all(?:er|Gated|AsUser)?(?:<[^()]*?>)?\(\s*(?:[\w.?!]+(?:\([^()]*\))?\s*,\s*)?["'`]([a-z_]+\.[A-Za-z0-9_.]+)["'`]/g;
 
 test("every method the desktop and phone call is defined by the daemon", () => {
-  // `const NAME: &'static str = "a.b"`, or a `method!(Type, "a.b", ...)` declaration.
-  const DEFINED = /(?:const NAME: &'static str =|\bmethod!\(\s*\w+,)\s*"([a-z_]+\.[A-Za-z0-9_.]+)"/g;
+  // `const NAME: &'static str = "a.b"`, the core's `method!(Type, "a.b", ...)`, or a line of the protocol crate's
+  // `method!`: `pub Name("a.b"): Params => Result`.
+  const DEFINED = /(?:const NAME: &'static str =|\bmethod!\(\s*\w+,|^\s*(?:method!\()?pub \w+\((?="[^"\n]*"\): ))\s*"([a-z_]+\.[A-Za-z0-9_.]+)"/gm;
   const known = new Set(
     ["crates/imperium-protocol/src/", "crates/imperium-core/src/"]
       .flatMap((dir) => sources(dir, /\.rs$/))
