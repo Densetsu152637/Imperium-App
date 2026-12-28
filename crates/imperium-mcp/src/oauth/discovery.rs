@@ -60,6 +60,25 @@ pub fn parse_challenge(header: &str) -> Challenge {
     challenge
 }
 
+/// The most of a server's scope text that is shown or asked for.
+const MAX_SCOPE: usize = 500;
+
+/// A server's scope text as plain text: no control characters, at most [`MAX_SCOPE`] characters,
+/// ending at a whole scope where it can.
+pub(crate) fn shown_scope(text: &str) -> String {
+    let mut plain = text
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !c.is_control());
+    let mut shown: String = plain.by_ref().take(MAX_SCOPE).collect();
+    if plain.next().is_some_and(|next| next != ' ')
+        && let Some((whole, _)) = shown.rsplit_once(' ')
+    {
+        shown = whole.to_string();
+    }
+    shown.trim().to_string()
+}
+
 // ---- discovery ----
 
 pub(super) struct Endpoints {
