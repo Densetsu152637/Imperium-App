@@ -160,6 +160,7 @@ use imperium_protocol::workspaces::{
 };
 
 mod access;
+pub(crate) use access::not_built;
 mod agent_files;
 #[cfg(test)]
 mod caller_key_tests;
@@ -187,6 +188,7 @@ mod lookup;
 mod media;
 mod memory;
 mod models;
+mod packs;
 mod pets;
 mod phone_gate;
 mod policy;
@@ -517,6 +519,7 @@ impl Connection {
             imperium_protocol::methods::RESOURCES_CHANGED => self.watches_resources(),
             imperium_protocol::methods::MODEL_BENCH_PROGRESS => self.allowed.is_none(),
             imperium_protocol::methods::MODEL_TUNE_PROGRESS => self.allowed.is_none(),
+            imperium_protocol::methods::RUNTIME_VLLM_PROGRESS => self.allowed.is_none(),
             // Suggestions, reasons and sources are the user's own business, not a phone's.
             imperium_protocol::initiative::INITIATIVE_CHANGED => self.allowed.is_none(),
             // An older client cannot parse the kinds added after it.
@@ -686,6 +689,9 @@ impl Connection {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_models(&mut c) {
+            return outcome;
+        }
+        if let Some(outcome) = self.dispatch_packs(&mut c) {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_local_search(&mut c) {

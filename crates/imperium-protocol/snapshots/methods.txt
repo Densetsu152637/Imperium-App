@@ -181,6 +181,11 @@ method mods.list
 method mods.load_trusted
 method notices.list
 method notices.mark_read
+method packs.accept
+method packs.check
+method packs.diff
+method packs.list
+method packs.reject
 method permissions.add_rule
 method permissions.approve_block
 method permissions.blocks
@@ -243,6 +248,9 @@ method runtime.set_server
 method runtime.status
 method runtime.update
 method runtime.update_external
+method runtime.vllm_remove
+method runtime.vllm_setup
+method runtime.vllm_status
 method runtime.whisper_install
 method runtime.whisper_status
 method runtime.whisper_update
@@ -379,6 +387,7 @@ notification pull_requests.changed
 notification resource.limited
 notification runtime.install_progress
 notification runtime.update_progress
+notification runtime.vllm_progress
 notification schedule.event
 notification session.checkpoint
 notification session.created

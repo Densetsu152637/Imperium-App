@@ -10,7 +10,7 @@ import { WebSocketTransport, type SocketFactory } from "./webSocketTransport.ts"
  * The protocol version this client speaks: `PROTOCOL_VERSION` of crates/imperium-protocol, which a
  * test holds it to. The daemon withholds notifications newer than the version it is told.
  */
-export const PROTOCOL_VERSION = { major: 0, minor: 131 } as const;
+export const PROTOCOL_VERSION = { major: 0, minor: 132 } as const;
 
 export type ClientOptions = {
   /** Named to the daemon in the handshake, such as `imperium-desktop`. */
