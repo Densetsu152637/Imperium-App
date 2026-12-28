@@ -13,13 +13,25 @@ description = "Web search and fetch tools for Imperium agents"
 test-support = []
 
 [dependencies]
+# Reading another browser's cookies (browser/import.rs): the AES-CBC form of Chromium's sealed
+# values, and the base64 of its Windows key.
+aes = "0.8.4"
+base64 = "0.22.1"
+cbc = "0.1.2"
 futures-util = "0.3.34"
 getrandom = "0.4.3"
 imperium-api = { version = "0.2.0", path = "../imperium-api" }
+# The user-only folder for a private copy of a cookie database (browser/import.rs, Windows).
+imperium-ipc = { version = "0.2.0", path = "../imperium-ipc" }
 imperium-policy = { version = "0.2.0", path = "../imperium-policy" }
 imperium-tools = { version = "0.2.0", path = "../imperium-tools" }
 imperium-protocol = { version = "0.2.0", path = "../imperium-protocol" }
+# The static Public Suffix List: which sites cookies may be imported for.
+psl = "2"
 reqwest = { version = "0.13.5", features = ["json", "query"] }
+# PBKDF2, AES-GCM and SHA-256 for browser/import.rs.
+ring = "0.17.14"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 same-file = "1.0.6"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -27,22 +39,35 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "time", "process", "sync", "macros", "net", "io-util", "fs"] }
 url = "2.5.8"
 tracing = "0.1.44"
+zeroize = "1.9.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Chromium's "Safe Storage" password, through the Keychain's own prompt (browser/import/keys.rs).
+keyring = { version = "3.6.3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Chromium's password in the Secret Service, unlocked only through the service's own prompt
+# (browser/import/keys.rs). Already locked: keyring's Linux backend.
+dbus-secret-service = { version = "4.1.0", features = ["crypto-rust"] }
 
 [target.'cfg(unix)'.dependencies]
 # The browser's debugging pipe at fds 3 and 4 in the child (launch.rs).
 libc = "0.2.191"
 
 [target.'cfg(windows)'.dependencies]
-# The browser's launch with only its pipe handles inherited (launch.rs).
+# The browser's launch with only its pipe handles inherited (launch.rs), and DPAPI for another
+# browser's cookie key (browser/import/keys.rs).
 windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }
 
-# Starting the browser with its debugging pipe needs a few C and Win32 calls, which are unsafe.
-# Only `launch.rs` opts in (`#[allow(unsafe_code)]`); the rest of the crate denies it.
+# Starting the browser with its debugging pipe needs a few C and Win32 calls, which are unsafe, and
+# so does opening another browser's cookie key with DPAPI. Only `launch.rs` and
+# `browser/import/keys.rs` opt in (`#[allow(unsafe_code)]`); the rest of the crate denies it.
 [lints.rust]
 unsafe_code = "deny"
 
