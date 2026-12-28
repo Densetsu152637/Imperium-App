@@ -50,6 +50,7 @@ test("five requests are counted, listed and settled by keyboard", async ({ page,
   const words = requests.getByRole("textbox", { name: "Change the words of the request" });
   await words.fill("point three, again");
   await words.press("Enter");
+  await expect(row("point three, again").getByRole("button", { name: "Mark request done" })).toBeFocused();
   await expect(requests.getByRole("status")).toHaveText("Changed: point three, again");
 
   const add = requests.getByRole("textbox", { name: "Add a request" });

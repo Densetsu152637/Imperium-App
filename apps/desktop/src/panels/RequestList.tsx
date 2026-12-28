@@ -61,7 +61,7 @@ export function RequestList({ sessionId, client, revision }: { sessionId: string
     focusNext.current = null;
     const row = root.current?.querySelector(`[data-request="${id}"]`);
     (row ?? root.current)?.querySelector<HTMLButtonElement>("button")?.focus();
-  }, [items]);
+  }, [items, editing]);
 
   const summary = requestSummary(items);
   if (summary === null) return null;
@@ -117,9 +117,13 @@ export function RequestList({ sessionId, client, revision }: { sessionId: string
                     value={editing.words}
                     onChange={(event) => setEditing({ id: item.id, words: event.target.value })}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") save();
+                      if (event.key === "Enter") {
+                        focusNext.current = item.id;
+                        save();
+                      }
                       if (event.key === "Escape") {
                         event.stopPropagation();
+                        focusNext.current = item.id;
                         setEditing(null);
                       }
                     }}
