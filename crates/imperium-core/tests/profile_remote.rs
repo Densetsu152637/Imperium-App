@@ -284,7 +284,9 @@ async fn a_profile_lifts_no_tool_limit_and_a_phones_native_is_no_profile() {
         .collect();
     assert_eq!(names, ["reader"], "{listed}");
 
-    let reader = create(&mut phone, "reader").await.expect("within the limit");
+    let reader = create(&mut phone, "reader")
+        .await
+        .expect("within the limit");
     let id = reader["session_id"].as_str().unwrap().to_owned();
     let session = row(&mut phone, &id).await;
     assert_eq!(session["harness"]["profile"], "reader", "{session}");
