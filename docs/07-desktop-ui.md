@@ -1886,6 +1886,10 @@ A row at its default says "Default: <value>"; a changed row has a labelled **Res
   returns, by name, with the default marked, local ones labelled, and None. *Default profile*
   (`harness.select`) is a select of the Ratio profiles that can run a session, as the new-session
   picker lists them.
+  Under the Workflow rows, *Workflow packs from outside* lists each pack source with its pinned
+  version and **Check for update**; a waiting update is reviewed there (loosening findings, notes,
+  then each file's diff, all as plain text) and accepted or rejected, see
+  [pack updates](08-agent-policy.md#pack-updates).
   Long panes group their rows under sub-headings by key prefix (`src/settings/configGroups.ts`:
   Agents has *Agent loop*, *Context*, *Ratio profiles*, *Small-model aids*, *Escalation* and
   *Resource limits*; Models has *Models*, *Routing*, *llama.cpp*, *vLLM*, *Princeps runtime*,
