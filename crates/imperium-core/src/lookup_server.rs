@@ -11,14 +11,17 @@ use imperium_mcp::{BUILTIN_LOOKUP, Launch, ServerSpec};
 use imperium_protocol::methods::McpBuiltinState;
 use imperium_tools::CapClass;
 
-use crate::lookup_packs::{self, LOCK, Lock, ServedPack};
+use crate::lookup_packs::{self, Hashed, LOCK, Lock, ServedPack, Stamp};
 
 /// The memory limit handed to the confinement when the setting is `auto`.
 const MEMORY_MIB: u32 = 1024;
 
+/// What this daemon has hashed since it started.
+static HASHED: Hashed = Hashed::new();
+
 /// What the machine offers: an installed pack list, or why the server cannot run here.
 fn ready(data_dir: &Path, lock: &Lock) -> Result<Vec<ServedPack>, (McpBuiltinState, String)> {
-    let packs = lookup_packs::served(data_dir, lock, false, SystemTime::now());
+    let packs = lookup_packs::served(data_dir, lock, &HASHED, SystemTime::now());
     if packs.is_empty() {
         return Err((
             McpBuiltinState::NoPacks,
@@ -58,15 +61,16 @@ fn reserve(specs: &mut Vec<ServerSpec>, notices: &mut Vec<String>) {
     }
 }
 
-/// Hashes, here, each pack whose marker no longer vouches for it. The daemon holds the hash, so
-/// a pack swapped together with its sidecar is refused.
-fn verified(data_dir: &Path, packs: Vec<ServedPack>, notices: &mut Vec<String>) -> Vec<ServedPack> {
+/// Hashes, here, each pack this run has not yet checked, against the hash of the compiled lock,
+/// and records the ones that have it.
+fn verified(hashed: &Hashed, packs: Vec<ServedPack>, notices: &mut Vec<String>) -> Vec<ServedPack> {
     packs
         .into_iter()
         .filter(|pack| {
             let Some(expected) = &pack.sha256 else {
                 return true;
             };
+            let stamp = Stamp::of(&pack.path);
             let matches =
                 sha256_file(&pack.path).is_ok_and(|found| found.eq_ignore_ascii_case(expected));
             if !matches {
@@ -75,10 +79,8 @@ fn verified(data_dir: &Path, packs: Vec<ServedPack>, notices: &mut Vec<String>) 
                      and install it again",
                     pack.name
                 ));
-            } else if let Err(why) =
-                lookup_packs::mark_verified(data_dir, &pack.name, SystemTime::now())
-            {
-                tracing::warn!("lookup pack {}: {why}", pack.name);
+            } else if let Some(stamp) = stamp {
+                hashed.record(&pack.path, stamp, expected, SystemTime::now());
             }
             matches
         })
@@ -136,7 +138,7 @@ pub(crate) fn add(
         .and_then(|packs| {
             let program = std::env::current_exe()
                 .map_err(|error| format!("Imperium cannot find its own program: {error}"))?;
-            Ok((program, verified(data_dir, packs, notices)))
+            Ok((program, verified(&HASHED, packs, notices)))
         });
     match started {
         Ok((program, packs)) if !packs.is_empty() => {
@@ -208,7 +210,7 @@ mod tests {
             sha256: Some("0".repeat(64)),
         };
         let mut notices = Vec::new();
-        assert!(verified(home.path(), vec![pack.clone()], &mut notices).is_empty());
+        assert!(verified(&Hashed::new(), vec![pack.clone()], &mut notices).is_empty());
         assert_eq!(notices.len(), 1);
         let built = spec("core", home.path(), 512, &[pack]);
         assert_eq!(built.cap_class, Some(CapClass::Lookup));
@@ -217,5 +219,62 @@ mod tests {
         };
         assert_eq!(args[..5], ["confine", "--profile", "lookup", "--", "512"]);
         assert!(args.contains(&"--sha256".to_owned()));
+    }
+
+    /// A data folder whose installed pack holds `bytes`, with a marker in `state.json` that
+    /// fits the file, and a lock that pins the hash of `pinned`.
+    fn home(bytes: &[u8], pinned: &[u8]) -> (tempfile::TempDir, Lock) {
+        let home = tempfile::tempdir().expect("a temporary folder");
+        let folder = home.path().join("lookup").join("packs").join("core");
+        std::fs::create_dir_all(folder.join("1")).expect("a folder");
+        let path = folder.join("1").join("pack.db");
+        std::fs::write(&path, pinned).expect("the pinned bytes");
+        let pinned = sha256_file(&path).expect("a hash");
+        std::fs::write(&path, bytes).expect("a pack");
+        let found = sha256_file(&path).expect("a hash");
+        let meta = std::fs::metadata(&path).expect("the pack");
+        let seconds = |time: SystemTime| {
+            time.duration_since(SystemTime::UNIX_EPOCH)
+                .expect("a time")
+                .as_secs()
+        };
+        let state = format!(
+            "{{\"packs\":{{\"core\":{{\"version\":\"1\",\"sha256\":\"{found}\",\"size\":{},\
+             \"modified\":{},\"hashed_at\":{}}}}},\"removed\":[]}}",
+            meta.len(),
+            seconds(meta.modified().expect("a time")),
+            seconds(SystemTime::now()),
+        );
+        std::fs::write(home.path().join("lookup").join("state.json"), state).expect("a marker");
+        let lock = Lock::parse(&format!(
+            "schema = 1\n[[pack]]\nname = \"core\"\nversion = \"1\"\ntier = \"core\"\n\
+             licence = \"MIT\"\nattribution = \"a\"\nshare_alike = false\n\
+             [pack.release]\nstate = \"built\"\nsha256 = \"{pinned}\"\n"
+        ))
+        .expect("a lock");
+        (home, lock)
+    }
+
+    #[test]
+    fn a_pack_and_marker_swapped_together_are_left_out_with_a_notice() {
+        let (home, lock) = home(b"swapped", b"genuine");
+        let hashed = Hashed::new();
+        let served = || lookup_packs::served(home.path(), &lock, &hashed, SystemTime::now());
+        let mut notices = Vec::new();
+        assert!(verified(&hashed, served(), &mut notices).is_empty());
+        assert_eq!(notices.len(), 1);
+        assert!(served()[0].sha256.is_some());
+    }
+
+    #[test]
+    fn a_pack_this_run_has_hashed_is_not_hashed_again() {
+        let (home, lock) = home(b"genuine", b"genuine");
+        let hashed = Hashed::new();
+        let served = || lookup_packs::served(home.path(), &lock, &hashed, SystemTime::now());
+        assert!(served()[0].sha256.is_some());
+        let mut notices = Vec::new();
+        assert_eq!(verified(&hashed, served(), &mut notices).len(), 1);
+        assert!(notices.is_empty());
+        assert_eq!(served()[0].sha256, None);
     }
 }

@@ -2,7 +2,8 @@
 //! file compiled into this build. Nothing here runs by itself: an install is a user's own call.
 //!
 //! The daemon's marker of each installed pack (hash, size, modification time, last full hash)
-//! is kept in `<data>/lookup/state.json`, not beside the pack.
+//! is kept in `<data>/lookup/state.json`, not beside the pack. The hash a served pack must have
+//! comes from the compiled lock, and only [`Hashed`], which lives in memory, lets it be skipped.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -236,8 +237,70 @@ pub fn view(data_dir: &Path, lock: &Lock) -> LookupPacksResult {
     }
 }
 
-/// An installed pack to hand to the reference server, with the hash it must check when the
-/// marker no longer vouches for the file, after an update, or after seven days.
+/// A file's size and modification time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    size: u64,
+    modified: SystemTime,
+}
+
+impl Stamp {
+    pub fn of(path: &Path) -> Option<Stamp> {
+        let meta = fs::metadata(path).ok()?;
+        Some(Stamp {
+            size: meta.len(),
+            modified: meta.modified().ok()?,
+        })
+    }
+}
+
+/// The pack files this run of the program has hashed itself. A new process starts empty.
+#[derive(Debug, Default)]
+pub struct Hashed(Mutex<BTreeMap<PathBuf, Seen>>);
+
+#[derive(Debug)]
+struct Seen {
+    stamp: Stamp,
+    sha256: String,
+    at: SystemTime,
+}
+
+impl Hashed {
+    pub const fn new() -> Self {
+        Hashed(Mutex::new(BTreeMap::new()))
+    }
+
+    /// Records that the file at `path` had `sha256`. `stamp` is taken before the file is read,
+    /// so a change made during the read is seen.
+    pub fn record(&self, path: &Path, stamp: Stamp, sha256: &str, now: SystemTime) {
+        let seen = Seen {
+            stamp,
+            sha256: sha256.to_ascii_lowercase(),
+            at: now,
+        };
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(path.to_owned(), seen);
+    }
+
+    /// True while the file still has the size and time it had when it was found to have
+    /// `sha256`, less than seven days ago.
+    fn vouches(&self, path: &Path, sha256: &str, now: SystemTime) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(path)
+            .is_some_and(|seen| {
+                Stamp::of(path) == Some(seen.stamp)
+                    && seen.sha256.eq_ignore_ascii_case(sha256)
+                    && !rehash_due(seen.at, now)
+            })
+    }
+}
+
+/// An installed pack to hand to the reference server, with the lock's hash of it unless this
+/// run has already checked the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServedPack {
     pub name: String,
@@ -246,45 +309,22 @@ pub struct ServedPack {
 }
 
 /// The enabled packs: the installed core ones (no setting names others yet).
-pub fn served(
-    data_dir: &Path,
-    lock: &Lock,
-    after_update: bool,
-    now: SystemTime,
-) -> Vec<ServedPack> {
+pub fn served(data_dir: &Path, lock: &Lock, hashed: &Hashed, now: SystemTime) -> Vec<ServedPack> {
     let state = state(data_dir);
     lock.pack
         .iter()
         .filter(|entry| entry.core() && installed(data_dir, &state, entry))
-        .filter_map(|entry| {
-            let marker = state.packs.get(&entry.name)?;
+        .map(|entry| {
             let path = pack_dir(data_dir, &entry.name, &entry.version).join(PACK_FILE);
-            let hashed = UNIX_EPOCH + Duration::from_secs(marker.hashed_at);
-            let check = after_update
-                || stat(&path) != Some((marker.size, marker.modified))
-                || rehash_due(hashed, now);
-            Some(ServedPack {
+            let expected = &entry.release.sha256;
+            let check = !hashed.vouches(&path, expected, now);
+            ServedPack {
                 name: entry.name.clone(),
-                sha256: check.then(|| marker.sha256.clone()),
+                sha256: check.then(|| expected.to_ascii_lowercase()),
                 path,
-            })
+            }
         })
         .collect()
-}
-
-/// Records that the server accepted the hash of `name`.
-pub fn mark_verified(data_dir: &Path, name: &str, now: SystemTime) -> Result<(), String> {
-    let _one = CHANGES
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut state = state(data_dir);
-    let Some(marker) = state.packs.get_mut(name) else {
-        return Ok(());
-    };
-    let path = pack_dir(data_dir, name, &marker.version).join(PACK_FILE);
-    let (size, modified) = stat(&path).ok_or("the pack is gone")?;
-    (marker.size, marker.modified, marker.hashed_at) = (size, modified, seconds(now));
-    save(data_dir, &state)
 }
 
 /// Removes packs. A removed core pack is remembered and not fetched again unasked.
