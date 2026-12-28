@@ -2625,6 +2625,7 @@ Commands:
   status  Show the computers this one sends work to: whether each is connected, and what it reports
   revoke  Take back a pairing: both directions, or the one named with --right
   worker  Worker mode: whether this computer answers the paired ones that may send it work
+  relay   Pooling through the relay: whether paired computers reach each other when they are not on one network
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2637,7 +2638,7 @@ Options:
 ===== imperium pool pair =====
 Without a code: show one, on the computer that will take work, and wait for it to be used. With the code: enter it, on the computer that will send work.
 
-A pairing goes one way. For the other direction, pair again the other way round. Both computers must be on the same local network.
+A pairing goes one way. For the other direction, pair again the other way round. Both computers must be on the same local network, unless both turned pooling through the relay on (`imperium pool relay on`).
 
 Usage: imperium pool pair [OPTIONS] [CODE]
 
@@ -2829,6 +2830,91 @@ Print this message or the help of the given subcommand(s)
 
 Usage: imperium pool worker help help
 
+===== imperium pool relay =====
+Pooling through the relay: whether paired computers reach each other when they are not on one network
+
+Usage: imperium pool relay [OPTIONS] <COMMAND>
+
+Commands:
+  on      Let this computer pool through the relay. Off until you run this
+  off     Stop: relayed channels close at once and the local network keeps working
+  status  Show whether pooling through the relay is on
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool relay on =====
+Let this computer pool through the relay. Off until you run this
+
+Usage: imperium pool relay on [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool relay off =====
+Stop: relayed channels close at once and the local network keeps working
+
+Usage: imperium pool relay off [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool relay status =====
+Show whether pooling through the relay is on
+
+Usage: imperium pool relay status [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool relay help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium pool relay help [COMMAND]
+
+Commands:
+  on      Let this computer pool through the relay. Off until you run this
+  off     Stop: relayed channels close at once and the local network keeps working
+  status  Show whether pooling through the relay is on
+  help    Print this message or the help of the given subcommand(s)
+
+===== imperium pool relay help on =====
+Let this computer pool through the relay. Off until you run this
+
+Usage: imperium pool relay help on
+
+===== imperium pool relay help off =====
+Stop: relayed channels close at once and the local network keeps working
+
+Usage: imperium pool relay help off
+
+===== imperium pool relay help status =====
+Show whether pooling through the relay is on
+
+Usage: imperium pool relay help status
+
+===== imperium pool relay help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium pool relay help help
+
 ===== imperium pool help =====
 Print this message or the help of the given subcommand(s)
 
@@ -2840,6 +2926,7 @@ Commands:
   status  Show the computers this one sends work to: whether each is connected, and what it reports
   revoke  Take back a pairing: both directions, or the one named with --right
   worker  Worker mode: whether this computer answers the paired ones that may send it work
+  relay   Pooling through the relay: whether paired computers reach each other when they are not on one network
   help    Print this message or the help of the given subcommand(s)
 
 ===== imperium pool help pair =====
@@ -2898,6 +2985,31 @@ Usage: imperium pool help worker resume
 Show whether worker mode is on and whether this computer takes work now
 
 Usage: imperium pool help worker status
+
+===== imperium pool help relay =====
+Pooling through the relay: whether paired computers reach each other when they are not on one network
+
+Usage: imperium pool help relay [COMMAND]
+
+Commands:
+  on      Let this computer pool through the relay. Off until you run this
+  off     Stop: relayed channels close at once and the local network keeps working
+  status  Show whether pooling through the relay is on
+
+===== imperium pool help relay on =====
+Let this computer pool through the relay. Off until you run this
+
+Usage: imperium pool help relay on
+
+===== imperium pool help relay off =====
+Stop: relayed channels close at once and the local network keeps working
+
+Usage: imperium pool help relay off
+
+===== imperium pool help relay status =====
+Show whether pooling through the relay is on
+
+Usage: imperium pool help relay status
 
 ===== imperium pool help help =====
 Print this message or the help of the given subcommand(s)

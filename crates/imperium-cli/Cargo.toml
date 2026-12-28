@@ -66,9 +66,10 @@ workspace = true
 # `ws` for the old daemon a test stands up (imperium-core turns it on in this build anyway).
 axum = { version = "0.8.9", features = ["ws"] }
 imperium-cli = { path = ".", features = ["pool"] }
-imperium-core = { path = "../imperium-core", features = ["testing"] }
+imperium-core = { path = "../imperium-core", features = ["testing", "test-hooks", "pool", "pool-relay"] }
 imperium-github = { path = "../imperium-github", features = ["test-host"] }
 imperium-github-fake = { path = "../imperium-github-fake" }
 imperium-ipc = { path = "../imperium-ipc" }
+imperium-relay-fake = { path = "../imperium-relay-fake" }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time"] }

@@ -2,8 +2,9 @@
 //! paired computers carried by the relay link when they are not on one network. The relay carries
 //! Noise frames only; addresses travel inside them.
 //!
-//! Nothing here runs until [`super::Pool::set_relay`] turned it on. No RPC, setting or file does
-//! that yet, so no agent, mod, phone or `config.toml` edit can. The side that takes work also needs
+//! Nothing here runs until the user turned it on with `pool.relay.set`, a call only the user's
+//! own command or app may make. The switch is kept in the signed `remote/state.json`, so no
+//! setting, environment variable or edited file turns it on. The side that takes work also needs
 //! remote access on (`remote.enable`), whose link it shares; the side that sends it connects to
 //! `/v1/computer` with its own Cloud device key.
 
@@ -16,7 +17,8 @@ use std::time::{Duration, Instant};
 use futures_util::{SinkExt, StreamExt};
 use imperium_api::encoding::hex;
 use imperium_config::PoolCountsAsLocal;
-use imperium_protocol::methods::PoolRight;
+use imperium_protocol::jsonrpc::ErrorObject;
+use imperium_protocol::methods::{PoolRelayState, PoolRight};
 use imperium_remote_proto::control::{Connect, Control, LinkMessage};
 use imperium_remote_proto::frame::{CREDIT_WINDOW, CloseReason, RelayMessage};
 use imperium_remote_proto::keys::{
@@ -93,9 +95,9 @@ pub(super) struct State {
 }
 
 impl State {
-    pub(super) fn new(dir: &Path) -> Self {
+    pub(super) fn new(dir: &Path, on: bool) -> Self {
         State {
-            on: AtomicBool::new(false),
+            on: AtomicBool::new(on),
             capped: AtomicBool::new(false),
             records: dir.join("relay.json"),
             writing: Mutex::new(()),
@@ -130,13 +132,38 @@ impl State {
 }
 
 impl Pool {
-    /// The user's switch for pooling through the relay. Off after every start.
+    /// Turns the relay on or off in this process only; what a restart reads is written by
+    /// [`switch`].
     pub fn set_relay(&self, on: bool) {
+        let _ = self.turn_relay(on);
+    }
+
+    /// As [`Self::set_relay`]; the computers this one sends work to whose relayed channel it
+    /// ended.
+    fn turn_relay(&self, on: bool) -> Vec<String> {
         self.relay.on.store(on, Ordering::SeqCst);
-        if !on {
-            let relayed = std::mem::take(&mut *lock(&self.relay.channels));
-            // Dropping a channel's `close` ends it.
-            lock(&self.channels).retain(|channel| !relayed.contains(&channel.number));
+        if on {
+            return Vec::new();
+        }
+        // The list of channels is held first, as where a channel is opened, so none slips in.
+        let mut channels = lock(&self.channels);
+        let relayed = std::mem::take(&mut *lock(&self.relay.channels));
+        let ended = channels
+            .iter()
+            .filter(|channel| channel.right == PoolRight::Uses)
+            .filter(|channel| relayed.contains(&channel.number))
+            .map(|channel| channel.peer.clone())
+            .collect();
+        // Dropping a channel's `close` ends it.
+        channels.retain(|channel| !relayed.contains(&channel.number));
+        ended
+    }
+
+    /// A relayed channel that was not listed because the relay is off. A computer this one sends
+    /// work to is looked for on the local network, as the switch does for the channels it ends.
+    pub(super) fn dropped_relayed(self: &Arc<Self>, peer: &str, right: PoolRight) {
+        if right == PoolRight::Uses {
+            client::keep(self, peer.to_string());
         }
     }
 
@@ -164,10 +191,37 @@ impl Pool {
         setting == PoolCountsAsLocal::Lan && !self.over_relay(peer, PoolRight::Uses)
     }
 
+    pub(super) fn is_relayed(&self, number: u64) -> bool {
+        lock(&self.relay.channels).contains(&number)
+    }
+
     /// Remembers that the channel `number` runs over the relay.
     pub(super) fn mark_relayed(&self, number: u64) {
         lock(&self.relay.channels).insert(number);
     }
+}
+
+/// What `pool.relay.status` answers.
+pub(crate) fn state_of(daemon: &DaemonState, pool: &Pool) -> PoolRelayState {
+    PoolRelayState {
+        on: pool.relay_on(),
+        remote_access: crate::remote::enabled(daemon),
+        capped: pool.relay_capped(),
+    }
+}
+
+/// `pool.relay.set`, whose caller the gate already admitted. Turning it off ends the relayed
+/// channels at once; a computer it sends work to is then looked for on the local network.
+pub(crate) fn switch(
+    daemon: &DaemonState,
+    pool: &Arc<Pool>,
+    on: bool,
+) -> Result<PoolRelayState, ErrorObject> {
+    let ended = crate::remote::set_pool_relay(daemon, on, |on| pool.turn_relay(on))?;
+    for id in ended {
+        client::keep(pool, id);
+    }
+    Ok(state_of(daemon, pool))
 }
 
 /// The relay part of a code numbered `number`; `None` while the relay is off.
@@ -690,5 +744,40 @@ mod against_the_fake_relay {
 
         sender_pool.set_relay(false);
         assert!(!sender_pool.over_relay(&peer.id, PoolRight::Uses));
+    }
+
+    #[tokio::test]
+    async fn a_relayed_channel_the_switch_drops_is_looked_for_on_the_local_network() {
+        let relay = FakeRelay::new("relay.test");
+        relay.add_account(DEVICE_KEY);
+        relay.set_now(crate::remote::now());
+        let server = Server::start(relay.clone()).await.unwrap();
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let worker = daemon(a.path(), &server.daemon_url());
+        let sender = daemon(b.path(), &server.daemon_url());
+        let store = worker.secrets().as_ref();
+        crate::remote::relay_key(store, true).unwrap();
+        crate::remote::write_state(worker.data_dir(), store, true, "relay.test").unwrap();
+        crate::remote::link::start(&worker);
+        let (worker_pool, sender_pool) = (
+            crate::pool::of(&worker).unwrap(),
+            crate::pool::of(&sender).unwrap(),
+        );
+        worker_pool.set_relay(true);
+        sender_pool.set_relay(true);
+        let code = code_from(&worker).await;
+        // The daemon registers on its own.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let id = crate::pool::accept(&sender, &code).await.unwrap().id;
+
+        // Reached through the relay, and the switch goes off before the channel is kept.
+        let peer = sender_pool.peers.with(&id, PoolRight::Uses).unwrap();
+        let link = reach(&sender_pool, &peer).await.unwrap();
+        sender_pool.set_relay(false);
+        assert!(!lock(&sender_pool.reaching).contains(&id));
+        keep_relayed(&sender_pool, peer, link);
+
+        assert!(!sender_pool.over_relay(&id, PoolRight::Uses));
+        assert!(lock(&sender_pool.reaching).contains(&id));
     }
 }

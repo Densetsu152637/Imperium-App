@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
-use imperium_protocol::methods::{PoolRight, PoolWorker, PoolWorkerReport, PoolWorkerState};
+use imperium_protocol::methods::{
+    PoolPath, PoolRight, PoolWorker, PoolWorkerReport, PoolWorkerState,
+};
 use tokio::time::Instant;
 
 use super::channel::{BEAT, End, News};
@@ -87,10 +89,11 @@ impl Pool {
             .into_iter()
             .filter(|peer| peer.uses)
             .map(|peer| {
-                let live = channels
+                let channel = channels
                     .iter()
-                    .find(|channel| channel.peer == peer.id && channel.right == PoolRight::Uses)
-                    .map(|channel| &channel.live);
+                    .find(|channel| channel.peer == peer.id && channel.right == PoolRight::Uses);
+                let path = channel.map(|channel| self.path_of(channel.number));
+                let live = channel.map(|channel| &channel.live);
                 let seen = seen.get(&peer.id);
                 let state = if live.is_some() {
                     PoolWorkerState::Connected
@@ -110,10 +113,21 @@ impl Pool {
                     report: live.and_then(|live| live.report.clone()),
                     id: peer.id,
                     name: peer.name,
-                    path: None,
+                    path,
                 }
             })
             .collect()
+    }
+
+    /// The way the channel `number` runs. Called with the list of channels held.
+    fn path_of(&self, number: u64) -> PoolPath {
+        #[cfg(feature = "pool-relay")]
+        if self.is_relayed(number) {
+            return PoolPath::Relay;
+        }
+        #[cfg(not(feature = "pool-relay"))]
+        let _ = number;
+        PoolPath::Lan
     }
 
     /// Notes what came over the channel `number`, on which `peer` holds `right` here. Whether it

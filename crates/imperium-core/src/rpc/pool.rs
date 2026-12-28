@@ -37,6 +37,31 @@ fn address(listen: Option<String>) -> Result<Option<SocketAddr>, ErrorObject> {
         })
 }
 
+/// The relay switch and its state; `None` when the pool was built without the relay.
+fn relay_state(state: &DaemonState, pool: &pool::Pool) -> Option<PoolRelayState> {
+    #[cfg(feature = "pool-relay")]
+    if pool.relay_in_this_build() {
+        return Some(pool::relay::state_of(state, pool));
+    }
+    #[cfg(not(feature = "pool-relay"))]
+    let _ = (state, pool);
+    None
+}
+
+fn set_relay(
+    state: &DaemonState,
+    pool: &Arc<pool::Pool>,
+    on: bool,
+) -> Result<PoolRelayState, ErrorObject> {
+    #[cfg(feature = "pool-relay")]
+    if pool.relay_in_this_build() {
+        return pool::relay::switch(state, pool, on);
+    }
+    #[cfg(not(feature = "pool-relay"))]
+    let _ = (state, pool, on);
+    Err(not_built(PoolRelaySet::NAME))
+}
+
 impl Connection {
     /// The `pool.*` methods: `None` for any other. Each says who may send work to this machine or
     /// take it from here, or lists that, so each is the user's own call ([`Self::user_only`]).
@@ -85,7 +110,7 @@ impl Connection {
                 let pool = pool::of(&state).map_err(refused)?;
                 Ok(PoolStatusResult {
                     workers: pool.workers(),
-                    relay: None,
+                    relay: relay_state(&state, &pool),
                 })
             }),
             PoolRevoke::NAME => call_later::<PoolRevoke, _>(c.params.take(), c.later, |params| {
@@ -141,15 +166,18 @@ impl Connection {
                     })?;
                 Ok(PoolAuditResult { entries })
             }),
-            // The relay switch is not built yet.
-            PoolRelaySet::NAME => call::<PoolRelaySet>(c.params.take(), |_: PoolRelaySetParams| {
-                self.user_only("turn the pool's relay on or off")?;
-                Err::<PoolRelayState, _>(not_built(PoolRelaySet::NAME))
-            }),
+            PoolRelaySet::NAME => {
+                call::<PoolRelaySet>(c.params.take(), |params: PoolRelaySetParams| {
+                    self.user_only("turn the pool's relay on or off")?;
+                    let pool = pool::of(&state).map_err(refused)?;
+                    set_relay(&state, &pool, params.on)
+                })
+            }
             PoolRelayStatus::NAME => {
                 call::<PoolRelayStatus>(c.params.take(), |_: PoolRelayStatusParams| {
                     self.user_only("see the pool's relay switch")?;
-                    Err::<PoolRelayState, _>(not_built(PoolRelayStatus::NAME))
+                    let pool = pool::of(&state).map_err(refused)?;
+                    relay_state(&state, &pool).ok_or_else(|| not_built(PoolRelayStatus::NAME))
                 })
             }
             // Nothing queues a preview yet, so none waits and there is none to answer.
@@ -185,9 +213,11 @@ mod tests {
     }
 
     #[test]
-    fn the_relay_calls_say_the_user_that_they_are_not_built() {
+    fn the_relay_calls_are_not_available_with_the_relay_left_out() {
         let home = tempfile::tempdir().unwrap();
-        let mut connection = Connection::new(daemon(home.path())).as_desktop_app_for_tests();
+        let state = daemon(home.path());
+        pool::of(&state).unwrap().leave_out_the_relay();
+        let mut connection = Connection::new(Arc::clone(&state)).as_desktop_app_for_tests();
         let mut send = |id: i64, method: &str, params: Value| {
             let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
             connection
@@ -217,6 +247,11 @@ mod tests {
                 format!("{method} is not available in this build")
             );
         }
+        let Outcome::Success(status) = send(3, PoolStatus::NAME, json!({})) else {
+            panic!("pool.status was refused");
+        };
+        assert!(status.get("relay").is_none(), "{status}");
+        assert!(!state.data_dir().join("remote").exists());
     }
 
     #[test]
