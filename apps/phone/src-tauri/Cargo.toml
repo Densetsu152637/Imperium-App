@@ -37,14 +37,14 @@ tauri-plugin-opener = "2"
 # Posted from Rust only. Its injected script asks whether that is allowed, and the page may do no more.
 tauri-plugin-notification = "2"
 # Reads the pairing QR code; the page may only scan (capabilities/mobile.json).
-tauri-plugin-barcode-scanner = "=2.4.6"
+tauri-plugin-barcode-scanner = "=2.5.3"
 # The app lock's prompt. Called from Rust only: the page has no permission for it.
-tauri-plugin-biometric = "=2.3.3"
+tauri-plugin-biometric = "=2.5.0"
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
 # The background job calls into Rust through it (src/background.rs); the version wry uses.
-jni = "0.21"
+jni = "0.22"
 log = "0.4"
 
 [target.'cfg(target_os = "ios")'.dependencies]
