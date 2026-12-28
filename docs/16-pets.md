@@ -27,8 +27,9 @@ the metadata (with each pet's drawn animations and raw `pet.json`) and strips; b
 `pets.enabled` off (`pet.list` then has no `selected` or `state`, and `pet.strip` takes a
 `pet_id`, defaulting to the selected pet). Pets are found in `pets.folders`, `<config>/pets`, `~/.claude/pets`,
 and a `pets/` folder next to the daemon; Pixel Clawd ships in the repository's `pets/` with the
-Pixel Pets licence and notice. Not yet: the `look` glance, the `imperium` bindings, WASM
-behaviours loaded from a pet package (a mod's are implemented, below), scopes other than global, the floating overlay, `pet.install`/
+Pixel Pets licence and notice. With `pets.behaviours` on, the selected pet's own WebAssembly
+behaviour runs in the daemon ([below](#behaviours-of-pet-packages-implemented)).
+Not yet: the `look` glance, the `imperium` bindings, scopes other than global, the floating overlay, `pet.install`/
 `pet.select`, and the Codex importer.
 
 ## Compatibility
@@ -101,10 +102,10 @@ Pixel Pets ignores unknown top-level fields, so Imperium adds an optional `imper
 
 - **`bindings`** remap or add triggers for any hook or telemetry event, including custom
   animations (rows 22+).
-- **`behaviour`**: an optional sandboxed WASM module (no I/O beyond the pet API) for moods,
-  growth, or mini-interactions. Not built for pet packages: a pet package is not covered by a
-  mod's approval, so nothing binds its bytes to one. WASM behaviours are implemented for
-  mods ([WebAssembly behaviours](#webassembly-behaviours-implemented)).
+- **`behaviour`**: an optional sandboxed WASM module (no I/O beyond the pet API), a relative
+  file name inside the pet folder. It runs only with `pets.behaviours` on
+  ([Behaviours of pet packages](#behaviours-of-pet-packages-implemented)); mods ship their own
+  ([WebAssembly behaviours](#webassembly-behaviours-implemented)).
 - **`scope`**: `global` (one pet for everything, default), `project`, `session`, or `agent`
   (a small pet per agent in the agent tree).
 
@@ -164,6 +165,31 @@ of instructions per tick, is deterministic for a seed, and is stopped and report
 runs long or answers badly (the pet then roams the built-in way). The rules, the memory layout
 and why it runs in the webview are in
 [06](06-extensibility.md#webassembly-pet-behaviours-implemented).
+
+## Behaviours of pet packages (implemented)
+
+A pet package is not covered by a mod's approval, so its module runs only when the user turns
+`pets.behaviours` on (off by default; no agent may set it, and a command that would is asked
+about). It applies at the next daemon start and to the selected pet only. The daemon resolves
+`imperium.behaviour` inside the pet folder (links followed; `..` and absolute names refused),
+reads it once and runs those bytes, sandboxed in an interpreter with metered fuel.
+
+It is ticked once a second on a task of its own. The memory words are those of a mod's behaviour
+([06](06-extensibility.md#webassembly-pet-behaviours-implemented)): input words 0-11 (ABI
+version 1, milliseconds since the last tick, tick count, animation index, flags `free` 1 or
+`busy` 2, quiet milliseconds, then position and bounds, which are zero here) and output words
+16-18 (shot, vx, vy; the daemon moves nothing, so the velocity is ignored). The host clears words
+0-31 before every tick. The only import is `imperium.rand`. A shot (`waving`, `jumping`,
+`celebrating`, `fidget`) plays only over an idle pet, and any state or reaction of the daemon or
+a session replaces it.
+
+The limits are those of a mod's behaviour, checked before anything is compiled: at most 4096
+bytes, 2 memory pages, 64 functions, 64 locals per function and 32 globals; no tables, element
+segments, start function, recursion, `call_indirect`, `memory.grow`, floating point or 64-bit
+arithmetic. Loops are allowed, because every tick has 100,000 fuel, which also bounds its time.
+A module that is refused, traps, runs out of fuel or asks for a reaction that does not exist is
+not run again until the daemon restarts: the daemon logs it once and sends one `pet.problem`
+notification (`pet_id`, `reason`). The rest of the pet goes on.
 
 ## Creating pets
 

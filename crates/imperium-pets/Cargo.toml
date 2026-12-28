@@ -12,9 +12,14 @@ png = "0.18.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
+# The fuel-metered interpreter of pet package behaviours; no text format in the daemon.
+wasmi = { version = "2.0.6", default-features = false, features = ["auto-dispatch", "stable", "std", "validate"] }
+# Refuses a behaviour before it is compiled; the parser wasmi itself uses.
+wasmparser = { version = "0.228.0", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 tempfile = "3.27.0"
+wat = "1"
