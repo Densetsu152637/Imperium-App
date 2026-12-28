@@ -1269,3 +1269,26 @@ async fn sign_in_needs_the_accepted_disclosure() {
     assert_eq!(refused.unwrap_err().code, codes::INVALID_PARAMS);
     assert!(daemon.browser.opened().is_empty());
 }
+
+#[tokio::test]
+async fn a_gateway_without_a_public_address_is_not_available_and_nothing_starts() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    imperium_api::cloud_host::set_test_default("https://api.imperium-cloud.invalid");
+    let daemon = daemon(false);
+    let mut app = daemon.app();
+    let status = ok(&mut app, "cloud.status", json!({})).await;
+    assert_eq!(status["available"], false);
+    let refused = call(
+        &mut app,
+        "cloud.sign_in_start",
+        json!({"flow": "loopback", "accepted_disclosure": true}),
+    )
+    .await
+    .unwrap_err();
+    assert!(refused.message.contains("not open yet"), "{refused:?}");
+    assert_eq!(daemon.browser.opened(), Vec::<String>::new());
+
+    let _fake = start_fake().await;
+    let status = ok(&mut app, "cloud.status", json!({})).await;
+    assert_eq!(status["available"], true);
+}
