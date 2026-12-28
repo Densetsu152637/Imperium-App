@@ -79,6 +79,10 @@ struct Doc {
     text: String,
     /// Tabs that have it open; they share one version stream.
     tabs: u32,
+    /// The version that brought this text; the focus sends the same text as a later one.
+    text_version: i64,
+    /// What the server last reported for this text, as it sent it.
+    problems: Vec<Value>,
 }
 
 #[derive(Default)]
@@ -240,6 +244,12 @@ impl Shared {
             }
         }
         let dropped = state.dropped;
+        if let Some(doc) = state.docs.get_mut(&path)
+            && version.is_none_or(|version| version >= doc.text_version)
+        {
+            let found = params["diagnostics"].as_array().into_iter().flatten();
+            doc.problems = found.take(MAX_DIAGNOSTICS).cloned().collect();
+        }
         drop(state);
         let text = |value: &Value, most: usize| {
             value
@@ -445,10 +455,15 @@ impl Client {
                         "window": {"showDocument": {"support": true}, "workDoneProgress": true},
                         "textDocument": {
                             "synchronization": {"didSave": true},
-                            "publishDiagnostics": {"versionSupport": true},
+                            "publishDiagnostics": {"versionSupport": true, "dataSupport": true},
                             "completion": {},
                             "hover": {"contentFormat": ["plaintext", "markdown"]},
-                            "codeAction": {},
+                            "codeAction": {
+                                "codeActionLiteralSupport": {"codeActionKind": {"valueSet":
+                                    ["", "quickfix", "refactor", "source"]}},
+                                "isPreferredSupport": true,
+                                "dataSupport": true,
+                                "resolveSupport": {"properties": ["edit"]}},
                             "formatting": {},
                             "definition": {},
                             "references": {},
@@ -527,6 +542,8 @@ impl Client {
                     version: 1,
                     text: text.to_owned(),
                     tabs: 1,
+                    text_version: 1,
+                    problems: Vec::new(),
                 },
             );
         }
@@ -554,6 +571,8 @@ impl Client {
                     version: 1,
                     text: text.to_owned(),
                     tabs: 1,
+                    text_version: 1,
+                    problems: Vec::new(),
                 },
             );
         }
@@ -581,10 +600,13 @@ impl Client {
             Some(text) => json!({"text": text}),
             None => json!({"text": doc.text}),
         };
+        doc.version += 1;
         if let Some(text) = text {
             text.clone_into(&mut doc.text);
+            // Their places are in the text before; the server reports again.
+            doc.text_version = doc.version;
+            doc.problems.clear();
         }
-        doc.version += 1;
         let version = doc.version;
         // Sent under the lock, so versions leave in order.
         self.notify(
@@ -631,6 +653,53 @@ impl Client {
                 json!({"textDocument": {"uri": to_uri(path)}}),
             );
         }
+    }
+
+    /// The problems the server reported that touch a range, as it sent them.
+    fn problems_in(&self, path: &Path, start: (u64, u64), end: (u64, u64)) -> Vec<Value> {
+        let at = |place: &Value| {
+            let number = |field: &str| place[field].as_u64().unwrap_or(0);
+            (number("line"), number("character"))
+        };
+        let state = self.shared.lock();
+        let problems = state.docs.get(path).map(|doc| doc.problems.iter());
+        problems
+            .into_iter()
+            .flatten()
+            .filter(|item| at(&item["range"]["start"]) <= end && at(&item["range"]["end"]) >= start)
+            .cloned()
+            .collect()
+    }
+
+    /// What the server offers for a range (`textDocument/codeAction`), its ends as line and UTF-16
+    /// column. It is told of its own problems there: most quick fixes are looked up by them.
+    ///
+    /// # Errors
+    /// When the server is gone, silent or answers with an error.
+    pub async fn code_actions(
+        &self,
+        path: &Path,
+        start: (u64, u64),
+        end: (u64, u64),
+    ) -> Result<Value, LspError> {
+        let at = |(line, character): (u64, u64)| json!({"line": line, "character": character});
+        let params = json!({"textDocument": {"uri": to_uri(path)},
+            "range": {"start": at(start), "end": at(end)},
+            "context": {"diagnostics": self.problems_in(path, start, end)}});
+        self.request("textDocument/codeAction", params).await
+    }
+
+    /// `action` with its edit, asked for with `codeAction/resolve` where the server left it out.
+    ///
+    /// # Errors
+    /// When the server is gone, silent or answers with an error.
+    pub async fn resolved(&self, action: Value) -> Result<Value, LspError> {
+        let whole = !action["edit"].is_null() || !action["command"].is_null();
+        let can = self.shared.lock().capabilities["codeActionProvider"]["resolveProvider"] == true;
+        if whole || !can {
+            return Ok(action);
+        }
+        self.request("codeAction/resolve", action).await
     }
 
     /// The version last sent for an open file.
