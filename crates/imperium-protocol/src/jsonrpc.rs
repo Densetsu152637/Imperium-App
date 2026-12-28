@@ -28,46 +28,47 @@ impl<'de> Deserialize<'de> for JsonRpcVersion {
     }
 }
 
-/// A request identifier chosen by the client.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
-#[serde(untagged)]
-#[ts(export)]
-pub enum RequestId {
-    Number(i64),
-    String(String),
-}
+wire!(
+    /// A request identifier chosen by the client.
+    #[derive(Hash)]
+    #[serde(untagged)]
+    pub enum RequestId {
+        Number(i64),
+        String(String),
+    }
+);
 
-/// A call from client to daemon. Notifications (requests without an id) are not accepted.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct Request {
-    pub jsonrpc: JsonRpcVersion,
-    pub id: RequestId,
-    pub method: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional, type = "unknown")]
-    pub params: Option<Value>,
-}
+wire_float!(
+    /// A call from client to daemon. Notifications (requests without an id) are not accepted.
+    pub struct Request {
+        pub jsonrpc: JsonRpcVersion,
+        pub id: RequestId,
+        pub method: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional, type = "unknown")]
+        pub params: Option<Value>,
+    }
+);
 
-/// The daemon's reply to one request.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct Response {
-    pub jsonrpc: JsonRpcVersion,
-    /// `null` only when the request was too malformed to read its id.
-    pub id: Option<RequestId>,
-    #[serde(flatten)]
-    pub outcome: Outcome,
-}
+wire_float!(
+    /// The daemon's reply to one request.
+    pub struct Response {
+        pub jsonrpc: JsonRpcVersion,
+        /// `null` only when the request was too malformed to read its id.
+        pub id: Option<RequestId>,
+        #[serde(flatten)]
+        pub outcome: Outcome,
+    }
+);
 
-/// Exactly one of `result` or `error`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "lowercase")]
-#[ts(export)]
-pub enum Outcome {
-    Result(#[ts(type = "unknown")] Value),
-    Error(ErrorObject),
-}
+wire_float!(
+    /// Exactly one of `result` or `error`.
+    #[serde(rename_all = "lowercase")]
+    pub enum Outcome {
+        Result(#[ts(type = "unknown")] Value),
+        Error(ErrorObject),
+    }
+);
 
 impl Response {
     pub fn success(id: RequestId, result: Value) -> Self {
@@ -87,15 +88,15 @@ impl Response {
     }
 }
 
-/// A message from daemon to client that needs no reply, such as a session event.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct Notification {
-    pub jsonrpc: JsonRpcVersion,
-    pub method: String,
-    #[ts(type = "unknown")]
-    pub params: Value,
-}
+wire_float!(
+    /// A message from daemon to client that needs no reply, such as a session event.
+    pub struct Notification {
+        pub jsonrpc: JsonRpcVersion,
+        pub method: String,
+        #[ts(type = "unknown")]
+        pub params: Value,
+    }
+);
 
 impl Notification {
     pub fn new(method: impl Into<String>, params: Value) -> Self {
@@ -107,16 +108,16 @@ impl Notification {
     }
 }
 
-/// A JSON-RPC error.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ErrorObject {
-    pub code: i32,
-    pub message: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional, type = "unknown")]
-    pub data: Option<Value>,
-}
+wire_float!(
+    /// A JSON-RPC error.
+    pub struct ErrorObject {
+        pub code: i32,
+        pub message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional, type = "unknown")]
+        pub data: Option<Value>,
+    }
+);
 
 impl ErrorObject {
     pub fn new(code: i32, message: impl Into<String>) -> Self {

@@ -1,98 +1,88 @@
 use super::*;
 
-/// `mods.list`: UI mods installed in `<config>/mods`, with their entry modules.
-#[derive(Debug)]
-pub struct ModList;
+method!(
+    /// `mods.list`: UI mods installed in `<config>/mods`, with their entry modules.
+    pub ModList("mods.list"): ModListParams => ModListResult
+);
 
-impl Method for ModList {
-    const NAME: &'static str = "mods.list";
-    type Params = ModListParams;
-    type Result = ModListResult;
-}
+wire_default!(
+    pub struct ModListParams {}
+);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ModListParams {}
+wire!(
+    pub struct ModListResult {
+        pub mods: Vec<ModInfo>,
+        /// Mods that could not be loaded, with the reason.
+        pub problems: Vec<String>,
+    }
+);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ModListResult {
-    pub mods: Vec<ModInfo>,
-    /// Mods that could not be loaded, with the reason.
-    pub problems: Vec<String>,
-}
+wire!(
+    pub struct ModInfo {
+        pub id: String,
+        pub name: String,
+        pub version: String,
+        /// `telemetry:read`, `sessions:read`, `sessions:select`, `pets:read`, `storage`; the desktop app grants only these.
+        pub permissions: Vec<String>,
+        pub panels: Vec<ModPanel>,
+        /// Shipped with Imperium (opt-in in the desktop app) rather than installed by the user.
+        pub bundled: bool,
+        /// The entry ES module's source.
+        pub source: String,
+        /// Where it was installed from, when an agent installed it (`install_extension`).
+        #[serde(default)]
+        pub installed_from: Option<InstallSource>,
+        /// Off until the user turns it on: approved without a terminal prompt, or modified since.
+        #[serde(default)]
+        pub opt_in: bool,
+        /// Its files no longer match what the user approved, so it has no permissions.
+        #[serde(default)]
+        pub modified: bool,
+        /// The manifest asks to run in the app's own window instead of a sandboxed frame.
+        #[serde(default)]
+        pub main_context: bool,
+        /// The user trusted it at install, for this exact content, so it may run in the app's own window.
+        #[serde(default)]
+        pub trusted: bool,
+        /// Command-palette commands the manifest contributes (`contributes.commands`).
+        #[serde(default)]
+        pub commands: Vec<ModCommand>,
+        /// The content hash the user approved, as hex, while the files still have it; null for a
+        /// mod without an approval record, a modified one, and a bundled one. `mods.load_trusted`
+        /// is asked for exactly this content.
+        #[serde(default)]
+        pub sha256: Option<String>,
+    }
+);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ModInfo {
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    /// `telemetry:read`, `sessions:read`, `sessions:select`, `pets:read`, `storage`; the desktop app grants only these.
-    pub permissions: Vec<String>,
-    pub panels: Vec<ModPanel>,
-    /// Shipped with Imperium (opt-in in the desktop app) rather than installed by the user.
-    pub bundled: bool,
-    /// The entry ES module's source.
-    pub source: String,
-    /// Where it was installed from, when an agent installed it (`install_extension`).
-    #[serde(default)]
-    pub installed_from: Option<InstallSource>,
-    /// Off until the user turns it on: approved without a terminal prompt, or modified since.
-    #[serde(default)]
-    pub opt_in: bool,
-    /// Its files no longer match what the user approved, so it has no permissions.
-    #[serde(default)]
-    pub modified: bool,
-    /// The manifest asks to run in the app's own window instead of a sandboxed frame.
-    #[serde(default)]
-    pub main_context: bool,
-    /// The user trusted it at install, for this exact content, so it may run in the app's own window.
-    #[serde(default)]
-    pub trusted: bool,
-    /// Command-palette commands the manifest contributes (`contributes.commands`).
-    #[serde(default)]
-    pub commands: Vec<ModCommand>,
-    /// The content hash the user approved, as hex, while the files still have it; null for a
-    /// mod without an approval record, a modified one, and a bundled one. `mods.load_trusted`
-    /// is asked for exactly this content.
-    #[serde(default)]
-    pub sha256: Option<String>,
-}
+wire!(
+    /// A command a mod adds to the command palette. Running it calls the handler the mod registered
+    /// for `id` (`ctx.commands.onRun`).
+    pub struct ModCommand {
+        pub id: String,
+        pub title: String,
+    }
+);
 
-/// A command a mod adds to the command palette. Running it calls the handler the mod registered
-/// for `id` (`ctx.commands.onRun`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ModCommand {
-    pub id: String,
-    pub title: String,
-}
+wire!(
+    pub struct ModPanel {
+        pub id: String,
+        pub title: String,
+        /// Where the panel docks: `sidebar.left` or `sidebar.right` (the default).
+        #[serde(default)]
+        pub slot: Option<String>,
+    }
+);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ModPanel {
-    pub id: String,
-    pub title: String,
-    /// Where the panel docks: `sidebar.left` or `sidebar.right` (the default).
-    #[serde(default)]
-    pub slot: Option<String>,
-}
-
-/// `mods.inspect`: fetches a mod's source into a staging folder and reports what it would
-/// install, without installing it: its permissions, its content hash, and, when a mod of the
-/// same id is installed, how its requested permissions differ. Runs nothing from the source.
-/// Used by `imperium mods install` and `imperium mods update`, and the desktop app's install
-/// dialog, to ask the user first. It has no generated TypeScript type: the desktop app declares
-/// the fields it shows (`apps/desktop/src/settings/modInstall.ts`).
-#[derive(Debug)]
-pub struct ModInspect;
-
-impl Method for ModInspect {
-    const NAME: &'static str = "mods.inspect";
-    type Params = ModInspectParams;
-    type Result = ModPreview;
-}
+method!(
+    /// `mods.inspect`: fetches a mod's source into a staging folder and reports what it would
+    /// install, without installing it: its permissions, its content hash, and, when a mod of the
+    /// same id is installed, how its requested permissions differ. Runs nothing from the source.
+    /// Used by `imperium mods install` and `imperium mods update`, and the desktop app's install
+    /// dialog, to ask the user first. It has no generated TypeScript type: the desktop app declares
+    /// the fields it shows (`apps/desktop/src/settings/modInstall.ts`).
+    pub ModInspect("mods.inspect"): ModInspectParams => ModPreview
+);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModInspectParams {
@@ -153,17 +143,12 @@ pub struct ModInstalled {
     pub trusted: bool,
 }
 
-/// `mods.install`: installs or updates a mod in `<config>/mods/<id>` from the source
-/// `mods.inspect` showed, but only if its content still has the hash the user approved and it
-/// asks for nothing beyond the permissions the user approved. Nothing in it runs.
-#[derive(Debug)]
-pub struct ModInstall;
-
-impl Method for ModInstall {
-    const NAME: &'static str = "mods.install";
-    type Params = ModInstallParams;
-    type Result = ModInstallResult;
-}
+method!(
+    /// `mods.install`: installs or updates a mod in `<config>/mods/<id>` from the source
+    /// `mods.inspect` showed, but only if its content still has the hash the user approved and it
+    /// asks for nothing beyond the permissions the user approved. Nothing in it runs.
+    pub ModInstall("mods.install"): ModInstallParams => ModInstallResult
+);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModInstallParams {
@@ -214,24 +199,19 @@ pub struct ModInstallResult {
     pub notes: Vec<String>,
 }
 
-/// `mods.load_trusted`: what the desktop app runs in its own window for a trusted mod. The daemon
-/// checks again, at load, everything `mods.list` reported: the approval record says the user
-/// trusted this content with the operating system's confirmation (a debug build also takes its
-/// own), the mod still asks for the main window, and its folder still hashes to `sha256`. It
-/// then raises the operating system's prompt again, once per run of the daemon for each mod and
-/// content (not again for content confirmed at install in the same run), so a record written
-/// straight into the approvals file by another process of the user's never loads unseen.
-/// Answered only to the installed desktop app on the local socket; refused on a server with
-/// `-32010` (`terminal_grant`). A refusal starts with `trust was not granted`. Called by the
-/// app's native side, so it has no generated TypeScript type.
-#[derive(Debug)]
-pub struct ModLoadTrusted;
-
-impl Method for ModLoadTrusted {
-    const NAME: &'static str = "mods.load_trusted";
-    type Params = ModLoadTrustedParams;
-    type Result = ModLoadTrustedResult;
-}
+method!(
+    /// `mods.load_trusted`: what the desktop app runs in its own window for a trusted mod. The daemon
+    /// checks again, at load, everything `mods.list` reported: the approval record says the user
+    /// trusted this content with the operating system's confirmation (a debug build also takes its
+    /// own), the mod still asks for the main window, and its folder still hashes to `sha256`. It
+    /// then raises the operating system's prompt again, once per run of the daemon for each mod and
+    /// content (not again for content confirmed at install in the same run), so a record written
+    /// straight into the approvals file by another process of the user's never loads unseen.
+    /// Answered only to the installed desktop app on the local socket; refused on a server with
+    /// `-32010` (`terminal_grant`). A refusal starts with `trust was not granted`. Called by the
+    /// app's native side, so it has no generated TypeScript type.
+    pub ModLoadTrusted("mods.load_trusted"): ModLoadTrustedParams => ModLoadTrustedResult
+);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModLoadTrustedParams {
