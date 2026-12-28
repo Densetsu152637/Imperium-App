@@ -828,26 +828,25 @@ mod tests {
                 );
             }
             let mut user = greeted(Connection::new(Arc::clone(&state))).as_desktop_app_for_tests();
-            match method {
-                // No managed vLLM is set up here, and nothing is removed without approval.
-                "runtime.vllm_remove" => match outcome_of(&mut user, method, params).await {
-                    Outcome::Result(result) => assert_eq!(result["removed"], false, "{result}"),
-                    Outcome::Error(error) => panic!("{method} was refused: {}", error.message),
-                },
-                // Without approval Linux only returns the plan; elsewhere venv mode is refused.
-                "runtime.vllm_setup" if cfg!(target_os = "linux") => {
-                    match outcome_of(&mut user, method, params).await {
-                        Outcome::Result(result) => {
-                            assert_eq!(result["started"], false, "{result}")
-                        }
-                        Outcome::Error(error) => {
-                            panic!("{method} was refused: {}", error.message)
-                        }
-                    }
-                }
-                // For `packs.*`: no source is configured here, so no pack has that name.
-                _ => {
-                    let error = error_of(&mut user, method, params).await;
+            match (method, outcome_of(&mut user, method, params).await) {
+                // Local models are off by default, so no install is planned or run.
+                ("runtime.vllm_setup", Outcome::Error(error)) => assert_eq!(
+                    (error.code, error.message),
+                    (
+                        codes::INVALID_PARAMS,
+                        crate::onboarding::local_off_message("setting up vLLM")
+                    )
+                ),
+                // Without `approved` a removal only says what would go: nothing is set up here.
+                ("runtime.vllm_remove", Outcome::Result(result)) => assert_eq!(
+                    result,
+                    json!({
+                        "would_remove": "No managed vLLM environment is set up.",
+                        "removed": false
+                    })
+                ),
+                // No pack source is configured here, so no pack has that name.
+                (_, Outcome::Error(error)) if method.starts_with("packs.") => {
                     assert_eq!(
                         error.code,
                         codes::INVALID_PARAMS,
@@ -855,6 +854,7 @@ mod tests {
                         error.message
                     );
                 }
+                (_, outcome) => panic!("{method}: {outcome:?}"),
             }
         }
         let _ = agent.kill();
@@ -867,37 +867,39 @@ mod tests {
         let state = daemon_state(home.path());
         for (method, params) in reads_of_0_132() {
             let mut local = greeted(Connection::new(Arc::clone(&state)));
-            match outcome_of(&mut local, method, params.clone()).await {
-                Outcome::Result(result) if method == "runtime.vllm_status" => {
-                    // Venv, Docker and WSL mode, and nothing set up in this data folder.
-                    assert_eq!(
-                        result["modes"].as_array().map(Vec::len),
-                        Some(3),
+            match (method, outcome_of(&mut local, method, params.clone()).await) {
+                ("packs.list", Outcome::Result(result)) => assert_eq!(result, json!([])),
+                ("packs.diff", Outcome::Error(error)) => assert_eq!(
+                    error.code,
+                    codes::INVALID_PARAMS,
+                    "{method}: {}",
+                    error.message
+                ),
+                // Nothing is set up here, and with local models off no mode is allowed.
+                ("runtime.vllm_status", Outcome::Result(result)) => {
+                    assert!(result["managed"].is_null(), "{result}");
+                    let modes = result["modes"].as_array().expect("modes");
+                    // Venv, Docker and WSL mode.
+                    assert_eq!(modes.len(), 3, "{result}");
+                    assert!(
+                        modes.iter().all(|mode| mode["allowed"] == json!(false)),
                         "{result}"
                     );
-                    assert!(result["managed"].is_null(), "{result}");
                 }
-                Outcome::Result(result) => {
-                    assert_eq!((method, result), ("packs.list", json!([])));
-                }
-                Outcome::Error(error) => {
-                    assert_eq!(method, "packs.diff", "refused: {}", error.message);
-                    assert_eq!(error.code, codes::INVALID_PARAMS, "{}", error.message);
-                }
+                (_, outcome) => panic!("{method}: {outcome:?}"),
             }
             let error = error_of(&mut phone(&state, None), method, params).await;
             assert_eq!(error.code, codes::FORBIDDEN, "{method}: {}", error.message);
         }
     }
 
-    /// Every method of protocol 0.132 is built: none answers that it is not there.
+    /// Every method of protocol 0.132 is built: none is answered as one this build lacks.
     #[tokio::test]
-    async fn every_new_method_is_served_in_this_build() {
+    async fn no_method_of_0_132_says_it_is_not_available_in_this_build() {
         let home = tempfile::tempdir().unwrap();
         let state = daemon_state(home.path());
         let mut user = greeted(Connection::new(state)).as_desktop_app_for_tests();
-        let methods = user_only_of_0_132().into_iter().chain(reads_of_0_132());
-        for (method, params) in methods {
+        for (method, params) in user_only_of_0_132().into_iter().chain(reads_of_0_132()) {
             if let Outcome::Error(error) = outcome_of(&mut user, method, params).await {
                 assert_ne!(
                     error.code,
