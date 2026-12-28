@@ -127,6 +127,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             allow_write,
             approval_timeout_s,
             allow_models,
+            http,
         } => commands::mcp::serve(
             tools,
             environment,
@@ -136,6 +137,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             allow_write,
             approval_timeout_s,
             allow_models,
+            http,
         ),
         Command::Mcp { command } => commands::mcp::run(command),
         Command::Agents { command } => commands::agents::run(command),

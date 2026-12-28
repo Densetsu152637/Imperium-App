@@ -287,6 +287,10 @@ pub(crate) enum Command {
         /// without it they say how to turn them on. Not with --tools.
         #[arg(long, conflicts_with = "tools")]
         allow_models: bool,
+        /// Serve over HTTP on 127.0.0.1 at this port (0 picks one) instead of standard input and
+        /// output. Every request needs the bearer token in the file whose path is printed.
+        #[arg(long, value_name = "PORT")]
+        http: Option<u16>,
     },
     /// Remote MCP servers that use OAuth: sign in and out.
     Mcp {

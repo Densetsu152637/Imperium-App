@@ -7166,6 +7166,9 @@ Options:
       --allow-models
           Offer the model tools that spend bandwidth or disk (download_model, remove_model); without it they say how to turn them on. Not with --tools
 
+      --http <PORT>
+          Serve over HTTP on 127.0.0.1 at this port (0 picks one) instead of standard input and output. Every request needs the bearer token in the file whose path is printed
+
   -h, --help
           Print help
 
