@@ -280,7 +280,8 @@ async fn a_profile_run_whose_worker_is_lost_fails_and_resumes_from_its_checkpoin
     );
     assert_eq!(
         lock(&asked).as_ref().map(|profile| profile.0.as_str()),
-        Some("worker"),
+        // A profile goes by its qualified name, by which the worker finds it.
+        Some("user:worker"),
         "the run sent no profile"
     );
     // The root's turn ends first, so the lost run has settled.
