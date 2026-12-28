@@ -2,7 +2,7 @@
 // turn: each step is smaller than the distance that still counts as "at the bottom".
 
 import { expect, SETTINGS, test } from "./fixtures.ts";
-import { messageBox, openApp, panel } from "./journeys/journey.ts";
+import { fromScrollEnd, messageBox, openApp, panel } from "./journeys/journey.ts";
 
 // The app's own default arrangement in a full-size window, so the transcript has room to scroll.
 test.use({ viewport: { width: 1440, height: 900 }, store: { layout: { environment: "env-demo", session: "s1" } } });
@@ -86,15 +86,7 @@ test("the row read is still in its place when rows change height after a visit t
   const jump = session.getByRole("button", { name: /Jump to latest/ });
   await expect(jump).toBeVisible();
   // The wheel's scroll may still be animating: wait for where it ends.
-  await expect
-    .poll(() =>
-      last.evaluate((finding) => {
-        let scroller = finding.parentElement!;
-        while (!/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement!;
-        return Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop);
-      }),
-    )
-    .toBe(600);
+  await expect.poll(() => fromScrollEnd(last)).toBe(600);
 
   /** Where the top of a finding is within the transcript. */
   const offsetOf = (line: number): Promise<number> =>

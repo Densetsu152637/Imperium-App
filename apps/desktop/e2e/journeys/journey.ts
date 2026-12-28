@@ -35,6 +35,18 @@ export async function openApp(page: Page): Promise<void> {
 /** A panel, by the name in its header. */
 export const panel = (page: Page, name: string): Locator => page.getByRole("region", { name, exact: true });
 
+/**
+ * Pixels between the view and the end of the scrolling area that holds `inside`. A wheel turn may
+ * still be animating after it returns (WebKit on Linux): poll this for where it ends before reading
+ * what is in view.
+ */
+export const fromScrollEnd = (inside: Locator): Promise<number> =>
+  inside.evaluate((element) => {
+    let scroller = element.parentElement!;
+    while (!/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement!;
+    return Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop);
+  });
+
 /** The message box of the open session. */
 export const messageBox = (page: Page): Locator => panel(page, "Session").getByLabel("Message", { exact: true });
 
