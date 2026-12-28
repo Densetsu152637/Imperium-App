@@ -10,12 +10,13 @@ import { posix } from "node:path";
 import type { FileContent, FileEntry, FileRoot, FilesListParams, FilesListResult, FilesLocateParams, FilesLocateResult, FilesReadParams, FilesStatParams, FilesStatResult, SessionFile, SessionFilesParams, SessionFilesResult, FilesWriteParams } from "@imperium/protocol";
 
 import { type FakeDaemon, INVALID_PARAMS, RpcFailure } from "./fake-daemon.ts";
+import { READ_ENCODINGS, refusedWrite } from "./fake-write.ts";
 
 /** A one-pixel PNG. */
 export const PIXEL_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 type Stored =
-  | { kind: "text"; text: string; encoding?: string; note?: string }
+  | { kind: "text"; text: string; encoding?: string; bom?: boolean; note?: string }
   | { kind: "binary"; size: number; note?: string }
   | { kind: "image"; size: number; mime: string; data: string };
 
@@ -75,11 +76,18 @@ export class FakeFiles {
 
   private write(params: FilesWriteParams): unknown {
     this.writes.push(params);
-    const entry = this.files.get(params.path);
-    if (params.create && entry) return { refusal: { code: -32011, message: "the file exists", data: { hash: `h${entry.version}` } } };
-    if (params.base && params.base.hash !== `h${entry?.version ?? 0}`)
-      return { refusal: { code: -32011, message: "the file changed", data: { hash: `h${entry?.version ?? 0}` } } };
-    this.set(params.path, { kind: "text", text: params.text, encoding: params.encoding });
+    const refusal = refusedWrite(
+      params,
+      (path) => {
+        const entry = this.files.get(path);
+        if (!entry) return undefined;
+        const size = entry.stored.kind === "text" ? entry.stored.text.length : entry.stored.size;
+        return { hash: `h${entry.version}`, fileId: path, size };
+      },
+      (path) => this.editable.get(path),
+    );
+    if (refusal) return { refusal };
+    this.set(params.path, { kind: "text", text: params.text, encoding: READ_ENCODINGS[params.encoding], bom: params.bom });
     const version = this.files.get(params.path)!.version;
     return { hash: `h${version}`, file_id: params.path, size: params.text.length, modified_ms: version };
   }
@@ -152,6 +160,7 @@ export class FakeFiles {
       size: stored.text.length,
       ...base,
       encoding: stored.encoding ?? "utf-8",
+      bom: stored.bom ?? stored.encoding?.startsWith("utf-16") === true,
       ...(whole ? this.saveFields(params.path, stored.text, entry.version) : { writable: false, write_refusal: paged ? PAGED : TOO_LARGE }),
       text: stored.text.slice(base.offset, end),
       ...(end < stored.text.length ? { next_offset: end } : {}),
