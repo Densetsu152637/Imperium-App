@@ -72,6 +72,7 @@ jobs:
           bash scripts/ci/test-check-glibc-baseline.sh
           bash scripts/ci/test-check-protocol.sh
           bash scripts/ci/test-kani-guard.sh
+          bash scripts/ci/test-toolchain-pin.sh
           bash scripts/ci/test-check-cloud-hosts.sh
           python3 scripts/ci/check-cloud-hosts.py
       - id: detect
@@ -175,11 +176,12 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          toolchain: stable
+          toolchain: 1.99.1
           components: rustfmt, clippy
       - run: bash scripts/ci/install-linux-deps.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: lint
           # Only experimental and main write the cache; a pull request restores it (the repository's
           # cache quota is shared, and a pull request's own caches evict the ones every run reads).
           save-if: ${{ github.ref == 'refs/heads/experimental' || github.ref == 'refs/heads/main' }}
@@ -219,12 +221,13 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          toolchain: stable
+          toolchain: 1.99.1
           components: rustfmt, clippy
       - if: runner.os == 'Linux'
         run: bash scripts/ci/install-linux-deps.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: rust-${{ matrix.os }}
           # Only experimental and main write the cache; a pull request restores it (the repository's
           # cache quota is shared, and a pull request's own caches evict the ones every run reads).
           save-if: ${{ github.ref == 'refs/heads/experimental' || github.ref == 'refs/heads/main' }}
@@ -481,7 +484,7 @@ jobs:
           shellcheck deploy/server/entrypoint.sh deploy/server/prepare-volumes
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          toolchain: stable
+          toolchain: 1.99.1
           targets: ${{ matrix.rust_target }}
       - run: bash scripts/ci/install-linux-deps.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -613,7 +616,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          toolchain: stable
+          toolchain: 1.99.1
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -646,11 +649,12 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          toolchain: stable
+          toolchain: 1.99.1
       - if: runner.os == 'Linux'
         run: bash scripts/ci/install-linux-deps.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: limits-${{ matrix.os }}
           # Only experimental and main write the cache; a pull request restores it (the repository's
           # cache quota is shared, and a pull request's own caches evict the ones every run reads).
           save-if: ${{ github.ref == 'refs/heads/experimental' || github.ref == 'refs/heads/main' }}
@@ -716,7 +720,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          toolchain: stable
+          toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Only experimental and main write the cache; a pull request restores it (the repository's
@@ -742,7 +746,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          toolchain: stable
+          toolchain: 1.99.1
       - run: bash scripts/ci/install-linux-deps.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -784,7 +788,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          toolchain: stable
+          toolchain: 1.99.1
       - run: bash scripts/ci/install-linux-deps.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -845,7 +849,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          toolchain: stable
+          toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Only experimental and main write the cache; a pull request restores it (the repository's

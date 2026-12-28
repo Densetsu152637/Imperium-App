@@ -9,6 +9,7 @@ updates.
 | Workflow            | Trigger                                              | Purpose                                       |
 | ------------------- | ---------------------------------------------------- | --------------------------------------------- |
 | `ci.yml`            | Pull requests (none into `release/<version>`; drafts run detect, lint and docs only), pushes to `train/**`, merge queue, nightly on `experimental`; no push to `main` or `experimental` | Required checks; `CI gate`, `CI gate (experimental)` or `CI gate (staging)`, depending on the event |
+| `cache-warm.yml`    | Pushes to `experimental` that touch Rust code, the lockfile or the toolchain; by hand | Saves the Rust caches pull requests restore; gates nothing |
 | `build.yml`         | Called by release workflows and `bundle-check.yml` only | Builds desktop bundles and CLI archives (all OSes, or the ones its `os` input names; `arch: x64` limits it to the x86-64 bundles) |
 | `release.yml`       | Tags `v*` (for example `v0.4.0`, `v0.5.0-beta.1`)    | Main-channel GitHub Release                   |
 | `experimental.yml`  | A push to `experimental` (docs-only commits build nothing), manual run on it | Experimental-channel GitHub pre-release, each OS built and published on its own once the release pull request's CI passed it; the stability markers |
@@ -272,10 +273,15 @@ both kept (WebKit is Tauri's engine on Linux and macOS). `remote-proto-fuzz` run
 `detect.sh` and `ci.yml`; a lockfile or toolchain change alone leaves it to the nightly run. The path lists live
 in `detect.sh` and are tested in `test-detect.sh`; keep them complete when a script the job runs through changes.
 
-**Cache writes.** Every `Swatinem/rust-cache` step has `save-if` for `experimental` and `main` only, so pull requests
-restore the shared cache and never write one (the repository's cache quota is 10 GB and pull-request caches evicted
-the ones every run reads). With no CI on pushes, the scheduled nightly run of `ci.yml` on `experimental` (the default
-branch) writes the caches of the CI jobs; the Experimental builds write their own.
+**Cache writes.** Every `Swatinem/rust-cache` step of a pull-request workflow has `save-if` for
+`experimental` and `main` only, so pull requests restore the shared cache and never write one (the
+repository's cache quota is 10 GB and pull-request caches evicted the ones every run reads).
+`cache-warm.yml` writes the caches the `lint`, `rust` and `limits` jobs restore: on a push to
+`experimental` that touches Rust code, the lockfile or the toolchain, or by dispatch there, with
+`cache-on-failure`, so a red job still saves. The two sides meet through `shared-key`
+(`scripts/ci/test-toolchain-pin.sh` checks it). The nightly CI run and the Experimental builds write
+theirs as before. `rust-toolchain.toml` pins an exact Rust release, which every workflow installs;
+bump both together, so a new release does not empty the cache by itself.
 
 ### Nightly (`nightly.yml`)
 

@@ -1,3 +1,6 @@
 [toolchain]
-channel = "stable"
+# An exact release, bumped deliberately: a new Rust release then neither empties the CI cache nor
+# changes clippy under a pull request. Every workflow installs this version
+# (scripts/ci/test-toolchain-pin.sh). build.yml says why it is not 1.100 yet.
+channel = "1.99.1"
 components = ["rustfmt", "clippy"]

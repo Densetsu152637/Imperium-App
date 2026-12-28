@@ -68,7 +68,7 @@ jobs:
       # `imperium --version` and `imperium-core --version` print these (build-support/build_version.rs).
       IMPERIUM_BUILD_VERSION: ${{ inputs.version }}
       IMPERIUM_BUILD_COMMIT: ${{ inputs.commit || github.sha }}
-      # Pinned, and exported so rust-toolchain.toml's "stable" does not override it. Rust 1.100
+      # The same release rust-toolchain.toml pins, exported so it holds for every step. Rust 1.100
       # (stable from 13 Nov 2026) moved a build script's OUT_DIR to build/<package>/<hash>/out;
       # tauri-build 2.6.3 finds the target directory by going three parents up from OUT_DIR, lands
       # on release/build, and then deletes release/build/imperium-core, which is the daemon crate's
