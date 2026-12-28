@@ -1382,3 +1382,421 @@ async fn a_loopback_listener_without_allow_lan_stays_plain() {
     let paths = imperium_config::Paths::under(home.path());
     assert!(!paths.data_dir().join("phone-tls").exists());
 }
+
+/// Pairing with no phone listener at all: the link names only the relay (UX1/DEV-1). The phone
+/// here speaks the relay and Noise protocols against the fake relay.
+mod relay_only {
+    use std::sync::Arc;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use imperium_config::{CloudSecret, CloudSecrets, MemorySecrets, Paths, SecretStore};
+    use imperium_core::{Connection, DaemonState};
+    use imperium_protocol::PROTOCOL_VERSION;
+    use imperium_protocol::jsonrpc::Outcome;
+    use imperium_relay_fake::{Endpoint, FakeRelay, Link, Server};
+    use imperium_remote_proto::control::{Connect, Control, LinkMessage};
+    use imperium_remote_proto::frame::{CREDIT_WINDOW, RelayMessage};
+    use imperium_remote_proto::keys::{
+        Addr, NoiseKeypair, NoisePublicKey, PairingSecret, RelaySigningKey,
+    };
+    use imperium_remote_proto::noise::{Channel, Initiator, Mode};
+    use imperium_remote_proto::ticket::Ticket;
+    use serde_json::{Value, json};
+
+    const HOST: &str = "relay.test";
+    const ACCOUNT: &str = "test-device-key";
+
+    fn unix_now() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    fn bytes(hex: &str) -> Vec<u8> {
+        (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn to_hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// A daemon with default settings (so `phone.bind` is empty), signed in when `signed_in`.
+    fn computer(home: &std::path::Path, signed_in: bool) -> Arc<DaemonState> {
+        let secrets = Arc::new(MemorySecrets::new());
+        if signed_in {
+            CloudSecrets::new(Arc::clone(&secrets) as Arc<dyn SecretStore>)
+                .store(CloudSecret::Key, ACCOUNT)
+                .unwrap();
+        }
+        DaemonState::with_secrets(
+            Paths::under(home),
+            crate::common::config::default_settings(),
+            None,
+            secrets,
+        )
+    }
+
+    /// One call of the desktop app, the user's own process.
+    async fn app(daemon: &Arc<DaemonState>, method: &str, params: Value) -> Result<Value, String> {
+        let mut connection = Connection::new(Arc::clone(daemon)).as_desktop_app_for_tests();
+        let hello = json!({"client": {"name": "test", "version": "0"},
+                           "protocol": PROTOCOL_VERSION});
+        let mut outcome = None;
+        for (id, method, params) in [(1, "system.handshake", hello), (2, method, params)] {
+            let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+            let handled = connection.handle_text(&frame.to_string());
+            let response = match (handled.response, handled.deferred) {
+                (Some(response), _) => response,
+                (None, Some(deferred)) => deferred.await,
+                (None, None) => panic!("no reply to {method}"),
+            };
+            outcome = Some(response.outcome);
+        }
+        match outcome.unwrap() {
+            Outcome::Result(value) => Ok(value),
+            Outcome::Error(error) => Err(error.message),
+        }
+    }
+
+    async fn next(link: &Link) -> Vec<u8> {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(bytes) = link.recv() {
+                    return bytes;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("a message within 10 s")
+    }
+
+    /// The next data of the session; `None` when the relay closed it.
+    async fn data(link: &Link) -> Option<Vec<u8>> {
+        loop {
+            match RelayMessage::decode(&next(link).await) {
+                Ok(RelayMessage::Data { message, .. }) => return Some(message),
+                Ok(RelayMessage::Close { .. }) => return None,
+                _ => {}
+            }
+        }
+    }
+
+    fn send(link: &Link, message: Vec<u8>) {
+        let data = RelayMessage::Data {
+            peer_id: 0,
+            message,
+        };
+        link.send(&data.encode().unwrap()).unwrap();
+    }
+
+    /// Grants the computer its window and waits for the computer's own.
+    async fn open_window(link: &Link) {
+        let window = RelayMessage::Credit {
+            peer_id: 0,
+            bytes: CREDIT_WINDOW,
+        };
+        link.send(&window.encode().unwrap()).unwrap();
+        while !matches!(
+            RelayMessage::decode(&next(link).await),
+            Ok(RelayMessage::Credit { .. })
+        ) {}
+    }
+
+    /// A link the relay admitted with what `connect` made of its challenge.
+    async fn dial(relay: &FakeRelay, connect: impl FnOnce([u8; 32]) -> Connect) -> Option<Link> {
+        let link = relay.open(Endpoint::Phone, ACCOUNT).unwrap();
+        let Ok(LinkMessage::Control(challenge)) = LinkMessage::decode(&next(&link).await) else {
+            panic!("no challenge");
+        };
+        let Control::Challenge(challenge) = *challenge else {
+            panic!("no challenge");
+        };
+        link.send(&Control::Connect(connect(challenge)).encode())
+            .unwrap();
+        let reply = next(&link).await;
+        let accepted = matches!(
+            LinkMessage::decode(&reply),
+            Ok(LinkMessage::Control(control)) if *control == Control::Accepted
+        );
+        accepted.then_some(link)
+    }
+
+    /// The next message of the computer that answers `id` or is named `method`.
+    async fn answer(link: &Link, channel: &mut Channel, id: u64, method: &str) -> Value {
+        loop {
+            let part = data(link).await.expect("the session is open");
+            let Some(message) = channel.open(&part).unwrap() else {
+                continue;
+            };
+            let value: Value = serde_json::from_slice(&message).unwrap();
+            if value["id"] == id || value["method"] == method {
+                return value;
+            }
+        }
+    }
+
+    fn ask(link: &Link, channel: &mut Channel, id: u64, method: &str, params: Value) {
+        let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        for part in channel.seal(request.to_string().as_bytes()).unwrap() {
+            send(link, part);
+        }
+    }
+
+    struct Rig {
+        daemon: Arc<DaemonState>,
+        relay: FakeRelay,
+        /// What `phone.pair` with `noise` answered: what the link is made of.
+        link: Value,
+        _server: Server,
+        _home: tempfile::TempDir,
+    }
+
+    /// Signed in, Away from home on, registered at the fake relay, and a link shown.
+    async fn rig() -> Rig {
+        let relay = FakeRelay::new(HOST);
+        relay.add_account(ACCOUNT);
+        relay.enforce_credit();
+        relay.set_now(unix_now());
+        let server = Server::start(relay.clone()).await.unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let daemon = computer(home.path(), true);
+        daemon
+            .remote()
+            .set_relay_for_tests(HOST, &server.daemon_url());
+        daemon.start_cloud();
+        app(&daemon, "remote.enable", json!({})).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !relay.recorded().iter().any(|bytes| {
+                matches!(
+                    LinkMessage::decode(bytes),
+                    Ok(LinkMessage::Control(control)) if *control == Control::Accepted
+                )
+            }) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the daemon registers");
+        let link = app(&daemon, "phone.pair", json!({"noise": true}))
+            .await
+            .unwrap();
+        Rig {
+            daemon,
+            relay,
+            link,
+            _server: server,
+            _home: home,
+        }
+    }
+
+    impl Rig {
+        fn text(&self, field: &str) -> &str {
+            self.link[field]
+                .as_str()
+                .unwrap_or_else(|| panic!("{field}"))
+        }
+
+        fn addr(&self) -> Addr {
+            Addr(bytes(self.text("relay_addr")).try_into().unwrap())
+        }
+
+        fn computer_key(&self) -> NoisePublicKey {
+            NoisePublicKey(bytes(self.text("noise_key")).try_into().unwrap())
+        }
+
+        fn secret(&self) -> PairingSecret {
+            PairingSecret::from_bytes(&bytes(self.text("pair_secret")).try_into().unwrap())
+        }
+
+        fn ticket(&self) -> Ticket {
+            Ticket::decode(&bytes(self.text("relay_ticket"))).unwrap()
+        }
+
+        async fn dial_pairing(&self, ticket: Ticket) -> Option<Link> {
+            let (_, proof) = self.secret().derive(&self.addr());
+            dial(&self.relay, |_| {
+                Connect::pairing(self.addr(), ticket, proof)
+            })
+            .await
+        }
+
+        /// Pairs through the relay; the phone's bound ticket.
+        async fn pair(&self, noise: &NoiseKeypair, phone: &RelaySigningKey) -> Ticket {
+            let link = self.dial_pairing(self.ticket()).await.expect("admitted");
+            let (psk, _) = self.secret().derive(&self.addr());
+            let (initiator, first) = Initiator::start(
+                Mode::Pairing(&psk),
+                noise,
+                &self.computer_key(),
+                Some(&self.addr()),
+            )
+            .unwrap();
+            open_window(&link).await;
+            send(&link, first);
+            let mut channel = initiator.finish(&data(&link).await.unwrap()).unwrap();
+            let hello = json!({"name": "Relay phone",
+                               "relay_key": to_hex(&phone.public().to_bytes())});
+            for part in channel.seal(hello.to_string().as_bytes()).unwrap() {
+                send(&link, part);
+            }
+            let answer = channel.open(&data(&link).await.unwrap()).unwrap().unwrap();
+            let answer: Value = serde_json::from_slice(&answer).unwrap();
+            Ticket::decode(&bytes(answer["ticket"].as_str().unwrap())).unwrap()
+        }
+
+        async fn session(
+            &self,
+            noise: &NoiseKeypair,
+            phone: &RelaySigningKey,
+            ticket: Ticket,
+        ) -> (Link, Channel) {
+            let link = dial(&self.relay, |challenge| {
+                Connect::bound(phone, self.addr(), ticket, &challenge, &self.relay.host())
+            })
+            .await
+            .expect("the relay admits the bound ticket");
+            let (initiator, first) =
+                Initiator::start(Mode::Bound, noise, &self.computer_key(), Some(&self.addr()))
+                    .unwrap();
+            open_window(&link).await;
+            send(&link, first);
+            let mut channel = initiator.finish(&data(&link).await.unwrap()).unwrap();
+            let hello = json!({"client": {"name": "phone", "version": "0"},
+                               "protocol": PROTOCOL_VERSION});
+            ask(&link, &mut channel, 1, "system.handshake", hello);
+            assert!(answer(&link, &mut channel, 1, "").await["result"].is_object());
+            (link, channel)
+        }
+    }
+
+    #[tokio::test]
+    async fn without_a_listener_a_phone_pairs_reads_and_approves_through_the_relay() {
+        let rig = rig().await;
+        // No listener: nothing is bound, and the answer holds no address and no certificate.
+        assert!(rig.daemon.start_phone().await.unwrap().is_none());
+        assert!(rig.daemon.phone_url().is_none());
+        assert!(rig.link["url"].is_null(), "{}", rig.link);
+        assert!(rig.link["spki_sha256"].is_null(), "{}", rig.link);
+        assert_eq!(rig.text("relay_host"), HOST);
+        // The address in the link is the fingerprint the computer shows.
+        let status = app(&rig.daemon, "remote.status", json!({})).await.unwrap();
+        assert_eq!(status["fingerprint"], rig.text("relay_addr"));
+
+        let noise = NoiseKeypair::generate();
+        let phone = RelaySigningKey::generate();
+        let ticket = rig.pair(&noise, &phone).await;
+        let devices = rig.daemon.devices().list();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].scopes, ["read", "approve"]);
+
+        let (link, mut channel) = rig.session(&noise, &phone, ticket).await;
+        ask(&link, &mut channel, 2, "approvals.list", json!({}));
+        assert!(answer(&link, &mut channel, 2, "").await["result"].is_object());
+        ask(
+            &link,
+            &mut channel,
+            3,
+            "session.create",
+            json!({"project_dir": "."}),
+        );
+        let refused = answer(&link, &mut channel, 3, "").await;
+        assert_eq!(refused["error"]["code"], -32005, "{refused}");
+
+        let approval =
+            rig.daemon
+                .approvals()
+                .request(&rig.daemon, "push", "Push owner/repo#7".into());
+        let requested = answer(&link, &mut channel, 0, "approval.requested").await;
+        let id = requested["params"]["id"].as_u64().unwrap();
+        let respond = json!({"id": id, "approve": true});
+        ask(&link, &mut channel, 4, "approvals.respond", respond);
+        let responded = answer(&link, &mut channel, 4, "").await;
+        assert_eq!(responded["result"]["found"], true, "{responded}");
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), approval)
+                .await
+                .unwrap()
+                .unwrap()
+        );
+
+        // The relay forwarded ciphertext only.
+        let secret = bytes(rig.text("pair_secret"));
+        for message in rig.relay.recorded() {
+            for plain in [
+                secret.as_slice(),
+                rig.text("pair_secret").as_bytes(),
+                b"approvals.respond",
+                b"owner/repo#7",
+                b"Relay phone",
+            ] {
+                assert!(!message.windows(plain.len()).any(|part| part == plain));
+            }
+        }
+
+        // Revoking cuts the open session.
+        app(&rig.daemon, "phone.revoke", json!({"id": devices[0].id}))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while data(&link).await.is_some() {}
+        })
+        .await
+        .expect("the session is closed");
+    }
+
+    #[tokio::test]
+    async fn a_changed_relay_key_and_a_used_pairing_ticket_are_refused() {
+        let rig = rig().await;
+        let (_, proof) = rig.secret().derive(&rig.addr());
+        let other = Ticket::pairing(&RelaySigningKey::generate(), &proof, unix_now());
+        assert!(rig.dial_pairing(other).await.is_none(), "another relay key");
+        rig.pair(&NoiseKeypair::generate(), &RelaySigningKey::generate())
+            .await;
+        assert!(rig.dial_pairing(rig.ticket()).await.is_none(), "used");
+        assert_eq!(rig.daemon.devices().list().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_signed_out_computer_offers_no_relay_in_a_pairing_link() {
+        let home = tempfile::tempdir().unwrap();
+        let daemon = computer(home.path(), true);
+        daemon
+            .remote()
+            .set_relay_for_tests(HOST, "ws://127.0.0.1:1/v1/daemon");
+        app(&daemon, "remote.enable", json!({})).await.unwrap();
+        CloudSecrets::new(Arc::clone(daemon.secrets()))
+            .delete(CloudSecret::Key)
+            .unwrap();
+        let link = app(&daemon, "phone.pair", json!({"noise": true}))
+            .await
+            .unwrap();
+        assert!(link["pair_secret"].is_string(), "{link}");
+        assert!(link["relay_ticket"].is_null(), "{link}");
+    }
+
+    #[tokio::test]
+    async fn remote_status_says_whether_this_build_has_a_relay_address() {
+        let home = tempfile::tempdir().unwrap();
+        // The built-in relay host has no public address yet.
+        let daemon = computer(home.path(), true);
+        let status = app(&daemon, "remote.status", json!({})).await.unwrap();
+        assert!(status["relay"].is_null(), "{status}");
+        let refused = app(&daemon, "remote.enable", json!({})).await.unwrap_err();
+        assert!(
+            refused.contains("Imperium Cloud is not open yet"),
+            "{refused}"
+        );
+
+        daemon
+            .remote()
+            .set_relay_for_tests(HOST, "ws://127.0.0.1:1/v1/daemon");
+        let status = app(&daemon, "remote.status", json!({})).await.unwrap();
+        assert_eq!(status["on"], false);
+        assert_eq!(status["relay"], HOST);
+    }
+}

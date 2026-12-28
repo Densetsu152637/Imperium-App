@@ -102,7 +102,8 @@ pub fn pairing_offers(answer: &Value) -> (Option<NoiseOffer>, Option<RelayOffer>
 }
 
 /// The pairing link for `result`, at Unix time `now`: to `address`, else the phone listener's
-/// own, pinning the listener's key unless `system_trust`.
+/// own, pinning the listener's key unless `system_trust`. With a relay and no listener a phone
+/// could use, the link names only the relay.
 pub fn pairing_link(
     result: &PhonePairResult,
     address: Option<PairAddress>,
@@ -111,6 +112,25 @@ pub fn pairing_link(
     relay: Option<RelayOffer>,
     now: u64,
 ) -> Result<String, PairingError> {
+    // No listener a phone can use, and the relay reaches this computer: name only the relay.
+    // System trust names a proxy's address, so it is never replaced.
+    if !system_trust && let (Some(offer), Some(relay)) = (&offer, &relay) {
+        let usable = match &address {
+            // A saved address is of no use without a listener behind it.
+            Some(_) => result.url.is_some() || result.spki_sha256.is_some(),
+            None => !matches!(
+                listener_address(result),
+                Err(PairingError::ListenerOff
+                    | PairingError::ListenerNoTls
+                    | PairingError::Unreachable { .. })
+            ),
+        };
+        if !usable {
+            let expires_at = now.saturating_add(result.pairing.expires_in_s);
+            let link = PairUri::new_relay_only(offer.clone(), relay.clone(), expires_at);
+            return Ok(link.to_uri());
+        }
+    }
     let address = match address {
         Some(address) => address,
         None => listener_address(result)?,
@@ -181,6 +201,59 @@ mod tests {
         ] {
             assert!(link.contains(part), "{part} in {link}");
         }
+    }
+
+    fn relay() -> RelayOffer {
+        let key = imperium_remote_proto::keys::RelaySigningKey::from_seed(&[9; 32]);
+        let (_, proof) = imperium_remote_proto::keys::PairingSecret::from_bytes(&[2; 32])
+            .derive(&imperium_remote_proto::keys::Addr([3; ADDR_LEN]));
+        let ticket = imperium_remote_proto::ticket::Ticket::pairing(&key, &proof, NOW);
+        RelayOffer {
+            addr: [3; ADDR_LEN],
+            host: "relay.example.net".into(),
+            ticket: ticket.encode().to_vec(),
+        }
+    }
+
+    #[test]
+    fn without_a_usable_listener_the_link_names_only_the_relay() {
+        let saved = pair_address("wss://pc.example.net", false).unwrap();
+        for (result, address) in [
+            (answer(None, false), None),
+            (answer(None, false), Some(saved)),
+            (answer(Some("http://127.0.0.1:7681/"), false), None),
+            (answer(Some("https://127.0.0.1:9443/"), true), None),
+        ] {
+            let link = pairing_link(&result, address, false, offer(), Some(relay()), NOW).unwrap();
+            assert!(link.starts_with("imperium-pair:3?n="), "{link}");
+            for part in ["&u=", "?u=", "&k=", "&t=", "127.0.0.1", "pc.example.net"] {
+                assert!(!link.contains(part), "{part} in {link}");
+            }
+            let read = PairUri::parse(&link, NOW).unwrap();
+            assert!(read.is_relay_only() && read.transport().is_err());
+            assert_eq!(read.noise().unwrap().daemon_key, [1; 32]);
+            assert_eq!(read.relay().unwrap(), &relay());
+            assert_eq!(read.to_uri(), link);
+            assert_eq!(PairUri::parse(&link, NOW + 120), Err(PairUriError::Expired));
+            // Nothing of a relay-only link may be read as an address or a way to trust one.
+            for extra in ["&u=wss://pc", "&k=00", "&t=system", "&c=1"] {
+                let spiked = format!("{link}{extra}");
+                assert_eq!(
+                    PairUri::parse(&spiked, NOW),
+                    Err(PairUriError::UnknownParameter)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_usable_listener_keeps_the_address_and_the_relay_beside_it() {
+        let listener = answer(Some("https://192.168.1.5:9443/"), true);
+        let link = pairing_link(&listener, None, false, offer(), Some(relay()), NOW).unwrap();
+        let read = PairUri::parse(&link, NOW).unwrap();
+        assert!(!read.is_relay_only());
+        assert_eq!(read.address().host(), "192.168.1.5");
+        assert_eq!(read.relay().unwrap(), &relay());
     }
 
     #[test]

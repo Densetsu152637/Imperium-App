@@ -104,7 +104,7 @@ keep arriving, and the app lock holds the call until the user has authenticated.
 one-time secret. `--url` gives another address; `phone.public_url` saves one. Behind `tailscale serve`,
 add `--trust system`: the phone then checks the publicly trusted certificate instead of pinning a key.
 This works only for `*.ts.net` addresses.
-The desktop app shows the same link under Settings, Away from home, "Pair a phone", for read and
+The desktop app shows the same link under Settings, Devices, "Pair a phone", for read and
 approve, with a box that adds `resume`; `interact`, `--url`, system trust and a new certificate stay in the
 CLI.
 
@@ -374,7 +374,9 @@ off by default. Only a command of your own on this computer may call `remote.ena
 `remote.disable` or `remote.status`: agents, mods, loopback token holders and paired phones are
 refused, and a server refuses them too. The state is `<data>/remote/state.json`, signed with a
 key in the keychain; a missing, unreadable or badly signed file means off, and no setting or
-environment variable turns it on. This build names no relay host yet, so enabling fails.
+environment variable turns it on. This build names no relay host yet, so enabling fails with
+"Imperium Cloud is not open yet", and `remote.status` carries no `relay` (it carries one, on or
+off, in a build that names a relay).
 
 While it is on and this computer is signed in to Imperium Cloud, the daemon keeps one outbound
 `wss` connection to the relay (TLS 1.3, checked as the system checks certificates). It sends the
@@ -383,8 +385,19 @@ Noise session per phone the relay forwards, with the same scopes and method limi
 local network. The relay sees ciphertext only and admits nobody by itself. Turning remote access
 off or signing out closes the connection and every session on it. It serves at most 16 phones.
 
-`imperium phone pair --qr` (with the phone listener on) then adds the daemon's relay address,
-the relay host and a short-lived pairing ticket to the link. A phone that names its relay key
+`imperium phone pair --qr` and the desktop app then add the daemon's relay address, the relay
+host and a short-lived pairing ticket to the link. The phone listener is not needed: without one a
+phone can use (`phone.bind` empty, or a listener only this computer or a proxy reaches) the link is
+of version 3 and names only the relay, and no port is open on the computer. It holds the computer's
+Noise key, which the phone pins, the one-time secret, the relay part and the expiry, and no address.
+The phone names such a computer by the relay address, the fingerprint the computer shows as its own.
+An app that does not know version 3 says to update. With a listener, the link holds both ways and
+the phone tries the local network first.
+
+What a link could lose, and why it does not: a stolen ticket or link pairs at most once, within two
+minutes, and the computer then lists the phone, to be revoked. A swapped relay address or relay key
+does not fit the proof derived from the secret, so the relay or the computer refuses, and the phone
+dials only the built-in relay host. A replayed pairing message finds its ticket and secret used. A phone that names its relay key
 while pairing gets a ticket that lasts 30 days; when fewer than 7 days are left the daemon sends
 a new one in a `relay.ticket` notice over the channel. A phone that was paired without a relay
 key pairs again to use the relay. `imperium phone revoke` ends the phone's sessions and tells

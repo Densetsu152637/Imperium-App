@@ -50,6 +50,7 @@ export function ServersSection({ selected, status, onSelect }: Props) {
   };
   return (
     <section aria-label="Servers">
+      <p className="muted">For people who run Imperium themselves: with a daemon of your own on another computer. You need nothing here to use your devices through Imperium Cloud.</p>
       {selected && status?.kind === "failed" && <Notice tone="danger">{status.message}</Notice>}
       {selected && status?.kind === "connecting" && <p role="status">Connecting to {selected}…</p>}
       {feedback && <Notice tone={feedback.error ? "danger" : "info"}>{feedback.text}</Notice>}
