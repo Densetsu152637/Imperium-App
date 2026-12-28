@@ -458,11 +458,11 @@ impl Connection {
                     crate::attachments::transcribe(Arc::clone(&self.state), params)
                 })
             }
-            // The requests hold the user's words and steer the agent: an agent's command, a mod
-            // or a plain token holder neither reads another session's nor changes any.
+            // The requests hold the user's words and steer the agent: a process of an agent's
+            // neither reads another session's nor changes any.
             SessionRequests::NAME => {
                 call::<SessionRequests>(c.params.take(), |params: SessionRequestsParams| {
-                    self.user_only_widening(true, "read a session's requests")?;
+                    self.not_an_agents_process("read a session's requests")?;
                     self.session(&params.session_id)?;
                     Ok(self.state.requests(&params.session_id))
                 })
@@ -470,7 +470,15 @@ impl Connection {
             SessionRequestUpdate::NAME => call::<SessionRequestUpdate>(
                 c.params.take(),
                 |params: SessionRequestUpdateParams| {
-                    self.user_only_widening(true, "change a session's requests")?;
+                    let what = "change a session's requests";
+                    self.not_an_agents_process(what)?;
+                    if self.allowed.is_some() {
+                        return Err(forbidden(
+                            "a paired device cannot change a session's requests",
+                        ));
+                    }
+                    // Like a message to the session: it steers what the agent does there.
+                    self.steering_gate(&params.session_id, what)?;
                     self.session(&params.session_id)?;
                     self.state
                         .change_request(
@@ -1878,7 +1886,7 @@ impl Connection {
         };
         // The requests follow the user's queued message: gone with it, or in its new words.
         let root = agent.is_none_or(|agent| agent == imperium_protocol::session::ROOT_AGENT);
-        let users = root && self.user_only_widening(true, "change a request").is_ok();
+        let users = root && self.not_an_agents_process("change a request").is_ok();
         let queued = || {
             let messages = session.queue(agent).ok()?;
             let id = params.id.as_deref()?;
@@ -2062,16 +2070,26 @@ impl Connection {
         Ok(SessionSendResult { id })
     }
 
-    /// Whether the message's requests are the user's to keep: a person typed it, to the root
-    /// agent. Schedules, hooks, workflows, other agents, mods and tools never set `typed`, and
-    /// an agent's process that does is not the user.
+    /// Whether the message's requests are the user's to keep: a client says a person typed it,
+    /// to the root agent. Schedules, hooks, workflows, other agents, mods and tools never set
+    /// `typed`. The app's own composer comes over loopback TCP, so this does not ask for
+    /// [`Self::is_the_user`]; an agent's process on the local socket is not believed.
     fn types_a_request(&self, params: &SessionSendParams) -> bool {
         params.typed
             && params
                 .agent_id
                 .as_deref()
                 .is_none_or(|id| id == imperium_protocol::session::ROOT_AGENT)
-            && self.user_only_widening(true, "record a request").is_ok()
+            && self.not_an_agents_process("record a request").is_ok()
+    }
+
+    /// Refuses a caller on the local socket that is not the user: an agent's command. A paired
+    /// device and a connection without a process of its own (the app's window) pass.
+    fn not_an_agents_process(&self, what: &str) -> Result<(), ErrorObject> {
+        if self.peer.is_none() || self.allowed.is_some() {
+            return Ok(());
+        }
+        self.user_only_widening(false, what)
     }
 
     /// Whether this message's words may offer a workflow run: a person typed it, to the root

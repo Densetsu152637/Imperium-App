@@ -161,22 +161,38 @@ async fn only_a_message_the_user_typed_makes_requests() {
     // Schedules, hooks, mods and agents' messages never say a person typed them.
     send(&mut connection, &id, "- a\n- b", false).await;
     after_turns(&state, &id, 1).await;
-    // A process that is not the user's may claim it, and is not believed.
+    assert!(items(&mut connection, &id).await.is_empty());
+}
+
+#[tokio::test]
+async fn requests_of_a_session_that_reaches_further_are_changed_only_by_the_user() {
+    let (url, _) = model(Vec::new()).await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let state = fake_daemon(home.path(), &url);
+    let mut connection = user(&state).await;
+    let id = create(&state, folder.path());
     let mut other = Connection::new(Arc::clone(&state));
     greet(&mut other).await;
-    send(&mut other, &id, "- c\n- d", true).await;
-    after_turns(&state, &id, 2).await;
+    let change = json!({"session_id": id, "action": "add", "words": "x"});
+    call(
+        &mut connection,
+        "session.control",
+        json!({"session_id": id, "action": "set_permission_mode", "permission_mode": "full"}),
+    )
+    .await
+    .unwrap();
 
+    assert!(
+        call(&mut other, "session.request_update", change.clone())
+            .await
+            .is_err()
+    );
     assert!(items(&mut connection, &id).await.is_empty());
-    for (method, params) in [
-        ("session.requests", json!({"session_id": id})),
-        (
-            "session.request_update",
-            json!({"session_id": id, "action": "add", "words": "x"}),
-        ),
-    ] {
-        assert!(call(&mut other, method, params).await.is_err(), "{method}");
-    }
+    call(&mut connection, "session.request_update", change)
+        .await
+        .unwrap();
+    assert_eq!(states(&items(&mut connection, &id).await), ["new"]);
 }
 
 #[tokio::test]
