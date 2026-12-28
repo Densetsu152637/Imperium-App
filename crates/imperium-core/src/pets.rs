@@ -4,6 +4,10 @@
 //!
 //! Its sources are the agents of every session (`<session>/<agent>`), requests from unattended
 //! work (`approval:<id>`) and scheduled runs (`schedule:<id>`).
+//!
+//! With `pets.behaviours` on (off by default), the selected pet's own WebAssembly behaviour
+//! (`imperium_pets::behaviour`) is ticked once a second on a task of its own and may ask for a
+//! one-shot, which the arbiter plays only when nothing else is shown.
 
 use imperium_api::time::unix_ms;
 use std::collections::HashMap;
@@ -11,7 +15,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use imperium_pets::{Arbiter, Pet, PetEvent, Shown, discover};
+use imperium_pets::behaviour::Input;
+use imperium_pets::{Arbiter, Behaviour, Pet, PetEvent, Shown, discover};
 use imperium_protocol::jsonrpc::Notification;
 use imperium_protocol::methods::{PET_STATE, PetInfo, PetStateInfo, SCHEDULE_EVENT};
 use imperium_protocol::session::{AgentEvent, SessionEvent, StopCause};
@@ -20,6 +25,9 @@ use tokio::sync::{broadcast, mpsc};
 use crate::DaemonState;
 
 const TICK: Duration = Duration::from_millis(250);
+const BEHAVIOUR_TICK: Duration = Duration::from_secs(1);
+/// Sent once when the pet's behaviour is refused or stopped: `{pet_id, reason}`.
+const PET_PROBLEM: &str = "pet.problem";
 
 /// What the arbiter's task is told.
 #[derive(Debug)]
@@ -30,6 +38,16 @@ enum Message {
     SessionAsked(String),
     /// Such a request is over.
     SessionAnswered(String),
+    /// The one-shot the pet's behaviour asks for.
+    Suggested(&'static str),
+}
+
+/// What the behaviour's task reads of the arbiter.
+#[derive(Debug, Default, Clone)]
+struct Seen {
+    animation: String,
+    free: bool,
+    quiet_ms: u64,
 }
 
 #[derive(Debug)]
@@ -39,6 +57,9 @@ pub struct PetEngine {
     selected: String,
     /// The last state sent, and when.
     state: Mutex<Option<(PetStateInfo, Instant)>>,
+    seen: Mutex<Seen>,
+    /// Why the pet's behaviour no longer runs.
+    behaviour_problem: Mutex<Option<String>>,
 }
 
 /// Keeps the pet waiting for the answer to one request, until dropped.
@@ -90,12 +111,19 @@ impl PetEngine {
             settings.pet.as_deref(),
         )?;
         let pet = pets[index].clone();
+        // Read and checked once, here: what runs until the daemon stops.
+        let behaviour = settings
+            .behaviours
+            .then(|| Behaviour::of_pet(&pet, unix_ms() as u32))
+            .flatten();
         let (events, receiver) = mpsc::unbounded_channel();
         let engine = Arc::new(PetEngine {
             events,
             selected: pet.id.clone(),
             pets,
             state: Mutex::new(None),
+            seen: Mutex::new(Seen::default()),
+            behaviour_problem: Mutex::new(None),
         });
         let arbiter = Arbiter::new(
             pet,
@@ -112,7 +140,36 @@ impl PetEngine {
             daemon.announcements(),
         ));
         engine.report("daemon".into(), PetEvent::Once("waving".into()));
+        match behaviour {
+            Some(Ok(behaviour)) => {
+                let (engine, daemon) = (Arc::downgrade(&engine), Arc::downgrade(daemon));
+                tokio::spawn(behave(engine, daemon, behaviour));
+            }
+            Some(Err(reason)) => engine.behaviour_failed(daemon, reason),
+            None => {}
+        }
         Some(engine)
+    }
+
+    /// Why the pet's behaviour was refused or stopped, when it was.
+    pub fn behaviour_problem(&self) -> Option<String> {
+        self.behaviour_problem
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The one place a behaviour's end is logged and reported: once, as it never runs again.
+    fn behaviour_failed(&self, daemon: &DaemonState, reason: String) {
+        tracing::warn!(pet = %self.selected, %reason, "pet behaviour stopped");
+        *self
+            .behaviour_problem
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(reason.clone());
+        daemon.announce(
+            PET_PROBLEM,
+            serde_json::json!({"pet_id": self.selected, "reason": reason}),
+        );
     }
 
     pub fn pets(&self) -> Vec<PetInfo> {
@@ -327,6 +384,7 @@ impl Feed {
     fn message(&mut self, message: Message, now: u64) -> Option<Shown> {
         match message {
             Message::Event(source, event) => self.arbiter.handle(&source, event, now),
+            Message::Suggested(name) => self.arbiter.suggest(name, now),
             Message::SessionAsked(session) => {
                 self.asked.begin(&session);
                 None
@@ -396,6 +454,13 @@ async fn run(
             },
             _ = ticks.tick() => feed.arbiter.tick(now()),
         };
+        if let Some(engine) = engine.upgrade() {
+            *engine.seen.lock().unwrap_or_else(PoisonError::into_inner) = Seen {
+                animation: feed.arbiter.shown().animation.name.clone(),
+                free: !feed.arbiter.is_busy(),
+                quiet_ms: feed.arbiter.quiet_ms(now()),
+            };
+        }
         let Some(shown) = changed else { continue };
         let (Some(engine), Some(daemon)) = (engine.upgrade(), daemon.upgrade()) else {
             return;
@@ -404,6 +469,41 @@ async fn run(
         *engine.state.lock().unwrap_or_else(PoisonError::into_inner) =
             Some((state.clone(), Instant::now()));
         daemon.announce(PET_STATE, state);
+    }
+}
+
+/// Ticks the pet's behaviour until it fails or the engine is gone.
+async fn behave(engine: Weak<PetEngine>, daemon: Weak<DaemonState>, mut behaviour: Behaviour) {
+    let mut ticks = tokio::time::interval(BEHAVIOUR_TICK);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut last = Instant::now();
+    loop {
+        ticks.tick().await;
+        let (Some(engine), Some(daemon)) = (engine.upgrade(), daemon.upgrade()) else {
+            return;
+        };
+        let seen = engine
+            .seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let input = Input {
+            dt_ms: millis(last),
+            animation: &seen.animation,
+            free: seen.free,
+            quiet_ms: seen.quiet_ms,
+        };
+        last = Instant::now();
+        match behaviour.tick(&input) {
+            Ok(Some(shot)) => {
+                let _ = engine.events.send(Message::Suggested(shot));
+            }
+            Ok(None) => {}
+            Err(reason) => {
+                engine.behaviour_failed(&daemon, reason);
+                return;
+            }
+        }
     }
 }
 

@@ -228,6 +228,7 @@ pub static SETTINGS: &[SettingDef] = &[
     def("pets.folders", "Pet folders", PathList, "More folders of Pixel Pets v3 packages, besides <config>/pets."),
     def("pets.sleep_after_minutes", "Pet sleeps after (minutes)", Integer, "Idle minutes before the pet sleeps."),
     def("pets.fidget", "Pet fidgets", Bool, "Idle fidget animations."),
+    def("pets.behaviours", "Pet behaviours", Bool, "Run the WebAssembly behaviour of the selected pet's package (code from the package, sandboxed and metered)."),
     choice("resume.mode", "When usage runs out", &["wait_for_reset", "at_time", "retry_every", "stop"], "How sessions wait when a provider's usage or rate limit is hit."),
     def("resume.at_time", "Resume at", STRING, "Local HH:MM time to resume, for at_time."),
     def("resume.retry_every_minutes", "Retry every (minutes)", Integer, "Retry interval, for retry_every."),

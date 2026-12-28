@@ -307,3 +307,109 @@ async fn a_schedule_that_fires_wakes_the_pet_and_sets_it_working() {
 fn shown(daemon: &DaemonState) -> String {
     daemon.pets().unwrap().state().unwrap().animation
 }
+
+/// `tick` as a whole module: one page of memory, exported with `tick`, whose body (locals and
+/// instructions) is `body`.
+fn module(body: &[u8]) -> Vec<u8> {
+    let mut bytes = b"\0asm\x01\0\0\0".to_vec();
+    // One type () -> (), one function of it, one memory of one page.
+    bytes.extend([1, 4, 1, 0x60, 0, 0, 3, 2, 1, 0, 5, 4, 1, 1, 1, 1]);
+    bytes.extend(*b"\x07\x11\x02\x06memory\x02\x00\x04tick\x00\x00");
+    let size = u8::try_from(body.len()).unwrap();
+    bytes.extend([10, size + 2, 1, size]);
+    bytes.extend(body);
+    bytes
+}
+
+/// Asks for `jumping` (2) in output word 16 (byte 64) on every tick.
+const ASKS_TO_JUMP: &[u8] = &[0, 0x41, 0xc0, 0x00, 0x41, 0x02, 0x36, 0x02, 0x00, 0x0b];
+/// `loop br 0 end`.
+const NEVER_ENDS: &[u8] = &[0, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x0b];
+
+/// A daemon whose selected pet is a package with `wasm` as its behaviour.
+fn daemon_with_behaviour(home: &tempfile::TempDir, wasm: &[u8], setting: &str) -> Arc<DaemonState> {
+    let bundled = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pets/pixel-clawd");
+    let pet = home.path().join("packages/walker");
+    std::fs::create_dir_all(pet.join("strips")).unwrap();
+    for strip in ["idle", "jumping", "waving", "working"] {
+        let name = format!("strips/{strip}.png");
+        std::fs::copy(bundled.join(&name), pet.join(&name)).unwrap();
+    }
+    let manifest = json!({
+        "id": "walker", "spriteVersionNumber": 3, "cell": {"width": 32, "height": 32},
+        "imperium": {"behaviour": "walker.wasm"},
+    });
+    std::fs::write(pet.join("pet.json"), manifest.to_string()).unwrap();
+    std::fs::write(pet.join("walker.wasm"), wasm).unwrap();
+    let packages = home.path().join("packages").display().to_string();
+    let config = format!(
+        r#"
+        [memory]
+        enabled = false
+        [pets]
+        pet = "walker"
+        folders = ["{}"]
+        fidget = false
+        {setting}
+        "#,
+        packages.replace('\\', "/")
+    );
+    let settings = common::config::settings(config);
+    DaemonState::new(imperium_config::Paths::under(home.path()), settings, None)
+}
+
+#[tokio::test]
+async fn a_pet_packages_behaviour_reaches_pet_state() {
+    let home = tempfile::tempdir().unwrap();
+    let daemon = daemon_with_behaviour(&home, &module(ASKS_TO_JUMP), "behaviours = true");
+    let mut notices = daemon.announcements();
+    daemon.start_pets();
+    until(&mut notices, "waving").await;
+    until(&mut notices, "jumping").await;
+    assert_eq!(daemon.pets().unwrap().behaviour_problem(), None);
+}
+
+#[tokio::test]
+async fn a_behaviour_that_never_ends_is_stopped_once_and_the_pet_goes_on() {
+    let home = tempfile::tempdir().unwrap();
+    let daemon = daemon_with_behaviour(&home, &module(NEVER_ENDS), "behaviours = true");
+    let mut notices = daemon.announcements();
+    daemon.start_pets();
+    let problem = async {
+        loop {
+            let notice = notices.recv().await.unwrap();
+            if notice.method == "pet.problem" {
+                return notice.params;
+            }
+        }
+    };
+    let problem = tokio::time::timeout(Duration::from_secs(20), problem)
+        .await
+        .expect("a pet.problem within 20 s");
+    assert_eq!(problem["pet_id"], "walker");
+    assert!(
+        problem["reason"].as_str().unwrap().contains("fuel"),
+        "{problem}"
+    );
+
+    // Two more behaviour ticks would have passed: it is not run again.
+    let again = tokio::time::timeout(Duration::from_millis(2_500), async {
+        while notices.recv().await.unwrap().method != "pet.problem" {}
+    });
+    assert!(again.await.is_err(), "the behaviour ran again");
+    let pets = daemon.pets().unwrap();
+    pets.report("s/root".into(), PetEvent::Loop("working".into()));
+    until(&mut notices, "working").await;
+}
+
+#[tokio::test]
+async fn pet_behaviours_are_off_by_default_and_the_users_alone() {
+    assert!(imperium_policy::settings::user_only("pets.behaviours"));
+    let home = tempfile::tempdir().unwrap();
+    // The same module as above, which would be stopped on its first tick.
+    let daemon = daemon_with_behaviour(&home, &module(NEVER_ENDS), "");
+    assert!(!daemon.settings().pets.behaviours);
+    daemon.start_pets();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(daemon.pets().unwrap().behaviour_problem(), None);
+}

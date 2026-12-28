@@ -33,6 +33,8 @@ pub const USER_ONLY_ROOTS: &[&str] = &[
     "github.autofix",
     "github.automerge.allowed",
     "github.token_source",
+    // Running the code of a pet package in the daemon.
+    "pets.behaviours",
     "daemon",
     "phone",
     "api",
@@ -249,6 +251,7 @@ mod tests {
             "daemon.port",
             "phone.bind",
             "api.openai_compatible.enabled",
+            "pets.behaviours",
             "Permissions.Mode",
             "ISOLATION.TIER",
         ] {
@@ -390,10 +393,11 @@ mod tests {
             "agents.*",
             "work*",
             "models.d*",
+            "pets.*",
         ] {
             assert!(glob_may_be_user_only(key), "{key}");
         }
-        for key in ["pets.*", "pets.f*", "pets.fidget", "sessions.auto_*"] {
+        for key in ["pets.f*", "pets.fidget", "sessions.auto_*"] {
             assert!(!glob_may_be_user_only(key), "{key}");
         }
     }
