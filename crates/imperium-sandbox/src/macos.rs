@@ -135,6 +135,17 @@ const SYSCTL_NAMES: [&str; 16] = [
 ];
 const SYSCTL_PREFIXES: [&str; 4] = ["hw.", "machdep.cpu.", "sysctl.proc_", "vm.loadavg"];
 
+/// The Seatbelt rule every profile of Imperium's holds, after each rule that allows a value: the
+/// arguments and environments of other processes (`kern.procargs`, `kern.procargs2`) are not read.
+/// The kernel names a request with the process id after it, so this is a prefix.
+pub const SEATBELT_PROCESS_ARGUMENTS: &str =
+    "(deny sysctl-read (sysctl-name-prefix \"kern.procargs\"))";
+
+/// The rule for the profiles that deny by default: nor is the process list (`kern.proc.all`,
+/// `kern.proc.pid` and the like). The profile of ordinary commands leaves it out, since `ps`,
+/// `pgrep` and build tools read that list, which holds no arguments or environments.
+pub const SEATBELT_PROCESS_LIST: &str = "(deny sysctl-read (sysctl-name-prefix \"kern.proc.\"))";
+
 /// The Seatbelt backend.
 #[derive(Clone, Debug)]
 pub struct Seatbelt {
@@ -233,9 +244,9 @@ fn profile(opened: &Opened) -> Result<String, SandboxError> {
             names("sysctl-name-prefix", &SYSCTL_PREFIXES)
         ),
         // By name too, after every rule that allows a value: the imported rules are the system's and
-        // differ between versions. The kernel names a request with the process id after it, so this
-        // is a prefix.
-        "(deny sysctl-read (sysctl-name-prefix \"kern.proc\"))".to_owned(),
+        // differ between versions.
+        SEATBELT_PROCESS_ARGUMENTS.to_owned(),
+        SEATBELT_PROCESS_LIST.to_owned(),
         format!("(allow mach-lookup{})", names("global-name", &SERVICES)),
     ];
     if opened.network {
@@ -658,8 +669,8 @@ mod tests {
             .lines()
             .filter(|rule| rule.contains("kern.proc"))
             .collect();
-        let denied = "(deny sysctl-read (sysctl-name-prefix \"kern.proc\"))";
-        assert_eq!(processes, [denied], "{text}");
+        let denied = SEATBELT_PROCESS_ARGUMENTS;
+        assert_eq!(processes, [denied, SEATBELT_PROCESS_LIST], "{text}");
         // The last rule that matches decides.
         assert!(
             text.rfind("(allow sysctl-read") < text.find(denied),

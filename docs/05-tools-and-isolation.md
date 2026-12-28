@@ -2983,6 +2983,8 @@ Whether a writable grant around the data folder can reopen a hidden file differs
   cannot be created (a read-only home, a file in the way), it is still recorded, so it counts as
   missing and every command in the OS and container tiers is refused with the same error
   instead of running without the guard.
+- **macOS:** the arguments and environments of other processes are not readable; the process list is,
+  so `ps` and `pgrep` show a program's name without its arguments.
 - **macOS:** Seatbelt works by path, so for every hidden path it also denies `file-write*` (which
   covers deleting or renaming it) and `file-link` (a hard link to a readable path), and it denies
   `file-write-unlink` on every folder around it, so the folder cannot be renamed away to carry

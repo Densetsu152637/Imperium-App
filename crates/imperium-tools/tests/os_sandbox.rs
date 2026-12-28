@@ -406,6 +406,89 @@ async fn a_command_cannot_connect_to_the_daemons_port() {
     assert!(!connected, "the daemon's port accepted a command: {text}");
 }
 
+/// macOS: a command cannot read the arguments and environment of the process that started it, nor
+/// of another one, both of which the host reads.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_command_cannot_read_the_arguments_and_environment_of_other_processes() {
+    const PROCARGS: &str = r"
+import ctypes, sys
+libc = ctypes.CDLL(None, use_errno=True)
+mib = (ctypes.c_int * 3)(1, 49, int(sys.argv[1]))
+buf = ctypes.create_string_buffer(1 << 20)
+size = ctypes.c_size_t(len(buf))
+r = libc.sysctl(mib, 3, buf, ctypes.byref(size), None, ctypes.c_size_t(0))
+print('procargs', r)
+";
+    let _serial = SERIAL.lock().await;
+    let fixture = fixture(false);
+    if !sandbox_works(&fixture.workspace).await {
+        return;
+    }
+    let script = fixture.workspace.join("procargs.py");
+    std::fs::write(&script, PROCARGS).unwrap();
+    let mut other = tokio::process::Command::new("/bin/sleep")
+        .arg("300")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    for pid in [std::process::id(), other.id().unwrap()] {
+        let control = std::process::Command::new("python3")
+            .arg(&script)
+            .arg(pid.to_string())
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&control.stdout).trim(),
+            "procargs 0",
+            "the host cannot read process {pid}: {control:?}"
+        );
+        let (ok, text) = in_sandbox(&fixture.workspace, &format!("python3 procargs.py {pid}"))
+            .await
+            .unwrap();
+        assert!(ok && text.contains("procargs -1"), "process {pid}: {text}");
+    }
+    other.kill().await.unwrap();
+}
+
+/// macOS: what a build or a script commonly runs still works. A command that this machine's
+/// Seatbelt refuses under a profile that allows everything (`ps` may be one: it runs as root)
+/// proves nothing and is left out.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn usual_commands_work_beside_the_closed_process_values() {
+    let _serial = SERIAL.lock().await;
+    let fixture = fixture(false);
+    if !sandbox_works(&fixture.workspace).await {
+        return;
+    }
+    std::fs::write(
+        fixture.workspace.join("hello.c"),
+        "#include <stdio.h>\nint main(void) { puts(\"built\"); return 0; }\n",
+    )
+    .unwrap();
+    for (command, expected, required) in [
+        ("sh -c 'echo shell'", "shell", true),
+        ("cc -o hello hello.c && ./hello", "built", true),
+        ("ps -o pid= -p $$ && echo listed", "listed", false),
+        ("pgrep -x launchd && echo found", "found", false),
+    ] {
+        let open = std::process::Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", "(version 1)(allow default)", "sh", "-c", command])
+            .current_dir(&fixture.workspace)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        if !open.status.success() {
+            assert!(!required, "{command}: {open:?}");
+            eprintln!("skipping `{command}`: no Seatbelt profile lets it run here ({open:?})");
+            continue;
+        }
+        let (ok, text) = in_sandbox(&fixture.workspace, command).await.unwrap();
+        assert!(ok && text.contains(expected), "{command}: {text}");
+    }
+}
+
 /// Linux: a grant of the home folder cannot rename a folder around the guarded and hidden paths
 /// (`mv ~/.local/share ~/.local/sx`) to get them unmasked on the next command: the folders in
 /// between are mount points. Either the rename fails, or the next command is refused.
