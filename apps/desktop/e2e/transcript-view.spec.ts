@@ -128,7 +128,8 @@ test("changing the level keeps the reading position, and a subagent's view follo
 test("a session's own choice overrides Settings until it is As in Settings again", async ({ page }) => {
   await openApp(page);
   const session = panel(page, "Session");
-  await session.getByRole("button", { name: "Session options", exact: true }).first().click();
+  // The footer's button: the panel's own menu, earlier in the panel, has the same name.
+  await session.locator('footer[aria-label="Session status"]').getByRole("button", { name: "Session options", exact: true }).click();
   const options = session.getByRole("group", { name: "Session output" });
   await expect(options.getByRole("radio", { name: /As in Settings/ })).toBeChecked();
   await options.getByRole("radio", { name: /^Verbose/ }).check();
