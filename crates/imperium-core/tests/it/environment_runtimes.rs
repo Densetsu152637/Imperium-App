@@ -64,7 +64,7 @@ impl Runner for Fake {
 fn connect(state: &Arc<DaemonState>) -> Connection {
     // These tests drive the daemon as the user would: answers, rules, profiles and modes are
     // the user's own calls now, so every caller here stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(state));
     call(
         &mut connection,

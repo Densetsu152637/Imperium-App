@@ -19,12 +19,11 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::private_home::private_home;
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
-
-/// Held by every test in this file: the switch that makes a TCP caller count as the user is
-/// process-wide, and `call` turns it on around each call that only the user's own process may
-/// make (see [`AS_THE_USER`]), while one test checks that a plain TCP caller is refused.
-static USER_SWITCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// A client's socket and the daemon it reached, whose callers `call` switches to the user.
+struct Socket {
+    stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    daemon: Arc<imperium_core::DaemonState>,
+}
 
 /// The calls these tests make as the user's own process (a TCP caller stands in for it): they
 /// write `models.default`, `models.folders` or saved model settings, which only the user changes.
@@ -85,7 +84,11 @@ async fn start_daemon(home: &Path, config: &str) -> (Socket, Arc<imperium_core::
     request
         .headers_mut()
         .insert("Authorization", "Bearer t".parse().unwrap());
-    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let (stream, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let mut socket = Socket {
+        stream,
+        daemon: Arc::clone(&daemon),
+    };
     let handshake =
         json!({"client": {"name": "test", "version": "0"}, "protocol": PROTOCOL_VERSION});
     call(&mut socket, "system.handshake", handshake)
@@ -99,11 +102,13 @@ static NEXT_ID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new
 async fn call(socket: &mut Socket, method: &str, params: Value) -> Result<Value, Value> {
     let as_user = AS_THE_USER.contains(&method);
     if as_user {
-        imperium_core::treat_every_caller_as_the_user_for_tests(true);
+        socket.daemon.treat_every_caller_as_the_user_for_tests(true);
     }
     let answer = call_plainly(socket, method, params).await;
     if as_user {
-        imperium_core::treat_every_caller_as_the_user_for_tests(false);
+        socket
+            .daemon
+            .treat_every_caller_as_the_user_for_tests(false);
     }
     answer
 }
@@ -113,15 +118,17 @@ async fn call_plainly(socket: &mut Socket, method: &str, params: Value) -> Resul
     let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
     socket
+        .stream
         .send(Message::Text(request.to_string().into()))
         .await
         .unwrap();
     loop {
-        let message = tokio::time::timeout(std::time::Duration::from_secs(60), socket.next())
-            .await
-            .expect("the daemon answers")
-            .unwrap()
-            .unwrap();
+        let message =
+            tokio::time::timeout(std::time::Duration::from_secs(60), socket.stream.next())
+                .await
+                .expect("the daemon answers")
+                .unwrap()
+                .unwrap();
         let message: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
         if message["id"] == id {
             return match message.get("result") {
@@ -150,7 +157,6 @@ fn ids(listing: &Value) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn folders_are_added_scanned_and_removed_without_a_restart() {
-    let _serial = USER_SWITCH.lock().await;
     let home = tempfile::tempdir().unwrap();
     let models = tempfile::tempdir().unwrap();
     let repo = models.path().join("unsloth").join("Tiny-GGUF");
@@ -221,7 +227,6 @@ async fn folders_are_added_scanned_and_removed_without_a_restart() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn use_sets_the_default_and_a_later_model_save_keeps_it() {
-    let _serial = USER_SWITCH.lock().await;
     let home = tempfile::tempdir().unwrap();
     let models = tempfile::tempdir().unwrap();
     std::fs::write(models.path().join("tiny.gguf"), gguf()).unwrap();
@@ -286,7 +291,6 @@ base_url = "https://example.invalid/v1"
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_reports_the_reply_and_speed_or_why_it_failed() {
-    let _serial = USER_SWITCH.lock().await;
     let app = axum::Router::new().route(
         "/v1/chat/completions",
         post(
@@ -354,7 +358,6 @@ async fn test_reports_the_reply_and_speed_or_why_it_failed() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn runtime_status_explains_a_missing_server_and_set_server_saves_the_path() {
-    let _serial = USER_SWITCH.lock().await;
     let home = tempfile::tempdir().unwrap();
     let (mut socket, daemon) = start_daemon(home.path(), "").await;
 
@@ -413,7 +416,6 @@ async fn runtime_status_explains_a_missing_server_and_set_server_saves_the_path(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn runtime_status_explains_a_chosen_server_that_is_not_a_program() {
-    let _serial = USER_SWITCH.lock().await;
     let home = tempfile::tempdir().unwrap();
     let fake = home.path().join("llama-server.exe");
     std::fs::write(&fake, "not a program").unwrap();
@@ -440,7 +442,6 @@ async fn runtime_status_explains_a_chosen_server_that_is_not_a_program() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn local_models_are_off_by_default_but_listed_and_a_rescan_finds_new_files() {
-    let _serial = USER_SWITCH.lock().await;
     let home = tempfile::tempdir().unwrap();
     let models = tempfile::tempdir().unwrap();
     std::fs::write(models.path().join("tiny.gguf"), gguf()).unwrap();
@@ -510,14 +511,14 @@ async fn local_models_are_off_by_default_but_listed_and_a_rescan_finds_new_files
     .await
     .unwrap_err();
     assert_eq!(refused["code"], -32013, "{refused}");
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    daemon.treat_every_caller_as_the_user_for_tests(true);
     let turned_on = call(
         &mut socket,
         "config.set",
         json!({"key": "models.local.enabled", "value": true}),
     )
     .await;
-    imperium_core::treat_every_caller_as_the_user_for_tests(false);
+    daemon.treat_every_caller_as_the_user_for_tests(false);
     turned_on.unwrap();
     assert!(!daemon.settings().models.is_disabled("llamacpp:tiny"));
     let on = call(&mut socket, "models.local", json!({})).await.unwrap();
@@ -531,7 +532,6 @@ async fn local_models_are_off_by_default_but_listed_and_a_rescan_finds_new_files
 
 #[tokio::test(flavor = "multi_thread")]
 async fn local_setup_made_before_the_switch_stays_on_and_a_fresh_config_is_off() {
-    let _serial = USER_SWITCH.lock().await;
     let home = tempfile::tempdir().unwrap();
     let models = tempfile::tempdir().unwrap();
     std::fs::write(models.path().join("tiny.gguf"), gguf()).unwrap();
@@ -555,7 +555,6 @@ async fn local_setup_made_before_the_switch_stays_on_and_a_fresh_config_is_off()
 
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_downloads_or_installs_while_local_models_are_off() {
-    let _serial = USER_SWITCH.lock().await;
     let home = tempfile::tempdir().unwrap();
     let (mut socket, daemon) = start_daemon(home.path(), "").await;
     assert!(!daemon.settings().models.local.enabled);
@@ -596,7 +595,6 @@ async fn nothing_downloads_or_installs_while_local_models_are_off() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn after_the_migration_a_folder_added_later_leaves_local_models_off() {
-    let _serial = USER_SWITCH.lock().await;
     let home = tempfile::tempdir().unwrap();
     let models = tempfile::tempdir().unwrap();
     std::fs::write(models.path().join("tiny.gguf"), gguf()).unwrap();
@@ -649,7 +647,6 @@ async fn adopt(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn downloads_and_the_choice_of_binary_are_a_persons_own_call() {
-    let _serial = USER_SWITCH.lock().await;
     let home = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
     // Local models are on and a llama-server of the user's is in use.
@@ -684,7 +681,6 @@ async fn downloads_and_the_choice_of_binary_are_a_persons_own_call() {
 
 #[tokio::test]
 async fn the_first_rescan_loads_the_durable_pause_before_offering_a_model() {
-    let _serial = USER_SWITCH.lock().await;
     let home = private_home();
     let models = tempfile::tempdir().unwrap();
     std::fs::write(models.path().join("tiny.gguf"), gguf()).unwrap();

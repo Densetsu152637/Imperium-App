@@ -37,7 +37,7 @@ fn call(connection: &mut Connection, method: &str, params: Value) -> Value {
 }
 
 fn connect(state: &Arc<DaemonState>) -> Connection {
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(state));
     call(
         &mut connection,

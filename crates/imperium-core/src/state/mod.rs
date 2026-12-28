@@ -421,6 +421,10 @@ pub struct DaemonState {
     /// Test hook: the day session gates count as today (`None`: the local date).
     #[cfg(any(test, feature = "testing"))]
     budget_day: Mutex<Option<chrono::NaiveDate>>,
+    /// Test hook: every caller of this daemon, and of no other, passes as the user
+    /// ([`DaemonState::treat_every_caller_as_the_user_for_tests`]).
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) every_caller_is_the_user: std::sync::atomic::AtomicBool,
     /// Each running session's browser, for the user to take over and drive.
     browsers: Mutex<HashMap<String, BrowserSetup>>,
     /// The one browser service: a process per profile, a context per session. Made when the
@@ -617,6 +621,8 @@ impl DaemonState {
             budget_confirmed: Mutex::new(HashSet::new()),
             #[cfg(any(test, feature = "testing"))]
             budget_day: Mutex::new(None),
+            #[cfg(any(test, feature = "testing"))]
+            every_caller_is_the_user: std::sync::atomic::AtomicBool::new(false),
             browsers: Mutex::new(HashMap::new()),
             browser_service: Mutex::new(None),
             preview_ports: imperium_web::browser::SessionPorts::default(),
