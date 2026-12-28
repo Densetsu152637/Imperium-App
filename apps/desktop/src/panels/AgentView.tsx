@@ -28,6 +28,7 @@ import {
   sessionTitle,
   type SessionState,
   type TaskState,
+  groupToolRuns,
   transcriptItems,
   type TranscriptItem,
   type TranscriptView,
@@ -106,7 +107,8 @@ export function AgentView(props: Props) {
   // Follows the subagent's newest output until the reader scrolls up.
   const last = task.entries.at(-1);
   const follow = useFollowScroll({
-    count: items.length + requests.length,
+    // Alike at every level, so that changing the level counts nothing as new.
+    count: groupToolRuns(task.entries).length + requests.length,
     activity: `${task.entries.length}:${last && "text" in last ? last.text.length : 0}:${requests.length}`,
     enabled: settings.autoScroll,
     resetKey: `${session.summary.session_id}/${task.taskId}`,

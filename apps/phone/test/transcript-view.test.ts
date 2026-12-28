@@ -50,6 +50,21 @@ test("twelve commands are one line, read as a button with its count and state", 
   assert.doesNotMatch(html, /Thought for/);
 });
 
+test("at Verbose each call's input and output are open, cut at the limit, a program's calls too", () => {
+  const call = (callId: string, tool: string, input: string, output: string, extra: object = {}) =>
+    ({ kind: "tool", callId, tool, summary: callId, arguments: JSON.stringify({ input }), ok: true, output, durationMs: 100, ...extra });
+  const entries = [
+    call("c0", "run_command", "first-input", Array.from({ length: 40 }, (_, i) => `row-${i + 1}-end`).join("\n")),
+    call("p", "run_script", "program-input", "program-output"),
+    call("p:0", "read_file", "inner-input", "inner-output", { parentCallId: "p", ok: false }),
+  ];
+  const html = renderToStaticMarkup(createElement(Transcript, { entries: entries as never, level: "verbose", running: false, drive: null }));
+  assert.equal(html.match(/<details class="tool(?: failed)?" open="">/g)?.length, 3);
+  for (const text of ["first-input", "row-16-end", "program-input", "program-output", "inner-input", "inner-output"]) assert.ok(html.includes(text), text);
+  assert.ok(!html.includes("row-17-end"));
+  assert.match(html, /Show more/);
+});
+
 test("the line is a finger's height and one row", () => {
   const css = readFileSync(new URL("../src/styles/components.css", import.meta.url), "utf8");
   const rule = /\n\.tool > \.tool-line \{\n([^}]*)\}/.exec(css.replaceAll("\r\n", "\n"))?.[1] ?? "";

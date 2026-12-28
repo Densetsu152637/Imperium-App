@@ -66,6 +66,35 @@ test("Ctrl+O steps through the levels, announces each, and keeps an open approva
   }
 });
 
+test("at Verbose each call's input and output are open, cut at the limit, and a program counts its failed calls", async ({ page, daemon }) => {
+  const { live, session } = await started(page, daemon);
+  const run = (callId: string, tool: string, args: object, output: string, ok = true, parent?: string) => {
+    live.event({ type: "tool_started", call_id: callId, tool, summary: `call ${callId}`, arguments: JSON.stringify(args), ...(parent ? { parent_call_id: parent } : {}) });
+    live.event({ type: "tool_finished", call_id: callId, ok, output, tool });
+  };
+  run("v0", "run_command", { command: "echo first-input" }, "first-output");
+  run("v1", "run_command", { command: "seq" }, Array.from({ length: 40 }, (_, i) => `row-${i + 1}-end`).join("\n"));
+  live.event({ type: "tool_started", call_id: "p", tool: "run_script", summary: "call p", arguments: JSON.stringify({ code: "read()" }) });
+  run("p:0", "read_file", { path: "inner-input.txt" }, "inner-output", false, "p");
+  live.event({ type: "tool_finished", call_id: "p", ok: true, output: "done", tool: "run_script" });
+  await expect(session.locator("details.program > summary")).toContainText("1 failed");
+
+  for (const level of ["Thinking", "Verbose"]) {
+    await page.keyboard.press("Control+o");
+    await expect(session.getByText(`Session output: ${level}`)).toHaveCount(1);
+  }
+  const first = session.locator("details.tool:not(.program)", { hasText: "call v0" });
+  await expect(first.locator("pre").filter({ hasText: "echo first-input" })).toBeVisible();
+  await expect(first.locator("pre").filter({ hasText: "first-output" })).toBeVisible();
+  const long = session.locator("details.tool:not(.program)", { hasText: "call v1" });
+  await expect(long.getByText("row-16-end")).toBeVisible();
+  await expect(long.getByText("row-17-end")).toHaveCount(0);
+  await expect(long.getByRole("button", { name: "Show more" })).toBeVisible();
+  const inner = session.locator("details.program details.tool");
+  await expect(inner.locator("pre").filter({ hasText: "inner-input.txt" })).toBeVisible();
+  await expect(inner.locator("pre").filter({ hasText: "inner-output" })).toBeVisible();
+});
+
 test("changing the level keeps the reading position, and a subagent's view follows it", async ({ page, daemon }) => {
   const { live, session } = await started(page, daemon);
   for (let i = 0; i < 40; i += 1) {
@@ -85,6 +114,8 @@ test("changing the level keeps the reading position, and a subagent's view follo
   await page.keyboard.press("Control+o");
   await expect(session.getByText("Session output: Thinking")).toHaveCount(1);
   await expect.poll(async () => Math.abs((await read.boundingBox())!.y - top)).toBeLessThan(2);
+  // More rows are drawn now, but nothing arrived.
+  await expect(session.getByRole("button", { name: /Jump to latest/ })).toHaveAccessibleName("Jump to latest");
 
   live.spawn("t1", "Check the lexer");
   live.event({ type: "thinking_delta", text: "Inside the subagent." }, "t1");

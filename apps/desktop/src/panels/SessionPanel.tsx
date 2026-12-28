@@ -32,6 +32,7 @@ import {
   type SessionState,
   authoredPackages,
   transcriptItemForEntry,
+  groupToolRuns,
   transcriptItems,
   type TranscriptItem,
   describeWait,
@@ -158,9 +159,11 @@ export function SessionPanel(props: SessionPanelProps) {
   const { level, announcement } = useTranscriptLevel(sessionId, settings.transcriptView, settings.shortcuts);
   const items = useMemo(() => transcriptItems(entries, level, { running: session.busy }), [entries, level, session.busy]);
 
-  // Follows the newest output until the reader scrolls up.
+  // Follows the newest output until the reader scrolls up. New items are counted alike at every
+  // level, so that changing the level adds none.
+  const count = useMemo(() => groupToolRuns(entries).length, [entries]);
   const follow = useFollowScroll({
-    count: items.length,
+    count,
     activity: `${entryCount}:${lastLength}`,
     enabled: settings.autoScroll,
     resetKey: sessionId,
