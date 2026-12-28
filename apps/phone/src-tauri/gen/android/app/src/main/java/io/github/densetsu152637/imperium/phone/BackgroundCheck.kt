@@ -35,8 +35,9 @@ class BackgroundCheck(private val activity: Activity) : Plugin(activity) {
         check(scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS)
       }
       invoke.resolve()
-    } catch (_: Exception) {
-      invoke.reject("the background check could not be changed")
+    } catch (error: Exception) {
+      // The scheduler's own words: component and permission names, nothing of the user's.
+      invoke.reject("${error.javaClass.simpleName}: ${error.message}")
     }
   }
 

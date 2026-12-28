@@ -236,12 +236,12 @@ fn schedule(api: &PluginApi<Wry, ()>) -> Result<Schedule, Box<dyn std::error::Er
     let job =
         api.register_android_plugin("io.github.densetsu152637.imperium.phone", "BackgroundCheck")?;
     Ok(Arc::new(move |enabled| {
-        // Scheduling again at the next start repairs a failure here.
-        if job
-            .run_mobile_plugin::<()>("set", serde_json::json!({ "enabled": enabled }))
-            .is_err()
+        // Scheduling again at the next start repairs a failure here. The error names Android's
+        // exception or the missing command, never anything of the user's.
+        if let Err(error) =
+            job.run_mobile_plugin::<()>("set", serde_json::json!({ "enabled": enabled }))
         {
-            log::warn!("the background check could not be changed");
+            log::warn!("the background check could not be changed: {error}");
         }
     }))
 }
@@ -279,6 +279,17 @@ fn authenticator(_app: &AppHandle) -> Arc<dyn Authenticator> {
     Arc::new(lock::AlwaysYes)
 }
 
+/// Registers the background job's switch, in a plugin of its own: Android keeps one class per
+/// plugin name, so under the shell's name the token store would replace it.
+fn background() -> TauriPlugin<Wry> {
+    tauri::plugin::Builder::new("phone-background")
+        .setup(|app, api| {
+            app.manage(schedule(&api)?);
+            Ok(())
+        })
+        .build()
+}
+
 /// Makes the bridge, before any window exists that could call it, and keeps the web view on the
 /// app's own page.
 fn shell() -> TauriPlugin<Wry> {
@@ -288,7 +299,7 @@ fn shell() -> TauriPlugin<Wry> {
             let dir = app.path().app_data_dir()?;
             let computers = ComputerStore::open(&dir)?;
             let paired = computers.all().len();
-            let schedule = schedule(&api)?;
+            let schedule = app.state::<Schedule>().inner().clone();
             let credentials = credentials(api)?;
             let account = Account::new(Arc::clone(&credentials));
             app.manage(account.clone());
@@ -315,7 +326,9 @@ pub fn run() {
             .with_tag("ImperiumPhone"),
     );
 
-    let builder = tauri::Builder::default().plugin(shell());
+    let builder = tauri::Builder::default()
+        .plugin(background())
+        .plugin(shell());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_notification::init());
     #[cfg(mobile)]

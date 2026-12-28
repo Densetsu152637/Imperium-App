@@ -114,6 +114,18 @@ test("the notification step runs the job the app schedules, declared with its pe
   assert.ok(capability.permissions.every((permission) => !permission.includes("notification:")));
 });
 
+test("each Android plugin class has a plugin name of its own", () => {
+  // Android keeps one class per name: a second registration replaces the first without a word.
+  const lib = read("src/lib.rs");
+  const builder = (name: string) => new RegExp(`fn \\w+\\(\\) -> TauriPlugin<Wry> \\{\\s*tauri::plugin::Builder::new\\("${name}"\\)[\\s\\S]*?\\.build\\(\\)`).exec(lib)?.[0] ?? "";
+  assert.match(builder("phone-background"), /schedule\(&api\)/);
+  assert.doesNotMatch(builder("phone-background"), /credentials\(/);
+  assert.match(builder("phone-shell"), /credentials\(api\)/);
+  assert.doesNotMatch(builder("phone-shell"), /schedule\(&api\)/);
+  const registrations = [lib, read("src/credential/android.rs")].join("").match(/register_android_plugin\(/g);
+  assert.equal(registrations?.length, 2, "a new Android class needs its own plugin name, and a line here");
+});
+
 test("the iOS smoke script waits for the ready line in the app's unified log", () => {
   // Tauri on iOS redirects stderr to os_log under the bundle id, so simctl's output files miss it.
   const smoke = readFileSync(new URL("ci/ios-smoke.sh", import.meta.url), "utf8");
