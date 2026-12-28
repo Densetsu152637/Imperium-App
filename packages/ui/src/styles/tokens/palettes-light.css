@@ -1,29 +1,31 @@
 /* Light surfaces: data-theme is set from Settings → Appearance → Theme (settings.ts), which
-   follows the operating system until a theme is chosen. Light is not dark's blue turned pale: its
-   backdrop has its own colour family, lilac, with glows as strong as dark's, and its text, links,
-   borders and default accent are inks of that family. Every surface, and the worst composite of
-   every pane tint, stays pale enough for the status and accent colours (test/tokenContrast.test.ts). */
+   follows the operating system until a theme is chosen. Light is not dark turned pale: its
+   backdrop has its own colour family, with glows as strong as dark's, and its text, links,
+   borders and default accent are inks of that family. This block is blue, the default
+   background. Every surface, and the worst composite of every pane tint, stays pale enough for
+   the status and accent colours (test/tokenContrast.test.ts). */
 :root[data-theme="light"] {
-  --bg: #f1edfa;
+
+  --bg: #e7f0fc;
   --surface: #ffffff;
   --surface-raised: #ffffff;
-  --surface-sunken: #ede9f8;
+  --surface-sunken: #e2edf9;
   --surface-overlay: #ffffff;
-  --code-bg: #f7f5fc;
+  --code-bg: #f2f7fd;
 
-  --state-hover: rgb(48 30 110 / 0.06);
-  --state-focus: rgb(48 30 110 / 0.08);
-  --state-press: rgb(48 30 110 / 0.1);
+  --state-hover: rgb(0 53 82 / 0.06);
+  --state-focus: rgb(0 53 82 / 0.08);
+  --state-press: rgb(0 53 82 / 0.1);
 
-  --border: rgb(48 30 110 / 0.1);
-  --border-strong: rgb(48 30 110 / 0.18);
-  --border-control: #7a7299;
-  --scrollbar: rgb(48 30 110 / 0.22);
+  --border: rgb(0 53 82 / 0.1);
+  --border-strong: rgb(0 53 82 / 0.18);
+  --border-control: #5c7c9b;
+  --scrollbar: rgb(0 53 82 / 0.22);
 
-  --text: #1c1433;
-  --text-muted: #463d63;
-  --text-subtle: #4e456b;
-  --link: #5a2fc2;
+  --text: #001c34;
+  --text-muted: #264765;
+  --text-subtle: #2f4f6d;
+  --link: #1b4fb5;
 
   --danger: #a0221b;
   --danger-soft: rgb(160 34 27 / 0.1);
@@ -34,23 +36,23 @@
   --warn: #714d00;
   --warn-soft: rgb(113 77 0 / 0.1);
 
-  --elev-1: 0 1px 2px rgb(48 30 110 / 0.08);
-  --elev-2: 0 8px 24px rgb(48 30 110 / 0.12), 0 1px 3px rgb(48 30 110 / 0.08);
-  --elev-3: 0 24px 64px rgb(48 30 110 / 0.2), 0 2px 8px rgb(48 30 110 / 0.08);
-  --scrim: rgb(48 30 110 / 0.45);
+  --elev-1: 0 1px 2px rgb(0 53 82 / 0.08);
+  --elev-2: 0 8px 24px rgb(0 53 82 / 0.12), 0 1px 3px rgb(0 53 82 / 0.08);
+  --elev-3: 0 24px 64px rgb(0 53 82 / 0.2), 0 2px 8px rgb(0 53 82 / 0.08);
+  --scrim: rgb(0 53 82 / 0.45);
 
-  --backdrop-lo: #c4b2f6;
+  --backdrop-lo: #8bc6fe;
   --backdrop-hi: #ffffff;
   --backdrop:
-    radial-gradient(55% 60% at 8% 0%, rgb(196 178 255 / 0.95) 0%, transparent 70%),
-    radial-gradient(50% 55% at 100% 100%, rgb(226 180 246 / 0.9) 0%, transparent 72%),
-    radial-gradient(38% 45% at 52% 30%, rgb(204 190 255 / 0.85) 0%, transparent 70%),
-    radial-gradient(34% 40% at 0% 100%, rgb(226 180 246 / 0.9) 0%, transparent 70%),
-    radial-gradient(30% 40% at 92% 12%, rgb(196 178 255 / 0.6) 0%, transparent 70%),
-    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(196 178 255 / 0.3) 68%, transparent 80%),
-    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(226 180 246 / 0.26) 71%, transparent 82%),
-    linear-gradient(118deg, transparent 38%, rgb(226 180 246 / 0.3) 47%, transparent 56%),
-    linear-gradient(160deg, rgb(251 249 255 / var(--backing-alpha)) 0%, rgb(241 236 253 / var(--backing-alpha)) 100%);
+    radial-gradient(55% 60% at 8% 0%, rgb(139 198 254 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(178 199 255 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(157 207 254 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(178 199 255 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(139 198 254 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(139 198 254 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(178 199 255 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(178 199 255 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(247 250 254 / var(--backing-alpha)) 0%, rgb(229 240 255 / var(--backing-alpha)) 100%);
   --glass-0: rgb(255 255 255 / var(--glass-0-alpha));
   --glass-1: rgb(255 255 255 / var(--glass-1-alpha));
   --glass-2: rgb(255 255 255 / var(--glass-2-alpha));
@@ -62,7 +64,7 @@
   --glass-edge: rgb(255 255 255 / 0.9);
   --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.9);
 
-  --wordmark: linear-gradient(180deg, #38248a 0%, #1c1433 100%);
+  --wordmark: linear-gradient(180deg, #004160 0%, #001c34 100%);
 
   --ctx-system: #2f6db3;
   --ctx-system-2: #5a8fcf;
@@ -80,11 +82,348 @@
   color-scheme: light;
 }
 
-/* Light, the other palettes: data-light="peach" or "mint" on the root (settings.ts sets it from
-   Settings → Appearance → Light palette; "lilac", above, is the default) replaces lilac's token
-   set, and nothing else changes. :where keeps these at the light theme's own specificity,
-   so reduced transparency (below) and the coloured accents still win over them. */
-:root[data-theme="light"]:where([data-light="peach"]) {
+/* Light, the other palettes: data-light on the root (a colour id of settings/colours.ts, set from
+   Settings → Appearance → Background; "blue", above, is the default) replaces blue's token set,
+   and nothing else changes. :where keeps these at the light theme's own specificity, so reduced
+   transparency (below) and the coloured accents still win over them. */
+:root[data-theme="light"]:where([data-light="white"]) {
+  --bg: #efefef;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #ebebeb;
+  --surface-overlay: #ffffff;
+  --code-bg: #f6f6f6;
+  --state-hover: rgb(49 49 49 / 0.06);
+  --state-focus: rgb(49 49 49 / 0.08);
+  --state-press: rgb(49 49 49 / 0.1);
+  --border: rgb(49 49 49 / 0.1);
+  --border-strong: rgb(49 49 49 / 0.18);
+  --border-control: #787878;
+  --scrollbar: rgb(49 49 49 / 0.22);
+  --text: #1a1a1a;
+  --text-muted: #444444;
+  --text-subtle: #4c4c4c;
+  --link: #1f4fb0;
+  --elev-1: 0 1px 2px rgb(49 49 49 / 0.08);
+  --elev-2: 0 8px 24px rgb(49 49 49 / 0.12), 0 1px 3px rgb(49 49 49 / 0.08);
+  --elev-3: 0 24px 64px rgb(49 49 49 / 0.2), 0 2px 8px rgb(49 49 49 / 0.08);
+  --scrim: rgb(49 49 49 / 0.45);
+  --backdrop-lo: #c0c0c0;
+  --backdrop-hi: #ffffff;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(192 192 192 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(200 200 200 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(201 201 201 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(200 200 200 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(192 192 192 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(192 192 192 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(200 200 200 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(200 200 200 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(250 250 250 / var(--backing-alpha)) 0%, rgb(239 239 239 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(255 255 255 / var(--glass-0-alpha));
+  --glass-1: rgb(255 255 255 / var(--glass-1-alpha));
+  --glass-2: rgb(255 255 255 / var(--glass-2-alpha));
+  --glass-3: rgb(255 255 255 / var(--glass-3-alpha));
+  --glass-edge: rgb(255 255 255 / 0.9);
+  --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.9);
+  --wordmark: linear-gradient(180deg, #3c3c3c 0%, #1a1a1a 100%);
+}
+
+:root[data-theme="light"]:where([data-light="silver"]) {
+  --bg: #f0efed;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #edebe9;
+  --surface-overlay: #ffffff;
+  --code-bg: #f7f6f5;
+  --state-hover: rgb(56 48 36 / 0.06);
+  --state-focus: rgb(56 48 36 / 0.08);
+  --state-press: rgb(56 48 36 / 0.1);
+  --border: rgb(56 48 36 / 0.1);
+  --border-strong: rgb(56 48 36 / 0.18);
+  --border-control: #7c7871;
+  --scrollbar: rgb(56 48 36 / 0.22);
+  --text: #1d1a15;
+  --text-muted: #47443d;
+  --text-subtle: #4f4c45;
+  --link: #1f4fb0;
+  --elev-1: 0 1px 2px rgb(56 48 36 / 0.08);
+  --elev-2: 0 8px 24px rgb(56 48 36 / 0.12), 0 1px 3px rgb(56 48 36 / 0.08);
+  --elev-3: 0 24px 64px rgb(56 48 36 / 0.2), 0 2px 8px rgb(56 48 36 / 0.08);
+  --scrim: rgb(56 48 36 / 0.45);
+  --backdrop-lo: #c6bfb2;
+  --backdrop-hi: #ffffff;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(198 191 178 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(202 201 187 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(206 200 189 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(202 201 187 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(198 191 178 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(198 191 178 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(202 201 187 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(202 201 187 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(250 250 249 / var(--backing-alpha)) 0%, rgb(240 239 236 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(255 255 255 / var(--glass-0-alpha));
+  --glass-1: rgb(255 255 255 / var(--glass-1-alpha));
+  --glass-2: rgb(255 255 255 / var(--glass-2-alpha));
+  --glass-3: rgb(255 255 255 / var(--glass-3-alpha));
+  --glass-edge: rgb(255 255 255 / 0.9);
+  --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.9);
+  --wordmark: linear-gradient(180deg, #463a2c 0%, #1d1a15 100%);
+}
+
+:root[data-theme="light"]:where([data-light="cyan"]) {
+
+  --bg: #e9f5f9;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #dfeef4;
+  --surface-overlay: #ffffff;
+  --code-bg: #f2f9fc;
+
+  --state-hover: rgb(14 66 80 / 0.06);
+  --state-focus: rgb(14 66 80 / 0.08);
+  --state-press: rgb(14 66 80 / 0.1);
+
+  --border: rgb(14 66 80 / 0.1);
+  --border-strong: rgb(14 66 80 / 0.18);
+  --border-control: #607d87;
+  --scrollbar: rgb(14 66 80 / 0.22);
+
+  --text: #0e2229;
+  --text-muted: #394c58;
+  --text-subtle: #3e525c;
+  --link: #1f4fb0;
+
+  --elev-1: 0 1px 2px rgb(14 66 80 / 0.08);
+  --elev-2: 0 8px 24px rgb(14 66 80 / 0.12), 0 1px 3px rgb(14 66 80 / 0.08);
+  --elev-3: 0 24px 64px rgb(14 66 80 / 0.2), 0 2px 8px rgb(14 66 80 / 0.08);
+  --scrim: rgb(14 66 80 / 0.45);
+
+  --backdrop-lo: #74cae3;
+  --backdrop-hi: #ffffff;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(118 212 239 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(161 202 244 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(116 228 227 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(161 202 244 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(118 212 239 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(118 212 239 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(161 202 244 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(161 202 244 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(246 251 253 / var(--backing-alpha)) 0%, rgb(231 246 250 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(255 255 255 / var(--glass-0-alpha));
+  --glass-1: rgb(255 255 255 / var(--glass-1-alpha));
+  --glass-2: rgb(255 255 255 / var(--glass-2-alpha));
+  --glass-3: rgb(255 255 255 / var(--glass-3-alpha));
+  --glass-edge: rgb(255 255 255 / 0.9);
+  --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.9);
+
+  --wordmark: linear-gradient(180deg, #194757 0%, #0e2229 100%);
+}
+
+:root[data-theme="light"]:where([data-light="teal"]) {
+
+  --bg: #e7f6f7;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #dcf0f1;
+  --surface-overlay: #ffffff;
+  --code-bg: #f1fafa;
+
+  --state-hover: rgb(1 68 70 / 0.06);
+  --state-focus: rgb(1 68 70 / 0.08);
+  --state-press: rgb(1 68 70 / 0.1);
+
+  --border: rgb(1 68 70 / 0.1);
+  --border-strong: rgb(1 68 70 / 0.18);
+  --border-control: #598082;
+  --scrollbar: rgb(1 68 70 / 0.22);
+
+  --text: #062326;
+  --text-muted: #324f55;
+  --text-subtle: #375458;
+  --link: #0b5a7a;
+
+  --elev-1: 0 1px 2px rgb(1 68 70 / 0.08);
+  --elev-2: 0 8px 24px rgb(1 68 70 / 0.12), 0 1px 3px rgb(1 68 70 / 0.08);
+  --elev-3: 0 24px 64px rgb(1 68 70 / 0.2), 0 2px 8px rgb(1 68 70 / 0.08);
+  --scrim: rgb(1 68 70 / 0.45);
+
+  --backdrop-lo: #57d2c7;
+  --backdrop-hi: #ffffff;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(87 219 222 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(135 210 242 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(110 232 199 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(135 210 242 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(87 219 222 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(87 219 222 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(135 210 242 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(135 210 242 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(245 252 252 / var(--backing-alpha)) 0%, rgb(229 247 247 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(255 255 255 / var(--glass-0-alpha));
+  --glass-1: rgb(255 255 255 / var(--glass-1-alpha));
+  --glass-2: rgb(255 255 255 / var(--glass-2-alpha));
+  --glass-3: rgb(255 255 255 / var(--glass-3-alpha));
+  --glass-edge: rgb(255 255 255 / 0.9);
+  --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.9);
+
+  --wordmark: linear-gradient(180deg, #004b50 0%, #062326 100%);
+}
+
+:root[data-theme="light"]:where([data-light="green"]) {
+
+  --bg: #e9f6f0;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #dff0e8;
+  --surface-overlay: #ffffff;
+  --code-bg: #f2faf6;
+
+  --state-hover: rgb(12 70 50 / 0.06);
+  --state-focus: rgb(12 70 50 / 0.08);
+  --state-press: rgb(12 70 50 / 0.1);
+
+  --border: rgb(12 70 50 / 0.1);
+  --border-strong: rgb(12 70 50 / 0.18);
+  --border-control: #5f8072;
+  --scrollbar: rgb(12 70 50 / 0.22);
+
+  --text: #0b241c;
+  --text-muted: #33504a;
+  --text-subtle: #3a554d;
+  --link: #0b5a7a;
+
+  --elev-1: 0 1px 2px rgb(12 70 50 / 0.08);
+  --elev-2: 0 8px 24px rgb(12 70 50 / 0.12), 0 1px 3px rgb(12 70 50 / 0.08);
+  --elev-3: 0 24px 64px rgb(12 70 50 / 0.2), 0 2px 8px rgb(12 70 50 / 0.08);
+  --scrim: rgb(12 70 50 / 0.45);
+
+  --backdrop-lo: #78d896;
+  --backdrop-hi: #ffffff;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(120 220 176 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(126 216 214 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(164 226 150 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(126 216 214 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(120 220 176 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(120 220 176 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(126 216 214 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(126 216 214 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(246 252 249 / var(--backing-alpha)) 0%, rgb(232 247 239 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(255 255 255 / var(--glass-0-alpha));
+  --glass-1: rgb(255 255 255 / var(--glass-1-alpha));
+  --glass-2: rgb(255 255 255 / var(--glass-2-alpha));
+  --glass-3: rgb(255 255 255 / var(--glass-3-alpha));
+  --glass-edge: rgb(255 255 255 / 0.9);
+  --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.9);
+
+  --wordmark: linear-gradient(180deg, #114c3b 0%, #0b241c 100%);
+}
+
+:root[data-theme="light"]:where([data-light="lime"]) {
+
+  --bg: #eef5eb;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #e5efe1;
+  --surface-overlay: #ffffff;
+  --code-bg: #f5f9f3;
+
+  --state-hover: rgb(44 67 28 / 0.06);
+  --state-focus: rgb(44 67 28 / 0.08);
+  --state-press: rgb(44 67 28 / 0.1);
+
+  --border: rgb(44 67 28 / 0.1);
+  --border-strong: rgb(44 67 28 / 0.18);
+  --border-control: #6c7e64;
+  --scrollbar: rgb(44 67 28 / 0.22);
+
+  --text: #162312;
+  --text-muted: #3c4f3f;
+  --text-subtle: #435442;
+  --link: #0b5c73;
+
+  --elev-1: 0 1px 2px rgb(44 67 28 / 0.08);
+  --elev-2: 0 8px 24px rgb(44 67 28 / 0.12), 0 1px 3px rgb(44 67 28 / 0.08);
+  --elev-3: 0 24px 64px rgb(44 67 28 / 0.2), 0 2px 8px rgb(44 67 28 / 0.08);
+  --scrim: rgb(44 67 28 / 0.45);
+
+  --backdrop-lo: #90d574;
+  --backdrop-hi: #ffffff;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(168 213 135 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(144 216 182 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(212 213 116 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(144 216 182 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(168 213 135 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(168 213 135 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(144 216 182 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(144 216 182 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(248 252 246 / var(--backing-alpha)) 0%, rgb(238 246 233 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(255 255 255 / var(--glass-0-alpha));
+  --glass-1: rgb(255 255 255 / var(--glass-1-alpha));
+  --glass-2: rgb(255 255 255 / var(--glass-2-alpha));
+  --glass-3: rgb(255 255 255 / var(--glass-3-alpha));
+  --glass-edge: rgb(255 255 255 / 0.9);
+  --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.9);
+
+  --wordmark: linear-gradient(180deg, #2e4926 0%, #162312 100%);
+}
+
+:root[data-theme="light"]:where([data-light="amber"]) {
+
+  --bg: #f3efe3;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #efebdc;
+  --surface-overlay: #ffffff;
+  --code-bg: #f9f6ee;
+
+  --state-hover: rgb(79 53 1 / 0.06);
+  --state-focus: rgb(79 53 1 / 0.08);
+  --state-press: rgb(79 53 1 / 0.1);
+
+  --border: rgb(79 53 1 / 0.1);
+  --border-strong: rgb(79 53 1 / 0.18);
+  --border-control: #82765e;
+  --scrollbar: rgb(79 53 1 / 0.22);
+
+  --text: #261a06;
+  --text-muted: #50442d;
+  --text-subtle: #564b35;
+  --link: #0b5c73;
+
+  --elev-1: 0 1px 2px rgb(79 53 1 / 0.08);
+  --elev-2: 0 8px 24px rgb(79 53 1 / 0.12), 0 1px 3px rgb(79 53 1 / 0.08);
+  --elev-3: 0 24px 64px rgb(79 53 1 / 0.2), 0 2px 8px rgb(79 53 1 / 0.08);
+  --scrim: rgb(79 53 1 / 0.45);
+
+  --backdrop-lo: #deb977;
+  --backdrop-hi: #ffffff;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(233 197 119 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(250 185 148 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(222 222 135 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(250 185 148 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(233 197 119 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(233 197 119 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(250 185 148 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(250 185 148 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(252 251 245 / var(--backing-alpha)) 0%, rgb(249 243 226 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(255 255 255 / var(--glass-0-alpha));
+  --glass-1: rgb(255 255 255 / var(--glass-1-alpha));
+  --glass-2: rgb(255 255 255 / var(--glass-2-alpha));
+  --glass-3: rgb(255 255 255 / var(--glass-3-alpha));
+  --glass-edge: rgb(255 255 255 / 0.9);
+  --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.9);
+
+  --wordmark: linear-gradient(180deg, #543700 0%, #261a06 100%);
+}
+
+:root[data-theme="light"]:where([data-light="orange"]) {
+
   --bg: #f8ede4;
   --surface: #ffffff;
   --surface-raised: #ffffff;
@@ -133,45 +472,46 @@
   --wordmark: linear-gradient(180deg, #5e2f16 0%, #2b170c 100%);
 }
 
-:root[data-theme="light"]:where([data-light="mint"]) {
-  --bg: #e9f6f0;
+:root[data-theme="light"]:where([data-light="rose"]) {
+
+  --bg: #fbebeb;
   --surface: #ffffff;
   --surface-raised: #ffffff;
-  --surface-sunken: #dff0e8;
+  --surface-sunken: #f8e5e5;
   --surface-overlay: #ffffff;
-  --code-bg: #f2faf6;
+  --code-bg: #fef4f3;
 
-  --state-hover: rgb(12 70 50 / 0.06);
-  --state-focus: rgb(12 70 50 / 0.08);
-  --state-press: rgb(12 70 50 / 0.1);
+  --state-hover: rgb(91 40 54 / 0.06);
+  --state-focus: rgb(91 40 54 / 0.08);
+  --state-press: rgb(91 40 54 / 0.1);
 
-  --border: rgb(12 70 50 / 0.1);
-  --border-strong: rgb(12 70 50 / 0.18);
-  --border-control: #5f8072;
-  --scrollbar: rgb(12 70 50 / 0.22);
+  --border: rgb(91 40 54 / 0.1);
+  --border-strong: rgb(91 40 54 / 0.18);
+  --border-control: #8d6f72;
+  --scrollbar: rgb(91 40 54 / 0.22);
 
-  --text: #0b241c;
-  --text-muted: #33504a;
-  --text-subtle: #3a554d;
-  --link: #0b5a7a;
+  --text: #2b151a;
+  --text-muted: #593d42;
+  --text-subtle: #5f4448;
+  --link: #0b5c73;
 
-  --elev-1: 0 1px 2px rgb(12 70 50 / 0.08);
-  --elev-2: 0 8px 24px rgb(12 70 50 / 0.12), 0 1px 3px rgb(12 70 50 / 0.08);
-  --elev-3: 0 24px 64px rgb(12 70 50 / 0.2), 0 2px 8px rgb(12 70 50 / 0.08);
-  --scrim: rgb(12 70 50 / 0.45);
+  --elev-1: 0 1px 2px rgb(91 40 54 / 0.08);
+  --elev-2: 0 8px 24px rgb(91 40 54 / 0.12), 0 1px 3px rgb(91 40 54 / 0.08);
+  --elev-3: 0 24px 64px rgb(91 40 54 / 0.2), 0 2px 8px rgb(91 40 54 / 0.08);
+  --scrim: rgb(91 40 54 / 0.45);
 
-  --backdrop-lo: #78d896;
+  --backdrop-lo: #f0b2bb;
   --backdrop-hi: #ffffff;
   --backdrop:
-    radial-gradient(55% 60% at 8% 0%, rgb(120 220 176 / 0.95) 0%, transparent 70%),
-    radial-gradient(50% 55% at 100% 100%, rgb(126 216 214 / 0.9) 0%, transparent 72%),
-    radial-gradient(38% 45% at 52% 30%, rgb(164 226 150 / 0.85) 0%, transparent 70%),
-    radial-gradient(34% 40% at 0% 100%, rgb(126 216 214 / 0.9) 0%, transparent 70%),
-    radial-gradient(30% 40% at 92% 12%, rgb(120 220 176 / 0.6) 0%, transparent 70%),
-    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(120 220 176 / 0.3) 68%, transparent 80%),
-    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(126 216 214 / 0.26) 71%, transparent 82%),
-    linear-gradient(118deg, transparent 38%, rgb(126 216 214 / 0.3) 47%, transparent 56%),
-    linear-gradient(160deg, rgb(246 252 249 / var(--backing-alpha)) 0%, rgb(232 247 239 / var(--backing-alpha)) 100%);
+    radial-gradient(55% 60% at 8% 0%, rgb(255 178 187 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(240 179 224 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(254 202 189 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(240 179 224 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(255 178 187 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(255 178 187 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(240 179 224 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(240 179 224 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(254 250 249 / var(--backing-alpha)) 0%, rgb(254 239 239 / var(--backing-alpha)) 100%);
   --glass-0: rgb(255 255 255 / var(--glass-0-alpha));
   --glass-1: rgb(255 255 255 / var(--glass-1-alpha));
   --glass-2: rgb(255 255 255 / var(--glass-2-alpha));
@@ -179,5 +519,184 @@
   --glass-edge: rgb(255 255 255 / 0.9);
   --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.9);
 
-  --wordmark: linear-gradient(180deg, #114c3b 0%, #0b241c 100%);
+  --wordmark: linear-gradient(180deg, #5e2a3a 0%, #2b151a 100%);
+}
+
+:root[data-theme="light"]:where([data-light="magenta"]) {
+  --bg: #f6ecf2;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #f2e8ef;
+  --surface-overlay: #ffffff;
+  --code-bg: #faf5f8;
+  --state-hover: rgb(72 29 73 / 0.06);
+  --state-focus: rgb(72 29 73 / 0.08);
+  --state-press: rgb(72 29 73 / 0.1);
+  --border: rgb(72 29 73 / 0.1);
+  --border-strong: rgb(72 29 73 / 0.18);
+  --border-control: #887083;
+  --scrollbar: rgb(72 29 73 / 0.22);
+  --text: #261323;
+  --text-muted: #533b4e;
+  --text-subtle: #5b4356;
+  --link: #5a2fc2;
+  --elev-1: 0 1px 2px rgb(72 29 73 / 0.08);
+  --elev-2: 0 8px 24px rgb(72 29 73 / 0.12), 0 1px 3px rgb(72 29 73 / 0.08);
+  --elev-3: 0 24px 64px rgb(72 29 73 / 0.2), 0 2px 8px rgb(72 29 73 / 0.08);
+  --scrim: rgb(72 29 73 / 0.45);
+  --backdrop-lo: #dfaeca;
+  --backdrop-hi: #ffffff;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(223 174 212 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(239 181 202 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(228 186 218 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(239 181 202 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(223 174 212 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(223 174 212 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(239 181 202 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(239 181 202 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(253 249 251 / var(--backing-alpha)) 0%, rgb(247 235 243 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(255 255 255 / var(--glass-0-alpha));
+  --glass-1: rgb(255 255 255 / var(--glass-1-alpha));
+  --glass-2: rgb(255 255 255 / var(--glass-2-alpha));
+  --glass-3: rgb(255 255 255 / var(--glass-3-alpha));
+  --glass-edge: rgb(255 255 255 / 0.9);
+  --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.9);
+  --wordmark: linear-gradient(180deg, #57235d 0%, #261323 100%);
+}
+
+:root[data-theme="light"]:where([data-light="violet"]) {
+  --bg: #f1edfa;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #ede9f8;
+  --surface-overlay: #ffffff;
+  --code-bg: #f7f5fc;
+  --state-hover: rgb(48 30 110 / 0.06);
+  --state-focus: rgb(48 30 110 / 0.08);
+  --state-press: rgb(48 30 110 / 0.1);
+  --border: rgb(48 30 110 / 0.1);
+  --border-strong: rgb(48 30 110 / 0.18);
+  --border-control: #7a7299;
+  --scrollbar: rgb(48 30 110 / 0.22);
+  --text: #1c1433;
+  --text-muted: #463d63;
+  --text-subtle: #4e456b;
+  --link: #5a2fc2;
+  --elev-1: 0 1px 2px rgb(48 30 110 / 0.08);
+  --elev-2: 0 8px 24px rgb(48 30 110 / 0.12), 0 1px 3px rgb(48 30 110 / 0.08);
+  --elev-3: 0 24px 64px rgb(48 30 110 / 0.2), 0 2px 8px rgb(48 30 110 / 0.08);
+  --scrim: rgb(48 30 110 / 0.45);
+  --backdrop-lo: #c4b2f6;
+  --backdrop-hi: #ffffff;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(196 178 255 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(226 180 246 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(204 190 255 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(226 180 246 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(196 178 255 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(196 178 255 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(226 180 246 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(226 180 246 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(251 249 255 / var(--backing-alpha)) 0%, rgb(241 236 253 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(255 255 255 / var(--glass-0-alpha));
+  --glass-1: rgb(255 255 255 / var(--glass-1-alpha));
+  --glass-2: rgb(255 255 255 / var(--glass-2-alpha));
+  --glass-3: rgb(255 255 255 / var(--glass-3-alpha));
+  --glass-edge: rgb(255 255 255 / 0.9);
+  --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.9);
+  --wordmark: linear-gradient(180deg, #38248a 0%, #1c1433 100%);
+}
+
+:root[data-theme="light"]:where([data-light="indigo"]) {
+  --bg: #edeefc;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #e8ebfa;
+  --surface-overlay: #ffffff;
+  --code-bg: #f5f6fd;
+  --state-hover: rgb(18 40 114 / 0.06);
+  --state-focus: rgb(18 40 114 / 0.08);
+  --state-press: rgb(18 40 114 / 0.1);
+  --border: rgb(18 40 114 / 0.1);
+  --border-strong: rgb(18 40 114 / 0.18);
+  --border-control: #6d769c;
+  --scrollbar: rgb(18 40 114 / 0.22);
+  --text: #121735;
+  --text-muted: #394166;
+  --text-subtle: #41496e;
+  --link: #3f3fc0;
+  --elev-1: 0 1px 2px rgb(18 40 114 / 0.08);
+  --elev-2: 0 8px 24px rgb(18 40 114 / 0.12), 0 1px 3px rgb(18 40 114 / 0.08);
+  --elev-3: 0 24px 64px rgb(18 40 114 / 0.2), 0 2px 8px rgb(18 40 114 / 0.08);
+  --scrim: rgb(18 40 114 / 0.45);
+  --backdrop-lo: #acbbfe;
+  --backdrop-hi: #ffffff;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(172 187 255 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(204 189 255 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(184 198 254 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(204 189 255 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(172 187 255 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(172 187 255 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(204 189 255 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(204 189 255 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(249 250 254 / var(--backing-alpha)) 0%, rgb(236 238 254 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(255 255 255 / var(--glass-0-alpha));
+  --glass-1: rgb(255 255 255 / var(--glass-1-alpha));
+  --glass-2: rgb(255 255 255 / var(--glass-2-alpha));
+  --glass-3: rgb(255 255 255 / var(--glass-3-alpha));
+  --glass-edge: rgb(255 255 255 / 0.9);
+  --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.9);
+  --wordmark: linear-gradient(180deg, #0b318d 0%, #121735 100%);
+}
+
+:root[data-theme="light"]:where([data-light="sky"]) {
+
+  --bg: #ebf4fb;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #e2edf6;
+  --surface-overlay: #ffffff;
+  --code-bg: #f3f9fd;
+
+  --state-hover: rgb(31 62 86 / 0.06);
+  --state-focus: rgb(31 62 86 / 0.08);
+  --state-press: rgb(31 62 86 / 0.1);
+
+  --border: rgb(31 62 86 / 0.1);
+  --border-strong: rgb(31 62 86 / 0.18);
+  --border-control: #667a8b;
+  --scrollbar: rgb(31 62 86 / 0.22);
+
+  --text: #13202c;
+  --text-muted: #3f4a5a;
+  --text-subtle: #43505e;
+  --link: #0b5a7a;
+
+  --elev-1: 0 1px 2px rgb(31 62 86 / 0.08);
+  --elev-2: 0 8px 24px rgb(31 62 86 / 0.12), 0 1px 3px rgb(31 62 86 / 0.08);
+  --elev-3: 0 24px 64px rgb(31 62 86 / 0.2), 0 2px 8px rgb(31 62 86 / 0.08);
+  --scrim: rgb(31 62 86 / 0.45);
+
+  --backdrop-lo: #7dc4f5;
+  --backdrop-hi: #ffffff;
+  --backdrop:
+    radial-gradient(55% 60% at 8% 0%, rgb(140 205 252 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 55% at 100% 100%, rgb(181 196 245 / 0.9) 0%, transparent 72%),
+    radial-gradient(38% 45% at 52% 30%, rgb(125 223 249 / 0.85) 0%, transparent 70%),
+    radial-gradient(34% 40% at 0% 100%, rgb(181 196 245 / 0.9) 0%, transparent 70%),
+    radial-gradient(30% 40% at 92% 12%, rgb(140 205 252 / 0.6) 0%, transparent 70%),
+    radial-gradient(closest-side at 30% 62%, transparent 58%, rgb(140 205 252 / 0.3) 68%, transparent 80%),
+    radial-gradient(closest-side at 78% 44%, transparent 62%, rgb(181 196 245 / 0.26) 71%, transparent 82%),
+    linear-gradient(118deg, transparent 38%, rgb(181 196 245 / 0.3) 47%, transparent 56%),
+    linear-gradient(160deg, rgb(247 251 254 / var(--backing-alpha)) 0%, rgb(234 244 252 / var(--backing-alpha)) 100%);
+  --glass-0: rgb(255 255 255 / var(--glass-0-alpha));
+  --glass-1: rgb(255 255 255 / var(--glass-1-alpha));
+  --glass-2: rgb(255 255 255 / var(--glass-2-alpha));
+  --glass-3: rgb(255 255 255 / var(--glass-3-alpha));
+  --glass-edge: rgb(255 255 255 / 0.9);
+  --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.9);
+
+  --wordmark: linear-gradient(180deg, #28445c 0%, #13202c 100%);
 }

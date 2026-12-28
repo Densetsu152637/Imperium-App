@@ -210,19 +210,26 @@ test("boot.js reads the keys that boot.ts writes, and knows exactly the palettes
   const keys = [...bootScript.matchAll(/getItem\(\s*"([^"]+)"\s*\)/g)].map((match) => match[1]);
   assert.deepEqual(keys, [THEME_KEY, PALETTE_KEYS.darkPalette, PALETTE_KEYS.lightPalette, GLASS_KEYS.glass, GLASS_KEYS.window, GLASS_KEYS.native]);
   assert.equal(THEME_KEY, "imperium.theme");
-  const lists = [...bootScript.matchAll(/\[((?:"[\w-]+",?\s*)+)\]\.indexOf/g)].map((match) => [...match[1].matchAll(/"([\w-]+)"/g)].map((name) => name[1]));
-  assert.deepEqual(lists, [Object.keys(DARK_PALETTES), Object.keys(LIGHT_PALETTES)]);
+  // One list for both attributes: a colour has a palette in each theme.
+  const list = /const colours = \[([^\]]*)\];/.exec(bootScript)?.[1] ?? "";
+  const names = [...list.matchAll(/"([\w-]+)"/g)].map((name) => name[1]);
+  assert.deepEqual(names, Object.keys(DARK_PALETTES));
+  assert.deepEqual(names, Object.keys(LIGHT_PALETTES));
 });
 
 test("the first paint wears the palettes rememberPalettes stored, and a name it does not know is left to the default", () => {
   const stored: Record<string, string> = {};
   withStorage(stored, () => {
     rememberTheme("light");
-    rememberPalettes({ darkPalette: "ember", lightPalette: "peach" });
-    assert.deepEqual(attributesWith(stored), { theme: "light", dark: "ember", light: "peach" });
+    rememberPalettes({ darkPalette: "orange", lightPalette: "orange" });
+    assert.deepEqual(attributesWith(stored), { theme: "light", dark: "orange", light: "orange" });
     // What main.tsx then sets from the same keys, before the settings load.
-    assert.deepEqual(bootPalettes((key) => localStorage.getItem(key)), { darkPalette: "ember", lightPalette: "peach" });
+    assert.deepEqual(bootPalettes((key) => localStorage.getItem(key)), { darkPalette: "orange", lightPalette: "orange" });
   });
+  // A name from before the colour table (the settings have not moved yet) shows the default.
+  const older = { [PALETTE_KEYS.darkPalette]: "ember", [PALETTE_KEYS.lightPalette]: "peach" };
+  assert.deepEqual(attributesWith(older), {});
+  assert.deepEqual(bootPalettes((key) => older[key] ?? null), DEFAULT_PALETTES);
   // A palette a later version saved, markup, or nothing: boot.js sets no attribute and tokens.css shows the default.
   const odd = { [PALETTE_KEYS.darkPalette]: "</script>", [PALETTE_KEYS.lightPalette]: "sunset" };
   assert.deepEqual(attributesWith(odd), {});

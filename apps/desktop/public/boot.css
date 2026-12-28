@@ -6,17 +6,49 @@
    sets the remembered ones (data-theme, data-dark, data-light). The dark rules come first, so a
    light rule of equal weight wins when the theme is light. */
 :root { --boot-bg: #040813; --boot-accent: #ffffff; color-scheme: dark; }
-:root[data-dark="aubergine"] { --boot-bg: #0a0514; }
+:root[data-dark="white"] { --boot-bg: #080808; }
+:root[data-dark="silver"] { --boot-bg: #090806; }
+:root[data-dark="cyan"] { --boot-bg: #030c0f; }
 :root[data-dark="teal"] { --boot-bg: #030c0d; }
-:root[data-dark="ember"] { --boot-bg: #0e0806; }
+:root[data-dark="green"] { --boot-bg: #060c07; }
+:root[data-dark="lime"] { --boot-bg: #080b04; }
+:root[data-dark="amber"] { --boot-bg: #0b0906; }
+:root[data-dark="orange"] { --boot-bg: #0e0806; }
+:root[data-dark="rose"] { --boot-bg: #0e0808; }
+:root[data-dark="magenta"] { --boot-bg: #11030d; }
+:root[data-dark="violet"] { --boot-bg: #0a0514; }
+:root[data-dark="indigo"] { --boot-bg: #070616; }
+:root[data-dark="sky"] { --boot-bg: #040b11; }
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme]) { --boot-bg: #f1edfa; --boot-accent: #2a1a66; color-scheme: light; }
-  :root:not([data-theme])[data-light="peach"] { --boot-bg: #f8ede4; --boot-accent: #4a2410; }
-  :root:not([data-theme])[data-light="mint"] { --boot-bg: #e9f6f0; --boot-accent: #0c3b2e; }
+  :root:not([data-theme]) { --boot-bg: #e7f0fc; --boot-accent: #00304a; color-scheme: light; }
+  :root:not([data-theme])[data-light="white"] { --boot-bg: #efefef; --boot-accent: #2c2c2c; }
+  :root:not([data-theme])[data-light="silver"] { --boot-bg: #f0efed; --boot-accent: #332a20; }
+  :root:not([data-theme])[data-light="cyan"] { --boot-bg: #e9f5f9; --boot-accent: #003435; }
+  :root:not([data-theme])[data-light="teal"] { --boot-bg: #e7f6f7; --boot-accent: #00352a; }
+  :root:not([data-theme])[data-light="green"] { --boot-bg: #e9f6f0; --boot-accent: #0c3b2e; }
+  :root:not([data-theme])[data-light="lime"] { --boot-bg: #eef5eb; --boot-accent: #2e2f00; }
+  :root:not([data-theme])[data-light="amber"] { --boot-bg: #f3efe3; --boot-accent: #3f2600; }
+  :root:not([data-theme])[data-light="orange"] { --boot-bg: #f8ede4; --boot-accent: #4a2410; }
+  :root:not([data-theme])[data-light="rose"] { --boot-bg: #fbebeb; --boot-accent: #56002d; }
+  :root:not([data-theme])[data-light="magenta"] { --boot-bg: #f6ecf2; --boot-accent: #411944; }
+  :root:not([data-theme])[data-light="violet"] { --boot-bg: #f1edfa; --boot-accent: #2a1a66; }
+  :root:not([data-theme])[data-light="indigo"] { --boot-bg: #edeefc; --boot-accent: #0c2369; }
+  :root:not([data-theme])[data-light="sky"] { --boot-bg: #ebf4fb; --boot-accent: #00323e; }
 }
-:root[data-theme="light"] { --boot-bg: #f1edfa; --boot-accent: #2a1a66; color-scheme: light; }
-:root[data-theme="light"][data-light="peach"] { --boot-bg: #f8ede4; --boot-accent: #4a2410; }
-:root[data-theme="light"][data-light="mint"] { --boot-bg: #e9f6f0; --boot-accent: #0c3b2e; }
+:root[data-theme="light"] { --boot-bg: #e7f0fc; --boot-accent: #00304a; color-scheme: light; }
+:root[data-theme="light"][data-light="white"] { --boot-bg: #efefef; --boot-accent: #2c2c2c; }
+:root[data-theme="light"][data-light="silver"] { --boot-bg: #f0efed; --boot-accent: #332a20; }
+:root[data-theme="light"][data-light="cyan"] { --boot-bg: #e9f5f9; --boot-accent: #003435; }
+:root[data-theme="light"][data-light="teal"] { --boot-bg: #e7f6f7; --boot-accent: #00352a; }
+:root[data-theme="light"][data-light="green"] { --boot-bg: #e9f6f0; --boot-accent: #0c3b2e; }
+:root[data-theme="light"][data-light="lime"] { --boot-bg: #eef5eb; --boot-accent: #2e2f00; }
+:root[data-theme="light"][data-light="amber"] { --boot-bg: #f3efe3; --boot-accent: #3f2600; }
+:root[data-theme="light"][data-light="orange"] { --boot-bg: #f8ede4; --boot-accent: #4a2410; }
+:root[data-theme="light"][data-light="rose"] { --boot-bg: #fbebeb; --boot-accent: #56002d; }
+:root[data-theme="light"][data-light="magenta"] { --boot-bg: #f6ecf2; --boot-accent: #411944; }
+:root[data-theme="light"][data-light="violet"] { --boot-bg: #f1edfa; --boot-accent: #2a1a66; }
+:root[data-theme="light"][data-light="indigo"] { --boot-bg: #edeefc; --boot-accent: #0c2369; }
+:root[data-theme="light"][data-light="sky"] { --boot-bg: #ebf4fb; --boot-accent: #00323e; }
 html { background: var(--boot-bg); }
 body { margin: 0; }
 #boot { position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: center; background: var(--boot-bg); transition: opacity 180ms ease-out; }
