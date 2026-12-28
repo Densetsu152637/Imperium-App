@@ -8,17 +8,18 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open the pane | Ctrl+, -> "Chat" | Rows: "Send with", "Render Markdown", "Wrap long code lines", "Follow new output", "Push-to-talk key" |
+| 1 | Open the pane | Ctrl+, -> "Chat" | Rows: "Send with", "Render Markdown", "Wrap long code lines", "Session output", "Follow new output", "Push-to-talk key" |
 | 2 | Send key | "Send with" -> "Ctrl+Enter" | Composer and new-session placeholders say "Ctrl+Enter"; the Send tooltip reads "Send (Ctrl+Enter)" and Queue "Queue for after this turn (Ctrl+Enter)"; Enter inserts a newline; Ctrl+Enter sends |
 | 3 | Markdown off | Toggle "Render Markdown" off | Replies show raw text with asterisks and pipes; the session drawer "Session options" has its own "Render Markdown" switch which overrides per session |
 | 4 | Wrap code | Toggle "Wrap long code lines" on | Code blocks and tool output wrap instead of scrolling sideways |
 | 5 | Follow output | Toggle "Follow new output" off | While the agent writes, the view stays where it is; "Jump to latest" appears |
+| 5a | Session output | "Session output" -> Summary, Normal (default), Thinking or Verbose; the row says what each shows | Open sessions change at once; a session with its own choice ("Session options" -> "Session output") keeps it until set to "As in Settings"; Ctrl+O (Settings -> Keyboard, "Session output level") steps the level of the open session |
 | 6 | Push-to-talk key | Press Change and hold a combination (for example Ctrl+Shift+J or F9); Esc cancels; "Turn off" leaves the mic button only; Reset returns to Ctrl+Space | The row shows "Press the new keys…", then the chosen keys, and the composer tooltip names them. A combination used by sending (any Enter combination), a shortcut (its current keys or its default) or text editing shows a warn notice naming it ("Ctrl+K is already used by the Command palette shortcut.") and the saved key is not changed; a plain letter is refused with "Hold Ctrl (Cmd on macOS) or Alt as well" |
 | 7 | Reset | Click "reset" beside a changed row | Row returns to its default (Enter, on, off, on, Ctrl+Space) and the link disappears |
 | 8 | Persist | Reload / restart | All choices persist (app settings document) |
 
 Settings covered here (app settings)
-`sendKey`, `renderMarkdown`, `wrapCode`, `autoScroll`, `pushToTalkKey` (also SES-03).
+`sendKey`, `renderMarkdown`, `wrapCode`, `autoScroll`, `transcriptView`, `pushToTalkKey` (also SES-03).
 
 Success criteria
 
@@ -48,3 +49,4 @@ What changed
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-22 FU-a/ptt: step 6: the key is recorded, not picked from a list; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1/fix-r1: step 2: the Send and Queue tooltips follow the send key (S-03).
+- 2026-12-28 UX1/VIEW-2: step 5a: Session output levels; not yet walked.

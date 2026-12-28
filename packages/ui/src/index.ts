@@ -30,7 +30,7 @@ export { Markdown, type MarkdownComponents } from "./components/Markdown.tsx";
 export { Notice, type NoticeTone } from "./components/Notice.tsx";
 export { ThinkingBlock } from "./components/ThinkingBlock.tsx";
 export { ToolCall } from "./components/ToolCall.tsx";
-export { ToolGroup } from "./components/ToolGroup.tsx";
+export { ToolGroup, WorkLine } from "./components/ToolGroup.tsx";
 export { ToolState } from "./components/ToolState.tsx";
 export { WaitLine, type WaitHandlers, type WaitLineProps } from "./components/WaitLine.tsx";
 

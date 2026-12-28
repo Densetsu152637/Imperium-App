@@ -1,5 +1,7 @@
 // Settings → General's chat rows, and the push-to-talk key, which shows in Keyboard.
 
+import { TRANSCRIPT_VIEWS } from "@imperium/client";
+
 import { choices, type Field } from "./types.ts";
 
 export const CHAT_FIELDS: Field[] = [
@@ -24,6 +26,13 @@ export const CHAT_FIELDS: Field[] = [
     label: "Wrap long code lines",
     description: "Wrap code and tool output instead of scrolling sideways.",
     control: { type: "toggle" },
+  },
+  {
+    key: "transcriptView",
+    section: "chat",
+    label: "Session output",
+    description: `How much of the agent's work a session shows. ${TRANSCRIPT_VIEWS.map((view) => `${view.label}: ${view.description}`).join(" ")}`,
+    control: { type: "select", options: TRANSCRIPT_VIEWS.map(({ value, label }) => ({ value, label })) },
   },
   {
     key: "autoScroll",

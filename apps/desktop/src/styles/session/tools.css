@@ -4,6 +4,7 @@
 }
 
 .tool > summary,
+.tool > .tool-line,
 .tool.plain {
   display: flex;
   align-items: center;
@@ -18,7 +19,8 @@
   white-space: nowrap;
 }
 
-.tool > summary {
+.tool > summary,
+.tool > .tool-line {
   list-style: none;
   cursor: pointer;
   transition:
@@ -26,7 +28,29 @@
     color var(--dur-fast) var(--ease-standard);
 }
 
+/* The group and work lines are buttons; they look as the other rows do. */
+.tool > .tool-line {
+  border: none;
+  background: none;
+  font: inherit;
+  text-align: left;
+}
+
+.tool-chevron {
+  flex: none;
+  width: var(--icon-sm);
+  text-align: center;
+  color: var(--text-subtle);
+  transition: transform var(--dur-fast) var(--ease-standard);
+}
+
+.tool > .tool-line[aria-expanded="true"] .tool-chevron {
+  transform: rotate(90deg);
+}
+
 .tool > summary:hover,
+.tool > .tool-line:hover,
+.tool > .tool-line[aria-expanded="true"],
 .tool[open] > summary {
   background: var(--surface-hover);
   color: var(--text);
@@ -242,4 +266,17 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-1);
+}
+
+/* Session options: how much of the work this session shows. */
+.session-output {
+  margin: var(--sp-2) 0;
+  padding: 0;
+  border: none;
+}
+
+.session-output label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
 }

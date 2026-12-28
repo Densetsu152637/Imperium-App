@@ -13,6 +13,7 @@ export * from "./sessions/preview.ts";
 export * from "./sessions/sessions.ts";
 export * from "./sessions/thinking.ts";
 export * from "./sessions/toolCalls.ts";
+export * from "./sessions/transcriptView.ts";
 export * from "./sessions/useSessionStore.ts";
 export {
   applyResidency,
