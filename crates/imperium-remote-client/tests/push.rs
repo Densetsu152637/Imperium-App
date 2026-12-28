@@ -2,16 +2,19 @@
 //! phone and the relay stands for a relay that says what it was not asked.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use imperium_config::seal_push;
-use imperium_phone_link::{Credential, Duplex, MemoryCredential, Token, Transport};
+use imperium_phone_link::{
+    Credential, CredentialError, Duplex, MemoryCredential, Token, Transport,
+};
 use imperium_relay_fake::{Endpoint, FakeRelay, Link, Server};
 use imperium_remote_client::{
     NoPushToken, Push, PushPlatform, PushToken, PushTransport, RelayRoute, RelayTransport,
-    encode_hex,
+    encode_hex, forget_push,
 };
 use imperium_remote_proto::control::{Control, LinkMessage, Register};
 use imperium_remote_proto::frame::{CREDIT_WINDOW, RelayMessage};
@@ -243,7 +246,12 @@ impl World {
 
     /// A session on which two requests were answered, so the computer has read all before them.
     async fn session(&self, token: Arc<dyn PushToken>) -> Box<dyn Duplex> {
-        let transport = self.transport(ACCOUNT, self.push(token));
+        self.session_of(self.push(token)).await
+    }
+
+    /// [`World::session`] with a `Push` of the test's own.
+    async fn session_of(&self, push: Arc<Push>) -> Box<dyn Duplex> {
+        let transport = self.transport(ACCOUNT, push);
         let mut link = transport.connect(&self.noise_token).await.unwrap();
         echo(&mut *link, "ping").await;
         echo(&mut *link, "pong").await;
@@ -396,4 +404,79 @@ async fn neither_token_key_nor_title_shows_in_debug_text_or_errors() {
     ] {
         assert!(!text.contains(secret), "{text}");
     }
+}
+
+#[tokio::test]
+async fn a_link_that_outlives_a_sign_out_writes_no_push_record_and_tells_no_handle() {
+    let kept = |world: &World, keep: &Arc<AtomicBool>| {
+        let store = Arc::clone(&world.store) as Arc<dyn Credential>;
+        let keep = Arc::clone(keep);
+        Arc::new(Push::new(store, "c", Arc::new(Given(true)), move || {
+            keep.load(Ordering::SeqCst)
+        }))
+    };
+    let world = World::new().await;
+    let keep = Arc::new(AtomicBool::new(true));
+    let push = kept(&world, &keep);
+    drop(world.session_of(Arc::clone(&push)).await);
+    assert_eq!(world.answers().len(), 1);
+
+    // Signed out, the record not yet removed: the handle is not told again.
+    keep.store(false, Ordering::SeqCst);
+    drop(world.session_of(Arc::clone(&push)).await);
+    assert!(world.answers().is_empty());
+
+    // Removed: the computer's key, which arrives again, does not bring it back.
+    forget_push(&*world.store, "c").unwrap();
+    drop(world.session_of(push).await);
+    assert_eq!(world.record(), "");
+    assert!(world.answers().is_empty());
+
+    // Signed out before the link opened: nothing is registered at the relay.
+    let world = World::new().await;
+    let _link = world.session_of(kept(&world, &keep)).await;
+    assert!(world.relay.push_handles().is_empty());
+    assert_eq!(world.record(), "");
+}
+
+/// Counts the reads of the store below it.
+struct Counting {
+    inner: MemoryCredential,
+    loads: AtomicUsize,
+}
+
+impl Credential for Counting {
+    fn store(&self, computer: &str, token: Token) -> Result<(), CredentialError> {
+        self.inner.store(computer, token)
+    }
+
+    fn load(&self, computer: &str) -> Result<Option<Token>, CredentialError> {
+        self.loads.fetch_add(1, Ordering::SeqCst);
+        self.inner.load(computer)
+    }
+
+    fn delete(&self, computer: &str) -> Result<(), CredentialError> {
+        self.inner.delete(computer)
+    }
+}
+
+#[tokio::test]
+async fn frames_after_the_key_notice_read_the_store_no_more() {
+    let world = World::new().await;
+    let store = Arc::new(Counting {
+        inner: MemoryCredential::new(),
+        loads: AtomicUsize::new(0),
+    });
+    let shared = Arc::clone(&store) as Arc<dyn Credential>;
+    let push = Arc::new(Push::new(shared, "c", Arc::new(NoPushToken), || true));
+    let mut link = world.session_of(push).await;
+    let loads = store.loads.load(Ordering::SeqCst);
+    assert!(
+        store.inner.load("relay-push-c").unwrap().is_some(),
+        "the key notice was read"
+    );
+    for text in ["one", "two", "three"] {
+        echo(&mut *link, text).await;
+    }
+    assert_eq!(store.loads.load(Ordering::SeqCst), loads);
 }

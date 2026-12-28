@@ -4,7 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, anyhow, bail};
 use imperium_phone_link::{
-    NoiseOffer, PairAddress, PairingError, RelayOffer, pairing_link, pairing_offers,
+    NoiseOffer, PairAddress, PairingError, RelayOffer, SCOPES_MINOR, ignores_scopes, pairing_link,
+    pairing_offers,
 };
 use imperium_protocol::methods::Method;
 use imperium_protocol::methods::{
@@ -34,16 +35,13 @@ pub struct QrRequest {
     pub system_trust: bool,
 }
 
-/// The first protocol minor whose daemon reads `phone.pair`'s `scopes`.
-const SCOPES_MINOR: u32 = 131;
-
 /// An older daemon drops `scopes` unread and grants its default set, which may hold more than the
 /// scopes asked for, so nothing is paired.
 fn refuse_scopes_on_old_daemon(
     scopes: &[String],
     protocol: imperium_protocol::ProtocolVersion,
 ) -> anyhow::Result<()> {
-    if !scopes.is_empty() && protocol.major == 0 && protocol.minor < SCOPES_MINOR {
+    if !scopes.is_empty() && ignores_scopes(protocol) {
         bail!(
             "the daemon speaks protocol {}.{}, older than 0.{SCOPES_MINOR}, and would ignore \
              --scopes: restart or upgrade the daemon",

@@ -238,3 +238,177 @@ fn a_withdrawn_request_refuses_a_late_answer_and_only_the_latest_are_remembered(
     let (_, mut after) = broker.request();
     assert_eq!(after.try_recv(), Ok(Reply::Unanswered));
 }
+
+/// A takeover of a labelled task keeps the task's model: the hosted model its profile names is
+/// not chosen for it. The session is hosted and so is the task, so only the label holds it.
+#[tokio::test]
+async fn a_labelled_task_is_not_taken_over_on_the_profiles_hosted_model() {
+    use crate::escalation::{Binding, EscalationConfig};
+    use imperium_protocol::session::RejectionKind;
+    use serde_json::{Value, json};
+    use std::sync::{Arc, OnceLock};
+    use std::time::Duration;
+
+    let slot: Arc<OnceLock<SharedSlot>> = Arc::default();
+    let (held, step) = (Arc::clone(&slot), Arc::new(AtomicUsize::new(0)));
+    let app = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+            let (held, step) = (Arc::clone(&held), Arc::clone(&step));
+            async move {
+                let messages = body["messages"].as_array().unwrap();
+                let subagent = messages.iter().any(|message| {
+                    message["role"] == "system"
+                        && message["content"]
+                            .as_str()
+                            .is_some_and(|text| text.starts_with("You are an Imperium subagent"))
+                });
+                let critic = messages.iter().any(|message| {
+                    message["role"] == "user"
+                        && message["content"]
+                            .as_str()
+                            .is_some_and(|text| text.contains("critic: review t1"))
+                });
+                let call = |name: &str, arguments: Value| {
+                    let chunk = json!({"choices": [{"delta": {"tool_calls": [{"index": 0,
+                        "id": "c", "function": {"name": name,
+                            "arguments": arguments.to_string()}}]}}]});
+                    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+                };
+                let text = |text: &str| {
+                    let chunk = json!({"choices": [{"delta": {"content": text}}]});
+                    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+                };
+                let reply = if critic && subagent {
+                    // The task has finished: it is labelled before its takeover resumes it.
+                    let shared = held.get().and_then(|slot| slot.0.get()).unwrap();
+                    shared.label_agent("t1", 1);
+                    let verdict = json!({
+                        "schema": "doctrine-result/1", "task_id": "t2",
+                        "status": "ready for review",
+                        "verdicts": [{"goal": "done", "pass": false, "evidence": "read it"}],
+                        "commits": [], "paths": [],
+                        "next_action": {"action": "none", "owner": "root"}, "lessons": []
+                    });
+                    text(&format!("```json\n{verdict}\n```"))
+                } else if subagent {
+                    text("done")
+                } else {
+                    match step.fetch_add(1, Ordering::SeqCst) {
+                        0 => call("spawn_agent", json!({"brief": "work"})),
+                        2 => call(
+                            "spawn_agent",
+                            json!({"brief": "critic: review t1", "role": "critic",
+                                "critiques": "t1"}),
+                        ),
+                        1 | 3 => call("await_tasks", json!({})),
+                        _ => text("all done"),
+                    }
+                };
+                ([("content-type", "text/event-stream")], reply)
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let model = |name: &str| crate::ResolvedModel {
+        spec: format!("fake:{name}"),
+        endpoint: imperium_models::Endpoint {
+            base_url: url.clone(),
+            api_key: None,
+        },
+        model: name.into(),
+        pricing: None,
+        local: false,
+        context_window: None,
+        kind: "openai".into(),
+        reasoning: None,
+    };
+    let row = |name: &str, tier| crate::CatalogModel {
+        id: name.into(),
+        model: model(name),
+        tier,
+        location: imperium_config::Location::Cloud,
+        tags: Vec::new(),
+        named_only: false,
+        cpu_lane: false,
+    };
+    let mut profiles = imperium_extensions::builtin_profiles(&["consul"]);
+    profiles[0].model = Some("fake:strong".into());
+    let dir = tempfile::tempdir().unwrap();
+    let session = Session::spawn_with(
+        SessionConfig {
+            id: "s".into(),
+            workspace: imperium_tools::Workspace::new(dir.path()).unwrap(),
+            effort: Default::default(),
+            model: Some(model("m")),
+            catalog: vec![
+                row("m", imperium_config::Tier::Standard),
+                row("strong", imperium_config::Tier::Strong),
+            ],
+            routing: Default::default(),
+            clients: Default::default(),
+            local: None,
+            tools: Vec::new(),
+            notices: Vec::new(),
+            extensions: Default::default(),
+            memory: None,
+            context: None,
+            enforce: imperium_config::Enforce::Warn,
+            pre_approved: Vec::new(),
+            launcher: None,
+            instructions: None,
+            personality: None,
+            resume: false,
+            resume_policy: crate::default_resume_policy(),
+            max_steps: 8,
+            loop_guard: Default::default(),
+            auto_compact: false,
+            auto_compact_at: None,
+            harness: Default::default(),
+            attachments: Default::default(),
+            auto_permissions: Default::default(),
+            attended: true,
+            keep_agent_state: true,
+            journal_path: dir.path().join(".sessions/s.jsonl"),
+            background: None,
+            checkpoints: None,
+            budget_gate: None,
+            knowledge: Default::default(),
+        },
+        SessionOptions {
+            escalation: Some(EscalationConfig {
+                binding: Binding {
+                    profile: "consul".into(),
+                    kinds: vec![RejectionKind::CriticRejected],
+                    threshold: 1,
+                },
+                profiles,
+                hook: None,
+            }),
+            ..SessionOptions::default()
+        },
+    )
+    .unwrap();
+    slot.set(session.shared.clone()).unwrap();
+    let mut events = session.subscribe();
+    session.send("go".into()).unwrap();
+    // The takeover's turn is refused before anything is sent, naming the model it would use.
+    let mut refused = Vec::new();
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(30), events.recv())
+            .await
+            .expect("an event within 30 s")
+            .unwrap();
+        match event.event {
+            SessionEvent::TurnFailed { message, .. } if event.agent_id == "t1" => {
+                refused.push(message);
+            }
+            SessionEvent::EscalationHandback(_) => break,
+            _ => {}
+        }
+    }
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(refused[0].contains("hosted model fake:m;"), "{refused:?}");
+}

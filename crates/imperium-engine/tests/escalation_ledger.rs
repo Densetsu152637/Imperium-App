@@ -525,6 +525,43 @@ async fn a_declined_call_stays_denied_in_a_takeover_and_a_cancel_ends_the_task()
     assert!(!dir.path().join("a.txt").exists());
 }
 
+#[tokio::test]
+async fn a_declined_call_stays_denied_when_a_handed_back_task_is_resumed() {
+    let mut root = delegate("work");
+    root.extend([
+        Some(("resume_agent", json!({"agent_id": "t1", "text": "again"}))),
+        Some(("await_tasks", json!({}))),
+        None,
+    ]);
+    // The task's write, its repeat in the takeover, and its repeat once more when resumed.
+    let url = serve_scripted(
+        root,
+        |_, n| {
+            let write = json!({"path": "a.txt", "content": "declined"});
+            Some(match n {
+                0 | 1 | 3 => call(&format!("w{n}"), "write_file", &write),
+                _ => common::text_body("done"),
+            })
+        },
+        Arc::default(),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(&url, dir.path(), RejectionKind::ApprovalDeclined, 1, false);
+    let hung = Notify::new();
+    let first = drive(&session, &hung, true).await;
+    assert_eq!(takeovers(&first), ["t1"]);
+    assert_eq!(handed_back(&first), [HandbackStatus::Unverified]);
+    assert_eq!(approvals(&first), ["write_file"]);
+
+    let resumed = drive(&session, &hung, false).await;
+    assert!(approvals(&resumed).iter().all(|tool| *tool != "write_file"));
+    assert!(resumed.iter().any(|event| matches!(&event.event,
+        SessionEvent::ToolFinished { ok: false, output, .. }
+            if output.contains("already denied this exact call"))));
+    assert!(!dir.path().join("a.txt").exists());
+}
+
 /// The dispatcher's answer is a message and nothing more: after one that claims permission, the
 /// takeover's write still asks the user.
 #[tokio::test]

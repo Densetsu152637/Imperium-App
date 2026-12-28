@@ -7,6 +7,7 @@
 
 use std::net::IpAddr;
 
+use imperium_protocol::ProtocolVersion;
 use imperium_protocol::methods::PhonePairResult;
 use serde_json::Value;
 
@@ -14,6 +15,15 @@ use crate::pair_uri::{
     NoiseOffer, PairAddress, PairTrust, PairUri, PairUriError, RelayOffer, hex_key,
 };
 use crate::tls::SpkiPin;
+
+/// The first protocol minor whose daemon reads `phone.pair`'s `scopes`.
+pub const SCOPES_MINOR: u32 = 131;
+
+/// Whether a daemon of `protocol` drops the `scopes` of `phone.pair` unread and grants its own
+/// default set, which may hold more than the scopes asked for.
+pub fn ignores_scopes(protocol: ProtocolVersion) -> bool {
+    protocol.major == 0 && protocol.minor < SCOPES_MINOR
+}
 
 /// Why there is no pairing link.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
