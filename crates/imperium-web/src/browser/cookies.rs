@@ -237,28 +237,6 @@ impl BrowserSetup {
         Ok(())
     }
 
-    /// Lists the browser profiles of `home` in place of the user's own.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_import_home_for_tests(&self, home: &Path) {
-        *locked(&self.cookies.home) = Some(home.to_path_buf());
-    }
-
-    /// Makes the standing offer `by` older.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn age_import_offer_for_tests(&self, by: Duration) {
-        if let Some(offer) = locked(&self.cookies.offer).as_mut()
-            && let Some(made) = offer.made.checked_sub(by)
-        {
-            offer.made = made;
-        }
-    }
-
-    /// Whether the context is marked as holding the user's sign-ins.
-    #[cfg(test)]
-    pub(super) fn is_signed_in(&self) -> bool {
-        self.cookies.signed_in.load(Ordering::SeqCst)
-    }
-
     /// The other browsers' profiles an import can read from. Reads files: call it off the
     /// async runtime.
     pub fn import_sources(&self) -> Vec<Profile> {
@@ -550,6 +528,31 @@ impl Browser {
         };
         let answer = self.browser_call("Storage.getCookies", params).await?;
         Ok(cookie_domains(&answer))
+    }
+}
+
+/// What tests reach into.
+impl BrowserSetup {
+    /// Lists the browser profiles of `home` in place of the user's own.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_import_home_for_tests(&self, home: &Path) {
+        *locked(&self.cookies.home) = Some(home.to_path_buf());
+    }
+
+    /// Makes the standing offer `by` older.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn age_import_offer_for_tests(&self, by: Duration) {
+        if let Some(offer) = locked(&self.cookies.offer).as_mut()
+            && let Some(made) = offer.made.checked_sub(by)
+        {
+            offer.made = made;
+        }
+    }
+
+    /// Whether the context is marked as holding the user's sign-ins.
+    #[cfg(test)]
+    pub(super) fn is_signed_in(&self) -> bool {
+        self.cookies.signed_in.load(Ordering::SeqCst)
     }
 }
 
