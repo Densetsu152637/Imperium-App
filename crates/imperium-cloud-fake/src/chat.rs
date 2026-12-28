@@ -356,7 +356,11 @@ fn answer_message(plan: &Plan) -> (Message, FinishReason) {
 }
 
 /// `POST /v1/chat/completions`.
-pub async fn completions(State(world): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
+pub(crate) async fn completions(
+    State(world): State<Shared>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let plan = match prepare(&world, &headers, &body) {
         Ok(plan) => plan,
         Err(response) => return response,
@@ -461,7 +465,7 @@ async fn fail_mid_stream(
 }
 
 /// `GET /v1/models`.
-pub async fn models(State(world): State<Shared>, headers: HeaderMap) -> Response {
+pub(crate) async fn models(State(world): State<Shared>, headers: HeaderMap) -> Response {
     let w = world.lock().expect("fake world lock");
     if authenticate(&w, &headers).is_none() {
         return unauthorized();
@@ -477,7 +481,7 @@ pub async fn models(State(world): State<Shared>, headers: HeaderMap) -> Response
 
 impl World {
     /// The catalogue this fake serves.
-    pub fn models(&self) -> Vec<ModelEntry> {
+    pub(crate) fn models(&self) -> Vec<ModelEntry> {
         self.cfg
             .models
             .clone()
@@ -485,7 +489,7 @@ impl World {
     }
 }
 
-pub fn default_models(currency: Currency) -> Vec<ModelEntry> {
+pub(crate) fn default_models(currency: Currency) -> Vec<ModelEntry> {
     let entry =
         |id: &str, provider: &str, trains: bool, zdr: bool, input: i64, output: i64| ModelEntry {
             id: id.to_string(),
