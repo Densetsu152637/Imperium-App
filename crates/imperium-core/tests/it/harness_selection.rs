@@ -809,17 +809,20 @@ async fn a_recorded_harness_turn_is_replayed_with_no_model_call() {
     assert!(changed.contains("changed since"), "{changed}");
 }
 
-/// The notices a session was given at its start.
-fn start_notices(state: &Arc<DaemonState>, id: &str) -> Vec<String> {
+/// Waits for a start notice that names `about`: the session's own task tells them, after the
+/// start has returned.
+async fn told_at_start(state: &Arc<DaemonState>, id: &str, about: &str) {
     use imperium_protocol::session::SessionEvent;
-    let (history, _) = state.session(id).unwrap().subscribe_with_history();
-    history
-        .iter()
-        .filter_map(|event| match &event.event {
-            SessionEvent::Notice { message } => Some(message.clone()),
-            _ => None,
-        })
-        .collect()
+    let (history, mut events) = state.session(id).unwrap().subscribe_with_history();
+    let names = |event: &imperium_protocol::session::AgentEvent| matches!(&event.event, SessionEvent::Notice { message } if message.contains(about));
+    if history.iter().any(names) {
+        return;
+    }
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while !names(&events.recv().await.unwrap()) {}
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no start notice names {about}: {history:?}"));
 }
 
 async fn environment_with(user: &mut Connection, folder: &Path, sessions: Value) -> String {
@@ -912,11 +915,7 @@ async fn an_environments_code_that_cannot_run_starts_in_chat_with_a_notice() {
     .await;
     let (id, session) = started(&mut user, json!({"environment_id": env})).await;
     assert_eq!(session["mode"], "chat", "{session}");
-    let notices = start_notices(&state, &id);
-    assert!(
-        notices.iter().any(|n| n.contains("ratio.enabled")),
-        "{notices:?}"
-    );
+    told_at_start(&state, &id, "ratio.enabled").await;
 
     let home = tempfile::tempdir().unwrap();
     let state = daemon(home.path(), "[ratio]\nenabled = true");
@@ -936,8 +935,7 @@ async fn an_environments_code_that_cannot_run_starts_in_chat_with_a_notice() {
     std::fs::remove_file(&profile).unwrap();
     let (id, session) = started(&mut user, json!({"environment_id": env})).await;
     assert_eq!(session["mode"], "chat", "{session}");
-    let notices = start_notices(&state, &id);
-    assert!(notices.iter().any(|n| n.contains("mine")), "{notices:?}");
+    told_at_start(&state, &id, "mine").await;
 
     // Code asked for by name: refused, never run with another profile.
     let refused = rpc(

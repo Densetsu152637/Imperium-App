@@ -190,15 +190,22 @@ async fn code_mode_changes_apply_to_new_sessions_and_a_missing_worker_is_explain
     let (session, _events) = state
         .create_in_environment(&environment.id, None, SessionOptions::default())
         .expect("the session starts without the worker");
-    let (history, _) = session.subscribe_with_history();
-    assert!(
-        history.iter().any(|event| matches!(
+    // The session's own task tells its start notices, after the start has returned.
+    let (history, mut told) = session.subscribe_with_history();
+    let explains = |event: &imperium_protocol::session::AgentEvent| {
+        matches!(
             &event.event,
             SessionEvent::Notice { message }
                 if message.contains("turns code mode on") && message.contains("is not installed")
-        )),
-        "the session says why it has no run_script"
-    );
+        )
+    };
+    if !history.iter().any(explains) {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while !explains(&told.recv().await.unwrap()) {}
+        })
+        .await
+        .expect("the session says why it has no run_script");
+    }
     set_mode(&mut user, "on").await;
 
     // A worker file (never started here: no program runs).
@@ -261,6 +268,10 @@ async fn code_mode_changes_apply_to_new_sessions_and_a_missing_worker_is_explain
     let id = session.id().to_owned();
     assert!(turn_offers_scripts((session, events), &requests).await);
     set_environment(EnvironmentCodeMode::Off);
+    // The old daemon's process is gone: its journals are released, as its end would.
+    for session in state.sessions() {
+        session.release_journal();
+    }
     drop(user);
     drop(state);
     tokio::time::sleep(Duration::from_millis(100)).await;
