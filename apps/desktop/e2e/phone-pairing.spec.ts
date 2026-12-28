@@ -1,7 +1,8 @@
 // Settings, Away from home: pairing a phone from the desktop, with the native command answered
 // by the test.
 
-import { expect, openApp, test } from "./fixtures";
+import { expect, test } from "./fixtures";
+import { openApp } from "./journeys/journey.ts";
 
 test("the panel shows the code, the link and what the phone may do, and the box renews the code", async ({ page, daemon, native }) => {
   let made = 0;

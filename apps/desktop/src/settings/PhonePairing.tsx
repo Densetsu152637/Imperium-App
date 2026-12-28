@@ -6,7 +6,7 @@ import type { DaemonClient } from "@imperium/client";
 import { Notice } from "@imperium/ui";
 import { Row, RowNote } from "../components/SettingsRow";
 import { appBridge, attachedToken } from "../daemon/userCall";
-import { CLOSED, createPairing, onThisComputer, qrPath, requestPairLink, validFor, type PairLink } from "./phonePairing";
+import { CLOSED, createPairing, onThisComputer, qrPath, requestPairLink, validFor, type PairLink } from "./phoneLink";
 
 function QrImage({ modules }: { modules: PairLink["modules"] }) {
   const { side, path } = qrPath(modules);

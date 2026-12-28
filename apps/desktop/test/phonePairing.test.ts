@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { attachDaemon, type Bridge } from "../src/daemon/userCall.ts";
-import { createPairing, onThisComputer, qrPath, requestPairLink, type PairLink, type PairingView } from "../src/settings/phonePairing.ts";
+import { createPairing, onThisComputer, qrPath, requestPairLink, type PairLink, type PairingView } from "../src/settings/phoneLink.ts";
 
 const code = (link: string): PairLink => ({ link, expires_in_s: 120, modules: [[true]] });
 
