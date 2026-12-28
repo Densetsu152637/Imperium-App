@@ -731,7 +731,7 @@ a git repository is replaced by a new worktree of that repository on a new branc
 repository's current `HEAD`. Folders outside git are used as they are, but a request (`worktree: true`) for an environment with no folder in a git repository is refused, and starts nothing. `session.create` accepts `worktree_strict`: with `worktree: true`, a request that cannot be met (`worktrees.mode` is `off`, or no folder is in a git repository) is refused and nothing is created, instead of starting on the shared folders. The MCP `start_session` tool sets it for `worktree: true`. A subfolder of a
 repository becomes the same subfolder of its worktree. Where worktrees go has one global home,
 Settings → Worktrees (the `[worktrees]` settings below), and one resolver that every consumer
-uses (session worktrees, writer subagents' worktrees, and the folders `imperium runtime ncm use`
+uses (session worktrees, writer subagents' worktrees, and the folders `imperium runtime cursus use`
 refuses). Its order: the environment's own **worktree folder override** when it sets one
 (`worktree_dir`, below: `<folder>/<repo name>/<branch>`, a plain folder, no templates), then
 `worktrees.location`, then the deprecated `sessions.worktree_dir` (read only while

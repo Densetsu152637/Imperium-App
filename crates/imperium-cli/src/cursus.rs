@@ -1,4 +1,4 @@
-//! `imperium runtime ncm use|status`: the `cursus-server` that serves Cursus (Princeps) models. There
+//! `imperium runtime cursus use|status`: the `cursus-server` that serves Cursus (Princeps) models. There
 //! are no release builds yet, so the user builds it and approves it here, at a terminal; nothing
 //! is searched for on `PATH` or downloaded ([`imperium_local::cursus_runtime`]).
 
@@ -20,7 +20,7 @@ use crate::vllm::confirm;
 fn refuse_unless_interactive(interactive: bool) -> anyhow::Result<()> {
     if !interactive {
         bail!(
-            "approving a cursus-server needs you at a terminal: run `imperium runtime ncm use \
+            "approving a cursus-server needs you at a terminal: run `imperium runtime cursus use \
              <path>` yourself in an interactive shell (it cannot be approved from a script, a \
              pipe or an agent)"
         );
@@ -68,7 +68,7 @@ fn environment_overrides(paths: &Paths) -> Vec<EnvironmentInfo> {
     })
 }
 
-/// `imperium runtime ncm use <path>`: shows the binary's path, size and SHA-256 without running
+/// `imperium runtime cursus use <path>`: shows the binary's path, size and SHA-256 without running
 /// it; once the user approves at a terminal, copies it into the data folder, asks the copy for
 /// its version (and, when that does not say, the user whether it has CUDA), and sets
 /// `runtime.cursus.custom_path`.
@@ -151,7 +151,7 @@ fn use_server_with(
     Ok(())
 }
 
-/// `imperium runtime ncm install` and `update`: downloads the release Imperium pins and installs
+/// `imperium runtime cursus install` and `update`: downloads the release Imperium pins and installs
 /// it, once the user confirms at a terminal (there is no --yes). Without a pin it refuses before
 /// anything is asked or fetched.
 pub fn install(update: bool) -> anyhow::Result<()> {
@@ -163,7 +163,7 @@ pub fn install(update: bool) -> anyhow::Result<()> {
     let current = cursus_release::installed(paths.data_dir()).map_err(anyhow::Error::msg)?;
     if update {
         match &current {
-            None => bail!("no release is installed; run `imperium runtime ncm install`"),
+            None => bail!("no release is installed; run `imperium runtime cursus install`"),
             Some(current) if current.tag == pin.tag => {
                 println!("cursus-server {} is already installed.", pin.tag);
                 return Ok(());
@@ -210,8 +210,8 @@ pub fn install(update: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `imperium runtime ncm remove`: removes the installed release, at a terminal. A build approved
-/// with `runtime ncm use` stays.
+/// `imperium runtime cursus remove`: removes the installed release, at a terminal. A build approved
+/// with `runtime cursus use` stays.
 pub fn remove() -> anyhow::Result<()> {
     crate::local::refuse_for_agents("removing cursus-server")?;
     if !std::io::stdin().is_terminal() {
@@ -248,12 +248,12 @@ fn release_status(paths: &Paths) -> anyhow::Result<()> {
         .update;
     if let Some(tag) = cursus_release::waiting(&cursus_release::pin_file(), Some(&current), &update)
     {
-        println!("Release {tag} is pinned: run `imperium runtime ncm update` to install it.");
+        println!("Release {tag} is pinned: run `imperium runtime cursus update` to install it.");
     }
     Ok(())
 }
 
-/// `imperium runtime ncm status`: the approved build, and whether its copy is intact.
+/// `imperium runtime cursus status`: the approved build, and whether its copy is intact.
 pub fn status() -> anyhow::Result<()> {
     let paths = Paths::from_env()?;
     release_status(&paths)?;
@@ -299,18 +299,38 @@ mod tests {
 
     #[test]
     fn there_is_no_way_to_approve_without_being_asked() {
-        // `--yes` is not a flag of `runtime ncm use`: a run without a terminal cannot pass one.
+        // `--yes` is not a flag of `runtime cursus use`: a run without a terminal cannot pass one.
         let with_yes = [
             "imperium",
             "runtime",
-            "ncm",
+            "cursus",
             "use",
             "/x/cursus-server",
             "--yes",
         ];
         assert!(crate::cli::Cli::try_parse_from(with_yes).is_err());
-        let plain = ["imperium", "runtime", "ncm", "use", "/x/cursus-server"];
+        let plain = ["imperium", "runtime", "cursus", "use", "/x/cursus-server"];
         assert!(crate::cli::Cli::try_parse_from(plain).is_ok());
+    }
+
+    #[test]
+    fn the_cursus_commands_parse_and_the_earlier_name_is_no_command() {
+        let parses = |runtime: &str, verb: &[&str]| {
+            let mut line = vec!["imperium", "runtime", runtime];
+            line.extend(verb);
+            crate::cli::Cli::try_parse_from(line).is_ok()
+        };
+        let earlier = imperium_policy::old_runtime::NAME;
+        for verb in [
+            &["status"][..],
+            &["use", "/x/cursus-server"],
+            &["install"],
+            &["update"],
+            &["remove"],
+        ] {
+            assert!(parses("cursus", verb), "{verb:?}");
+            assert!(!parses(earlier, verb), "{verb:?}");
+        }
     }
 
     #[test]

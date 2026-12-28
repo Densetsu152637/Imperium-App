@@ -59,9 +59,10 @@ paths are later work.
   models that do not fit.
 - A vLLM model on a machine that cannot run vLLM (anything but Linux, WSL2, or Windows with vLLM
   set up in WSL2) says so (`problem` in `models.local`) instead of reading *does not fit*.
-- **NCM weight files** (Princeps): a lone `.safetensors` file whose header marks it as one is an
-  `cursus:<stem>` model, served by [`ncm-server`](#ncm-models-ncm-server-implemented-stage-1); any
-  other lone safetensors file stays unlisted.
+- **Cursus weight files** (Princeps): a lone `.safetensors` file whose header marks it as one is a
+  `cursus:<stem>` model, served by
+  [`cursus-server`](#cursus-models-cursus-server-implemented-stage-1); any other lone safetensors
+  file stays unlisted.
 
 ## Setting up models from the app
 
@@ -364,7 +365,7 @@ refuse when it, or a process it descends from, carries the daemon's spawned mark
 floor; the daemon RPC through a `run_command` that reads the endpoint file under the policy tier
 is a residual; and a launch-time hash check of the binary against its install record is a
 residual too (a manifest of the executable plus the libraries it loads). `status`,
-`candidates`, `vllm status` and `ncm status` stay unfloored (`status` also runs the daily,
+`candidates`, `vllm status` and `cursus status` stay unfloored (`status` also runs the daily,
 cached `runtime.check_update`, which downloads nothing). The daemon's `config.set` of those keys,
 and `runtime.install`, `runtime.update` and `runtime.set_server`, are refused unless the caller
 is a process of the user's own on the local socket.
@@ -1685,54 +1686,56 @@ listed but unavailable, as before; the `problem` text says to run the command.
   visibility in the distro, and how `pkill` sees vLLM's engine processes are the things to
   watch.
 
-#### NCM models: ncm-server (implemented, stage 1)
+#### Cursus models: cursus-server (implemented, stage 1)
 
-Imperium serves the local Princeps models with `ncm-server`. Each model uses a single
-safetensors file, including the Next Concept Model `princeps-ncm-250m` and the token
-baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
+Imperium serves the local Princeps models with `cursus-server`, from
+the Imperium-Models repository (`models/cursus`). Each
+model is one looped-decoder `.safetensors` file with `tokenizer.json` beside it. Ratio profiles
+use the same adapter.
 
-- **Detection.** A `.safetensors` file outside a Hugging Face folder is read for its header:
-  the 8-byte length, then at most 1 MiB of JSON. It is an NCM model only when
-  `__metadata__.ncm_format` is `ncm-safetensors-v1`, never by its name; it is listed as
-  `cursus:<file stem>` with format `NcmSafetensors`. `ncm_config` (TOML, at most 64 KiB) gives the
-  architecture (`ncm` or `tok`) and shape, every number checked against a range, and
-  `ncm_quant` (at most 64 characters) a quantised file's layout. A marked file whose header is
-  too large, runs past the file, is not JSON, names another `ncm_format`, or has an
-  out-of-range number is listed with a `problem` and never loaded; so is one without
-  `tokenizer.json` beside it. Hugging Face folders stay vLLM's and GGUF files llama.cpp's.
-- **The server.** Imperium uses a build the user supplies. Run
-  `cargo build --release -p ncm-server` in the server's Cargo workspace and add
-  `--features cuda` for an NVIDIA GPU build. Approve the executable with
-  `imperium runtime ncm use <path>`, at a terminal only: there is no `--yes`, and the command
+- **Served model files.** A `.safetensors` file outside a Hugging Face folder is read for its
+  header: the 8-byte length, then at most 1 MiB of JSON. It is a Cursus model only when
+  `__metadata__.cursus_format` is `cursus-loop-v1`, never by its name; it is listed as
+  `cursus:<file stem>` with format `CursusSafetensors`. `cursus_config` (the model's loop
+  configuration as JSON, at most 64 KiB) gives the shape, every number checked against a range and
+  no unknown field accepted. A marked file whose header names another format, has no
+  `cursus_config` or an out-of-range number, or describes more weights than the file holds is listed
+  with a `problem` and never loaded; so is one without `tokenizer.json` beside it. A header that is
+  too large, runs past the file or is not JSON leaves the file unlisted. Older weight files that
+  lack these keys are not listed. Hugging Face folders stay vLLM's and GGUF files llama.cpp's.
+- **The server.** There are no release builds yet, so Imperium uses a build the user supplies. In
+  a checkout of Imperium-Models, in `models/cursus`, run
+  `cargo build --release -p cursus-server` and add `--features cuda` for an NVIDIA GPU build.
+  Approve the executable with `imperium runtime cursus use <path>`, at a terminal only: there is no `--yes`, and the command
   refuses to run without an interactive terminal, so a script, a pipe or an agent cannot approve
   a binary. It shows the file's path, size and SHA-256 without running it, and refuses a
   relative path, a symbolic link, a non-file, or a file inside the session workspaces, the
   worktree folder or a temporary folder (`%TEMP%`, `%LOCALAPPDATA%\Temp`, `/tmp`, `/var/tmp`,
   `/dev/shm`). Once the user
-  confirms, the file is copied to `<data>/runtimes/ncm-server/user/<sha256>/` (kept when a copy
+  confirms, the file is copied to `<data>/runtimes/cursus-server/user/<sha256>/` (kept when a copy
   with that hash is already there, as when the build a running server uses is approved again),
   and only then is the copy asked for its `--version`, from its own folder and with the server's
   environment allowlist. Whether the build has CUDA comes from that output when it says, else
-  the user is asked (before anything is recorded); it is recorded with the hash in `<data>/runtimes/ncm-server/user.json` (and
+  the user is asked (before anything is recorded); it is recorded with the hash in `<data>/runtimes/cursus-server/user.json` (and
   `runtime.cursus.custom_path` is set). Nothing is searched for on `PATH` and nothing is
-  downloaded. Without an approval an `cursus:` model's `problem` and a failed load say how to build
+  downloaded. Without an approval a `cursus:` model's `problem` and a failed load say how to build
   and approve one. Approving a different build removes the copy folders of earlier approvals that nothing holds
   (best effort: on Windows a folder a running server holds cannot be deleted and stays; on Linux
   a process running from it or with it as its working directory keeps it; on macOS none is
-  removed). `imperium runtime ncm status` shows the approved build.
-- **A released build.** `imperium runtime ncm install` (and `update`, `remove`) work at a
-  terminal only, with no `--yes`. Imperium ships a pin (`ncm_pin.json`: the repository, the
+  removed). `imperium runtime cursus status` shows the approved build.
+- **A released build.** `imperium runtime cursus install` (and `update`, `remove`) work at a
+  terminal only, with no `--yes`. Imperium ships a pin (`cursus_pin.json`: the repository, the
   release, each archive's SHA-256 and the releases withdrawn since). It pins no release yet, so
   `install` refuses and nothing is fetched. An archive is used only when it hashes to the pin and
   to the digest GitHub publishes, and it is unpacked by the llama.cpp installer's extractor. Every
   file of the build is recorded with its hash; each launch opens them all through handles held
   while the server runs and refuses a changed, missing or extra file, and a withdrawn release.
   Nothing updates by itself: with `runtime.cursus.update = "ask"` `status` names a newer pinned
-  release. A build approved with `use` comes before an installed one. `scripts/ncm-pin.mjs`
+  release. A build approved with `use` comes before an installed one. `scripts/cursus-pin.mjs`
   writes a pin from archives and their attestations, and fails on a missing attestation or
   another signer.
 - **The deployment package.** `house_models.json` holds the one approved package served as
-  `princeps`: its files with their addresses and SHA-256, the `ncm-server` release, the context
+  `princeps`: its files with their addresses and SHA-256, the `cursus-server` release, the context
   and the memory it needs. It holds none yet. `models.house` offers a package only when every
   file has a source; `models.install_house` (the user's own call, like `models.download`)
   downloads it into `<download folder>/house/princeps/`, deleting a file that does not hash.
@@ -1745,9 +1748,9 @@ baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
   else the smallest with what is missing. A download that broke off is continued from its `.part`
   file, and a load is checked against the package the file belongs to.
 - **Trust anchor.** The design rests on the data folder, and its protection is in place
-  (#304, #330): `<data>/runtimes/` (`ncm-server/user.json` and the copies included) is refused to
+  (#304, #330): `<data>/runtimes/` (`cursus-server/user.json` and the copies included) is refused to
   agent file tools in every mode, and a command line naming it asks every time in modes that
-  permit execution. `imperium runtime ncm use` also asks every time in those modes, and the
+  permit execution. `imperium runtime cursus use` also asks every time in those modes, and the
   CLI refuses approval from a process an agent started. Plan mode refuses execution. Agent
   commands to set or unset `runtime.cursus.*` are refused in every mode. On a desktop daemon,
   the `config.set` RPC requires the user's own local connection for these keys, including
@@ -1769,7 +1772,7 @@ baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
   a short gap between verification and execution. The working directory is the copy's
   directory. Shared-library lookup follows the platform loader and the allowed environment.
   The adapter passes `--model <file> --tokenizer <dir>/tokenizer.json --host 127.0.0.1
-  --ctx-size <pool-tokens> --parallel 1 --n-gpu-layers <0|999> --device <cpu|cuda> --alias <id>`.
+  --ctx-size <pool-tokens> --parallel 1 --device <cpu|cuda> --alias <id>`.
   It appends `runtime.cursus.extra_args` followed by any per-model extra arguments, then the
   launcher appends the chosen port. Settings validation rejects `--host` and `--port`
   in `runtime.cursus.extra_args`, including abbreviations and `=` forms. The adapter also
@@ -1777,7 +1780,7 @@ baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
   `PATH`, `TEMP`, `TMP`, `HOME`, `LANG`, `CUDA_PATH` and `CUDA_VISIBLE_DEVICES`, plus
   `SYSTEMROOT`, `WINDIR` and `USERPROFILE` on Windows and `TMPDIR`, `LD_LIBRARY_PATH`,
   `CUDA_HOME` and `CUDA_ROOT` on Unix. A successful `/health` response marks the server ready.
-  The log is `<data>/logs/ncm-<id>.log`.
+  The log is `<data>/logs/cursus-<id>.log`.
 - **A server that stops serving.** Imperium polls `/health` every 2 s after startup, with a
   2 s timeout. A 503 or three consecutive timeouts while the server still accepts connections
   counts as a crash. The supervisor stops the process, records the unload with reason
@@ -1788,8 +1791,8 @@ baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
   and the model fits. Otherwise it uses the CPU. Set `runtime.cursus.device = "cpu"` to
   require CPU execution or `"cuda"` to require the GPU. A CUDA launch with a build
   approved as CPU-only is refused. The catalog CPU lane (`placement = "cpu"`) applies
-  to local `llamacpp:` rows. The planner budgets twice the size of a dense file or the
-  size of a quantised file (`ncm_quant`), plus an f32 cache estimate and runtime overhead.
+  to local `llamacpp:` rows. The planner budgets the larger of the file size and four bytes
+  for each parameter the header describes, plus an f32 cache estimate and runtime overhead.
   Imperium plans one slot and passes the effective token pool as `--ctx-size`.
   `runtime.cursus.context` defaults to 32768. Sizing accounts for per-model settings, the
   model's context limit and how much fits in memory. Calls waiting for the slot queue in
@@ -1797,13 +1800,13 @@ baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
 - **Requests.** The agent chat client omits `tool_choice`, `stop` and `response_format`
   from its chat requests. The OpenAI-compatible relay drops null fields and removes
   `tool_choice` when `tools` is explicitly an empty array. After this filtering, the
-  NCM adapter preserves `none` and `auto` for `tool_choice`, maps other remaining choices
+  Cursus adapter preserves `none` and `auto` for `tool_choice`, maps other remaining choices
   to `auto`, and drops `stop` and `response_format`. The chat client reads streamed
   `reasoning_content` as reasoning when the server returns it. These are adapter rules.
   The options supported by a particular server build depend on its version.
-- **Validation.** The [NCM CPU fixture](11-ci-cd.md#ncm-cpu-fixture) is designed to exercise
+- **Validation.** The [Cursus CPU fixture](11-ci-cd.md#cursus-cpu-fixture) is designed to exercise
   the approved launch path, loopback health and one fixed chat response on Windows and Linux.
-  A live run with a real `ncm-server` build and model is a separate validation step.
+  A live run with a real `cursus-server` build and model is a separate validation step.
   Managed runtime downloads, release verification and CUDA detection via `/props`
   remain follow-up work.
 
@@ -2851,7 +2854,7 @@ the model file, the runtime build or the hardware changes. `models.local.tuned_p
 
 ## Local model checks (implemented)
 
-`models.check` runs one step of a check on a llama.cpp GGUF model; vLLM and NCM models answer
+`models.check` runs one step of a check on a llama.cpp GGUF model; vLLM and Cursus models answer
 "not checked". `header` reads context, architecture, quantisation, the chat template, whether it
 mentions tools, its tool-call format and thinking tags. `preview` asks the planner where the model
 would go at its context; nothing loads. `smoke` runs only on the user's own ask, and only with

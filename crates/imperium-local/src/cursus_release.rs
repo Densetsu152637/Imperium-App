@@ -8,8 +8,8 @@
 //! with its hash; a launch opens each through a handle it keeps while the server runs and
 //! refuses a changed, missing or extra file, and a revoked release.
 //!
-//! Nothing here runs by itself: only `imperium runtime ncm install` and `update`, at a terminal,
-//! reach [`place`]. A build the user approved with `runtime ncm use` is used before this one.
+//! Nothing here runs by itself: only `imperium runtime cursus install` and `update`, at a terminal,
+//! reach [`place`]. A build the user approved with `runtime cursus use` is used before this one.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -136,7 +136,7 @@ pub fn installed(data_dir: &Path) -> Result<Option<Installed>, String> {
 }
 
 /// The pinned release waiting for the user: one that is not the installed one. Nothing installs
-/// it until the user runs `runtime ncm update`; with `runtime.cursus.update = "off"` it is not
+/// it until the user runs `runtime cursus update`; with `runtime.cursus.update = "off"` it is not
 /// mentioned either.
 pub fn waiting(file: &PinFile, installed: Option<&Installed>, update: &str) -> Option<String> {
     let pin = file.release.as_ref()?;

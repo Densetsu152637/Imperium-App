@@ -4512,12 +4512,16 @@ mod tests {
     #[test]
     fn writes_into_the_installed_runtimes_folder_are_refused_in_every_mode() {
         refuse_writes_under(std::path::Path::new("/floor-runtime-data/runtimes"));
+        // The folder an approval under the earlier name left behind stays refused.
+        let old = crate::old_runtime::NAME;
+        let record = format!("/floor-runtime-data/runtimes/{old}-server/user.json");
+        let binary = format!("/floor-runtime-data/runtimes/{old}-server/user/abc123/{old}-server");
         for refused in [
             "/floor-runtime-data/runtimes",
             "/floor-runtime-data/runtimes/llamacpp/b1/llama-server",
             "/floor-runtime-data/runtimes/vllm.env",
-            "/floor-runtime-data/runtimes/ncm-server/user.json",
-            "/floor-runtime-data/runtimes/ncm-server/user/abc123/ncm-server",
+            record.as_str(),
+            binary.as_str(),
         ] {
             assert!(refused_write(refused), "{refused}");
             for mode in PermissionMode::ALL {

@@ -30,7 +30,7 @@ Edge and error branches
 | 4 | Antivirus blocks | Reason shown; user fixes outside the app |
 | 5 | Path is not llama-server | Status shows a problem under the card ("problem" notice) |
 | 7 | Update check not read first | Message "Read the latest llama.cpp release first (Check), so you can see what it downloads." |
-| 7 | vLLM / NCM offers | Text "Approve it from a terminal with `<command>`; it shows what it needs and asks before downloading." (no in-app approve: by design) |
+| 7 | vLLM / Cursus offers | Text "Approve it from a terminal with `<command>`; it shows what it needs and asks before downloading." (no in-app approve: by design) |
 
 Accessibility per step
 | Step | Keyboard only | Screen reader announcement | Contrast | Focus |

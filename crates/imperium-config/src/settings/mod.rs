@@ -270,7 +270,7 @@ pub const LLAMACPP_ENDPOINT: &str = "llamacpp";
 /// `vllm:<folder name>`.
 pub const VLLM_ENDPOINT: &str = "vllm";
 
-/// The endpoint id that names Cursus models (Princeps) served by a supervised `ncm-server`, as in
+/// The endpoint id that names Cursus models (Princeps) served by a supervised `cursus-server`, as in
 /// `cursus:<weight file stem>`.
 pub const CURSUS_ENDPOINT: &str = imperium_policy::old_runtime::NEW_NAME;
 

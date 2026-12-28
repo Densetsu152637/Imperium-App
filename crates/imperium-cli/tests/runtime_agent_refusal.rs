@@ -1,4 +1,4 @@
-//! An agent's `imperium runtime install|update|use|vllm setup|vllm remove|ncm use` is refused by the
+//! An agent's `imperium runtime install|update|use|vllm setup|vllm remove|cursus use|install|update|remove` is refused by the
 //! command itself, before it reads a release, asks the daemon or writes anything: the process
 //! carries the daemon's spawned mark (`IMPERIUM_SPAWNED_BY_DAEMON`), as every command the
 //! daemon runs for an agent does. Nothing appears under `<data>/runtimes`.
@@ -15,7 +15,10 @@ fn every_runtime_change_is_refused_for_an_agents_command() {
         &["runtime", "use"],
         &["runtime", "vllm", "setup", "--yes"],
         &["runtime", "vllm", "remove", "--yes"],
-        &["runtime", "ncm", "use", "/x/ncm-server"],
+        &["runtime", "cursus", "use", "/x/cursus-server"],
+        &["runtime", "cursus", "install"],
+        &["runtime", "cursus", "update"],
+        &["runtime", "cursus", "remove"],
     ] {
         let home = tempfile::tempdir().unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_imperium"))

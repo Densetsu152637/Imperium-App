@@ -75,7 +75,7 @@ Built in part, and not yet complete:
   packages in [`harnesses/`](harnesses/README.md). Consul runs through the agent loop with
   `imperium run --harness`; the Emperor and worker loops are not wired in yet. They are meant
   to run over one local model, Princeps, which is not released.
-- **Local NCM runtime.** `ncm-server` is supported alongside llama.cpp and vLLM, with no
+- **Local Cursus runtime.** `cursus-server` is supported alongside llama.cpp and vLLM, with no
   published model weights yet.
 - **Imperium Cloud.** The client has the `imperium` endpoint kind, sign-in, key handling and
   gates, tested against a fake gateway. The hosted service is not part of this repository.

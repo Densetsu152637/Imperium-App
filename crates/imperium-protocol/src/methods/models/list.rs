@@ -121,7 +121,7 @@ pub struct LocalModelRow {
     /// thinking switch, think tags, or `reasoning_effort`), else its name.
     #[serde(default)]
     pub reasoning: bool,
-    /// `llamacpp` for GGUF files, `vllm` for Hugging Face folders, `cursus` for NCM safetensors.
+    /// `llamacpp` for GGUF files, `vllm` for Hugging Face folders, `cursus` for Cursus safetensors.
     #[ts(type = "\"llamacpp\" | \"vllm\" | \"cursus\"")]
     pub runtime: String,
     pub path: String,

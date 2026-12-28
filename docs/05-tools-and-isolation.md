@@ -1073,7 +1073,7 @@ On Windows a command of the command line that came through SSH is also refused w
 
 **What this guard does not catch.** It stops mistakes and the plain case, not a command that sets out to evade it, so passing is not proof that it was you. A process that has left its parents and dropped the mark is not caught where no agent's unit holds it: on macOS, on Linux without cgroups, and on Windows when the daemon that ran it has a job that cannot be read. On Linux, a command handed to the service manager (`systemd-run`) is not evidence either.
 
-**Who ran what.** Commands of the command line are recorded, not every call to the background service. Each of those commands adds a line to `commands-by-caller.jsonl` in the data folder: the time, the caller (`user`, `agent` or `unknown`), the command in words and whether it went on. No value of an argument is written. A command whose line cannot be written does not run and says why. The approval record of `ncm use` (`user.json`) keeps the same `caller`; a record from before it reads as unknown.
+**Who ran what.** Commands of the command line are recorded, not every call to the background service. Each of those commands adds a line to `commands-by-caller.jsonl` in the data folder: the time, the caller (`user`, `agent` or `unknown`), the command in words and whether it went on. No value of an argument is written. A command whose line cannot be written does not run and says why. The approval record of `cursus use` (`user.json`) keeps the same `caller`; a record from before it reads as unknown.
 
 ### Allow rules for one headless run
 
@@ -1821,8 +1821,8 @@ checks are and are not):
   `wsl_distro`, or a whole `runtime` table): they download and install software or point the
   daemon at a binary it will launch ([04](04-models-and-routing.md#runtimes)). Like every
   floored call they ask in every permission mode, every time, and no allow rule or "always
-  this session" answer lifts it. This covers every backend, `runtime ncm use`
-  and `runtime.cursus.*` included. `runtime status|candidates`, `runtime vllm status` and `runtime ncm
+  this session" answer lifts it. This covers every backend, `runtime cursus use`
+  and `runtime.cursus.*` included. `runtime status|candidates`, `runtime vllm status` and `runtime cursus
   status` do not ask. The daemon refuses the same changes unless the caller is a process of the
   user's own on the local socket (not a descendant of the daemon, not marked as one, never on a
   server): `config.set` of those `runtime.*` keys (a null value, which unsets, included),
@@ -3613,7 +3613,7 @@ and macOS the browser tracks its process tree through the platform's unit. What 
   both change a count and fail the test; code in a trailing `#[cfg(test)] mod` is not counted.
   It matches on names, so a process started through a path none of them names (a re-export, a
   macro) still needs a reviewer.
-- **Model servers.** llama.cpp, `ncm-server`, whisper and vLLM (native, Docker or WSL2) follow
+- **Model servers.** llama.cpp, `cursus-server`, whisper and vLLM (native, Docker or WSL2) follow
   `limits.models.mode` (default `warn`), not `limits.mode`, and their units sit outside the total.
   The memory cap is one and a half times the planner's estimate plus `limits.models.margin_mb`, at
   most the machine's memory less the watchdog's reserve. `enforce` does not start a server without
@@ -3807,7 +3807,7 @@ combined change is separate.
 | `crates/imperium-local/src/gpu.rs` | no cap: an opener or a one-shot probe with no tree to cap |
 | `crates/imperium-local/src/gpu_profile.rs` | no cap: an opener or a one-shot probe with no tree to cap |
 | `crates/imperium-local/src/hardware.rs` | no cap: an opener or a one-shot probe with no tree to cap |
-| `crates/imperium-local/src/ncm_runtime.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/cursus_runtime.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
 | `crates/imperium-local/src/process.rs` | `model` |
 | `crates/imperium-local/src/process/server.rs` | `model` (the server), plus uncapped `docker` and `wsl.exe` control calls |
 | `crates/imperium-local/src/runtime_check.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
