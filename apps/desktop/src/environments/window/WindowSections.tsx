@@ -12,6 +12,7 @@ import { FoldersSection } from "./FoldersSection";
 import { GeneralSection } from "./GeneralSection";
 import { MemorySection } from "./MemorySection";
 import { PermissionsSection } from "./PermissionsSection";
+import { SessionsSection } from "./SessionsSection";
 import { openSession, type WindowActions } from "./windowActions";
 import type { WindowProps, WindowState } from "./windowState";
 
@@ -23,7 +24,12 @@ export function WindowSections({ w, a, props, current }: { w: WindowState; a: Wi
     <>
       {confirmDialog}
 
-      {current.id === "general" && <GeneralSection w={w} a={a} />}
+      {current.id === "general" && (
+        <>
+          <GeneralSection w={w} a={a} />
+          <SessionsSection w={w} onOpenSettings={props.onOpenSettings} />
+        </>
+      )}
 
       {current.id === "folders" && <FoldersSection w={w} a={a} />}
 

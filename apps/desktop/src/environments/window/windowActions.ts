@@ -7,7 +7,15 @@ import type { EnvironmentDeletePreviewResult, EnvironmentInfo, PermissionSet } f
 import { callGated, wideningCaller } from "../../daemon/userCall.ts";
 import { pickFolder } from "../../daemon/connection.ts";
 import { isRemote, runtimeOf } from "../../panels/EnvironmentRuntimeFields.tsx";
-import { closeAction, environmentDirty, footerSaveBlocked, saveTarget, worktreeDirDraft } from "../environmentSections.ts";
+import {
+  closeAction,
+  environmentDirty,
+  footerSaveBlocked,
+  saveTarget,
+  sessionsChanged,
+  sessionsRecord,
+  worktreeDirDraft,
+} from "../environmentSections.ts";
 import { sameFolder } from "../projectIcons.tsx";
 import { discardThen, type Confirm } from "./drafts.ts";
 import { message, type WindowProps, type WindowState } from "./windowState.ts";
@@ -100,7 +108,7 @@ const cleaned = (set: PermissionSet): PermissionSet => ({
 
 /** The request that creates or updates the environment: only what changed is sent on an update. */
 function saveRequest(client: DaemonClient, w: WindowState, chosen: ReturnType<typeof runtimeOf>, trimmed: string) {
-  const { environment, choice, newFolders, projectWorktrees, worktreeDir, runtime, pet, permissions, runtimeChanged, permissionsChanged } = w;
+  const { environment, choice, newFolders, projectWorktrees, worktreeDir, sessions, runtime, pet, permissions, runtimeChanged, permissionsChanged } = w;
   return !environment
     ? wideningCaller(client).call<EnvironmentInfo>("environments.create", {
         name: trimmed,
@@ -111,6 +119,7 @@ function saveRequest(client: DaemonClient, w: WindowState, chosen: ReturnType<ty
         project_worktrees: projectWorktrees,
         ...(worktreeDir.trim() && !isRemote(runtime) ? { worktree_dir: worktreeDir.trim() } : {}),
         ...(pet ? { pet } : {}),
+        ...(sessionsChanged(null, sessions) ? { sessions: sessionsRecord(sessions) } : {}),
         permissions: cleaned(permissions),
       })
     : wideningCaller(client).call<EnvironmentInfo>("environments.update", {
@@ -126,6 +135,7 @@ function saveRequest(client: DaemonClient, w: WindowState, chosen: ReturnType<ty
           ? { worktree_dir: worktreeDir.trim() }
           : {}),
         ...(pet !== (environment.pet ?? "") ? { pet } : {}),
+        ...(sessionsChanged(environment.sessions, sessions) ? { sessions: sessionsRecord(sessions) } : {}),
         ...(permissionsChanged ? { permissions: cleaned(permissions) } : {}),
       });
 }
@@ -190,7 +200,7 @@ function saveActions(w: WindowState, props: WindowProps, attempt: Attempt) {
 
 /** Whether closing the window would lose anything typed or chosen. */
 function unsavedIn(w: WindowState): boolean {
-  const { environment, creating, name, choice, initialChoice, pet, projectWorktrees, worktreeDir, runtime, runtimeChanged, newFolders, permissionsChanged, agentForm, drafts } = w;
+  const { environment, creating, name, choice, initialChoice, pet, projectWorktrees, worktreeDir, sessions, runtime, runtimeChanged, newFolders, permissionsChanged, agentForm, drafts } = w;
   return environmentDirty({
     name: name !== (environment?.name ?? ""),
     icon: choice.icon !== initialChoice.icon || choice.color !== initialChoice.color,
@@ -201,6 +211,7 @@ function unsavedIn(w: WindowState): boolean {
     runtime: runtimeChanged || (creating && runtime.kind !== "local"),
     folders: creating && newFolders.length > 0,
     permissions: permissionsChanged,
+    sessions: sessionsChanged(environment?.sessions, sessions),
     agent: agentForm.dirty,
     drafts: Object.values(drafts).some(Boolean),
   });

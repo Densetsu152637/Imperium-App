@@ -5,7 +5,7 @@
 
 import { useEffect, useId, useState } from "react";
 
-import type { HarnessesListResult } from "@imperium/protocol";
+import type { EnvironmentSessionDefaults, HarnessesListResult } from "@imperium/protocol";
 import type { DaemonClient } from "@imperium/client";
 import { Select } from "../components/Select";
 import { defaultUnavailable, profileChoices, profileLabel, untouchedOption, type ProfileChoices } from "../sessions/profiles";
@@ -38,6 +38,8 @@ type Props = {
   value: string | null;
   /** Whether the session is created in Home, where the default is the native loop. */
   home: boolean;
+  /** The environment's own mode and profile, which win over the settings. */
+  own?: EnvironmentSessionDefaults;
   onChange: (value: string) => void;
   /** Opens Settings on the Agents pane, where the Ratio profiles switch is. */
   onOpenSettings?: () => void;
@@ -50,7 +52,7 @@ type Props = {
  */
 const OFF_REASON = "Off in your settings: Settings → Agents → Ratio profiles.";
 
-export function ProfileSelect({ choices, value, home, onChange, onOpenSettings }: Props) {
+export function ProfileSelect({ choices, value, home, own, onChange, onOpenSettings }: Props) {
   const noteId = useId();
   if (choices.kind === "unavailable") return null;
   if (choices.kind === "off" || choices.kind === "loading") {
@@ -83,16 +85,17 @@ export function ProfileSelect({ choices, value, home, onChange, onOpenSettings }
       </span>
     );
   }
-  const fallback = untouchedOption(choices, home);
+  const fallback = untouchedOption(choices, home, own);
+  const whose = own?.profile || own?.mode ? "This environment's default" : "Your default";
   const options = choices.options.map((option) => ({
     value: option.value,
     label: option.label,
-    description: option === fallback ? `Your default · ${option.description}` : option.description,
+    description: option === fallback ? `${whose} · ${option.description}` : option.description,
   }));
   return (
     <span className="model-select profile-select">
       <Select aria-label="Profile" className="profile-select-button" value={value ?? ""} placeholder="Native" options={options} onChange={onChange} />
-      {defaultUnavailable(choices) && (
+      {!own?.profile && defaultUnavailable(choices) && (
         <small className="muted" role="note">
           Your default profile, {profileLabel(choices.select)}, cannot run a session; pick one.
         </small>

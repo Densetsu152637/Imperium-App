@@ -22,6 +22,12 @@ import {
   remoteWorktreeNotice,
   worktreeDirDraft,
   worktreeOverridePlaceholder,
+  builtInMode,
+  followLabel,
+  sessionsChanged,
+  sessionsDraftOf,
+  sessionsRecord,
+  workerMissing,
 } from "../src/environments/environmentSections.ts";
 
 const ids = (kind: { creating: boolean; builtin: boolean }) => sectionsFor(kind).map((section) => section.id);
@@ -209,4 +215,33 @@ test("the three worktree controls have distinct labels that say what each does",
   assert.equal(WORKTREE_LABELS.projectWorktrees, "Use the repositories' existing worktrees");
   assert.match(WORKTREE_LABELS.newSessionHint, /new git worktree/);
   assert.equal(new Set([mode, WORKTREE_LABELS.newSession, WORKTREE_LABELS.projectWorktrees]).size, 3);
+});
+
+test("the Sessions section starts each choice on Follow Settings and sends a whole record", () => {
+  const blank = sessionsDraftOf(undefined);
+  assert.deepEqual(blank, { mode: "", profile: "", codeMode: "" });
+  assert.equal(sessionsChanged(undefined, blank), false);
+  assert.deepEqual(sessionsRecord(blank), {});
+  const saved = { mode: "code" as const, profile: "consul", code_mode: "auto" as const };
+  const draft = sessionsDraftOf(saved);
+  assert.equal(sessionsChanged(saved, draft), false);
+  assert.deepEqual(sessionsRecord(draft), saved);
+  assert.equal(sessionsChanged(saved, { ...draft, mode: "" }), true, "back to Settings is a change to save");
+  assert.deepEqual(sessionsRecord({ ...draft, mode: "", profile: "" }), { code_mode: "auto" });
+  assert.equal(followLabel("Code"), "Follow Settings (now: Code)");
+  assert.equal(builtInMode(false, true), "code");
+  assert.equal(builtInMode(true, true), "chat", "Home");
+  assert.equal(builtInMode(false, false), "chat", "Ratio off");
+});
+
+test("a missing script worker is read from the setting's description", () => {
+  assert.equal(workerMissing("Offer run_script. Not available: the worker is not installed."), "Not available: the worker is not installed.");
+  assert.equal(workerMissing("Offer run_script."), null);
+  assert.equal(workerMissing(undefined), null);
+});
+
+test("the Sessions part renders its three choices and the way to the Ratio switch", () => {
+  const source = read("environments/window/SessionsSection.tsx");
+  for (const control of ['label="New sessions start in"', 'label="Ratio profile"', 'label="Code mode (agents may run small scripts)"', "Open Settings"])
+    assert.ok(source.includes(control), control);
 });

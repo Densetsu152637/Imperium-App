@@ -19,7 +19,7 @@ import { callAsUser } from "../../daemon/userCall.ts";
 import type { EnvironmentAgentsHandle } from "../../panels/EnvironmentAgents.tsx";
 import { draftOf, sameRuntime } from "../../panels/EnvironmentRuntimeFields.tsx";
 import { searchIcons } from "../../shared/icons.ts";
-import { initialSection, type EnvironmentSectionId } from "../environmentSections.ts";
+import { initialSection, sessionsDraftOf, type EnvironmentSectionId } from "../environmentSections.ts";
 import { environmentIcon, type ProjectIconChoice } from "../projectIcons.tsx";
 
 /** What the window is given. */
@@ -39,6 +39,8 @@ export interface WindowProps {
   onSaved: (env: EnvironmentInfo) => void;
   onDeleted: (id: string) => void;
   onClose: () => void;
+  /** Opens Settings on the Agents pane, where the Ratio profiles switch is. */
+  onOpenSettings?: () => void;
   /** Opens a session (one the user started from an agent's suggestion). */
   onOpenSession?: (sessionId: string) => void;
 }
@@ -60,6 +62,7 @@ export function useWindowState({ environment, client, confirmDelete = false, sec
   const [runtime, setRuntime] = useState(() => draftOf(environment?.runtime));
   const [projectWorktrees, setProjectWorktrees] = useState(environment?.project_worktrees ?? true);
   const [worktreeDir, setWorktreeDir] = useState(environment?.worktree_dir ?? "");
+  const [sessions, setSessions] = useState(() => sessionsDraftOf(environment?.sessions));
   const [inheritedWorktreePath, setInheritedWorktreePath] = useState<string | null>(null);
   const [typedFolder, setTypedFolder] = useState("");
   const [pet, setPet] = useState(environment?.pet ?? "");
@@ -92,7 +95,7 @@ export function useWindowState({ environment, client, confirmDelete = false, sec
   const icons = useMemo(() => searchIcons(query), [query]);
   return {
     environment, client, confirmDelete, creating, builtin, name, setName, choice, setChoice, initialChoice, setInitialChoice, query, setQuery,
-    newFolders, setNewFolders, runtime, setRuntime, projectWorktrees, setProjectWorktrees, worktreeDir, setWorktreeDir,
+    newFolders, setNewFolders, runtime, setRuntime, projectWorktrees, setProjectWorktrees, worktreeDir, setWorktreeDir, sessions, setSessions,
     inheritedWorktreePath, setInheritedWorktreePath, typedFolder, setTypedFolder, pet, setPet, installedPets,
     setInstalledPets, permissions, setPermissions, permissionsChanged, runtimeChanged, presets, setPresets, working,
     setWorking, section, setSection, discarding, setDiscarding, agentForm, setAgentForm, agentsRef, drafts, reportDraft, deleting,

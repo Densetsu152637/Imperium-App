@@ -3,7 +3,13 @@
 // entry. `refuseProfiles` makes `session.create` refuse any harness but native with `-32005`, as
 // the daemon does on a connection that is not the user's own.
 
-import type { HarnessPackage, HarnessesListResult, SessionCreateParams } from "@imperium/protocol";
+import type {
+  EnvironmentInfo,
+  EnvironmentUpdateParams,
+  HarnessPackage,
+  HarnessesListResult,
+  SessionCreateParams,
+} from "@imperium/protocol";
 
 import { FORBIDDEN, RpcFailure, type FakeDaemon } from "./fake-daemon.ts";
 
@@ -63,5 +69,24 @@ export function fakeHarnesses(daemon: FakeDaemon, { enabled = true, select = "na
       );
     }
     return create?.(params);
+  });
+}
+
+/**
+ * Environments that keep how their sessions start: `environments.update` replaces the record and
+ * announces it, and `session.create` with no profile runs the environment's, as the daemon does.
+ */
+export function fakeEnvironmentSessions(daemon: FakeDaemon): void {
+  daemon.on("environments.update", (params) => {
+    const { id, sessions, ...rest } = params as EnvironmentUpdateParams;
+    daemon.environments = daemon.environments.map((env) => (env.id === id ? { ...env, ...(rest as Partial<EnvironmentInfo>), ...(sessions ? { sessions } : {}) } : env));
+    daemon.notify("environments.changed", { environments: daemon.environments, git: [] });
+    return daemon.environments.find((env) => env.id === id);
+  });
+  const create = daemon.handler("session.create");
+  daemon.on("session.create", (params) => {
+    const sent = params as SessionCreateParams;
+    const own = daemon.environments.find((env) => env.id === sent.environment_id)?.sessions?.profile;
+    return create?.(sent.profile === undefined && own !== undefined ? { ...sent, profile: own } : sent);
   });
 }
