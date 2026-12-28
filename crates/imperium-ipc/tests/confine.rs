@@ -428,6 +428,36 @@ fn confine_the_grant_refuses_a_drive_root_and_a_missing_folder() {
     assert!(grant_read_execute(&fixture.container, std::path::Path::new("relative")).is_err());
 }
 
+/// Making a profile while another process makes or deletes one can delete it, so every opening
+/// waits for the user's one lock (shared with `imperium-script`).
+#[test]
+fn confine_opening_a_profile_waits_for_the_users_profile_lock() {
+    let data = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(PathBuf::from(data).join("imperium-appcontainer-profile.lock"))
+        .expect("the profile lock file");
+    lock.lock().expect("the profile lock");
+    let (opened, result) = mpsc::channel();
+    let opening = std::thread::spawn(move || {
+        let container = AppContainer::open_or_create("Imperium.IpcTest");
+        opened.send(container.map(drop)).unwrap();
+    });
+    let early = result.recv_timeout(Duration::from_secs(2));
+    assert!(
+        matches!(early, Err(mpsc::RecvTimeoutError::Timeout)),
+        "opened while the lock was held: {early:?}"
+    );
+    drop(lock);
+    result
+        .recv()
+        .expect("the opening ends")
+        .expect("an AppContainer");
+    opening.join().unwrap();
+}
+
 #[test]
 fn confine_a_container_name_is_checked() {
     for name in ["", "a b", "a\\b", &"x".repeat(65)] {
