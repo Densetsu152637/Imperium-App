@@ -40,8 +40,16 @@ test("Appearance has a Background and an Accent row, and nothing named dark or l
   assert.match(fields, /key: "darkPalette",\s*section: "appearance",\s*label: "Background",/);
   assert.match(fields, /key: "accent",\s*section: "appearance",\s*label: "Accent",/);
   assert.ok(!/dark palette|light palette|its own palette/i.test(fields));
-  const page = source("../src/settings/pages/AppearancePage.tsx");
-  assert.equal([...page.matchAll(/<ColourSetting\b/g)].length, 2);
-  assert.match(page, /change\(\{ darkPalette: colour, lightPalette: colour \}\)/);
-  assert.match(page, /useSyncExternalStore\(followSystem, \(\) => resolvedTheme\(theme\)\)/);
+  assert.equal([...fields.matchAll(/control: \{ type: "colours" \}/g)].length, 2);
+  const row = source("../src/settings/ColourSettingRow.tsx");
+  assert.match(row, /darkPalette: colour, lightPalette: colour/);
+  assert.match(row, /useSyncExternalStore\(followSystem, \(\) => resolvedTheme\(theme\)/);
+});
+
+test("Appearance and Settings search draw a colour field with the same row", () => {
+  // The window's `fieldRows` draws both: the page and the search results go through it.
+  const window = source("../src/settings/SettingsWindow.tsx");
+  assert.match(window, /field\.control\.type === "colours" \? \(\s*<ColourSettingRow\b/);
+  assert.match(window, /\{fieldRows\(fields\)\}/);
+  assert.match(source("../src/settings/pages/AppearancePage.tsx"), /fieldRows\(FIELDS\.filter\(\(field\) => field\.section === "appearance"\)\)/);
 });

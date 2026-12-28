@@ -20,6 +20,7 @@ import { groupEntries } from "./configGroups";
 import { FIELDS, type Field } from "./fields";
 import { SETTINGS_SECTIONS, SERVERS_SECTION, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, settingsPages, SETTINGS_PAGES, navKeyTarget } from "./sections";
 import { FieldRow } from "./FieldRow";
+import { ColourSettingRow } from "./ColourSettingRow";
 import { PushToTalkRow } from "./PushToTalkRow";
 import { WorkspacesRootRow } from "./WorkspacesRootRow";
 import { DefaultProfileRow } from "./DefaultProfileRow";
@@ -198,6 +199,8 @@ export function SettingsWindow(props: SettingsWindowProps) {
     fields.map((field) =>
       field.key === "pushToTalkKey" ? (
         <PushToTalkRow key={field.key} field={field} settings={settings} onChange={onChange} />
+      ) : field.control.type === "colours" ? (
+        <ColourSettingRow key={field.key} field={field} settings={settings} onChange={onChange} />
       ) : (
         <FieldRow key={field.key} field={field} value={settings[field.key]} onChange={set} />
       ),
