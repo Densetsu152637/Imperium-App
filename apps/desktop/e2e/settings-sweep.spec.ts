@@ -188,7 +188,7 @@ for (const theme of THEMES) {
       for (let presses = 0; presses < 20 && !(await focused(edit)); presses += 1) await page.keyboard.press("ArrowDown");
       await expect(edit).toBeFocused();
       await page.keyboard.press("Enter");
-      const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Sessions" }) });
+      const dialog = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Sessions", exact: true }) });
       await expect(dialog).toBeVisible();
       await walkDialog(page, page.getByRole("dialog"), `sweep ${theme} environment`);
       await page.keyboard.press("Escape");

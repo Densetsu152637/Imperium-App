@@ -6,12 +6,12 @@
 import { Check, ChevronDown, ChevronRight, Pencil, RotateCcw, Trash } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { DaemonClient } from "@imperium/client";
-import type { SessionRequest, SessionRequestListResult } from "@imperium/protocol";
+import type { SessionRequest, SessionRequestListResult, SessionSummary } from "@imperium/protocol";
 import { IconButton } from "../components/IconButton";
 import {
+  changeRequest,
   focusAfterDrop,
   requestAnnouncement,
-  requestParams,
   requestState,
   requestSummary,
   shownRequests,
@@ -44,7 +44,8 @@ function useRequests(sessionId: string, client: DaemonClient, revision: string) 
   return { items, setItems };
 }
 
-export function RequestList({ sessionId, client, revision }: { sessionId: string; client: DaemonClient; revision: string }) {
+export function RequestList({ summary: session, client, revision }: { summary: SessionSummary; client: DaemonClient; revision: string }) {
+  const sessionId = session.session_id;
   const { items, setItems } = useRequests(sessionId, client, revision);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<{ id: string; words: string } | null>(null);
@@ -68,8 +69,7 @@ export function RequestList({ sessionId, client, revision }: { sessionId: string
 
   const send = (change: RequestChange) => {
     const announced = requestAnnouncement(change, items);
-    client
-      .call<SessionRequestListResult>("session.request_update", requestParams(sessionId, change))
+    changeRequest(session, client, sessionId, change)
       .then((result) => {
         setItems(result.items);
         setSaid(announced);

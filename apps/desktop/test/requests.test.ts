@@ -2,11 +2,12 @@
 // (node's test runner).
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import type { SessionRequest } from "@imperium/protocol";
 
-import { focusAfterDrop, requestAnnouncement, requestState, requestSummary } from "../src/sessions/requests.ts";
+import { changeRequest, focusAfterDrop, requestAnnouncement, requestState, requestSummary } from "../src/sessions/requests.ts";
 
 const item = (id: string, state: SessionRequest["state"], note?: string): SessionRequest => ({
   id, state, note, words: `words of ${id}`, created_ms: 1, updated_ms: 1,
@@ -34,4 +35,22 @@ test("states and changes are said in words", () => {
   assert.equal(requestState(item("r1", "new")), "Open");
   assert.equal(requestAnnouncement({ action: "drop", id: "r1" }, [item("r1", "new")]), "Dropped: words of r1");
   assert.equal(requestAnnouncement({ action: "add", words: "more" }, []), "Added: more");
+});
+
+test("a change in a session that reaches further goes on the app's own connection", async () => {
+  const sent: string[] = [];
+  const connection = (name: string) => ({
+    call: async (method: string) => {
+      sent.push(`${name}:${method}`);
+      return { items: [] } as never;
+    },
+  });
+  const change = { action: "add", words: "more" } as const;
+  await changeRequest({ reaches_further: true }, connection("webview"), "s", change, connection("own"));
+  await changeRequest({ reaches_further: false }, connection("webview"), "s", change, connection("own"));
+  assert.deepEqual(sent, ["own:session.request_update", "webview:session.request_update"]);
+
+  const rust = readFileSync(new URL("../src-tauri/src/runtime_call.rs", import.meta.url), "utf8");
+  const native = rust.slice(rust.indexOf("const METHODS:"), rust.indexOf("\n];", rust.indexOf("const METHODS:")));
+  assert.ok(native.includes('"session.request_update"'), "the app's own command makes it");
 });
