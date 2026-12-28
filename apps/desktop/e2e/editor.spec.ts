@@ -193,3 +193,22 @@ test("auto save waits at a secret file; Keep mine asks first; a deleted file is 
   await notes.files.getByRole("button", { name: "Overwrite" }).click();
   await expect.poll(() => fake.text("notes.md")).toContain("mine");
 });
+
+test("files opened one after another show their own text, and none is said to have changed", async ({ page, daemon }) => {
+  const fake = new FakeFiles(daemon)
+    .set("one.txt", { kind: "text", text: "first\n" })
+    .set("two.txt", { kind: "text", text: "second\n" })
+    .set("three.txt", { kind: "text", text: "third\n" });
+  for (const name of ["one.txt", "two.txt", "three.txt"]) fake.editable.set(name, {});
+  await openApp(page);
+  for (const [name, text] of [["one.txt", "first"], ["two.txt", "second"], ["three.txt", "third"], ["one.txt", "first"]]) {
+    const { files, code } = await open(page, name);
+    await expect(code).toHaveText(text);
+    await expect(files.getByText("Changed on disk")).toHaveCount(0);
+    // Undo never brings in the text of the file opened before.
+    await code.click();
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(code).toHaveText(text);
+  }
+  expect(fake.writes).toEqual([]);
+});
