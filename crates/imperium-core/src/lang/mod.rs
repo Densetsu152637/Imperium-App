@@ -876,19 +876,21 @@ pub(crate) async fn ask(
     let document = json!({"uri": imperium_lsp::to_uri(&path)});
     let at = json!({"line": params.line, "character": params.column});
     let request = match method {
-        "textDocument/codeAction" => json!({"textDocument": document,
-            "range": {"start": at, "end": {
-                "line": params.end_line.unwrap_or(params.line),
-                "character": params.end_column.unwrap_or(params.column)}},
-            "context": {"diagnostics": []}}),
         "textDocument/formatting" => json!({"textDocument": document,
             "options": {"tabSize": 4, "insertSpaces": true}}),
         _ => json!({"textDocument": document, "position": at}),
     };
-    let mut result = client
-        .request(method, request)
-        .await
-        .map_err(|error| error.to_string())?;
+    let answer = if method == "textDocument/codeAction" {
+        let end = (
+            params.end_line.unwrap_or(params.line),
+            params.end_column.unwrap_or(params.column),
+        );
+        let start = (params.line, params.column);
+        client.code_actions(&path, start, end).await
+    } else {
+        client.request(method, request).await
+    };
+    let mut result = answer.map_err(|error| error.to_string())?;
     let mut edit = None;
     if method == "textDocument/formatting" {
         if let Some(edits) = result.as_array().filter(|edits| !edits.is_empty()) {
@@ -927,6 +929,10 @@ pub(crate) async fn run_action(
     })?
     .ok_or("no language server is running for this file")?;
     let action = action.ok_or("that action is no longer offered")?;
+    let action = client
+        .resolved(action)
+        .await
+        .map_err(|error| error.to_string())?;
     // An action is either a command itself or carries one.
     let command = if action["command"].is_string() {
         &action

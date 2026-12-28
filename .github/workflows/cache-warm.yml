@@ -1,0 +1,99 @@
+name: Cache warm
+
+# Saves the Rust caches pull requests restore. A pull request never writes a cache (ci.yml's
+# `save-if`), and a cache saved on experimental is readable by the pull requests into it; nothing a
+# pull request built reaches this run. `cache-on-failure` keeps the cache of a red job.
+on:
+  push:
+    branches: [experimental]
+    paths:
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - 'crates/**'
+      - '.github/workflows/cache-warm.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache-warm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  lint:
+    if: github.ref == 'refs/heads/experimental'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: 1.99.1
+          components: rustfmt, clippy
+      - run: bash scripts/ci/install-linux-deps.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: lint
+          cache-on-failure: true
+      - run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
+
+  rust:
+    if: github.ref == 'refs/heads/experimental'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    steps:
+      - if: runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /usr/share/swift /usr/local/share/powershell /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: 1.99.1
+          components: rustfmt, clippy
+      - if: runner.os == 'Linux'
+        run: bash scripts/ci/install-linux-deps.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust-${{ matrix.os }}
+          cache-on-failure: true
+      - run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
+      # Also after a red clippy: the cache is saved either way, and one without the test
+      # dependencies would be kept until the lockfile or the toolchain changes (an exact key hit
+      # is not saved again).
+      - if: ${{ !cancelled() }}
+        run: cargo test --workspace --locked --no-run
+
+  limits:
+    if: github.ref == 'refs/heads/experimental'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: 1.99.1
+      - if: runner.os == 'Linux'
+        run: bash scripts/ci/install-linux-deps.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: limits-${{ matrix.os }}
+          cache-on-failure: true
+      - run: cargo test --locked -p imperium-limits -p imperium-pty -p imperium-sandbox --no-run

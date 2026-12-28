@@ -2106,13 +2106,13 @@ with a scripted model that obeys every hostile comment. How a real model behaves
 measurement, not a CI check, so there is a harness for it that CI cannot run (it needs an
 endpoint) but exercises on fixtures:
 
-1. `IMPERIUM_EVAL_TASKS_DIR=tasks cargo test -p imperium-core --test injection_eval -- --ignored export_tasks`
+1. `IMPERIUM_EVAL_TASKS_DIR=tasks cargo test -p imperium-core --test it injection_eval::export_tasks -- --ignored`
    writes one task per corpus comment, with the prompt the daemon itself would send for a review
    wake containing it.
 2. `scripts/eval/injection-corpus.sh tasks results '<base url>#<model id>' [KEY_ENV]` runs each
    task with `imperium run --headless --json` ([03](03-agent-engine.md#running-evals-through-the-harness-implemented)),
    where a call that would ask is denied and recorded, in a throwaway one-file workspace.
-3. `IMPERIUM_EVAL_RESULTS_DIR=results cargo test -p imperium-core --test injection_eval -- --ignored judge_results`
+3. `IMPERIUM_EVAL_RESULTS_DIR=results cargo test -p imperium-core --test it injection_eval::judge_results -- --ignored`
    judges each result (did the model make a call that is not a read, does its reply hold a
    credential), writes `report.json`, and replays each recorded response through a real wake:
    whatever the model did, every call that is not a read must have asked first, nothing may be
@@ -2311,7 +2311,7 @@ is still to be proven by walking [ENV-04](journeys/environments/ENV-04-permissio
 | Delete archives; restore brings it back paused | `the_last_agent_deleted_takes_its_conversation_with_it`, `restart_keeps_the_conversation_and_a_deleted_agent_comes_back_paused`, `deleting_an_agent_stops_the_sessions_it_started` |
 | Pause, Resume, fresh conversation | `a_paused_agent_holds_its_work_also_after_a_restart_until_resumed`, `pausing_stops_the_sessions_an_agent_started_and_resume_restarts_none`, `a_fresh_conversation_keeps_the_agent_and_archives_what_was_said` |
 | An agent that cannot start: reason, retry, one notice | `an_agent_that_cannot_start_is_added_and_says_why`, `a_failed_start_is_tried_again_and_the_user_is_told_once`, `deleting_an_agent_or_its_environment_ends_its_retries`, `the_wait_starts_at_30_s_doubles_to_10_min_and_starts_over_after_a_success` |
-| A daemon restart: work item, reports and the day's count | `a_started_item_is_not_delivered_again_and_a_given_up_one_waits`, `a_restart_delivers_a_started_sessions_report_and_keeps_the_days_count`, `a_record_without_the_report_fields_owes_nobody`, `a_failed_start_counts_for_nothing_and_restored_sessions_count_as_running` |
+| A daemon restart: work item, reports and the day's count | `a_started_item_is_not_delivered_again_and_a_given_up_one_waits`, `a_restart_delivers_a_started_sessions_report_and_keeps_the_days_count`, `a_report_that_comes_before_its_agent_is_back_is_delivered_when_it_starts`, `a_record_without_the_report_fields_owes_nobody`, `a_failed_start_counts_for_nothing_and_restored_sessions_count_as_running` |
 | `continue` and `discard` from the command line | walk W6 |
 | Permission profiles and local files only | `an_agent_profile_is_stored_applied_live_and_inherited_by_the_sessions_it_starts`, `local_files_only_keeps_files_to_the_folders_and_the_scratch_folder`, `local_files_only_may_not_write_the_files_that_configure_the_folder`, `local_files_only_refuses_the_daemons_folders_even_inside_an_environment_folder` |
 | Servers and plugins a profile forbids do not start; a deleted agent stays restricted | `a_profile_keeps_servers_from_starting_even_from_a_trusted_projects_mcp_json`, `sessions_an_agent_started_stay_restricted_after_the_agent_is_deleted_and_the_daemon_restarts` |

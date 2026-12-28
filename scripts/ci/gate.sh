@@ -10,6 +10,9 @@
 #     have been skipped;
 #   - any other job neither succeeded nor was skipped on the fast path;
 #   - lint failed, was cancelled or was skipped when required;
+# A matrix job with a macOS leg that did not succeed is judged by the run's job list instead, on its
+# Linux and Windows legs: a macOS leg that never gets a runner leaves the whole job `abandoned`,
+# continue-on-error or not. Every such leg must have succeeded and every expected one be there.
 #   - a draft pull request (detect's draft=true, heavy=false) ran a build or test job: a draft runs
 #     detect, lint, docs, workflows and the source check only, and full CI starts when it is marked
 #     ready for review.
@@ -120,7 +123,54 @@ fi
 # change touches the plugin approval paths; server: deploy/server exists and the change touches what
 # the image is built from; remote_proto: the relay protocol's fuzz target exists and the change
 # touches the crate).
-heavy='rust:rust deny:rust script-worker:rust limits:rust limits-dbus:rust confine-24:rust sandbox-noble:rust web:web web-e2e:web python:python
+# The run's jobs, tab separated name, status, conclusion. JOBS_FILE (tests) replaces the API.
+jobs_tsv() {
+  if [ -n "${JOBS_FILE:-}" ]; then
+    cat "$JOBS_FILE"
+  else
+    gh api --paginate "repos/${REPO:?}/actions/runs/${RUN_ID:?}/jobs?per_page=100&filter=latest" \
+      --jq '.jobs[] | [.name, .status, (.conclusion // "")] | @tsv'
+  fi
+}
+
+# Whether only macOS legs keep job $1 from succeeding. Every expected Linux and Windows leg is named:
+# from the matrix detect gave (rust, limits, clippy) or as fixed in ci.yml; anything unknown fails.
+only_macos_failed() {
+  local job="$1" matrix='' expected='' listed legs os name
+  case "$job" in
+    rust | limits | clippy)
+      if [ "$job" = clippy ]; then matrix="$(output clippy_os)"; else matrix="$(output rust_os)"; fi
+      matrix="$(jq -r '.[] | select(startswith("macos") | not)' <<< "$matrix" 2>/dev/null)" || return 1
+      [ -n "$matrix" ] || return 1
+      # Only clippy leaves Linux to `lint`.
+      [[ "$matrix" == *ubuntu* ]] || [ "$job" = clippy ] || return 1
+      while IFS= read -r os; do
+        os="${os%$'\r'}"
+        if [ "$job" = rust ]; then
+          expected+="rust ($os, 1)"$'\n'"rust ($os, 2)"$'\n'
+        else
+          expected+="$job ($os)"$'\n'
+        fi
+      done <<< "$matrix"
+      ;;
+    script-worker) expected=$'script-worker (ubuntu-22.04)\nscript-worker (ubuntu-24.04-arm)\nscript-worker (windows-latest)' ;;
+    python-cas) expected=$'python-cas (ubuntu-latest)\npython-cas (windows-latest)' ;;
+    presence-e2e) expected=$'presence-e2e / presence e2e (linux)\npresence-e2e / presence check on a headless runner (windows-latest)' ;;
+    *) return 1 ;;
+  esac
+  listed="$(jobs_tsv)" || return 1
+  listed="$(awk -F'\t' -v j="$job" '$1 == j || index($1, j " (") == 1 || index($1, j " / ") == 1' <<< "$listed")"
+  # A macOS leg must be what failed, or the reason is something else.
+  awk -F'\t' '$1 ~ /macos/ && $3 != "success" { found = 1 } END { exit !found }' <<< "$listed" || return 1
+  legs="$(awk -F'\t' '$1 !~ /macos/' <<< "$listed")"
+  [ -n "$legs" ] || return 1
+  awk -F'\t' '$2 != "completed" || $3 != "success" { bad = 1 } END { exit bad }' <<< "$legs" || return 1
+  while IFS= read -r name; do
+    [ -z "$name" ] || awk -F'\t' -v n="$name" '$1 == n { found = 1 } END { exit !found }' <<< "$legs" || return 1
+  done <<< "$expected"
+}
+
+heavy='clippy:clippy snapshots:rust rust:rust deny:rust script-worker:rust limits:rust limits-dbus:rust confine-24:rust sandbox-noble:rust web:web web-e2e:web python:python
 python-media-models:python_media_models python-cas:python_cas harnesses:harnesses presence-e2e:presence server:server
 remote-proto-fuzz:remote_proto'
 known='detect docs workflows source lint'
@@ -133,7 +183,13 @@ for pair in $heavy; do
     want=success
   fi
   got="$(result "$job")"
-  if [ "$got" != "$want" ]; then fail "$job: $got, expected $want"; fi
+  if [ "$got" != "$want" ]; then
+    if [ "$want" = success ] && [ "$got" != skipped ] && only_macos_failed "$job"; then
+      echo "::warning::$job: $got, from macOS alone; every Linux and Windows leg passed (macOS blocks nothing)."
+    else
+      fail "$job: $got, expected $want"
+    fi
+  fi
 done
 
 # A job not listed here: success, or skipped only on the fast path.

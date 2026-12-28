@@ -1,0 +1,134 @@
+//! The integration tests of this crate, one program: each former file of `tests/` is a module
+//! here, so the crate and its dependencies are linked once. cargo-nextest runs each test in its
+//! own process (scripts/check-rust.sh); plain `cargo test` would share the files' process-wide
+//! switches between them.
+//! `terminal` stays a program of its own: it has its own `main` (`harness = false`), whose helper
+//! mode and process-wide lists need it.
+
+mod agent_config;
+mod agent_docs;
+mod agent_files;
+mod agent_state;
+mod approval_ids;
+mod archive;
+mod autofix;
+mod autofix_token;
+mod beside_build_guard;
+mod branch_merge;
+mod branching;
+mod bridge_tools;
+mod browser_control;
+mod browser_profile_guard;
+mod budgets;
+mod caps_unavailable;
+mod cas_tool;
+mod checkpoints;
+mod cloud_catalogue;
+mod cloud_sign_in;
+mod code_mode_setting;
+#[path = "../common/mod.rs"]
+mod common;
+mod config_guard;
+mod default_auto_mode;
+mod default_tier;
+mod default_tier_commands;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "../common/default_tier.rs"]
+mod default_tier_support;
+mod default_tier_worktree;
+mod docs_github_settings;
+mod downloads;
+mod effort;
+mod environment_access;
+mod environment_agents;
+mod environment_config;
+mod environment_file_access;
+mod environment_owned;
+mod environment_runtimes;
+mod environment_worktree;
+mod environment_worktrees;
+mod environments;
+mod export;
+mod files;
+mod files_write;
+mod gpu_recovery_sandbox;
+mod handover_gate;
+mod handover_round_trip;
+mod harness_promotion;
+mod harness_selection;
+mod home;
+mod hot_swap;
+mod imperium_cloud;
+mod import_fork;
+mod initiative;
+mod injection_corpus;
+mod injection_eval;
+mod ipc;
+mod lifetime;
+mod limits_status;
+mod lookup_builtin;
+mod lookup_default;
+mod lookup_serve;
+mod media_sidecar;
+mod memory_migration;
+mod mod_load_trusted;
+mod model_bench;
+mod model_caps;
+mod model_config;
+mod onboarding;
+mod openai_api;
+mod pack_tools;
+mod parallel_writers;
+mod permission_mode;
+mod permission_opt_ins;
+mod personalities;
+mod pet_clients;
+mod phone;
+mod pool_off;
+mod pool_pairing;
+mod pool_worker;
+mod pr_automerge;
+mod pr_conflict;
+mod pr_monitor;
+mod pr_parent_folder;
+mod pr_review_hook;
+#[path = "../common/pr_world.rs"]
+mod pr_world;
+mod preview;
+#[path = "../common/private_home.rs"]
+mod private_home;
+mod profile_notice;
+mod project_agent;
+mod protected_dirs;
+mod queue_steer;
+mod quiet_release;
+mod read_file;
+mod redaction_digests;
+mod redaction_leaks;
+mod remote_tls;
+mod request_ids;
+mod review;
+mod review_replies;
+mod review_wake;
+mod schedules;
+mod server;
+mod server_mode;
+mod server_secrets;
+mod session_erase;
+mod session_mode;
+mod session_mode_profile;
+mod session_mode_user_only;
+mod session_move;
+mod shipped_harness_parity;
+mod skill_slash;
+mod subscriptions;
+mod suggestions;
+mod temporary_environments;
+mod titles;
+mod version;
+mod watch;
+mod workflow_runs;
+mod workspaces;
+mod worktrees;
+mod worktrees_rpc;
+mod worktrees_settings;

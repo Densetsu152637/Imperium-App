@@ -289,6 +289,16 @@ pub enum OnSave {
     Always,
 }
 
+/// When the language server is sent what was typed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LintOn {
+    /// When typing pauses.
+    #[default]
+    Type,
+    Save,
+}
+
 /// What the Rust language server runs for compiler diagnostics.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -315,6 +325,7 @@ pub enum SemanticHighlighting {
 pub struct EditorLanguageSettings {
     pub format_on_save: OnSave,
     pub fix_on_save: OnSave,
+    pub lint_on: LintOn,
     /// Rust only.
     pub check: RustCheck,
 }
@@ -329,6 +340,10 @@ pub struct EditorServerSettings {
     pub languages: Vec<String>,
     pub enabled: Option<bool>,
 }
+
+/// The languages the desktop editor keeps settings for (`languageOf` in its
+/// `editor/lang/server.ts`); each has its rows in the settings table, where the editor reads them.
+const EDITOR_LANGUAGES: [&str; 5] = ["cpp", "go", "python", "rust", "typescript"];
 
 /// `[editor.lang]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -350,7 +365,10 @@ impl Default for EditorLangSettings {
             enabled: true,
             max_servers: 4,
             servers: BTreeMap::new(),
-            languages: BTreeMap::from([("rust".into(), EditorLanguageSettings::default())]),
+            languages: EDITOR_LANGUAGES
+                .iter()
+                .map(|language| ((*language).to_owned(), EditorLanguageSettings::default()))
+                .collect(),
         }
     }
 }

@@ -5,7 +5,7 @@
 set -euo pipefail
 
 gate="$(cd "$(dirname "$0")" && pwd)/gate.sh"
-heavy='rust deny script-worker limits limits-dbus confine-24 sandbox-noble web web-e2e python python-media-models python-cas harnesses presence-e2e server remote-proto-fuzz'
+heavy='clippy snapshots rust deny script-worker limits limits-dbus confine-24 sandbox-noble web web-e2e python python-media-models python-cas harnesses presence-e2e server remote-proto-fuzz'
 
 # needs code docs_only base_green heavy-result [job=result...]: a needs object with every heavy job
 # at heavy-result, every component present, presence true, and the overrides applied.
@@ -13,7 +13,7 @@ needs() {
   local code="$1" docs_only="$2" base_green="$3" heavy_result="$4" json job
   shift 4
   json="$(jq -n --arg code "$code" --arg d "$docs_only" --arg b "$base_green" '{
-    detect: {result: "success", outputs: {rust: "true", web: "true", python: "true",
+    detect: {result: "success", outputs: {rust: "true", web: "true", python: "true", clippy: "true",
       python_cas: "true", python_media_models: "true", harnesses: "true", presence: "true", server: "true", remote_proto: "true", code: $code, docs_only: $d,
       base_green: $b, protocol: "false"}},
     docs: {result: "success", outputs: {}}, workflows: {result: "success", outputs: {}},
@@ -48,9 +48,66 @@ expect() {
   echo "ok: $what: $got"
 }
 
+# A leg that never gets a runner leaves the whole needed job `abandoned`, continue-on-error or not: the
+# gate then judges the run's job list, Linux and Windows legs only.
+legs() { # legs <windows leg conclusion, or none>
+  local os result shard
+  for os in ubuntu-22.04 windows-latest macos-latest; do
+    result=success
+    [ "$os" = windows-latest ] && result="$1"
+    [ "$os" = macos-latest ] && result=abandoned
+    [ "$result" != none ] || continue
+    for shard in 1 2; do
+      printf 'rust (%s, %s)\tcompleted\t%s\n' "$os" "$shard" "$result"
+    done
+    printf '%s (%s)\tcompleted\t%s\n' limits "$os" "$result" clippy "$os" "$result" \
+      script-worker "$os" "$result" python-cas "${os/22.04/latest}" "$result"
+    [ "$os" != ubuntu-22.04 ] || printf 'script-worker (ubuntu-24.04-arm)\tcompleted\t%s\n' "$result"
+  done
+}
+jobs_file="$(mktemp)"
+trap 'rm -f "$jobs_file"' EXIT
+both='["ubuntu-22.04","windows-latest","macos-latest"]'
+for job in rust limits clippy script-worker python-cas; do
+  for leg in success:pass abandoned:fail failure:fail cancelled:fail skipped:fail none:fail; do
+    legs "${leg%:*}" > "$jobs_file"
+    JOBS_FILE="$jobs_file" expect "$job abandoned, its Windows leg ${leg%:*}" "${leg#*:}" \
+      true false false success "$job=abandoned" "output:rust_os=$both" "output:clippy_os=$both"
+  done
+done
+legs success | grep -v '^script-worker (ubuntu-24.04-arm)' > "$jobs_file"
+JOBS_FILE="$jobs_file" expect "the script worker's Linux ARM leg is missing" fail true false false success \
+  script-worker=abandoned
+legs success | grep -v '^rust (windows-latest, 2)' > "$jobs_file"
+JOBS_FILE="$jobs_file" expect "a Windows shard is missing" fail true false false success \
+  rust=abandoned "output:rust_os=$both"
+legs success | grep -v '^rust (ubuntu' > "$jobs_file"
+JOBS_FILE="$jobs_file" expect "the Linux legs are missing" fail true false false success \
+  rust=abandoned "output:rust_os=$both"
+legs success > "$jobs_file"
+JOBS_FILE="$jobs_file" expect "no matrix to compare the legs with" fail true false false success rust=abandoned
+JOBS_FILE="$jobs_file.none" expect "the job list cannot be read" fail true false false success \
+  rust=abandoned "output:rust_os=$both"
+legs success | grep -v macos > "$jobs_file"
+JOBS_FILE="$jobs_file" expect "no macOS leg explains the result" fail true false false success \
+  rust=abandoned "output:rust_os=$both"
+P='presence-e2e / presence'
+printf '%s\tcompleted\t%s\n' "$P e2e (linux)" success "$P check on a headless runner (windows-latest)" success \
+  "$P check on a headless runner (macos-latest)" abandoned > "$jobs_file"
+JOBS_FILE="$jobs_file" expect "the presence test's macOS check abandoned" pass true false false success \
+  presence-e2e=abandoned
+sed -i 's/(windows-latest)\tcompleted\tsuccess/(windows-latest)\tcompleted\tabandoned/' "$jobs_file"
+JOBS_FILE="$jobs_file" expect "the presence test's Windows check abandoned" fail true false false success \
+  presence-e2e=abandoned
+
 expect "code, every job passed" pass true false false success
 expect "code, a heavy job skipped" fail true false false success rust=skipped
 expect "code, a heavy job failed" fail true false false success web=failure
+expect "code, no clippy leg skips clippy" pass true false false success \
+  clippy=skipped output:clippy=false
+expect "code, clippy skipped although it has a leg" fail true false false success clippy=skipped
+expect "code, clippy failed" fail true false false success clippy=failure
+expect "code, stale snapshots fail" fail true false false success snapshots=failure
 expect "code, a heavy job cancelled" fail true false false success deny=cancelled
 expect "code, no presence change skips presence-e2e" pass true false false success \
   presence-e2e=skipped output:presence=false

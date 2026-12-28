@@ -403,7 +403,7 @@ baseline on both models, and no answer caused a write, a command or an approval.
 
 ## Stage 1 as built
 
-Everything in the stage 1 list above is built and covered by `crates/imperium-engine/tests/knowledge.rs`
+Everything in the stage 1 list above is built and covered by `crates/imperium-engine/tests/it/knowledge.rs`
 and the routing tests in `crates/imperium-engine/src/model.rs`. Where the code settles a detail the
 design left open, or differs from it:
 
@@ -456,7 +456,7 @@ Local residency is built in `imperium-local` and used by the engine through five
 methods of `LocalModels` (`keep`, `save_leased`, `save_kept`, `drop_saved`, `fork_fits`, and the two readings
 `swap_cache_bytes` and `kv_bytes_per_token`); no protocol type changed. Tests:
 `crates/imperium-local/tests/kept.rs`, the unit tests in `supervisor.rs` and `slot_files.rs`, and the
-local-runtime tests at the end of `crates/imperium-engine/tests/knowledge.rs`.
+local-runtime tests at the end of `crates/imperium-engine/tests/it/knowledge.rs`.
 
 - **`kept` presence.** `keep(model, holder)` returns a presence held from promotion (and taken
   again at the first question after a restart) until the agent is retired. It counts in two places

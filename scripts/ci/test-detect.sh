@@ -442,6 +442,8 @@ change apps/desktop/src-tauri/tauri.conf.json x
 expect "a desktop shell edit runs Windows" true "$(pr_output windows "$before" pull_request experimental '[]')"
 change scripts/ci/gate.sh x
 expect "a CI script edit runs Windows" true "$(pr_output windows "$before" pull_request experimental '[]')"
+change .config/nextest.toml x
+expect "a nextest config edit runs Windows" true "$(pr_output windows "$before" pull_request experimental '[]')"
 expect "a CI script edit runs python-cas (detect.sh and ci.yml are the listed CI paths only)" false "$(pr_output python_cas "$before" pull_request experimental '[]')"
 change sidecars/cas.lock.json x
 expect "an edit of the CAS pin runs python-cas" true "$(pr_output python_cas "$before" pull_request experimental '[]')"
@@ -540,7 +542,7 @@ for path in \
   crates/imperium-web/src/archive.rs crates/imperium-web/src/browser/tools.rs \
   crates/imperium-config/src/cloud_endpoint.rs crates/imperium-api/src/cloud_host.rs \
   crates/imperium-core/src/autofix/review/feedback.rs crates/imperium-core/src/autofix/targets.rs \
-  .github/actions/setup/action.yml scripts/ci/gate.sh deny.toml runtimes/monty.env; do
+  .github/actions/setup/action.yml .config/nextest.toml .githooks/pre-push scripts/install-hooks.sh scripts/ci/gate.sh deny.toml runtimes/monty.env; do
   change "$path" sensitive
   expect "$path is sensitive" true "$(train_output security "$before" release/0.2.545 node)"
 done

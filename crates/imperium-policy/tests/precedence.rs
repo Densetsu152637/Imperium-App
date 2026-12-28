@@ -1023,7 +1023,7 @@ fn the_pipeline_decides_steps_one_to_nine_before_any_allow_rule() {
     // 8. A user-only call asks every time, floored, with its question marked as the user's
     // alone, whatever allows it: a command reaching the Imperium Cloud account and a write to a
     // folder only the user may change. (A bridged call's question is marked the user's by the
-    // engine, which knows it came through the bridge: crates/imperium-core/tests/bridge_tools.rs.)
+    // engine, which knows it came through the bridge: crates/imperium-core/tests/it/bridge_tools.rs.)
     let users = machine.work.join("users-only");
     std::fs::create_dir_all(&users).unwrap();
     imperium_policy::permissions::protect_dir_for_user(&users);

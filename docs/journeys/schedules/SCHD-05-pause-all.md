@@ -17,5 +17,5 @@ Steps
 
 Coded checks
 
-- `crates/imperium-core/tests/schedules.rs`: `the_kill_switch_survives_a_restart_and_holds_every_start`
+- `crates/imperium-core/tests/it/schedules.rs`: `the_kill_switch_survives_a_restart_and_holds_every_start`
 - `apps/desktop/e2e/schedules.spec.ts`: the SCHD-05 test

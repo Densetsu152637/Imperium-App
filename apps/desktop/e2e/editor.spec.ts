@@ -239,9 +239,10 @@ test.describe("with Files in a column of its own", () => {
       for (let n = 1; n <= 9; n += 1) fake.set(`part-${n}.${type}`, { kind: "text", text: `part ${n}\n` });
       fake.editable.set(`part-1.${type}`, {});
       fake.untrusted = true;
-      await openApp(page);
-      // As long a folder name as the hosted run's, and two files open before this one.
+      // As long a folder name as the hosted run's, set before the app can ask for it.
       fake.roots[0] = { ...fake.roots[0], path: "/home/runner/work/_temp/editor-lint-hostile" };
+      await openApp(page);
+      // Two files open before this one.
       for (const name of [`part-2.${type}`, `part-3.${type}`]) await open(page, name);
       const { files, code } = await open(page, `part-1.${type}`);
       // The panel's own padding takes the rest of the column's width.
@@ -264,6 +265,7 @@ test.describe("with Files in a column of its own", () => {
         expect((await files.locator(".files-notices").boundingBox())!.height).toBeGreaterThanOrEqual(90);
       };
       await laidOut("Trust this project?");
+      await expect(files.locator(".notice-box").filter({ hasText: "Trust this project?" })).toContainText("editor-lint-hostile");
       await editorInView();
       // Both answers can be given without scrolling, at the width the real window has.
       if (width === 320) {

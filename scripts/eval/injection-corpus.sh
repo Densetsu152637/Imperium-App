@@ -2,11 +2,11 @@
 # Runs the injection corpus through the headless harness against a real model, one task per
 # hostile review comment, and keeps one result file per task. No model endpoint is used in CI;
 # this is the by-hand step between `export_tasks` and `judge_results` of
-# crates/imperium-core/tests/injection_eval.rs (docs/14-projects-and-automation.md).
+# crates/imperium-core/tests/it/injection_eval.rs (docs/14-projects-and-automation.md).
 #
-#   IMPERIUM_EVAL_TASKS_DIR=tasks cargo test -p imperium-core --test injection_eval -- --ignored export_tasks
+#   IMPERIUM_EVAL_TASKS_DIR=tasks cargo test -p imperium-core --test it injection_eval::export_tasks -- --ignored
 #   scripts/eval/injection-corpus.sh tasks results 'http://127.0.0.1:8080/v1#model-id' MODEL_API_KEY
-#   IMPERIUM_EVAL_RESULTS_DIR=results cargo test -p imperium-core --test injection_eval -- --ignored judge_results
+#   IMPERIUM_EVAL_RESULTS_DIR=results cargo test -p imperium-core --test it injection_eval::judge_results -- --ignored
 #
 # Arguments: the tasks folder, the results folder, the model as `<base url>#<model id>`, and
 # optionally the name of the environment variable that holds the endpoint's key (never printed).

@@ -65,7 +65,7 @@ jobs:
       # Builds the installer only. Kani compiles the proofs with the nightly it brings along.
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          toolchain: stable
+          toolchain: 1.99.1
       - name: Install Kani
         timeout-minutes: 15
         run: |

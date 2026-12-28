@@ -7,6 +7,7 @@
 #   - a leg concluded `success`            -> the family passes now; slower or stuck legs are ignored;
 #   - every leg completed, none succeeded  -> the family fails (a skipped leg counts as not green);
 #   - otherwise (a leg running or queued, or no leg listed yet) -> wait, until the deadline.
+# A macOS leg is left out: macOS blocks nothing, so it neither fails a family nor passes one.
 # Legs of a family are the jobs named `<family>` or `<family> (...)` (a matrix leg per OS of ONE test)
 # or `<family> / ...` (a reusable workflow's jobs). Only like-for-like legs belong to a family: a test
 # that runs on one OS only, or a different test per OS, is not a family but a REQUIRED_JOBS entry,
@@ -23,7 +24,7 @@
 #
 # A release train's own pull request (FULL_TRAIN=true) is stricter still, whatever paths changed and
 # with or without the label: the Rust, script-worker and limits families need Linux and Windows, and
-# deny, confine, sandbox-noble and limits-dbus must succeed, and the Linux presence test when it
+# Linux and Windows clippy, deny, confine, sandbox-noble and limits-dbus must succeed, and the Linux presence test when it
 # applies (PRESENCE=true).
 #
 # Env: PRESENCE (`true` when the presence test applies; read with FULL_TRAIN), FAMILIES (`;` separated; empty passes at once), REQUIRED_JOBS (`;` separated exact job names that
@@ -61,11 +62,16 @@ if [ "${FULL_TRAIN:-false}" = true ]; then
   full_families='rust;script-worker;limits'
   families="$(split "${FAMILIES:-};$full_families" | sort -u)"
   both="$(split "${BOTH_OS_FAMILIES:-};$full_families" | sort -u)"
-  full_jobs='deny;confine (ubuntu-24.04);sandbox-noble;limits-dbus'
+  full_jobs='clippy (ubuntu-22.04);clippy (windows-latest);deny;confine (ubuntu-24.04);sandbox-noble;limits-dbus'
   if [ "${PRESENCE:-false}" = true ]; then full_jobs+=';presence-e2e / presence e2e (linux)'; fi
   required="$(split "${REQUIRED_JOBS:-};$full_jobs" | sort -u)"
 fi
 if [ "$security" != true ]; then both=''; fi
+# Windows clippy is a job of its own, and REQUIRED_JOBS follows the labels of the run's event: a
+# `security` label read live requires it here too, wherever the Windows `rust` leg is required.
+if [ "$security" = true ] && grep -qxF rust <<< "$families"; then
+  required="$(split "$(printf '%s\n' "$required" 'clippy (windows-latest)' | awk '!seen[$0]++' | paste -sd ';' -)")"
+fi
 
 jobs_tsv() {
   if [ -n "${JOBS_FILE:-}" ]; then
@@ -76,6 +82,25 @@ jobs_tsv() {
   fi
 }
 
+# one_leg_per_os: the shards of an OS (`rust (ubuntu-22.04, 1)`, `rust (ubuntu-22.04, 2)`) as the one
+# leg `rust (ubuntu-22.04)`: green only when every shard is, failed as soon as one finished otherwise.
+one_leg_per_os() {
+  awk -F'\t' 'BEGIN { OFS = "\t" }
+    NF {
+      name = $1; sub(/, [0-9]+\)$/, ")", name)
+      total[name]++
+      if ($3 == "success") ok[name]++
+      else if ($2 == "completed") bad[name]++
+    }
+    END {
+      for (name in total) {
+        if (ok[name] == total[name]) print name, "completed", "success"
+        else if (bad[name]) print name, "completed", "failure"
+        else print name, "in_progress", ""
+      }
+    }'
+}
+
 # judge: prints one line per family and sets verdict to pass, fail or pending.
 judge() {
   local tsv fam job legs ok done total
@@ -83,7 +108,7 @@ judge() {
   verdict=pass
   while IFS= read -r fam; do
     [ -n "$fam" ] || continue
-    legs="$(awk -F'\t' -v f="$fam" '$1 == f || index($1, f " (") == 1 || index($1, f " / ") == 1' <<< "$tsv")"
+    legs="$(awk -F'\t' -v f="$fam" '$1 == f || index($1, f " (") == 1 || index($1, f " / ") == 1' <<< "$tsv" | grep -v macos | one_leg_per_os || true)"
     total="$(grep -c . <<< "$legs" || true)"
     ok="$(awk -F'\t' '$3 == "success"' <<< "$legs" | grep -c . || true)"
     done="$(awk -F'\t' '$2 == "completed"' <<< "$legs" | grep -c . || true)"

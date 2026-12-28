@@ -193,7 +193,7 @@ Hold the machine's GPU lease for the run. The report names the build commit, the
 
 ## Shipped-package check
 
-`crates/imperium-core/tests/shipped_harness_parity.rs` runs every package here on Ratio's scripted host
+`crates/imperium-core/tests/it/shipped_harness_parity.rs` runs every package here on Ratio's scripted host
 with one fixed task per entry kind. A new package is covered without changing the test.
 
 ## Frozen-harness manifest

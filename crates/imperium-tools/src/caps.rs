@@ -45,9 +45,16 @@ pub use process::{
 
 /// Longest label a notice carries, in characters.
 const LABEL_CHARS: usize = 200;
-/// How long a unit's count of leftover processes may lag the processes that are really there.
-const SETTLE: Duration = Duration::from_millis(500);
+/// How long a unit's count of leftover processes may lag the processes that are really there. On a
+/// busy machine Windows was seen to count an ended one for over half a second. It is waited for only
+/// while the count exceeds the names, which a process that really runs has, so it delays no other
+/// command.
+const SETTLE: Duration = Duration::from_secs(2);
 const SETTLE_POLL: Duration = Duration::from_millis(10);
+/// How often what a command left is read while it is console hosts alone, and the pause between two
+/// reads: Windows ends the host of a console a moment after the last program in it.
+const HOST_READS: usize = 5;
+const HOST_POLL: Duration = Duration::from_millis(60);
 /// How often a unit's use is compared with its caps (`near_limit`, and `warned` in warn mode).
 const WATCH_POLL: Duration = Duration::from_millis(500);
 /// Longest wait for a stopped unit's main process to end.
@@ -590,28 +597,21 @@ impl Capped {
     }
 
     /// The names of the processes the main one started that still run (a unit counts them
-    /// while it lives), at most a few. A count the names do not account for is read again for
-    /// up to [`SETTLE`]: a job (Windows) still counts a process for a moment after it exited, so
-    /// a command that left nothing could otherwise be reported as leaving an unnamed one.
+    /// while it lives), at most a few; see [`settled`].
     pub(crate) async fn leftovers(&self) -> Vec<String> {
         let Kind::Unit(unit) = &self.kind else {
             return Vec::new();
         };
-        let started = std::time::Instant::now();
-        loop {
+        settled(|| {
             let count = usize::try_from(unit.usage().processes).unwrap_or(usize::MAX);
-            if count == 0 {
-                return Vec::new();
-            }
-            let mut names = unit.process_names();
-            if names.len() >= count || started.elapsed() >= SETTLE {
-                names.truncate(count);
-                // A host that cannot name them still counts them.
-                names.resize_with(count, || "?".to_owned());
-                return names;
-            }
-            tokio::time::sleep(SETTLE_POLL).await;
-        }
+            let names = if count == 0 {
+                Vec::new()
+            } else {
+                unit.process_names()
+            };
+            (count, names)
+        })
+        .await
     }
 
     /// Lets what the command left running go on in its unit, still capped, until none is left
@@ -628,6 +628,43 @@ impl Capped {
         });
         Some(handle)
     }
+}
+
+/// What a command left running, from `read`: how many processes its unit counts, and their names.
+/// A count the names do not account for is read again for up to [`SETTLE`]: a job (Windows) still
+/// counts a process for a moment after it exited, so a command that left nothing could otherwise
+/// be reported as leaving an unnamed one. Console hosts alone are read up to [`HOST_READS`] times:
+/// they end with the console. One that stays, whatever it is, is reported.
+async fn settled(mut read: impl FnMut() -> (usize, Vec<String>)) -> Vec<String> {
+    let started = tokio::time::Instant::now();
+    let mut host_reads = 0;
+    loop {
+        let (count, mut names) = read();
+        if count == 0 {
+            return Vec::new();
+        }
+        if names.len() >= count || started.elapsed() >= SETTLE {
+            names.truncate(count);
+            if names.len() == count && names.iter().all(|name| is_console_host(name)) {
+                host_reads += 1;
+                if host_reads < HOST_READS {
+                    tokio::time::sleep(HOST_POLL).await;
+                    continue;
+                }
+            }
+            // A host that cannot name them still counts them.
+            names.resize_with(count, || "?".to_owned());
+            return names;
+        }
+        tokio::time::sleep(SETTLE_POLL).await;
+    }
+}
+
+/// Whether `name` is the program Windows runs a console in.
+fn is_console_host(name: &str) -> bool {
+    ["conhost.exe", "openconsole.exe"]
+        .iter()
+        .any(|host| name.eq_ignore_ascii_case(host))
 }
 
 /// Watches a unit while it lives: `near_limit` once at 80% of its memory cap; in `warn` mode
@@ -670,6 +707,66 @@ async fn watch_unit(handle: UnitHandle, cap: Option<u64>, warn: bool, report: Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What [`settled`] reports when the reads give `reads` in turn, the last one from then on, and
+    /// how often it read.
+    async fn settle(reads: &[&[&str]]) -> (Vec<String>, usize) {
+        let mut made = 0;
+        let left = settled(|| {
+            let names = reads[made.min(reads.len() - 1)];
+            made += 1;
+            (names.len(), names.iter().map(|n| (*n).to_owned()).collect())
+        })
+        .await;
+        (left, made)
+    }
+
+    #[tokio::test]
+    async fn a_console_host_that_is_just_ending_is_not_left_running() {
+        for host in ["conhost.exe", "OpenConsole.exe", "CONHOST.EXE"] {
+            let (left, reads) = settle(&[&[host], &[host], &[]]).await;
+            assert_eq!((left, reads), (Vec::new(), 3), "{host}");
+        }
+    }
+
+    #[tokio::test]
+    async fn what_stays_is_reported_and_another_program_at_once() {
+        // Whatever calls itself a console host and stays is no less a leftover.
+        let (left, reads) = settle(&[&["conhost.exe"]]).await;
+        assert_eq!((left, reads), (vec!["conhost.exe".to_owned()], HOST_READS));
+        for other in [&["ping.exe"][..], &["conhost.exe", "ping.exe"]] {
+            let (left, reads) = settle(&[other, &[]]).await;
+            assert_eq!((left.len(), reads), (other.len(), 1), "{other:?}");
+        }
+        // A program that shows only once its host is alone in the list.
+        let (left, reads) = settle(&[&["conhost.exe"], &["conhost.exe", "ping.exe"]]).await;
+        assert_eq!((left.len(), reads), (2, 2));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_ended_process_still_counted_is_waited_for_and_no_longer() {
+        // Counted without a name for a second, then gone, or named all along.
+        for (last, expected) in [(0, vec![]), (1, vec!["ping.exe".to_owned()])] {
+            let (mut made, started) = (0, tokio::time::Instant::now());
+            let left = settled(|| {
+                made += 1;
+                let names = vec!["ping.exe".to_owned(); last];
+                (if made > 100 { last } else { last + 1 }, names)
+            })
+            .await;
+            assert_eq!((left, made), (expected, 101));
+            assert!(started.elapsed() < SETTLE);
+        }
+        // Nothing to wait for: one read and no time.
+        let started = tokio::time::Instant::now();
+        for reads in [&[&[][..]], &[&["ping.exe"][..]]] {
+            assert_eq!(settle(reads).await.1, 1);
+        }
+        assert!(started.elapsed().is_zero());
+        // One that stays without a name is reported.
+        assert_eq!(settled(|| (1, Vec::new())).await, ["?"]);
+        assert!(started.elapsed() >= SETTLE);
+    }
 
     #[test]
     fn a_session_stop_says_what_its_containers_hold() {

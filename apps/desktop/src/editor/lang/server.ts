@@ -115,7 +115,9 @@ export function completionItems(result: unknown): Item[] {
 }
 
 const LANGUAGES: Record<string, string> = {
-  rs: "rust", py: "python", ts: "typescript", tsx: "typescript", js: "typescript", jsx: "typescript", go: "go", c: "cpp", h: "cpp", cpp: "cpp", hpp: "cpp",
+  rs: "rust", py: "python", pyi: "python", go: "go",
+  ts: "typescript", tsx: "typescript", js: "typescript", jsx: "typescript", mjs: "typescript", cjs: "typescript",
+  c: "cpp", h: "cpp", cc: "cpp", cpp: "cpp", hpp: "cpp",
 };
 
 /** The `editor.lang.<language>` a file's settings are under. */
