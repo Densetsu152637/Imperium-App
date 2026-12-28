@@ -190,7 +190,8 @@ impl Rig {
         };
         link.send(&Control::Connect(connect(challenge)).encode())
             .unwrap();
-        match LinkMessage::decode(&next(&link).await) {
+        let reply = next(&link).await;
+        match LinkMessage::decode(&reply) {
             Ok(LinkMessage::Control(control)) if *control == Control::Accepted => Some(link),
             _ => None,
         }
