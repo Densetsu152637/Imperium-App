@@ -9,6 +9,13 @@ pub(crate) fn apply_setting(state: &DaemonState, key: &str) {
         "models.default" => apply_saved(state, |next, fresh| {
             next.models.default.clone_from(&fresh.models.default);
         }),
+        // What `projects.trust` and `projects.untrust` save: the next read asks for consent
+        // against it, and the next trust adds to it.
+        "mcp.trusted_projects" => apply_saved(state, |next, fresh| {
+            next.mcp
+                .trusted_projects
+                .clone_from(&fresh.mcp.trusted_projects);
+        }),
         "models.folders" => apply_saved(state, |next, fresh| {
             next.models.folders.clone_from(&fresh.models.folders);
             next.models.local.enabled = fresh.models.local.enabled;

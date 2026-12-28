@@ -167,6 +167,43 @@
   min-height: 0;
 }
 
+/* With an editor the open file keeps room for it: the tree gives way first, then the panel scrolls. */
+.files-open:has(.files-editor) {
+  min-height: calc(400 * var(--px));
+}
+
+.files-notices {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-height: 0;
+  overflow: auto;
+}
+
+.files-notices:empty {
+  display: none;
+}
+
+.files-notices > * {
+  flex: none;
+}
+
+/* A narrow panel: a notice's buttons go under its text, which keeps the width. */
+@container (max-width: 22rem) {
+  .files .notice-box {
+    flex-wrap: wrap;
+  }
+
+  .files .notice-action {
+    display: flex;
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+    padding-inline-start: calc(var(--icon) + var(--sp-2));
+  }
+}
+
 /* The open file's name and folder; what a copy said sits at the end. */
 .files-file {
   display: flex;

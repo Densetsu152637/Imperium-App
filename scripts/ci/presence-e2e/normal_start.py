@@ -91,6 +91,27 @@ def click(node: Any) -> None:
     xdotool("mousemove", str(box.x + box.width // 2), str(box.y + box.height // 2), "click", "1")
 
 
+def find_file() -> None:
+    """Puts the keyboard in the Files panel's finder. The empty panel has a button of the same name,
+    and both are disabled until the app is connected: only the field is taken, once it takes input,
+    and clicked until it has the focus, so nothing is typed into the page."""
+    roles = (Atspi.Role.COMBO_BOX, Atspi.Role.ENTRY)
+    needed = (Atspi.StateType.SHOWING, Atspi.StateType.ENABLED, Atspi.StateType.SENSITIVE)
+
+    def look() -> Any:
+        """The field, once it has the keyboard."""
+        for node in nodes():
+            if node.get_name() == "Find a file" and node.get_role() in roles:
+                states = node.get_state_set()
+                if all(states.contains(state) for state in needed):
+                    if states.contains(Atspi.StateType.FOCUSED):
+                        return node
+                    click(node)
+        return None
+
+    wait_for("the file finder with the keyboard", look)
+
+
 def type_into(node: Any, text: str) -> None:
     """Clicks the middle of a node, then types `text` and Enter."""
     click(node)

@@ -44,6 +44,8 @@ export class FakeFiles {
 
   /** How a save treats each file that may be edited; a file without an entry is read-only. */
   readonly editable = new Map<string, { needs?: "secret" | "harness"; refusal?: string; baseline?: string }>();
+  /** The session's folder is one nobody has trusted: reads say so, and the panel asks. */
+  untrusted = false;
   /** Every `files.write` the app made, in order. */
   readonly writes: FilesWriteParams[] = [];
 
@@ -165,6 +167,7 @@ export class FakeFiles {
       text: stored.text.slice(base.offset, end),
       ...(end < stored.text.length ? { next_offset: end } : {}),
       ...(stored.note ? { note: stored.note } : {}),
+      ...(this.untrusted ? { project_trusted: false } : {}),
     };
   }
 
