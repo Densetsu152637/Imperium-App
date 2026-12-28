@@ -12,9 +12,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { createPortal } from "react-dom";
 import type { DaemonClient } from "@imperium/client";
 
+import { CloudSignInDialog, type SignInIntent } from "../account/CloudSignInDialog";
+import { useCloudAccount } from "../account/useCloudAccount";
 import { LookupFirstRun } from "../connectors/LookupConnector";
+import { wideningCaller } from "../daemon/userCall";
+import { isOpen } from "../models/cloudAccount";
 
-import { anyModalOpen, cardPosition, nextStep, previousStep, settleStep, TOUR_STEPS, type Box, type TourOutcome, type TourStep } from "./tourSteps";
+import { anyModalOpen, cardPosition, nextStep, previousStep, settleStep, tourStepsFor, TOUR_STEPS, type Box, type TourOutcome, type TourStep } from "./tourSteps";
 
 const exists = (selector: string): boolean => {
   try {
@@ -42,7 +46,10 @@ export function Tour({
   hold = false,
   onEnd,
   client = null,
+  firstRun = false,
 }: {
+  /** The tour started by itself: it may offer an account. */
+  firstRun?: boolean;
   /** The daemon the reference packs step asks. */
   client?: DaemonClient | null;
   steps?: TourStep[];
@@ -50,6 +57,9 @@ export function Tour({
   hold?: boolean;
   onEnd: (outcome: TourOutcome) => void;
 }) {
+  const account = useCloudAccount(firstRun ? client : null).status;
+  const offerAccount = !!account && !account.signed_in && isOpen(account);
+  const [intent, setIntent] = useState<SignInIntent | null>(null);
   const [currentId, setCurrentId] = useState(steps[0]?.id ?? "");
   const [box, setBox] = useState<Box | null>(null);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
@@ -66,7 +76,7 @@ export function Tour({
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
 
-  const settled = settleStep(steps, currentId, exists);
+  const settled = settleStep(tourStepsFor(steps, offerAccount), currentId, exists);
   const step = settled?.steps[settled.index] ?? null;
   const total = settled?.steps.length ?? 0;
   const index = settled?.index ?? 0;
@@ -215,7 +225,9 @@ export function Tour({
   }, []);
 
   if (!step) return null;
-  return createPortal(
+  // The dialog stays outside the card's portal, whose backdrop swallows mouse presses.
+  const signIn = intent && client && <CloudSignInDialog caller={wideningCaller(client)} intent={intent} onClose={() => setIntent(null)} />;
+  const tourCard = createPortal(
     <div className="tour-backdrop" hidden={paused} onMouseDown={(event) => event.preventDefault()}>
       {box ? (
         <div
@@ -249,6 +261,12 @@ export function Tour({
         <h2 id="tour-title">{step.title}</h2>
         <p id="tour-body">{step.body}</p>
         {step.lookup && client && <LookupFirstRun client={client} />}
+        {step.account && (
+          <div className="cloud-actions">
+            <button onClick={() => setIntent("create")}>Create account</button>
+            <button onClick={() => setIntent("sign_in")}>Sign in</button>
+          </div>
+        )}
         <div className="tour-actions">
           <button className="ghost" onClick={() => end.current("skipped")}>
             Skip tour
@@ -258,7 +276,7 @@ export function Tour({
             Back
           </button>
           <button className="primary" onClick={() => go(1)}>
-            {last ? "Finish" : "Next"}
+            {step.account ? "Use Imperium without an account" : last ? "Finish" : "Next"}
           </button>
         </div>
       </div>
@@ -267,5 +285,11 @@ export function Tour({
       </span>
     </div>,
     document.body,
+  );
+  return (
+    <>
+      {tourCard}
+      {signIn}
+    </>
   );
 }

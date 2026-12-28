@@ -16,6 +16,8 @@ export type TourStep = {
   target?: string;
   /** The step also lists the reference packs and offers to install the core set. */
   lookup?: boolean;
+  /** The first run's offer of an account, passed by one press. */
+  account?: boolean;
 };
 
 /** How the tour last ended for this user; null while it has never run. */
@@ -28,6 +30,12 @@ export const TOUR_STEPS: TourStep[] = [
     id: "welcome",
     title: "Welcome to Imperium",
     body: "A short tour of the main areas. Use the arrow keys or Next and Back to move, and Esc to skip it; you can take it again any time from Settings → About or the command palette.",
+  },
+  {
+    id: "account",
+    title: "An account, if you want one",
+    body: "An Imperium Cloud account gives hosted models, your devices away from home and one balance. Everything local works without it.",
+    account: true,
   },
   {
     id: "environments",
@@ -131,6 +139,11 @@ export function migrateTour(saved: object | undefined, now: Date = new Date()): 
 /** The settings after the tour ended (finished on its last step, or skipped). */
 export function recordOutcome<T extends Pick<AppSettings, "tour">>(settings: T, outcome: TourOutcome, now: Date = new Date()): T {
   return { ...settings, tour: { outcome, at: now.toISOString() } };
+}
+
+/** The account's step belongs to the first run alone, and only while there is one to make. */
+export function tourStepsFor(steps: TourStep[], offerAccount: boolean): TourStep[] {
+  return offerAccount ? steps : steps.filter((step) => !step.account);
 }
 
 /** Steps that can be shown now: those without a target, or whose target exists. */

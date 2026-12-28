@@ -1,0 +1,8 @@
+/* The account button: the initial and the balance stay on one line, and give way before the bar
+   overflows. */
+.titlebar .account-button {
+  white-space: nowrap;
+  max-width: calc(260 * var(--px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

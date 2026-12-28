@@ -103,7 +103,7 @@ export function SessionDialogs({ app }: DialogsProps) {
       )}
       {/* Tips point at features in use, so none shows over a window whose daemon is away (F-13). */}
       {!touring && !isDetached && client && <FirstUseTips settings={settings} changeSettings={changeSettings} />}
-      {touring && <Tour client={state.client} hold={approvalsWaiting && tourAuto} onEnd={endTour} />}
+      {touring && <Tour client={state.client} firstRun={tourAuto} hold={approvalsWaiting && tourAuto} onEnd={endTour} />}
       <MoveDialog app={app} />
       <SharingDialogs app={app} />
       {state.client && state.client.daemon?.server !== true && deleting && sessions[deleting] && (
