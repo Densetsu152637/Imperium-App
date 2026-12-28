@@ -422,20 +422,28 @@ impl DaemonState {
                 "the profile {spec} cannot run: `ratio.enabled` is off on this computer"
             ));
         }
+        let cannot_run = || {
+            format!(
+                "the profile {spec} cannot run on this computer: it is unknown, does not \
+                 compile or has no `@turn` entry (`profile.remote` names what it accepts)"
+            )
+        };
         let choice = self
             .select_harness(spec, settings, project, environment_id)
             .map_err(|why| {
                 tracing::debug!(%why, "a profile another device named does not select");
-                format!(
-                    "the profile {spec} cannot run on this computer: it is unknown, does not \
-                     compile or has no `@turn` entry (`profile.remote` names what it accepts)"
-                )
+                cannot_run()
             })?;
         let Choice::Ratio(selection) = &choice else {
             return Err(not_accepted());
         };
         if !crate::harnesses::accepted_remotely(&selection.resolved, accepted) {
             return Err(not_accepted());
+        }
+        // A session runs the `@turn` entry: a subagent-only package (Aedile) selects, but no
+        // session of it could ever take a turn.
+        if selection.resolved.program.turn_entry().is_none() {
+            return Err(cannot_run());
         }
         if let Some(own) = self.selected_profile()
             && !keeps_tool_limit(&own, choice.agent())
