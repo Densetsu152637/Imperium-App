@@ -19,6 +19,7 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath};
 
 use super::{LocalMemory, hresult, wide, win32};
 
@@ -31,9 +32,18 @@ const PROFILE_LOCK: &str = "imperium-appcontainer-profile.lock";
 /// of the user's processes, can delete a profile that exists (`CreateAppContainerProfile` rolls
 /// back what it could not make), and its folder is then "file not found".
 fn profile_lock() -> io::Result<File> {
+    // The launcher is started with only `SystemRoot`, so without the variable Windows is asked.
     let data = std::env::var_os("LOCALAPPDATA")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is not set"))?;
-    let path = Path::new(&data).join(PROFILE_LOCK);
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(known_local_app_data)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "the local application data folder is not known",
+            )
+        })?;
+    let path = data.join(PROFILE_LOCK);
     let named =
         |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", path.display()));
     let file = File::options()
@@ -44,6 +54,19 @@ fn profile_lock() -> io::Result<File> {
         .map_err(named)?;
     file.lock().map_err(named)?;
     Ok(file)
+}
+
+/// The current user's local application data folder, as Windows records it.
+fn known_local_app_data() -> Option<PathBuf> {
+    let mut path: *mut u16 = std::ptr::null_mut();
+    // SAFETY: the folder id is a valid reference, the token is null (the current user) and `path`
+    // is a valid out pointer. The result is CoTaskMem memory, set even on some failures.
+    let result =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, std::ptr::null_mut(), &mut path) };
+    let folder = (result >= 0 && !path.is_null()).then(|| PathBuf::from(read_wide_raw(path)));
+    // SAFETY: `path` is null or was allocated by `SHGetKnownFolderPath`, and is freed once.
+    unsafe { CoTaskMemFree(path.cast()) };
+    folder
 }
 
 /// An AppContainer profile of the current user, with no capabilities: no network (loopback too),
