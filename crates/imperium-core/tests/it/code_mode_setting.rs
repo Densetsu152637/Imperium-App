@@ -47,7 +47,11 @@ async fn serve() -> (String, Requests) {
 }
 
 /// A daemon whose settings come from its user file, which `config.set` writes and re-reads.
-fn daemon(home: &Path, base_url: &str) -> Arc<DaemonState> {
+fn daemon(
+    home: &Path,
+    base_url: &str,
+    secrets: &Arc<imperium_config::MemorySecrets>,
+) -> Arc<DaemonState> {
     let config = format!(
         "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{base_url}\"\n\
          [workflow]\nenabled = false\n[memory]\nenabled = false\n[ratio]\nenabled = false\n"
@@ -57,12 +61,8 @@ fn daemon(home: &Path, base_url: &str) -> Arc<DaemonState> {
     std::fs::write(paths.user_config_file(), config).unwrap();
     let loaded =
         imperium_config::load(&paths, None, std::iter::empty::<(String, String)>()).unwrap();
-    let state = DaemonState::with_secrets(
-        paths,
-        loaded.settings().unwrap(),
-        None,
-        Arc::new(imperium_config::MemorySecrets::new()),
-    );
+    let secrets = Arc::clone(secrets);
+    let state = DaemonState::with_secrets(paths, loaded.settings().unwrap(), None, secrets);
     state.remember_config(&loaded);
     state
 }
@@ -156,16 +156,18 @@ async fn code_mode_changes_apply_to_new_sessions_and_a_missing_worker_is_explain
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
     let (url, requests) = serve().await;
-    let state = daemon(home.path(), &url);
+    let secrets = Arc::new(imperium_config::MemorySecrets::new());
+    let state = daemon(home.path(), &url, &secrets);
     let mut user = Connection::new(Arc::clone(&state)).as_desktop_app_for_tests();
     let hello =
         json!({"client": {"name": "test", "version": "0"}, "protocol": {"major": 0, "minor": 13}});
     rpc(&mut user, "system.handshake", hello).await;
 
-    // No worker: off says nothing, on says why sessions get no `run_script`.
+    // No worker: the setting says so while off too, since an environment can turn it on.
     let worker = home.path().join("worker");
     code_mode::testing::set_worker(worker.clone());
-    assert!(!described(&mut user).await.contains("Not available"));
+    set_mode(&mut user, "off").await;
+    assert!(described(&mut user).await.contains("is not installed"));
     let entry = set_mode(&mut user, "on").await;
     let shown = entry["description"].as_str().unwrap();
     assert!(shown.contains("is not installed"), "{shown}");
@@ -235,4 +237,38 @@ async fn code_mode_changes_apply_to_new_sessions_and_a_missing_worker_is_explain
         );
     }
     assert!(!offered(&state, project.path(), &requests).await);
+
+    // A session keeps the `code_mode` it took from its environment across a restart, after the
+    // environment has been turned off.
+    let set_environment = |code_mode| {
+        state
+            .environments()
+            .update(EnvironmentUpdateParams {
+                id: environment.id.clone(),
+                sessions: Some(EnvironmentSessionDefaults {
+                    code_mode: Some(code_mode),
+                    ..EnvironmentSessionDefaults::default()
+                }),
+                ..EnvironmentUpdateParams::default()
+            })
+            .unwrap();
+    };
+    set_environment(EnvironmentCodeMode::On);
+    requests.lock().unwrap().clear();
+    let (session, events) = state
+        .create_environment_session(&environment.id, None, SessionOptions::default())
+        .expect("the session starts");
+    let id = session.id().to_owned();
+    assert!(turn_offers_scripts((session, events), &requests).await);
+    set_environment(EnvironmentCodeMode::Off);
+    drop(user);
+    drop(state);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let restarted = daemon(home.path(), &url, &secrets);
+    assert!(restarted.resume_sessions() > 0, "the sessions resume");
+    let session = restarted.session(&id).expect("the session is resumed");
+    let (_, events) = session.subscribe_with_history();
+    requests.lock().unwrap().clear();
+    assert!(turn_offers_scripts((session, events), &requests).await);
 }

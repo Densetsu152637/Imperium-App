@@ -938,4 +938,14 @@ async fn an_environments_code_that_cannot_run_starts_in_chat_with_a_notice() {
     assert_eq!(session["mode"], "chat", "{session}");
     let notices = start_notices(&state, &id);
     assert!(notices.iter().any(|n| n.contains("mine")), "{notices:?}");
+
+    // Code asked for by name: refused, never run with another profile.
+    let refused = rpc(
+        &mut user,
+        "session.create",
+        json!({"environment_id": env, "mode": "code"}),
+    )
+    .await;
+    let error = refused.expect_err("code cannot run the removed profile");
+    assert!(error.contains("mine"), "{error}");
 }

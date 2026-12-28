@@ -244,8 +244,10 @@ impl DaemonState {
             .map(drop)
     }
 
-    /// The harness code mode runs when the user picks code in an environment: its profile when
-    /// that is a Ratio harness, else [`Self::code_harness_spec`].
+    /// The harness code mode runs when the user picks code in an environment: its profile,
+    /// unless it has none or one that runs the native loop, which give
+    /// [`Self::code_harness_spec`]. A profile that does not resolve is kept, so that the start
+    /// is refused rather than run with another.
     pub(super) fn environment_code_spec(
         &self,
         profile: Option<&str>,
@@ -255,9 +257,9 @@ impl DaemonState {
     ) -> String {
         profile
             .filter(|spec| {
-                matches!(
+                !matches!(
                     self.select_harness(spec, settings, project, environment_id),
-                    Ok(Choice::Ratio(_))
+                    Ok(Choice::Native { .. })
                 )
             })
             .map_or_else(|| self.code_harness_spec(), str::to_owned)

@@ -390,7 +390,8 @@ imperium env sessions Work --code-mode follow
 
 It is your own record: an agent, a mod, a paired phone and a project's `.imperium/config.toml`
 cannot set it, and a profile that does not resolve is refused when you save it. With `ratio.enabled`
-off, or a profile that no longer resolves, the session starts in chat with a notice. `code_mode = on`
+off, or a profile that no longer resolves, the session starts in chat with a notice; a start that
+names `code` mode is refused instead. `code_mode = on`
 without the worker says so in the session instead of failing it. A running or resumed session keeps
 what it recorded.
 

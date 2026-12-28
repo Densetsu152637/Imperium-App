@@ -125,7 +125,7 @@ fn locate_worker() -> Option<PathBuf> {
 }
 
 /// Why sessions get no `run_script` although `mode` asks for it; `None` when code mode is off or
-/// the worker is there. The settings show this with `harness.code_mode`.
+/// the worker is there. The settings show this with `harness.code_mode` (asked as `on`).
 #[must_use]
 pub fn unavailable(mode: imperium_config::HarnessMode) -> Option<&'static str> {
     if mode == imperium_config::HarnessMode::Off {

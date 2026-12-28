@@ -35,10 +35,10 @@ Edge and error branches
 | 6 | SSH password prompt | Test reports it cannot prompt; use keys |
 | 2 | Home (built-in) | Runtime is a fixed "This machine" row (no select) |
 | 5 | Unsaved runtime change | Add-folder and Test blocked with reasons |
-| 11 | Ratio profiles off | "Ratio profile" is disabled; the note names Settings -> Agents -> Ratio profiles |
+| 11 | Ratio profiles off | "Ratio profile" is disabled; the note names Settings -> Agents -> Ratio profiles, and its "Open Settings" closes the window (asking about unsaved changes first) and opens Settings on Agents |
 | 11 | Script worker not installed | A note under Code mode says to install imperium-script beside Imperium Core |
 | 12 | Unsaved changes, close | "Discard changes?" as for every other field |
-| 12 | Profile no longer resolves | Save refuses it; a session started with a saved one that stopped resolving starts in chat with a notice |
+| 12 | Profile no longer resolves | Save refuses it; a session started with a saved one that stopped resolving starts in chat with a notice, and a start that names code mode is refused |
 
 Accessibility per step
 | Step | Keyboard only | Screen reader announcement | Contrast | Focus |

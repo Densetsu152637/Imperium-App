@@ -13,7 +13,7 @@ import { GeneralSection } from "./GeneralSection";
 import { MemorySection } from "./MemorySection";
 import { PermissionsSection } from "./PermissionsSection";
 import { SessionsSection } from "./SessionsSection";
-import { openSession, type WindowActions } from "./windowActions";
+import { openSession, openSettings, type WindowActions } from "./windowActions";
 import type { WindowProps, WindowState } from "./windowState";
 
 /** The pane of the section that is open (`current`). */
@@ -27,7 +27,7 @@ export function WindowSections({ w, a, props, current }: { w: WindowState; a: Wi
       {current.id === "general" && (
         <>
           <GeneralSection w={w} a={a} />
-          <SessionsSection w={w} onOpenSettings={props.onOpenSettings} />
+          <SessionsSection w={w} onOpenSettings={props.onOpenSettings && (() => openSettings(w, props, confirm))} />
         </>
       )}
 

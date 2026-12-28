@@ -80,4 +80,12 @@ test("with Ratio off the profile is disabled, and a missing worker is named; uns
   await expect(dialog.getByRole("combobox", { name: CODE_MODE, exact: true })).toHaveText(/^On/);
   await page.keyboard.press("Escape");
   await expect(page.getByText("Discard changes?")).toBeVisible();
+  await page.getByRole("button", { name: "Keep editing", exact: true }).click();
+  // Open Settings leaves the window, so the unsaved change is asked about first.
+  await expect(dialog.getByRole("button", { name: "Open Settings", exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Open Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Discard changes", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings.getByRole("heading", { name: "Agents", exact: true })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
 });

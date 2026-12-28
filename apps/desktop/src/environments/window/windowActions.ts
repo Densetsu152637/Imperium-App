@@ -225,6 +225,14 @@ export function openSession(w: WindowState, props: WindowProps, confirm: Confirm
   });
 }
 
+/** Leaves the window for Settings, asked like any other way out. */
+export function openSettings(w: WindowState, props: WindowProps, confirm: Confirm): void {
+  discardThen(unsavedIn(w), confirm, () => {
+    props.onClose();
+    props.onOpenSettings?.();
+  });
+}
+
 /** What Esc, the backdrop, the X and Cancel do. */
 function closeActions(w: WindowState, props: WindowProps) {
   const { discarding, setDiscarding } = w;
