@@ -90,6 +90,7 @@
 .info-tip,
 .toast-list > .toast,
 .toast-host > .download-tray,
+.toast-host > .lang-paused,
 .first-use-tip,
 .tour-card {
   background-color: var(--glass-3);
