@@ -1321,6 +1321,7 @@ A task can owe a report of a given shape. `spawn_agent` then carries `report_sch
 - With `pool-ratio-resume` (off in releases), a `run_there` task may run a Ratio profile that came
   with the app, named by its closure hash: the one named for it, else the session's, where the
   worker accepts it (`profile.remote`). Its tools and rights are those of the plain task.
+  A worker goes on from a lost worker's tape when sent one; the engine does not send one yet.
 - Hitting a budget ends the child with a partial result and a `budget_exhausted` status.
 
 ### Subagents are not capped, and an unfinished one is continued (implemented)
