@@ -907,7 +907,7 @@ jobs:
   gate-any-os:
     name: CI gate (experimental)
     if: ${{ always() && github.event_name == 'pull_request' && github.base_ref == 'experimental' }}
-    needs: [detect, lint, docs, workflows, web, python, harnesses, source]
+    needs: [detect, lint, docs, workflows, web, python, python-media-models, harnesses, source]
     runs-on: ubuntu-latest
     timeout-minutes: 130
     permissions:

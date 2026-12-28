@@ -221,11 +221,11 @@ macOS included.
 | --- | --- |
 | `detect`, `lint`, `docs`, `workflows`, `source branch` | Gate |
 | `rust`, `script-worker` (the family: one green leg), `python-cas` (when its paths change) | Gate; Linux only, plus Windows when the paths or the label call for it |
-| `web` (lint, typecheck, unit tests, build, when the interface changes), `python` (media sidecar tests), `harnesses` (harness tests) | Gate |
+| `web` (lint, typecheck, unit tests, build, when the interface changes), `python` (media sidecar tests), `python-media-models` (the real speech pipeline, when the media sidecar changes), `harnesses` (harness tests) | Gate |
 | `limits`, `confine (ubuntu-24.04)`, `sandbox-noble`, `limits-dbus`, `presence-e2e`, `deny`, `remote-proto-fuzz`, `server image`, `web-e2e`, the bundle check | Run and report; do not gate and are not waited for |
 
-`gate-any-os` therefore needs only `detect`, `lint`, `docs`, `workflows`, `web`, `python`, `harnesses` and
-`source`; `gate.sh` is given the others as `OS_FAMILIES` (judged by `gate-any-os.sh`) and `INFORMATIONAL`
+`gate-any-os` therefore needs only `detect`, `lint`, `docs`, `workflows`, `web`, `python`,
+`python-media-models`, `harnesses` and `source`; `gate.sh` is given the others as `OS_FAMILIES` (judged by `gate-any-os.sh`) and `INFORMATIONAL`
 (not judged). The gate's last step (`scripts/ci/gate-report.sh`) names in its job summary, and as
 warnings, every job of the run that failed, was cancelled or hit its time limit, and those that had not
 finished when the gate decided; it changes no result.
@@ -258,7 +258,7 @@ included. They are not filtered out, because a skipped `CI gate` would satisfy `
 on those, since a draft cannot merge; marking it ready for review (`ready_for_review`) starts the full run, which
 replaces the draft's. The bundle check does not run on drafts either.
 
-**Lint first.** On a pull request `lint` (`scripts/check-rust.sh lint`: `cargo fmt --check` and clippy on Linux)
+**Lint first.** On a pull request `lint` (`scripts/check-rust.sh lint`: `cargo fmt --check` package by package, since one command for the whole workspace is too long for Windows, and clippy on Linux)
 runs first; `rust`, `limits` and `script-worker` wait for it (`success` or `skipped`, the latter on pushes), so a lint
 failure is reported in minutes and the long legs are skipped. It is the fast-fail stage of PR #525
 (`ci/speed-merge-queue`) without its affected-crate detection, sccache, nextest or local-runner routing; the

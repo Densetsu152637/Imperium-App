@@ -230,3 +230,20 @@ if [ -z "$from_ci" ] || [ "$from_ci" != "$from_gate" ]; then
   exit 1
 fi
 echo "ok: gate.sh lists every build and test job of ci.yml: $(tr '\n' ' ' <<< "$from_ci")"
+
+# The gate jobs of ci.yml wait for every job gate.sh asks them about: a job in the heavy list that is
+# neither in a gate's needs nor left to its OS_FAMILIES or INFORMATIONAL reads as missing there.
+for gate_job in gate gate-any-os; do
+  # The words of the job's needs, OS_FAMILIES and INFORMATIONAL lines.
+  covered=" $(awk -v job="$gate_job" '
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { here = ($1 == job ":"); next }
+    here && /^    needs:|^          (OS_FAMILIES|INFORMATIONAL):/ {
+      sub(/^[^:]*:/, ""); gsub(/[][,]/, " "); print
+    }' "$ci" | tr -s '\r\n ' ' ') "
+  for pair in $from_gate; do
+    case "$covered" in *" ${pair%%:*} "*) continue ;; esac
+    echo "FAILED: ci.yml's $gate_job job neither needs ${pair%%:*} nor names it in OS_FAMILIES or INFORMATIONAL" >&2
+    exit 1
+  done
+  echo "ok: ci.yml's $gate_job job covers every build and test job"
+done
