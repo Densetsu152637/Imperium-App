@@ -14,6 +14,7 @@ mod tests;
 use std::io::Write;
 use std::path::Path;
 
+use imperium_api::encoding::hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -292,10 +293,6 @@ pub fn save(path: &Path, record: &Record) -> std::io::Result<()> {
     #[cfg(unix)]
     std::fs::File::open(folder)?.sync_all()?;
     Ok(())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The marker kept in the data folder and once outside it: a change count and a hash of the

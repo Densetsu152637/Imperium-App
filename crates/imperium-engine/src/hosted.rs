@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use imperium_api::ChatMessage;
 use imperium_api::secrets::mask_hosted;
+use imperium_api::sync::lock;
 use imperium_models::{
     ChatClient, ChatClients, ChatFuture, ChatRequest, Endpoint, ModelError, RawRequest,
     RequestSeam, SeamFuture, SeamSupport, StreamDelta, TokenFuture, Tokenizer,
@@ -116,12 +117,6 @@ fn without_names(text: &str) -> String {
     }
     out.push_str(rest);
     out
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Hosted {

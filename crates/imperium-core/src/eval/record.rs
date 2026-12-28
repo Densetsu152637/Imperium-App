@@ -4,8 +4,9 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
+pub(crate) use imperium_api::sync::lock;
 use imperium_api::{ChatMessage, Pricing, ToolCall, ToolSpec, Usage};
 use imperium_engine::{BudgetGate, BudgetVerdict, ChatClient, ChatRequest, ToolWatch};
 use imperium_models::{
@@ -235,11 +236,6 @@ impl Secrets {
 
 /// The record a session's client and ceilings share.
 pub(crate) type Shared = Arc<Mutex<Record>>;
-
-/// Locks the record, going on with what it holds if a thread panicked while holding it.
-pub(crate) fn lock(record: &Shared) -> MutexGuard<'_, Record> {
-    record.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 fn add(ledger: &mut EvalLedger, usage: &Usage, cost_usd: f64) {
     ledger.calls += 1;

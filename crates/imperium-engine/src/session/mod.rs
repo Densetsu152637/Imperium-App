@@ -29,7 +29,7 @@ pub use turns::{AGENT_SCHEDULE_SENDER, CANCEL_GRACE};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use imperium_api::{Effort, PermissionMode, ToolProvider};
 use imperium_cloud_client::key::StreamRedactor;

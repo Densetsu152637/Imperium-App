@@ -18,6 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use imperium_api::encoding::hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -292,10 +293,6 @@ fn same(a: &str, b: &str) -> bool {
             .zip(b.bytes())
             .fold(0, |difference, (a, b)| difference | (a ^ b))
             == 0
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn unhex(text: &str) -> Option<Vec<u8>> {

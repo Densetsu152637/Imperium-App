@@ -24,10 +24,11 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use imperium_api::cloud_host;
+use imperium_api::sync::lock;
 use imperium_cloud_client::account::{NoticeList, UsageGroupBy, UsageReport};
 use imperium_cloud_client::key::{ApiKey, redact};
 use imperium_cloud_client::oauth::{AccountInfo, IdentityProvider};
@@ -243,10 +244,6 @@ impl Drop for Cloud {
             }
         }
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Cloud {

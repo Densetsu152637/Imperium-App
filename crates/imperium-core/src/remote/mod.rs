@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use imperium_api::encoding::hex;
+pub(crate) use imperium_api::time::unix_secs as now;
 use imperium_config::{SecretName, SecretStore};
 use imperium_protocol::jsonrpc::{ErrorObject, codes};
 use imperium_protocol::methods::RemoteStatusResult;
@@ -378,12 +379,6 @@ pub(crate) fn disable(state: &DaemonState) -> Result<RemoteStatusResult, ErrorOb
 struct Revoked {
     relay_key: String,
     at: u64,
-}
-
-pub(crate) fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
 }
 
 fn revoked(data_dir: &Path) -> Vec<Revoked> {

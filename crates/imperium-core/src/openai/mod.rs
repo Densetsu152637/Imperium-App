@@ -14,7 +14,7 @@ pub(crate) mod models;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
@@ -23,6 +23,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use imperium_api::sync::lock;
 use imperium_config::{OpenAiApiSettings, SecretName, SecretStore};
 use imperium_protocol::jsonrpc::{ErrorObject, codes};
 use imperium_protocol::methods::{
@@ -48,10 +49,6 @@ const PORT_ATTEMPTS: u16 = 100;
 const MAX_BODY: usize = 64 * 1024 * 1024;
 /// How long a stopping server gets to finish before it is cut off.
 const STOP_GRACE: Duration = Duration::from_secs(1);
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// The server's state inside the daemon.
 #[derive(Debug, Default)]

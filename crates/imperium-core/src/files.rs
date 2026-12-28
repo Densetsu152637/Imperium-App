@@ -40,6 +40,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use cap_std::fs::Dir;
+use imperium_api::sync::lock as locked;
 use imperium_protocol::methods::{
     FILES_STAT_MAX, FileContent, FileNeeds, FileRoot, FileRootKind, FilesBaselineParams,
     FilesBaselineResult, FilesListParams, FilesListResult, FilesLocateParams, FilesLocateResult,
@@ -297,10 +298,6 @@ pub struct FileService {
     handles: Mutex<Handles>,
     /// The daemon's own folders, by identity, for the guarded-target judgement.
     folders: judge::DaemonFolders,
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl FileService {

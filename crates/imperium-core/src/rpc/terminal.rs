@@ -26,10 +26,11 @@
 //! Nothing here logs terminal bytes; only ids and sizes.
 
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use imperium_api::sync::lock;
 use imperium_config::BuildProfile;
 use imperium_protocol::jsonrpc::Notification;
 use imperium_protocol::methods::{
@@ -52,10 +53,6 @@ const EVERY: Duration = Duration::from_millis(16);
 pub(crate) const LAG_LIMIT: usize = 1024 * 1024;
 /// Most input in one `terminal.input`, decoded.
 const INPUT_LIMIT: usize = 64 * 1024;
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// Who is calling a `terminal.*` method, for a [`TerminalGate`].
 #[derive(Debug, Clone, Copy)]
