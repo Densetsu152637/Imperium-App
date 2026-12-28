@@ -2961,8 +2961,15 @@ to the running daemon at once ([04](04-models-and-routing.md#setting-up-models-f
   would download, from where (`github.com/ggml-org/llama.cpp`), how many MiB and the SHA-256 of
   each file, with *Download and install* and *Cancel*, and only then starts (through the app's
   own `runtime_user_call` command, so the daemon knows it is the user's own process), with a progress bar from
-  `runtime.install_progress`; a vLLM model folder with no vLLM set up shows its offer with the
-  command that sets it up (`imperium runtime vllm setup`). *Use detected…* is a choice list of
+  `runtime.install_progress`; a vLLM model folder with no vLLM set up shows its offer, which
+  points to the vLLM card below (and names `imperium runtime vllm setup`). The **vLLM** card
+  (`runtime.vllm_status`) says whether vLLM is set up, or why this computer cannot run it. Each
+  allowed way has a *Download and set up* button that first lists every line of the plan, the
+  download size among them, with *Cancel*; only the confirmation starts it. While it runs the step
+  is announced; a failure shows the step, the last lines and *Try again*; after success, and after
+  *Remove…* (which first names what is deleted), the card offers *Restart now* (the window may then
+  need *Retry* to reconnect). A server shows the state without buttons, and an older
+  imperium-core shows no card. *Use detected…* is a choice list of
   the other `llama-server` executables found on this computer, with *Use this*; *Install
   official build* installs llama.cpp's latest build for this machine (falling back to the next
   build when one does not run); when the daily check found a newer release the card says

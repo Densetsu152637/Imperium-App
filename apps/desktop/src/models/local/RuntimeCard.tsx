@@ -245,7 +245,7 @@ export function RuntimeCard({ client, onChanged }: { client: DaemonClient; onCha
                 </button>
               ) : (
                 <p className="muted">
-                  Approve it from a terminal with <code>{offer.command}</code>; it shows what it needs and asks before downloading.
+                  Set it up in the vLLM card below, or from a terminal with <code>{offer.command}</code>; both show what it needs and ask before downloading.
                 </p>
               )}
             </div>
