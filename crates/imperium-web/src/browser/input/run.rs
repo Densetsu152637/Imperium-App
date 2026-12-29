@@ -36,7 +36,7 @@ impl Browser {
             Action::ScrollTo { reference } => {
                 let backend = self.node_of(reference).await?;
                 self.reveal(reference, backend).await?;
-                self.wait_for_scroll().await;
+                self.wait_for_scroll(None).await;
                 let place = self.scroll_place().await;
                 Ok(format!("Scrolled {} into view.{place}", escaped(reference)))
             }
@@ -130,6 +130,7 @@ impl Browser {
             }
         };
         self.mouse("mouseMoved", point, None, 0, 0).await?;
+        let before = self.scroll_position().await;
         self.call(
             "Input.dispatchMouseEvent",
             json!({
@@ -138,7 +139,7 @@ impl Browser {
             }),
         )
         .await?;
-        self.wait_for_scroll().await;
+        self.wait_for_scroll(before).await;
         Ok(())
     }
 
@@ -509,21 +510,24 @@ impl Browser {
         Ok(())
     }
 
-    /// Waits until the page has stopped scrolling (the wheel scrolls smoothly), within a second.
-    async fn wait_for_scroll(&mut self) {
-        let mut last = String::new();
+    async fn scroll_position(&mut self) -> Option<String> {
+        self.evaluate("JSON.stringify([scrollX, scrollY])")
+            .await
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_string))
+    }
+
+    /// A wheel event can be acknowledged before the compositor starts scrolling.
+    /// Bound the wait even when the page is at its edge or a nested element scrolls.
+    async fn wait_for_scroll(&mut self, before: Option<String>) {
+        let mut previous = None;
         for _ in 0..20 {
             tokio::time::sleep(Duration::from_millis(60)).await;
-            let now = self
-                .evaluate("JSON.stringify([scrollX, scrollY])")
-                .await
-                .ok()
-                .and_then(|value| value.as_str().map(str::to_string))
-                .unwrap_or_default();
-            if now == last {
+            let now = self.scroll_position().await;
+            if scroll_settled(before.as_deref(), previous.as_deref(), now.as_deref()) {
                 return;
             }
-            last = now;
+            previous = now;
         }
     }
 
@@ -581,9 +585,25 @@ fn centre_in_view(quads: &Value, width: f64, height: f64) -> Option<Point> {
         .map(|(_, point)| point)
 }
 
+fn scroll_settled(before: Option<&str>, previous: Option<&str>, now: Option<&str>) -> bool {
+    now.is_some() && now != before && now == previous
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_delayed_wheel_does_not_settle_at_its_starting_position() {
+        let before = Some("[0,500]");
+        let moving = Some("[0,250]");
+        let end = Some("[0,0]");
+        assert!(!scroll_settled(before, before, before));
+        assert!(!scroll_settled(before, None, None));
+        assert!(!scroll_settled(before, before, moving));
+        assert!(!scroll_settled(before, moving, end));
+        assert!(scroll_settled(before, end, end));
+    }
 
     #[test]
     fn the_click_point_is_the_centre_of_what_is_in_the_viewport() {
