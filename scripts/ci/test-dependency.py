@@ -96,22 +96,41 @@ class RatioUpdate(unittest.TestCase):
 
 
 class Publication(unittest.TestCase):
-    def test_prior_decision_or_active_update_suppresses_duplicate(self) -> None:
+    def test_declined_release_and_unrelated_branches(self) -> None:
         for responses, expected in (
-            (["1"], True),
-            (["0", "chore/sync-ratio-other"], True),
-            (["0", "chore/sync-doctrine-other"], False),
+            (["", "1"], True),
+            ([f"chore/sync-doctrine-{OLD}\t12", "0"], False),
+            (["chore/sync-ratio-not-a-release\t15", "0"], False),
         ):
             with patch.object(publish, "output", side_effect=responses):
                 self.assertEqual(publish.existing_request("ratio", "branch"), expected)
 
-    def test_ratio_draft_requires_fresh_replay_evidence(self) -> None:
-        with patch.object(subprocess, "run") as command:
-            publish.open_request("ratio", TAG, NEW, "Update", "branch")
-            self.assertIn("--draft", command.call_args.args[0])
-            self.assertIn("baseline_sha256", command.call_args.kwargs["input"])
-            publish.open_request("doctrine", TAG, NEW, "Update", "branch")
-            self.assertNotIn("--draft", command.call_args.args[0])
+    def test_both_updates_stay_drafts_and_require_security(self) -> None:
+        url = f"https://github.com/{publish.APP}/pull/17"
+        for dep in ("ratio", "doctrine"):
+            with self.subTest(dep=dep), patch.object(
+                subprocess, "check_output", return_value=url
+            ) as command, patch.object(
+                publish, "output", side_effect=["other", "", "other\nsecurity"]
+            ) as api:
+                publish.open_request(dep, TAG, NEW, "Update", "branch")
+                self.assertIn("--draft", command.call_args.args[0])
+                body = command.call_args.kwargs["input"]
+                self.assertIn("security label", body)
+                self.assertEqual("baseline_sha256" in body, dep == "ratio")
+                self.assertIn(f"repos/{publish.APP}/issues/17/labels", api.call_args_list[1].args)
+                self.assertIn("labels[]=security", api.call_args_list[1].args)
+
+    def test_partial_label_failure_repairs_existing_draft(self) -> None:
+        active = f"chore/sync-ratio-{OLD}\t17"
+        with patch.object(publish, "output", side_effect=[active, "", "", "other"]):
+            with self.assertRaises(ValueError):
+                publish.existing_request("ratio", "branch")
+        with patch.object(publish, "output", side_effect=[active, "", "", "security"]):
+            self.assertTrue(publish.existing_request("ratio", "branch"))
+        with patch.object(publish, "output", side_effect=[active, "security"]) as api:
+            self.assertTrue(publish.existing_request("ratio", "branch"))
+            self.assertEqual(api.call_count, 2)
 
     def test_reject_partial_or_unrelated_changes(self) -> None:
         paths = {*prep.RATIO_FILES, Path("changelog.d/sync-ratio.md")}

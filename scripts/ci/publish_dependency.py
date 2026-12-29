@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -10,19 +11,35 @@ from prepare_dependency import RATIO_FILES, REPOS, REV, SNAPSHOT, output, releas
 APP = "Densetsu152637/Imperium-App"
 
 
+def ensure_security(number: int) -> None:
+    """Add the security label without replacing labels or approving the PR."""
+    read = ("gh", "api", f"repos/{APP}/pulls/{number}", "--jq", ".labels[].name")
+    if "security" in output(*read).splitlines():
+        return
+    output(
+        "gh", "api", "--method", "POST", f"repos/{APP}/issues/{number}/labels",
+        "-F", "labels[]=security", "--silent",
+    )
+    if "security" not in output(*read).splitlines():
+        raise ValueError(f"PR #{number} still lacks security. Keep it in draft and rerun.")
+
+
 def existing_request(dep: str, branch: str) -> bool:
-    """Respect closed proposals and keep one active proposal per dependency."""
+    """Repair interrupted labeling before considering any new or declined release."""
     pulls = f"repos/{APP}/pulls"
-    previous = output(
-        "gh", "api", f"{pulls}?state=all&head=Densetsu152637:{branch}", "--jq", "length"
-    )
-    if int(previous):
-        return True
     heads = output(
-        "gh", "api", "--paginate", f"{pulls}?state=open&per_page=100",
-        "--jq", '.[] | select(.head.repo.full_name == "Densetsu152637/Imperium-App") | .head.ref',
+        "gh", "api", "--paginate", f"{pulls}?state=open&base=experimental&per_page=100",
+        "--jq", '.[] | select(.head.repo.full_name == "Densetsu152637/Imperium-App") '
+        '| [.head.ref, .number] | @tsv',
     )
-    return any(head.startswith(f"chore/sync-{dep}-") for head in heads.splitlines())
+    for record in heads.splitlines():
+        ref, number = record.split("\t")
+        if re.fullmatch(f"chore/sync-{dep}-[a-f0-9]{{40}}", ref):
+            ensure_security(int(number))
+            return True
+    return bool(int(output(
+        "gh", "api", f"{pulls}?state=all&head=Densetsu152637:{branch}", "--jq", "length"
+    )))
 
 
 def check_paths(dep: str, paths: set[Path]) -> None:
@@ -88,7 +105,7 @@ def publish(dep: str, directory: Path) -> None:
 
 
 def open_request(dep: str, tag: str, target: str, title: str, branch: str) -> None:
-    """Keep Ratio proposals in draft until replay evidence is refreshed."""
+    """Leave full CI to a human ready-for-review event after checking the label."""
     repo = REPOS[dep]
     notice = ""
     if dep == "ratio":
@@ -102,18 +119,27 @@ def open_request(dep: str, tag: str, target: str, title: str, branch: str) -> No
             "crates/imperium-engine/tests/it/stop_review/README.md)\n\n"
         )
     body = notice + (
+        "**Verify the security label before manually marking this draft ready.** "
+        "Require hosted Windows and Linux checks on the latest commit. "
+        "If labeling failed, leave the draft open and rerun the sync.\n\n"
         f"## Summary\n\nUpdate [{repo} {tag}](https://github.com/{repo}/releases/tag/{tag}) "
         f"at `{target}`.\n\n## Behaviour\n\nRefresh the coordinated {dep} pins.\n\n"
         "## Validation\n\nGeneration checks completed. Require hosted CI and human review before merge. "
         "Approve pending workflow runs when prompted.\n\n## Documentation\n\nChangelog updated.\n\n"
         "## Remaining work and risks\n\nInspect compatibility and any policy changes.\n\n"
+        "Rollback by closing this draft or reverting the complete update through a PR.\n\n"
         "## Defect classes\n\nPin drift, dependency regressions and supply chain changes."
     )
-    subprocess.run(
+    url = subprocess.check_output(
         ["gh", "pr", "create", "--repo", APP, "--base", "experimental", "--head", branch,
-         "--title", title, "--body-file", "-", *(["--draft"] if dep == "ratio" else [])],
-        input=body, text=True, check=True,
-    )
+         "--title", title, "--body-file", "-", "--draft"],
+        input=body, text=True,
+    ).strip()
+    print(url)
+    match = re.fullmatch(rf"https://github\.com/{APP}/pull/([0-9]+)", url)
+    if not match:
+        raise ValueError("Unexpected PR URL. Verify the draft before marking it ready.")
+    ensure_security(int(match[1]))
 
 
 if __name__ == "__main__":
