@@ -46,8 +46,9 @@ export const J1: Journey = {
     await expect(tour).toBeVisible();
     let steps = 1;
     const card = page.getByRole("dialog").filter({ hasText: /^Step \d+ of \d+/ });
-    while (await card.getByRole("button", { name: "Next" }).isVisible()) {
-      await card.getByRole("button", { name: "Next" }).click();
+    const advance = card.getByRole("button", { name: /^(Next|Use Imperium without an account)$/ });
+    while (await advance.isVisible()) {
+      await advance.click();
       steps += 1;
       await expect(card).toContainText(`Step ${steps} of`);
     }

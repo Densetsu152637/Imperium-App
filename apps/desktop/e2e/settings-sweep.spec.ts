@@ -140,20 +140,18 @@ async function walkPages(page: Page, group: string, check: (settings: Locator, l
   await expect(settings).toHaveCount(0);
 }
 
-/** Chooses each section of a dialog's sidebar at every width. */
-async function walkDialog(page: Page, dialog: Locator, where: string): Promise<void> {
-  for (const width of WIDTHS) {
-    await page.setViewportSize({ width, height: HEIGHT });
+/** Resizes an open dialog and checks each section of its sidebar at this width. */
+async function walkDialog(page: Page, dialog: Locator, where: string, width: number): Promise<void> {
+  await page.setViewportSize({ width, height: HEIGHT });
+  await expectFocusInside(dialog);
+  const items = dialog.locator(".settings-nav-item");
+  const count = await items.count();
+  if (count === 0) await expectSound(page, dialog, `${where} at ${width}`);
+  for (let index = 0; index < count; index += 1) {
+    await tabTo(page, items.nth(index));
+    await page.keyboard.press("Enter");
     await expectFocusInside(dialog);
-    const items = dialog.locator(".settings-nav-item");
-    const count = await items.count();
-    if (count === 0) await expectSound(page, dialog, `${where} at ${width}`);
-    for (let index = 0; index < count; index += 1) {
-      await tabTo(page, items.nth(index));
-      await page.keyboard.press("Enter");
-      await expectFocusInside(dialog);
-      await expectSound(page, dialog, `${where} at ${width}, section ${index + 1}`);
-    }
+    await expectSound(page, dialog, `${where} at ${width}, section ${index + 1}`);
   }
 }
 
@@ -172,23 +170,32 @@ for (const theme of THEMES) {
       }
     }
 
-    test("the environment window at every width by keyboard", async ({ page }) => {
-      await openApp(page);
-      const more = panel(page, "Projects").getByRole("button", { name: "More for demo", exact: true });
-      await tabTo(page, more);
-      await page.keyboard.press("Enter");
-      const edit = page.getByRole("menuitem", { name: "Edit", exact: true });
-      await expect(page.getByRole("menu")).toBeVisible();
-      for (let presses = 0; presses < 20 && !(await focused(edit)); presses += 1) await page.keyboard.press("ArrowDown");
-      await expect(edit).toBeFocused();
-      await page.keyboard.press("Enter");
-      const dialog = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Sessions", exact: true }) });
-      await expect(dialog).toBeVisible();
-      await walkDialog(page, page.getByRole("dialog"), `sweep ${theme} environment`);
-      await page.keyboard.press("Escape");
-      await expect(page.getByRole("dialog")).toHaveCount(0);
-      await expect(page.locator("[data-focus-home]")).toBeFocused();
-    });
+    for (const [index, width] of WIDTHS.entries()) {
+      test(`the environment window at ${width} px by keyboard`, async ({ page }) => {
+        await openApp(page);
+        const more = panel(page, "Projects").getByRole("button", { name: "More for demo", exact: true });
+        await tabTo(page, more);
+        await page.keyboard.press("Enter");
+        const edit = page.getByRole("menuitem", { name: "Edit", exact: true });
+        await expect(page.getByRole("menu")).toBeVisible();
+        for (let presses = 0; presses < 20 && !(await focused(edit)); presses += 1) await page.keyboard.press("ArrowDown");
+        await expect(edit).toBeFocused();
+        await page.keyboard.press("Enter");
+        const dialog = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Sessions", exact: true }) });
+        await expect(dialog).toBeVisible();
+        // Replay the resize path to this width without repeating earlier accessibility scans.
+        for (const earlier of WIDTHS.slice(0, index)) {
+          await page.setViewportSize({ width: earlier, height: HEIGHT });
+          await expectFocusInside(dialog);
+        }
+        await walkDialog(page, dialog, `sweep ${theme} environment`, width);
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        // Narrow layouts remove the Projects panel and its opener.
+        const focusTarget = (await more.isVisible()) ? more : page.locator("[data-focus-home]");
+        await expect(focusTarget).toBeFocused();
+      });
+    }
 
     for (const [name, button] of [
       ["Local models", "Local models"],
@@ -206,7 +213,7 @@ for (const theme of THEMES) {
         }
         const dialog = page.getByRole("dialog");
         await expect(dialog).toBeVisible();
-        await walkDialog(page, dialog, `sweep ${theme} ${name}`);
+        for (const width of WIDTHS) await walkDialog(page, dialog, `sweep ${theme} ${name}`, width);
         await page.setViewportSize({ width: 1280, height: HEIGHT });
         await page.keyboard.press("Escape");
         await expect(dialog).toHaveCount(0);
@@ -278,20 +285,20 @@ test.describe("the backgrounds", () => {
   test.use({ viewport: { width: 1280, height: HEIGHT }, colorScheme: "dark", store: STORE });
   test.skip(({ browserName }) => browserName !== "chromium");
 
-  test("all of them in both themes are chosen by keyboard and photographed", async ({ page }, testInfo) => {
-    const folder = matrixFolder(testInfo, "sweep-backgrounds");
-    mkdirSync(folder, { recursive: true });
-    await openApp(page);
-    await page.keyboard.press("Control+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
-    await tabTo(page, settings.getByRole("button", { name: "Appearance", exact: true }));
-    await page.keyboard.press("Enter");
-    const radios = settings.getByRole("radiogroup", { name: "Background" }).getByRole("radio");
-    await expect(radios).toHaveCount(COLOUR_IDS.length);
-    await tabTo(page, settings.getByRole("radiogroup", { name: "Background" }).getByRole("radio", { checked: true }));
-    await page.keyboard.press("Home");
-    for (const [index, id] of COLOUR_IDS.entries()) {
-      if (index > 0) await page.keyboard.press("ArrowRight");
+  for (const [index, id] of COLOUR_IDS.entries()) {
+    test(`${id} is chosen by keyboard and photographed in both themes`, async ({ page }, testInfo) => {
+      const folder = matrixFolder(testInfo, "sweep-backgrounds");
+      mkdirSync(folder, { recursive: true });
+      await openApp(page);
+      await page.keyboard.press("Control+,");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await tabTo(page, settings.getByRole("button", { name: "Appearance", exact: true }));
+      await page.keyboard.press("Enter");
+      const radios = settings.getByRole("radiogroup", { name: "Background" }).getByRole("radio");
+      await expect(radios).toHaveCount(COLOUR_IDS.length);
+      await tabTo(page, settings.getByRole("radiogroup", { name: "Background" }).getByRole("radio", { checked: true }));
+      await page.keyboard.press("Home");
+      for (let step = 0; step < index; step += 1) await page.keyboard.press("ArrowRight");
       await expect(radios.nth(index)).toBeFocused();
       await expect(radios.nth(index)).toBeChecked();
       await expect(radios.nth(index)).toHaveAccessibleName(COLOURS[id].label);
@@ -302,8 +309,8 @@ test.describe("the backgrounds", () => {
         await expectAccessible(page, `sweep ${theme} background ${id}`);
         await page.screenshot({ path: join(folder, `${theme}-${id}.png`), animations: "disabled", caret: "hide", scale: "css" });
       }
-    }
-  });
+    });
+  }
 });
 
 const REPOSITORY = resolve(import.meta.dirname, "../../..");
