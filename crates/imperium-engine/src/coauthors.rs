@@ -242,11 +242,11 @@ pub(crate) fn guidance(mode: Mode, model: &str) -> String {
     };
     match identity {
         Some(name) => format!(
-            "\nWhen authorized to commit via shell, preserve the Git author and existing trailers. \
+            "When authorized to commit via shell, preserve the Git author and existing trailers. \
              If your edits are included, add this trailer once to the final trailer block, \
              separated from the message by a blank line. Never guess contributors.\n{}",
             trailer(&name)
         ),
-        None => "\nWhen authorized to commit via shell, preserve the author and trailers and add no automatic coauthors.".into(),
+        None => "When authorized to commit via shell, preserve the author and trailers and add no automatic coauthors.".into(),
     }
 }

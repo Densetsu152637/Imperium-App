@@ -96,31 +96,45 @@ impl crate::ratio::TextSink for RatioEvents {
     }
 }
 
-struct Proposal {
+#[derive(PartialEq)]
+struct ProposedEdit {
     name: String,
     arguments: serde_json::Value,
+}
+
+impl ProposedEdit {
+    fn from_call(call: &ToolCall) -> Option<Self> {
+        let effective = effective_call(call);
+        if !matches!(
+            effective.function.name.as_str(),
+            "write_file" | "edit_file" | "run_script"
+        ) {
+            return None;
+        }
+        Some(Self {
+            name: effective.function.name.clone(),
+            arguments: serde_json::from_str(&effective.function.arguments).ok()?,
+        })
+    }
+}
+
+struct Proposal {
+    edit: ProposedEdit,
     model: String,
 }
 
 impl crate::ratio::Observer for RatioEvents {
-    fn proposed_edits(&self, model: &str, calls: &[imperium_api::ToolCall]) {
+    fn proposed_edits(&self, model: &str, calls: &[ToolCall]) {
         let mut proposals = lock(&self.proposals);
         for call in calls {
-            if !matches!(
-                call.function.name.as_str(),
-                "write_file" | "edit_file" | "call_tool" | "run_script"
-            ) {
-                continue;
-            }
-            if let Ok(arguments) = serde_json::from_str(&call.function.arguments) {
+            if let Some(edit) = ProposedEdit::from_call(call) {
                 // Multiple frames can reuse a provider's id. An ambiguous match earns no credit.
                 proposals
                     .entry(call.id.clone())
                     .and_modify(|p| *p = None)
                     .or_insert_with(|| {
                         Some(Proposal {
-                            name: call.function.name.clone(),
-                            arguments,
+                            edit,
                             model: model.to_owned(),
                         })
                     });
@@ -130,8 +144,15 @@ impl crate::ratio::Observer for RatioEvents {
 
     fn edit_model(&self, id: &str, name: &str, arguments: &str) -> Option<String> {
         let proposal = lock(&self.proposals).remove(id)??;
-        let args: serde_json::Value = serde_json::from_str(arguments).ok()?;
-        (proposal.name == name && proposal.arguments == args).then_some(proposal.model)
+        let call = ToolCall {
+            id: id.to_owned(),
+            kind: "function".to_owned(),
+            function: imperium_api::FunctionCall {
+                name: name.to_owned(),
+                arguments: arguments.to_owned(),
+            },
+        };
+        (proposal.edit == ProposedEdit::from_call(&call)?).then_some(proposal.model)
     }
 
     fn call_started(&self, agent: &str, harness: &str, model: &str) {
@@ -177,7 +198,19 @@ impl crate::ratio::Observer for RatioEvents {
 
 #[cfg(test)]
 mod tests {
-    use super::unshown;
+    use super::{ProposedEdit, unshown};
+    use crate::agent::{test_call, test_proxied};
+
+    #[test]
+    fn credit_matches_effective_edits_and_ignores_wrapped_reads() {
+        let args = serde_json::json!({"path":"a","content":"new"});
+        let direct = test_call("id", "write_file", &args.to_string());
+        let wrapped = test_proxied("id", "write_file", args);
+        let read = test_proxied("id", "read_file", serde_json::json!({"path":"a"}));
+        assert!(ProposedEdit::from_call(&direct).is_some());
+        assert!(ProposedEdit::from_call(&direct) == ProposedEdit::from_call(&wrapped));
+        assert!(ProposedEdit::from_call(&read).is_none());
+    }
 
     #[test]
     fn only_what_was_not_streamed_is_shown() {

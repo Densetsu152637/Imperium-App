@@ -212,7 +212,7 @@ impl Agent {
     /// turns left carries the labels the conversation holds: a secret an earlier turn read keeps
     /// the whole conversation from a hosted model.
     fn ratio_history(&self) -> RatioHistory {
-        let (system, system_spans) = match self.messages.first() {
+        let (system, mut system_spans) = match self.messages.first() {
             Some(ChatMessage::System { content }) => (
                 content.clone(),
                 self.spans.get(&0).cloned().unwrap_or_default(),
@@ -224,10 +224,13 @@ impl Agent {
             Some(block) => format!("{system}\n\n{block}"),
             None => system,
         };
-        let system = format!(
-            "{system}{}",
-            crate::coauthors::guidance(self.shared.harness.commit_coauthors, &self.model.model)
-        );
+        let mut system = system;
+        let fixed = system.len();
+        let guidance =
+            crate::coauthors::guidance(self.shared.harness.commit_coauthors, &self.model.model);
+        if !system.ends_with(&guidance) {
+            retail(&mut system, &mut system_spans, fixed, &[&guidance]);
+        }
         let labels = ::ratio::Labels::from_bits(self.labelled);
         let mut messages = Vec::new();
         let mut spans = HashMap::new();

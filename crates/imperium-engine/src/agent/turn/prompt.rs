@@ -37,13 +37,22 @@ impl Agent {
     /// get it too), and taken out when the mode changes with the model. It is in the tail of
     /// the system message, after the harness paragraph.
     pub(in crate::agent) fn refresh_loader_text(&mut self) {
-        let text = self.loader_prompt();
+        let mut text = self.loader_prompt();
         // The code-mode sentence follows the mode and the model the same way, in the same tail.
         let mut script = self.script_prompt();
-        script.push_str(&crate::coauthors::guidance(
-            self.shared.harness.commit_coauthors,
-            &self.model.model,
-        ));
+        // Keep the Git sentence in the last tool paragraph, so cached tool guidance
+        // remains a single tokenizer request when the script or loader is enabled.
+        let guidance =
+            crate::coauthors::guidance(self.shared.harness.commit_coauthors, &self.model.model);
+        let tail = if script.is_empty() {
+            &mut text
+        } else {
+            &mut script
+        };
+        if !tail.is_empty() && !guidance.is_empty() {
+            tail.push_str(crate::breakdown::PART_SEPARATOR);
+        }
+        tail.push_str(&guidance);
         if text == self.loader_text && script == self.script_text {
             return;
         }
