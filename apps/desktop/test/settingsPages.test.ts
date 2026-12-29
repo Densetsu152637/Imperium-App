@@ -46,11 +46,15 @@ test("every section id and every daemon setting's pane is on exactly one page", 
   for (const pane of [...Object.values(SECTION_PANES), ...Object.values(PREFIX_PANES)]) assert.ok(parts.includes(pane), pane);
 });
 
-test("the phone's own network keys are on Self-hosting, and Devices takes its icon from away from home", { skip: process.env.IMPERIUM_PHONE_TESTS !== "true" }, () => {
-  const page = (label: string) => SETTINGS_PAGES.find((each) => each.label === label);
-  assert.deepEqual(page("Devices")?.parts, ["remote", "pool"]);
-  assert.deepEqual(page("Self-hosting")?.parts, ["servers", "api", "config:phone"]);
-  assert.equal(SECTION_ICONS[page("Devices")!.parts[0]], SECTION_ICONS.remote);
+test("Devices lists remote and pool and takes its icon from away from home", () => {
+  const devices = SETTINGS_PAGES.find((page) => page.label === "Devices");
+  assert.deepEqual(devices?.parts, ["remote", "pool"]);
+  assert.equal(SECTION_ICONS[devices!.parts[0]], SECTION_ICONS.remote);
+});
+
+test("the phone's own network keys are on Self-hosting", { skip: process.env.IMPERIUM_PHONE_TESTS !== "true" }, () => {
+  const hosting = SETTINGS_PAGES.find((page) => page.label === "Self-hosting");
+  assert.deepEqual(hosting?.parts, ["servers", "api", "config:phone"]);
 });
 
 test("the old section ids still name a section on a page", () => {
