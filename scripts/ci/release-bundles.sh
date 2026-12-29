@@ -36,7 +36,7 @@ done
 pattern='imperium-*' note=''
 if [ "${MACOS_PROVEN:-}" = false ] || ! built macos-; then
   pattern='imperium-*-{linux,windows}-*'
-  note='**This release has no macOS download:** its macOS bundle or tests did not pass.'
+  note='**This release has no macOS download:** its macOS bundle or test evidence was unavailable or unsuccessful.'
   echo "::warning::$note"
 fi
 printf 'pattern=%s\nnote=%s\n' "$pattern" "$note" >> "$out"

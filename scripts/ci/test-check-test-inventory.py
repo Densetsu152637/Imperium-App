@@ -13,6 +13,18 @@ inventory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inventory)
 
 
+assert inventory.selection(True) == (["--workspace"], inventory.FILTER)
+workspace, test_filter = inventory.selection(False)
+assert "imperium-phone" in workspace and "imperium-remote-client" in workspace
+assert "imperium-core" not in workspace and "imperium-remote-proto" not in workspace
+assert "test(/^phone(_pair)?::/)" in test_filter
+assert not inventory.enabled("imperium-core", "phone::pair", False)
+assert not inventory.enabled("src-tauri", "phone_pair::tests::pair", False)
+assert inventory.enabled("imperium-core", "phone::pair", True)
+assert inventory.enabled("imperium-protocol", "phone::binding", False)
+assert inventory.enabled("imperium-core", "redaction_leaks::phone", False)
+
+
 def case(status="matches", ignored=False):
     return {"ignored": ignored, "filter-match": {"status": status}}
 
