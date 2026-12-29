@@ -1,0 +1,119 @@
+"""Offline fixtures for the release selector, coordinated edits and publication boundary."""
+
+import subprocess
+import tempfile
+import unittest
+from contextlib import chdir
+from pathlib import Path
+from unittest.mock import patch
+
+import prepare_dependency as prep
+import publish_dependency as publish
+
+OLD = "1" * 40
+NEW = "2" * 40
+TAG = "v1.2.3"
+
+
+class ReleaseSelection(unittest.TestCase):
+    def test_annotated_release_uses_peeled_commit(self) -> None:
+        refs = f"{OLD}\trefs/tags/{TAG}\n{NEW}\trefs/tags/{TAG}^{{}}"
+        with patch.object(prep, "output", side_effect=[TAG, refs]):
+            self.assertEqual(prep.release("org/project"), (TAG, NEW))
+
+    def test_no_ref_expressions_or_prereleases(self) -> None:
+        for tag in ("main", "v1.2.3-rc", "v1.2.3^{}", "v1.2.3\nv2.3.4"):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                prep.version(tag)
+
+    def test_only_descendants_advance(self) -> None:
+        self.assertFalse(prep.should_advance("org/project", OLD, OLD))
+        with patch.object(prep, "output", side_effect=["behind", "ahead", "diverged"]):
+            self.assertFalse(prep.should_advance("org/project", OLD, NEW))
+            self.assertTrue(prep.should_advance("org/project", OLD, NEW))
+            with self.assertRaises(ValueError):
+                prep.should_advance("org/project", OLD, NEW)
+
+
+class RatioUpdate(unittest.TestCase):
+    def test_coordinated_pins_and_unchanged_features(self) -> None:
+        with tempfile.TemporaryDirectory() as root, chdir(root):
+            for path in (prep.ENGINE, prep.DRIVER, prep.LICTOR):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                record = f'git = "{prep.RATIO_URL}", '
+                if path == prep.ENGINE:
+                    path.write_text(
+                        f'ratio-lang = {{ {record}tag = "v1.2.2" }}\n'
+                        f'[dev-dependencies]\nratio-lang = {{ {record}tag = "v1.2.2", features = ["host-tests"] }}\n'
+                    )
+                else:
+                    path.write_text(f'ratio = {{ package = "ratio-lang", {record}rev = "{OLD}" }}\n')
+                prep.rewrite_manifest(path, OLD, TAG, NEW)
+            self.assertEqual(prep.ENGINE.read_text().count(f'tag = "{TAG}"'), 2)
+            self.assertIn('features = ["host-tests"]', prep.ENGINE.read_text())
+            for path in (prep.DRIVER, prep.LICTOR):
+                self.assertIn(f'rev = "{NEW}"', path.read_text())
+                with self.assertRaises(ValueError):
+                    prep.rewrite_manifest(path, OLD, TAG, NEW)
+            with self.assertRaises(ValueError):
+                prep.rewrite_manifest(prep.ENGINE, OLD, "v1.0.0", NEW)
+
+    def test_independent_lictor_lock_cannot_be_left_behind(self) -> None:
+        with tempfile.TemporaryDirectory() as root, chdir(root):
+            lock = prep.LOCKS[-1]
+            lock.parent.mkdir(parents=True)
+            lock.write_text(
+                '[[package]]\nname = "ratio-lang"\n'
+                f'source = "git+{prep.RATIO_URL}?rev={NEW}#{NEW}"\n'
+            )
+            prep.verify_lock(lock, TAG, NEW)
+            lock.write_text(lock.read_text().replace(NEW, OLD))
+            with self.assertRaises(ValueError):
+                prep.verify_lock(lock, TAG, NEW)
+
+
+class Publication(unittest.TestCase):
+    def test_prior_decision_or_active_update_suppresses_duplicate(self) -> None:
+        for responses, expected in (
+            (["1"], True),
+            (["0", "chore/sync-ratio-other"], True),
+            (["0", "chore/sync-doctrine-other"], False),
+        ):
+            with patch.object(publish, "output", side_effect=responses):
+                self.assertEqual(publish.existing_request("ratio", "branch"), expected)
+
+    def test_reject_partial_or_unrelated_changes(self) -> None:
+        paths = {*prep.RATIO_FILES, Path("changelog.d/sync-ratio.md")}
+        publish.check_paths("ratio", paths)
+        with self.assertRaises(ValueError):
+            publish.check_paths("ratio", paths - {prep.LOCKS[-1]})
+        with self.assertRaises(ValueError):
+            publish.check_paths("ratio", paths | {Path(".github/workflows/ci.yml")})
+
+    def test_policy_patch_only_changes_index_and_requires_expected_pin(self) -> None:
+        with tempfile.TemporaryDirectory() as root, chdir(root):
+            subprocess.run(["git", "init", "-q"], check=True)
+            pin = prep.SNAPSHOT / "PINNED"
+            pin.parent.mkdir(parents=True)
+            pin.write_text(NEW + "\n")
+            fragment = Path("changelog.d/sync-doctrine.md")
+            fragment.parent.mkdir()
+            fragment.write_text("Update\n")
+            subprocess.run(["git", "add", "--", pin, fragment], check=True)
+            diff = subprocess.check_output(["git", "diff", "--cached", "--binary", "--full-index"])
+            directory = Path(root)
+            (directory / "update.patch").write_bytes(diff)
+            pin.write_text(OLD + "\n")
+            for revision in (OLD, NEW):
+                subprocess.run(["git", "read-tree", "--empty"], check=True)
+                if revision == NEW:
+                    publish.stage_patch("doctrine", directory, revision)
+                else:
+                    with self.assertRaises(ValueError):
+                        publish.stage_patch("doctrine", directory, revision)
+            self.assertEqual(pin.read_text(), OLD + "\n")
+            self.assertEqual(prep.output("git", "show", f":{pin}"), NEW)
+
+
+if __name__ == "__main__":
+    unittest.main()
