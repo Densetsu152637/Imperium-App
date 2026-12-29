@@ -74,49 +74,71 @@ pub(super) fn split(message: &str) -> Vec<(String, Option<String>)> {
     with_context(points, &around)
 }
 
-/// Plain lines need a stronger signal than a single heading above wrapped prose.
-/// Require two populated sections, separated by blank lines. A heading directly
-/// followed by another heading introduces the whole list.
-fn sections(lines: &[&str], outside: &[bool]) -> Option<Vec<(String, Option<String>)>> {
-    let heading = |i: usize| {
-        let line = lines[i].trim_end();
-        outside[i]
-            && indent(line) == 0
-            && line.ends_with(':')
-            && marked(line).is_none()
-            && line.chars().count() <= 60
-            && line.chars().any(char::is_alphabetic)
-    };
-    // Keep introductory paragraphs and any consecutive titles in shared context.
-    let mut content = (0..lines.len())
-        .filter(|&i| !lines[i].trim().is_empty())
-        .peekable();
-    let start = loop {
-        let i = content.next()?;
-        if outside[i] && marked(lines[i]).is_some() {
+/// Require an explicit list announcement before interpreting plain text as requests.
+/// Keep the introduction as context, including any instructions about the whole list.
+fn section_start(lines: &[&str], outside: &[bool]) -> Option<usize> {
+    for (i, line) in lines.iter().enumerate() {
+        if !outside[i] || marked(line).is_some() {
             return None;
         }
-        if heading(i)
-            && (i == 0 || lines[i - 1].trim().is_empty())
-            && content.peek().is_some_and(|&next| !heading(next))
+        let lower = line.trim_end().to_ascii_lowercase();
+        if [
+            "no action needed",
+            "hold off",
+            "do not act",
+            "don't act",
+            "do not do",
+            "for example",
+        ]
+        .iter()
+        .any(|&phrase| lower.contains(phrase))
         {
-            break i;
+            return None;
         }
+        let noun = ["a few ", "some ", "several "]
+            .iter()
+            .find_map(|&prefix| lower.strip_prefix(prefix))
+            .unwrap_or(&lower);
+        if matches!(noun, "improvements:" | "changes:" | "requests:") {
+            return (i + 1..lines.len()).find(|&j| !lines[j].trim().is_empty());
+        }
+    }
+    None
+}
+
+fn section_title(line: &str) -> bool {
+    let Some(title) = line.strip_suffix(':') else {
+        return false;
     };
-    let mut title = lines[start].trim_end();
+    title.starts_with(char::is_alphanumeric)
+        && title.chars().count() <= 60
+        && title.split_whitespace().count() <= 8
+        && title
+            .chars()
+            .all(|c| c.is_alphanumeric() || " &/-".contains(c))
+}
+
+fn sections(lines: &[&str], outside: &[bool]) -> Option<Vec<(String, Option<String>)>> {
+    let start = section_start(lines, outside)?;
+    let mut content = (start..lines.len())
+        .filter(|&i| !outside[i] || !lines[i].trim().is_empty())
+        .peekable();
+    let mut title = None;
     let mut count = 0;
     let mut points: Vec<String> = Vec::new();
     let mut populated = false;
-    for i in start + 1..lines.len() {
+    while let Some(i) = content.next() {
         let line = lines[i].trim_end();
-        if outside[i] && line.is_empty() {
-            continue;
-        }
-        if heading(i) && lines[i - 1].trim().is_empty() {
-            if !populated {
+        // A short issue label can introduce diagnostic examples even after a blank line.
+        let introduces_example = content
+            .peek()
+            .is_some_and(|&next| outside[next] && is_example(lines[next].trim()));
+        if outside[i] && section_title(line) && !introduces_example {
+            if title.is_some() && !populated {
                 return None;
             }
-            title = line;
+            title = Some(line);
+            count += 1;
             populated = false;
         } else if !outside[i] || indent(line) > 0 || is_example(line) {
             if !populated {
@@ -129,11 +151,8 @@ fn sections(lines: &[&str], outside: &[bool]) -> Option<Vec<(String, Option<Stri
             if marked(line).is_some() {
                 return None;
             }
-            if !populated {
-                count += 1;
-                populated = true;
-            }
-            points.push(format!("{title}\n{line}"));
+            points.push(format!("{}\n{line}", title?));
+            populated = true;
         }
     }
     if count < 2 || !populated {
@@ -143,8 +162,9 @@ fn sections(lines: &[&str], outside: &[bool]) -> Option<Vec<(String, Option<Stri
 }
 
 fn is_example(line: &str) -> bool {
-    (line.starts_with("Allow run ") && line.ends_with('?'))
-        || (line.starts_with("unpacking ") && line.contains(": failed to unpack"))
+    let lower = line.to_ascii_lowercase();
+    (lower.starts_with("allow run ") && line.ends_with('?'))
+        || (lower.starts_with("unpacking ") && lower.contains(": failed to unpack"))
 }
 
 fn with_context(points: Vec<String>, around: &[&str]) -> Vec<(String, Option<String>)> {
@@ -348,18 +368,49 @@ The imperium-designated session working folder is for some reason outside of the
     }
 
     #[test]
+    fn plain_sections_need_an_actionable_announcement() {
+        let list = "Models:\nshow sizes\n\nSession:\ncopy text";
+        for lead in [
+            "",
+            "No action needed.\nChanges:\n",
+            "Please hold off on these.\nSome requests:\n",
+            "Examples:\n",
+            "    Changes:\n",
+        ] {
+            let message = format!("{lead}{list}");
+            assert_eq!(words(&message), [message]);
+        }
+        let log = "Expected:\nfirst line\nsecond line\n\nActual:\nerror\ntrace";
+        assert_eq!(words(log), [log]);
+        for lead in ["Changes:", "Some requests:", "SEVERAL IMPROVEMENTS:"] {
+            let message = format!(
+                "{lead}\n\n{list}\n\nAuto mode errors:\n\nAllow run node test.js?\nAllow run node check.js?\nrestore draft"
+            );
+            assert_eq!(
+                words(&message),
+                [
+                    "Models:\nshow sizes",
+                    "Session:\ncopy text",
+                    "Session:\nAuto mode errors:\nAllow run node test.js?\nAllow run node check.js?",
+                    "Session:\nrestore draft",
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn plain_sections_ignore_wrapped_prose_and_protected_text() {
         for message in [
             "Please check:\nthis long description\nthat wraps to another line.",
-            "Models:\nshow size\n\n~~~\nSession:\ncopy\npaste\n~~~",
-            "Models:\nshow size\n\n> Session:\n> copy\n> paste",
-            "Models:\nshow size\n\n<pasted_content>\nSession:\ncopy\npaste\n</pasted_content>",
-            "Models:\nshow size\n\n    Session:\n    copy\n    paste",
+            "Requests:\nModels:\nshow size\n\n~~~\nSession:\ncopy\npaste\n~~~",
+            "Requests:\nModels:\nshow size\n\n> Session:\n> copy\n> paste",
+            "Requests:\nModels:\nshow size\n\n<pasted_content>\nSession:\ncopy\npaste\n</pasted_content>",
+            "Requests:\nModels:\nshow size\n\n    Session:\n    copy\n    paste",
         ] {
             assert_eq!(words(message), [message]);
         }
         assert_eq!(
-            words("Models:\nsize\n  in GB\n\nSession:\ncopy\n> example\npaste"),
+            words("Requests:\nModels:\nsize\n  in GB\n\nSession:\ncopy\n> example\npaste"),
             [
                 "Models:\nsize\n  in GB",
                 "Session:\ncopy\n> example",

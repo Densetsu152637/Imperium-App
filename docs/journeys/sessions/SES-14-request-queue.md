@@ -35,7 +35,10 @@ Allow run node check.js?
 Show the working folder
 ~~~
 
-Use at least two short headings ending in a colon, with a blank line between sections.
+Introduce the list with "Improvements:", "Changes:" or "Requests:" on its own line.
+You can prefix it with "A few", "Some" or "Several". Use at least two short headings
+ending in a colon. Without an announcement, a report with "Expected:" and "Actual:"
+stays together. A preamble saying "No action needed" or "Hold off" also keeps the list together.
 Put each request on its own line and indent any continuation. Bullets and numbering also
 work for a single list.
 
