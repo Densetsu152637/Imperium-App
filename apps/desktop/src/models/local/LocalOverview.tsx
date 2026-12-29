@@ -7,6 +7,7 @@
 // shown as off, and nothing downloads, installs or starts (models/localModels.ts). It replaced the
 // Local models panel; the model browser (models/browser) is where models are found.
 
+import { errorMessage as message } from "../../shared/errorMessage.ts";
 import { FlaskConical, FolderMinus, FolderPlus, PackageSearch, Power, RefreshCw, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { LocalModelListResult, LocalModelRow, ModelTestResult, ModelTuneCancelResult, ModelTuneStatusResult, TuneRun } from "@imperium/protocol";
@@ -82,8 +83,6 @@ function context(tokens: number | null): string {
   if (!tokens) return "unknown";
   return tokens >= 1024 ? `${Math.round(tokens / 1024)}K` : String(tokens);
 }
-
-const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** The client's `call`, as the pure helpers take it. */
 const callOf =

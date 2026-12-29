@@ -1,6 +1,7 @@
 // A model's checks on its Local models row (`models.check`). Opening them reads the file's header
 // and the planned placement, which load nothing; the smoke test runs only on its button, and
 // asks before a loaded model is unloaded for it.
+import { errorMessage } from "../../shared/errorMessage.ts";
 import type { DaemonClient } from "@imperium/client";
 import type { ModelsCheckResult } from "@imperium/protocol";
 import { useState } from "react";
@@ -32,7 +33,7 @@ export function ModelCheck({ client, id, name, supported, blocked }: Props) {
   if (!client || !hasModelChecks(client.daemon?.protocol)) return null;
   if (!supported) return <span className="model-tune muted">Checks: not checked (llama.cpp GGUF models only)</span>;
 
-  const fail = (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure));
+  const fail = (failure: unknown) => setError(errorMessage(failure));
   const toggle = () => {
     setOpen(!open);
     setEvicts(null);

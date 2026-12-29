@@ -16,7 +16,7 @@ import { applyEvent, newSession, type DaemonClient } from "@imperium/client";
 import { isAttachedDaemon, wideningCaller } from "../../daemon/userCall";
 
 import { sessionOptions } from "../migrateProjects";
-import { errorMessage } from "../useFailures";
+import { errorMessage } from "../../shared/errorMessage.ts";
 import { notConnected, turnCaller, type SessionCtx } from "./context";
 
 /** A branch to follow: its id, the session it came from, and the history event it left at. */

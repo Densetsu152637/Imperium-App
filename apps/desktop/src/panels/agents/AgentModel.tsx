@@ -2,6 +2,7 @@
 // agent's row saying which model it runs on. Imports carry their extensions so the component
 // test can load this module (test/agentModel.test.ts).
 
+import { errorMessage } from "../../shared/errorMessage.ts";
 import type { LocalModelListResult, LocalModelRow, ModelListResult, ModelRow, SessionListResult } from "@imperium/protocol";
 import { Badge, Field, Select, type SelectOption } from "@imperium/ui";
 
@@ -78,7 +79,7 @@ export async function readAgentModels(call: Read, previous: AgentModels): Promis
     ] as const
   ).flatMap(([result, what]) =>
     result.status === "rejected"
-      ? [`Could not load ${what}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`]
+      ? [`Could not load ${what}: ${errorMessage(result.reason)}`]
       : [],
   );
   return { choices, failed: missing.join(". ") || null };

@@ -4,6 +4,7 @@
 // button's flow, as pure functions over an injected `call`, so tests drive them without a window
 // (test/localModels.test.ts).
 
+import { errorMessage } from "../shared/errorMessage.ts";
 import type {
   LocalModelListResult,
   LocalModelRow,
@@ -94,8 +95,6 @@ export function rescanMessage(result: Pick<ModelRescanResult, "found" | "added" 
   return `${parts.join(" · ")}.`;
 }
 
-const failure = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
 /**
  * Scans the model folders again through the daemon (`models.rescan`: a plain `models.local`
  * only reads the last scan, which is why the button used to do nothing), shows the progress
@@ -112,7 +111,7 @@ export async function runRescan(
     apply(result.listing);
     show({ kind: "done", message: rescanMessage(result) });
   } catch (error) {
-    show({ kind: "failed", message: `The rescan failed: ${failure(error)}` });
+    show({ kind: "failed", message: `The rescan failed: ${errorMessage(error)}` });
   }
 }
 

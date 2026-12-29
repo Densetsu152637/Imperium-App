@@ -1,25 +1,18 @@
 // The Models tab: a model-table row's endpoint, name and settings.
 
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { LocalModelConfig, TableModelConfig } from "@imperium/protocol";
-import { MAX_ALIAS_CHARS, MAX_CARD_CHARS, TIERS, type TableDraft } from "./modelConfigDrafts";
-import { rowEstimate, summaryLine } from "./modelMemory";
-import { groupedSettings, TABLE_GROUPS, TABLE_SETTINGS } from "./modelSettingsTable";
+import { TIERS, type TableDraft } from "./modelConfigDrafts.ts";
+import { rowEstimate, summaryLine } from "./modelMemory.ts";
+import { groupedSettings, settingFor, type TableKey, TABLE_GROUPS, TABLE_SETTINGS } from "./modelSettingsTable.ts";
 import { Notice } from "@imperium/ui";
-import { Select } from "../components/Select";
-import { GroupTable, SettingRow, MemoryTable, UseRow } from "./ConfigParts";
+import { Select } from "../components/Select.tsx";
+import { identityRows, SettingsTables, SettingRow, MemoryTable, UseRow } from "./ConfigParts.tsx";
 
-export function TableForm({
-  row,
-  draft,
-  local,
-  previewError,
-  modelOff,
-  on,
-  defaultChoice,
-  onChange,
-  onResetAll,
-}: {
+const groups = groupedSettings(TABLE_GROUPS, TABLE_SETTINGS);
+const spec = (key: TableKey) => settingFor(TABLE_SETTINGS, key);
+
+type TableFormProps = {
   row: TableModelConfig;
   draft: TableDraft;
   local: LocalModelConfig[];
@@ -30,13 +23,10 @@ export function TableForm({
   defaultChoice: ReactNode;
   onChange: (patch: Partial<TableDraft>) => void;
   onResetAll: () => void;
-}) {
+};
+
+function tableRows({ row, draft, modelOff, on, defaultChoice, onChange }: TableFormProps): Record<TableKey, ReactNode> {
   const eff = row.effective;
-  const spec = (key: string) => {
-    const found = TABLE_SETTINGS.find((setting) => setting.key === key);
-    if (!found) throw new Error(`no setting ${key}`);
-    return found;
-  };
   const priceField = (key: "input_usd_per_mtok" | "output_usd_per_mtok", hint?: string) => (
     <SettingRow key={key} spec={spec(key)} filled={draft[key] !== ""} onReset={() => onChange({ [key]: "" })} hint={hint}>
       <input
@@ -50,7 +40,7 @@ export function TableForm({
       />
     </SettingRow>
   );
-  const rows: Record<string, ReactNode> = {
+  return {
     enabled: (
       <UseRow
         key="enabled"
@@ -62,39 +52,12 @@ export function TableForm({
         defaultChoice={defaultChoice}
       />
     ),
-    alias: (
-      <SettingRow
-        key="alias"
-        spec={spec("alias")}
-        filled={draft.alias !== ""}
-        onReset={() => onChange({ alias: "" })}
-        hint={`Empty shows ${row.saved.alias === null && eff.alias ? "the configured alias" : "the id"} (${row.id}).`}
-      >
-        <input
-          className="field"
-          type="text"
-          aria-label={spec("alias").label}
-          value={draft.alias}
-          placeholder={(row.saved.alias === null ? eff.alias : null) ?? row.id}
-          maxLength={MAX_ALIAS_CHARS}
-          spellCheck={false}
-          onChange={(e) => onChange({ alias: e.target.value })}
-        />
-      </SettingRow>
-    ),
-    card: (
-      <SettingRow key="card" spec={spec("card")} filled={draft.card !== ""} onReset={() => onChange({ card: "" })}>
-        <textarea
-          className="field"
-          rows={4}
-          aria-label={spec("card").label}
-          value={draft.card}
-          maxLength={MAX_CARD_CHARS}
-          placeholder={(row.saved.card === null ? eff.card : null) ?? "Good at: coding, tool use. Notes: fast; weak at long documents."}
-          onChange={(e) => onChange({ card: e.target.value })}
-        />
-      </SettingRow>
-    ),
+    ...identityRows({
+      draft, onChange, alias: spec("alias"), card: spec("card"),
+      hint: `Empty shows ${row.saved.alias === null && eff.alias ? "the configured alias" : "the id"} (${row.id}).`,
+      aliasPlaceholder: (row.saved.alias === null ? eff.alias : null) ?? row.id,
+      cardPlaceholder: row.saved.card === null ? eff.card : null,
+    }),
     tier: (
       <SettingRow key="tier" spec={spec("tier")} filled={draft.tier !== ""} onReset={() => onChange({ tier: "" })}>
         <Select
@@ -134,6 +97,13 @@ export function TableForm({
     input_usd_per_mtok: priceField("input_usd_per_mtok", "Set both prices or neither."),
     output_usd_per_mtok: priceField("output_usd_per_mtok"),
   };
+}
+
+/** The configured endpoint, settings and estimate for one table model. */
+export function TableForm(props: TableFormProps) {
+  const { row, on, local, onResetAll, previewError } = props;
+  const rows = tableRows(props);
+  const eff = row.effective;
   const estimate = rowEstimate(row, local);
   return (
     <div className={`model-config${on ? "" : " model-off"}`}>
@@ -144,19 +114,7 @@ export function TableForm({
         {estimate.kind === "local" && <span className="muted">Runs locally: {summaryLine(estimate)}.</span>}
       </div>
       <MemoryTable estimate={estimate} updating={false} />
-      {groupedSettings(TABLE_GROUPS, TABLE_SETTINGS).map(({ group, settings }) => (
-        <GroupTable key={group.id} group={group}>
-          {settings.map((setting) => (
-            <Fragment key={setting.key}>{rows[setting.key]}</Fragment>
-          ))}
-        </GroupTable>
-      ))}
-      <div className="model-form-actions">
-        <button type="button" onClick={onResetAll}>
-          Reset model
-        </button>
-        {previewError && <Notice tone="danger">{previewError}</Notice>}
-      </div>
+      <SettingsTables groups={groups} rows={rows} onResetAll={onResetAll} previewError={previewError} />
     </div>
   );
 }

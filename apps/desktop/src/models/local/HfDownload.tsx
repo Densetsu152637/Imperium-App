@@ -2,6 +2,7 @@
 // name, its quantisation, and the progress of every download (started here, in the model browser,
 // or from the CLI). The model browser (models/browser) is where models are found and compared.
 
+import { errorMessage as message } from "../../shared/errorMessage.ts";
 import { Download, Search, X } from "lucide-react";
 import { useEffect, useState, type FormEvent, type RefObject } from "react";
 import type { DownloadJob, HfFilesResult, ModelDownloadsResult } from "@imperium/protocol";
@@ -16,8 +17,6 @@ import { shownJobs } from "../browser/browserModel";
 const GIB = 1024 ** 3;
 
 const gib = (bytes: number): string => `${(bytes / GIB).toFixed(1)} GiB`;
-
-const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** Whether a download would fit, in words: the hint never relies on colour. */
 function fitHint(fit: HfFilesResult["variants"][number]["fit"]): string {

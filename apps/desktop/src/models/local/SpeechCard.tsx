@@ -1,6 +1,7 @@
 // The speech group of the Local models page: the whisper.cpp server, its catalogue models (with
 // checksum and size before any download) and one row per voice server.
 
+import { errorMessage as message } from "../../shared/errorMessage.ts";
 import { useCallback, useEffect, useState } from "react";
 import type { DaemonClient } from "@imperium/client";
 import type { RuntimeWhisperResult } from "@imperium/protocol";
@@ -12,8 +13,6 @@ import { SpeechInstallCard } from "../../sessions/SpeechInstallCard";
 import { installSize, type NeedsInstall } from "../../sessions/speechInstall";
 
 const SERVER_NAMES: Record<string, string> = { speech: "Speech-to-text server", kokoro: "Kokoro speech server" };
-const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
 export function SpeechCard({ client }: { client: DaemonClient }) {
   const [status, setStatus] = useState<RuntimeWhisperResult | null>(null);
   const [asking, setAsking] = useState<NeedsInstall | null>(null);

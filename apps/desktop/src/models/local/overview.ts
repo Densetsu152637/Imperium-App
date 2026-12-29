@@ -2,6 +2,7 @@
 // are scanned and which one downloads go to, which models can be removed from disk, and the daemon
 // calls of Remove and Unload, as pure functions over an injected `call` (test/localModelsDialog.test.ts).
 
+import { errorMessage } from "../../shared/errorMessage.ts";
 import type {
   ConfigDescribeResult,
   LocalModelListResult,
@@ -190,6 +191,6 @@ export async function makeDefault(
     await calls.asUser<ModelUseResult>("models.use", { model: spec });
     return null;
   } catch (failure) {
-    return failure instanceof Error ? failure.message : String(failure);
+    return errorMessage(failure);
   }
 }

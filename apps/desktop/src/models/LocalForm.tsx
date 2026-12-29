@@ -1,30 +1,18 @@
 // The Local models tab: a model's runtime settings, memory and the use switch.
 
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { LocalModelConfig, ModelConfigResult } from "@imperium/protocol";
-import { EXTRA_ARGS_ON_SERVER, FLASH, MAX_ALIAS_CHARS, MAX_CARD_CHARS, type LocalDraft } from "./modelConfigDrafts";
-import { localEstimate, poolHint } from "./modelMemory";
-import { groupedSettings, LOCAL_GROUPS, LOCAL_SETTINGS } from "./modelSettingsTable";
+import { EXTRA_ARGS_ON_SERVER, FLASH, type LocalDraft } from "./modelConfigDrafts.ts";
+import { localEstimate, poolHint } from "./modelMemory.ts";
+import { groupedSettings, settingFor, type LocalKey, LOCAL_GROUPS, LOCAL_SETTINGS } from "./modelSettingsTable.ts";
 import { Notice } from "@imperium/ui";
-import { Select } from "../components/Select";
-import { GroupTable, SettingRow, MemoryTable, UseRow } from "./ConfigParts";
+import { Select } from "../components/Select.tsx";
+import { identityRows, SettingsTables, SettingRow, MemoryTable, UseRow } from "./ConfigParts.tsx";
 
-export function LocalForm({
-  model,
-  draftChoices,
-  draft,
-  defaults,
-  cacheTypes,
-  preview,
-  previewError,
-  updating,
-  server = false,
-  on,
-  onSwitch,
-  defaultChoice,
-  onChange,
-  onResetAll,
-}: {
+const groups = groupedSettings(LOCAL_GROUPS, LOCAL_SETTINGS);
+const spec = (key: LocalKey) => settingFor(LOCAL_SETTINGS, key);
+
+type LocalFormProps = {
   model: LocalModelConfig;
   /** Ids of the other installed llama.cpp models, the candidates for the draft. */
   draftChoices: string[];
@@ -42,17 +30,11 @@ export function LocalForm({
   defaultChoice: ReactNode;
   onChange: (patch: Partial<LocalDraft>) => void;
   onResetAll: () => void;
-}) {
-  // llama.cpp-only settings (cache types, layers, drafts) do not apply to vLLM or Cursus models.
+};
+
+function launchFields({ model, draft, onChange }: LocalFormProps) {
   const vllm = model.runtime !== "llamacpp";
-  const eff = model.effective;
-  const estimate = preview ?? model;
-  const spec = (key: string) => {
-    const found = LOCAL_SETTINGS.find((setting) => setting.key === key);
-    if (!found) throw new Error(`no setting ${key}`);
-    return found;
-  };
-  const noVllm = (key: string): string | undefined => (vllm && spec(key).llamacppOnly ? `Not used by ${model.runtime === "cursus" ? "Cursus" : "vLLM"} models.` : undefined);
+  const noVllm = (key: LocalKey): string | undefined => (vllm && spec(key).llamacppOnly ? `Not used by ${model.runtime === "cursus" ? "Cursus" : "vLLM"} models.` : undefined);
   const text = (key: keyof LocalDraft, placeholder: number | null, options: { disabled?: boolean; hint?: ReactNode } = {}) => {
     const setting = spec(key);
     return (
@@ -85,107 +67,88 @@ export function LocalForm({
       </SettingRow>
     );
   };
-  const draftOff = vllm || draft.draft_model.trim() === "";
-  /**
-   * Experts in RAM (`cpu_moe_layers`): default, Off, Auto or a number of layers, the number typed
-   * beside the choice. Only a mixture-of-experts llama.cpp model has experts to move.
-   */
-  const expertsRow = () => {
-    const setting = spec("cpu_moe_layers");
-    const dense = !vllm && model.expert_layers == null;
-    const mode = draft.cpu_moe_layers === "" || draft.cpu_moe_layers === "off" || draft.cpu_moe_layers === "auto" ? draft.cpu_moe_layers : "layers";
-    const inEffect = eff.cpu_moe_layers ?? "auto";
-    const resolved = (preview ?? model).cpu_moe_layers;
-    return (
-      <SettingRow
-        key="cpu_moe_layers"
-        spec={setting}
-        filled={draft.cpu_moe_layers !== ""}
-        onReset={() => onChange({ cpu_moe_layers: "" })}
-        unavailable={noVllm("cpu_moe_layers") ?? (dense ? "A dense model: it has no experts to keep in RAM." : undefined)}
-        hint={
-          dense || vllm
-            ? undefined
-            : `${model.expert_layers} layers have experts.${resolved != null ? ` With these settings the first ${resolved} keep theirs in RAM.` : ""}`
+  return { noVllm, text, select };
+}
+
+/** Only mixture-of-experts llama.cpp models have expert layers to move into RAM. */
+function expertsRow({ model, draft, preview, onChange }: LocalFormProps, unavailable?: string) {
+  const vllm = model.runtime !== "llamacpp";
+  const eff = model.effective;
+  const setting = spec("cpu_moe_layers");
+  const dense = !vllm && model.expert_layers == null;
+  const mode = draft.cpu_moe_layers === "" || draft.cpu_moe_layers === "off" || draft.cpu_moe_layers === "auto" ? draft.cpu_moe_layers : "layers";
+  const inEffect = eff.cpu_moe_layers ?? "auto";
+  const resolved = (preview ?? model).cpu_moe_layers;
+  return (
+    <SettingRow
+      key="cpu_moe_layers"
+      spec={setting}
+      filled={draft.cpu_moe_layers !== ""}
+      onReset={() => onChange({ cpu_moe_layers: "" })}
+      unavailable={unavailable ?? (dense ? "A dense model: it has no experts to keep in RAM." : undefined)}
+      hint={
+        dense || vllm
+          ? undefined
+          : `${model.expert_layers} layers have experts.${resolved != null ? ` With these settings the first ${resolved} keep theirs in RAM.` : ""}`
+      }
+    >
+      <Select
+        aria-label={setting.label}
+        className="setting-select"
+        value={mode}
+        disabled={vllm || dense}
+        onChange={(value) =>
+          onChange({ cpu_moe_layers: value === "layers" ? String(typeof inEffect === "number" && inEffect > 0 ? inEffect : (resolved ?? 1)) : value })
         }
-      >
-        <Select
-          aria-label={setting.label}
-          className="setting-select"
-          value={mode}
-          disabled={vllm || dense}
-          onChange={(value) =>
-            onChange({ cpu_moe_layers: value === "layers" ? String(typeof inEffect === "number" && inEffect > 0 ? inEffect : (resolved ?? 1)) : value })
-          }
-          options={[
-            { value: "", label: `default (${inEffect})` },
-            { value: "auto", label: "Auto", description: "The fewest that let the rest fit the GPU, moved as the pool changes" },
-            { value: "off", label: "Off", description: "Every expert on the GPU" },
-            { value: "layers", label: "A number of layers" },
-          ]}
-        />
-        {mode === "layers" && (
-          <input
-            className="field"
-            type="text"
-            inputMode="numeric"
-            aria-label={`${setting.label}: layers`}
-            value={draft.cpu_moe_layers}
-            disabled={vllm || dense}
-            onChange={(e) => onChange({ cpu_moe_layers: e.target.value })}
-          />
-        )}
-      </SettingRow>
-    );
-  };
-  const rows: Record<string, ReactNode> = {
-    enabled: <UseRow key="enabled" spec={spec("enabled")} on={on} onSwitch={onSwitch} defaultChoice={defaultChoice} />,
-    alias: (
-      <SettingRow
-        key="alias"
-        spec={spec("alias")}
-        filled={draft.alias !== ""}
-        onReset={() => onChange({ alias: "" })}
-        hint={`Empty shows the id (${model.id}).`}
-      >
+        options={[
+          { value: "", label: `default (${inEffect})` },
+          { value: "auto", label: "Auto", description: "The fewest that let the rest fit the GPU, moved as the pool changes" },
+          { value: "off", label: "Off", description: "Every expert on the GPU" },
+          { value: "layers", label: "A number of layers" },
+        ]}
+      />
+      {mode === "layers" && (
         <input
           className="field"
           type="text"
-          aria-label={spec("alias").label}
-          value={draft.alias}
-          placeholder={model.id}
-          maxLength={MAX_ALIAS_CHARS}
-          spellCheck={false}
-          onChange={(e) => onChange({ alias: e.target.value })}
+          inputMode="numeric"
+          aria-label={`${setting.label}: layers`}
+          value={draft.cpu_moe_layers}
+          disabled={vllm || dense}
+          onChange={(e) => onChange({ cpu_moe_layers: e.target.value })}
         />
-      </SettingRow>
-    ),
-    card: (
-      <SettingRow key="card" spec={spec("card")} filled={draft.card !== ""} onReset={() => onChange({ card: "" })}>
-        <textarea
-          className="field"
-          rows={4}
-          aria-label={spec("card").label}
-          value={draft.card}
-          maxLength={MAX_CARD_CHARS}
-          placeholder="Good at: coding, tool use. Notes: fast; weak at long documents."
-          onChange={(e) => onChange({ card: e.target.value })}
-        />
-        {model.metadata_card && (
-          <details className="model-card-metadata">
-            <summary>
-              From the model's metadata{" "}
-              {draft.card === "" && (
-                <button type="button" className="ghost reset" onClick={() => onChange({ card: model.metadata_card })}>
-                  copy into the card
-                </button>
-              )}
-            </summary>
-            <pre className="muted">{model.metadata_card}</pre>
-          </details>
-        )}
-      </SettingRow>
-    ),
+      )}
+    </SettingRow>
+  );
+}
+
+function localRows(props: LocalFormProps): Record<LocalKey, ReactNode> {
+  const { model, on, onSwitch, defaultChoice, onChange, draft, draftChoices, cacheTypes, defaults, server = false } = props;
+  const { noVllm, text, select } = launchFields(props);
+  const eff = model.effective;
+  const vllm = model.runtime !== "llamacpp";
+  const draftOff = vllm || draft.draft_model.trim() === "";
+  const draftOptions = { disabled: draftOff, hint: draftOff && !vllm ? "Needs a draft model." : undefined };
+  return {
+    enabled: <UseRow key="enabled" spec={spec("enabled")} on={on} onSwitch={onSwitch} defaultChoice={defaultChoice} />,
+    ...identityRows({
+      draft, onChange, alias: spec("alias"), card: spec("card"),
+      hint: `Empty shows the id (${model.id}).`,
+      aliasPlaceholder: model.id,
+      metadata: model.metadata_card && (
+        <details className="model-card-metadata">
+          <summary>
+            From the model's metadata{" "}
+            {draft.card === "" && (
+              <button type="button" className="ghost reset" onClick={() => onChange({ card: model.metadata_card })}>
+                copy into the card
+              </button>
+            )}
+          </summary>
+          <pre className="muted">{model.metadata_card}</pre>
+        </details>
+      ),
+    }),
     context: (
       <SettingRow key="context" spec={spec("context")} filled={draft.context !== ""} onReset={() => onChange({ context: "" })} hint="A number, or auto.">
         <input
@@ -210,7 +173,7 @@ export function LocalForm({
     cache_type_v: select("cache_type_v", cacheTypes, defaults.cache_type_v),
     flash_attn: select("flash_attn", FLASH, defaults.flash_attn),
     max_gpu_layers: text("max_gpu_layers", eff.max_gpu_layers),
-    cpu_moe_layers: expertsRow(),
+    cpu_moe_layers: expertsRow(props, noVllm("cpu_moe_layers")),
     draft_model: (
       <SettingRow
         key="draft_model"
@@ -236,9 +199,9 @@ export function LocalForm({
         </datalist>
       </SettingRow>
     ),
-    draft_max: text("draft_max", null, { disabled: draftOff, hint: draftOff && !vllm ? "Needs a draft model." : undefined }),
-    draft_min: text("draft_min", null, { disabled: draftOff, hint: draftOff && !vllm ? "Needs a draft model." : undefined }),
-    draft_gpu_layers: text("draft_gpu_layers", null, { disabled: draftOff, hint: draftOff && !vllm ? "Needs a draft model." : undefined }),
+    draft_max: text("draft_max", null, draftOptions),
+    draft_min: text("draft_min", null, draftOptions),
+    draft_gpu_layers: text("draft_gpu_layers", null, draftOptions),
     max_wait_s: text("max_wait_s", eff.max_wait_s),
     max_output_tokens: text("max_output_tokens", eff.max_output_tokens),
     extra_args: (
@@ -255,6 +218,14 @@ export function LocalForm({
       </SettingRow>
     ),
   };
+}
+
+/** The launch settings and live memory estimate for one local model. */
+export function LocalForm(props: LocalFormProps) {
+  const { model, preview, draft, server = false, on, updating, previewError, onResetAll } = props;
+  const rows = localRows(props);
+  const vllm = model.runtime !== "llamacpp";
+  const estimate = preview ?? model;
   return (
     <div className={`model-config${on ? "" : " model-off"}`}>
       <div className="model-summary">
@@ -285,19 +256,7 @@ export function LocalForm({
         )}
       </div>
       <MemoryTable estimate={localEstimate(estimate)} updating={updating} failed={previewError !== null} />
-      {groupedSettings(LOCAL_GROUPS, LOCAL_SETTINGS).map(({ group, settings }) => (
-        <GroupTable key={group.id} group={group}>
-          {settings.map((setting) => (
-            <Fragment key={setting.key}>{rows[setting.key]}</Fragment>
-          ))}
-        </GroupTable>
-      ))}
-      <div className="model-form-actions">
-        <button type="button" onClick={onResetAll}>
-          Reset model
-        </button>
-        {previewError && <Notice tone="danger">{previewError}</Notice>}
-      </div>
+      <SettingsTables groups={groups} rows={rows} onResetAll={onResetAll} previewError={previewError} />
     </div>
   );
 }

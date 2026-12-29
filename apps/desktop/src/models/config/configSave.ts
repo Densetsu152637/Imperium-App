@@ -1,12 +1,13 @@
 // Saving the model configuration: Save closes; Ctrl+S saves and keeps the dialog open.
 
+import { errorMessage as message } from "../../shared/errorMessage.ts";
 import { useEffect } from "react";
 import type { DaemonClient } from "@imperium/client";
 import type { ModelConfigResult, ModelSetConfigParams } from "@imperium/protocol";
 
 import { wideningCaller } from "../../daemon/userCall";
 import { EXTRA_ARGS_ON_SERVER } from "../modelConfigDrafts";
-import { message, type Availability, type ConfigState, type Edits } from "./configState";
+import type { Availability, ConfigState, Edits } from "./configState";
 
 /**
  * Saves the changed models. With `close`, closes the dialog after; without (Ctrl+S), keeps it
