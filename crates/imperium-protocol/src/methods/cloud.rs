@@ -1,5 +1,5 @@
 //! `cloud.*`: Imperium Cloud sign-in and sign-out, the account's status and usage, the local
-//! caps and the portal's top-up page.
+//! caps and the account dashboard at `/portal`.
 //!
 //! Who may call: `cloud.sign_in_start`, `cloud.sign_in_poll`, `cloud.sign_out`,
 //! `cloud.open_top_up` and a `cloud.set_limits` that raises any cap are answered only to the
@@ -283,20 +283,20 @@ wire_copy!(
     #[derive(Default)]
     #[serde(rename_all = "snake_case")]
     pub enum CloudPortalPage {
-        /// The checkout page that adds credit.
+        /// Legacy default selector for the account dashboard.
         #[default]
         TopUp,
-        /// The relay subscription.
+        /// Legacy subscription selector for the same dashboard.
         Subscribe,
-        /// The account: passkeys, sign out everywhere, deletion.
+        /// The account dashboard at `/portal`.
         Account,
     }
 );
 
 method!(
-    /// `cloud.open_top_up`: opens the portal's top-up (or subscription) page in the system browser.
-    /// Payment happens only there, on the processor's hosted page, after the user signs in to the
-    /// portal: no RPC buys anything.
+    /// `cloud.open_top_up` opens the account dashboard at `/portal` in the system browser.
+    /// The legacy `top_up` and `subscribe` selectors open the same dashboard as `account`.
+    /// The result reports whether the browser opened. No selector makes a purchase.
     pub CloudOpenTopUp("cloud.open_top_up"): CloudOpenTopUpParams => CloudOpenTopUpResult
 );
 

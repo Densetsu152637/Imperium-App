@@ -1,6 +1,6 @@
 //! Imperium Cloud on this computer: sign-in and sign-out, where the device key is kept, the
 //! account's status, usage and security notices, the local caps' record, and the portal's
-//! top-up page.
+//! account dashboard at `/portal`.
 //!
 //! - **Sign-in** ([`sign_in`]) is the OAuth authorization-code flow with PKCE `S256` and an RFC
 //!   8252 loopback redirect (the authorization page opens in the **system browser**, never the
