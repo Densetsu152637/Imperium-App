@@ -4,6 +4,7 @@
 import { useEffect } from "react";
 
 import { sessionTitle } from "@imperium/client";
+import { focusHomeWhenLost } from "@imperium/ui";
 
 import { isAttachedDaemon, userCaller, wideningCaller } from "../../daemon/userCall";
 import { environmentById } from "../../environments/byId";
@@ -199,7 +200,12 @@ export function EnvironmentDialog({ app }: DialogsProps) {
         setEnvironments((all) => all.filter((env) => env.id !== id));
         setEnvId((current) => (current === id ? null : current));
       }}
-      onClose={() => setEnvWindow(null)}
+      onClose={() => {
+        setEnvWindow(null);
+        // A resize can fold Projects while the dialog is open. Its menu button is still
+        // mounted but cannot take focus, so recover on the next frame if focus was lost.
+        focusHomeWhenLost(0);
+      }}
       onOpenSession={app.actions.selectSession}
       onOpenSettings={() => {
         setSettingsRequest({ section: "config:agents" });

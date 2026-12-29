@@ -101,8 +101,9 @@ fn pair_params(scopes: Vec<String>) -> Value {
 fn sentence(error: &PairingError) -> String {
     match error {
         PairingError::BadAddress => format!(
-            "The address in {PUBLIC_URL} is not one the phone app can use: write it as \
-             wss://<host> or wss://<host>:<port>, or empty it."
+            "The saved phone address ({PUBLIC_URL}) is invalid. In Settings > Self-hosting > \
+             Phone over your own network, clear 'Phone address for pairing' or enter \
+             wss://<host> or wss://<host>:<port>. Then try pairing again."
         ),
         PairingError::ListenerOff => "Turn on 'Use my devices away from home' on Devices, or, to \
              pair over your own network, set phone.bind, restart Imperium Core, then try again."
@@ -316,6 +317,8 @@ mod tests {
         ]
         .map(|(answer, address, names)| (answer_link(answer, address, NOW).unwrap_err(), names));
         let bad = saved_address(Some(&format!("ws://{}", "5e".repeat(32)))).unwrap_err();
+        assert!(bad.contains("Self-hosting"), "{bad}");
+        assert!(bad.contains("clear 'Phone address for pairing'"), "{bad}");
         for (error, names) in errors.into_iter().chain([(bad, "phone.public_url")]) {
             assert!(error.contains(names), "{names}: {error}");
             for secret in ["5e5e5e", "40718253", "imperium-pair:"] {

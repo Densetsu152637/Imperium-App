@@ -35,6 +35,7 @@ Success criteria
 Edge and error branches
 | Step | Condition | Expected result and recovery |
 | 4 | Code expired / wrong 5 times | Pairing refused; run `imperium phone pair` again |
+| 4b | Invalid saved phone address, even with away access on | No code. Follow the message to Settings > Self-hosting > Phone over your own network. Clear "Phone address for pairing" or correct it, then retry on Devices |
 | 4b | Listener off, no TLS, or no address a phone can reach | No code; the panel names the setting to change: `phone.bind`, `phone.allow_lan` or `phone.public_url` |
 | 4b | Window attached to another daemon or a server | No panel: the row gives the `imperium phone pair` command |
 | 4 | `--remote` over SSH | Refused: pairing needs a local session |
@@ -52,8 +53,11 @@ Accessibility per step
 Variants
 
 - 560px for the Settings page; light/dark.
+- At step 4b, try 320 px with forced colours. The QR modules stay black on white. Both the code and the pairing link field fit within the window, and the expiry is announced.
 
 What changed
+
+- 2026-12-29 UX1: added a narrow forced-colour check and the invalid address recovery steps for step 4b. Not yet walked.
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked. Gap G-3 recorded (no pairing or device list in the desktop UI).
 - 2026-12-22 CLOSE-1: step 1, the settings table and a branch cover `phone.public_url` and `phone pair --qr`. Not walked.

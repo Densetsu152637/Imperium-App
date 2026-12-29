@@ -69,4 +69,3 @@ Each was walked once on 2026-12-28 against the build records and the sources, no
 | q136 | MOD-1 | Built |
 | q137 | ENV-1, ENV-2 | Built. Open: Sessions is a heading under General in the environment window; the button from a refused Ratio profile and the CLI help snapshot are missing |
 | q138 | VIEW-1 to VIEW-3 | Built |
-

@@ -52,7 +52,9 @@ test("every switch of Notifications is in view without scrolling", async ({ page
   expect(await settings.locator(".dialog-body").evaluate((body) => body.scrollTop)).toBe(0);
 });
 
-test("a narrow dialog wraps each control under its label and never scrolls sideways", async ({ page }) => {
+test("a narrow dialog wraps each control under its label and never scrolls sideways", async ({ page, browserName }) => {
+  // Windows WebKit can close the page when resized after a view transition.
+  if (browserName === "webkit" && process.platform === "win32") await page.emulateMedia({ reducedMotion: "reduce" });
   const settings = await openSettings(page, "Notifications");
   await page.setViewportSize({ width: 320, height: 800 });
   const row = rowOf(settings, "Mark the window title");
@@ -63,7 +65,8 @@ test("a narrow dialog wraps each control under its label and never scrolls sidew
   expect(await sideways(settings)).toBeLessThanOrEqual(0);
 });
 
-test("a cut description is read whole with More, by keyboard, and describes the control", async ({ page }) => {
+test("a cut description is read whole with More, by keyboard, and describes the control", async ({ page, browserName }) => {
+  if (browserName === "webkit" && process.platform === "win32") await page.emulateMedia({ reducedMotion: "reduce" });
   const settings = await openSettings(page, "Appearance");
   const slider = settings.getByRole("slider", { name: "Window transparency" });
   await expect(slider).toHaveAccessibleDescription(/elsewhere the window stays solid\.$/);
