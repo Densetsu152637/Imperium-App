@@ -408,7 +408,7 @@ The imperium-designated session working folder is for some reason outside of the
             "    Changes:\n",
         ] {
             let message = format!("{lead}{list}");
-            assert_eq!(words(&message), [message]);
+            assert_eq!(words(&message), [message.trim()]);
         }
         for label in ["No action needed:", "Examples:", "Do not implement these:"] {
             let message =
