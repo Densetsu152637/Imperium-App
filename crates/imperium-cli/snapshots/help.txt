@@ -9244,6 +9244,7 @@ Commands:
   status  Show the computers this one sends work to: whether each is connected, and what it reports
   revoke  Take back a pairing: both directions, or the one named with --right
   worker  Worker mode: whether this computer answers the paired ones that may send it work
+  relay   Pooling through the relay: whether paired computers reach each other when they are not on one network
 
 ===== imperium help pool pair =====
 Without a code: show one, on the computer that will take work, and wait for it to be used. With the code: enter it, on the computer that will send work
@@ -9301,6 +9302,31 @@ Usage: imperium help pool worker resume
 Show whether worker mode is on and whether this computer takes work now
 
 Usage: imperium help pool worker status
+
+===== imperium help pool relay =====
+Pooling through the relay: whether paired computers reach each other when they are not on one network
+
+Usage: imperium help pool relay [COMMAND]
+
+Commands:
+  on      Let this computer pool through the relay. Off until you run this
+  off     Stop: relayed channels close at once and the local network keeps working
+  status  Show whether pooling through the relay is on
+
+===== imperium help pool relay on =====
+Let this computer pool through the relay. Off until you run this
+
+Usage: imperium help pool relay on
+
+===== imperium help pool relay off =====
+Stop: relayed channels close at once and the local network keeps working
+
+Usage: imperium help pool relay off
+
+===== imperium help pool relay status =====
+Show whether pooling through the relay is on
+
+Usage: imperium help pool relay status
 
 ===== imperium help cloud =====
 Imperium Cloud: one key and one prepaid balance for hosted models (optional)
