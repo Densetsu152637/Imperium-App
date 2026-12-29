@@ -565,7 +565,12 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
     )
     .unwrap();
     let mut events = session.subscribe();
-    session.send("go".into()).unwrap();
+    if case.open_requests {
+        // Only a typed turn offers the user's open requests to the root agent.
+        session.send_typed("go".into()).unwrap();
+    } else {
+        session.send("go".into()).unwrap();
+    }
     let mut seen = Seen::default();
     loop {
         let event = tokio::time::timeout(Duration::from_secs(30), events.recv())

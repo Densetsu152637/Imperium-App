@@ -781,11 +781,18 @@ async fn windows_shell_choice_ignores_comspec_and_path() {
         let legacy =
             shell.program == windows.join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
         assert!(installed || legacy, "{shell:?}");
-        // The runner has PowerShell 7 installed.
-        assert!(
-            shell.program.ends_with("pwsh.exe"),
-            "the installed pwsh.exe is found: {shell:?}"
-        );
+        // Exercise discovery even on hosts with only Windows PowerShell.
+        if program_files.join(r"PowerShell\7\pwsh.exe").is_file()
+            || sources.app_paths_pwsh.is_some()
+        {
+            assert!(installed, "the installed pwsh.exe is found: {shell:?}");
+        }
+        let installation = tempfile::tempdir().unwrap();
+        let version = installation.path().join(r"PowerShell\7");
+        std::fs::create_dir_all(&version).unwrap();
+        let expected = program(&version, "pwsh.exe");
+        sources.program_files = Some(installation.path().to_owned());
+        assert_eq!(resolve_shell(&sources).unwrap().program, expected);
         // Without PowerShell 7, Windows PowerShell.
         let legacy_only = ShellSources {
             program_files: None,
