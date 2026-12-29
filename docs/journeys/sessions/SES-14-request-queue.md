@@ -13,6 +13,32 @@ The desktop app is connected to Imperium Core, "Request queue" (Settings, Sessio
 | 7 | Add one | Type in "Add a request", Enter | It is listed as open. |
 | 8 | Look from elsewhere | Switch to another session | The row of the one with open requests says how many, such as "2 open". |
 
+## Plain lists under headings
+
+Repeat steps 1 and 2 in a fresh session with this message. Expect five requests, two under
+"Models:" and three under "Session:". Each request keeps its heading. The opening line gives
+context to all five. The example prompt stays with the report about auto mode.
+
+~~~text
+A few improvements:
+
+Models:
+
+Show download sizes
+Add a pause button
+
+Session:
+
+Keep my draft
+Auto mode still asks for approval:
+Allow run node check.js?
+Show the working folder
+~~~
+
+Use at least two short headings ending in a colon, with a blank line between sections.
+Put each request on its own line and indent any continuation. Bullets and numbering also
+work for a single list.
+
 ## Error cases
 
 - A change the daemon refuses is shown as an alert and nothing changes.
@@ -27,3 +53,5 @@ its own and wraps long words, down to a 400 px window. With the setting off, not
 ## What changed
 
 The request queue is new. The session list counts a session's open requests.
+
+2026-12-29. Steps 1 and 2 now cover lists without bullets under multiple headings.

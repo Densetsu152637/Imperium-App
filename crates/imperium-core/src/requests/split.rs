@@ -23,7 +23,7 @@ pub(super) fn split(message: &str) -> Vec<(String, Option<String>)> {
     let is_point =
         |at: usize| outside[at] && Some(indent(lines[at])) == top && marked(lines[at]).is_some();
     if (0..lines.len()).filter(|at| is_point(*at)).count() < 2 {
-        return vec![(whole.to_string(), None)];
+        return sections(&lines, &outside).unwrap_or_else(|| vec![(whole.to_string(), None)]);
     }
     let top = top.unwrap_or_default();
     let mut points: Vec<String> = Vec::new();
@@ -71,6 +71,83 @@ pub(super) fn split(message: &str) -> Vec<(String, Option<String>)> {
             None => body,
         });
     }
+    with_context(points, &around)
+}
+
+/// Plain lines need a stronger signal than a single heading above wrapped prose.
+/// Require two populated sections, separated by blank lines. A heading directly
+/// followed by another heading introduces the whole list.
+fn sections(lines: &[&str], outside: &[bool]) -> Option<Vec<(String, Option<String>)>> {
+    let heading = |i: usize| {
+        let line = lines[i].trim_end();
+        outside[i]
+            && indent(line) == 0
+            && line.ends_with(':')
+            && marked(line).is_none()
+            && line.chars().count() <= 60
+            && line.chars().any(char::is_alphabetic)
+    };
+    // Keep introductory paragraphs and any consecutive titles in shared context.
+    let mut content = (0..lines.len())
+        .filter(|&i| !lines[i].trim().is_empty())
+        .peekable();
+    let start = loop {
+        let i = content.next()?;
+        if outside[i] && marked(lines[i]).is_some() {
+            return None;
+        }
+        if heading(i)
+            && (i == 0 || lines[i - 1].trim().is_empty())
+            && content.peek().is_some_and(|&next| !heading(next))
+        {
+            break i;
+        }
+    };
+    let mut title = lines[start].trim_end();
+    let mut count = 0;
+    let mut points: Vec<String> = Vec::new();
+    let mut populated = false;
+    for i in start + 1..lines.len() {
+        let line = lines[i].trim_end();
+        if outside[i] && line.is_empty() {
+            continue;
+        }
+        if heading(i) && lines[i - 1].trim().is_empty() {
+            if !populated {
+                return None;
+            }
+            title = line;
+            populated = false;
+        } else if !outside[i] || indent(line) > 0 || is_example(line) {
+            if !populated {
+                return None;
+            }
+            let point = points.last_mut()?;
+            point.push('\n');
+            point.push_str(lines[i]);
+        } else {
+            if marked(line).is_some() {
+                return None;
+            }
+            if !populated {
+                count += 1;
+                populated = true;
+            }
+            points.push(format!("{title}\n{line}"));
+        }
+    }
+    if count < 2 || !populated {
+        return None;
+    }
+    Some(with_context(points, &lines[..start]))
+}
+
+fn is_example(line: &str) -> bool {
+    (line.starts_with("Allow run ") && line.ends_with('?'))
+        || (line.starts_with("unpacking ") && line.contains(": failed to unpack"))
+}
+
+fn with_context(points: Vec<String>, around: &[&str]) -> Vec<(String, Option<String>)> {
     let around = around.join("\n");
     let around = around.trim();
     let context = (!around.is_empty()).then(|| {
@@ -216,6 +293,79 @@ mod tests {
         ] {
             assert_eq!(words(message), want, "{name}");
         }
+    }
+
+    #[test]
+    fn plain_sections_keep_examples_with_the_issue_they_illustrate() {
+        let introduction = "Check what has already been completed and finish the remaining work in this list:\n\n\
+            Keep these tasks as separate user requests. Apply them to the desktop app too.\n\n\
+            A few improvements:";
+        let message = format!(
+            r"{introduction}
+
+local models modal:
+
+show the model size
+download fails
+unpacking C:\cache\model.zip: failed to unpack runtime.exe
+
+settings modal:
+
+I do not see the light blue palette in appearance
+There should not be different options for dark and light palettes
+update channel exists twice in the same section
+
+environment config modal:
+
+cannot select a ratio profile or code mode
+
+session:
+
+got this errors for auto mode where it should automatically succeed:
+Allow run node check.js?
+Allow run node report.js?
+The imperium-designated session working folder is for some reason outside of the sessions default working folder"
+        );
+        let items = split(&message);
+        assert_eq!(
+            items.iter().map(|item| item.0.as_str()).collect::<Vec<_>>(),
+            [
+                "local models modal:\nshow the model size",
+                "local models modal:\ndownload fails\nunpacking C:\\cache\\model.zip: failed to unpack runtime.exe",
+                "settings modal:\nI do not see the light blue palette in appearance",
+                "settings modal:\nThere should not be different options for dark and light palettes",
+                "settings modal:\nupdate channel exists twice in the same section",
+                "environment config modal:\ncannot select a ratio profile or code mode",
+                "session:\ngot this errors for auto mode where it should automatically succeed:\nAllow run node check.js?\nAllow run node report.js?",
+                "session:\nThe imperium-designated session working folder is for some reason outside of the sessions default working folder",
+            ]
+        );
+        assert!(
+            items
+                .iter()
+                .all(|item| item.1.as_deref() == Some(introduction))
+        );
+    }
+
+    #[test]
+    fn plain_sections_ignore_wrapped_prose_and_protected_text() {
+        for message in [
+            "Please check:\nthis long description\nthat wraps to another line.",
+            "Models:\nshow size\n\n~~~\nSession:\ncopy\npaste\n~~~",
+            "Models:\nshow size\n\n> Session:\n> copy\n> paste",
+            "Models:\nshow size\n\n<pasted_content>\nSession:\ncopy\npaste\n</pasted_content>",
+            "Models:\nshow size\n\n    Session:\n    copy\n    paste",
+        ] {
+            assert_eq!(words(message), [message]);
+        }
+        assert_eq!(
+            words("Models:\nsize\n  in GB\n\nSession:\ncopy\n> example\npaste"),
+            [
+                "Models:\nsize\n  in GB",
+                "Session:\ncopy\n> example",
+                "Session:\npaste"
+            ]
+        );
     }
 
     #[test]
