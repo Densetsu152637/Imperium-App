@@ -1,5 +1,6 @@
 // The Agents section's list: one row per agent with its badges, Edit and Delete.
 
+import { useMemo } from "react";
 import { Bot, Pencil, Plus, Trash } from "lucide-react";
 import type { EnvironmentAgent, PersistentAgentStatus } from "@imperium/protocol";
 
@@ -8,7 +9,7 @@ import { IconButton } from "../../components/IconButton.tsx";
 import { Row } from "../../components/SettingsRow.tsx";
 import { describePermissions, suggestionsLabel } from "../../sessions/agents.ts";
 import { agentDraftOf } from "../../sessions/agentForm.ts";
-import { type AgentModels, AgentModelBadge } from "./AgentModel.tsx";
+import { type AgentModels, AgentModelBadge, agentModelLabels } from "./AgentModel.tsx";
 import type { Draft } from "./agentHooks.ts";
 import { AgentStatusDisplay } from "./AgentStatusDisplay.tsx";
 
@@ -16,6 +17,7 @@ import { AgentStatusDisplay } from "./AgentStatusDisplay.tsx";
 interface AgentRowProps {
   agent: EnvironmentAgent;
   models: AgentModels;
+  labelOf?: (spec: string) => string;
   suggestions: number;
   deleting: boolean;
   busy: boolean;
@@ -29,7 +31,7 @@ interface AgentRowProps {
 }
 
 /** One agent's row: name, role, badges, and its edit and delete tools (or the delete question). */
-export function AgentRow({ agent, models, suggestions, deleting, busy, disabled, onDeleting, onRemove, onEdit, status, onShow, onOpenSession }: AgentRowProps) {
+export function AgentRow({ agent, models, labelOf, suggestions, deleting, busy, disabled, onDeleting, onRemove, onEdit, status, onShow, onOpenSession }: AgentRowProps) {
   return (
     <li className="environment-list-row">
       <Tooltip text={`Open ${agent.name}'s page`}>
@@ -46,7 +48,7 @@ export function AgentRow({ agent, models, suggestions, deleting, busy, disabled,
       <span className="muted agent-role" title={agent.role}>
         {agent.role || "No role set"}
       </span>
-      <AgentModelBadge agent={agent} choices={models} />
+      <AgentModelBadge agent={agent} choices={models} labelOf={labelOf} />
       {describePermissions(agent.permissions) && (
         <>
           <Badge>{describePermissions(agent.permissions)}</Badge>
@@ -133,6 +135,7 @@ interface AgentListProps {
 
 /** The agents of the environment, with Add agent above. */
 export function AgentList({ agents, models, suggestions, deleting, busy, disabled, error, notice, onDeleting, onRemove, onOpen, statusOf, onShow, onOpenSession }: AgentListProps) {
+  const labelOf = useMemo(() => agentModelLabels(models), [models]);
   return (
     <>
       <Row
@@ -157,6 +160,7 @@ export function AgentList({ agents, models, suggestions, deleting, busy, disable
               key={agent.id}
               agent={agent}
               models={models}
+              labelOf={labelOf}
               suggestions={suggestions[agent.id] ?? 0}
               deleting={deleting === agent.id}
               busy={busy}

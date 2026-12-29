@@ -6,7 +6,7 @@ import type { LocalModelListResult, LocalModelRow, ModelListResult, ModelRow, Se
 import { Badge, Field, Select, type SelectOption } from "@imperium/ui";
 
 import type { ModelMarks } from "../../models/modelPrefs.ts";
-import { localSpec, modelOptions } from "../../models/modelOptions.ts";
+import { currentOption, localSpec, modelOptions } from "../../models/modelOptions.ts";
 
 /** The models the Agents section chooses from, and what its agents' sessions run on. */
 export type AgentModels = {
@@ -31,12 +31,20 @@ export function agentModelSpec({ models, local }: AgentModels, name: string | nu
   return found ? localSpec(found) : name;
 }
 
-const labelOf = (choices: AgentModels, spec: string): string =>
-  modelOptions(choices.models, choices.local, spec, undefined, true).find((option) => option.value === spec)?.label ?? spec;
+/** Resolve badges against the same unmarked options once per list, retaining the first alias. */
+export function agentModelLabels({ models, local }: AgentModels): (spec: string) => string {
+  const labels = new Map<string, string>();
+  for (const { value, label } of modelOptions(models, local, null)) {
+    if (!labels.has(value)) labels.set(value, label);
+  }
+  return (spec) => labels.get(spec) ?? currentOption(models, local, spec)?.label ?? spec;
+}
 
-const defaultLabel = (choices: AgentModels): string => {
+const defaultLabel = (choices: AgentModels, labelOf?: (spec: string) => string): string => {
   const spec = agentModelSpec(choices, choices.defaultModel);
-  return spec ? `Default model (${labelOf(choices, spec)})` : "Default model";
+  if (!spec) return "Default model";
+  const resolve = labelOf ?? agentModelLabels(choices);
+  return `Default model (${resolve(spec)})`;
 };
 
 type Read = <T>(method: string) => Promise<T>;
@@ -107,14 +115,14 @@ type RowAgent = { model?: string; session_id: string | null; start_error?: strin
  * The model an agent runs on, for its row: what a running agent's session is on (it may have
  * been switched in the session footer), else the agent's own choice, else the default.
  */
-export function effectiveModelLabel(choices: AgentModels, agent: RowAgent): string {
+export function effectiveModelLabel(choices: AgentModels, agent: RowAgent, labelOf = agentModelLabels(choices)): string {
   const chosen = agentModelSpec(choices, agent.model);
   const running = agent.session_id && !agent.start_error ? choices.sessionModels[agent.session_id] : undefined;
   // Without a choice of its own, running the default still reads as the default.
   if (running && (chosen || running !== agentModelSpec(choices, choices.defaultModel))) {
-    return labelOf(choices, running);
+    return labelOf(running);
   }
-  return chosen ? labelOf(choices, chosen) : defaultLabel(choices);
+  return chosen ? labelOf(chosen) : defaultLabel(choices, labelOf);
 }
 
 /** The form's model field. */
@@ -142,6 +150,6 @@ export function AgentModelField({
 }
 
 /** The badge on an agent's row. */
-export function AgentModelBadge({ agent, choices }: { agent: RowAgent; choices: AgentModels }) {
-  return <Badge title="The model this agent runs on">{effectiveModelLabel(choices, agent)}</Badge>;
+export function AgentModelBadge({ agent, choices, labelOf }: { agent: RowAgent; choices: AgentModels; labelOf?: (spec: string) => string }) {
+  return <Badge title="The model this agent runs on">{effectiveModelLabel(choices, agent, labelOf)}</Badge>;
 }
