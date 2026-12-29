@@ -212,21 +212,14 @@ impl Agent {
     /// turns left carries the labels the conversation holds: a secret an earlier turn read keeps
     /// the whole conversation from a hosted model.
     fn ratio_history(&self) -> RatioHistory {
-        let (mut system, mut system_spans) = match self.messages.first() {
+        let (mut system, system_spans) = match self.messages.first() {
             Some(ChatMessage::System { content }) => (
                 content.clone(),
                 self.spans.get(&0).cloned().unwrap_or_default(),
             ),
             _ => (String::new(), Vec::new()),
         };
-        let guidance =
-            crate::coauthors::guidance(self.shared.harness.commit_coauthors, &self.model.model);
-        append_ratio_context(
-            &mut system,
-            &mut system_spans,
-            self.framed_context(),
-            &guidance,
-        );
+        append_ratio_context(&mut system, self.framed_context());
         let labels = ::ratio::Labels::from_bits(self.labelled);
         let mut messages = Vec::new();
         let mut spans = HashMap::new();
@@ -619,22 +612,11 @@ impl Agent {
     }
 }
 
-/// A model switch can already have refreshed the tool paragraph with Git guidance.
-/// Check the original tail before framed context hides it or supplies its own match.
-fn append_ratio_context(
-    system: &mut String,
-    spans: &mut crate::breakdown::Spans,
-    framed: Option<String>,
-    guidance: &str,
-) {
-    let has_guidance = system.ends_with(guidance);
+/// Append after the text the spans cover, so none of them moves.
+fn append_ratio_context(system: &mut String, framed: Option<String>) {
     if let Some(block) = framed {
         system.push_str(crate::breakdown::PART_SEPARATOR);
         system.push_str(&block);
-    }
-    if !has_guidance {
-        let fixed = system.len();
-        retail(system, spans, fixed, &[guidance]);
     }
 }
 
@@ -698,30 +680,33 @@ mod tests {
         let mode = imperium_config::CommitCoauthors::Models;
         let old = crate::coauthors::guidance(mode, "qwen4");
         let current = crate::coauthors::guidance(mode, "claude-haiku-5-5");
-        let mut system = String::from("base");
-        let fixed = system.len();
-        let mut spans = Vec::new();
-        // Model selection replaces the loader paragraph in the native system tail.
-        for guidance in [&old, &current] {
-            retail(
-                &mut system,
-                &mut spans,
-                fixed,
-                &[&format!("tools\n\n{guidance}")],
-            );
-        }
-        append_ratio_context(
+        let (mut system, mut spans) = crate::breakdown::join_parts(vec![
+            (Category::SystemBase, "base".into()),
+            (Category::SystemCitations, "provider rules".into()),
+        ]);
+        let mut fixed = system.len();
+        super::super::prompt::set_commit_guidance(&mut system, &mut spans, &mut fixed, None, &old);
+        assert!(system.ends_with("provider rules"));
+        retail(&mut system, &mut spans, fixed, &["loader"]);
+        super::super::prompt::set_commit_guidance(
             &mut system,
             &mut spans,
-            Some("<context>notes</context>".into()),
+            &mut fixed,
+            Some(&old),
             &current,
         );
+        assert_eq!(&system[spans[2].1.clone()], "loader");
+        retail(&mut system, &mut spans, fixed, &["new loader"]);
+        assert!(system.ends_with("provider rules\n\nnew loader"));
+        append_ratio_context(&mut system, Some("<context>notes</context>".into()));
 
         assert_eq!(system.matches(current.as_str()).count(), 1);
         assert!(!system.contains(&old));
         assert!(system.ends_with("<context>notes</context>"));
-        assert_eq!(spans.len(), 1);
-        assert_eq!(&system[spans[0].1.clone()], format!("tools\n\n{current}"));
+        assert_eq!(spans.len(), 3);
+        assert_eq!(&system[spans[0].1.clone()], format!("base\n\n{current}"));
+        assert_eq!(&system[spans[1].1.clone()], "provider rules");
+        assert_eq!(&system[spans[2].1.clone()], "new loader");
     }
 
     fn model(spec: &str) -> ResolvedModel {
