@@ -48,6 +48,10 @@ expect() {
   echo "ok: $what: $got"
 }
 
+expect "lint covered the only active OS" pass true false false success output:clippy=false output:lint_first=true clippy=skipped
+expect "Linux lint cannot skip in place of clippy" fail true false false success output:clippy=false output:lint_first=true clippy=skipped lint=skipped
+expect "required Windows clippy cannot skip" fail true false false success output:clippy=true clippy=skipped
+
 # A leg that never gets a runner leaves the whole needed job `abandoned`, continue-on-error or not: the
 # gate then judges the run's job list, Linux and Windows legs only.
 legs() { # legs <windows leg conclusion, or none>

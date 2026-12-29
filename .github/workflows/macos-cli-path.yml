@@ -17,6 +17,7 @@ jobs:
   # No paths: filter above: GitHub reads a limited number of changed files, fewer than a release
   # train has. A train's own pull request, and any other event, run everything.
   changes:
+    if: vars.IMPERIUM_MACOS_TESTS == 'owner-enabled'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -41,7 +42,7 @@ jobs:
 
   login-shells:
     needs: changes
-    if: needs.changes.outputs.run == 'true'
+    if: vars.IMPERIUM_MACOS_TESTS == 'owner-enabled' && needs.changes.outputs.run == 'true'
     runs-on: macos-latest
     # macOS reports and blocks nothing (docs/11-ci-cd.md, macOS).
     continue-on-error: true

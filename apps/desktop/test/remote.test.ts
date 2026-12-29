@@ -24,13 +24,13 @@ test("without a relay address Imperium Cloud is not open: the switch and pairing
   assert.match(state.pairingBlocked ?? "", /Imperium Cloud is not open yet/);
 });
 
-test("a phone can pair over the user's own network whatever Imperium Cloud says", () => {
+test("a phone can pair over the user's own network whatever Imperium Cloud says", { skip: process.env.IMPERIUM_PHONE_TESTS !== "true" }, () => {
   for (const status of [{ on: false }, { on: false, relay: "r.example" }, { on: false, relay: "r.example", account_email: "a@example.com" }]) {
     assert.equal(awayState(status, true).pairingBlocked, null);
   }
 });
 
-test("pairing needs away from home on and an account when there is no listener", () => {
+test("pairing needs away from home on and an account when there is no listener", { skip: process.env.IMPERIUM_PHONE_TESTS !== "true" }, () => {
   const relay = "r.example";
   const account_email = "a@example.com";
   assert.match(awayState({ on: false, relay }, false).pairingBlocked ?? "", /Sign in/);

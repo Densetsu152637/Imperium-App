@@ -93,11 +93,10 @@ jobs:
           SHA: ${{ needs.prepare.outputs.sha }}
         run: bash scripts/ci/ci-os-status.sh "$SHA" windows
 
-  # macOS experimental builds paused (owner, 2026-12-16): macOS ships from main only. Set the repository
-  # variable MACOS_EXPERIMENTAL_BUILDS=true to turn them back on.
+  # Experimental bundles require both the owner test opt-in and the experimental build switch.
   verdict-macos:
     needs: prepare
-    if: needs.prepare.outputs.docs_only != 'true' && vars.MACOS_EXPERIMENTAL_BUILDS == 'true'
+    if: needs.prepare.outputs.docs_only != 'true' && vars.IMPERIUM_MACOS_TESTS == 'owner-enabled' && vars.MACOS_EXPERIMENTAL_BUILDS == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 170
     permissions:
@@ -234,8 +233,8 @@ jobs:
   # Intel Macs on the experimental channel stay on their last experimental build.
   build-macos:
     needs: [prepare, verdict-macos]
-    # macOS experimental builds paused (owner, 2026-12-16): macOS ships from main only. Set the repository variable MACOS_EXPERIMENTAL_BUILDS=true to turn them back on.
-    if: ${{ vars.MACOS_EXPERIMENTAL_BUILDS == 'true' && needs.verdict-macos.outputs.passed == 'true' }}
+    # Keep the same conditions as verdict-macos.
+    if: ${{ vars.IMPERIUM_MACOS_TESTS == 'owner-enabled' && vars.MACOS_EXPERIMENTAL_BUILDS == 'true' && needs.verdict-macos.outputs.passed == 'true' }}
     uses: ./.github/workflows/build.yml
     with:
       channel: experimental
@@ -368,5 +367,5 @@ jobs:
           PUBLISH_LINUX: ${{ needs.publish-linux.result }}
           PUBLISH_WINDOWS: ${{ needs.publish-windows.result }}
           PUBLISH_MACOS: ${{ needs.publish-macos.result }}
-          PAUSED_MACOS: ${{ vars.MACOS_EXPERIMENTAL_BUILDS != 'true' }}
+          PAUSED_MACOS: ${{ vars.IMPERIUM_MACOS_TESTS != 'owner-enabled' || vars.MACOS_EXPERIMENTAL_BUILDS != 'true' }}
         run: bash scripts/ci/experimental-report.sh

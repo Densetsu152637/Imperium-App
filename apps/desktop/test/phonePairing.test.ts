@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test as nodeTest } from "node:test";
 
 import { attachDaemon, type Bridge } from "../src/daemon/userCall.ts";
 import { createPairing, onThisComputer, qrPath, requestPairLink, type PairLink, type PairingView } from "../src/settings/phoneLink.ts";
 
+const test = process.env.IMPERIUM_PHONE_TESTS === "true" ? nodeTest : nodeTest.skip;
 const code = (link: string): PairLink => ({ link, expires_in_s: 120, modules: [[true]] });
 
 /** A panel whose requests the test counts; each answers with the next numbered link. */

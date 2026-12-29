@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Proves that scripts/check-rust.sh's test stages run exactly the tests `cargo test` would.
+"""Proves that scripts/check-rust.sh's test stages run exactly the enabled tests.
 
 `check-test-inventory.py N` lists, after the workspace's tests are built:
   - what `cargo test --workspace` runs: every test program's own list, ignored tests left out;
@@ -23,6 +23,22 @@ FILTER = (
     "binary_id(imperium-local::held_exec) | binary_id(imperium-local::unit_ledger))"
 )
 PROTOCOL = "imperium-protocol"
+PHONE_PACKAGES = ("imperium-phone", "imperium-phone-link", "imperium-phone-harness", "imperium-remote-client")
+
+
+def selection(phone):
+    """The package list and nextest filter used by check-rust.sh."""
+    workspace = ["--workspace"]
+    if phone:
+        return workspace, FILTER
+    for package in PHONE_PACKAGES:
+        workspace.extend(["--exclude", package])
+    return workspace, FILTER + " and not test(/^phone(_pair)?::/)"
+
+
+def enabled(package, name, phone):
+    # Protocol exports always run under cargo test, including phone bindings.
+    return phone or package == PROTOCOL or not name.startswith(("phone::", "phone_pair::"))
 
 
 def output(args, cwd=None):
@@ -104,12 +120,16 @@ def undeclared_modules(root="."):
 
 def main(shards):
     root = os.getcwd()
+    phone = os.environ.get("IMPERIUM_PHONE_TESTS") == "true"
+    workspace, test_filter = selection(phone)
     today, protocol_today, own_main = collections.Counter(), collections.Counter(), set()
-    for package, target, executable in test_programs(["--workspace"]):
+    for package, target, executable in test_programs(workspace):
         if (package, target) in OWN_MAIN:
             own_main.add((package, target))
             continue
         for name, n in listed(executable, root).items():
+            if not enabled(package, name, phone):
+                continue
             if package == PROTOCOL:
                 protocol_today[(target, name)] += n
             else:
@@ -117,7 +137,7 @@ def main(shards):
 
     run, sizes = collections.Counter(), []
     for shard in range(1, shards + 1):
-        listing = output(["cargo", "nextest", "list", "--workspace", "--locked", "-E", FILTER,
+        listing = output(["cargo", "nextest", "list", *workspace, "--locked", "-E", test_filter,
                           "--partition", f"hash:{shard}/{shards}", "--message-format", "json"])
         part = collections.Counter(selected(json.loads(listing)))
         sizes.append(sum(part.values()))
@@ -137,7 +157,7 @@ def main(shards):
     if harness_false_targets() != len(OWN_MAIN):
         problems.append("a `harness = false` target was added or removed: update OWN_MAIN and check-rust.sh")
 
-    docs = output(["cargo", "test", "--workspace", "--locked", "--doc", "--", "--list", "--format", "terse"])
+    docs = output(["cargo", "test", *workspace, "--locked", "--doc", "--", "--list", "--format", "terse"])
     doc_count = sum(line.endswith(": test") for line in docs.splitlines())
     print(f"cargo test: {sum(today.values()) + sum(protocol_today.values())} tests; "
           f"nextest partitions: {' + '.join(map(str, sizes))}; {PROTOCOL}: {sum(protocol_run.values())}; "

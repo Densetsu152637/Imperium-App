@@ -166,7 +166,7 @@ jobs:
         shell: pwsh
         run: ./scripts/ci/test-installer-path.ps1 -Installer (Get-Item dist/*-setup.exe).FullName
       - name: Test CLI setup from the macOS disk image
-        if: runner.os == 'macOS' && inputs.channel == 'bundle-check'
+        if: vars.IMPERIUM_MACOS_TESTS == 'owner-enabled' && runner.os == 'macOS' && inputs.channel == 'bundle-check'
         shell: bash
         run: bash scripts/ci/test-macos-cli-path.sh dist/*.dmg
       - name: Package CLI

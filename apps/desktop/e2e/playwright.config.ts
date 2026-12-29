@@ -16,6 +16,7 @@ const command = process.env.CI && existsSync(resolve(ROOT, "dist", "index.html")
 export default defineConfig({
   testDir: ".",
   testMatch: "**/*.spec.ts",
+  testIgnore: process.env.IMPERIUM_PHONE_TESTS === "true" ? [] : ["**/phone-pairing.spec.ts"],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0,

@@ -38,8 +38,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BASE: main
+          MACOS_TESTS: ${{ vars.IMPERIUM_MACOS_TESTS == 'owner-enabled' }}
         run: |
           for os in linux windows macos; do
+            if [ "$os" = macos ] && [ "$MACOS_TESTS" != true ]; then
+              echo "::notice::macOS tests are paused. No macOS download is proven."
+              echo macos_proven=false >> "$GITHUB_OUTPUT"
+              continue
+            fi
             GITHUB_OUTPUT="$RUNNER_TEMP/ci-$os" bash scripts/ci/ci-os-status.sh "$GITHUB_SHA" "$os"
             if ! grep -qx passed=true "$RUNNER_TEMP/ci-$os"; then
               [ "$os" = macos ] || exit 1

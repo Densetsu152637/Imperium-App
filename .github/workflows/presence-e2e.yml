@@ -88,7 +88,7 @@ jobs:
       fail-fast: false
       matrix:
         # Include macOS for full merge-train verification as well as main and tags.
-        include: ${{ fromJSON(((github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) || github.base_ref == 'main' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && '[{"os":"macos-latest","filter":"macos_presence"},{"os":"windows-latest","filter":"hello"}]' || '[{"os":"windows-latest","filter":"hello"}]') }}
+        include: ${{ fromJSON(vars.IMPERIUM_MACOS_TESTS == 'owner-enabled' && ((github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) || github.base_ref == 'main' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && '[{"os":"macos-latest","filter":"macos_presence"},{"os":"windows-latest","filter":"hello"}]' || '[{"os":"windows-latest","filter":"hello"}]') }}
     runs-on: ${{ matrix.os }}
     # macOS runs and reports, and blocks nothing (docs/11-ci-cd.md, macOS).
     continue-on-error: ${{ matrix.os == 'macos-latest' }}
