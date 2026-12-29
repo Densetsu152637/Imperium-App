@@ -84,7 +84,24 @@ def publish(dep: str, directory: Path) -> None:
     ).strip()
     subprocess.run(["gh", "auth", "setup-git", "--hostname", "github.com"], check=True)
     subprocess.run(["git", "push", "origin", f"{sha(commit)}:refs/heads/{branch}"], check=True)
-    body = (
+    open_request(dep, tag, target, title, branch)
+
+
+def open_request(dep: str, tag: str, target: str, title: str, branch: str) -> None:
+    """Keep Ratio proposals in draft until replay evidence is refreshed."""
+    repo = REPOS[dep]
+    notice = ""
+    if dep == "ratio":
+        notice = (
+            "**Draft: refresh stop_review evidence before review.** "
+            "The old baseline does not cover this Ratio revision. "
+            "Reconsider the cases, refresh baseline.json (ratio_version and ratio_revision), "
+            "and verify outcomes.json including baseline_sha256 with a fresh hosted replay. "
+            "Keep original evidence in history. Do not relabel an old run. "
+            f"[Replay guide](https://github.com/{APP}/blob/experimental/"
+            "crates/imperium-engine/tests/it/stop_review/README.md)\n\n"
+        )
+    body = notice + (
         f"## Summary\n\nUpdate [{repo} {tag}](https://github.com/{repo}/releases/tag/{tag}) "
         f"at `{target}`.\n\n## Behaviour\n\nRefresh the coordinated {dep} pins.\n\n"
         "## Validation\n\nGeneration checks completed. Require hosted CI and human review before merge. "
@@ -94,7 +111,7 @@ def publish(dep: str, directory: Path) -> None:
     )
     subprocess.run(
         ["gh", "pr", "create", "--repo", APP, "--base", "experimental", "--head", branch,
-         "--title", title, "--body-file", "-"],
+         "--title", title, "--body-file", "-", *(["--draft"] if dep == "ratio" else [])],
         input=body, text=True, check=True,
     )
 

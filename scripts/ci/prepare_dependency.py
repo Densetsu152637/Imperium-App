@@ -9,6 +9,10 @@ import tomllib
 from pathlib import Path
 
 REPOS = {"ratio": "Densetsu152637/Ratio", "doctrine": "Densetsu152637/Imperium-Doctrine"}
+# This one App snapshot came from a side branch. Its sole unmerged patch was
+# cherry-picked as 551bbd935cd7d23938326cc08075eaa7bf8af503 before Doctrine v0.25.1.
+LEGACY_DOCTRINE_PIN = "2e09070d04a1d44a86f6749c51515a44e64c3062"
+DOCTRINE_0251 = "2432e68a408e3e436311261e9894af2303ae8a54"
 SNAPSHOT = Path("policy/imperium-doctrine")
 REV = Path("harnesses/RATIO_REV")
 ENGINE = Path("crates/imperium-engine/Cargo.toml")
@@ -53,6 +57,10 @@ def should_advance(repo: str, current: str, target: str) -> bool:
     """Never replace an experimental pin with an older or divergent release."""
     if current == target:
         return False
+    if repo == REPOS["doctrine"] and current == LEGACY_DOCTRINE_PIN:
+        if target == DOCTRINE_0251:
+            return True
+        current = DOCTRINE_0251
     comparison = f"repos/{repo}/compare/{sha(current)}...{sha(target)}"
     status = output("gh", "api", comparison, "--jq", ".status")
     if status == "behind":

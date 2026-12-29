@@ -26,6 +26,29 @@ class ReleaseSelection(unittest.TestCase):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 prep.version(tag)
 
+    def test_legacy_doctrine_pin_can_rejoin_release_history(self) -> None:
+        repo = prep.REPOS["doctrine"]
+        pin = prep.LEGACY_DOCTRINE_PIN
+        self.assertTrue(prep.should_advance(repo, pin, prep.DOCTRINE_0251))
+        with patch.object(prep, "output", return_value="ahead") as compare:
+            self.assertTrue(prep.should_advance(repo, pin, NEW))
+            compare.assert_called_once_with(
+                "gh", "api", f"repos/{repo}/compare/{prep.DOCTRINE_0251}...{NEW}", "--jq", ".status"
+            )
+
+    def test_legacy_exception_does_not_allow_other_divergence(self) -> None:
+        doctrine = prep.REPOS["doctrine"]
+        pin = prep.LEGACY_DOCTRINE_PIN
+        for repo, current, target in (
+            (doctrine, pin, OLD),
+            (doctrine, OLD, prep.DOCTRINE_0251),
+            (prep.REPOS["ratio"], pin, prep.DOCTRINE_0251),
+        ):
+            with self.subTest(repo=repo, current=current), patch.object(
+                prep, "output", return_value="diverged"
+            ), self.assertRaises(ValueError):
+                prep.should_advance(repo, current, target)
+
     def test_only_descendants_advance(self) -> None:
         self.assertFalse(prep.should_advance("org/project", OLD, OLD))
         with patch.object(prep, "output", side_effect=["behind", "ahead", "diverged"]):
@@ -81,6 +104,14 @@ class Publication(unittest.TestCase):
         ):
             with patch.object(publish, "output", side_effect=responses):
                 self.assertEqual(publish.existing_request("ratio", "branch"), expected)
+
+    def test_ratio_draft_requires_fresh_replay_evidence(self) -> None:
+        with patch.object(subprocess, "run") as command:
+            publish.open_request("ratio", TAG, NEW, "Update", "branch")
+            self.assertIn("--draft", command.call_args.args[0])
+            self.assertIn("baseline_sha256", command.call_args.kwargs["input"])
+            publish.open_request("doctrine", TAG, NEW, "Update", "branch")
+            self.assertNotIn("--draft", command.call_args.args[0])
 
     def test_reject_partial_or_unrelated_changes(self) -> None:
         paths = {*prep.RATIO_FILES, Path("changelog.d/sync-ratio.md")}

@@ -9,6 +9,14 @@
 3. For Doctrine, inspect the complete policy diff, including any bundled tools. Generation uses [pin-doctrine.sh](../scripts/pin-doctrine.sh) and the [bundle verification script](../scripts/ci/check-doctrine-pack.sh). Require explicit policy review.
 4. Check the hosted results before merging. The built-in token can leave workflow runs pending approval. Select **Approve workflows to run** on the PR when prompted.
 
+### Ratio replay evidence
+
+Ratio PRs open as drafts. A new Ratio revision invalidates [the review replay baseline](../crates/imperium-engine/tests/it/stop_review/README.md). The updater leaves the original evidence untouched. Review the cases against the new release and prepare a fresh baseline with its actual `ratio_version` and `ratio_revision`. Recheck the outcomes and their `baseline_sha256` binding. Mark the PR ready to start the full hosted checks. Require a successful fresh `stop_review` replay before merging.
+
+### Historical Doctrine snapshot
+
+The App once pinned Doctrine side-branch commit `2e09070d04a1d44a86f6749c51515a44e64c3062`. Its only outstanding patch landed as `551bbd935cd7d23938326cc08075eaa7bf8af503` before v0.25.1. For that exact Doctrine pin alone, the workflow accepts a published release at the v0.25.1 commit `2432e68a408e3e436311261e9894af2303ae8a54` or a descendant. Subsequent pins use ordinary ancestry checks.
+
 ## Credentials and recovery
 
 Release preparation runs on read-only runners. A separate runner applies the patch to the Git index, checks its scope and opens a pull request without executing the proposed files. The workflow never force-pushes.
