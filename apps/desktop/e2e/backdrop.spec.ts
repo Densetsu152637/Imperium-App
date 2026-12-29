@@ -35,14 +35,6 @@ const LOOKS = [
   ...Object.keys(LIGHT_PALETTES).map((palette) => ({ theme: "light", palette })),
 ] as const;
 
-/**
- * The looks one test walks. A look costs a redraw, two screenshots and their comparison, so
- * a test's time grows with them: seven fit the config's timeout, the 28 of the colour table do
- * not. The groups are cut from `LOOKS`, so a new colour is compared too.
- */
-const GROUP = 7;
-const GROUPS = Array.from({ length: Math.ceil(LOOKS.length / GROUP) }, (_, index) => LOOKS.slice(index * GROUP, (index + 1) * GROUP));
-
 /** Only the backdrop: everything the window draws over it is hidden. */
 const BARE = ".app > * { visibility: hidden !important; }";
 /** The stylesheet's gradients again, over the inline picture. */
@@ -110,7 +102,12 @@ const difference = (page: Page, a: Buffer, b: Buffer) =>
       let max = 0;
       let sum = 0;
       for (let index = 0; index < one.data.length; index += 4) {
-        const worst = Math.max(...[0, 1, 2, 3].map((channel) => Math.abs(one.data[index + channel]! - two.data[index + channel]!)));
+        const worst = Math.max(
+          Math.abs(one.data[index]! - two.data[index]!),
+          Math.abs(one.data[index + 1]! - two.data[index + 1]!),
+          Math.abs(one.data[index + 2]! - two.data[index + 2]!),
+          Math.abs(one.data[index + 3]! - two.data[index + 3]!),
+        );
         sum += worst;
         max = Math.max(max, worst);
       }
@@ -139,8 +136,11 @@ for (const kind of ["full", "small"] as const) {
     test.describe(`the ${kind} picture at ${deviceScaleFactor} device pixels per pixel`, () => {
       test.use({ deviceScaleFactor });
 
-      for (const [index, looks] of GROUPS.entries()) {
-        test(`matches the gradients in every palette of both themes (${index + 1} of ${GROUPS.length})`, async ({ page }, testInfo) => {
+      // At 2× the full-resolution worker and screenshot comparison can exhaust a test's budget.
+      const size = kind === "full" && deviceScaleFactor === 2 ? 4 : 7;
+      const groups = Array.from({ length: Math.ceil(LOOKS.length / size) }, (_, index) => LOOKS.slice(index * size, (index + 1) * size));
+      for (const [index, looks] of groups.entries()) {
+        test(`matches the gradients in every palette of both themes (${index + 1} of ${groups.length})`, async ({ page }, testInfo) => {
           await openFor(page, kind, testInfo);
           await page.addStyleTag({ content: BARE });
           for (const { theme, palette } of looks) {
