@@ -477,6 +477,81 @@ async fn run(mut case: Case) -> Seen {
     run_with(case, program).await
 }
 
+fn session_memory(data: &Path, policy: WritePolicy) -> SessionMemory {
+    SessionMemory {
+        embedder: None,
+        store: Store::new(data),
+        settings: MemorySettings {
+            write: MemoryWrite {
+                global: policy,
+                ..MemoryWrite::default()
+            },
+            ..MemorySettings::default()
+        },
+        environment: None,
+    }
+}
+
+fn harness_settings(loading: bool) -> HarnessSettings {
+    HarnessSettings {
+        dereference: HarnessMode::Off,
+        hints: HarnessMode::Off,
+        state: HarnessMode::On,
+        clarify: HarnessMode::On,
+        task_scope: HarnessMode::On,
+        code_mode: HarnessMode::On,
+        peer_board: 1,
+        tool_loading: if loading {
+            HarnessMode::On
+        } else {
+            HarnessMode::Off
+        },
+        ..HarnessSettings::default()
+    }
+}
+
+async fn observe_turn(session: &Session, open_requests: bool, answer: PermissionDecision) -> Seen {
+    let mut events = session.subscribe();
+    if open_requests {
+        // Only a typed turn offers the user's open requests to the root agent.
+        session.send_typed("go".into()).unwrap();
+    } else {
+        session.send("go".into()).unwrap();
+    }
+    let mut seen = Seen::default();
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(30), events.recv())
+            .await
+            .unwrap_or_else(|_| panic!("no event within 30 s: {seen:?}"))
+            .unwrap();
+        if event.agent_id != ROOT_AGENT {
+            continue;
+        }
+        match event.event {
+            SessionEvent::PermissionRequested {
+                request_id,
+                tool,
+                summary,
+                ..
+            } => {
+                seen.asked.push((tool, summary));
+                session.respond(request_id, answer.clone()).unwrap();
+            }
+            SessionEvent::ToolStarted { tool, .. } => seen.started.push(tool),
+            SessionEvent::ToolFinished {
+                tool, ok, output, ..
+            } => seen.finished.push((tool.unwrap_or_default(), ok, output)),
+            SessionEvent::TurnCompleted { .. } => break,
+            SessionEvent::TurnFailed { message, .. } => {
+                panic!("the turn failed: {message}\n{seen:?}")
+            }
+            _ => {}
+        }
+    }
+    session.stop();
+    seen
+}
+
 /// Runs the case's turn, with `program` as the session's harness. The model makes the case's calls.
 async fn run_with(case: Case, program: Option<Program>) -> Seen {
     let project = tempfile::tempdir().unwrap();
@@ -510,18 +585,7 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
             model: Some(crate::common::openai_model("m", url)),
             tools: vec![server as Arc<dyn ToolProvider>],
             extensions: extensions(config.path(), &root),
-            memory: Some(SessionMemory {
-                embedder: None,
-                store: Store::new(data.path()),
-                settings: MemorySettings {
-                    write: MemoryWrite {
-                        global: case.memory,
-                        ..MemoryWrite::default()
-                    },
-                    ..MemorySettings::default()
-                },
-                environment: None,
-            }),
+            memory: Some(session_memory(data.path(), case.memory)),
             context: Some(Arc::new(ContextIndex::new(
                 vec![Pack::load(pack.path()).unwrap()],
                 &root,
@@ -531,21 +595,7 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
                 .then(|| Arc::new(Launcher) as Arc<dyn SessionLauncher>),
             max_steps: 0,
             loop_guard: LoopGuardConfig::off(),
-            harness: HarnessSettings {
-                dereference: HarnessMode::Off,
-                hints: HarnessMode::Off,
-                state: HarnessMode::On,
-                clarify: HarnessMode::On,
-                task_scope: HarnessMode::On,
-                code_mode: HarnessMode::On,
-                peer_board: 1,
-                tool_loading: if case.loading {
-                    HarnessMode::On
-                } else {
-                    HarnessMode::Off
-                },
-                ..HarnessSettings::default()
-            },
+            harness: harness_settings(case.loading),
             ..crate::common::session_config(
                 "rules".into(),
                 workspace,
@@ -564,44 +614,7 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
         },
     )
     .unwrap();
-    let mut events = session.subscribe();
-    if case.open_requests {
-        // Only a typed turn offers the user's open requests to the root agent.
-        session.send_typed("go".into()).unwrap();
-    } else {
-        session.send("go".into()).unwrap();
-    }
-    let mut seen = Seen::default();
-    loop {
-        let event = tokio::time::timeout(Duration::from_secs(30), events.recv())
-            .await
-            .unwrap_or_else(|_| panic!("no event within 30 s: {seen:?}"))
-            .unwrap();
-        if event.agent_id != ROOT_AGENT {
-            continue;
-        }
-        match event.event {
-            SessionEvent::PermissionRequested {
-                request_id,
-                tool,
-                summary,
-                ..
-            } => {
-                seen.asked.push((tool, summary));
-                session.respond(request_id, case.answer.clone()).unwrap();
-            }
-            SessionEvent::ToolStarted { tool, .. } => seen.started.push(tool),
-            SessionEvent::ToolFinished {
-                tool, ok, output, ..
-            } => seen.finished.push((tool.unwrap_or_default(), ok, output)),
-            SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message, .. } => {
-                panic!("the turn failed: {message}\n{seen:?}")
-            }
-            _ => {}
-        }
-    }
-    session.stop();
+    let mut seen = observe_turn(&session, case.open_requests, case.answer).await;
     seen.reply = lock(&watch.0).concat();
     seen.sent = sent.load(Ordering::SeqCst);
     seen.wrote = root.join("a.txt").exists();

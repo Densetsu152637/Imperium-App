@@ -385,7 +385,7 @@ key) can name how a session **you** start there begins: `mode` (`chat` or `code`
 models only). A pick made for one session wins over the environment, the environment over your
 settings, and those over the built-in default; a value left unset follows your settings.
 
-```
+```sh
 imperium env sessions Work --mode code --profile consul --code-mode auto
 imperium env sessions Work --code-mode follow
 ```

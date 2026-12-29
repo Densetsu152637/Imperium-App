@@ -71,4 +71,5 @@ Entry: an agent on the computer with an open suggestion; a phone paired with `--
 | A2 | Pause | "Pause" (app lock on: unlock first) | Status turns to "Paused" |
 | A3 | Resume | "Resume" | Unlock prompt, then the agent runs again; a phone without `resume` shows no such button |
 | A4 | Suggestion | "Dismiss" or "Start" | The suggestion leaves the list |
+
 - 2026-12-28 UX1/VIEW-3: step 3c: session output levels. Not walked.

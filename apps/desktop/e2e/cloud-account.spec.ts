@@ -1,4 +1,4 @@
-// Settings → Imperium Cloud and its dialog (docs/journeys/settings/SET-16-imperium-cloud.md),
+// Settings → Imperium Cloud and its dialog (journey SET-16),
 // against a scripted daemon: not open, create, confirm, cancel, a browser that did not open, a
 // failed sign-in and no network.
 

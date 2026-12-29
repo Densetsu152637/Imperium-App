@@ -74,25 +74,35 @@ pub(super) fn split(message: &str) -> Vec<(String, Option<String>)> {
     with_context(points, &around)
 }
 
+/// A direct instruction to leave work alone applies to the entire plain list.
+/// Match negatives at sentence starts so descriptions like "I do not see" stay actionable.
+fn withholds_work(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    if ["no action needed", "hold off"]
+        .iter()
+        .any(|&phrase| lower.contains(phrase))
+        || matches!(lower.trim(), "example:" | "examples:" | "for example:")
+    {
+        return true;
+    }
+    lower.split(['.', '!', '?', ';', ':', '—']).any(|part| {
+        let sentence = part.trim_start();
+        let instruction = sentence.strip_prefix("please ").unwrap_or(sentence);
+        ["do not ", "don't ", "don’t ", "never "]
+            .iter()
+            .any(|&prefix| instruction.starts_with(prefix))
+    })
+}
+
 /// Require an explicit list announcement before interpreting plain text as requests.
 /// Keep the introduction as context, including any instructions about the whole list.
 fn section_start(lines: &[&str], outside: &[bool]) -> Option<usize> {
     for (i, line) in lines.iter().enumerate() {
-        if !outside[i] || marked(line).is_some() {
+        if !outside[i] || marked(line).is_some() || withholds_work(line) {
             return None;
         }
         let lower = line.trim_end().to_ascii_lowercase();
-        if [
-            "no action needed",
-            "hold off",
-            "do not act",
-            "don't act",
-            "do not do",
-            "for example",
-        ]
-        .iter()
-        .any(|&phrase| lower.contains(phrase))
-        {
+        if lower.contains("for example") {
             return None;
         }
         let noun = ["a few ", "some ", "several "]
@@ -129,6 +139,9 @@ fn sections(lines: &[&str], outside: &[bool]) -> Option<Vec<(String, Option<Stri
     let mut populated = false;
     while let Some(i) = content.next() {
         let line = lines[i].trim_end();
+        if outside[i] && withholds_work(line) {
+            return None;
+        }
         // A short issue label can introduce diagnostic examples even after a blank line.
         let introduces_example = content
             .peek()
@@ -318,7 +331,7 @@ mod tests {
     #[test]
     fn plain_sections_keep_examples_with_the_issue_they_illustrate() {
         let introduction = "Check what has already been completed and finish the remaining work in this list:\n\n\
-            Keep these tasks as separate user requests. Apply them to the desktop app too.\n\n\
+            Queue these tasks so they don’t get wasted. Apply them to the desktop app too.\n\n\
             A few improvements:";
         let message = format!(
             r"{introduction}
@@ -333,6 +346,7 @@ settings modal:
 
 I do not see the light blue palette in appearance
 There should not be different options for dark and light palettes
+there should be separate settings section for every installed runtime, for example llama.cpp and vllm. relavent settings can then move there
 update channel exists twice in the same section
 
 environment config modal:
@@ -354,6 +368,7 @@ The imperium-designated session working folder is for some reason outside of the
                 "local models modal:\ndownload fails\nunpacking C:\\cache\\model.zip: failed to unpack runtime.exe",
                 "settings modal:\nI do not see the light blue palette in appearance",
                 "settings modal:\nThere should not be different options for dark and light palettes",
+                "settings modal:\nthere should be separate settings section for every installed runtime, for example llama.cpp and vllm. relavent settings can then move there",
                 "settings modal:\nupdate channel exists twice in the same section",
                 "environment config modal:\ncannot select a ratio profile or code mode",
                 "session:\ngot this errors for auto mode where it should automatically succeed:\nAllow run node check.js?\nAllow run node report.js?",
@@ -373,11 +388,19 @@ The imperium-designated session working folder is for some reason outside of the
         for lead in [
             "",
             "No action needed.\nChanges:\n",
+            "Do not implement these.\nChanges:\n",
+            "Don't implement these.\nChanges:\n",
+            "Please don’t implement these.\nChanges:\n",
             "Please hold off on these.\nSome requests:\n",
             "Examples:\n",
             "    Changes:\n",
         ] {
             let message = format!("{lead}{list}");
+            assert_eq!(words(&message), [message]);
+        }
+        for label in ["No action needed:", "Examples:", "Do not implement these:"] {
+            let message =
+                format!("Changes:\n{list}\n\n{label}\nAllow run node test.js?\nrestore draft");
             assert_eq!(words(&message), [message]);
         }
         let log = "Expected:\nfirst line\nsecond line\n\nActual:\nerror\ntrace";
