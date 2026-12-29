@@ -96,7 +96,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         2,
         TEST_PROCESS,
     ),
-    ("crates/imperium-core/src/review.rs", 3, BUILDS),
+    ("crates/imperium-core/src/review/publish.rs", 3, BUILDS),
     ("crates/imperium-core/src/safe_git.rs", 2, BUILDS),
     ("crates/imperium-core/src/state/workspaces.rs", 4, ONE_SHOT),
     ("crates/imperium-core/src/writers.rs", 1, BUILDS),

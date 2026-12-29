@@ -3825,7 +3825,7 @@ combined change is separate.
 | `crates/imperium-core/src/pool/isolation.rs` | no cap: a container runtime's client; the container has its own memory, CPU and pid caps. The image check and the removal are one-shots |
 | `crates/imperium-core/src/pool/result.rs` | `internal` (git, through `safe_git`) |
 | `crates/imperium-core/src/rpc/caller_key_tests.rs` | no cap: test code only |
-| `crates/imperium-core/src/review.rs` | `internal` (git and `gh`, through `safe_git`) |
+| `crates/imperium-core/src/review/publish.rs` | `internal` (git and `gh`, through `safe_git`) |
 | `crates/imperium-core/src/safe_git.rs` | `internal` |
 | `crates/imperium-core/src/state/workspaces.rs` | no cap: an opener or a one-shot probe with no tree to cap |
 | `crates/imperium-core/src/writers.rs` | `internal` (git, through `safe_git`) |
