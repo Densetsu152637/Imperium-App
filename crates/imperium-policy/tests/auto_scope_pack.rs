@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use imperium_policy::auto_scope::{Folders, Scope, Screened, Stop, plain_edit, screen, screen_v2};
+use imperium_policy::auto_scope::{Folders, Scope, Screened, Stop, plain_edit, screen};
 use imperium_policy::permissions::Target;
 
 /// A machine with an install under `Program Files`, a project, and the working folders of two
@@ -107,6 +107,8 @@ fn path(absolute: &str) -> Target {
 #[cfg(windows)]
 #[test]
 fn the_reported_commands_are_not_called_outside() {
+    use imperium_policy::auto_scope::screen_v2;
+
     let machine = Machine::new();
     let reported = [
         r#"node "C:\Program Files\Imperium\policy\imperium-doctrine\scripts\plan.mjs" status --plan docs/plans/x 2>&1 | more +0"#,
