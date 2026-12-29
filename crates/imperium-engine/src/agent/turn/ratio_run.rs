@@ -212,25 +212,21 @@ impl Agent {
     /// turns left carries the labels the conversation holds: a secret an earlier turn read keeps
     /// the whole conversation from a hosted model.
     fn ratio_history(&self) -> RatioHistory {
-        let (system, mut system_spans) = match self.messages.first() {
+        let (mut system, mut system_spans) = match self.messages.first() {
             Some(ChatMessage::System { content }) => (
                 content.clone(),
                 self.spans.get(&0).cloned().unwrap_or_default(),
             ),
             _ => (String::new(), Vec::new()),
         };
-        // After the text the spans cover, so none of them moves.
-        let system = match self.framed_context() {
-            Some(block) => format!("{system}\n\n{block}"),
-            None => system,
-        };
-        let mut system = system;
-        let fixed = system.len();
         let guidance =
             crate::coauthors::guidance(self.shared.harness.commit_coauthors, &self.model.model);
-        if !system.ends_with(&guidance) {
-            retail(&mut system, &mut system_spans, fixed, &[&guidance]);
-        }
+        append_ratio_context(
+            &mut system,
+            &mut system_spans,
+            self.framed_context(),
+            &guidance,
+        );
         let labels = ::ratio::Labels::from_bits(self.labelled);
         let mut messages = Vec::new();
         let mut spans = HashMap::new();
@@ -623,6 +619,25 @@ impl Agent {
     }
 }
 
+/// A model switch can already have refreshed the tool paragraph with Git guidance.
+/// Check the original tail before framed context hides it or supplies its own match.
+fn append_ratio_context(
+    system: &mut String,
+    spans: &mut crate::breakdown::Spans,
+    framed: Option<String>,
+    guidance: &str,
+) {
+    let has_guidance = system.ends_with(guidance);
+    if let Some(block) = framed {
+        system.push_str(crate::breakdown::PART_SEPARATOR);
+        system.push_str(&block);
+    }
+    if !has_guidance {
+        let fixed = system.len();
+        retail(system, spans, fixed, &[guidance]);
+    }
+}
+
 /// Why a cancelled harness turn ended. The root's turn says who stopped it; a subagent's
 /// report only that it was cancelled (the event carries the cause).
 fn cancelled_message(
@@ -677,6 +692,37 @@ mod tests {
     use crate::CatalogModel;
     use imperium_config::{Location, Tier};
     use imperium_models::Endpoint;
+
+    #[test]
+    fn model_switch_with_framed_context_keeps_one_git_guidance_span() {
+        let mode = imperium_config::CommitCoauthors::Models;
+        let old = crate::coauthors::guidance(mode, "qwen4");
+        let current = crate::coauthors::guidance(mode, "claude-haiku-5-5");
+        let mut system = String::from("base");
+        let fixed = system.len();
+        let mut spans = Vec::new();
+        // Model selection replaces the loader paragraph in the native system tail.
+        for guidance in [&old, &current] {
+            retail(
+                &mut system,
+                &mut spans,
+                fixed,
+                &[&format!("tools\n\n{guidance}")],
+            );
+        }
+        append_ratio_context(
+            &mut system,
+            &mut spans,
+            Some("<context>notes</context>".into()),
+            &current,
+        );
+
+        assert_eq!(system.matches(current.as_str()).count(), 1);
+        assert!(!system.contains(&old));
+        assert!(system.ends_with("<context>notes</context>"));
+        assert_eq!(spans.len(), 1);
+        assert_eq!(&system[spans[0].1.clone()], format!("tools\n\n{current}"));
+    }
 
     fn model(spec: &str) -> ResolvedModel {
         ResolvedModel {
