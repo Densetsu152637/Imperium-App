@@ -74,17 +74,15 @@ pub(super) fn split(message: &str) -> Vec<(String, Option<String>)> {
     with_context(points, &around)
 }
 
-/// A direct instruction to leave work alone applies to the entire plain list.
-/// Match negatives at sentence starts so descriptions like "I do not see" stay actionable.
-fn withholds_work(line: &str) -> bool {
-    let lower = line.to_ascii_lowercase();
-    if ["no action needed", "hold off"]
-        .iter()
-        .any(|&phrase| lower.contains(phrase))
+fn explicit_hold(lower: &str) -> bool {
+    lower.contains("no action needed")
+        || lower.contains("hold off")
         || matches!(lower.trim(), "example:" | "examples:" | "for example:")
-    {
-        return true;
-    }
+}
+
+/// A negative instruction in the preamble or a label can apply to the entire list.
+/// Within a point it can instead describe the requested behavior.
+fn negative_instruction(lower: &str) -> bool {
     lower.split(['.', '!', '?', ';', ':', '—']).any(|part| {
         let sentence = part.trim_start();
         let instruction = sentence.strip_prefix("please ").unwrap_or(sentence);
@@ -98,11 +96,11 @@ fn withholds_work(line: &str) -> bool {
 /// Keep the introduction as context, including any instructions about the whole list.
 fn section_start(lines: &[&str], outside: &[bool]) -> Option<usize> {
     for (i, line) in lines.iter().enumerate() {
-        if !outside[i] || marked(line).is_some() || withholds_work(line) {
+        if !outside[i] || marked(line).is_some() {
             return None;
         }
         let lower = line.trim_end().to_ascii_lowercase();
-        if lower.contains("for example") {
+        if explicit_hold(&lower) || negative_instruction(&lower) || lower.contains("for example") {
             return None;
         }
         let noun = ["a few ", "some ", "several "]
@@ -139,8 +137,11 @@ fn sections(lines: &[&str], outside: &[bool]) -> Option<Vec<(String, Option<Stri
     let mut populated = false;
     while let Some(i) = content.next() {
         let line = lines[i].trim_end();
-        if outside[i] && withholds_work(line) {
-            return None;
+        if outside[i] {
+            let lower = line.to_ascii_lowercase();
+            if explicit_hold(&lower) || (line.ends_with(':') && negative_instruction(&lower)) {
+                return None;
+            }
         }
         // A short issue label can introduce diagnostic examples even after a blank line.
         let introduces_example = content
@@ -379,6 +380,17 @@ The imperium-designated session working folder is for some reason outside of the
             items
                 .iter()
                 .all(|item| item.1.as_deref() == Some(introduction))
+        );
+    }
+
+    #[test]
+    fn negative_ui_requests_remain_independent_points() {
+        assert_eq!(
+            words("Changes:\nModels:\nDo not show duplicate downloads\nSession:\nSave drafts"),
+            [
+                "Models:\nDo not show duplicate downloads",
+                "Session:\nSave drafts"
+            ]
         );
     }
 
