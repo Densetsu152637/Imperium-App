@@ -224,6 +224,10 @@ impl Agent {
             Some(block) => format!("{system}\n\n{block}"),
             None => system,
         };
+        let system = format!(
+            "{system}{}",
+            crate::coauthors::guidance(self.shared.harness.commit_coauthors, &self.model.model)
+        );
         let labels = ::ratio::Labels::from_bits(self.labelled);
         let mut messages = Vec::new();
         let mut spans = HashMap::new();
@@ -457,6 +461,7 @@ impl Agent {
         jobs: &mut tokio::sync::mpsc::UnboundedReceiver<crate::ratio::DispatchJob>,
         watch: &RatioLoopWatch,
     ) -> crate::ratio::HarnessRun {
+        let observer = side.observer.clone();
         let turn =
             crate::ratio::run_harness_turn(harness, side, text, i64::try_from(index).unwrap_or(0));
         // Both boxed: this loop sits under every turn of a harness (see `run_turn_with`).
@@ -470,7 +475,15 @@ impl Agent {
                         drop(job);
                         continue;
                     }
-                    Box::pin(self.serve_dispatch(job, watch)).await;
+                    let model = observer.as_ref().and_then(|o|
+                        o.edit_model(&job.call.id, &job.call.name, &job.call.arguments));
+                    let journal = self.shared.scopes_dir.clone();
+                    let mode = self.shared.harness.commit_coauthors;
+                    let call = Box::pin(self.serve_dispatch(job, watch));
+                    match model {
+                        Some(model) => crate::coauthors::observe(&journal, &model, mode, call).await,
+                        None => call.await,
+                    }
                     if self.turn_declined() {
                         watch.stop(super::run::DECLINED_NOTICE);
                     }

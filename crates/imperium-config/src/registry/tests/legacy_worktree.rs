@@ -247,3 +247,16 @@ fn the_task_scope_sizes_round_trip_and_are_the_users_alone() {
     }
     assert!(imperium_policy::settings::user_only("harness.task_scope"));
 }
+
+#[test]
+fn git_coauthors_default_to_models_and_only_the_user_can_change_them() {
+    let (_home, paths) = home();
+    let key = "harness.commit_coauthors";
+    assert_eq!(entry(&paths, key, &[]).value, Json::from("models"));
+    assert!(imperium_policy::settings::user_only(key));
+    for choice in ["imperium", "off", "models"] {
+        set_user_setting(&paths, key, &Json::from(choice), []).unwrap();
+        assert_eq!(entry(&paths, key, &[]).value, Json::from(choice));
+    }
+    assert!(set_user_setting(&paths, key, &Json::from("unknown"), []).is_err());
+}

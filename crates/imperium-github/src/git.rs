@@ -248,7 +248,12 @@ pub async fn check_out(worktree: &Path, branch: &str) -> Result<(), String> {
 
 /// Commits every change in the worktree; false when there was nothing to commit.
 pub async fn commit_all(worktree: &Path, message: &str) -> Result<bool, String> {
-    git(worktree, &["add", "-A"]).await?;
+    stage_all(worktree).await?;
+    commit_staged(worktree, message).await
+}
+
+/// Commit the index after the caller has inspected it. Returns false for an empty non-merge.
+pub async fn commit_staged(worktree: &Path, message: &str) -> Result<bool, String> {
     // A merge that is still open is concluded even when its result equals the branch (every
     // conflict resolved to the branch's own side).
     if !merge_in_progress(worktree).await

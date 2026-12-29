@@ -8,6 +8,7 @@ const GROUPS: readonly (readonly [prefix: string, heading: string])[] = [
   ["ratio.", "Ratio profiles"],
   ["harness.select", "Ratio profiles"],
   ["profile.", "Ratio profiles"],
+  ["harness.commit_coauthors", "Git commits"],
   ["harness.", "Small-model aids"],
   ["escalation.", "Escalation"],
   ["limits.", "Resource limits"],

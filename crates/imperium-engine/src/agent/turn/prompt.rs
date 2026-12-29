@@ -39,7 +39,11 @@ impl Agent {
     pub(in crate::agent) fn refresh_loader_text(&mut self) {
         let text = self.loader_prompt();
         // The code-mode sentence follows the mode and the model the same way, in the same tail.
-        let script = self.script_prompt();
+        let mut script = self.script_prompt();
+        script.push_str(&crate::coauthors::guidance(
+            self.shared.harness.commit_coauthors,
+            &self.model.model,
+        ));
         if text == self.loader_text && script == self.script_text {
             return;
         }

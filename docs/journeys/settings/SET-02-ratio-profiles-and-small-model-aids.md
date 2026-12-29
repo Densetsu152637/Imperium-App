@@ -16,6 +16,7 @@ Steps (apply the Settings row protocol, README SRP, to every row in the table)
 
 Effects to confirm
 
+- Under Git commits, tab to Git commit coauthors. Confirm the reader announces Models used as the default. Select Imperium, reopen Settings and confirm the selection persists. Start a session, ask for a file edit and commit it through [SES-09](../sessions/SES-09-review-checkpoints-commit-and-pull-request.md). Check `git log -1 --format=%B` for a single Imperium credit. Repeat with Off for no additions. Reset and confirm Models used.
 - `ratio.enabled` off: the New session profile picker is inert (PRF-01 step 6).
 - `harness.select` is edited by the special "Default profile" row (PRF-01 step 4), not a plain field.
 - `harness.dereference`, `harness.state`, `harness.hints`, `harness.clarify`, `harness.tool_loading`, `harness.workflow_core`, `harness.task_scope` (each auto, on or off): with "on" the session shows the aid (rewritten message, state block, clarifying question, tool-search, a manifest that requires only core rules, scoped context); with "off" it never does; "auto" depends on the model; for `harness.tool_loading` and `harness.workflow_core`, the default "auto" shows them for a model on this machine with a context of at most 65,536 tokens.
@@ -45,6 +46,7 @@ Settings in this journey
 | `harness.task_scope_min_tokens` | Smallest scope to eject (tokens) | number | A finished task whose tool results are smaller than this stays in the conversation: a summary would save little. | user only |
 | `harness.task_scope_store_mib` | Scope store size (MiB) | number | Most MiB the scope store may take for one session. Only your own configuration sets it. | user only |
 | `harness.task_scope_max_mib` | Largest scope (MiB) | number | Most MiB one finished task's results may take in the scope store; a larger one is not ejected. Never more than the whole store. | user only |
+| `harness.commit_coauthors` | Git commit coauthors | select | Models used (default), Imperium, Off | user only |
 | `harness.result_spill` | Save large tool results to a file | toggle | When a tool result is too large for the conversation (a sixteenth of the agent's context window, never below the minimum), save it to a file in the session's results folder and show the agent its first and last lines and the path, so it reads ranges with read_file or searches with grep. Applies to every agent. Off keeps results in the conversation. | user only |
 | `harness.result_spill_min_chars` | Large result minimum (characters) | number | The fewest characters of a tool result kept whole in the conversation before it is saved to a file, whatever the context window. | user only |
 | `harness.clear_stale_results` | Clear stale tool results first | toggle | When a conversation reaches the compaction threshold, first replace the results of file reads, searches and fetches from older turns with a short stub (the call and its arguments stay), and skip the summary when that frees enough room. Nothing changes below the threshold. | user only |
@@ -77,6 +79,8 @@ Variants
 - Viewports 1440x900, 1024x700, 560x800 (rows stack, controls full width); light, dark, reduced transparency, forced colours; Interface scale 200%.
 
 What changed
+
+- 2026-12-29. Steps 1–5 now include Git commit coauthors under Git commits. Walk pending.
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/settings-1: step 1: descriptions no longer end in the key (S-20) and rows that apply after a restart carry a "Needs restart" badge (F-03); step 2 notice is "Restart to apply" and Esc saves a typed value; step 4 button reads "Reset"; the config file row is "Config file". Rows now sit under sub-headings (S-19). Not walked.

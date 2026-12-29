@@ -21,6 +21,8 @@ pub(super) fn commit_all(
     root: &Path,
     task: &str,
     branch: &str,
+    journal: &Path,
+    mode: imperium_config::CommitCoauthors,
 ) -> Result<(String, Vec<String>), String> {
     // The writer may have switched branches (or detached HEAD); committing then would put its
     // work on a branch that is not its own.
@@ -73,7 +75,8 @@ pub(super) fn commit_all(
     ]))
     .map_err(|error| error.to_string())?;
     if staged.status.code() == Some(1) {
-        let message = format!("Writer subagent {task}");
+        let credits = crate::coauthors::staged(root, journal, mode, &[]);
+        let message = credits.message(&format!("Writer subagent {task}"));
         let mut commit = safe_git::command(root);
         // Never signed (a signing program may wait for a person); a machine without a git
         // identity still commits, as Imperium.
@@ -89,8 +92,45 @@ pub(super) fn commit_all(
         }
         commit.args(["commit", "--no-verify", "--quiet", "-m", &message]);
         run_for(&mut commit, COMMIT_SECONDS)?;
+        credits.committed();
     } else if !staged.status.success() {
         return Err(String::from_utf8_lossy(&staged.stderr).trim().to_string());
     }
     Ok((git(root, &["rev-parse", "HEAD"])?, held))
+}
+
+/// The report for one worktree: its commit, files, and merge outlook.
+pub(super) fn report_tree(
+    entry: &Entry,
+    tree: &Tree,
+    others: &[Entry],
+    commit: bool,
+    writers: &GitWriterTrees,
+) -> String {
+    let root = Path::new(&tree.root);
+    if !commit {
+        return format!(
+            "Branch {} ({}): not committed, because a permission rule (git_commit) or plan mode \
+             forbids committing. The writer's changes stay uncommitted in that worktree, which \
+             stays; commit them there or let the user review them.",
+            entry.branch, tree.root
+        );
+    }
+    let mode = writers
+        .daemon
+        .upgrade()
+        .map_or(imperium_config::CommitCoauthors::Off, |daemon| {
+            daemon.settings().harness.commit_coauthors
+        });
+    let (head, held) = match commit_all(root, &entry.task, &entry.branch, &writers.journal, mode) {
+        Ok(done) => done,
+        Err(error) => {
+            return format!(
+                "Branch {} in {} could not be committed ({error}); its changes are in the \
+                 worktree, which stays.",
+                entry.branch, tree.root
+            );
+        }
+    };
+    describe_commit(entry, tree, others, head, held)
 }

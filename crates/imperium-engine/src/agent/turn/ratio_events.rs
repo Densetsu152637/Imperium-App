@@ -48,6 +48,7 @@ pub(super) struct RatioEvents {
     agent: String,
     /// The text streamed in this turn, so the reply is not shown twice.
     streamed: Arc<Mutex<String>>,
+    proposals: Mutex<std::collections::HashMap<String, Option<Proposal>>>,
 }
 
 impl RatioEvents {
@@ -57,6 +58,7 @@ impl RatioEvents {
             shared,
             agent,
             streamed: Arc::default(),
+            proposals: Mutex::default(),
         }
     }
 }
@@ -94,7 +96,44 @@ impl crate::ratio::TextSink for RatioEvents {
     }
 }
 
+struct Proposal {
+    name: String,
+    arguments: serde_json::Value,
+    model: String,
+}
+
 impl crate::ratio::Observer for RatioEvents {
+    fn proposed_edits(&self, model: &str, calls: &[imperium_api::ToolCall]) {
+        let mut proposals = lock(&self.proposals);
+        for call in calls {
+            if !matches!(
+                call.function.name.as_str(),
+                "write_file" | "edit_file" | "call_tool" | "run_script"
+            ) {
+                continue;
+            }
+            if let Ok(arguments) = serde_json::from_str(&call.function.arguments) {
+                // Multiple frames can reuse a provider's id. An ambiguous match earns no credit.
+                proposals
+                    .entry(call.id.clone())
+                    .and_modify(|p| *p = None)
+                    .or_insert_with(|| {
+                        Some(Proposal {
+                            name: call.function.name.clone(),
+                            arguments,
+                            model: model.to_owned(),
+                        })
+                    });
+            }
+        }
+    }
+
+    fn edit_model(&self, id: &str, name: &str, arguments: &str) -> Option<String> {
+        let proposal = lock(&self.proposals).remove(id)??;
+        let args: serde_json::Value = serde_json::from_str(arguments).ok()?;
+        (proposal.name == name && proposal.arguments == args).then_some(proposal.model)
+    }
+
     fn call_started(&self, agent: &str, harness: &str, model: &str) {
         self.shared.emitter.emit(
             &self.agent,

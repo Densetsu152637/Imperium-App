@@ -132,7 +132,7 @@ async fn stages(
 ) -> Result<Delivered, Halt> {
     ensure_on_branch(job).await?;
     vet_commit(job).await?;
-    let sha = commit(job).await?;
+    let sha = commit(state, job).await?;
     let measured = measure(job, &sha).await;
     approve_push(state, job, say, &measured).await?;
     push(state, github, job, &sha).await?;
@@ -180,15 +180,26 @@ fn commit_message(job: &Delivery<'_>) -> String {
 /// Commits the folder and returns the commit's hash. A merge is concluded only once every
 /// conflict is resolved, and it must contain the base branch, or the pull request would stay in
 /// conflict.
-async fn commit(job: &Delivery<'_>) -> Result<String, Halt> {
+async fn commit(state: &DaemonState, job: &Delivery<'_>) -> Result<String, Halt> {
     let (dir, branch, merge_base) = (job.dir, job.branch, job.merge_base);
     if merge_base.is_some()
         && let Some(problem) = conflict::unresolved(dir).await
     {
         return Err(Halt::failed(problem));
     }
-    match git::commit_all(dir, &commit_message(job)).await {
-        Ok(true) => {}
+    git::stage_all(dir).await.map_err(Halt::failed)?;
+    let credits = if let Some(session) = &job.session_id {
+        let journal = state.journal_path(session);
+        let mode = state.settings().harness.commit_coauthors;
+        let root = dir.to_owned();
+        tokio::task::spawn_blocking(move || crate::coauthors::staged(&root, &journal, mode, &[]))
+            .await
+            .map_err(|error| Halt::failed(error.to_string()))?
+    } else {
+        imperium_engine::coauthors::Credits::default()
+    };
+    match git::commit_staged(dir, &credits.message(&commit_message(job))).await {
+        Ok(true) => credits.committed(),
         // The session may have concluded the merge itself (a command the user approved):
         // what it committed is what is delivered, if it is ahead of the remote branch.
         Ok(false)

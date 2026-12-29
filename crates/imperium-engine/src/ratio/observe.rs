@@ -25,6 +25,12 @@ pub struct CallDone {
 /// Told of harness agents' calls and of labels; its events are the session's
 /// `harness_call_started`, `harness_call_completed` and `conversation_labelled`.
 pub trait Observer: Send + Sync {
+    /// Successful replies only. Never infer authors from failed calls or aggregate usage.
+    fn proposed_edits(&self, _model: &str, _calls: &[imperium_api::ToolCall]) {}
+    /// Consume the matching proposal when the harness actually dispatches it.
+    fn edit_model(&self, _id: &str, _name: &str, _arguments: &str) -> Option<String> {
+        None
+    }
     fn call_started(&self, agent: &str, harness: &str, model: &str);
     fn call_completed(&self, done: &CallDone);
     /// The conversation holds a labelled message for the first time; `message` is its index

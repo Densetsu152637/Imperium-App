@@ -8,6 +8,11 @@ import { PERMISSION_MODES } from "./permissionModes.ts";
 /** Option labels a key's values have in the user's words, where humanising the value is not enough. */
 const OPTION_LABELS: Record<string, readonly { value: string; label: string; description: string }[]> = {
   "permissions.mode": PERMISSION_MODES,
+  "harness.commit_coauthors": [
+    { value: "models", label: "Models used", description: "Credit each identified model that edited the committed files" },
+    { value: "imperium", label: "Imperium", description: "Credit Imperium once without naming models" },
+    { value: "off", label: "Off", description: "Keep the original commit message" },
+  ],
 };
 
 /** What an option of `key` is called. */

@@ -61,18 +61,18 @@ pub(crate) fn commit(
         if run(&mut staged).is_ok() {
             return Err("nothing to commit: these changes are already committed".into());
         }
+        let credits = crate::coauthors::staged(
+            &repo.top,
+            &state.journal_path(&params.session_id),
+            state.settings().harness.commit_coauthors,
+            &paths,
+        );
+        let message = credits.message(&params.message);
         let mut commit = command(&repo.top);
         commit
-            .args([
-                "commit",
-                "--no-verify",
-                "--quiet",
-                "-m",
-                &params.message,
-                "--",
-            ])
+            .args(["commit", "--no-verify", "--quiet", "-m", &message, "--"])
             .args(&paths);
-        run(&mut commit).map(|_| ())
+        run(&mut commit).map(|_| credits.committed())
     })();
     if let Err(error) = committed {
         // The index goes back; if it cannot, the error says so rather than hiding it.

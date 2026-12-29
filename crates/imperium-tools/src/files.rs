@@ -428,6 +428,9 @@ pub(crate) async fn write_file(
         before = String::from_utf8(old).ok();
     }
     replace_contents(&mut file, content.as_bytes(), path).await?;
+    if !existed || before.as_deref().is_some_and(|old| old != content) {
+        crate::edit_credit::written(&full, crate::edit_credit::Change::Replace, content);
+    }
     if let Some((record, key)) = record {
         record.wrote(key, stamp(content.as_bytes(), modified(&file).await));
     }
@@ -480,6 +483,14 @@ pub(crate) async fn edit_file(
         .map_err(|_| ToolError::Invalid(format!("{path} is not UTF-8 text")))?;
     let (replaced, places) = replace_matches(&text, old, new, path, replace_all)?;
     replace_contents(&mut file, replaced.as_bytes(), path).await?;
+    if text != replaced {
+        let change = if places.iter().map(|range| range.len()).sum::<usize>() == text.len() {
+            crate::edit_credit::Change::Replace
+        } else {
+            crate::edit_credit::Change::Edit(&text)
+        };
+        crate::edit_credit::written(&full, change, &replaced);
+    }
     if let Some((record, key)) = record {
         record.wrote(key, stamp(replaced.as_bytes(), modified(&file).await));
     }

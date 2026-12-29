@@ -21,6 +21,7 @@ mod cas_setup;
 mod cas_tool;
 mod checkpoints;
 mod cloud;
+mod coauthors;
 pub use cloud::{Cloud, OpenUrl, Redacting, SystemBrowser};
 mod agent_files;
 mod agent_store;
