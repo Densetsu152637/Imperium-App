@@ -156,6 +156,11 @@ async fn a_usable_draft_is_launched_and_counted_in_the_memory_plan() {
         .find(|m| m.id == "main")
         .unwrap();
     // The draft's weights, its KV cache and its buffers are part of what the model needs.
+    let inventory = drafted.inventory();
+    let row = inventory.rows().find(|row| row.model.id == "main").unwrap();
+    assert_eq!(row.footprint, drafted.footprint(&main));
+    assert_eq!(row.idle, drafted.placement_when_idle(&main));
+    assert_eq!(row.estimate, drafted.estimate(&main));
     let extra = drafted.footprint(&main).required_bytes() - plain.footprint(&main).required_bytes();
     assert!(extra > GIB && extra < 3 * GIB, "{extra}");
 

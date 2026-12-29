@@ -122,7 +122,8 @@ impl Supervisor {
                 size_bytes: model.size_bytes,
             },
         );
-        if let Some(listed) = lock(&self.models)
+        if let Some(listed) = Arc::make_mut(&mut lock(&self.models))
+            .rows
             .iter_mut()
             .find(|listed| listed.id == model.id)
         {
@@ -155,7 +156,8 @@ impl Supervisor {
             .iter()
             .filter_map(|(id, failure)| Some((id.clone(), failure.unsupported.clone()?)))
             .collect();
-        for model in lock(&self.models)
+        for model in Arc::make_mut(&mut lock(&self.models))
+            .rows
             .iter_mut()
             .filter(|model| model.format == Format::Gguf)
         {
@@ -178,7 +180,8 @@ impl Supervisor {
     /// The models llama.cpp is too old for, each with its problem.
     pub fn unsupported(&self) -> Vec<(String, String)> {
         // Nothing else gives a GGUF model a load problem.
-        lock(&self.models)
+        self.catalog()
+            .rows
             .iter()
             .filter(|model| model.format == Format::Gguf)
             .filter_map(|model| Some((model.id.clone(), model.info.load_problem.clone()?)))

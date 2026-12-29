@@ -329,3 +329,51 @@ fn a_model_says_its_reply_cap_and_thinking_allowance_unless_they_are_off() {
     assert_eq!(off.reply_reserve("a"), Some(8192), "still planned for");
     assert_eq!(off.thinking_allowance("a"), None);
 }
+
+#[tokio::test]
+async fn inventory_counts_residents_including_recovery_but_excludes_the_model_itself() {
+    let supervisor = supervisor(Arc::new(FakeLauncher::default()));
+    let _lease = supervisor.acquire("a", "holder").await.unwrap();
+    let inventory = supervisor.inventory();
+    let loaded = inventory.rows().find(|row| row.model.id == "a").unwrap();
+    assert!(loaded.status.is_some());
+    assert_eq!(loaded.estimate, None);
+    let waiting = inventory.rows().find(|row| row.model.id == "b").unwrap();
+    assert_eq!(waiting.estimate, supervisor.estimate(waiting.model));
+    assert!(
+        waiting.estimate.is_some(),
+        "fits after swapping the resident out"
+    );
+
+    // Give b room to split into RAM beside a. It fits entirely on the GPU only when
+    // a's memory is also available. Recovery must keep a's allocation in the sum for b.
+    supervisor.set_budget(
+        Budget {
+            vram_bytes: 10 * GIB,
+            ram_bytes: 16 * GIB,
+            unified: false,
+        },
+        Reason::Budget,
+    );
+    lock(&supervisor.state)
+        .loaded
+        .get_mut("a")
+        .unwrap()
+        .recovering = true;
+    let recovering = supervisor.inventory();
+    for row in recovering.rows() {
+        assert!(row.status.is_none());
+        assert_eq!(row.estimate, supervisor.estimate(row.model));
+        if row.model.id == "b" {
+            assert!(row.idle.unwrap().all_layers_on_gpu);
+            assert!(!row.estimate.unwrap().0.all_layers_on_gpu);
+        } else if row.model.id == "a" {
+            assert!(row.estimate.unwrap().0.all_layers_on_gpu);
+        }
+    }
+    lock(&supervisor.state)
+        .loaded
+        .get_mut("a")
+        .unwrap()
+        .recovering = false;
+}

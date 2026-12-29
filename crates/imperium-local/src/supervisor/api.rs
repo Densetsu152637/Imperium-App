@@ -95,7 +95,7 @@ impl LocalModels for Supervisor {
     }
 
     fn has_model(&self, id: &str) -> bool {
-        lock(&self.models).iter().any(|model| model.id == id)
+        lock(&self.models).get(id).is_some()
     }
 
     fn problem(&self, id: &str) -> Option<String> {
@@ -115,13 +115,7 @@ impl LocalModels for Supervisor {
         let set = lock(&self.model_settings)
             .get(id)
             .and_then(|settings| settings.reasoning);
-        set.or_else(|| {
-            lock(&self.models)
-                .iter()
-                .find(|model| model.id == id)?
-                .info
-                .template_reasons
-        })
+        set.or_else(|| lock(&self.models).get(id)?.info.template_reasons)
     }
 
     fn effort_sent(&self, id: &str, effort: imperium_api::Effort) -> Option<String> {
@@ -132,10 +126,7 @@ impl LocalModels for Supervisor {
     }
 
     fn refusals_removed(&self, id: &str) -> Option<String> {
-        lock(&self.models)
-            .iter()
-            .find(|model| model.id == id)?
-            .refusals_removed()
+        self.catalog().get(id)?.refusals_removed()
     }
 
     fn planned_context(&self, id: &str) -> Option<u64> {

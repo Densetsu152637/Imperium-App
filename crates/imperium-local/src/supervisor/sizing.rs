@@ -6,26 +6,34 @@ impl Supervisor {
     /// The settings `id` is started with: its own, then the CPU lane's, then the globals, sized
     /// for the model ([`Supervisor::sized`]).
     pub fn launch(&self, id: &str) -> ModelLaunch {
-        let sized = self.untuned_launch(id);
-        match self.model(id) {
-            Some(model) => self.tuned_over(&model, sized),
+        self.launch_for(id, self.catalog().get(id))
+    }
+
+    pub(super) fn launch_for(&self, id: &str, model: Option<&LocalModel>) -> ModelLaunch {
+        let sized = self.untuned_for(id, model);
+        match model {
+            Some(model) => self.tuned_over(model, sized),
             None => sized,
         }
     }
 
     /// [`Supervisor::launch`] without a tuned profile or a tuning trial: what tuning starts from.
     pub fn untuned_launch(&self, id: &str) -> ModelLaunch {
+        self.untuned_for(id, self.catalog().get(id))
+    }
+
+    fn untuned_for(&self, id: &str, model: Option<&LocalModel>) -> ModelLaunch {
         let lane = self.cpu_lane(id).map(CpuLane::row);
         let configured = self
             .settings
             .launch_with(lock(&self.model_settings).get(id), lane);
-        match self.model(id) {
+        match model {
             Some(model) => {
                 let configured = match self.backend(model.format) {
                     Some(backend) => backend.adjust_launch(configured),
                     None => configured,
                 };
-                self.sized(&model, &configured)
+                self.sized(model, &configured)
             }
             None => configured,
         }
@@ -196,15 +204,8 @@ impl Supervisor {
     /// What loading `model` needs with the settings it is started with.
     pub fn footprint(&self, model: &LocalModel) -> Footprint {
         let launch = self.launch(&model.id);
-        let drafting = self.drafting(model, &launch, launch.pool_tokens);
         let cpu = self.cpu_slots(&model.id).is_some();
-        drafted_footprint(
-            model,
-            &launch,
-            drafting.draft(),
-            cpu,
-            self.memory_factor(&model.id, cpu),
-        )
+        self.placement_plan(model, launch, cpu).footprint()
     }
 
     /// Plans memory with the corrections `calibration` holds from now on: measured peaks move
@@ -222,7 +223,7 @@ impl Supervisor {
         let experts_in_ram =
             !cpu && (lock(&self.experts_split).contains(id) || self.is_balance_asked(id));
         // The oldest estimate a factor may have been measured against to be right for the model.
-        let since = self.model(id).map_or(0, |model| {
+        let since = self.catalog().get(id).map_or(0, |model| {
             let experts = !model.info.expert_layer_bytes.is_empty();
             if model.info.host_tensor_bytes > 0
                 || (experts && model.info.recurrent_bytes_per_slot() > 0)
@@ -309,10 +310,11 @@ impl Supervisor {
     /// model without pushing the model's layers off the GPU; otherwise the model runs without
     /// it ([`Drafting::Skipped`]).
     pub fn drafting(&self, model: &LocalModel, launch: &ModelLaunch, pool_tokens: u32) -> Drafting {
-        let resolved = {
-            let models = lock(&self.models);
-            speculative::resolve(model, launch, &models)
-        };
+        if launch.draft.is_none() {
+            return Drafting::Off;
+        }
+        let models = self.catalog();
+        let resolved = speculative::resolve_with(model, launch, |id| models.get(id));
         let Drafting::On(draft) = resolved else {
             return resolved;
         };

@@ -146,13 +146,14 @@ impl Supervisor {
 
     /// [`Supervisor::asks_for_balance`] by the settings `id` has now.
     pub(super) fn is_balance_asked(&self, id: &str) -> bool {
-        let Some(model) = self.model(id) else {
+        let models = self.catalog();
+        let Some(model) = models.get(id) else {
             return false;
         };
         let configured = self
             .settings
             .launch_with(lock(&self.model_settings).get(id), None);
-        self.asks_for_balance(&model, &configured)
+        self.asks_for_balance(model, &configured)
     }
 
     /// `model` started with `sized` (its context and largest pool set), when its pool is

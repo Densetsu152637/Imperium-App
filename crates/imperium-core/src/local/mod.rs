@@ -14,7 +14,7 @@ use imperium_local::runtime::{
 };
 use imperium_local::runtime_check::home_dir;
 use imperium_local::scan::{Format, Scan, Skipped, scan};
-use imperium_local::supervisor::{CPU_LANE_SLOTS, CpuLane, LoadedStatus, Runtimes, Supervisor};
+use imperium_local::supervisor::{CPU_LANE_SLOTS, CpuLane, InventoryRow, Runtimes, Supervisor};
 use imperium_protocol::methods::{
     GpuInfo, HardwareInfo, LocalModelListResult, LocalModelRow, RuntimeInfo, SkippedModel,
 };
@@ -441,21 +441,16 @@ impl LocalRuntime {
     }
 
     /// One model's listing row: what it needs, where it would be placed and its live state.
-    fn model_row(
-        &self,
-        model: &imperium_local::scan::LocalModel,
-        loaded: &[LoadedStatus],
-    ) -> LocalModelRow {
-        let footprint = self.supervisor.footprint(model);
-        let launch = self.supervisor.launch(&model.id);
-        let placement = self.supervisor.placement_when_idle(model);
-        let status = loaded.iter().find(|l| l.model_id == model.id);
-        let cpu_lane = self.supervisor.cpu_slots(&model.id).is_some();
-        let estimate = if status.is_some() {
-            None
-        } else {
-            self.supervisor.estimate(model)
-        };
+    fn model_row(&self, planned: InventoryRow<'_>) -> LocalModelRow {
+        let InventoryRow {
+            model,
+            status,
+            launch,
+            footprint,
+            idle: placement,
+            estimate,
+            cpu_lane,
+        } = planned;
         // A pool cut to fit beside the loaded models is all one agent could use.
         let planned_pool = estimate.map_or(launch.pool_tokens, |(_, pool)| pool).max(1);
         // While loaded, what its server was started with; else what loading it now would give,
@@ -590,12 +585,11 @@ impl LocalRuntime {
     }
 
     pub fn listing(&self) -> LocalModelListResult {
-        let loaded = self.supervisor.loaded();
         let models = self
             .supervisor
-            .models()
-            .iter()
-            .map(|model| self.model_row(model, &loaded))
+            .inventory()
+            .rows()
+            .map(|planned| self.model_row(planned))
             .collect();
         let budget = self.supervisor.budget();
         let scanned = self.scanned.lock().unwrap_or_else(PoisonError::into_inner);
