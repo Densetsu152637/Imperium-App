@@ -15,6 +15,7 @@ Steps
 | 5 | Add folders | Section "Folders & runtime" -> field "Folder path" (placeholder /home/me/project) -> add button, or the folder picker | List "Folders" shows the path; first line marked "working directory"; each has "Remove <path>" (tooltip "Remove folder (the folder itself is untouched)") |
 | 6 | Create | Click Create (or Ctrl+S / Enter) | Window closes; the environment appears in the Projects panel as a project row, open, saying "No sessions", and is selected; the New session view says "In **<name>**" |
 | 7 | Edit it | Row menu "More for <name>" -> Edit (or Ctrl+K "Edit environment <name>") | The same window now says Save, with all seven sections |
+| 7a | Return by keyboard | Open Edit from the project menu, narrow the window to 400 px so Projects folds away, then press Esc without making changes | The window closes and the Session pane receives focus. Reopen Edit at full width for step 8 |
 | 8 | Reorder folders and save | Remove or add a folder, click Save | Saved; sessions started afterwards use the new first folder |
 | 9 | Discard protection | Change the name, press Esc or click the X | Notice "Discard changes?" with "Keep editing" (focused) and Discard; Esc only dismisses the question, a click on X or backdrop while asking discards |
 | 10 | Pin | Row menu -> Pin | Its project moves up after Home (mark "Pinned") |
@@ -46,6 +47,8 @@ Variants
 - Window at 560px (nav collapses); light/dark; forced colours (selected tile visible by outline).
 
 What changed
+
+- 2026-12-29 UX1: added step 7a to check focus when the project menu is hidden. Not yet walked.
 
 - 2026-12-28 UX1/COL-3: Colour offers the 14 colours of Appearance; an environment with an old tile colour shows as its counterpart, and an own colour stays as "Current" (not yet walked).
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.

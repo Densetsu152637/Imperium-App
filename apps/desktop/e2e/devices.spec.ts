@@ -152,7 +152,7 @@ test("revoking asks first and focus goes to the next phone", async ({ page, daem
   await expect(settings.getByRole("button", { name: "Revoke Second phone" })).toBeFocused();
 });
 
-test("at 320 px and in forced colours the code and the link stay readable and the expiry is announced", async ({ page, daemon, native }) => {
+test("at 320 px and in forced colours the code and the link stay readable and the expiry is announced", async ({ page, daemon, native, browserName }) => {
   computer(daemon, { on: true, ...signedIn });
   native.on("phone_pair_link", () => ({ link: "imperium-pair:3?n=0a0b", expires_in_s: 120, modules: [[true, false], [false, true]] }));
   // Playwright's WebKit on Windows crashes on a resize that follows a view transition (opening
@@ -164,7 +164,12 @@ test("at 320 px and in forced colours the code and the link stay readable and th
   await settings.getByRole("button", { name: "Pair a phone" }).click();
   const code = settings.getByRole("img", { name: /QR code of the pairing link/ });
   await expect(code).toBeVisible();
-  await expect(code).toHaveCSS("forced-color-adjust", "none");
+  // WebKit without forced colours exposes no computed forced-color-adjust value.
+  if (browserName !== "webkit" || (await page.evaluate(() => CSS.supports("forced-color-adjust", "none")))) {
+    await expect(code).toHaveCSS("forced-color-adjust", "none");
+  }
+  await expect(code.locator("rect")).toHaveCSS("fill", "rgb(255, 255, 255)");
+  await expect(code.locator("path")).toHaveCSS("fill", "rgb(0, 0, 0)");
   const box = await code.boundingBox();
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(320);
   const link = await settings.getByRole("textbox", { name: "Pairing link" }).boundingBox();

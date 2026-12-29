@@ -16,7 +16,6 @@ import type { Locator, Page } from "@playwright/test";
 import type { ConfigEntry } from "@imperium/protocol";
 
 import { expectAccessible } from "./a11y.ts";
-import type { FakeDaemon } from "./fake-daemon.ts";
 import { expect, SETTINGS, test } from "./fixtures.ts";
 import { messageBox, openApp, panel } from "./journeys/journey.ts";
 import { matrixFolder } from "./matrix.ts";
@@ -48,11 +47,6 @@ const EVERY_PANE: ConfigEntry[] = Object.keys(CONFIG_SECTIONS).map((id) => {
     restart: false,
   };
 });
-
-function signedOut(daemon: FakeDaemon): void {
-  const limits = { per_session_micro: null, daily_micro: null, monthly_micro: null, allow_local_api: false };
-  daemon.on("cloud.status", () => ({ signed_in: false, account: null, key_hint: null, revocation_pending: false, limits, notices: [], available: true }));
-}
 
 const focused = (target: Locator): Promise<boolean> => target.evaluate((element) => element === document.activeElement);
 
@@ -193,15 +187,14 @@ for (const theme of THEMES) {
       await walkDialog(page, page.getByRole("dialog"), `sweep ${theme} environment`);
       await page.keyboard.press("Escape");
       await expect(page.getByRole("dialog")).toHaveCount(0);
-      await expect(page.locator("body")).not.toBeFocused();
+      await expect(page.locator("[data-focus-home]")).toBeFocused();
     });
 
     for (const [name, button] of [
       ["Local models", "Local models"],
       ["the account dialog", "Account"],
     ] as const) {
-      test(`${name} at every width by keyboard`, async ({ page, daemon }) => {
-        signedOut(daemon);
+      test(`${name} at every width by keyboard`, async ({ page }) => {
         await openApp(page);
         const opener = page.getByRole("banner").getByRole("button", { name: button, exact: true });
         await tabTo(page, opener);
