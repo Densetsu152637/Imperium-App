@@ -371,8 +371,10 @@ jobs:
         timeout-minutes: ${{ runner.os == 'macOS' && 60 || 70 }}
       # The maths tool over a real environment inside the real confinement. Until uv's digests are
       # in runtimes/cas.env there is nothing to set up, and the step says so.
+      # The archive loses the Windows AppContainer ACL but keeps the setup record.
+      # Build the pinned environment on this runner so setup grants read and execute access.
       - name: Cache of the CAS environment
-        if: matrix.shard == 1
+        if: matrix.shard == 1 && runner.os != 'Windows'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/cas-data
