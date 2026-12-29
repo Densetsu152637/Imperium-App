@@ -43,10 +43,11 @@ Keep a split only if the benefit exceeds the observed spread with unchanged test
 
 ## Remaining candidates
 
-- `imperium-core/src/local/mod.rs` lists models. `Supervisor::launch` in
+- A separate PR is addressing model inventory refresh. At the audit revision,
+  `imperium-core/src/local/mod.rs` lists models and `Supervisor::launch` in
   `imperium-local/src/supervisor/sizing.rs` can resolve each model again through the linear
-  scan in `residents.rs`. Measure inventory refresh against model count before passing an
-  existing model reference through sizing. Check concurrent changes to resident models.
+  scan in `residents.rs`. Compare refresh times across inventory sizes and check concurrent
+  changes to resident models when reviewing that work.
 - The CLI uses Engine for Auto evaluation and for redacting MCP results. Any extraction must
   retain both paths. Measure rebuilds after a change isolated to the engine before splitting.
 - Core environment and worktree paths duplicate `imperium_tools::plain_path`. Preserve the
