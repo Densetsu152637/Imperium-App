@@ -1,5 +1,5 @@
 // Settings → Imperium Cloud: the account, its balance and spend, the cloud and local caps, the
-// data policy, top-up, the low-balance alert and the security notices.
+// data policy, the account portal, the low-balance alert and the security notices.
 
 import { useCallback, useEffect, useState } from "react";
 
@@ -32,8 +32,8 @@ export function CloudAccountRows({ values }: { values: Map<string, AccountValue>
       {text("gap") && <Notice tone="info">{text("gap")}</Notice>}
       {text("balance") && <Row label="Balance">{text("balance")}</Row>}
       {SPEND.map(([name, label]) => text(name) && <Row key={name} label={`Spent: ${label.toLowerCase()}`}>{text(name)}</Row>)}
-      {CLOUD_CAPS.map(([name, label]) => text(name) && <Row key={name} label={`Cloud cap: ${label.toLowerCase()}`} description="Changed in the web portal.">{text(name)}</Row>)}
-      {text("data_policy") && <Row label="Data policy" description="Chosen in the web portal.">{text("data_policy")?.replaceAll("_", " ")}</Row>}
+      {CLOUD_CAPS.map(([name, label]) => text(name) && <Row key={name} label={`Cloud cap: ${label.toLowerCase()}`}>{text(name)}</Row>)}
+      {text("data_policy") && <Row label="Data policy">{text("data_policy")?.replaceAll("_", " ")}</Row>}
     </>
   );
 }
@@ -73,7 +73,7 @@ export function CloudSection({ client, saveOn, onDevices }: { client: DaemonClie
       if (micro === undefined) return setError(`${label}: enter an amount of zero or more, or leave it empty.`);
       next[key] = micro;
     }
-    if (raisesCap(status.limits, next) && !(await confirm({ title: "Raise the spending cap?", body: "Imperium will be allowed to spend more of your Imperium Cloud balance.", confirmLabel: "Raise" }))) return;
+    if (raisesCap(status.limits, next) && !(await confirm({ title: "Raise the spending cap?", body: "Imperium will be allowed to spend more of your Imperium Cloud inference balance.", confirmLabel: "Raise" }))) return;
     try {
       await wideningCaller(saveOn ?? client).call<CloudSetLimitsResult>("cloud.set_limits", next);
       await load();
@@ -82,10 +82,10 @@ export function CloudSection({ client, saveOn, onDevices }: { client: DaemonClie
     }
   };
 
-  const openPortal = async (page: "top_up" | "account") => {
+  const openPortal = async () => {
     setError(null);
     try {
-      const result = await wideningCaller(saveOn ?? client).call<CloudOpenTopUpResult>("cloud.open_top_up", { page });
+      const result = await wideningCaller(saveOn ?? client).call<CloudOpenTopUpResult>("cloud.open_top_up", { page: "account" });
       setInfo(result.opened ? null : `Open this page in your browser: ${result.url}`);
     } catch (failed) {
       setError(message(failed));
@@ -114,12 +114,9 @@ export function CloudSection({ client, saveOn, onDevices }: { client: DaemonClie
       ) : (
         <CloudSignInRow caller={wideningCaller(saveOn ?? client)} signedIn={false} available={status.available} onChange={load} />
       )}
+      <h3 className="settings-subhead">Hosted model inference</h3>
+      <p>The balance, spending caps and alerts here apply to inference only. Hosting is separate.</p>
       <CloudAccountRows values={values} />
-      {status.signed_in && (
-        <Row label="Add credit" description="Payment happens only on the web portal.">
-          <button type="button" onClick={() => void openPortal("top_up")}>Top up</button>
-        </Row>
-      )}
       {drafts && (
         <section className="settings-section" aria-label="Local caps">
           <h3 className="settings-subhead">Local caps ({symbol})</h3>
@@ -144,8 +141,8 @@ export function CloudSection({ client, saveOn, onDevices }: { client: DaemonClie
               <button type="button" onClick={onDevices}>Open Devices</button>
             </Row>
           )}
-          <Row label="Manage account" description="In the web portal: passkeys, sign out everywhere, delete the account.">
-            <button type="button" onClick={() => void openPortal("account")}>Manage account</button>
+          <Row label="Manage account" description="Open the account dashboard in your browser.">
+            <button type="button" onClick={() => void openPortal()}>Manage account</button>
           </Row>
           <CloudSignInRow caller={wideningCaller(saveOn ?? client)} signedIn onChange={load} />
         </>

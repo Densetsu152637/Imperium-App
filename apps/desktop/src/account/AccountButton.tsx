@@ -2,10 +2,9 @@
 // balance and the account's pages when signed in. A narrow window puts the same entries into the
 // Help menu (`items`), and a window on a server has neither.
 
-import { CircleUser, LogOut, Plus, Smartphone, UserPlus, type LucideIcon } from "lucide-react";
+import { CircleUser, LogOut, Smartphone, UserPlus, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 
-import type { CloudOpenTopUpResult } from "@imperium/protocol";
 import type { DaemonClient } from "@imperium/client";
 import { useConfirm } from "@imperium/ui";
 
@@ -14,12 +13,11 @@ import { wideningCaller } from "../daemon/userCall";
 import { accountButton, loadAlert, type AccountAction } from "../models/cloudAccount";
 import { signOut } from "../models/cloudSignIn";
 import { SIGN_OUT_QUESTION } from "../settings/CloudSignInRow";
-import { openExternal } from "../shared/openExternal";
 import { CloudSignInDialog, type SignInIntent } from "./CloudSignInDialog";
 import { cloudAccountChanged, useCloudAccount } from "./useCloudAccount";
 import "./accountButton.css";
 
-const ICONS: Record<AccountAction, LucideIcon> = { create: UserPlus, sign_in: CircleUser, account: CircleUser, devices: Smartphone, top_up: Plus, sign_out: LogOut };
+const ICONS: Record<AccountAction, LucideIcon> = { create: UserPlus, sign_in: CircleUser, account: CircleUser, devices: Smartphone, sign_out: LogOut };
 
 export function useAccountButton(client: DaemonClient | null, openSettings: (section: string) => void, narrow: boolean) {
   const { status, balance } = useCloudAccount(client);
@@ -35,10 +33,7 @@ export function useAccountButton(client: DaemonClient | null, openSettings: (sec
     if (!client) return;
     const caller = wideningCaller(client);
     try {
-      if (action === "top_up") {
-        const result = await caller.call<CloudOpenTopUpResult>("cloud.open_top_up", { page: "top_up" });
-        if (!result.opened) await openExternal(result.url);
-      } else if (await confirm(SIGN_OUT_QUESTION)) {
+      if (await confirm(SIGN_OUT_QUESTION)) {
         await signOut(caller);
         cloudAccountChanged();
       }

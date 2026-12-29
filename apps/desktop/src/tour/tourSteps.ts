@@ -34,7 +34,7 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: "account",
     title: "An account, if you want one",
-    body: "An Imperium Cloud account gives hosted models, your devices away from home and one balance. Everything local works without it.",
+    body: "Use local models and your own providers without an account. Sign in to Imperium Cloud for hosted models when available.",
     account: true,
   },
   {

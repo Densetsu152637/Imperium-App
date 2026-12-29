@@ -56,7 +56,9 @@ test("locally priced amounts name US dollars", () => {
 
 test("an account is offered in three lines, and only a daemon that says not open turns it off", () => {
   assert.equal(ACCOUNT_GIVES.length, 3);
-  assert.match(ACCOUNT_GIVES.join(" "), /Hosted models.*devices, away from home.*One balance/);
+  assert.match(ACCOUNT_GIVES[0], /own model providers while signed out/);
+  assert.match(ACCOUNT_GIVES[1], /When available.*hosted models/);
+  assert.match(ACCOUNT_GIVES[2], /inference balance and spending caps are separate from hosting/);
   assert.equal(isOpen({ available: false }), false);
   assert.equal(isOpen({ available: true }), true);
   assert.equal(isOpen({}), true);

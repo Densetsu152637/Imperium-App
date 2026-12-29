@@ -76,7 +76,17 @@ test("create an account: terms, browser, confirm, signed in, and focus comes bac
   fake.poll = "awaiting_confirmation";
   await dialog.getByRole("button", { name: "Use this account" }).click();
   await expect(dialog).toHaveCount(0);
-  for (const name of ["Open Devices", "Manage account", "Sign out", "Top up"]) await expect(settings.getByRole("button", { name })).toBeVisible();
+  for (const name of ["Open Devices", "Manage account", "Sign out"]) await expect(settings.getByRole("button", { name })).toBeVisible();
+  await expect(settings.getByRole("button", { name: /Top up|Subscribe/ })).toHaveCount(0);
+  await expect(settings.getByText(/apply to inference only. Hosting is separate/)).toBeVisible();
+  let destination: unknown;
+  daemon.on("cloud.open_top_up", (params) => {
+    destination = params;
+    return { opened: false, url: "https://example.test/portal" };
+  });
+  await settings.getByRole("button", { name: "Manage account" }).click();
+  await expect(settings.getByText("Open this page in your browser: https://example.test/portal")).toBeVisible();
+  expect(destination).toEqual({ page: "account" });
 });
 
 test("cancel, a closed browser, a code, a failure and no network each end with a way on", async ({ page, daemon }) => {

@@ -30,7 +30,8 @@ test.describe("title bar", () => {
     const button = page.getByRole("banner").getByRole("button", { name: /^Account, pat@example.com/ });
     await expect(button).toContainText("P · A$0.00 · Low balance");
     await button.click();
-    for (const name of ["Account", "Devices", "Top up", "Sign out"]) await expect(page.getByRole("menuitem", { name })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /Top up|Subscribe/ })).toHaveCount(0);
+    for (const name of ["Account", "Devices", "Sign out"]) await expect(page.getByRole("menuitem", { name })).toBeVisible();
   });
 });
 

@@ -535,9 +535,11 @@ pub(crate) fn open_top_up(
     params: &CloudOpenTopUpParams,
 ) -> CloudOpenTopUpResult {
     let url = match params.page {
-        CloudPortalPage::TopUp => format!("{PORTAL_URL}/top-up"),
-        CloudPortalPage::Subscribe => format!("{PORTAL_URL}/subscribe"),
-        CloudPortalPage::Account => format!("{PORTAL_URL}/account"),
+        // Older clients can request checkout pages. Only the account dashboard exists.
+        // The response reports whether the browser opened, never a purchase.
+        CloudPortalPage::TopUp | CloudPortalPage::Subscribe | CloudPortalPage::Account => {
+            format!("{PORTAL_URL}/portal")
+        }
     };
     let opened = match state.cloud().opener().open(&url) {
         Ok(()) => true,

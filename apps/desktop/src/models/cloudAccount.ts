@@ -64,9 +64,9 @@ export function raisesCap(current: CloudLimits, next: CloudLimits): boolean {
 
 /** The three lines on what an account gives, and what needs none. */
 export const ACCOUNT_GIVES = [
-  "Hosted models, for when this computer is not enough.",
-  "Your devices, away from home.",
-  "One balance for everything you use.",
+  "An account is optional. You can use your own model providers while signed out.",
+  "When available, Imperium Cloud lets you use hosted models and track inference spending.",
+  "The inference balance and spending caps are separate from hosting.",
 ];
 export const LOCAL_NEEDS_NO_ACCOUNT = "Everything local works without an account.";
 export const NOT_OPEN_TITLE = "Imperium Cloud is not open yet";
@@ -80,7 +80,7 @@ export function isLowBalance(balanceMicro: number, alert: LowBalanceAlert): bool
   return alert.belowMicro === null ? balanceMicro <= 0 : balanceMicro < alert.belowMicro;
 }
 
-export type AccountAction = "create" | "sign_in" | "account" | "devices" | "top_up" | "sign_out";
+export type AccountAction = "create" | "sign_in" | "account" | "devices" | "sign_out";
 
 export type AccountButtonModel = {
   /** The button's accessible name: everything it shows, in words. */
@@ -111,12 +111,11 @@ export function accountButton(
   const low = balance !== undefined && isLowBalance(balance.micro, alert);
   const initial = email.charAt(0).toUpperCase();
   return {
-    label: ["Account", email, balance && `balance ${balance.text}`, low && "low balance"].filter(Boolean).join(", "),
+    label: ["Account", email, balance && `inference balance ${balance.text}`, low && "low balance"].filter(Boolean).join(", "),
     text: [initial, balance?.text, low && "Low balance"].filter(Boolean).join(" · "),
     entries: [
       { action: "account", label: "Account" },
       { action: "devices", label: "Devices" },
-      { action: "top_up", label: "Top up" },
       { action: "sign_out", label: "Sign out" },
     ],
   };

@@ -17,7 +17,7 @@ test("signed out the button offers an account, off while the cloud is not open",
 test("signed in it shows the initial, the balance and the account's pages", () => {
   const model = accountButton(signedIn, { micro: 12_000_000, text: "A$12.00" });
   assert.equal(model.text, "P · A$12.00");
-  assert.deepEqual(model.entries.map((entry) => entry.label), ["Account", "Devices", "Top up", "Sign out"]);
+  assert.deepEqual(model.entries.map((entry) => entry.label), ["Account", "Devices", "Sign out"]);
 });
 
 test("a low balance is marked in words, in what is seen and what is read", () => {
