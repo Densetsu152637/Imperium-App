@@ -1074,9 +1074,7 @@ impl DaemonState {
             open_requests: self.open_requests(session.id()),
             harness: Some(harness.clone()),
             mode: Some(harness.mode()),
-            title: placement
-                .title
-                .unwrap_or_else(|| titles::from_first_message(&session.title())),
+            title: titles::live_title(session, placement.title),
             reasoning: session
                 .model()
                 .is_some_and(|model| self.model_reasons(&model)),

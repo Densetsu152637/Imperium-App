@@ -515,6 +515,11 @@ fn looks_like_a_title(line: &str) -> bool {
             && REQUEST_STARTS.iter().any(|start| lower.starts_with(start)))
 }
 
+/// The live title used in both lists and the search index.
+pub(super) fn live_title(session: &Session, title: Option<String>) -> String {
+    title.unwrap_or_else(|| from_first_message(&session.title()))
+}
+
 /// A title from a session's first message, for when no model writes one: its first words.
 pub(super) fn from_first_message(message: &str) -> String {
     let line = message
