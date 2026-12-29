@@ -27,7 +27,7 @@ use std::cell::OnceCell;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
 
 /// Set in the environment of every command the daemon runs for an agent.
-pub const SPAWNED_MARK: &str = "IMPERIUM_SPAWNED_BY_DAEMON";
+pub use imperium_api::SPAWNED_MARK;
 
 /// How many ancestors are read at most.
 const MAX_DEPTH: usize = 128;

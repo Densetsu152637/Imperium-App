@@ -35,6 +35,16 @@ pub struct ToolDefinition {
     pub read_only: bool,
 }
 
+impl From<ToolDefinition> for imperium_api::ToolSpec {
+    fn from(definition: ToolDefinition) -> Self {
+        Self {
+            name: definition.name.into(),
+            description: definition.description.into(),
+            parameters: definition.parameters,
+        }
+    }
+}
+
 impl ToolDefinition {
     /// The exported form: name, description, status and parameters.
     pub fn to_json(&self) -> Value {
@@ -601,6 +611,22 @@ pub fn candidate_status() -> ToolDefinition {
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_model_spec_preserves_provider_customizations_without_export_metadata() {
+        let mut definition = search_sessions();
+        definition.parameters["properties"]["since"] = json!({"type": "string"});
+        let exported = definition.to_json();
+        let spec = imperium_api::ToolSpec::from(definition);
+        assert_eq!(
+            spec.to_wire(),
+            json!({"type":"function","function":{
+                "name":exported["name"],
+                "description":exported["description"],
+                "parameters":exported["parameters"],
+            }})
+        );
+    }
 
     fn schemas_dir() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("schemas")

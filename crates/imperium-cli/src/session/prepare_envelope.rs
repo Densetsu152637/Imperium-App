@@ -29,7 +29,7 @@ pub(crate) fn run(project_dir: &Path, file: &Path) -> anyhow::Result<()> {
         "permission envelopes can only be prepared on the local daemon"
     );
     ensure!(
-        std::env::var_os("IMPERIUM_SPAWNED_BY_DAEMON").is_none(),
+        std::env::var_os(imperium_api::SPAWNED_MARK).is_none(),
         "prepare the permission envelope from your own terminal"
     );
 

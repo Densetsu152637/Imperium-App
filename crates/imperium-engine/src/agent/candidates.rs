@@ -7,11 +7,11 @@ use imperium_protocol::tools as contract;
 
 pub(super) fn candidate_specs() -> [ToolSpec; 5] {
     [
-        tool_spec(contract::harness_knobs()),
-        tool_spec(contract::propose_overlay()),
-        tool_spec(contract::propose_tool()),
-        tool_spec(contract::propose_patch()),
-        tool_spec(contract::candidate_status()),
+        contract::harness_knobs().into(),
+        contract::propose_overlay().into(),
+        contract::propose_tool().into(),
+        contract::propose_patch().into(),
+        contract::candidate_status().into(),
     ]
 }
 

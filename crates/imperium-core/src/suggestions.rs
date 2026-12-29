@@ -477,11 +477,7 @@ impl ToolProvider for SuggestTool {
     fn specs(&self) -> Vec<ToolSpec> {
         // The definition lives in the protocol's model-facing tool contract.
         let definition = imperium_protocol::tools::suggest_local_model();
-        vec![ToolSpec {
-            name: definition.name.into(),
-            description: definition.description.into(),
-            parameters: definition.parameters,
-        }]
+        vec![definition.into()]
     }
 
     fn handles(&self, name: &str) -> bool {

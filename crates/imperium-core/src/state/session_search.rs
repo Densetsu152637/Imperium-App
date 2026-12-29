@@ -124,18 +124,21 @@ impl DaemonState {
         }))
     }
 
+    // Summaries also read request books, model capabilities and filesystem metadata.
+    // Release the placement lock before consulting session history for a missing title.
+    fn search_placement(&self, id: &str) -> (Option<String>, Option<String>) {
+        self.placements
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .map(|placement| (placement.environment_id.clone(), placement.title.clone()))
+            .unwrap_or_default()
+    }
+
     /// Every session the daemon knows, running and archived, as the index needs them.
     fn search_sources(&self) -> Vec<SessionSource> {
-        // Summaries also read request books, model capabilities and filesystem metadata.
-        // Snapshot only the placement fields needed here before consulting session history.
         let running = self.sessions().into_iter().map(|session| {
-            let (environment_id, title) = self
-                .placements
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(session.id())
-                .map(|placement| (placement.environment_id.clone(), placement.title.clone()))
-                .unwrap_or_default();
+            let (environment_id, title) = self.search_placement(session.id());
             SessionSource {
                 journal: self.journal_path(session.id()),
                 id: session.id().to_owned(),
@@ -361,11 +364,10 @@ impl DaemonState {
         let session = self
             .session(session_id)
             .ok_or_else(|| format!("session {session_id} is not running"))?;
-        let summary = self.summary(&session);
-        Ok(match summary.environment_id {
+        Ok(match self.search_placement(session_id).0 {
             // Sessions outside every project have nothing in common but their folder.
             Some(id) if id != UNSORTED_ENVIRONMENT => SearchScope::Environment(id),
-            _ => SearchScope::Folder(summary.project_dir),
+            _ => SearchScope::Folder(session.project_dir().to_owned()),
         })
     }
 }
@@ -458,11 +460,7 @@ impl ToolProvider for SessionSearchTool {
             definition.parameters["properties"][name] =
                 serde_json::json!({"type": "string", "description": description});
         }
-        vec![ToolSpec {
-            name: definition.name.into(),
-            description: definition.description.into(),
-            parameters: definition.parameters,
-        }]
+        vec![definition.into()]
     }
 
     fn handles(&self, name: &str) -> bool {

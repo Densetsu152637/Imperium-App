@@ -385,4 +385,4 @@ pub const CHILD_MARK: &str = "IMPERIUM_MCP_CHILD";
 pub const CLEAN_ENV: &str = "IMPERIUM_PLUGIN_CLEAN_ENV";
 
 /// The mark every process the daemon spawns carries (`imperium_tools::SPAWNED_MARK`).
-pub(super) const SPAWNED_MARK: &str = "IMPERIUM_SPAWNED_BY_DAEMON";
+pub(super) use imperium_api::SPAWNED_MARK;

@@ -12,7 +12,7 @@ pub(crate) const DEFAULT_TIMEOUT_S: u64 = 120;
 /// and inherited by what that shell starts. The daemon reads it from a connecting process to
 /// tell a command an agent ran from a person's own terminal (`imperium-core`'s peer check); it is
 /// a mark, not a secret.
-pub const SPAWNED_MARK: &str = "IMPERIUM_SPAWNED_BY_DAEMON";
+pub use imperium_api::SPAWNED_MARK;
 
 /// A command line run through the platform shell: `sh -c`, or `cmd /C` on Windows, where the
 /// line is passed verbatim because cmd does not understand the quoting other programs expect.
