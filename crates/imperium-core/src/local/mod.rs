@@ -449,6 +449,7 @@ impl LocalRuntime {
             footprint,
             idle: placement,
             estimate,
+            reasoning,
             cpu_lane,
         } = planned;
         // A pool cut to fit beside the loaded models is all one agent could use.
@@ -477,8 +478,7 @@ impl LocalRuntime {
             overhead_bytes_per_token: None,
             id: model.id.clone(),
             alias: None,
-            reasoning: imperium_api::LocalModels::reasons(&*self.supervisor, &model.id)
-                .unwrap_or_else(|| imperium_api::reasoning_by_name(&model.id)),
+            reasoning: reasoning.unwrap_or_else(|| imperium_api::reasoning_by_name(&model.id)),
             runtime: model.format.endpoint().into(),
             path: model.path.display().to_string(),
             repo: model.repo.clone(),

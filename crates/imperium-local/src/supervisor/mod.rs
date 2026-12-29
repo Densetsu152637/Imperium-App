@@ -104,6 +104,7 @@ mod turns;
 
 use self::admit::AcquireMode;
 use self::balance::{Growth, one_gpu};
+use self::inventory::Catalog;
 pub use self::inventory::{Inventory, InventoryRow};
 use self::load::{LoadFailure, Reserve};
 use self::presence::*;
@@ -193,7 +194,7 @@ pub struct Supervisor {
     /// Tuned profiles and the running tuning trial ([`tuned`]).
     tuned: Mutex<tuned::Tuned>,
     /// Replaced when the folders are scanned again, such as after a download.
-    models: Mutex<Arc<inventory::Catalog>>,
+    models: Mutex<Arc<Catalog>>,
     settings: LlamaCppSettings,
     /// Per-model settings, replaced when the app saves them.
     model_settings: Mutex<BTreeMap<String, LocalModelSettings>>,

@@ -6,34 +6,34 @@ impl Supervisor {
     /// The settings `id` is started with: its own, then the CPU lane's, then the globals, sized
     /// for the model ([`Supervisor::sized`]).
     pub fn launch(&self, id: &str) -> ModelLaunch {
-        self.launch_for(id, self.catalog().get(id))
+        self.launch_for(id, &self.catalog())
     }
 
-    pub(super) fn launch_for(&self, id: &str, model: Option<&LocalModel>) -> ModelLaunch {
-        let sized = self.untuned_for(id, model);
-        match model {
-            Some(model) => self.tuned_over(model, sized),
+    pub(super) fn launch_for(&self, id: &str, models: &Catalog) -> ModelLaunch {
+        let sized = self.untuned_for(id, models);
+        match models.get(id) {
+            Some(model) => self.tuned_over(model, sized, models),
             None => sized,
         }
     }
 
     /// [`Supervisor::launch`] without a tuned profile or a tuning trial: what tuning starts from.
     pub fn untuned_launch(&self, id: &str) -> ModelLaunch {
-        self.untuned_for(id, self.catalog().get(id))
+        self.untuned_for(id, &self.catalog())
     }
 
-    fn untuned_for(&self, id: &str, model: Option<&LocalModel>) -> ModelLaunch {
+    pub(super) fn untuned_for(&self, id: &str, models: &Catalog) -> ModelLaunch {
         let lane = self.cpu_lane(id).map(CpuLane::row);
         let configured = self
             .settings
             .launch_with(lock(&self.model_settings).get(id), lane);
-        match model {
+        match models.get(id) {
             Some(model) => {
                 let configured = match self.backend(model.format) {
                     Some(backend) => backend.adjust_launch(configured),
                     None => configured,
                 };
-                self.sized(model, &configured)
+                self.sized_in(model, &configured, models)
             }
             None => configured,
         }
@@ -45,14 +45,18 @@ impl Supervisor {
     /// setting fixes becomes the one the model's calls have asked for so far. A balanced pool stays
     /// below the context ([`Supervisor::balanced_start`]).
     pub fn sized(&self, model: &LocalModel, launch: &ModelLaunch) -> ModelLaunch {
+        self.sized_in(model, launch, &self.catalog())
+    }
+
+    fn sized_in(&self, model: &LocalModel, launch: &ModelLaunch, models: &Catalog) -> ModelLaunch {
         let Some(backend) = self.backend(model.format) else {
             return launch.clone();
         };
         let trained = model.info.context_length;
-        let fit = self.fit_tokens(model, launch, backend.as_ref(), trained);
+        let fit = self.fit_tokens(model, launch, backend.as_ref(), models);
         let grown = lock(&self.grown).get(&model.id).copied().unwrap_or(0);
         let sized = context::size(launch, trained, fit, grown, backend.slot_aware());
-        match self.balance_of(model, &sized) {
+        match self.balance_of(model, &sized, models) {
             Some(balance) => ModelLaunch {
                 pool_tokens: self.balanced_start(&balance),
                 ..sized
@@ -71,13 +75,13 @@ impl Supervisor {
         model: &LocalModel,
         launch: &ModelLaunch,
         backend: &dyn RuntimeBackend,
-        trained: Option<u64>,
+        models: &Catalog,
     ) -> u32 {
         let cpu = self.cpu_slots(&model.id).is_some();
-        let factor = self.memory_factor(&model.id, cpu);
+        let factor = self.memory_factor_in(&model.id, cpu, models);
         // A draft that fits beside the model at the least working pool counts in what the
         // pool must leave room for.
-        let drafting = self.drafting(model, launch, context::MIN_FIT_TOKENS);
+        let drafting = self.drafting_in(model, launch, context::MIN_FIT_TOKENS, models);
         let place = |tokens: u32| {
             let footprint = drafted_footprint(
                 model,
@@ -105,7 +109,7 @@ impl Supervisor {
         };
         moe_fit::fit_pool(
             context::MIN_FIT_TOKENS,
-            context::search_limit(launch, trained),
+            context::search_limit(launch, model.info.context_length),
             keep,
             place,
         )
@@ -203,9 +207,9 @@ impl Supervisor {
 
     /// What loading `model` needs with the settings it is started with.
     pub fn footprint(&self, model: &LocalModel) -> Footprint {
-        let launch = self.launch(&model.id);
+        let models = self.catalog();
         let cpu = self.cpu_slots(&model.id).is_some();
-        self.placement_plan(model, launch, cpu).footprint()
+        self.placement_plan(model, cpu, &models).footprint()
     }
 
     /// Plans memory with the corrections `calibration` holds from now on: measured peaks move
@@ -218,12 +222,16 @@ impl Supervisor {
     /// model running with some layers' experts in RAM is planned with what was measured for that
     /// split when there is a measurement of it; and the GPU memory a load of it ran out of.
     pub(super) fn memory_factor(&self, id: &str, cpu: bool) -> Correction {
+        self.memory_factor_in(id, cpu, &self.catalog())
+    }
+
+    pub(super) fn memory_factor_in(&self, id: &str, cpu: bool, models: &Catalog) -> Correction {
         // A balanced model always has experts in RAM: were it judged by the split of the moment,
         // its launch would change as it loads.
         let experts_in_ram =
-            !cpu && (lock(&self.experts_split).contains(id) || self.is_balance_asked(id));
+            !cpu && (lock(&self.experts_split).contains(id) || self.is_balance_asked(id, models));
         // The oldest estimate a factor may have been measured against to be right for the model.
-        let since = self.catalog().get(id).map_or(0, |model| {
+        let since = models.get(id).map_or(0, |model| {
             let experts = !model.info.expert_layer_bytes.is_empty();
             if model.info.host_tensor_bytes > 0
                 || (experts && model.info.recurrent_bytes_per_slot() > 0)
@@ -310,10 +318,16 @@ impl Supervisor {
     /// model without pushing the model's layers off the GPU; otherwise the model runs without
     /// it ([`Drafting::Skipped`]).
     pub fn drafting(&self, model: &LocalModel, launch: &ModelLaunch, pool_tokens: u32) -> Drafting {
-        if launch.draft.is_none() {
-            return Drafting::Off;
-        }
-        let models = self.catalog();
+        self.drafting_in(model, launch, pool_tokens, &self.catalog())
+    }
+
+    pub(super) fn drafting_in(
+        &self,
+        model: &LocalModel,
+        launch: &ModelLaunch,
+        pool_tokens: u32,
+        models: &Catalog,
+    ) -> Drafting {
         let resolved = speculative::resolve_with(model, launch, |id| models.get(id));
         let Drafting::On(draft) = resolved else {
             return resolved;
@@ -347,7 +361,7 @@ impl Supervisor {
                 backend.place(footprint, self.start_budget)
             }
         };
-        let factor = self.memory_factor(&model.id, cpu);
+        let factor = self.memory_factor_in(&model.id, cpu, models);
         let alone = place(Footprint::of(model, &sized).corrected(factor));
         let with = place(drafted_footprint(
             model,

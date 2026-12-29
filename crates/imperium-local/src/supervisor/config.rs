@@ -41,7 +41,7 @@ impl Supervisor {
             );
         Arc::new_cyclic(|me| Supervisor {
             tuned: Default::default(),
-            models: Mutex::new(Arc::new(inventory::Catalog::new(models))),
+            models: Mutex::new(Arc::new(Catalog::new(models))),
             model_settings: Mutex::new(settings.models.clone()),
             refused_context: Mutex::new(BTreeMap::new()),
             load_failures: Mutex::new(HashMap::new()),
@@ -85,7 +85,7 @@ impl Supervisor {
     /// Replaces the models after a new scan. Loaded models keep running; one that is gone
     /// from disk can no longer be loaded again.
     pub fn set_models(&self, models: Vec<LocalModel>) {
-        let models = Arc::new(inventory::Catalog::new(models));
+        let models = Arc::new(Catalog::new(models));
         // A file that was replaced gets a fresh chance to load.
         lock(&self.load_failures).retain(|id, failure| {
             models.rows.iter().any(|model| {

@@ -137,6 +137,34 @@ fn draft_flags_are_passed_only_when_a_draft_is_configured() {
     );
 }
 
+#[test]
+fn a_rescan_cannot_remove_a_draft_from_an_inventory_already_captured() {
+    let mut main = model("main", 6);
+    main.info.template_reasons = Some(true);
+    let supervisor = drafting_supervisor(
+        Arc::new(FakeLauncher::default()),
+        vec![main.clone(), model("small", 1)],
+        "small",
+    );
+    let with_draft = supervisor.footprint(&main);
+    let with_placement = supervisor.estimate(&main);
+    let previous = supervisor.inventory();
+
+    main.info.template_reasons = Some(false);
+    supervisor.set_models(vec![main.clone()]);
+    let current = supervisor.inventory();
+    let new = current.rows().next().unwrap();
+    let old = previous.rows().next().unwrap();
+
+    assert_eq!(old.reasoning, Some(true));
+    assert_eq!(new.reasoning, Some(false));
+    assert_eq!(old.footprint, with_draft);
+    assert_eq!(old.estimate, with_placement);
+    assert_eq!(new.footprint, supervisor.footprint(&main));
+    assert_eq!(new.estimate, supervisor.estimate(&main));
+    assert!(old.footprint.required_bytes() > new.footprint.required_bytes() + GIB);
+}
+
 #[tokio::test]
 async fn a_usable_draft_is_launched_and_counted_in_the_memory_plan() {
     let launcher = Arc::new(FakeLauncher::default());

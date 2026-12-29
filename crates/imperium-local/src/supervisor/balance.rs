@@ -145,8 +145,7 @@ impl Supervisor {
     }
 
     /// [`Supervisor::asks_for_balance`] by the settings `id` has now.
-    pub(super) fn is_balance_asked(&self, id: &str) -> bool {
-        let models = self.catalog();
+    pub(super) fn is_balance_asked(&self, id: &str, models: &Catalog) -> bool {
         let Some(model) = models.get(id) else {
             return false;
         };
@@ -158,13 +157,18 @@ impl Supervisor {
 
     /// `model` started with `sized` (its context and largest pool set), when its pool is
     /// balanced: every layer fits the GPU beside the whole window, but not every expert.
-    pub(super) fn balance_of(&self, model: &LocalModel, sized: &ModelLaunch) -> Option<Balance> {
+    pub(super) fn balance_of(
+        &self,
+        model: &LocalModel,
+        sized: &ModelLaunch,
+        models: &Catalog,
+    ) -> Option<Balance> {
         if !self.asks_for_balance(model, sized) {
             return None;
         }
         let backend = Arc::clone(self.backend(model.format)?);
-        let correction = self.memory_factor(&model.id, false);
-        let drafting = self.drafting(model, sized, context::MIN_FIT_TOKENS);
+        let correction = self.memory_factor_in(&model.id, false, models);
+        let drafting = self.drafting_in(model, sized, context::MIN_FIT_TOKENS, models);
         let balance = Balance {
             model: model.clone(),
             backend,
@@ -183,10 +187,11 @@ impl Supervisor {
 
     pub(super) fn balance(&self, id: &str) -> Option<Balance> {
         // Asked first: sizing a launch is dearer, and most models have nothing to balance.
-        if !self.is_balance_asked(id) {
+        let models = self.catalog();
+        if !self.is_balance_asked(id, &models) {
             return None;
         }
-        self.balance_of(&self.model(id)?, &self.untuned_launch(id))
+        self.balance_of(models.get(id)?, &self.untuned_for(id, &models), &models)
     }
 
     /// The pool a balanced model is started with: the one its last sizing gave it, which stays

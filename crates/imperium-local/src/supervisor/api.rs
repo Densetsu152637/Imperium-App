@@ -3,6 +3,13 @@
 use super::*;
 
 impl Supervisor {
+    pub(super) fn reasons_in(&self, id: &str, models: &Catalog) -> Option<bool> {
+        let set = lock(&self.model_settings)
+            .get(id)
+            .and_then(|settings| settings.reasoning);
+        set.or_else(|| models.get(id)?.info.template_reasons)
+    }
+
     /// The window the model's server has or would start with, before any refusal lowers it.
     fn raw_planned_context(&self, id: &str) -> Option<u64> {
         if !self.has_model(id) {
@@ -112,10 +119,7 @@ impl LocalModels for Supervisor {
     }
 
     fn reasons(&self, id: &str) -> Option<bool> {
-        let set = lock(&self.model_settings)
-            .get(id)
-            .and_then(|settings| settings.reasoning);
-        set.or_else(|| lock(&self.models).get(id)?.info.template_reasons)
+        self.reasons_in(id, &self.catalog())
     }
 
     fn effort_sent(&self, id: &str, effort: imperium_api::Effort) -> Option<String> {

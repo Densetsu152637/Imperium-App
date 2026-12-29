@@ -49,6 +49,8 @@ pub struct InventoryRow<'a> {
     /// Placement and pool beside resident models, falling back to the idle placement.
     /// Absent for loaded models and models that cannot be placed.
     pub estimate: Option<(Placement, u32)>,
+    /// Reasoning override or template capability from this scan.
+    pub reasoning: Option<bool>,
     /// Whether this model is pinned to the CPU.
     pub cpu_lane: bool,
 }
@@ -99,8 +101,7 @@ impl Inventory<'_> {
         let supervisor = self.supervisor;
         let status = self.loaded.get(&model.id);
         let cpu_lane = supervisor.cpu_slots(&model.id).is_some();
-        let launch = supervisor.launch_for(&model.id, self.catalog.get(&model.id));
-        let plan = supervisor.placement_plan(model, launch, cpu_lane);
+        let plan = supervisor.placement_plan(model, cpu_lane, &self.catalog);
         let backend = supervisor.backend(model.format);
         let idle = backend.and_then(|backend| plan.place(backend.as_ref(), self.budget, 0));
         let estimate = if status.is_some() {
@@ -113,9 +114,7 @@ impl Inventory<'_> {
                 } else {
                     plan.place(backend.as_ref(), left, 0).or(idle)
                 }?;
-                let pool =
-                    supervisor.placed_pool(model, &plan.launch, plan.drafting.draft(), &placed);
-                Some((placed, pool))
+                Some((placed, plan.pool(&placed)))
             })
         };
         InventoryRow {
@@ -125,6 +124,7 @@ impl Inventory<'_> {
             launch: plan.launch,
             idle,
             estimate,
+            reasoning: supervisor.reasons_in(&model.id, &self.catalog),
             cpu_lane,
         }
     }

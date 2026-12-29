@@ -33,23 +33,24 @@ impl Supervisor {
         cpu: bool,
         kept: u32,
     ) -> impl Fn(Budget) -> Option<Placement> {
-        let plan = self.placement_plan(model, self.launch(&model.id), cpu);
+        let plan = self.placement_plan(model, cpu, &self.catalog());
         move |budget| plan.place(backend.as_ref(), budget, kept)
     }
 
     pub(super) fn placement_plan<'a>(
         &self,
         model: &'a LocalModel,
-        launch: ModelLaunch,
         cpu: bool,
+        models: &Catalog,
     ) -> PlacementPlan<'a> {
-        let drafting = self.drafting(model, &launch, launch.pool_tokens);
+        let launch = self.launch_for(&model.id, models);
+        let drafting = self.drafting_in(model, &launch, launch.pool_tokens, models);
         PlacementPlan {
             model,
             launch,
             drafting,
             cpu,
-            factor: self.memory_factor(&model.id, cpu),
+            factor: self.memory_factor_in(&model.id, cpu, models),
         }
     }
 
@@ -76,7 +77,6 @@ impl Supervisor {
         or_whole_budget: bool,
     ) -> Option<(Placement, u32)> {
         let backend = self.backend(model.format)?;
-        let launch = self.launch(&model.id);
         let budget = self.budget();
         let left = {
             let state = lock(&self.state);
@@ -96,17 +96,14 @@ impl Supervisor {
             }
         };
         let cpu = self.cpu_slots(&model.id).is_some();
-        let plan = self.placement_plan(model, launch, cpu);
+        let plan = self.placement_plan(model, cpu, &self.catalog());
         let place = |budget| plan.place(backend.as_ref(), budget, 0);
         let placement = match place(left) {
             Some(placement) => placement,
             None if or_whole_budget => place(budget)?,
             None => return None,
         };
-        Some((
-            placement,
-            self.placed_pool(model, &plan.launch, plan.drafting.draft(), &placement),
-        ))
+        Some((placement, plan.pool(&placement)))
     }
 
     /// Whether `model` fits in memory now: loaded, fitting beside the loaded models, fitting
@@ -145,39 +142,15 @@ impl Supervisor {
         draft: Option<&Draft>,
         placement: &Placement,
     ) -> u32 {
-        let has_per_token = model
-            .info
-            .kv_bytes_per_token_kv(
-                planner::cache_element_bytes(&launch.cache_type_k),
-                planner::cache_element_bytes(&launch.cache_type_v),
-            )
-            .is_some_and(|per_token| per_token > 0);
-        if !has_per_token {
-            return launch.pool_tokens;
-        }
-        // The largest pool whose whole footprint (the overhead grows with the pool too) is what
-        // `placement` was made for: the placer cut the pool until it fitted. Never below the
-        // working pool the placer keeps, so a model is never offered with no context.
         let cpu = self.cpu_slots(&model.id).is_some();
-        let factor = self.memory_factor(&model.id, cpu);
-        let floor = launch
-            .pool_tokens
-            .min(context::MIN_WORKING_CONTEXT.min(launch.context))
-            .max(1);
-        context::largest_fitting(floor, launch.pool_tokens, |tokens| {
-            drafted_footprint(
-                model,
-                &ModelLaunch {
-                    pool_tokens: tokens,
-                    ..launch.clone()
-                },
-                draft,
-                cpu,
-                factor,
-            )
-            .required_bytes()
-                <= placement.required_bytes
-        })
+        pool_for(
+            model,
+            launch,
+            draft,
+            placement,
+            cpu,
+            self.memory_factor(&model.id, cpu),
+        )
     }
 
     /// What `model` needs and where it would go on an empty machine when started with `launch`.
@@ -271,12 +244,23 @@ impl Supervisor {
 pub(super) struct PlacementPlan<'a> {
     model: &'a LocalModel,
     pub(super) launch: ModelLaunch,
-    pub(super) drafting: Drafting,
+    drafting: Drafting,
     cpu: bool,
     factor: Correction,
 }
 
 impl PlacementPlan<'_> {
+    pub(super) fn pool(&self, placement: &Placement) -> u32 {
+        pool_for(
+            self.model,
+            &self.launch,
+            self.drafting.draft(),
+            placement,
+            self.cpu,
+            self.factor,
+        )
+    }
+
     pub(super) fn footprint(&self) -> Footprint {
         drafted_footprint(
             self.model,
@@ -346,4 +330,45 @@ impl PlacementPlan<'_> {
         });
         at(tokens)
     }
+}
+
+fn pool_for(
+    model: &LocalModel,
+    launch: &ModelLaunch,
+    draft: Option<&Draft>,
+    placement: &Placement,
+    cpu: bool,
+    factor: Correction,
+) -> u32 {
+    let has_per_token = model
+        .info
+        .kv_bytes_per_token_kv(
+            planner::cache_element_bytes(&launch.cache_type_k),
+            planner::cache_element_bytes(&launch.cache_type_v),
+        )
+        .is_some_and(|per_token| per_token > 0);
+    if !has_per_token {
+        return launch.pool_tokens;
+    }
+    // The largest pool whose whole footprint (the overhead grows with the pool too) is what
+    // `placement` was made for: the placer cut the pool until it fitted. Never below the
+    // working pool the placer keeps, so a model is never offered with no context.
+    let floor = launch
+        .pool_tokens
+        .min(context::MIN_WORKING_CONTEXT.min(launch.context))
+        .max(1);
+    context::largest_fitting(floor, launch.pool_tokens, |tokens| {
+        drafted_footprint(
+            model,
+            &ModelLaunch {
+                pool_tokens: tokens,
+                ..launch.clone()
+            },
+            draft,
+            cpu,
+            factor,
+        )
+        .required_bytes()
+            <= placement.required_bytes
+    })
 }
