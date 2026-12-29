@@ -385,6 +385,19 @@ async fn stamp_of(file: &mut tokio::fs::File, path: &str) -> Result<Stamp, ToolE
     Ok(now)
 }
 
+/// Compare a large original with the proposed replacement without retaining another whole copy.
+async fn differs_from(file: &mut tokio::fs::File, proposed: &[u8]) -> std::io::Result<bool> {
+    let mut buf = vec![0; 64 * 1024];
+    for chunk in proposed.chunks(buf.len()) {
+        let bytes = &mut buf[..chunk.len()];
+        file.read_exact(bytes).await?;
+        if bytes != chunk {
+            return Ok(true);
+        }
+    }
+    Ok(file.read(&mut buf[..1]).await? != 0)
+}
+
 pub(crate) async fn write_file(
     workspace: &Workspace,
     path: &str,
@@ -415,20 +428,27 @@ pub(crate) async fn write_file(
     // What the syntax check compares with: nothing for a new file, unknown for one too large.
     let mut before = (!existed).then(String::new);
     // The size first: a large old file is not read only to be found too large to compare.
-    let comparable = file
-        .metadata()
-        .await
-        .is_ok_and(|meta| meta.len() <= MAX_DIFF_BYTES as u64);
-    if existed && comparable {
+    let size = file.metadata().await.ok().map(|meta| meta.len());
+    let different = if !existed {
+        true
+    } else if size.is_some_and(|len| len <= MAX_DIFF_BYTES as u64) {
         let mut old = Vec::new();
         file.read_to_end(&mut old)
             .await
             .map_err(|error| ToolError::Io(format!("{path}: {error}")))?;
         changed = changed_lines(&old, content);
+        let different = old != content.as_bytes();
         before = String::from_utf8(old).ok();
-    }
+        different
+    } else if size.is_some_and(|len| len != content.len() as u64) {
+        true
+    } else {
+        differs_from(&mut file, content.as_bytes())
+            .await
+            .unwrap_or(false)
+    };
     replace_contents(&mut file, content.as_bytes(), path).await?;
-    if !existed || before.as_deref().is_some_and(|old| old != content) {
+    if different {
         crate::edit_credit::written(&full, crate::edit_credit::Change::Replace, content);
     }
     if let Some((record, key)) = record {
@@ -484,7 +504,9 @@ pub(crate) async fn edit_file(
     let (replaced, places) = replace_matches(&text, old, new, path, replace_all)?;
     replace_contents(&mut file, replaced.as_bytes(), path).await?;
     if text != replaced {
-        let change = if places.iter().map(|range| range.len()).sum::<usize>() == text.len() {
+        // Ranges are in the result, including CRLF conversions. Only bytes outside them
+        // survived from the original. Deleting the entire file leaves zero of both.
+        let change = if places.iter().map(|range| range.len()).sum::<usize>() == replaced.len() {
             crate::edit_credit::Change::Replace
         } else {
             crate::edit_credit::Change::Edit(&text)

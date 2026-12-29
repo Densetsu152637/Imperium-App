@@ -106,3 +106,88 @@ async fn replacement_retires_old_credits_and_unknown_models_never_leak() {
     let other = Credits::collect(&another, root, ["a"].into_iter(), Mode::Imperium);
     assert_eq!(other.message("Title"), "Title");
 }
+
+#[tokio::test]
+async fn only_untouched_bytes_keep_the_previous_contributor() {
+    for (before, old, new, all, keeps) in [
+        ("abc", "abc", "defg", false, false),
+        ("abc", "a", "xyz", false, true),
+        ("abc", "abc", "", false, false),
+        ("abc", "a", "", false, true),
+        ("a\r\nb\r\n", "a\nb\n", "other\n", false, false),
+        ("a\r\nb\r\n", "a", "long\n", false, true),
+        ("aa", "a", "xyz", true, false),
+        ("axa", "a", "", true, true),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        edit(
+            root,
+            "qwen4",
+            "write_file",
+            serde_json::json!({"path":"a","content":before}),
+        )
+        .await;
+        edit(
+            root,
+            "Astra-6.3",
+            "edit_file",
+            serde_json::json!({
+                "path":"a","old_string":old,"new_string":new,"replace_all":all
+            }),
+        )
+        .await;
+        let message =
+            Credits::collect(&root.join("s.jsonl"), root, ["a"].into_iter(), Mode::Models)
+                .message("Edit");
+        assert!(message.contains("Astra 6.3"), "{message}");
+        assert_eq!(
+            message.contains("Qwen 4"),
+            keeps,
+            "{before:?} {old:?} {new:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn attribution_does_not_depend_on_the_text_diff_preview() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let file = root.join("a");
+    let large = (1 << 20) + 1;
+    let message = || {
+        Credits::collect(&root.join("s.jsonl"), root, ["a"].into_iter(), Mode::Models)
+            .message("Write")
+    };
+    for (bytes, model, name) in [
+        (vec![0xff; 3], "qwen4", "Qwen 4"),
+        (vec![b'a'; large], "astra6", "Astra 6"),
+    ] {
+        fs::write(&file, bytes).unwrap();
+        edit(
+            root,
+            model,
+            "write_file",
+            serde_json::json!({"path":"a","content":"xyz"}),
+        )
+        .await;
+        assert!(message().contains(name));
+    }
+    fs::write(&file, vec![b'a'; large]).unwrap();
+    edit(
+        root,
+        "qwen4",
+        "write_file",
+        serde_json::json!({"path":"a","content":"b".repeat(large)}),
+    )
+    .await;
+    edit(
+        root,
+        "Astra-6.3",
+        "write_file",
+        serde_json::json!({"path":"a","content":"b".repeat(large)}),
+    )
+    .await;
+    assert!(message().contains("Qwen 4"));
+    assert!(!message().contains("Astra"));
+}

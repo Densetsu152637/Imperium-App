@@ -434,7 +434,7 @@ pub(crate) fn review(
         files,
         suggested_message: context.suggested_message,
         repos,
-        gh: find_gh(state).is_some(),
+        gh: publish::find_gh(state).is_some(),
     })
 }
 
@@ -753,7 +753,9 @@ pub(crate) fn check_repository_config(top: &Path, step: Step, what: &str) -> Res
 
 mod publish;
 #[cfg(test)]
-use publish::*;
+use publish::{
+    IndexSnapshot, Shell, gh_command, pull_request_body, push_args, quoted, shown_commands,
+};
 pub(crate) use publish::{commit, pull_request};
 
 #[cfg(test)]

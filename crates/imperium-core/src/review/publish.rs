@@ -146,7 +146,7 @@ impl IndexSnapshot {
 }
 
 /// `gh`: the one set for tests, else the one on the PATH, if there is one.
-fn find_gh(state: &DaemonState) -> Option<PathBuf> {
+pub(super) fn find_gh(state: &DaemonState) -> Option<PathBuf> {
     if let Some(gh) = state.gh_override() {
         return Some(gh);
     }
