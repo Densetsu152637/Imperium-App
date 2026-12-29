@@ -867,24 +867,8 @@ impl Connection {
             ),
             // The user's own process only (see `Connection::delete_gate`): an agent's command, a
             // mod, a phone or a plain token holder cannot delete sessions.
-            SessionDelete::NAME => {
-                call::<SessionDelete>(c.params.take(), |params: SessionDeleteParams| {
-                    if let Some((pid, accepted_at)) = self.delete_gate(&params.session_id)?
-                        && crate::peer::may_grant(
-                            &self.state,
-                            self.identity.as_deref(),
-                            pid,
-                            accepted_at,
-                        )
-                        .is_err()
-                    {
-                        return Err(forbidden(NOT_A_USER));
-                    }
-                    self.state
-                        .delete_session(&params.session_id, params.remove_worktrees)
-                        .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
-                })
-            }
+            SessionDelete::NAME => decode::<SessionDelete>(c.params.take())
+                .and_then(|params| self.dispatch_delete(params, c.later)),
             // The desktop app's alone (see `SessionErase`): refused on a server before any
             // caller is looked at, then for every caller that is not the installed app.
             SessionErase::NAME => call_later::<SessionErase, _>(
@@ -1254,6 +1238,37 @@ impl Connection {
             )?;
         }
         Ok(())
+    }
+
+    fn dispatch_delete(
+        &self,
+        params: SessionDeleteParams,
+        later: &mut Option<Later>,
+    ) -> Result<Value, ErrorObject> {
+        if let Some((pid, accepted_at)) = self.delete_gate(&params.session_id)?
+            && crate::peer::may_grant(&self.state, self.identity.as_deref(), pid, accepted_at)
+                .is_err()
+        {
+            return Err(forbidden(NOT_A_USER));
+        }
+        if self.state.eval_run(&params.session_id).is_none() {
+            return self
+                .state
+                .delete_session(&params.session_id, params.remove_worktrees)
+                .map(|result| to_value(&result))
+                .map_err(refused);
+        }
+        // The client's deadline can beat the daemon's. Deletion waits for foreground
+        // commands to halt, so their tasks must still be able to run on a single thread.
+        let state = Arc::clone(&self.state);
+        let owner = Arc::clone(&self.eval_sessions);
+        *later = Some(Box::pin(blocking(move || {
+            let result = state.delete_session(&params.session_id, params.remove_worktrees)?;
+            // Keep disconnect cleanup responsible until the deletion succeeds.
+            owner.remove(&params.session_id);
+            Ok(to_value(&result))
+        })));
+        Ok(Value::Null)
     }
 
     /// Whether this connection may delete sessions with `session.delete`: it is not a paired

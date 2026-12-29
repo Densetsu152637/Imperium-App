@@ -818,12 +818,33 @@ impl EvalSessions {
     }
 
     /// The connection ended: its sessions go, and so does any made after this.
-    fn close(&self, state: &DaemonState) {
+    fn close(&self, state: &Arc<DaemonState>) {
         let ids = {
             let mut list = self.list();
             list.closed = true;
             std::mem::take(&mut list.ids)
         };
+        // Only throwaway evaluations can run commands. Keep idle previews synchronous.
+        // A missing session can still be in the middle of deletion under the workspace lock.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current()
+            && runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread
+            && ids.iter().any(|id| {
+                state.session(id).is_none_or(|session| {
+                    matches!(
+                        session.workspace().sandbox(),
+                        imperium_tools::Sandbox::Throwaway(_)
+                    )
+                })
+            })
+        {
+            let state = Arc::clone(state);
+            runtime.spawn_blocking(move || Self::delete_all(&state, ids));
+        } else {
+            Self::delete_all(state, ids);
+        }
+    }
+
+    fn delete_all(state: &DaemonState, ids: Vec<String>) {
         for id in ids {
             let _ = state.delete_session(&id, false);
         }
@@ -4724,9 +4745,7 @@ mod tests {
             .count()
     }
 
-    #[tokio::test]
-    async fn a_preview_session_goes_with_a_connection_that_ends_first() {
-        let folder = tempfile::tempdir().unwrap();
+    fn owned_preview(folder: &std::path::Path) -> (Connection, String) {
         let mut connection = connection().with_peer(Some((std::process::id(), 0)));
         connection.handle_text(&request(
             1,
@@ -4738,7 +4757,7 @@ mod tests {
         ));
         let state = connection.state();
         let params: SessionEvalCreateParams =
-            serde_json::from_value(preview_params(folder.path())).unwrap();
+            serde_json::from_value(preview_params(folder)).unwrap();
         let prepared = Arc::new(crate::eval::Prepared::new(&params.options, true).unwrap());
         // The preview is under way: its session exists, in an environment made for the run.
         let (session, _events) = state
@@ -4748,6 +4767,60 @@ mod tests {
         drop(session);
         assert!(connection.eval_sessions.add(&state, &id));
         assert_eq!(made_environments(&state), 1);
+        (connection, id)
+    }
+
+    #[tokio::test]
+    async fn only_authorized_eval_deletes_wait_for_cleanup_off_the_executor() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut owner, id) = owned_preview(folder.path());
+        let state = owner.state();
+        let delete = request(2, SessionDelete::NAME, json!({"session_id": id}));
+        let mut stranger = Connection::new(Arc::clone(&state));
+        stranger.handle_text(&request(
+            1,
+            Handshake::NAME,
+            handshake_params(PROTOCOL_VERSION.major),
+        ));
+        assert_eq!(
+            error_code(&stranger.handle_text(&delete)),
+            Some(codes::FORBIDDEN)
+        );
+
+        let first = owner.handle_text(&delete);
+        assert!(first.deferred.is_some());
+        assert!(owner.eval_sessions.owns(&id));
+        let second = owner.handle_text(&request(3, SessionDelete::NAME, json!({"session_id": id})));
+        assert!(second.deferred.is_some());
+        assert_eq!(error_code(&settle(first).await), None);
+        assert!(!owner.eval_sessions.owns(&id));
+        assert_eq!(
+            error_code(&settle(second).await),
+            Some(codes::INVALID_PARAMS)
+        );
+        assert!(state.sessions().is_empty());
+        assert_eq!(made_environments(&state), 0);
+    }
+
+    #[tokio::test]
+    async fn abandoning_a_deferred_delete_keeps_the_run_owned_until_disconnect() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut owner, id) = owned_preview(folder.path());
+        let state = owner.state();
+        let delete = owner.handle_text(&request(2, SessionDelete::NAME, json!({"session_id": id})));
+        assert!(delete.deferred.is_some());
+        drop(delete);
+        assert!(owner.eval_sessions.owns(&id));
+        drop(owner);
+        assert!(state.sessions().is_empty());
+        assert_eq!(made_environments(&state), 0);
+    }
+
+    #[tokio::test]
+    async fn a_preview_session_goes_with_a_connection_that_ends_first() {
+        let folder = tempfile::tempdir().unwrap();
+        let (connection, _id) = owned_preview(folder.path());
+        let state = connection.state();
         // The client disconnects.
         drop(connection);
         assert!(state.sessions().is_empty(), "the preview session is gone");
