@@ -16,7 +16,9 @@ Steps (apply the Settings row protocol, README SRP, to every row in the table)
 
 Effects to confirm
 
-- Under Git commits, tab to Git commit coauthors. Confirm the reader announces Models used as the default. Select Imperium, reopen Settings and confirm the selection persists. Start a session, ask for a file edit and commit it through [SES-09](../sessions/SES-09-review-checkpoints-commit-and-pull-request.md). Check `git log -1 --format=%B` for a single Imperium credit. Repeat with Off for no additions. Reset and confirm Models used.
+- Under **Git commits**, tab to **Git commit coauthors**. Confirm the reader announces **Models used** and the row shows **Needs restart**. Select **Imperium**. Check for **Restart to apply** before closing Settings. Reopen Settings and confirm the saved choice.
+- Restart `imperium-core`, then start a new session before asking the agent to edit a file. Commit the edit through [SES-09](../sessions/SES-09-review-checkpoints-commit-and-pull-request.md). Check `git log -1 --format=%B` for a single Imperium credit. Use the review pane for this check because shell commits receive guidance only.
+- Repeat with **Off**, including the restart and new session. Expect no added credit. Select **Reset** and confirm **Models used** returns, **Reset** disappears and **Restart to apply** appears. Restart the daemon before the next session.
 - `ratio.enabled` off: the New session profile picker is inert (PRF-01 step 6).
 - `harness.select` is edited by the special "Default profile" row (PRF-01 step 4), not a plain field.
 - `harness.dereference`, `harness.state`, `harness.hints`, `harness.clarify`, `harness.tool_loading`, `harness.workflow_core`, `harness.task_scope` (each auto, on or off): with "on" the session shows the aid (rewritten message, state block, clarifying question, tool-search, a manifest that requires only core rules, scoped context); with "off" it never does; "auto" depends on the model; for `harness.tool_loading` and `harness.workflow_core`, the default "auto" shows them for a model on this machine with a context of at most 65,536 tokens.
@@ -65,6 +67,7 @@ Edge and error branches
 | Step | Condition (SRP) | Expected result and recovery |
 | 2 | Invalid value (text in a number row, out-of-range, bad path or secret name) | The number row ignores non-numbers and reverts; the daemon refuses other invalid values and a danger notice shows its message; the row keeps the typed text until reload (suspected S-02: it should revert) |
 | 2 | Empty text/number | Sends null: default returns |
+| 2 | A user starts the daemon with `IMPERIUM_HARNESS__COMMIT_COAUTHORS=off`, then selects Imperium | The row shows **set by an environment variable**. The warning explains that the override wins, the picker stays **Off** and **Reset** is absent. Remove the variable and restart the daemon to use the saved choice in a new session. |
 | 2 | Environment variable or project file sets the key | Badge "set by an environment variable" / "set by the project" / "set in the model configuration"; after editing a notice "<key> is set by an environment variable, a project file, or the model configuration, which wins." |
 | 2 | Daemon not connected | Pane shows "Connect to imperium-core to change these settings." and rows are disabled |
 | 2 | Agent-settable key changed by an agent | Appears in Settings -> Data and changes when logged (POL-04); the row updates on reload |
@@ -80,6 +83,7 @@ Variants
 
 What changed
 
+- 2026-12-30. Steps 2–5 distinguish saving Git commit coauthors from applying the choice after restart and cover the environment override. Walk pending.
 - 2026-12-29. Steps 1–5 now include Git commit coauthors under Git commits. Walk pending.
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.

@@ -405,18 +405,21 @@ test.describe("light theme", () => {
   }
 });
 
+const COAUTHORS = entry("harness.commit_coauthors", "Git commit coauthors", "enum", "models", "models", {
+  options: ["models", "imperium", "off"],
+  restart: true,
+});
+
 test("Settings saves Git commit coauthors through the user connection and restores the default on reset", async ({ page, daemon, native }) => {
-  const key = "harness.commit_coauthors";
-  const name = "Git commit coauthors";
-  const coauthors = entry(key, name, "enum", "models", "models", { options: ["models", "imperium", "off"] });
-  daemon.config = [...ENTRIES, coauthors];
+  const { key, label: name } = COAUTHORS;
+  daemon.config = [...ENTRIES, COAUTHORS];
   daemon.on("config.set", (params): ConfigSetResult => {
     if (!params || typeof params !== "object" || !("key" in params) || params.key !== key || !("value" in params)) {
       throw new Error("Unexpected settings write");
     }
-    const saved: ConfigEntry = { ...coauthors, value: params.value ?? coauthors.default, source: params.value === null ? "default" : "user" };
+    const saved: ConfigEntry = { ...COAUTHORS, value: params.value ?? COAUTHORS.default, source: params.value === null ? "default" : "user" };
     daemon.config = [...ENTRIES, saved];
-    return { entry: saved, restart: false, overridden: false };
+    return { entry: saved, restart: saved.restart, overridden: false };
   });
 
   const settings = await openSettings(page);
@@ -425,6 +428,7 @@ test("Settings saves Git commit coauthors through the user connection and restor
   const commits = settings.getByRole("region", { name: "Git commits", exact: true });
   const picker = commits.getByRole("combobox", { name, exact: true });
   const reset = commits.getByRole("button", { name: "Reset Git commit coauthors to its default" });
+  await expect(commits.getByText("Needs restart", { exact: true })).toBeVisible();
   await expect(picker).toHaveText("Models used");
   await expect(reset).toHaveCount(0);
   expect(daemon.called("config.set")).toEqual([]);
@@ -432,6 +436,8 @@ test("Settings saves Git commit coauthors through the user connection and restor
   for (const selected of ["Imperium", "Off"]) {
     await choose(page, commits, name, selected);
     await expect(picker).toHaveText(selected);
+    await expect(commits.getByText("Needs restart", { exact: true })).toBeVisible();
+    await expect(settings.getByText("Restart to apply", { exact: true })).toBeVisible();
     await settings.getByRole("button", { name: "Close settings" }).click();
     await expect(settings).toHaveCount(0);
     await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
@@ -441,9 +447,31 @@ test("Settings saves Git commit coauthors through the user connection and restor
   }
 
   await reset.click();
+  await expect(settings.getByText("Restart to apply", { exact: true })).toBeVisible();
   await expect(picker).toHaveText("Models used");
   await expect(reset).toHaveCount(0);
   const writes = [{ key, value: "imperium" }, { key, value: "off" }, { key, value: null }];
+  expect(daemon.called("config.set")).toEqual(writes);
+  expect(native.userCalls.filter((call) => call.method === "config.set").map((call) => call.params)).toEqual(writes);
+});
+
+test("an environment override keeps Git commit coauthors Off when the user saves Imperium", async ({ page, daemon, native }) => {
+  const overridden: ConfigEntry = { ...COAUTHORS, value: "off", source: "env" };
+  daemon.config = [...ENTRIES, overridden];
+  daemon.on("config.set", (): ConfigSetResult => ({ entry: overridden, restart: overridden.restart, overridden: true }));
+
+  const settings = await openSettings(page);
+  await pane(settings, "Agents and workflow").click();
+  const commits = settings.getByRole("region", { name: "Git commits", exact: true });
+  const picker = commits.getByRole("combobox", { name: COAUTHORS.label, exact: true });
+  await expect(picker).toHaveText("Off");
+  await expect(commits.getByText("set by an environment variable", { exact: true })).toBeVisible();
+
+  await choose(page, commits, COAUTHORS.label, "Imperium");
+  await expect(settings.getByText(/Git commit coauthors is set by an environment variable, .*which wins over this change/)).toBeVisible();
+  await expect(picker).toHaveText("Off");
+  await expect(commits.getByRole("button", { name: "Reset Git commit coauthors to its default" })).toHaveCount(0);
+  const writes = [{ key: COAUTHORS.key, value: "imperium" }];
   expect(daemon.called("config.set")).toEqual(writes);
   expect(native.userCalls.filter((call) => call.method === "config.set").map((call) => call.params)).toEqual(writes);
 });

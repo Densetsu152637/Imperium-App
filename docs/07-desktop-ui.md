@@ -292,7 +292,13 @@ why there is nothing to review.
 <a id="git-commit-coauthors"></a>
 **Git commit coauthors**
 
-In **Settings → Agents → Git commits**, choose **Models used** (default), **Imperium** or **Off**.
+In **Settings → Agents and workflow → Git commits**, choose **Models used** (default),
+**Imperium** or **Off**. Settings saves your choice immediately and shows **Restart to apply**.
+Use **Restart now** if available, or restart the `imperium-core` daemon where it runs.
+Then start a new session before making edits. Follow the same steps after resetting the choice.
+If an environment variable overrides your choice, the picker shows the effective value.
+Remove the override before restarting to use the saved choice.
+
 Review, writer (including recovery) and auto-fix commits keep your Git author, message and
 existing trailers. Each identified model gets one public trailer such as
 `Co-authored-by: Qwen 4 <qwen-4@imperium.invalid>`. The addresses are placeholders.
@@ -304,9 +310,8 @@ that session. It checks that the file still has the recorded content. A whole-fi
 starts a new attribution record. A later manual change, including a partial revert, can leave
 a file without credit. Unknown model IDs and private paths are omitted in model mode. The
 daemon cannot infer authors from shell-only changes, moves or remote work without local
-edit records. Start a new session after changing the preference so future edits and shell
-guidance use the new choice. Direct shell commits follow agent instructions and can differ
-from daemon commits. Imperium leaves the commands themselves unchanged.
+edit records. For direct shell commits, Imperium gives the agent guidance. It leaves shell
+commands unchanged, so the resulting trailers can differ from those on daemon commits.
 
 A file a reply names with its line (`src/lib.rs:12`, also with a column or a range, in prose,
 inline code or a Markdown link) opens in the Files panel at that line. Imperium Core resolves the
