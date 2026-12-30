@@ -4,7 +4,7 @@
 //   local-proof.mjs verify <file> --head <full sha> [--expect rust|non-rust] [--approved-plan <file>]
 //   local-proof.mjs setting    the merge_evidence value for the repository it is run in (plugin option not included)
 // Each command is one program with its arguments, started without a shell. Not noticed: a program that hides its own
-// failures or runs skipped or zero tests, edits restored before the run ends, assume-unchanged and ignored files.
+// failures or runs skipped tests (zero tests only warns), edits restored before the run ends, assume-unchanged and ignored files.
 // The receipt is evidence against mistakes, not against a dishonest author: anyone who can run this can also write
 // the file. It holds no output, environment variables, usernames or paths; a command that would put one in it is
 // refused. Run it inside the repository. Exit 0: ok. 1: a command failed or the receipt is not accepted. 2: refused.
@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mergeEvidence } from './hooks/lib/merge-evidence.mjs';
+import { SELF as ZERO_TESTS, testRunner } from './zero-tests.mjs';
 
 import { runRustJob, rustRouteDigest, validRustProof } from './local-rust-cache.mjs';
 import { programName, rustRoute, startCommand } from './local-rust-cache-config.mjs';
@@ -200,7 +201,7 @@ export function run(argv, cwd = process.cwd()) {
       const cache = { ...result, binding: cacheBinding(receipt, receipt.commands.length, command) };
       receipt.commands.push({ command, exitCode: result.exitCode, durationMs: Date.now() - started, kind: 'rust', cache });
     } else {
-      const result = startCommand(command, cwd);
+      const result = startCommand(testRunner(command) ? [process.execPath, ZERO_TESTS, ...command] : command, cwd);
       receipt.commands.push({ command, exitCode: result.status ?? -1, durationMs: Date.now() - started, kind: 'non-rust' });
     }
   }

@@ -30,8 +30,12 @@ use imperium_api::sync::lock;
 use tokio::time::Instant;
 
 use crate::caps::{Process, Setup};
+#[cfg(test)]
 use crate::planner::Budget;
-use crate::supervisor::{SideLoad, Supervisor};
+use crate::supervisor::SideLoad;
+
+mod placement;
+pub use placement::{Room, SpeechPlacement, footprint, place};
 
 const MIB: u64 = 1024 * 1024;
 /// How often the watchdog looks at the server.
@@ -44,14 +48,6 @@ const GPU_COOLDOWN: Duration = Duration::from_secs(30);
 /// The path whisper-server serves transcriptions on, so the server speaks the same route as an
 /// OpenAI-compatible endpoint and `imperium-media` needs no special case.
 pub const INFERENCE_PATH: &str = "/v1/audio/transcriptions";
-
-/// Memory the server needs for a model file of `model_bytes`: the weights, the working buffers
-/// that grow with them, and a fixed overhead. A planning figure, not a measurement.
-pub fn footprint(model_bytes: u64) -> u64 {
-    model_bytes
-        .saturating_add(model_bytes / 4)
-        .saturating_add(256 * MIB)
-}
 
 /// Why a server did not start, or a transcription could not be made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -67,100 +63,6 @@ pub enum SpeechError {
     Start(String),
     #[error("{0}")]
     TimedOut(String),
-}
-
-/// Where the server runs and what it holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SpeechPlacement {
-    /// Offloaded to the GPU.
-    pub gpu: bool,
-    /// Memory reserved beside the language models.
-    pub vram_bytes: u64,
-    pub ram_bytes: u64,
-}
-
-/// Decides where a server needing `need` bytes runs, given the `room` left beside the loaded
-/// models (`None` when no local models are supervised, so nothing is accounted) and whether it
-/// may use the GPU at all. The GPU when the room there is enough, else the CPU.
-pub fn place(
-    need: u64,
-    room: Option<Budget>,
-    gpu_allowed: bool,
-) -> Result<SpeechPlacement, SpeechError> {
-    let Some(room) = room else {
-        return Ok(SpeechPlacement {
-            gpu: gpu_allowed,
-            vram_bytes: 0,
-            ram_bytes: 0,
-        });
-    };
-    if gpu_allowed && room.unified && room.ram_bytes >= need {
-        // One pool of memory: the GPU draws on the same RAM.
-        return Ok(SpeechPlacement {
-            gpu: true,
-            vram_bytes: 0,
-            ram_bytes: need,
-        });
-    }
-    if gpu_allowed && !room.unified && room.vram_bytes >= need {
-        return Ok(SpeechPlacement {
-            gpu: true,
-            vram_bytes: need,
-            ram_bytes: 0,
-        });
-    }
-    if room.ram_bytes >= need {
-        return Ok(SpeechPlacement {
-            gpu: false,
-            vram_bytes: 0,
-            ram_bytes: need,
-        });
-    }
-    Err(SpeechError::NoRoom {
-        needed_mib: need / MIB,
-        available_mib: room
-            .ram_bytes
-            .max(if gpu_allowed { room.vram_bytes } else { 0 })
-            / MIB,
-    })
-}
-
-/// What the speech server asks of the memory accounting it sits beside (the language-model
-/// supervisor).
-pub trait Room: Send + Sync + fmt::Debug {
-    /// The memory left beside the loaded models.
-    fn room(&self) -> Budget;
-    /// Completes once no language model is being loaded or swapped, so the room read next is
-    /// not about to shrink.
-    fn settled(&self) -> StopFuture<'_>;
-    /// Holds `vram_bytes` and `ram_bytes` beside the models from now on, replacing what was
-    /// held; `(0, 0)` gives it back.
-    fn reserve(&self, vram_bytes: u64, ram_bytes: u64);
-}
-
-impl Room for Supervisor {
-    fn room(&self) -> Budget {
-        let budget = self.budget();
-        let (vram, ram) = self
-            .loaded()
-            .iter()
-            .fold((0u64, 0u64), |(vram, ram), model| {
-                (vram + model.vram_bytes, ram + model.ram_bytes)
-            });
-        Budget {
-            vram_bytes: budget.vram_bytes.saturating_sub(vram),
-            ram_bytes: budget.ram_bytes.saturating_sub(ram),
-            unified: budget.unified,
-        }
-    }
-
-    fn settled(&self) -> StopFuture<'_> {
-        Box::pin(Supervisor::settled(self))
-    }
-
-    fn reserve(&self, vram_bytes: u64, ram_bytes: u64) {
-        self.set_side_load_for("whisper", vram_bytes, ram_bytes);
-    }
 }
 
 /// Gives the reservation back when dropped while armed: a start or stop that is cancelled
@@ -253,6 +155,23 @@ impl ProcessSpeechLauncher {
 
     async fn start(&self, spec: &SpeechLaunch) -> Result<Box<dyn SpeechProcess>, SpeechError> {
         let port = crate::process::free_port().map_err(SpeechError::Start)?;
+        let mut args = spec.args();
+        args.extend([
+            "--host".into(),
+            "127.0.0.1".into(),
+            "--port".into(),
+            port.to_string(),
+        ]);
+        self.start_server(spec, format!("http://127.0.0.1:{port}"), args)
+            .await
+    }
+
+    async fn start_server(
+        &self,
+        spec: &SpeechLaunch,
+        root: String,
+        args: Vec<String>,
+    ) -> Result<Box<dyn SpeechProcess>, SpeechError> {
         if let Some(dir) = spec.log.parent() {
             std::fs::create_dir_all(dir).map_err(|error| SpeechError::Start(error.to_string()))?;
         }
@@ -265,8 +184,7 @@ impl ProcessSpeechLauncher {
             Setup::new(&spec.binary, "whisper-server", estimate).map_err(SpeechError::Setup)?;
         let command = setup.command();
         command
-            .args(spec.args())
-            .args(["--host", "127.0.0.1", "--port", &port.to_string()])
+            .args(args)
             .stdin(Stdio::null())
             .stdout(
                 log.try_clone()
@@ -287,7 +205,6 @@ impl ProcessSpeechLauncher {
         if let (Some(pid), Some(logs)) = (child.id(), spec.log.parent()) {
             crate::ledger::record(logs, pid, child.started());
         }
-        let root = format!("http://127.0.0.1:{port}");
         let ready = tokio::time::timeout(
             spec.start_timeout,
             self.wait_ready(&root, || match child.exit() {
@@ -511,23 +428,6 @@ impl SpeechServer {
 
     pub fn config(&self) -> &SpeechConfig {
         &self.config
-    }
-
-    /// Accounts the server's memory beside `supervisor`'s language models from now on, and lets
-    /// the supervisor ask it to give the memory back. Safe to call again.
-    pub fn attach(self: &Arc<Self>, supervisor: &Arc<Supervisor>) {
-        let room: Arc<dyn Room> = supervisor.clone();
-        *lock(&self.room) = Some(Arc::downgrade(&room));
-        let yielder: Arc<dyn SideLoad> = self.clone();
-        supervisor.set_side_yielder_for("whisper", Arc::downgrade(&yielder));
-        // A server already running holds its memory from before.
-        let held = lock(&self.state)
-            .running
-            .as_ref()
-            .map(|running| running.placement);
-        if let Some(held) = held {
-            room.reserve(held.vram_bytes, held.ram_bytes);
-        }
     }
 
     fn room(&self) -> Option<Arc<dyn Room>> {
@@ -1089,34 +989,17 @@ mod tests {
         );
     }
 
-    /// A stand-in `whisper-server` that runs for a few seconds and never serves.
-    #[cfg(windows)]
-    fn silent_server(dir: &Path) -> PathBuf {
-        let path = dir.join("whisper-server.cmd");
-        std::fs::write(
-            &path,
-            "@echo off
-ping -n 4 127.0.0.1 >nul
-",
-        )
-        .unwrap();
-        path
-    }
+    // Libtest accepts multiple exact filters. This marker cannot name a Rust test,
+    // so only the helper is selected and a normal run of the helper returns at once.
+    const SILENT_CHILD: &str = "imperium-test-silent-speech-child";
 
-    /// A stand-in `whisper-server` that runs for a few seconds and never serves.
-    #[cfg(unix)]
-    fn silent_server(dir: &Path) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let path = dir.join("whisper-server");
-        std::fs::write(
-            &path,
-            "#!/bin/sh
-exec sleep 4
-",
-        )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
+    // Launch the test binary directly. Killing a Windows batch file would leave its
+    // delay process running and holding the test runner's pipes open.
+    #[test]
+    fn silent_server_child() {
+        if std::env::args_os().skip(1).any(|arg| arg == SILENT_CHILD) {
+            std::thread::sleep(Duration::from_secs(4));
+        }
     }
 
     #[tokio::test]
@@ -1124,7 +1007,7 @@ exec sleep 4
         let dir = tempfile::tempdir().unwrap();
         let logs = dir.path().join("logs");
         let spec = SpeechLaunch {
-            binary: silent_server(dir.path()),
+            binary: std::env::current_exe().unwrap(),
             model: dir.path().join("model.bin"),
             gpu: false,
             threads: 0,
@@ -1134,8 +1017,19 @@ exec sleep 4
             start_timeout: Duration::from_millis(500),
             log: logs.join("whisper.log"),
         };
-        // It never answers, so the start times out; it was running, and written down, by then.
-        assert!(ProcessSpeechLauncher::new().launch(&spec).await.is_err());
+        // Reserve the probe endpoint with a router that always answers 404. An early
+        // child exit must fail this test, as must an unexpected successful launch.
+        let root = serve(axum::Router::new()).await;
+        let launcher = ProcessSpeechLauncher {
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+        };
+        let args = vec![
+            "--exact".into(),
+            "speech::tests::silent_server_child".into(),
+            SILENT_CHILD.into(),
+        ];
+        let started = launcher.start_server(&spec, root, args).await;
+        assert!(matches!(started, Err(SpeechError::TimedOut(_))));
         let ledger = std::fs::read_to_string(logs.join("children.txt")).expect("a ledger");
         let line = ledger.lines().next().expect("one server written down");
         let mut parts = line.splitn(3, ' ');

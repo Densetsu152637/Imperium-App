@@ -27,6 +27,7 @@ Use command checks where Node is available. Review the remaining rules manually.
 - Git guard: no force-push, no stash, no history rewrite, no commit or push outside the assigned branch.
 - Leaf guard: a leaf never dispatches, never pushes to a branch it does not own and never merges.
 - Result gate: a leaf returns one result file in the schema before it stops.
+- Request queue: this pack installs no hooks, so nothing is recorded and no turn is held. Run `node scripts/ledger.mjs queue --host generic --session <id> add "<request>"` for each owner request, and `list` before ending a turn.
 - Intake gate, skill guard, output trim, prompt reminder and lesson capture: follow the owner file for each, applying it by hand.
 
 From the pack root run `node scripts/hooks/doctrine-check.mjs` with `git "git status"`, `result <report-file>`, `skill-role <name> <role>` or `intake status`. Exit 2 gives a denial on stderr. Set `DOCTRINE_ROLE=leaf` for leaf commands. Intake reads an existing marker for `DOCTRINE_SESSION_ID`. If the host has no marker writer, verify intake manually. Set `DOCTRINE_HOST=generic` to use `~/.doctrine`. Explicit `DOCTRINE_DATA_DIR` then `CLAUDE_PLUGIN_DATA` take priority. Shell checks are best effort and leave the host sandbox in control.

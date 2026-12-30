@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Fresh-base worktrees (skills/worktrees/SKILL.md, admission; skills/git-usage/SKILL.md, scope and preflight).
-//   node scripts/fresh-base.mjs admit --repo <checkout> --branch <name> --path <worktree> [--base <name>] [--remote <name>] [--no-fetch] [--dry-run]
-//   node scripts/fresh-base.mjs check --path <worktree> --base-sha <sha>
+// Fresh-base worktrees.
+//   node fresh-base.mjs admit --repo <checkout> --branch <name> --path <worktree> [--base <name>] [--remote <name>] [--no-fetch] [--dry-run]
+//   node fresh-base.mjs check --path <worktree> --base-sha <sha>
 // admit fetches the remote base, cuts the worktree from the fetched tip and prints its record (base_sha, fetched,
 // fallback_reason). Offline it falls back to the remote-tracking base (else the local base) and records why. check prints a warning when base_sha is
 // not an ancestor of HEAD. Neither command denies work or rebases anything.
@@ -9,7 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { isMain, withoutGitLocation } from './hooks/lib/hook-io.mjs';
+import { isMain, programPath, withoutGitLocation } from './lib/helpers.mjs';
 import { admit, check } from './fresh-base/base.mjs';
 
 const OPTIONS = {
@@ -24,7 +24,7 @@ const OPTIONS = {
 export function runGit(cmd, args) {
   try {
     const env = { ...withoutGitLocation(), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
-    const out = execFileSync(cmd, args, { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+    const out = execFileSync(programPath(cmd), args, { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
     return { ok: true, status: 0, out: out.trim() };
   } catch (e) {
     return { ok: false, status: typeof e.status === 'number' ? e.status : null, out: String(e.stderr || e.stdout || e.message).trim() };

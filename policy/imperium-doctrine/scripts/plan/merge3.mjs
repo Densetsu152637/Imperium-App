@@ -28,8 +28,17 @@ function isArrival(steps, pushed) {
  * Only a way that goes from one of our batches to a later one is our own arrival. A revert is not, also if it ends at `old`.
  */
 function foreignTo({ old, live, base, way = new Map(), pushed = new Map() }) {
-  const moved = way ? way.keys() : [...differing(old, base), ...pushed.keys()];
-  return [...new Set(moved)].sort().filter((name) => base.get(name) !== live.get(name) && !(way && isArrival(way.get(name), pushed.get(name) ?? [])));
+  const moved = new Set([...differing(old, base), ...(way ?? pushed).keys()]);
+  return [...moved].sort().filter((name) => {
+    const end = base.get(name);
+    if (end === live.get(name)) return false;
+    if (!way) return true;
+    const steps = way.get(name) ?? [];
+    const last = steps.length ? steps.at(-1) : old.get(name);
+    // A merge can reach old through a second parent, leaving the first-parent walk without the final change.
+    const complete = last === end ? steps : [...steps, end];
+    return !isArrival(complete, pushed.get(name) ?? []);
+  });
 }
 
 /**

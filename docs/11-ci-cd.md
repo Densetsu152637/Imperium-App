@@ -309,6 +309,9 @@ shards (`IMPERIUM_TEST_SHARD`); shard 1 also has all of the above and runs
 `imperium-protocol` together list exactly the enabled tests from `cargo test`. The `rust` job has two shards
 per OS (`rust (ubuntu-22.04, 1)` and `, 2)`); `gate-any-os` counts an OS green only when both are.
 
+Each sharded Rust job summarizes Cargo test builds and nextest execution separately.
+See the [build and reuse audit](ci/build-and-reuse.md) for the baseline and comparison procedure.
+
 **Cache writes.** Every `Swatinem/rust-cache` step of a pull-request workflow has `save-if` for
 `experimental` and `main` only, so pull requests restore the shared cache and never write one (the
 repository's cache quota is 10 GB and pull-request caches evicted the ones every run reads).

@@ -32,6 +32,19 @@ impl Agent {
         self.set_tail();
     }
 
+    /// Both native and Ratio requests inherit this single instruction. Keep it inside
+    /// the base span, before provider rules and the swappable tool paragraphs.
+    pub(in crate::agent) fn refresh_commit_guidance(&mut self, previous: Option<&str>) {
+        let mode = self.shared.harness.commit_coauthors;
+        let old = previous.map(|model| crate::coauthors::guidance(mode, model));
+        let new = crate::coauthors::guidance(mode, &self.model.model);
+        if let (Some(ChatMessage::System { content }), Some(spans)) =
+            (self.messages.first_mut(), self.spans.get_mut(&0))
+        {
+            set_commit_guidance(content, spans, &mut self.fixed_len, old.as_deref(), &new);
+        }
+    }
+
     /// Rewrites the loader sentence of the system prompt: present while reactive tool loading
     /// is on for this agent, whatever its attendance or role (an unattended root and a subagent
     /// get it too), and taken out when the mode changes with the model. It is in the tail of
@@ -76,4 +89,34 @@ impl Agent {
             );
         }
     }
+}
+
+/// Only replace our own suffix. A single-call agent or a frozen conversation may
+/// have a different base prompt with no Git instructions at all.
+pub(super) fn set_commit_guidance(
+    content: &mut String,
+    spans: &mut [(Category, std::ops::Range<usize>)],
+    fixed: &mut usize,
+    previous: Option<&str>,
+    guidance: &str,
+) {
+    let Some(((Category::SystemBase, base), rest)) = spans.split_first_mut() else {
+        return;
+    };
+    let old = previous.unwrap_or_default();
+    if old == guidance || !content[base.clone()].ends_with(old) {
+        return;
+    }
+    let replacement = if previous.is_none() {
+        format!("{}{}", crate::breakdown::PART_SEPARATOR, guidance)
+    } else {
+        guidance.to_owned()
+    };
+    content.replace_range(base.end - old.len()..base.end, &replacement);
+    let shifted = |at: usize| at - old.len() + replacement.len();
+    base.end = shifted(base.end);
+    for (_, range) in rest {
+        *range = shifted(range.start)..shifted(range.end);
+    }
+    *fixed = shifted(*fixed);
 }

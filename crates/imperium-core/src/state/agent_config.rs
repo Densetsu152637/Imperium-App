@@ -65,14 +65,6 @@ struct UninstallArgs {
     name: String,
 }
 
-fn spec(definition: imperium_protocol::tools::ToolDefinition) -> ToolSpec {
-    ToolSpec {
-        name: definition.name.into(),
-        description: definition.description.into(),
-        parameters: definition.parameters,
-    }
-}
-
 impl AgentConfigTools {
     fn state(&self) -> Result<std::sync::Arc<DaemonState>, String> {
         self.daemon
@@ -118,9 +110,9 @@ impl ToolProvider for AgentConfigTools {
 
     fn specs(&self) -> Vec<ToolSpec> {
         vec![
-            spec(imperium_protocol::tools::set_model_card()),
-            spec(imperium_protocol::tools::install_extension()),
-            spec(imperium_protocol::tools::uninstall_extension()),
+            imperium_protocol::tools::set_model_card().into(),
+            imperium_protocol::tools::install_extension().into(),
+            imperium_protocol::tools::uninstall_extension().into(),
         ]
     }
 

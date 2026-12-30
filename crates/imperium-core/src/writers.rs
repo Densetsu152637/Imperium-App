@@ -94,6 +94,8 @@ pub struct GitWriterTrees {
     /// Where and from what the writers' worktrees are made.
     layout: crate::worktrees::Layout,
     /// Where the writers' worktrees are recorded: beside the session's journal.
+    daemon: std::sync::Weak<crate::DaemonState>,
+    journal: PathBuf,
     registry: PathBuf,
     entries: Mutex<Vec<Entry>>,
 }
@@ -199,6 +201,8 @@ impl GitWriterTrees {
             session: session.to_string(),
             layout: crate::worktrees::Layout::legacy(dir.as_deref()),
             recorded: None,
+            daemon: std::sync::Weak::new(),
+            journal: journal.to_owned(),
             registry,
             entries: Mutex::new(entries),
         }
@@ -217,6 +221,12 @@ impl GitWriterTrees {
     #[must_use]
     pub fn with_recorded(mut self, recorded: RecordedPaths) -> Self {
         self.recorded = Some(recorded);
+        self
+    }
+
+    /// Read the user's current attribution choice when a writer finishes.
+    pub(crate) fn with_daemon(mut self, daemon: std::sync::Weak<crate::DaemonState>) -> Self {
+        self.daemon = daemon;
         self
     }
 
@@ -240,11 +250,20 @@ impl GitWriterTrees {
     /// its branch, as well as that can be done, so removing the worktree loses nothing (a
     /// writer stopped part-way has not had its work committed yet). Returns the folders removed
     /// and the failures.
-    pub fn remove_recorded(journal: &Path) -> (Vec<String>, Vec<String>) {
+    pub fn remove_recorded(
+        journal: &Path,
+        mode: imperium_config::CommitCoauthors,
+    ) -> (Vec<String>, Vec<String>) {
         let entries = load(&registry_path(journal));
         for entry in &entries {
             for tree in &entry.trees {
-                let _ = commit_all(Path::new(&tree.root), &entry.task, &entry.branch);
+                let _ = commit_all(
+                    Path::new(&tree.root),
+                    &entry.task,
+                    &entry.branch,
+                    journal,
+                    mode,
+                );
             }
         }
         let outcome = crate::worktrees::remove(&session_worktrees(&entries));
@@ -421,95 +440,8 @@ fn merge_driver_refusal(drivers: &[String]) -> String {
     )
 }
 
-/// Runs `command` for at most `seconds`; it is killed when it takes longer.
-fn run_for(command: &mut Command, seconds: u64) -> Result<(), String> {
-    safe_git::run_until(command, None, Instant::now() + Duration::from_secs(seconds))
-        .map(|_| ())
-        .map_err(|error| {
-            if error.contains("did not finish") {
-                format!("git did not finish within {seconds} seconds")
-            } else {
-                error
-            }
-        })
-}
-
-/// Commits everything changed in the worktree at `root` on its branch `branch` (nothing when
-/// there is nothing to commit), except files the safety floor covers (secrets), which stay
-/// uncommitted. Returns the commit the branch is at and the files held back.
-fn commit_all(root: &Path, task: &str, branch: &str) -> Result<(String, Vec<String>), String> {
-    // The writer may have switched branches (or detached HEAD); committing then would put its
-    // work on a branch that is not its own.
-    let wanted = format!("refs/heads/{branch}");
-    let on = git(root, &["symbolic-ref", "-q", "HEAD"]).unwrap_or_default();
-    if on != wanted {
-        let shown = if on.is_empty() {
-            "a detached HEAD".to_string()
-        } else {
-            on
-        };
-        return Err(format!(
-            "the worktree is on {shown} instead of its branch {branch}"
-        ));
-    }
-    check_repository_config(root, Step::Commit, "commit it")?;
-    git(root, &["add", "-A"])?;
-    // Files that hold secrets are not committed for the writer. The names are read separated by
-    // NULs, so a name with unusual characters (which git would otherwise quote) is checked as it
-    // is written.
-    let staged_names = git(
-        root,
-        &["diff", "--cached", "-z", "--name-only", "--no-ext-diff"],
-    )?;
-    let held: Vec<String> = staged_names
-        .split('\0')
-        .filter(|name| !name.is_empty())
-        .filter(|name| {
-            safety_floor(
-                CallKind::Edit,
-                &Target::Path {
-                    absolute: format!("/{name}"),
-                    relative: None,
-                },
-            )
-        })
-        .map(str::to_string)
-        .collect();
-    if !held.is_empty() {
-        let mut reset = safe_git::command(root);
-        reset.args(["reset", "-q", "HEAD", "--"]).args(&held);
-        safe_git::run(&mut reset)?;
-    }
-    let staged = safe_git::output(safe_git::command(root).args([
-        "diff",
-        "--cached",
-        "--quiet",
-        "--no-ext-diff",
-        "--no-textconv",
-    ]))
-    .map_err(|error| error.to_string())?;
-    if staged.status.code() == Some(1) {
-        let message = format!("Writer subagent {task}");
-        let mut commit = safe_git::command(root);
-        // Never signed (a signing program may wait for a person); a machine without a git
-        // identity still commits, as Imperium.
-        commit.args(["-c", "commit.gpgsign=false"]);
-        let identified = git(root, &["config", "user.email"]).is_ok_and(|email| !email.is_empty());
-        if !identified {
-            commit.args([
-                "-c",
-                "user.name=Imperium",
-                "-c",
-                "user.email=imperium@localhost",
-            ]);
-        }
-        commit.args(["commit", "--no-verify", "--quiet", "-m", &message]);
-        run_for(&mut commit, COMMIT_SECONDS)?;
-    } else if !staged.status.success() {
-        return Err(String::from_utf8_lossy(&staged.stderr).trim().to_string());
-    }
-    Ok((git(root, &["rev-parse", "HEAD"])?, held))
-}
+mod commit;
+use commit::{commit_all, report_tree};
 
 fn short(sha: &str) -> &str {
     &sha[..sha.len().min(8)]
@@ -548,36 +480,39 @@ fn tip_beyond(repo: &Path, branch: &str, base: &str) -> Option<String> {
     (ahead.parse::<u64>().unwrap_or(0) > 0).then_some(tip)
 }
 
-/// The report for one worktree: its commit, files, and merge outlook.
-fn report_tree(entry: &Entry, tree: &Tree, others: &[Entry], commit: bool) -> String {
-    let root = Path::new(&tree.root);
-    let repo = Path::new(&tree.repo);
-    if !commit {
-        return format!(
-            "Branch {} ({}): not committed, because a permission rule (git_commit) or plan mode \
-             forbids committing. The writer's changes stay uncommitted in that worktree, which \
-             stays; commit them there or let the user review them.",
-            entry.branch, tree.root
-        );
-    }
-    let (head, held) = match commit_all(root, &entry.task, &entry.branch) {
-        Ok(done) => done,
-        Err(error) => {
-            return format!(
-                "Branch {} in {} could not be committed ({error}); its changes are in the \
-                 worktree, which stays.",
-                entry.branch, tree.root
-            );
-        }
-    };
-    let held_note = if held.is_empty() {
+fn held_note(held: &[String]) -> String {
+    if held.is_empty() {
         String::new()
     } else {
         format!(
             "\nNot committed (they look like secrets; left in the worktree): {}.",
             held.join(", ")
         )
-    };
+    }
+}
+
+fn listed_files(lines: &[&str]) -> Vec<String> {
+    let mut listed: Vec<String> = lines
+        .iter()
+        .take(LISTED_FILES)
+        .map(|line| line.replacen('\t', " ", 1))
+        .collect();
+    if lines.len() > LISTED_FILES {
+        listed.push(format!("... and {} more", lines.len() - LISTED_FILES));
+    }
+    listed
+}
+
+fn describe_commit(
+    entry: &Entry,
+    tree: &Tree,
+    others: &[Entry],
+    head: String,
+    held: Vec<String>,
+) -> String {
+    let root = Path::new(&tree.root);
+    let repo = Path::new(&tree.repo);
+    let held_note = held_note(&held);
     let files = git(
         root,
         &[
@@ -597,14 +532,7 @@ fn report_tree(entry: &Entry, tree: &Tree, others: &[Entry], commit: bool) -> St
             entry.branch, tree.root
         );
     }
-    let mut listed: Vec<String> = lines
-        .iter()
-        .take(LISTED_FILES)
-        .map(|line| line.replacen('\t', " ", 1))
-        .collect();
-    if lines.len() > LISTED_FILES {
-        listed.push(format!("... and {} more", lines.len() - LISTED_FILES));
-    }
+    let listed = listed_files(&lines);
     let parent = git(repo, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
     let parent_head = git(repo, &["rev-parse", "HEAD"]).unwrap_or_default();
     let mut outlook = match merge_check(repo, &parent_head, &head) {
@@ -845,7 +773,7 @@ impl WriterTrees for GitWriterTrees {
         entry
             .trees
             .iter()
-            .map(|tree| report_tree(&entry, tree, &others, commit))
+            .map(|tree| report_tree(&entry, tree, &others, commit, self))
             .collect::<Vec<_>>()
             .join("\n")
     }

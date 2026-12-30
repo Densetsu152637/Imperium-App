@@ -261,7 +261,8 @@ async fn a_hugging_face_folder_without_vllm_gets_the_exact_unavailable_message()
         ("Qwen4-35B-A3B-UD-Q3_K_XL", None),
         ("Qwen3.5-9B-Q8_0", None),
     ] {
-        let row = runtime.model_row(&model(id, 6), &[]);
+        runtime.supervisor.set_models(vec![model(id, 6)]);
+        let row = runtime.listing().models.remove(0);
         assert_eq!(row.refusals_removed.as_deref(), flag, "{id}");
     }
 }

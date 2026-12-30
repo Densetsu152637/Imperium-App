@@ -23,6 +23,12 @@ Role: shared. Lane: core. Load when: writing or reviewing Rust code.
 - `Rc` cycles and `RefCell` borrow panics are runtime failures; prefer ownership designs that avoid them.
 - Avoid blocking calls inside async tasks; use `spawn_blocking` for blocking work.
 
+## Types before tests
+
+- Make a wrong state impossible in the type before testing for it: newtypes for ids, units and checked input, typestate for the order of calls, private constructors that validate, and exhaustive `match`. Where a small `unsafe` or arithmetic core carries the risk, add a targeted [Kani](https://model-checking.github.io/kani/) proof. A proof counts as a guarantee only when CI runs it, and only within its stated bounds (Kani proofs are bounded); a proof nobody runs replaces no test.
+- Then drop the tests that only repeat what the type guarantees. Keep the tests of behaviour, of the validating constructors and of each boundary where untyped data enters.
+- Never delete an existing test merely because a type looks strict: name the guarantee that replaces it. For example, a private constructor replaces a caller's test for an empty id, not the test that the constructor rejects one.
+
 ## Performance
 
 These are borrow-checker signals: places where the code fights ownership instead of using it.

@@ -53,6 +53,8 @@ function seedBrowser(options: { connection: { url: string; token: string }; stor
 export class NativeCommands {
   /** Every command answered here, in order, with its arguments. */
   readonly calls: { command: string; args: Record<string, unknown> }[] = [];
+  /** Requests sent on the app's user connection, separate from webview traffic. */
+  readonly userCalls: { method: string; params: unknown }[] = [];
   private readonly handlers = new Map<string, (args: Record<string, unknown>) => unknown>();
 
   /** Registers (or replaces) the answer to a native command. */
@@ -107,6 +109,7 @@ export const test = base.extend<Fixtures & Options>({
       // answer is thrown with the text the native command rejects with (imperium-client's
       // `imperium-core returned error <code>: <message>`), so the code reaches the app as it does there.
       await page.exposeFunction("__fakeUserCall", async (method: string, params: unknown) => {
+        native.userCalls.push({ method, params });
         const answer = await daemon.dispatch(method, params);
         if ("error" in answer) throw new Error(`imperium-core returned error ${answer.error.code}: ${answer.error.message}`);
         return answer.result;

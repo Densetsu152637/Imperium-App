@@ -6,6 +6,8 @@
 // Repository rules (whole tree, skipped when --paths is given). In a plugin checkout (.claude-plugin/plugin.json)
 // the doc-map, the rules baseline and the SessionStart script must exist; elsewhere a rule without its input is
 // vacuous.
+//   conflicts     no tracked text file has a line starting `<<<<<<< `, `>>>>>>> ` or `||||||| `, or a bare
+//                 `=======` between them; only the exact paths in CONFIG.conflictMarkerExempt may
 //   mapping       scripts/doc-map.json names every file under guides/, workflows/ and profiles/; `done` entries are
 //                 validated; --release also fails on `planned` entries
 //   descriptions  skill descriptions: a `Role: root` skill starts "Root only." and no other does; a new or edited
@@ -18,6 +20,7 @@
 //   agents        agents/*.md: name equals the file stem, kebab-case; one-line description of at most 200
 //                 characters starting "Doctrine leaf:"; unique allowed top-level keys; body `Role: leaf.`
 //   budgets       root and leaf startup Doctrine text, skill and agent description totals
+//   (every run prints each size budget with what is left, most crowded first, and names untracked .md files)
 //   rules         each normative sentence in tests/rules-baseline.json occurs, as a whole normalised sentence, as
 //                 many times as the baseline lists it in the rule files reachable from CLAUDE.md and AGENTS.md
 //                 (links, `@` imports, skill and agent names); rule files are the entrances, skill and agent
@@ -39,13 +42,13 @@
 //                 fenced examples are skipped and Markdown link targets follow the link rules
 //
 // The rules live in scripts/check-docs/: config, files, markdown (helpers), file-rules (per-file rules), docmap,
-// skills, agents, budgets, rules, evals, privacy, workflow-scripts; repository.mjs runs the repository rules in report order.
+// conflicts, skills, agents, budgets, rules, evals, privacy, workflow-scripts; repository.mjs runs the repository rules in report order.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG } from './check-docs/config.mjs';
 import { checkManifests, checkMarkdownFile } from './check-docs/file-rules.mjs';
-import { listFiles, makeScope, toPosix } from './check-docs/files.mjs';
+import { listFiles, makeScope, toPosix, uncountedFiles } from './check-docs/files.mjs';
 import {
   collectAnchors, descriptionHash, normalizeRule, normativeSentences, parseFrontmatter, roleOf, ruleUnits, slugify,
   stripCode,
@@ -62,7 +65,7 @@ export {
 };
 
 /** Read-through caches and file sets shared by the checks of one run. */
-function makeContext(root, files, add) {
+function makeContext(root, files, add, size) {
   const dirSet = new Set();
   for (const f of files) { let d = dirname(f); while (d !== '.' && !dirSet.has(d)) { dirSet.add(d); d = dirname(d); } }
   const textCache = new Map();
@@ -75,7 +78,7 @@ function makeContext(root, files, add) {
     if (!anchorCache.has(f)) anchorCache.set(f, collectAnchors(read(f)));
     return anchorCache.get(f);
   };
-  return { root, files, fileSet: new Set(files), dirSet, add, read, anchorsOf };
+  return { root, files, fileSet: new Set(files), dirSet, add, size, read, anchorsOf };
 }
 
 /**
@@ -85,12 +88,13 @@ function makeContext(root, files, add) {
  *   `planned` doc-map entries.
  * @returns {Promise<{ level: 'error' | 'warning', file: string, line: number, msg: string }[]>} findings in report order
  */
-export async function check({ root, paths = [], release = false }) {
+export async function check({ root, paths = [], release = false, sizes = [] }) {
   const problems = [];
   const add = (level, file, line, msg) => problems.push({ level, file, line, msg: publicDiagnosticMessage(file, msg) });
   const inScope = makeScope(paths, root);
   const files = listFiles(root).map(toPosix);
-  const ctx = makeContext(root, files, add);
+  const size = (name, used, limit, unit = 'chars', file = false) => sizes.push({ name, used, limit, unit, file });
+  const ctx = makeContext(root, files, add, size);
   const excluded = (f) => CONFIG.excludeDirs.some((d) => f === d || f.startsWith(`${d}/`));
   for (const f of files.filter((p) => p.endsWith('.md') && !excluded(p) && inScope(p))) checkMarkdownFile(ctx, f);
   checkManifests(ctx, inScope, paths.length > 0);
@@ -129,13 +133,30 @@ function writeRulesBaseline(root) {
   console.log(`check-docs: wrote ${b.rules.length} rules to ${CONFIG.rulesBaseline}`);
 }
 
+/** How many of the per-file budgets the report lists; every other budget is always listed. */
+export const FILES_LISTED = 10;
+
+/** One line per size budget, most crowded (highest share used) first. */
+export function sizeReport(sizes) {
+  const sorted = [...sizes].sort((a, b) => b.used / b.limit - a.used / a.limit);
+  let files = 0;
+  const shown = sorted.filter((s) => !s.file || ++files <= FILES_LISTED);
+  const lines = shown.map((s) => `budget: ${s.name}: ${s.used} of ${s.limit} ${s.unit}, ${s.limit - s.used} left`);
+  if (files > FILES_LISTED) lines.push(`budget: ${files - FILES_LISTED} less crowded file(s) not listed`);
+  return lines;
+}
+
 /** CLI entry point; returns the process exit code. */
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if ('exit' in opts) return opts.exit;
   if (opts.writeBaseline) writeRulesBaseline(opts.root);
-  const problems = await check(opts);
+  const sizes = [];
+  const problems = await check({ ...opts, sizes });
   for (const p of problems) console.log(`${p.file}:${p.line}: ${p.level === 'warning' ? 'warning: ' : ''}${p.msg}`);
+  for (const line of sizeReport(sizes)) console.log(line);
+  const skipped = uncountedFiles(opts.root);
+  if (skipped.length) console.log(`check-docs: not counted (untracked): ${skipped.join(', ')}`);
   const errors = problems.filter((p) => p.level === 'error').length;
   console.log(`check-docs: ${errors} error(s), ${problems.length - errors} warning(s)`);
   return errors ? 1 : 0;

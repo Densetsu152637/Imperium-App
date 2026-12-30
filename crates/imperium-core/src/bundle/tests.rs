@@ -929,6 +929,30 @@ fn made_bundle(world: &World) -> (SessionBundleResult, SessionImportParams) {
     (made, import)
 }
 
+#[tokio::test]
+async fn search_includes_an_import_only_with_its_own_opt_in() {
+    for searchable in [false, true] {
+        let world = World::new(Session::default());
+        let (_, mut import) = made_bundle(&world);
+        import.searchable = searchable;
+        let id = world.state.import_session(&import).unwrap().session_id;
+        let result = world
+            .state
+            .search_sessions(imperium_protocol::methods::SessionSearchParams {
+                query: "hello".into(),
+                archived: Some(true),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(result.hits.iter().any(|hit| hit.session_id == ID));
+        assert_eq!(
+            result.hits.iter().any(|hit| hit.session_id == id),
+            searchable
+        );
+    }
+}
+
 #[test]
 fn an_import_keeps_the_bundles_events_under_a_new_id_and_stays_read_only() {
     let world = World::new(Session {

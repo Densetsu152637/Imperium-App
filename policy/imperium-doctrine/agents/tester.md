@@ -14,3 +14,4 @@ Execute under [leaf authority](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md). 
 - For a defect or missing behavior, write a reproduction that fails against it for the stated reason; confirm the failure before and the pass after the fix where both states are available.
 - Do not repair product code unless also assigned; send defects found to root. Running assigned acceptance checks as verdicts belongs to the [validator](${CLAUDE_PLUGIN_ROOT}/agents/validator.md).
 - Return test paths, what each covers, run results, remaining coverage gaps, and tests not written with reasons through the [leaf return](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md#execution-and-return).
+- Stopping early: [hand-over](${CLAUDE_PLUGIN_ROOT}/templates/handover.md#parts), part `tester`.

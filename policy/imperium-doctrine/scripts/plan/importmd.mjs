@@ -2,6 +2,7 @@
 // (the plan template of Imperium-Doctrine) into the data model. Line based: fences and headings around the
 // table do not matter. Returns a Result of { title, groups: [{ id, title }], nodes: [node] }; nothing is written here.
 import { err, ok } from './result.mjs';
+import { looksExternal } from './external-ref.mjs';
 import { GROUP_RE, ID_RE, REF_RE, STATUSES, newNode } from './schema.mjs';
 import { normStatus } from './ops.mjs';
 
@@ -57,7 +58,7 @@ export function parseStagedPlan(text) {
         const st = parseStatus(row[cStatus] ?? '');
         if (!st) { errors.push(`${id}: unknown status "${row[cStatus]}"`); continue; }
         const depends = cDeps < 0 || empty(row[cDeps] ?? '') ? [] : bare(row[cDeps]).split(/\s*(?:,|;|\band\b)\s*/).filter(Boolean);
-        const bad = depends.find((d) => !ID_RE.test(d));
+        const bad = depends.find((d) => !ID_RE.test(d) && !looksExternal(d, ID_RE));
         if (bad) { errors.push(`${id}: "${bad}" is not a dependency ID`); continue; }
         const paths = cPaths < 0 || empty(row[cPaths] ?? '') ? [] : row[cPaths].split(/<br\s*\/?>|,/i).map((p) => bare(p).replace(/\\/g, '/')).filter(Boolean);
         const prs = [];

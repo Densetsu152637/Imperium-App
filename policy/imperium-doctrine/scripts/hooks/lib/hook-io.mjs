@@ -12,15 +12,18 @@ export { dataDir, PLUGIN_DIR_ID } from './data-dir.mjs';
 const STDIN_TIMEOUT_MS = 10000;
 const STDIN_IDLE_MS = 3000;
 const REQUIRED_STDIN_TIMEOUT_MS = 1000;
-// Input, analysis and Git queries of the portable guard share this deadline, counted from process start. The shortest
-// host limit is Codex's 20 s; a host that ends the hook first may run the command unchecked.
-const PORTABLE_DEADLINE_MS = 12000;
+// The git guard answers within this deadline, counted from process start: its input everywhere, analysis and Git
+// queries too in the portable form. The shortest host limits are Claude Code's 15 s and Codex's 20 s; a host that ends
+// the hook first may run the command unchecked.
+const GUARD_DEADLINE_MS = 12000;
 const STDIN_MAX_BYTES = 8 * 1024 * 1024;
 const INPUT_DENIALS = {
   oversized: 'Hook input exceeded the byte limit. Shorten the command, or put its data in a file.',
   timeout: 'Hook input exceeded the total read deadline. Retry the command. If this repeats, restart the host.',
   interrupted: 'Hook input was interrupted. Retry the command. If this repeats, restart the host.',
+  unreadable: 'Hook input was empty or not a JSON object. Retry the command. If this repeats, restart the host.',
 };
+const inputDenial = (status) => 'DOCTRINE-DENY:guard-error: ' + INPUT_DENIALS[status];
 
 /** Read a single bounded hook event. Only complete results carry text. */
 export function readHookInput(stream, { timeoutMs = STDIN_TIMEOUT_MS, idleMs = STDIN_IDLE_MS } = {}) {
@@ -70,6 +73,16 @@ export function readHookInput(stream, { timeoutMs = STDIN_TIMEOUT_MS, idleMs = S
     stream.once('close', onInterrupted);
     armIdle();
     stream.on('data', onData);
+  });
+}
+
+/** Discard the rest of a stream. A host still writing when its pipe closes may drop the hook's decision. */
+function drain(stream, timeoutMs) {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, timeoutMs);
+    const done = () => { clearTimeout(timer); resolve(); };
+    for (const event of ['end', 'error', 'close']) stream.once(event, done);
+    stream.resume();
   });
 }
 
@@ -183,6 +196,102 @@ export function appendJsonl(file, obj) {
   fs.appendFileSync(file, JSON.stringify(obj) + '\n', 'utf8');
 }
 
+export function pause(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+const LOCK_STALE_MS = 5000;
+const LOG_WAIT_MS = 2000;
+
+/** True when the process that wrote the lock is gone; a lock without a readable owner counts by age. */
+function abandoned(lock) {
+  const pid = Number(fs.readFileSync(lock, 'utf8'));
+  if (Number.isInteger(pid) && pid > 0) {
+    try {
+      process.kill(pid, 0);
+    } catch (e) {
+      if (e.code === 'ESRCH') return true;
+    }
+  }
+  return Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS;
+}
+
+/** Take a lock file. Returns true when its last holder died with it, so that holder's work was cut short. */
+export function acquireLock(lock, waitMs, busy = 'the file is busy') {
+  const start = Date.now();
+  let cutShort = false;
+  for (;;) {
+    try {
+      fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+      return cutShort;
+    } catch (e) {
+      if (!['EEXIST', 'EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e;
+      try {
+        // Every holder finishes in well under a second. Two waiters may both clear a dead holder's lock (known limit).
+        if (abandoned(lock)) {
+          fs.rmSync(lock);
+          cutShort = true;
+        }
+      } catch { /* released meanwhile */ }
+      if (Date.now() - start > waitMs) throw new Error(busy);
+      pause(5 + Math.floor(Math.random() * 15));
+    }
+  }
+}
+
+export function releaseLock(lock) {
+  for (let left = 5; left; left--) {
+    try {
+      return fs.rmSync(lock, { force: true });
+    } catch {
+      pause(5); // Windows refuses while a waiter reads the file
+    }
+  }
+}
+
+/** Raise the last line's count when it holds the same entry. False when a new line is needed. */
+function countRepeat(file, obj) {
+  const key = ({ ts, count, last_ts, ...rest }) => JSON.stringify(rest);
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r+');
+    const { size } = fs.fstatSync(fd);
+    const tail = Buffer.alloc(Math.min(size, 65536));
+    fs.readSync(fd, tail, 0, tail.length, size - tail.length);
+    const at = tail.lastIndexOf(10, tail.length - 2) + 1;
+    if (tail.at(-1) !== 10 || (at === 0 && tail.length !== size)) return false;
+    const last = JSON.parse(tail.toString('utf8', at));
+    if (key(last) !== key(obj)) return false;
+    const line = Buffer.from(`${JSON.stringify({ ...last, count: (last.count ?? 1) + 1, last_ts: obj.ts })}\n`);
+    fs.writeSync(fd, line, 0, line.length, size - tail.length + at);
+    return true;
+  } catch {
+    return false; // no file yet, or a last line that is not an entry
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/**
+ * appendJsonl for diagnostic logs: an entry that repeats the last one, times aside, raises that line's `count` and
+ * `last_ts` instead of adding a line. A lock keeps parallel hooks from overwriting each other's entries.
+ */
+export function appendCounted(file, obj) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const lock = `${file}.lock`;
+  let held = true;
+  try {
+    acquireLock(lock, LOG_WAIT_MS);
+  } catch {
+    held = false; // then only append
+  }
+  try {
+    if (!held || !countRepeat(file, obj)) appendJsonl(file, obj);
+  } finally {
+    if (held) releaseLock(lock);
+  }
+}
+
 /** Append a trace line when DOCTRINE_HOOK_TRACE=1. Never throws. */
 export function trace(hook, input, info, env = process.env) {
   if (env.DOCTRINE_HOOK_TRACE !== '1') return;
@@ -215,22 +324,26 @@ export function preToolDecision(decision, reason) {
 /** Run a hook: read stdin, call handler(input, env), print its JSON result, always exit 0. */
 export async function runHook(name, handler, env = process.env, host = env.DOCTRINE_HOST || 'claude', opts = {}) {
   process.exitCode = 0;
-  const portable = name === 'git-guard' && !['claude', 'claude-code'].includes(host);
+  const guard = name === 'git-guard';
+  const portable = guard && !['claude', 'claude-code'].includes(host);
   let input = null;
   try {
     let out;
-    if (portable) {
+    if (guard) {
       const stdin = process.stdin;
-      const remaining = () => PORTABLE_DEADLINE_MS - performance.now();
+      const remaining = () => GUARD_DEADLINE_MS - performance.now();
       const result = await readHookInput(stdin, { timeoutMs: Math.min(STDIN_TIMEOUT_MS, remaining()) });
-      // Only the one-shot portable launcher owns the pipe after an early decision.
+      if (!portable && result.status === 'oversized') await drain(stdin, remaining());
+      // Only the one-shot guard process owns the pipe after an early decision.
       if (!stdin.readableEnded && !stdin.destroyed) stdin.destroy();
-      if (result.status === 'complete') {
-        input = result.input ?? parseInput(result.text);
-        out = await portableHook(host, input, undefined, Math.min(ANALYSIS_TIMEOUT_MS, remaining()));
-      } else {
+      if (result.status !== 'complete') {
         trace(name, null, { input: result.status }, env);
-        out = portableDenial(host, 'DOCTRINE-DENY:guard-error: ' + INPUT_DENIALS[result.status]);
+        out = portable ? portableDenial(host, inputDenial(result.status)) : preToolDecision('deny', inputDenial(result.status));
+      } else {
+        input = result.input ?? parseInput(result.text);
+        if (portable) out = await portableHook(host, input, undefined, Math.min(ANALYSIS_TIMEOUT_MS, remaining()));
+        // Exit 0 without output means no objection, so a call the guard could not read needs a decision.
+        else out = input ? await handler(input, env) : preToolDecision('deny', inputDenial('unreadable'));
       }
     } else {
       input = parseInput(await readStdin(opts.requireInput ? REQUIRED_STDIN_TIMEOUT_MS : STDIN_TIMEOUT_MS));

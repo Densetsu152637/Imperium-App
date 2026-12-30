@@ -41,6 +41,7 @@ export function checkSkillDescriptions(repo) {
     total += s.description.length;
     if (s.description) checkDescription(repo, s);
   }
+  if (total) repo.size?.('skill descriptions total', total, CONFIG.budgets.skillDescriptionsTotal);
   if (total > CONFIG.budgets.skillDescriptionsTotal) repo.add('error', 'skills', 1, `skill descriptions total ${total} chars (budget ${CONFIG.budgets.skillDescriptionsTotal})`);
 }
 

@@ -125,12 +125,10 @@
     "implementer-failed": {
       "tier": 2,
       "agents": {
-        "implement:EX-NODE/1": null
+        "implement:EX-NODE/1": null, "implement:EX-NODE/1:h1": null, "implement:EX-NODE/1:h2": null, "implement:EX-NODE/1:h3": null
       },
       "expect": {
-        "labels": [
-          "implement:EX-NODE/1"
-        ],
+        "labels": ["implement:EX-NODE/1", "implement:EX-NODE/1:h1", "implement:EX-NODE/1:h2", "implement:EX-NODE/1:h3"],
         "return": {
           "id": "EX-NODE/1",
           "status": "failed",

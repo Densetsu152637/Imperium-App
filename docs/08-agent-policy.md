@@ -36,11 +36,21 @@ links only and would serve role files and nothing matched to tasks; this version
 load time if a pack still yields only role files. A pack pinned with `imperium pack` shows the
 change in `imperium pack diff`, including the items it stops offering, before you accept it.
 
+The bundled plan tool supports `status --plan <directory>` for a summary by group and
+`check --plan <directory>` for validation. Grouped requests introduced by `A few improvements:`
+can use unbulleted lines under section headings. The queue keeps an unpacking error or
+permission prompt with the request that produced it.
+
+When a workflow script belongs to another host, Imperium points to its Ratio adapter if
+the pack declares one. The bundled `swarm-review` workflow has an adapter.
+`swarm-roadmap` and `plan-check` use their written instructions.
+
 ### Re-pinning the bundled Doctrine
 
 Fetch an Imperium-Doctrine checkout, then run `scripts/pin-doctrine.sh <checkout> [revision]` (default
 `origin/main`). It replaces `policy/imperium-doctrine` with the committed runtime files of that
-revision, records the commit in `PINNED` and stages the result. `cargo test` checks that every file the
+revision, leaving out upstream checks, changelogs and release fragments. It records the commit
+in `PINNED` and stages the result. `cargo test` checks that every file the
 manifest names exists.
 
 `imperium pack list` shows the Doctrine version sessions use and the newest one installed, with a

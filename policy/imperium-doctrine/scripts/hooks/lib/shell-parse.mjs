@@ -271,6 +271,10 @@ const newFrame = () => ({
 
 function endWord(f) {
   if (f.cur === null) return;
+  // `writes` collects output redirect targets; a `>` between `[[` and `]]` compares strings and writes nothing.
+  if (f.outNext && !f.inTest) f.writes.push(f.cur);
+  if (!f.dropNext && (f.cur === '[[' || f.cur === ']]')) f.inTest = f.cur === '[[';
+  f.outNext = false;
   if (f.stdinNext) {
     const holder = { text: f.cur };
     f.stdin.push(holder);
@@ -335,6 +339,7 @@ function onAmpersand(st, f) {
     endWord(f);
     st.i += text[st.i + 2] === '>' ? 3 : 2;
     f.dropNext = true;
+    f.outNext = true;
   } else {
     endCmd(st, f);
     st.i += text[st.i + 1] === '&' ? 2 : 1;
@@ -449,6 +454,7 @@ function onRedirect(st, f, c) {
     const plainIn = c === '<' && !/[<&|>]/.test(text[st.i] ?? '');
     if (text[st.i] === c || text[st.i] === '&' || text[st.i] === '|' || (c === '<' && text[st.i] === '>')) st.i++;
     f.dropNext = true;
+    f.outNext = c === '>';
     f.fromFile = plainIn;
   }
   return true;
@@ -582,6 +588,8 @@ const CHAR_HANDLERS = new Map([
 function scanList(st, term, opts = {}) {
   const f = newFrame();
   f.data = st.data;
+  f.writes = st.writes;
+  f.inTest = st.arith > 0; // `(( a > b ))` compares numbers
   f.pipedAll = !!opts.piped;
   f.piped = f.pipedAll;
   let brackets = 0;
@@ -624,9 +632,9 @@ export function parseCommands(src, opts = {}) {
  */
 export function parseScript(src, opts = {}) {
   const text = String(src ?? '');
-  const st = { text, n: text.length, ps: opts.shell === 'powershell', i: 0, cmds: [], heredocs: [], arith: 0, data: [] };
+  const st = { text, n: text.length, ps: opts.shell === 'powershell', i: 0, cmds: [], heredocs: [], arith: 0, data: [], writes: [] };
   scanList(st, null);
-  return { cmds: st.cmds, data: st.data };
+  return { cmds: st.cmds, data: st.data, writes: st.writes };
 }
 
 /**

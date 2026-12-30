@@ -192,73 +192,64 @@ pub(super) fn load_skill_spec() -> ToolSpec {
     }
 }
 
-/// A protocol tool definition as the spec sent to the model.
-pub(super) fn tool_spec(definition: contract::ToolDefinition) -> ToolSpec {
-    ToolSpec {
-        name: definition.name.into(),
-        description: definition.description.into(),
-        parameters: definition.parameters,
-    }
-}
-
 pub(super) fn run_script_spec() -> ToolSpec {
-    tool_spec(contract::run_script())
+    contract::run_script().into()
 }
 
 pub(super) fn update_plan_spec() -> ToolSpec {
-    tool_spec(contract::update_plan())
+    contract::update_plan().into()
 }
 
 pub(super) fn spawn_agent_spec() -> ToolSpec {
-    tool_spec(contract::spawn_agent())
+    contract::spawn_agent().into()
 }
 
 pub(super) fn await_tasks_spec() -> ToolSpec {
-    tool_spec(contract::await_tasks())
+    contract::await_tasks().into()
 }
 
 pub(super) fn steer_agent_spec() -> ToolSpec {
-    tool_spec(contract::steer_agent())
+    contract::steer_agent().into()
 }
 
 pub(super) fn queue_agent_spec() -> ToolSpec {
-    tool_spec(contract::queue_agent())
+    contract::queue_agent().into()
 }
 
 pub(super) fn list_agents_spec() -> ToolSpec {
-    tool_spec(contract::list_agents())
+    contract::list_agents().into()
 }
 
 pub(super) fn resume_agent_spec() -> ToolSpec {
-    tool_spec(contract::resume_agent())
+    contract::resume_agent().into()
 }
 
 pub(super) fn keep_as_knowledge_spec() -> ToolSpec {
-    tool_spec(contract::keep_as_knowledge())
+    contract::keep_as_knowledge().into()
 }
 
 pub(super) fn ask_agent_spec() -> ToolSpec {
-    tool_spec(contract::ask_agent())
+    contract::ask_agent().into()
 }
 
 pub(super) fn list_knowledge_agents_spec() -> ToolSpec {
-    tool_spec(contract::list_knowledge_agents())
+    contract::list_knowledge_agents().into()
 }
 
 pub(super) fn delegate_chunks_spec() -> ToolSpec {
-    tool_spec(contract::delegate_chunks())
+    contract::delegate_chunks().into()
 }
 
 pub(super) fn ask_user_spec() -> ToolSpec {
-    tool_spec(contract::ask_user())
+    contract::ask_user().into()
 }
 
 pub(super) fn request_clarification_spec() -> ToolSpec {
-    tool_spec(contract::request_clarification())
+    contract::request_clarification().into()
 }
 
 pub(super) fn update_state_spec() -> ToolSpec {
-    tool_spec(contract::update_state())
+    contract::update_state().into()
 }
 
 /// `recall_scope`: reads back the tool results of finished work (`harness.task_scope`).

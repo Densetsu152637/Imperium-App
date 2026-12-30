@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { programPath } from '../lib/helpers.mjs';
 import { attempt, err, ok } from './result.mjs';
 import { clean } from './text.mjs';
 
@@ -17,10 +18,10 @@ export const gitEnv = (from = process.env) => Object.fromEntries(Object.entries(
  * Run git in a folder with input on stdin. options: { input, indexFile, timeout, isBytes }. Returns its output, or its
  * message and exit status. Git never asks for a password here; it fails instead.
  */
-export function gitWith(cwd, { input = '', indexFile, timeout = 60000, isBytes = false }, ...args) {
+export function gitWith(cwd, { input = '', indexFile, timeout = 60000, isBytes = false, noLazyFetch = false }, ...args) {
   try {
-    return ok(execFileSync('git', ['-C', cwd, ...args], {
-      env: { ...gitEnv(), GIT_TERMINAL_PROMPT: '0', ...(indexFile ? { GIT_INDEX_FILE: indexFile } : {}) },
+    return ok(execFileSync(programPath('git'), ['-C', cwd, ...args], {
+      env: { ...gitEnv(), GIT_TERMINAL_PROMPT: '0', ...(noLazyFetch ? { GIT_NO_LAZY_FETCH: '1' } : {}), ...(indexFile ? { GIT_INDEX_FILE: indexFile } : {}) },
       input: Buffer.from(input), encoding: isBytes ? 'buffer' : 'utf8', windowsHide: true, timeout, maxBuffer: 1 << 28, stdio: ['pipe', 'pipe', 'pipe'],
     }));
   } catch (e) {

@@ -43,6 +43,8 @@ function createState(o, deps) {
 /** Refuse a non-worktree, dirty or mismatched checkout; fetch the base; remember where to switch back to. */
 function preflight(st) {
   const { o, git, gitTry } = st;
+  // Without a named gate one successful check lets the rest be skipped, so merging that way has to be asked for.
+  if (!o.dryRun && !o.require.length && !o.anyCheck) throw new Error('name the gate with --require "<check>", or give --any-check to merge without one');
   if (git('rev-parse', '--is-inside-work-tree') !== 'true') throw new Error('--checkout is not a git worktree');
   if (git('status', '--porcelain')) throw new Error('refusing to run: the checkout is dirty');
   const remoteUrl = git('remote', 'get-url', o.remote);
@@ -55,7 +57,7 @@ function preflight(st) {
 }
 
 /** Delete a train branch this run made, locally and (unless a dry run) on the remote. */
-function deleteTrain(st, name) {
+export function deleteTrain(st, name) {
   const { o, gitTry, created } = st;
   if (!name.startsWith('train/') || !created.has(name)) throw new Error(`refusing to delete ${name}: not a train branch made by this run`);
   gitTry('switch', '--detach', st.baseRef);
@@ -82,12 +84,13 @@ function finish(st) {
  * With --retire, retire the worktrees whose head is a merged PR's head, in the same run that merged them. A retire
  * error is recorded in the summary and never fails the run; a retained worktree is listed with its reason.
  */
-function retireMerged(st) {
+export function retireMerged(st) {
   const { o, summary, tryRun } = st;
   const heads = Object.values(summary.mergedHeads);
   if (!o.retire || o.dryRun || heads.length === 0) return;
   try {
-    const r = retire(tryRun, { checkout: o.checkout, remote: o.remote, onlyHeads: new Set(heads), mergedHeads: new Set(heads), useGh: false });
+    // The checkout the train ran in stays, whatever its head is.
+    const r = retire(tryRun, { checkout: o.checkout, keep: [o.checkout], remote: o.remote, onlyHeads: new Set(heads), mergedHeads: new Set(heads), confirmedHeads: new Set(heads), useGh: false });
     summary.retired = r.ok ? r.value : { error: r.error };
   } catch (e) {
     summary.retired = { error: e.message };
@@ -139,7 +142,10 @@ function pollChecks(st, sha) {
   const { o, tryRun } = st;
   const runs = jsonLines(tryRun('gh', ['api', `repos/${o.repo}/commits/${sha}/check-runs?per_page=100`, '--paginate', '--jq', '.check_runs[] | {name, status, conclusion}'])) || [];
   // Every workflow run for the head must be complete too, so a partial set of check runs never passes.
-  const wfRuns = jsonLines(tryRun('gh', ['api', `repos/${o.repo}/actions/runs?head_sha=${sha}&per_page=100`, '--paginate', '--jq', '.workflow_runs[] | {id, name, status, conclusion}'])) || [];
+  const listed = tryRun('gh', ['api', `repos/${o.repo}/actions/runs?head_sha=${sha}&per_page=100`, '--paginate', '--jq', '.workflow_runs[] | {id, name, status, conclusion}']);
+  // A query that failed says nothing about the runs, so it must not read as "there are none".
+  if (!listed.ok) throw new Error(`could not list the workflow runs of ${sha}: ${listed.out.split('\n')[0]}`);
+  const wfRuns = jsonLines(listed) || [];
   return { runs, wfRuns, c: classify(runs, o.require, wfRuns) };
 }
 
@@ -288,5 +294,6 @@ export async function run(o, deps = {}) {
     process.off('SIGTERM', onSignal);
     finish(st);
   }
+  retireMerged(st);
   return st.summary;
 }

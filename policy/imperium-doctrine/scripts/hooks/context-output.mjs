@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { capture } from '../context/core.mjs';
+import { indexGate } from './lib/index-gate.mjs';
+import { adoptContext } from './lib/context-adopt.mjs';
 import { isMain, runHook } from './lib/hook-io.mjs';
 
 const EVENT = 'PostToolUse';
@@ -104,10 +106,15 @@ export function handleContext(input, env = process.env, host = 'codex') {
   const text = shell ? evidence?.text : mcpText(response, host);
   if (!text) return null;
 
-  let systemMessage;
+  const gate = indexGate(input, text, env, host);
+  if (!gate.open) return gate.warning ? { systemMessage: gate.warning } : null;
+  adoptContext(input, env, host);
+  let refusal;
   const result = capture(input, text, env, host, {
-    reportPermissionFailure: (warning) => { systemMessage = warning; },
+    reportPermissionFailure: (warning) => { refusal = warning; },
   });
+  if (result) gate.succeeded();
+  const systemMessage = refusal && gate.failed(refusal);
   if (!result) return systemMessage ? { systemMessage } : null;
   if (host === 'codex') {
     const stopReason = evidence ? `${evidence.metadata}\n\n${result.preview}` : result.preview;

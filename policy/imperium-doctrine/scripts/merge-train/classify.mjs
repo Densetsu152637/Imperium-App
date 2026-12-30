@@ -19,20 +19,18 @@ export const INFRA = ['cancelled', 'action_required', 'stale', 'timed_out', 'sta
 /** Classify check runs into a state (see the table above); `required` names checks that must be reported, `wfRuns` are workflow runs. */
 export function classify(runs, required = [], wfRuns = []) {
   if (!runs.length && !wfRuns.length) return { state: 'none', failed: [] };
-  // A completed failure is red at once, even while other runs are still going.
+  const all = [...runs, ...wfRuns];
+  const infra = all
+    .filter((r) => r.status === 'completed' && INFRA.includes(r.conclusion))
+    .map((r) => r.name + ': ' + r.conclusion);
+  if (infra.length) return { state: 'stopped', failed: [], reason: 'infrastructure result: ' + infra.join(', ') };
+  // With no completed infrastructure result, a check failure can go red while other runs are pending.
   const early = runs.filter((r) => r.status === 'completed' && r.conclusion === 'failure').map((r) => r.name);
   if (early.length) return { state: 'red', failed: [...new Set(early)] };
-  if ([...runs, ...wfRuns].some((r) => r.status !== 'completed')) return { state: 'pending', failed: [] };
+  if (all.some((r) => r.status !== 'completed')) return { state: 'pending', failed: [] };
   const missing = required.filter((n) => !runs.some((r) => r.name === n));
   if (missing.length) return { state: 'pending', failed: [], reason: `required check not reported: ${missing.join(', ')}` };
-  const all = [...runs, ...wfRuns];
-  const failed = runs.filter((r) => r.conclusion === 'failure').map((r) => r.name);
   const reqBad = required.filter((n) => !runs.some((r) => r.name === n && r.conclusion === 'success'));
-  if (failed.length || reqBad.some((n) => runs.find((r) => r.name === n)?.conclusion === 'failure')) {
-    return { state: 'red', failed: [...new Set([...failed, ...reqBad.filter((n) => runs.find((r) => r.name === n)?.conclusion === 'failure')])] };
-  }
-  const infra = all.filter((r) => INFRA.includes(r.conclusion)).map((r) => `${r.name}: ${r.conclusion}`);
-  if (infra.length) return { state: 'stopped', failed: [], reason: `infrastructure result: ${infra.join(', ')}` };
   if (reqBad.length) return { state: 'stopped', failed: [], reason: `required check not successful: ${reqBad.join(', ')}` };
   if (!runs.some((r) => r.conclusion === 'success')) return { state: 'stopped', failed: [], reason: 'no check run succeeded (neutral or skipped only)' };
   const odd = all.filter((r) => !['success', 'neutral', 'skipped'].includes(r.conclusion)).map((r) => `${r.name}: ${r.conclusion}`);

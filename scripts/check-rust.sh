@@ -265,6 +265,13 @@ if [ "$first" = 1 ]; then
   fi
 fi
 
+# Report only durations from this shard's existing log. An unavailable summary must
+# never hide the original test result.
+if [ -n "$shard" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  awk -f scripts/ci/rust-timings.awk "$log" >>"$GITHUB_STEP_SUMMARY" ||
+    echo "Could not summarize Rust timings." >&2
+fi
+
 if [ "$tested" != 0 ]; then
   failed_tests "$log"
   # What the tests wrote is compared as well; the run fails either way.

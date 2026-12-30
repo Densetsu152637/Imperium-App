@@ -46,7 +46,7 @@ expect() {
 
 git init -q "$src"
 git -C "$src" config core.autocrlf false
-mkdir -p "$src/scripts" "$src/tests" "$src/.github"
+mkdir -p "$src/scripts" "$src/tests" "$src/.github" "$src/changelog.d"
 echo 'workflow = true' > "$src/imperium-workflow.toml"
 echo 'agents' > "$src/AGENTS.md"
 echo 'tool' > "$src/scripts/tool.mjs"
@@ -54,6 +54,7 @@ echo 'dist/' > "$src/.gitignore"
 echo 'left out' > "$src/tests/case.txt"
 echo 'left out' > "$src/.github/ci.yml"
 echo 'left out' > "$src/CHANGELOG-0.1.md"
+echo 'left out' > "$src/changelog.d/feature.md"
 
 git init -q "$app"
 git -C "$app" config core.autocrlf false
@@ -63,6 +64,10 @@ cp "$here/../../.gitattributes" "$app/"
 repin
 
 expect 0 'is the snapshot of' "a fresh pin passes"
+
+mkdir "$pack/changelog.d"
+echo 'left out' > "$pack/changelog.d/feature.md"
+expect 1 'added: policy/imperium-doctrine/changelog.d/feature.md' "an upstream release fragment fails"
 
 echo 'edited' >> "$pack/AGENTS.md"
 commit_all "$app" edit
@@ -131,4 +136,39 @@ expect 1 'lists no file' "a lock that lists nothing fails"
   echo "$failures failed" >&2
   exit 1
 }
+
+# Verify the actual runtime shipped by the App, independently of the synthetic snapshot above.
+(
+  cd "$here/../.."
+  export CLAUDE_PLUGIN_DATA="$tmp/agent-data"
+  plan="$tmp/working folder/docs/plans/sample"
+  tool=policy/imperium-doctrine/scripts/plan.mjs
+  node "$tool" init --plan "$plan" --title "Sample plan"
+  node "$tool" add UI-1 --plan "$plan" --title "List models" --group picker --size minor-set --accept "Show the chosen model"
+  node "$tool" status --plan "$plan" > "$tmp/status.txt"
+  grep -Fq picker "$tmp/status.txt"
+  node "$tool" check --plan "$plan"
+  node --input-type=module <<'NODE'
+import assert from 'node:assert/strict';
+import { requestsOf } from './policy/imperium-doctrine/scripts/ledger/queue/replies.mjs';
+
+const [request] = requestsOf(`A few improvements:
+
+local models modal:
+show the model size
+the download reports: Installing local search failed
+unpacking search.tar.gz: failed to unpack templates
+
+settings modal:
+show the light blue palette
+move push to talk to Keyboard`);
+assert.deepEqual(request.parts, [
+  'local models modal: show the model size',
+  'local models modal: the download reports: Installing local search failed unpacking search.tar.gz: failed to unpack templates',
+  'settings modal: show the light blue palette',
+  'settings modal: move push to talk to Keyboard',
+]);
+NODE
+)
+echo "ok: bundled plan status, check and grouped request intake"
 echo "all passed"

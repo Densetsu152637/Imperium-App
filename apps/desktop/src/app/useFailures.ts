@@ -1,12 +1,10 @@
 // Failed actions with no place of their own are toasts (docs/22, States): what failed as the
 // title, the error's own words as the body. Never the browser's alert.
 
+import { errorMessage } from "../shared/errorMessage.ts";
 import { useCallback, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 
 import type { Toast } from "@imperium/ui";
-
-/** The words of an error: its message, or whatever was thrown as text. */
-export const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** Shows `error` as a toast titled with what failed. */
 export type Report = (error: unknown, title?: string) => void;

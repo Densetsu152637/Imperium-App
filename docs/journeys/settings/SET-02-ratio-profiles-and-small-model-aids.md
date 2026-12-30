@@ -16,6 +16,9 @@ Steps (apply the Settings row protocol, README SRP, to every row in the table)
 
 Effects to confirm
 
+- Under **Git commits**, tab to **Git commit coauthors**. Confirm the reader announces **Models used** and the row shows **Needs restart**. Select **Imperium**. Check for **Restart to apply** before closing Settings. Reopen Settings and confirm the saved choice.
+- Restart `imperium-core`, then start a new session before asking the agent to edit a file. Commit the edit through [SES-09](../sessions/SES-09-review-checkpoints-commit-and-pull-request.md). Check `git log -1 --format=%B` for a single Imperium credit. Use the review pane for this check because shell commits receive guidance only.
+- Repeat with **Off**, including the restart and new session. Expect no added credit. Select **Reset** and confirm **Models used** returns, **Reset** disappears and **Restart to apply** appears. Restart the daemon before the next session.
 - `ratio.enabled` off: the New session profile picker is inert (PRF-01 step 6).
 - `harness.select` is edited by the special "Default profile" row (PRF-01 step 4), not a plain field.
 - `harness.dereference`, `harness.state`, `harness.hints`, `harness.clarify`, `harness.tool_loading`, `harness.workflow_core`, `harness.task_scope` (each auto, on or off): with "on" the session shows the aid (rewritten message, state block, clarifying question, tool-search, a manifest that requires only core rules, scoped context); with "off" it never does; "auto" depends on the model; for `harness.tool_loading` and `harness.workflow_core`, the default "auto" shows them for a model on this machine with a context of at most 65,536 tokens.
@@ -45,6 +48,7 @@ Settings in this journey
 | `harness.task_scope_min_tokens` | Smallest scope to eject (tokens) | number | A finished task whose tool results are smaller than this stays in the conversation: a summary would save little. | user only |
 | `harness.task_scope_store_mib` | Scope store size (MiB) | number | Most MiB the scope store may take for one session. Only your own configuration sets it. | user only |
 | `harness.task_scope_max_mib` | Largest scope (MiB) | number | Most MiB one finished task's results may take in the scope store; a larger one is not ejected. Never more than the whole store. | user only |
+| `harness.commit_coauthors` | Git commit coauthors | select | Models used (default), Imperium, Off | user only |
 | `harness.result_spill` | Save large tool results to a file | toggle | When a tool result is too large for the conversation (a sixteenth of the agent's context window, never below the minimum), save it to a file in the session's results folder and show the agent its first and last lines and the path, so it reads ranges with read_file or searches with grep. Applies to every agent. Off keeps results in the conversation. | user only |
 | `harness.result_spill_min_chars` | Large result minimum (characters) | number | The fewest characters of a tool result kept whole in the conversation before it is saved to a file, whatever the context window. | user only |
 | `harness.clear_stale_results` | Clear stale tool results first | toggle | When a conversation reaches the compaction threshold, first replace the results of file reads, searches and fetches from older turns with a short stub (the call and its arguments stay), and skip the summary when that frees enough room. Nothing changes below the threshold. | user only |
@@ -63,6 +67,7 @@ Edge and error branches
 | Step | Condition (SRP) | Expected result and recovery |
 | 2 | Invalid value (text in a number row, out-of-range, bad path or secret name) | The number row ignores non-numbers and reverts; the daemon refuses other invalid values and a danger notice shows its message; the row keeps the typed text until reload (suspected S-02: it should revert) |
 | 2 | Empty text/number | Sends null: default returns |
+| 2 | A user starts the daemon with `IMPERIUM_HARNESS__COMMIT_COAUTHORS=off`, then selects Imperium | The row shows **set by an environment variable**. The warning explains that the override wins, the picker stays **Off** and **Reset** is absent. Remove the variable and restart the daemon to use the saved choice in a new session. |
 | 2 | Environment variable or project file sets the key | Badge "set by an environment variable" / "set by the project" / "set in the model configuration"; after editing a notice "<key> is set by an environment variable, a project file, or the model configuration, which wins." |
 | 2 | Daemon not connected | Pane shows "Connect to imperium-core to change these settings." and rows are disabled |
 | 2 | Agent-settable key changed by an agent | Appears in Settings -> Data and changes when logged (POL-04); the row updates on reload |
@@ -77,6 +82,9 @@ Variants
 - Viewports 1440x900, 1024x700, 560x800 (rows stack, controls full width); light, dark, reduced transparency, forced colours; Interface scale 200%.
 
 What changed
+
+- 2026-12-30. Steps 2–5 distinguish saving Git commit coauthors from applying the choice after restart and cover the environment override. Walk pending.
+- 2026-12-29. Steps 1–5 now include Git commit coauthors under Git commits. Walk pending.
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/settings-1: step 1: descriptions no longer end in the key (S-20) and rows that apply after a restart carry a "Needs restart" badge (F-03); step 2 notice is "Restart to apply" and Esc saves a typed value; step 4 button reads "Reset"; the config file row is "Config file". Rows now sit under sub-headings (S-19). Not walked.

@@ -147,6 +147,8 @@ function createChildReplay({ fixture, tier, currentPhase, record, missing, child
     if (childWorkflow) return childWorkflow(key, input)
     if (Object.hasOwn(workflowReplies, key)) {
       const replies = workflowReplies[key]
+      // A build-only call takes the reply `<id>#build` where the fixture has one.
+      if (input?.buildOnly && replies && Object.hasOwn(replies, `${input.id}#build`)) return clone(replies[`${input.id}#build`])
       if (replies && typeof input?.id === 'string' && Object.hasOwn(replies, input.id)) return clone(replies[input.id])
       missing.push(`workflow ${key} reply for ${input?.id ?? '(missing id)'}`)
       throw new Error(`fixture has no reply for ${key} with this input id`)

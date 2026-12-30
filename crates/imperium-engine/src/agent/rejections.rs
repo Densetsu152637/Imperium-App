@@ -367,7 +367,8 @@ impl Agent {
         let model = self.takeover_model(profile);
         let changed = model.is_some();
         if let Some(model) = model {
-            self.model = model;
+            let from = std::mem::replace(&mut self.model, model);
+            self.refresh_commit_guidance(Some(&from.model));
         }
         let current = self.tool_names();
         let Some(tools) = narrowed_tools(&current, profile.tools.as_deref()) else {

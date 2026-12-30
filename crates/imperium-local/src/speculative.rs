@@ -136,6 +136,16 @@ pub fn draft_pays(without_seconds: Option<f64>, with_seconds: Option<f64>) -> bo
 /// Decides what `launch.draft` comes to for `main`, among the `installed` models, before memory
 /// is considered.
 pub fn resolve(main: &LocalModel, launch: &ModelLaunch, installed: &[LocalModel]) -> Drafting {
+    resolve_with(main, launch, |id| {
+        installed.iter().find(|model| model.id == id)
+    })
+}
+
+pub(crate) fn resolve_with<'a>(
+    main: &LocalModel,
+    launch: &ModelLaunch,
+    find: impl FnOnce(&str) -> Option<&'a LocalModel>,
+) -> Drafting {
     let Some(DraftLaunch {
         model: id,
         max,
@@ -152,7 +162,7 @@ pub fn resolve(main: &LocalModel, launch: &ModelLaunch, installed: &[LocalModel]
     if *id == main.id {
         return skip("a model cannot draft for itself");
     }
-    let Some(draft) = installed.iter().find(|m| m.id == *id) else {
+    let Some(draft) = find(id) else {
         return skip("it is not an installed model (check models.folders)");
     };
     if draft.format != Format::Gguf {

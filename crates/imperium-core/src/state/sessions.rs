@@ -604,13 +604,6 @@ impl DaemonState {
         // agents), and the harness it pinned is forgotten.
         self.ratio_state().forget_session(id);
         self.set_session_harness_info(id, None);
-        // Its agents' kept state goes with it.
-        let agents = imperium_engine::agents_dir(&sessions.join(format!("{id}.jsonl")));
-        if agents.exists()
-            && let Err(error) = std::fs::remove_dir_all(&agents)
-        {
-            tracing::warn!(path = %agents.display(), %error, "could not delete the session's agent state");
-        }
         // So do the large tool results it saved to files.
         let results = imperium_engine::results_dir(&sessions.join(format!("{id}.jsonl")));
         if results.exists()
@@ -639,10 +632,20 @@ impl DaemonState {
         let journal = sessions.join(format!("{id}.jsonl"));
         let mut writer_failures = Vec::new();
         if remove_worktrees {
-            let (removed, failed) = crate::writers::GitWriterTrees::remove_recorded(&journal);
+            let (removed, failed) = crate::writers::GitWriterTrees::remove_recorded(
+                &journal,
+                self.settings().harness.commit_coauthors,
+            );
             result.removed_worktrees.extend(removed);
             writer_failures.clone_from(&failed);
             result.failed.extend(failed);
+        }
+        // Writer recovery needs its edit records before we delete the agent state.
+        let agents = imperium_engine::agents_dir(&sessions.join(format!("{id}.jsonl")));
+        if agents.exists()
+            && let Err(error) = std::fs::remove_dir_all(&agents)
+        {
+            tracing::warn!(path = %agents.display(), %error, "could not delete the session's agent state");
         }
         // The record goes, except for the writers whose worktrees could not be removed, which it
         // keeps naming for cleaning up by hand.
@@ -1074,9 +1077,7 @@ impl DaemonState {
             open_requests: self.open_requests(session.id()),
             harness: Some(harness.clone()),
             mode: Some(harness.mode()),
-            title: placement
-                .title
-                .unwrap_or_else(|| titles::from_first_message(&session.title())),
+            title: titles::live_title(session, placement.title),
             reasoning: session
                 .model()
                 .is_some_and(|model| self.model_reasons(&model)),

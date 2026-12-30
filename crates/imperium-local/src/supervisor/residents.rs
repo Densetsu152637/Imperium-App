@@ -56,9 +56,14 @@ impl Supervisor {
     }
 
     pub fn loaded(&self) -> Vec<LoadedStatus> {
-        let state = lock(&self.state);
+        let mut loaded = self.loaded_statuses(&lock(&self.state));
+        loaded.sort_by(|a, b| a.model_id.cmp(&b.model_id));
+        loaded
+    }
+
+    pub(super) fn loaded_statuses(&self, state: &State) -> Vec<LoadedStatus> {
         let users = lock(&self.presence.users);
-        let mut loaded: Vec<_> = state
+        state
             .loaded
             .iter()
             .filter(|(_, loaded)| !loaded.recovering)
@@ -80,8 +85,7 @@ impl Supervisor {
                     vram_bytes: loaded.placement.vram_bytes,
                     ram_bytes: loaded.placement.ram_bytes,
                     idle_for,
-                    unload_in: idle_for
-                        .map(|idle| self.idle_limit(&state, id).saturating_sub(idle)),
+                    unload_in: idle_for.map(|idle| self.idle_limit(state, id).saturating_sub(idle)),
                     claimed,
                     cpu_pinned: loaded.cpu_pinned,
                     context: loaded.window(),
@@ -95,9 +99,7 @@ impl Supervisor {
                     crashed: loaded.has_crashed(),
                 }
             })
-            .collect();
-        loaded.sort_by(|a, b| a.model_id.cmp(&b.model_id));
-        loaded
+            .collect()
     }
 
     /// The pools of the loaded models that can grow and shrink, as measured now, for
@@ -274,10 +276,7 @@ impl Supervisor {
     }
 
     pub(super) fn model(&self, id: &str) -> Option<LocalModel> {
-        lock(&self.models)
-            .iter()
-            .find(|model| model.id == id)
-            .cloned()
+        self.catalog().get(id).cloned()
     }
 
     /// The loaded models as the arbiter sees them, from `requester`'s point of view (`None`

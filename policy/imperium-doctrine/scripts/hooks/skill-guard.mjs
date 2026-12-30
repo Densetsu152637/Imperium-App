@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  appendJsonl, dataDir, isMain, isSubagent, pluginRoot, preToolDecision, runHook, str,
+  appendCounted, dataDir, isMain, isSubagent, pluginRoot, preToolDecision, runHook, str,
 } from './lib/hook-io.mjs';
 import { frontmatter } from './lib/skills-index.mjs';
 
@@ -20,7 +20,7 @@ const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Append one fail-open record. Never throws. */
 export function logFailOpen(input, reason, env = process.env) {
   try {
-    appendJsonl(path.join(dataDir(env), 'hook-errors.jsonl'), {
+    appendCounted(path.join(dataDir(env), 'hook-errors.jsonl'), {
       ts: new Date().toISOString(),
       hook: 'skill-guard',
       session_id: str(input?.session_id),

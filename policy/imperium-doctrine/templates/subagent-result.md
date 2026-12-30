@@ -50,6 +50,10 @@ Fields (required unless optional; see the [example](#example)):
 }
 ```
 
+## Unfinished work
+
+A result that stops before its work is done carries `handover` (optional for the schema): the object of the [hand-over](handover.md).
+
 ## Pointer hand-back
 
 Root's context receives only the final hand-back message, so the report lives in a file and the message points at it.

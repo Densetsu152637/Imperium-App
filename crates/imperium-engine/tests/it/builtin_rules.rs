@@ -686,8 +686,6 @@ async fn every_tool_of_the_agents_own_is_listed_here() {
                     .split_once("fn ")
                     .and_then(|(_, rest)| rest.split_once('('))
                     .and_then(|(name, _)| name.strip_suffix("_spec"))
-                    // `tool_spec` builds a spec from its definition; it is no tool.
-                    .filter(|name| *name != "tool")
                 else {
                     continue;
                 };

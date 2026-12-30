@@ -100,7 +100,7 @@ fn daemon_with(home: &Path, url: &str, extra: &[(&str, &str)]) -> Arc<DaemonStat
         rules.push_str(&format!(", {{ tool = \"{tool}\", action = \"{action}\" }}"));
     }
     let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
+        "[models]\ndefault = \"fake:qwen4\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
          [workflow]\nenabled = false\n[memory]\nenabled = false\n\
          [permissions]\nrules = [{rules}]\n"
     );
@@ -424,6 +424,14 @@ async fn paths_are_literal_so_a_glob_named_file_commits_only_itself() {
         "[ab].txt"
     );
     assert!(git(&dir, &["status", "--porcelain"]).contains("a.txt"));
+    assert_eq!(
+        git(&dir, &["log", "-1", "--format=%an <%ae>"]),
+        "t <t@example.com>"
+    );
+    assert_eq!(
+        git(&dir, &["log", "-1", "--format=%B"]),
+        "Glob\n\nCo-authored-by: Qwen 4 <qwen-4@imperium.invalid>"
+    );
 }
 
 #[tokio::test]

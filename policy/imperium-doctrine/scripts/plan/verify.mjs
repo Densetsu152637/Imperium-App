@@ -2,6 +2,7 @@
 // compares another copy of the plan with it. Both hold the publish lock, so that no publish moves things meanwhile.
 import path from 'node:path';
 import { readHistory } from './history.mjs';
+import { isPrimary } from './live-primary.mjs';
 import { differing } from './merge3.mjs';
 import { filesAt, filesOnDisk, refsNow, strangersIn } from './plan-git.mjs';
 import { holdPublishLock } from './publish.mjs';
@@ -11,7 +12,7 @@ import { clean } from './text.mjs';
 
 /** How many plan files are neither as on the target branch nor as in the newest batch. */
 export function unpublished(ctx) {
-  const refs = refsNow(ctx.live);
+  const refs = isPrimary(ctx.live) ? ok({ batches: [] }) : refsNow(ctx.live);
   const newest = refs.ok ? refs.value.batches.at(-1)?.sha : null;
   const sides = refs.ok ? [filesAt(ctx.live, 'HEAD'), ...(newest ? [filesAt(ctx.live, newest)] : [])] : [refs];
   const now = sides.find((r) => !r.ok) ?? filesOnDisk(ctx.live);
@@ -20,7 +21,7 @@ export function unpublished(ctx) {
 
 export function verifyHistory(ctx) {
   const found = holdPublishLock(ctx, () => withLock(ctx.dir, () => {
-    const [head, now] = [filesAt(ctx.live, 'HEAD'), filesOnDisk(ctx.live)];
+    const [head, now] = [filesAt(ctx.live, ctx.live.auditBase ?? 'HEAD'), filesOnDisk(ctx.live)];
     return [head, now].find((r) => !r.ok) ?? ok(strangersIn(ctx, head.value, now.value));
   }, ctx));
   if (!found.ok) return found;

@@ -4,7 +4,7 @@ Role: shared. Lane: core. Load when: improving speed, memory or throughput, or c
 
 Apply the [operations shared rules](SKILL.md#shared-rules). This guide owns the measurement procedure; [coding performance](../coding/performance.md) owns what to look for in code (general wins, per-workload patterns, review findings).
 
-1. Fix the metric (latency percentile, throughput, peak memory, startup time) and a representative workload before changing code.
+1. Fix the metric (latency percentile, throughput, peak memory, startup time) and a representative workload before changing code. When the numbers will choose between options, first save the [comparison plan](../data-analysis/SKILL.md#plan-a-comparison-before-measuring).
 2. Measure a repeated baseline (at least five runs, or the tool's statistical runner) and report the spread as the noise level.
 3. Profile before forming a hypothesis; name the hot path from the profile, not from intuition.
 4. Change one thing per measurement and re-run the same workload under [shared hardware tests](../ci-and-hardware/SKILL.md#shared-hardware-tests), so other load does not skew the numbers.

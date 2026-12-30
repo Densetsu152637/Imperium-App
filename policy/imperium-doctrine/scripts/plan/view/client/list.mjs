@@ -8,7 +8,9 @@ const FIRST_ROWS = 200;
 /** What an item waits for, in a few words. */
 export function waitsText(ctx, item) {
   if (item.state === 'done') return '';
-  if (item.depends.some((id) => !ctx.index.byId.has(id))) return 'an item that is not in this plan';
+  const outside = item.outside ?? {};
+  if (item.depends.some((id) => !ctx.index.byId.has(id) && !outside[id])) return 'an item that is not in this plan';
+  if (!item.waits.length && Object.values(outside).some((o) => !o.done)) return 'an item in another plan';
   if (!item.waits.length) return item.gates.length ? 'an open gate' : 'nothing';
   const elsewhere = item.waits.filter((w) => crosses(item, ctx.index.byId.get(w.id))).length;
   return `${plural(item.waits.length, 'item')}${elsewhere ? `, ${elsewhere} elsewhere` : ''}`;

@@ -18,6 +18,7 @@ pub mod bridge;
 mod budget_gate;
 mod capped;
 mod checkpoints;
+pub mod coauthors;
 mod compact;
 #[allow(
     dead_code,

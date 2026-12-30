@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
+import { CONFIG } from './config.mjs';
 
 /** Path with forward slashes on every platform. */
 export const toPosix = (p) => p.split(sep).join('/');
@@ -50,4 +51,12 @@ export function makeScope(patterns, root) {
     return globToRegex(p);
   });
   return (f) => matchers.some((m) => m.test(f));
+}
+
+/** Markdown files the checker did not count because git does not track them yet. */
+export function uncountedFiles(root) {
+  try {
+    return execFileSync('git', ['ls-files', '-z', '--others', '--exclude-standard', '--', '*.md'], { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString().split('\0').filter((f) => f && !CONFIG.excludeDirs.some((d) => f.startsWith(`${d}/`)));
+  } catch { return []; }
 }

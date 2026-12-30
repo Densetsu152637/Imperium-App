@@ -712,6 +712,7 @@ impl Agent {
                 vec![ChatMessage::System { content: system }],
             )
         };
+        agent.refresh_commit_guidance(None);
         agent.set_tail();
         agent
     }

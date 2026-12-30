@@ -25,11 +25,11 @@ const MAX_SHOWN_SOURCE: usize = 128 * 1024;
 const OUTGROWN: &str = "asked again, because this agent may do more now than when you were asked: ";
 
 pub(super) fn write_harness_spec() -> ToolSpec {
-    tool_spec(contract::write_harness())
+    contract::write_harness().into()
 }
 
 pub(super) fn run_harness_spec() -> ToolSpec {
-    tool_spec(contract::run_harness())
+    contract::run_harness().into()
 }
 
 #[derive(Deserialize)]

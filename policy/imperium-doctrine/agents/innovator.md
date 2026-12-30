@@ -28,3 +28,4 @@ For open problems whose obvious options are known or failing, research direction
 - Propose only; implement nothing unless the brief says so.
 - Stay within the brief's constraints; flag any idea needing one lifted.
 - Write the proposal list (problem, known approaches, tiers Strong, Medium, Weak) to the assigned record, else a scratch file listed in `paths`. Return through the [leaf return](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md#execution-and-return): counts per tier, Strong names, `next_action` a critic review by root.
+- Stopping early: [hand-over](${CLAUDE_PLUGIN_ROOT}/templates/handover.md#parts), part `innovator`.

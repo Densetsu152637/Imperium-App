@@ -20,3 +20,4 @@ Execute under [leaf authority](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md). 
 - Once committed, push your own feature branch and open a draft PR (goals, scope, validation, node ID); report its URL. Never merge, mark ready or push elsewhere (skill `doctrine:git-usage`, Leaf push and draft PR).
 - On a CI fix brief, read the failing job logs; reproduce locally only when they cannot explain the failure, then fix its cause, and add or keep a test that would have caught it. Do not skip, weaken or loosen a test, or widen a tolerance, without stating why the old expectation was wrong; the critic reviews the fix before root pushes it to a ready PR.
 - Return behavior, change/patch paths, interface impacts, and integration needs through the [leaf return](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md#execution-and-return).
+- [Hand-over](${CLAUDE_PLUGIN_ROOT}/templates/handover.md)

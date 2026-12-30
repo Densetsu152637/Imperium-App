@@ -12,11 +12,26 @@ pub enum HarnessMode {
     Off,
 }
 
+/// Whom Imperium may credit in Git commit messages.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommitCoauthors {
+    /// Each identifiable model whose edits are included.
+    #[default]
+    Models,
+    /// A single application credit.
+    Imperium,
+    /// Leave the commit message alone.
+    Off,
+}
+
 /// `[harness]`: aids that let a small model handle references and ambiguity (see
 /// docs/03-agent-engine.md#harness-aids-for-small-models).
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct HarnessSettings {
+    /// The user's choice for new Git coauthor trailers.
+    pub commit_coauthors: CommitCoauthors,
     /// Whether a small preprocessing call rewrites each message into a standalone prompt.
     pub dereference: HarnessMode,
     /// Most tokens the rewriting call may write.
@@ -151,6 +166,7 @@ pub struct HarnessSettings {
 impl Default for HarnessSettings {
     fn default() -> Self {
         HarnessSettings {
+            commit_coauthors: CommitCoauthors::default(),
             dereference: HarnessMode::Auto,
             dereference_max_tokens: 400,
             dereference_timeout_s: 20,

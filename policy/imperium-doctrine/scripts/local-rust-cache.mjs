@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { executable, hasCodegenOption, installedCache, preflight, programName, rustFlagProblem, rustRoute, startCommand, cacheStats } from './local-rust-cache-config.mjs';
+import { ranNoTests, WARNING } from './zero-tests.mjs';
 
 const SESSION = 'DOCTRINE_RUST_CACHE_SESSION';
 const GATE = 'DOCTRINE_RUST_CACHE_GATE';
@@ -144,6 +145,7 @@ function runRoute(command, cwd, env, cache) {
   const result = startCommand([compiler, ...cargoArgs(args)], cwd, projectEnv, ['inherit', 'pipe', 'pipe']);
   const { fresh, built, buildScript, procMacro } = logCargo(result);
   if (result.status !== 0) return failed(result.status ?? 1);
+  if (['test', 'nextest'].includes(args.find((a) => !/^[-+]/.test(a))) && ranNoTests('cargo', `${result.stdout}\n${result.stderr}`)) console.error(WARNING);
   const { compiled, uncovered, doctests, flagProblem } = rustcCommands(result.stderr || '', cache);
   if (flagProblem) console.error('Rust gate observed compiler invocation: ' + flagProblem);
   const verified = !uncovered && (fresh > 0 || built > 0) && compiled >= built;

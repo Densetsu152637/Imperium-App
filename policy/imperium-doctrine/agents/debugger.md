@@ -15,3 +15,4 @@ Execute under [leaf authority](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md). 
 - Preserve failing evidence before changes; live-system or production actions need explicit root scoping.
 - Fix only when the assignment says so; otherwise return the smallest repair for the assigned implementer and separate workaround from root-cause fix.
 - Return reproduction steps, causal explanation with evidence locators, rejected alternatives, root-cause confidence, and proposed repair through the [leaf return](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md#execution-and-return).
+- Stopping early: [hand-over](${CLAUDE_PLUGIN_ROOT}/templates/handover.md#parts), part `debugger`.

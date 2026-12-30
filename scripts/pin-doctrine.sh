@@ -4,7 +4,7 @@
 #   scripts/pin-doctrine.sh <Imperium-Doctrine checkout> [revision]
 #
 # The revision defaults to origin/main, the released branch; fetch the checkout first. Only
-# committed files are copied, without CI, release change logs, evaluation data and tests.
+# committed files are copied, without CI, release change logs or fragments, evaluation data and tests.
 # The test every_path_the_bundled_doctrine_requires_exists (cargo test) checks the result.
 set -euo pipefail
 
@@ -24,7 +24,7 @@ mkdir "$staging/files"
 git -C "$source_dir" -c core.autocrlf=false -c core.eol=lf archive --format=tar \
   --output="$staging/files.tar" "$commit"
 tar -xf "$staging/files.tar" -C "$staging/files"
-rm -rf "$staging/files/.github" "$staging/files/evals" "$staging/files/tests"
+rm -rf "$staging/files/.github" "$staging/files/evals" "$staging/files/tests" "$staging/files/changelog.d"
 rm -f "$staging/files"/CHANGELOG*.md
 
 [ -f "$staging/files/imperium-workflow.toml" ] || {

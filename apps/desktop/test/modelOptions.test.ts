@@ -78,3 +78,25 @@ test("a local model with an unknown context names no per-agent limit", () => {
   const unknown = { ...local("qwen", true), context: null, context_length: null, pool_tokens: 4096, context_auto: true };
   assert.doesNotMatch(localDescription(unknown), /\/agent/);
 });
+
+test("table aliases use the first matching local runtime, while unlisted specs use the first enabled row", () => {
+  const models = [
+    row("first", "llamacpp:a", true),
+    row("second", "llamacpp:a", true, "Own alias"),
+    row("inactive", "llamacpp:b", false),
+  ];
+  const listed = [
+    local("a", false, "Original"),
+    local("a", true, "Later"),
+    local("b", false, "Inactive"),
+    local("b", true, "Active"),
+    local("b", true, "Duplicate"),
+    { ...local("a", true, "Other runtime"), runtime: "vllm" as const },
+  ];
+  assert.deepEqual(modelOptions(models, listed, null).map(({ value, label }) => [value, label]), [
+    ["llamacpp:a", "Original"],
+    ["llamacpp:a", "Own alias"],
+    ["llamacpp:b", "Active"],
+    ["vllm:a", "Other runtime"],
+  ]);
+});

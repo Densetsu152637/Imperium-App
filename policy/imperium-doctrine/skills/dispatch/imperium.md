@@ -6,7 +6,7 @@ The local tier needs a connected local-model harness and an approved model in th
 
 ## Eligibility
 
-- Local assignments cover read-only, low-risk Economy work such as extraction, classification and summarizing supplied text. The [mechanical fixer](pool.md#local-mechanical-fixer) is the only local editing route. Keep external effects, security judgments, critic gates and Frontier work hosted.
+- Local assignments cover read-only, low-risk Economy work such as extraction, classification and summarizing supplied text. The [mechanical fixer](pool.md#local-mechanical-fixer) is the only local editing route. It is allowed for a fully specified, accepted fix of about ten changed lines or fewer that the leaf owns, with its named check; a [wider lane](pool.md#local-implementer-lane) is closed, its trial aside. Keep external effects, security judgments, critic gates and Frontier work hosted.
 - Ask for a fixed schema and verify it against source material. On an unavailable harness, failed check or poor result, tell the user first what failed and that the work moves to a hosted model, then redo once at hosted Economy. Never move it silently. Do not retry the local model in a loop.
 - When the user enables local-first, queue eligible jobs for a busy local runtime. Give a reason for hosted routing. Expiring hosted quota is the exception.
 - To set up a model, use the model-scout profile. Every download needs the user's approval with its size, and the chosen model is written to the local models file only when the user asks.
