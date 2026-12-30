@@ -131,15 +131,22 @@ mod tests {
                 .refused_pack_path(ROOT, &root.join("workflows").join(name))
                 .unwrap()
         };
-        let ratio = why("swarm-roadmap.js");
+        let ratio = why("swarm-review.js");
         assert!(ratio.contains("cannot run here"), "{ratio}");
         assert!(
-            ratio.contains("imperium-doctrine:orchestrations/swarm-roadmap/main.ratio"),
+            ratio.contains("imperium-doctrine:orchestrations/swarm-review/main.ratio"),
             "{ratio}"
         );
-        let plain = why("plan-check.js");
-        assert!(plain.contains("cannot run here"), "{plain}");
-        assert!(plain.contains("follow the written steps"), "{plain}");
+        // The current roadmap workflow uses written instructions, like plan-check.
+        for name in ["swarm-roadmap.js", "plan-check.js"] {
+            let plain = why(name);
+            assert!(plain.contains("cannot run here"), "{name}: {plain}");
+            assert!(
+                plain.contains("follow the written steps"),
+                "{name}: {plain}"
+            );
+            assert!(!plain.contains("main.ratio"), "{name}: {plain}");
+        }
     }
 
     #[test]

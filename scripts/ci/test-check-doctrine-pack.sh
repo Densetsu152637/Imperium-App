@@ -46,7 +46,7 @@ expect() {
 
 git init -q "$src"
 git -C "$src" config core.autocrlf false
-mkdir -p "$src/scripts" "$src/tests" "$src/.github"
+mkdir -p "$src/scripts" "$src/tests" "$src/.github" "$src/changelog.d"
 echo 'workflow = true' > "$src/imperium-workflow.toml"
 echo 'agents' > "$src/AGENTS.md"
 echo 'tool' > "$src/scripts/tool.mjs"
@@ -54,6 +54,7 @@ echo 'dist/' > "$src/.gitignore"
 echo 'left out' > "$src/tests/case.txt"
 echo 'left out' > "$src/.github/ci.yml"
 echo 'left out' > "$src/CHANGELOG-0.1.md"
+echo 'left out' > "$src/changelog.d/feature.md"
 
 git init -q "$app"
 git -C "$app" config core.autocrlf false
@@ -63,6 +64,10 @@ cp "$here/../../.gitattributes" "$app/"
 repin
 
 expect 0 'is the snapshot of' "a fresh pin passes"
+
+mkdir "$pack/changelog.d"
+echo 'left out' > "$pack/changelog.d/feature.md"
+expect 1 'added: policy/imperium-doctrine/changelog.d/feature.md' "an upstream release fragment fails"
 
 echo 'edited' >> "$pack/AGENTS.md"
 commit_all "$app" edit
