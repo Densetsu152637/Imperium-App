@@ -131,4 +131,39 @@ expect 1 'lists no file' "a lock that lists nothing fails"
   echo "$failures failed" >&2
   exit 1
 }
+
+# Verify the actual runtime shipped by the App, independently of the synthetic snapshot above.
+(
+  cd "$here/../.."
+  export CLAUDE_PLUGIN_DATA="$tmp/agent-data"
+  plan="$tmp/working folder/docs/plans/sample"
+  tool=policy/imperium-doctrine/scripts/plan.mjs
+  node "$tool" init --plan "$plan" --title "Sample plan"
+  node "$tool" add UI-1 --plan "$plan" --title "List models" --group picker --size minor-set --accept "Show the chosen model"
+  node "$tool" status --plan "$plan" > "$tmp/status.txt"
+  grep -Fq picker "$tmp/status.txt"
+  node "$tool" check --plan "$plan"
+  node --input-type=module <<'NODE'
+import assert from 'node:assert/strict';
+import { requestsOf } from './policy/imperium-doctrine/scripts/ledger/queue/replies.mjs';
+
+const [request] = requestsOf(`A few improvements:
+
+local models modal:
+show the model size
+the download reports: Installing local search failed
+unpacking search.tar.gz: failed to unpack templates
+
+settings modal:
+show the light blue palette
+move push to talk to Keyboard`);
+assert.deepEqual(request.parts, [
+  'local models modal: show the model size',
+  'local models modal: the download reports: Installing local search failed unpacking search.tar.gz: failed to unpack templates',
+  'settings modal: show the light blue palette',
+  'settings modal: move push to talk to Keyboard',
+]);
+NODE
+)
+echo "ok: bundled plan status, check and grouped request intake"
 echo "all passed"
