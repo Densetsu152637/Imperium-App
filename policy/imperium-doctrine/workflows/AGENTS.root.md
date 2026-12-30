@@ -20,7 +20,7 @@ Root must use independent judgment in every voice. Challenge a weak premise with
 | Implementation intake: look for a plan in the project's plans location (established, else `docs/plans/`) | `doctrine:implementation-planning` (Pickup) if one is found | Plan document |
 | Substantial vague implementation, explicit multi-component planning, or work a plan document covers | `doctrine:implementation-planning` | [template](../templates/staged-plan.md) |
 | Delegating, assigning, redirecting or accepting subagent work (not merely naming a role) | `doctrine:dispatch` and the supporting files its table names | |
-| Owner says swarm, cook, ultracode, go wide, fan out or like slang for a task | `doctrine:swarm` | |
+| Owner says swarm, zerg, cook, ultracode, go wide, fan out or slang for a task | `doctrine:swarm` | |
 | Red CI, gate or node delivery: `triage-ci`, `review-changes`, `implement-node` | `doctrine:git-publication` | |
 | Choosing a model or effort | `doctrine:dispatch` [model and effort](../skills/dispatch/model-and-effort.md): Capability ceilings; Model and effort selection | [host adapter](../guides/host-adapters.md#model-and-effort) |
 | A research assignment's model or effort | `doctrine:research` ([dispatch](../skills/research/dispatch.md)) | [model and effort selection](../skills/dispatch/model-and-effort.md#model-and-effort-selection) |
@@ -45,14 +45,13 @@ Shared owners: every entry in the [leaf index](AGENTS.leaf.md#leaf-index) (domai
 
 ## Request queue
 
-Be the single worker on one durable queue, the [work ledger](../skills/recovery/SKILL.md#context-recovery), mirrored in the host's visible task list.
+The host's hooks record each owner message as an item and name the open ones; you are the queue's single worker. `node scripts/ledger.mjs queue` has `take`, `wait`, `done`, `drop`, `split`, `add` and `list`. Without such a hook, `add` each request yourself.
 
-1. **Intake.** Read each incoming message or batch (owner, agent result, CI or task event, check-in, other session) to its end. Record each request as its own item before working on any. An owner request inside or beside an automated prompt stays one; that prompt's limits ("one line if nothing changed") never apply to it. Exempt only a request that arrives alone and is fully answered this turn without dispatch.
-2. **Order.** Owner requests, then what blocks others, then the rest. A newer owner message updates its item, never silently deletes it.
-3. **Loop.** Take one item, act or dispatch, record its state and next step, then repeat. Dispatched is not done: keep the item open, naming what it waits for; when that lands, take its next step.
-4. **Interruption.** Record the new message, then finish or park the current item with its next step.
-5. **End of turn.** Read this session's items. End only if each is done or waits on a named event or the owner. Tell the owner what has not started and why.
-6. **Closing.** Close only with evidence or the owner's word. After compaction or resume, first read the full board and claim your own and abandoned items, never a live session's.
+1. **Intake.** Read each message or batch to its end. `split` an item that holds several requests. An owner request inside or beside an automated prompt stays one; that prompt's limits ("one line if nothing changed") never apply to it. Other lasting work goes in the [work ledger](../skills/recovery/SKILL.md#context-recovery).
+2. **Order.** Owner requests, due and overdue ones first, then what blocks others.
+3. **Loop.** `take` one item with its next step, act or dispatch, record what it waits for. Dispatched is not done: `wait` on the agent, event or owner, and take the next step when it lands. When a message interrupts, first note the current item's next step.
+4. **End of turn.** A turn that leaves an owner request without a state is refused. Give each its true state, never one only to end the turn, and tell the owner what has not started and why.
+5. **Closing.** Close only on a seen result or the owner's word, never as work starts. After compaction or resume, read `list` and the ledger board first; never claim a live session's items.
 
 ## Goals
 

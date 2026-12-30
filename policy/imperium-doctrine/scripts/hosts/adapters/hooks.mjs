@@ -38,6 +38,10 @@ export function hookFiles(host) {
     const restore = { type: 'command', command: launcher('context-restore', "runContextRestore('codex')"), timeout: 10 };
     hooks.SessionStart = [{ matcher: '^compact$', hooks: [restore] }];
     const stop = { type: 'command', command: launcher('codex-stop', 'runResultGate()'), timeout: 20 };
+    const queue = { type: 'command', command: launcher('request-queue', "runRequestQueue('codex')"), timeout: 10 };
+    hooks.UserPromptSubmit = [{ hooks: [queue] }];
+    hooks.Stop = [{ hooks: [queue] }];
+    hooks.SessionStart.push({ matcher: '^(startup|resume|clear|compact|fork)$', hooks: [queue] });
     hooks.SubagentStop = [{ matcher: '^doctrine-[a-z0-9-]+$', hooks: [stop] }];
   }
   return [[codex ? 'hooks/hooks.json' : 'hooks.example.json', JSON.stringify(codex ? { hooks } : { 'doctrine-git': hooks }, null, 2) + '\n']];

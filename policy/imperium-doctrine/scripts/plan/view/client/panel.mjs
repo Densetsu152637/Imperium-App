@@ -56,7 +56,7 @@ function waitsSection(ctx, item, state) {
   const viaGate = item.waits.filter((w) => w.gate !== null);
   const steps = chainSteps(ctx.index, item.id);
   const total = steps.flat().length;
-  const direct = [...item.depends.map((id) => linked(ctx, state, id)), ...viaGate.map((w) => linked(ctx, state, w.id, `through gate ${w.gate}`))];
+  const direct = [...item.depends.map((id) => (item.outside?.[id] ? el('li', {}, item.outside[id].text) : linked(ctx, state, id))), ...viaGate.map((w) => linked(ctx, state, w.id, `through gate ${w.gate}`))];
   const open = item.waits.length;
   return section('Waits for', direct.length ? [el('p', { class: 'sub' }, `Directly: ${plural(direct.length, 'item')}, ${open} still open`), el('ul', { class: 'links' }, direct)] : el('p', { class: 'none' }, 'No other item.'),
     total > 0 && folded(`Must finish first: ${plural(total, 'open item')} in ${plural(steps.length, 'step')}`, total,

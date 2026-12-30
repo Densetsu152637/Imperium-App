@@ -1,6 +1,9 @@
 // Versioned schema of a plan directory: plan.json (the plan document) and nodes/<id-slug>.json (one file per node).
 // Validators return a list of messages; an empty list means valid. Unknown fields are refused so a typo is caught.
+import { externalProblems, looksExternal } from './external-ref.mjs';
+import { baseSchema, FOREST_SCHEMA_VERSION, malformedRequirements, requirementsOn, REQUIREMENTS_SCHEMA_VERSION, validArtifacts } from './requirements.mjs';
 import { uniqSorted } from './result.mjs';
+import { checkCriterionRevision, REVISION_RE } from './revision.mjs';
 
 export const SCHEMA_VERSION = 1;
 export const STATUSES = ['pending', 'in progress', 'in review', 'blocked', 'done', 'owner-deferred'];
@@ -12,13 +15,47 @@ export const GROUP_RE = /^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,59}$/;
 export const REF_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#[1-9][0-9]*$/;
 
 const NODE_KEYS = ['id', 'title', 'group', 'kind', 'status', 'size', 'security', 'securityReason', 'blockedReason', 'repos', 'paths', 'depends', 'acceptance', 'aliases', 'issues', 'prs', 'notes'];
-const OPTIONAL_NODE_KEYS = ['owner', 'source'];
+const OPTIONAL_NODE_KEYS = ['owner', 'source', 'requested', 'forest', 'tree'];
+const FOREST_KEYS = ['id', 'title', 'repo', 'pinned', 'reason', 'branch', 'pr'];
 const SET_KEYS = ['repos', 'paths', 'depends', 'aliases', 'issues', 'prs'];
 const isStr = (v) => typeof v === 'string';
 const strList = (v) => Array.isArray(v) && v.every(isStr);
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isReport = (r) => isObj(r) && ['text', 'by', 'at'].every((k) => isStr(r[k]));
 const isAcceptance = (a) => isObj(a) && isStr(a.text) && Boolean(a.text.trim()) && typeof a.done === 'boolean' && isStr(a.origin) && ID_RE.test(a.origin) && ['evidence', 'unmet'].every((k) => !(k in a) || isStr(a[k]))
-  && (!('reported' in a) || (isObj(a.reported) && ['text', 'by', 'at'].every((k) => isStr(a.reported[k]))));
+  && (!('reported' in a) || isReport(a.reported))
+  && (!('checkoff' in a) || (isReport(a.checkoff) && typeof a.checkoff.pending === 'boolean'
+    && isStr(a.checkoff.criterion) && REVISION_RE.test(a.checkoff.criterion)));
+
+const awaitingCheckoffDecision = (item) => item.checkoff?.pending === true && !item.done && item.unmet === undefined && item.evidence === undefined;
+
+/** Whether a current worker tick still awaits a coordinator decision. */
+export const isPendingCheckoff = (item) => awaitingCheckoffDecision(item) && item.checkoff.criterion === checkCriterionRevision(item);
+
+/** Whether the stored worker tick concerns an earlier criterion. */
+export const isStaleCheckoff = (item) => awaitingCheckoffDecision(item) && item.checkoff.criterion !== checkCriterionRevision(item);
+
+/** A separate observation, excluding the copy of worker evidence kept for older writers. */
+export function otherObservation({ checkoff, reported }) {
+  if (checkoff && ['text', 'by', 'at'].every((field) => checkoff[field] === reported?.[field])) return undefined;
+  return reported;
+}
+
+/** Preserve the worker's evidence when a coordinator records a decision. */
+export const settleCheckoff = (item) => item.checkoff?.pending ? { ...item, checkoff: { ...item.checkoff, pending: false } } : item;
+
+function checklistProblems(items, at, schema, allowMalformed = false) {
+  if (!Array.isArray(items)) return [`${at}: acceptance must be a checklist`];
+  return items.flatMap((item, index) => {
+    const check = `${at}.acceptance[${index}]`;
+    if (!isAcceptance(item)) return [`${check}: invalid acceptance item`];
+    if (schema < REQUIREMENTS_SCHEMA_VERSION && Object.hasOwn(item, 'requires')) return [`${check}: requires plan schema ${REQUIREMENTS_SCHEMA_VERSION}`];
+    return allowMalformed ? [] : malformedRequirements(item, ID_RE).map((field) => `${check}: malformed ${field}`);
+  });
+}
+
+/** A real calendar day as YYYY-MM-DD. */
+export const isDay = (v) => isStr(v) && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
 
 /** A node with every field present; `fields` overrides the defaults. */
 export function newNode(fields) {
@@ -31,7 +68,7 @@ export function newNode(fields) {
 }
 
 /** Messages for everything wrong with one node object. */
-export function validateNode(n) {
+export function validateNode(n, schema = REQUIREMENTS_SCHEMA_VERSION, { allowMalformed = false } = {}) {
   if (!isObj(n)) return ['node must be an object'];
   const m = [];
   for (const k of Object.keys(n)) if (!NODE_KEYS.includes(k) && !OPTIONAL_NODE_KEYS.includes(k)) m.push(`unknown field ${k}`);
@@ -48,18 +85,30 @@ export function validateNode(n) {
   else if (n.security === true && !n.securityReason.trim()) m.push('a security node needs a securityReason');
   if (!isStr(n.blockedReason)) m.push('blockedReason must be a string');
   for (const k of ['repos', 'paths']) if (!strList(n[k])) m.push(`${k} must be a list of strings`);
-  for (const k of ['depends', 'aliases']) if (!strList(n[k]) || !n[k].every((x) => ID_RE.test(x))) m.push(`${k} must be a list of valid IDs`);
+  // A dependency may name a node of another plan, `<name>:<id>`; `check` says whether the name is declared.
+  if (!strList(n.depends) || !n.depends.every((x) => ID_RE.test(x) || looksExternal(x, ID_RE))) m.push('depends must be a list of valid IDs');
+  if (!strList(n.aliases) || !n.aliases.every((x) => ID_RE.test(x))) m.push('aliases must be a list of valid IDs');
   for (const k of ['issues', 'prs']) if (!strList(n[k]) || !n[k].every((x) => REF_RE.test(x))) m.push(`${k} must be a list of owner/repo#N references`);
   if (!Array.isArray(n.acceptance)) m.push('acceptance must be a list');
   else {
     n.acceptance.forEach((a, i) => {
       if (!isAcceptance(a)) {
-        m.push(`acceptance item ${i + 1} must be { text, done, origin } with a non-empty text and a valid origin ID`);
+        m.push(`acceptance item ${i + 1} needs valid text, done, origin and optional requirements or evidence`);
+      } else if (schema < REQUIREMENTS_SCHEMA_VERSION && Object.hasOwn(a, 'requires')) {
+        m.push(`acceptance item ${i + 1} requires plan schema ${REQUIREMENTS_SCHEMA_VERSION}`);
+      } else if (!allowMalformed) {
+        m.push(...malformedRequirements(a, ID_RE).map((field) => `acceptance item ${i + 1}: malformed ${field}`));
       }
     });
   }
   if (!isStr(n.notes)) m.push('notes must be a string');
   if ('owner' in n && !isStr(n.owner)) m.push('owner must be a string');
+  if ('forest' in n !== 'tree' in n) m.push('forest and tree go together');
+  else if ('forest' in n) {
+    if (schema < FOREST_SCHEMA_VERSION) m.push(`forest requires plan schema ${FOREST_SCHEMA_VERSION}`);
+    if (!isStr(n.forest) || !ID_RE.test(n.forest) || !isStr(n.tree) || !ID_RE.test(n.tree)) m.push('forest and tree must be valid IDs');
+  }
+  if ('requested' in n && !isDay(n.requested)) m.push('requested must be a date, YYYY-MM-DD');
   if ('source' in n && (!isObj(n.source) || !isStr(n.source.ref) || !isStr(n.source.status) || !Number.isInteger(n.source.rowLine) || !Number.isInteger(n.source.bodyLine))) {
     m.push('source must have ref, status, rowLine and bodyLine');
   }
@@ -94,16 +143,31 @@ function deliveryProblems(map) {
 }
 
 /** Messages for everything wrong with the plan document. */
-export function validatePlanDoc(p) {
+export function validatePlanDoc(p, { allowMalformed = false } = {}) {
   if (!isObj(p)) return ['plan.json must be an object'];
   const m = [];
   if (typeof p.schema !== 'number') m.push('schema must be a number');
-  else if (p.schema > SCHEMA_VERSION) m.push(`schema ${p.schema} is newer than this tool understands (${SCHEMA_VERSION}); update Imperium-Tools`);
-  else if (p.schema !== SCHEMA_VERSION) m.push(`schema ${p.schema} is not supported (expected ${SCHEMA_VERSION})`);
+  else if (p.schema > FOREST_SCHEMA_VERSION) m.push(`schema ${p.schema} is newer than this tool understands (${FOREST_SCHEMA_VERSION}); update Imperium-Tools`);
+  else if (![SCHEMA_VERSION, REQUIREMENTS_SCHEMA_VERSION, FOREST_SCHEMA_VERSION].includes(p.schema)) m.push(`schema ${p.schema} is not supported (expected ${SCHEMA_VERSION} or ${REQUIREMENTS_SCHEMA_VERSION})`);
+  if (p.schema === FOREST_SCHEMA_VERSION) {
+    if (![SCHEMA_VERSION, REQUIREMENTS_SCHEMA_VERSION].includes(p.forestBase)) m.push(`forestBase must be ${SCHEMA_VERSION} or ${REQUIREMENTS_SCHEMA_VERSION}`);
+    const ids = new Set();
+    if (!Array.isArray(p.forests)) m.push('forests must be a list');
+    else p.forests.forEach((f, i) => {
+      const isValid = isObj(f) && Object.keys(f).every((k) => FOREST_KEYS.includes(k)) && isStr(f.id) && ID_RE.test(f.id) && !ids.has(f.id)
+        && ['title', 'repo'].every((k) => isStr(f[k])) && typeof f.pinned === 'boolean' && ['reason', 'branch', 'pr'].every((k) => !(k in f) || isStr(f[k]));
+      if (!isValid) m.push(`forests[${i}]: needs a new id, title, repo and pinned, with optional reason, branch and pr`);
+      else ids.add(f.id);
+    });
+  } else if ('forests' in p || 'forestBase' in p) m.push(`forests need schema ${FOREST_SCHEMA_VERSION}`);
+  if ('artifacts' in p && (!requirementsOn(p) || !validArtifacts(p.artifacts, ID_RE))) {
+    m.push(`artifacts needs schema ${REQUIREMENTS_SCHEMA_VERSION} and valid artifact, version and producer records`);
+  }
   if (!isStr(p.title) || !p.title.trim()) m.push('title must be a non-empty string');
   if ('source' in p && (!isObj(p.source) || !isStr(p.source.ref) || !isStr(p.source.revision))) m.push('source must have ref and revision');
   if ('repoAliases' in p) m.push(...repoAliasProblems(p.repoAliases));
   if ('delivery' in p) m.push(...deliveryProblems(p.delivery));
+  if ('externalPlans' in p) m.push(...externalProblems(p.externalPlans));
   const list = (key, each) => {
     if (!Array.isArray(p[key])) { m.push(`${key} must be a list`); return; }
     const seen = new Set();
@@ -116,6 +180,7 @@ export function validatePlanDoc(p) {
   list('groups', (g, at) => {
     if (!isStr(g.id) || !GROUP_RE.test(g.id)) m.push(`${at}: invalid id`);
     if (!isStr(g.title)) m.push(`${at}: title must be a string`);
+    if ('goal' in g && !isStr(g.goal)) m.push(`${at}: goal must be a string`);
   });
   list('gates', (g, at) => {
     if (!isStr(g.id) || !ID_RE.test(g.id)) m.push(`${at}: invalid id`);
@@ -125,7 +190,7 @@ export function validatePlanDoc(p) {
     for (const key of ['dependsOnNodes', 'dependsOnGates', 'rollupGroups']) {
       if (key in g && !strList(g[key])) m.push(`${at}: ${key} must be a list of strings`);
     }
-    if ('acceptance' in g && (!Array.isArray(g.acceptance) || !g.acceptance.every(isAcceptance))) m.push(`${at}: acceptance must be a checklist with text, done and origin`);
+    if ('acceptance' in g) m.push(...checklistProblems(g.acceptance, at, baseSchema(p), allowMalformed));
   });
   list('revisions', (r, at) => {
     if (!Number.isInteger(r.rev) || !isStr(r.date) || !isStr(r.op) || !isStr(r.note)) m.push(`${at}: needs rev (integer), date, op and note`);
@@ -133,7 +198,7 @@ export function validatePlanDoc(p) {
   list('moves', (v, at) => {
     if (!isStr(v.id) || !isStr(v.ref) || !isStr(v.title)) m.push(`${at}: needs id, title and ref`);
     if ('aliases' in v && (!strList(v.aliases) || !v.aliases.every((id) => ID_RE.test(id)))) m.push(`${at}: aliases must be valid IDs`);
-    if ('acceptance' in v && (!Array.isArray(v.acceptance) || !v.acceptance.every(isAcceptance))) m.push(`${at}: acceptance must be a checklist with text, done and origin`);
+    if ('acceptance' in v) m.push(...checklistProblems(v.acceptance, at, baseSchema(p)));
   });
   return m;
 }

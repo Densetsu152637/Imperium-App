@@ -16,3 +16,4 @@ Execute under [leaf authority](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md). 
 - Run externally effective steps only within existing authorization and assigned resources; clean up task-created state.
 - Report only behavior actually exercised; route repairs through root and leave unreachable behavior unverified.
 - Return per-journey verdicts with steps, expected/actual outcomes, evidence locators, and browser/device details through the [leaf return](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md#execution-and-return).
+- Stopping early: [hand-over](${CLAUDE_PLUGIN_ROOT}/templates/handover.md#parts), part `navigator`.

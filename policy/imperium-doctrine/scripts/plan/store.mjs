@@ -9,7 +9,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { attempt, err, ok } from './result.mjs';
 import { nodeRevision } from './revision.mjs';
-import { normalizeNode, renameNodeRepos, renamePlanRepos, validateNode, validatePlanDoc } from './schema.mjs';
+import { primaryAtLock } from './primary-git.mjs';
+import { FOREST_SCHEMA_VERSION, malformedRequirements, requirementsOn } from './requirements.mjs';
+import { ID_RE, normalizeNode, renameNodeRepos, renamePlanRepos, validateNode, validatePlanDoc } from './schema.mjs';
 import { commitChanges, hasTransaction, pidGone, repairTransaction, sleep, whenFree } from './transaction.mjs';
 
 export { commitChanges };
@@ -128,16 +130,28 @@ function reclaimStaleLock(lock) {
  * A change that a dead process left unfinished is repaired first, or fn does not run (exit code 8).
  * opts.lockWaitMs: how long to wait for a busy lock (default 45 s). opts.progress gets one line after 2 s of waiting;
  * opts.onRepair gets a note about a repair. opts.keepTransaction runs fn beside an unfinished change (command repair).
+ * opts.revalidatePlace checks a resolved plan location under the lock before any recovery or edit.
  */
 export function withLock(dir, fn, opts = {}) {
   if (!fs.existsSync(dir)) return err(`no plan directory ${dir}`);
-  return holdLock(planPaths(dir).lock, () => {
+  return holdLock(planPaths(dir).lock, (token) => {
+    const current = opts.revalidatePlace?.();
+    if (current && !current.ok) return current;
+    const primary = opts.live?.mode === 'primary';
     if (!opts.keepTransaction && hasTransaction(dir)) {
+      if (primary) return err('an interrupted roadmap transaction is pending; use plan repair before editing the primary roadmap');
       const repaired = repairTransaction(dir);
       if (!repaired.ok) return repaired;
       opts.onRepair?.(repaired.value);
     }
-    return fn();
+    if (!primary) return fn();
+    // The CLI context belongs to one command. Pin its Git parent only once this writer owns the graph lock.
+    opts.primaryCommit = primaryAtLock(dir, opts.live, token);
+    try {
+      return fn();
+    } finally {
+      delete opts.primaryCommit;
+    }
   }, opts);
 }
 
@@ -180,7 +194,7 @@ export function holdLock(lock, fn, opts = {}) {
   };
   process.once('exit', release);
   try {
-    const r = fn();
+    const r = fn(token);
     return r && typeof r === 'object' && 'ok' in r ? r : ok(r);
   } catch (e) {
     return err(e instanceof Error ? e.message : String(e));
@@ -216,7 +230,16 @@ export function readPlanDir(dir, { onUnreadable = () => {}, source = onDisk(dir)
     return err(`plan.json is not readable: ${e.message}`);
   }
   if (plan === null || typeof plan !== 'object' || Array.isArray(plan)) return err('plan.json must hold an object');
-  for (const m of validatePlanDoc(plan)) bad('schema', `plan.json: ${m}`);
+  const planProblems = validatePlanDoc(plan, { allowMalformed: true });
+  for (const m of planProblems) bad('schema', `plan.json: ${m}`);
+  const badRequirements = (id, items = []) => {
+    items.forEach((item, offset) => {
+      for (const field of malformedRequirements(item, ID_RE)) bad('malformed-requirement', `${id} check ${offset + 1}: malformed ${field}`);
+    });
+  };
+  if (!planProblems.length && requirementsOn(plan)) {
+    for (const gate of plan.gates) badRequirements(`gate ${gate.id}`, gate.acceptance);
+  }
   let names = [];
   try {
     names = source.nodeNames().filter((f) => f.endsWith('.json')).sort();
@@ -238,7 +261,7 @@ export function readPlanDir(dir, { onUnreadable = () => {}, source = onDisk(dir)
       bad('schema', `nodes/${f}: not valid JSON (${e.message})`);
       continue;
     }
-    const msgs = validateNode(raw);
+    const msgs = validateNode(raw, plan.schema, { allowMalformed: true });
     msgs.forEach((m) => bad('schema', `nodes/${f}: ${m}`));
     if (msgs.length) continue;
     if (f !== `${slug(raw.id)}.json`) bad('schema', `nodes/${f}: the file name does not match id ${raw.id} (expected ${slug(raw.id)}.json)`);
@@ -246,6 +269,7 @@ export function readPlanDir(dir, { onUnreadable = () => {}, source = onDisk(dir)
       bad('duplicate-id', `duplicate id ${raw.id} in nodes/${files.get(raw.id)} and nodes/${f}`);
       continue;
     }
+    if (requirementsOn(plan)) badRequirements(raw.id, raw.acceptance);
     files.set(raw.id, f);
     nodes.push(renameNodeRepos(raw));
     revisions.set(raw.id, nodeRevision(bytes));
@@ -254,52 +278,62 @@ export function readPlanDir(dir, { onUnreadable = () => {}, source = onDisk(dir)
 }
 
 /** Load a plan that must be sound: { plan, nodes: Map<id, node>, revisions: Map<id, rev> }. Any problem is an error pointing at check. */
-export function loadPlan(dir, options) {
+export function loadPlan(dir, { forScheduling = false, ...options } = {}) {
   const read = readPlanDir(dir, options);
   if (!read.ok) return read;
   const { plan, nodes, problems, revisions } = read.value;
-  if (problems.length) return err(`the plan has ${problems.length} problem(s); run check. First: ${problems[0].message}`);
+  const fatal = forScheduling ? problems.filter(({ code }) => code !== 'malformed-requirement') : problems;
+  if (fatal.length) return err(`the plan has ${fatal.length} problem(s); run check. First: ${fatal[0].message}`);
   return ok({ plan, nodes: new Map(nodes.map((n) => [n.id, n])), revisions });
 }
 
 /** One node from its own file: { node, revision }, or null when the file is missing, unsound or holds another ID. */
-export function readNodeFile(dir, id) {
+export function readNodeFile(dir, id, { allowMalformed = false } = {}) {
   const read = attempt(() => whenFree(() => fs.readFileSync(nodeFile(dir, id))));
   const raw = read.ok ? attempt(() => parseJson(read.value)) : read;
-  if (!raw.ok || validateNode(raw.value).length || raw.value.id !== id) return null;
+  if (!raw.ok || validateNode(raw.value, FOREST_SCHEMA_VERSION, { allowMalformed }).length || raw.value.id !== id) return null;
   return { node: renameNodeRepos(raw.value), revision: nodeRevision(read.value) };
 }
 
 /** plan.json alone, or null when it is missing or unsound. */
-export function readPlanDoc(dir) {
+export function readPlanDoc(dir, { allowMalformed = false } = {}) {
   const read = attempt(() => parseJson(whenFree(() => fs.readFileSync(planPaths(dir).plan))));
-  return read.ok && validatePlanDoc(read.value).length === 0 ? renamePlanRepos(read.value) : null;
+  return read.ok && validatePlanDoc(read.value, { allowMalformed }).length === 0 ? renamePlanRepos(read.value) : null;
 }
 
 export const cloneState = (s) => ({ plan: structuredClone(s.plan), nodes: new Map([...s.nodes].map(([k, v]) => [k, structuredClone(v)])) });
 
+function preservesMalformedChecks(before, after) {
+  return Array.isArray(after) && after.every((item, index) =>
+    !item || typeof item !== 'object' || malformedRequirements(item, ID_RE).length === 0 || stringify(before?.[index]) === stringify(item));
+}
+
 /**
  * Write the difference between two states: changed and new node files, deleted node files and plan.json.
- * Validates every node and the plan document first; nothing is written when anything is invalid. The states may hold only
- * some nodes. Returns the IDs whose files were written: { written }.
+ * The states may hold only some nodes. A claim may retain malformed declarations only in unchanged records. A check
+ * repair may retain unchanged malformed sibling items. Any new or modified declaration must be valid.
  */
-export function saveState(dir, before, after, io) {
-  const planMsgs = validatePlanDoc(after.plan);
+export function saveState(dir, before, after, io, mode, write = (changes) => commitChanges(changes, io, dir)) {
+  const allowMalformed = ['claim', 'repair-acceptance'].includes(mode) && stringify(before.plan.gates) === stringify(after.plan.gates);
+  const planMsgs = validatePlanDoc(after.plan, { allowMalformed });
   if (planMsgs.length) return err(`plan.json would be invalid: ${planMsgs[0]}`);
   const slugs = new Map();
   const changes = [];
   const written = [];
   for (const [id, raw] of after.nodes) {
     const node = normalizeNode(raw);
-    const msgs = validateNode(node);
+    const old = before.nodes.get(id);
+    const text = stringify(node);
+    const changed = !old || stringify(normalizeNode(old)) !== text;
+    const allowMalformed = (mode === 'claim' && !changed) ||
+      (mode === 'repair-acceptance' && preservesMalformedChecks(old?.acceptance, node.acceptance));
+    const msgs = validateNode(node, after.plan.schema, { allowMalformed });
     if (msgs.length) return err(`${id}: ${msgs[0]}`);
     if (node.id !== id) return err(`${id}: the node holds a different id (${node.id})`);
     const s = slug(id);
     if (slugs.has(s)) return err(`${id} and ${slugs.get(s)} would share the file nodes/${s}.json; choose another id`);
     slugs.set(s, id);
-    const text = stringify(node);
-    const old = before.nodes.get(id);
-    if (!old || stringify(normalizeNode(old)) !== text) {
+    if (changed) {
       changes.push({ file: nodeFile(dir, id), content: text });
       written.push(id);
     }
@@ -307,6 +341,6 @@ export function saveState(dir, before, after, io) {
   for (const id of before.nodes.keys()) if (!after.nodes.has(id)) changes.push({ file: nodeFile(dir, id), content: null });
   const planText = stringify(after.plan);
   if (stringify(before.plan) !== planText) changes.push({ file: planPaths(dir).plan, content: planText });
-  const saved = commitChanges(changes, io, dir);
+  const saved = write(changes);
   return saved.ok ? ok({ written }) : saved;
 }

@@ -8,7 +8,7 @@
 //                        a short note that the user's CLAUDE.md and its imports are the rules again
 //   --part persona       the selected personality, voice strength, a root-only note, the lesson-candidates path and
 //                        the session's report inbox with its rollup command
-//   --part ledger        a short summary of the persistent work ledger (open items, next actions, items waiting on the user),
+//   --part ledger        the open owner requests of this session's queue first, then a short summary of the persistent work ledger (open items, next actions, items waiting on the user),
 //                        so a new or compacted session recovers in-flight work (see lib/ledger-part.mjs); silent when empty
 //   --part skills        one line per doctrine skill from its SKILL.md frontmatter, because the host may list a
 //                        skill by name only (see lib/skills-index.mjs)
@@ -23,6 +23,7 @@ import {
 import { clearIntake } from './lib/intake-state.mjs';
 import { inboxDir, slashed } from './lib/report-inbox.mjs';
 import { buildLedgerPart } from './lib/ledger-part.mjs';
+import { startText } from '../ledger/queue/intake.mjs';
 import { mergeEvidenceLine } from './lib/merge-evidence.mjs';
 import { currentPersonality } from './lib/personality-aliases.mjs';
 import { buildSkillsPart } from './lib/skills-index.mjs';
@@ -131,12 +132,20 @@ function personaPointer(env, sessionId) {
   return `Root-only personality (selected: ${sel.name}): read ${root}/personalities/${sel.name} and ${root}/personalities/voice.md and apply them to your user-facing replies only.\n\n${note}`;
 }
 
+/** The ledger part led by the owner queue's text, which is never shortened to a pointer. */
+function withQueue(queue, ledger) {
+  if (!queue) return ledger;
+  const join = (text) => [queue, text].filter(Boolean).join('\n\n');
+  return { full: join(ledger?.full), pointer: join(ledger?.pointer) };
+}
+
 /** Collect the wanted parts as { full, mid?, pointer }; absent parts are skipped. */
-function collect(parts, source, env, sessionId) {
+function collect(parts, source, env, input) {
+  const sessionId = str(input.session_id);
   const out = {};
   let unreadable = false;
   if (parts.includes('persona')) out.persona = { full: buildContext(env, sessionId), pointer: personaPointer(env, sessionId) };
-  if (parts.includes('ledger')) out.ledger = buildLedgerPart(env);
+  if (parts.includes('ledger')) out.ledger = withQueue(startText(input, env), buildLedgerPart(env));
   if (parts.includes('workflow')) {
     out.workflow = buildWorkflowPart(source, env);
     unreadable = !!out.workflow?.unreadable;
@@ -172,7 +181,7 @@ export function handle(input, env = process.env, opts = {}) {
   const source = SOURCES.includes(str(input.source)) ? str(input.source) : 'startup';
   // Intake must be redone after the context is cleared, compacted or resumed; done once, in the workflow part.
   if (parts.includes('workflow') && ['compact', 'clear', 'resume'].includes(source)) clearIntake(input.session_id, env);
-  const text = fit(collect(parts, source, env, str(input.session_id)), parts.length > 1 ? TOTAL_BUDGET : MAX_CHARS);
+  const text = fit(collect(parts, source, env, input), parts.length > 1 ? TOTAL_BUDGET : MAX_CHARS);
   if (!text) return null;
   return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: text } };
 }

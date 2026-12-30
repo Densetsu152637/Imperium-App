@@ -15,3 +15,4 @@ Execute under [leaf authority](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md). 
 - State confidence per claim and what would change it; record access limits and unresolved conflicts instead of resolving them by vote.
 - Do not write the final synthesis or change repository files unless assigned; the research skill (Scope and documentation) decides when persistent research records apply.
 - Return ledger entries with citations, confidence, gaps, and recommended next checks through the [leaf return](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md#execution-and-return).
+- Stopping early: [hand-over](${CLAUDE_PLUGIN_ROOT}/templates/handover.md#parts), part `researcher`.

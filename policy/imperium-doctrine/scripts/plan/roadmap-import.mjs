@@ -1,3 +1,4 @@
+import { looksExternal } from './external-ref.mjs';
 import { blocks, bodyContent, githubRef, numberedLines, proseIds, pullRequests, rowStatus, tableRows } from './roadmap-markdown.mjs';
 import { err, ok } from './result.mjs';
 import { GROUP_RE, ID_RE, KINDS, newNode } from './schema.mjs';
@@ -41,7 +42,7 @@ function readNode(tableRow, body, group, sourceRef) {
   const prs = pullRequests(prText);
   if (!prs.ok) return err(id + ': ' + prs.error);
   const depends = /^(?:—|none)?$/.test(depText) ? [] : depText.split(/,\s*/);
-  if (depends.some((dep) => !ID_RE.test(dep)) || depends.length !== new Set(depends).size) return err(id + ': invalid or repeated dependency');
+  if (depends.some((dep) => !ID_RE.test(dep) && !looksExternal(dep, ID_RE)) || depends.length !== new Set(depends).size) return err(id + ': invalid or repeated dependency');
   const title = /^- Title: (.+)\. Kind: \S+\. Status: .*\. PR: .*\.?$/.exec(body.lines.find(({ text }) => text.startsWith('- Title: '))?.text ?? '');
   if (!title) return err(id + ': missing title metadata at line ' + body.line);
   const content = bodyContent(body.lines, id);

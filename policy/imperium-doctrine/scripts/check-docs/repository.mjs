@@ -7,6 +7,7 @@ import { LOCK, checkCopy } from '../tools-sync.mjs';
 import { checkAgents } from './agents.mjs';
 import { checkStartupBudgets } from './budgets.mjs';
 import { CONFIG } from './config.mjs';
+import { checkConflictMarkers } from './conflicts.mjs';
 import { checkDocMap } from './docmap.mjs';
 import { checkEvals } from './evals.mjs';
 import { checkFloorMarkers, checkLanePurity } from './lanes.mjs';
@@ -53,6 +54,7 @@ export async function checkRepository(base) {
   const repo = makeRepoContext(base);
   checkPluginInputs(repo);
   checkToolsCopy(repo);
+  checkConflictMarkers(repo);
   const entries = checkDocMap(repo);
   // Skills with a planned doc-map entry on their SKILL.md are mid-migration: the Role cross-checks and the
   // "Root only." pairing skip them; the description length and "Use when" rules still apply.

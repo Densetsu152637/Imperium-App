@@ -15,3 +15,4 @@ Execute under [leaf authority](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md). 
 - Keep a reproducible path from inputs to results, with data-quality issues, effect sizes, and uncertainty stated.
 - Check decisive computations independently and label exploratory findings and unrun analyses.
 - Return answer, calculation paths, dataset revisions, consequential transformations, uncertainty, and limitations through the [leaf return](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md#execution-and-return).
+- Stopping early: [hand-over](${CLAUDE_PLUGIN_ROOT}/templates/handover.md#parts), part `analyst`.

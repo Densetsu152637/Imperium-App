@@ -5,7 +5,7 @@ description: "Use when the deliverable is personal, non-project work: letters, m
 
 # Everyday tasks
 
-Role: shared. Lane: core. Load when: the deliverable is non-code work for a person (writing, messages, meetings, plans, decisions, business, legal or policy reading, learning, creative work, slides, spreadsheets, errands, translation), whether or not the user could do it themselves. Use [Business decision packets](#business-decision-packets) for a commercial decision, proposal, partner communication or narrative in personal or project work. Code, project documentation (READMEs, ADRs, specs, implementation plans), commit or PR text, and data analysis stay with `doctrine:coding` and `doctrine:data-analysis`.
+Role: shared. Lane: core. Load when: the deliverable is non-code work for a person (writing, messages, meetings, shift handovers, plans, decisions, business, legal or policy reading, learning, creative work, slides, spreadsheets, files, errands, translation), whether or not the user could do it themselves. Use [Business decision packets](#business-decision-packets) for a commercial decision, proposal, partner communication or narrative in personal or project work. Code, project documentation (READMEs, ADRs, specs, implementation plans), commit or PR text, and data analysis stay with `doctrine:coding` and `doctrine:data-analysis`.
 
 This skill is the index and shared floor for work the user may not use Doctrine for in their own field. It changes no priority or authority; the rules in [AGENTS.md](../../AGENTS.md) still apply.
 
@@ -125,6 +125,8 @@ The user supplies the following six records and requests two drafts for the reco
 | ---- | --------- |
 | [Safety and referral](safety-and-referral.md) | Medical, legal, financial or mental-health topics; signs of crisis or risk to someone; a request for professional advice, translation certification or translation attestation |
 | [Messages](messages.md) | Drafting an email, chat message, letter, invitation or customer-support reply, preparing a channel publication packet, or reconciling an uncertain delivery |
+| [Files](files.md) | Choosing an editable or print format, checking a workbook or export, organising or copying files |
+| [Handover and teaching](practice.md) | A shift handover; teaching a practical skill |
 
 ## Related owners
 

@@ -1,17 +1,18 @@
 ---
 name: asset-design
-description: "Use when creating original 3D models, 2D art assets or pixel art and sprites."
+description: "Use when creating original 3D models, 2D art, pixel art and sprites, animation, edited video, voiceover or sound assets."
 ---
 
 # Asset design
 
-Role: shared. Lane: core. Load when: designing, creating, revising or exporting original visual assets.
+Role: shared. Lane: core. Load when: designing, creating, revising or exporting original visual, motion or sound assets.
 
 Load each guide that matches a requested deliverable.
 
 - [3D models](3d-models.md) for static, articulated or printable geometry.
 - [2D assets](2d-assets.md) for vector and raster illustrations, marks and other layered artwork.
 - [Pixel art](pixel-art.md) for native-grid icons, sprites and sprite sheets.
+- [Animation, video and sound](motion-and-sound.md) for motion, edited video, spoken audio and sound assets.
 
 Creation can start from a brief or use a supplied reference. For an explicit request to inspect a reference or perform visual QA on an actual rendition, use [media analysis](../media-analysis/SKILL.md) for the observation and return to the asset guide for creative changes. Inspection alone uses media analysis. An asset for a screen can use this skill without changing the interface. Use [UI design](../coding/ui-design.md) when the work changes the interface itself.
 

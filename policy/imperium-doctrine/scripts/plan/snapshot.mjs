@@ -6,7 +6,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { attempt, err, ok } from './result.mjs';
+import { savePrimaryChanges } from './primary-commit.mjs';
 import { graphRevision, nodeRevision } from './revision.mjs';
+import { validateNode } from './schema.mjs';
 import { cloneState, loadPlan, nodeFile, planPaths, planRevision, readNodeFile, readPlanDoc, saveState, withLock } from './store.mjs';
 import { hasTransaction, sleep, sweepTemps, whenFree } from './transaction.mjs';
 
@@ -20,6 +22,9 @@ export function loadSnapshot(ctx, options) {
   if (!state.ok || ctx.expected === undefined) return state;
   return planRevision(state.value) === ctx.expected ? state : err('stale revision: read the plan again before editing');
 }
+
+/** A read-only scheduling snapshot can isolate a malformed check while preserving the rest of the graph. */
+export const loadScheduleSnapshot = (ctx, options) => loadSnapshot(ctx, { ...options, forScheduling: true });
 
 /** Name, inode, exact time and size of every plan file, as one text; null while a writer is or was at work. */
 function marks(dir) {
@@ -84,10 +89,10 @@ export function readOneNode(ctx, id) {
 const conflict = (message, data) => ({ ...err(message), exit: CONFLICT_EXIT, data: { code: 'conflict', ...data } });
 
 /** Under the lock: '' of the guards, or the conflict. `graphOf` returns the state for --if-graph. */
-export function checkGuards(ctx, graphOf) {
+export function checkGuards(ctx, graphOf, { allowMalformed = false } = {}) {
   const { nodes = new Map(), graph } = ctx.guards ?? {};
   const conflicts = [...nodes].flatMap(([id, expected]) => {
-    const now = readNodeFile(ctx.dir, id);
+    const now = readNodeFile(ctx.dir, id, { allowMalformed });
     return now?.revision === expected ? [] : [{ id, nodeRevision: now?.revision ?? null, node: now?.node ?? null }];
   });
   const present = graph === undefined ? undefined : graphRevision(graphOf());
@@ -104,8 +109,9 @@ export function checkGuards(ctx, graphOf) {
  * Under the lock: save, then add to the command's data what the written nodes are now, so the caller can go on without
  * another read. `before.revisions` gives the node revisions before the edit, as far as they are known.
  */
-export function saveAndReport(ctx, before, after, done) {
-  const saved = saveState(ctx.dir, before, after, ctx.io);
+export function saveAndReport(ctx, before, after, done, mode) {
+  const write = ctx.live?.mode === 'primary' ? (changes) => savePrimaryChanges(ctx.primaryCommit, changes, ctx.io) : undefined;
+  const saved = saveState(ctx.dir, before, after, ctx.io, mode, write);
   if (!saved.ok) return saved;
   const revisionNow = (id) => attempt(() => nodeRevision(whenFree(() => fs.readFileSync(nodeFile(ctx.dir, id))))).value ?? null;
   const nodeRevisions = Object.fromEntries(saved.value.written.map((id) => [id, revisionNow(id)]));
@@ -117,19 +123,21 @@ export function saveAndReport(ctx, before, after, done) {
 }
 
 /** Run an edit under the lock: load, check the guards, apply to a clone, save only the difference, all or nothing. */
-export function editing(ctx, fn) {
-  return withLock(ctx.dir, () => editLocked(ctx, fn), ctx);
+export function editing(ctx, fn, mode) {
+  return withLock(ctx.dir, () => editPlanLocked(ctx, fn, mode), ctx);
 }
 
-function editLocked(ctx, fn) {
+/** Apply a whole-plan edit while the caller already holds the plan lock. */
+export function editPlanLocked(ctx, fn, mode) {
   sweepTemps(ctx.dir);
-  const before = loadSnapshot(ctx);
+  const repairing = mode === 'repair-acceptance';
+  const before = loadSnapshot(ctx, { forScheduling: repairing || mode === 'claim' });
   if (!before.ok) return before;
-  const guarded = checkGuards(ctx, () => before.value);
+  const guarded = checkGuards(ctx, () => before.value, { allowMalformed: repairing });
   if (!guarded.ok) return guarded;
   const after = cloneState(before.value);
   const done = fn(after, before.value);
-  return done.ok ? saveAndReport(ctx, before.value, after, done) : done;
+  return done.ok ? saveAndReport(ctx, before.value, after, done, mode) : done;
 }
 
 /**
@@ -138,17 +146,26 @@ function editLocked(ctx, fn) {
  */
 export const editingNode = (ctx, id, fn) => withLock(ctx.dir, () => editNodeLocked(ctx, id, fn), ctx);
 
+// A guarded claim can read the whole graph through other malformed checks, but its own node must be valid before editing.
+function validatedClaimEdit(id, fn) {
+  return (state) => {
+    const node = state.nodes.get(id);
+    const problems = node ? validateNode(node, state.plan.schema) : [];
+    return problems.length ? err(`${id}: ${problems[0]}`) : fn(state);
+  };
+}
+
 /** editingNode for a caller that holds the lock already. */
-export function editNodeLocked(ctx, id, fn) {
+export function editNodeLocked(ctx, id, fn, mode) {
   const isWhole = ctx.expected !== undefined || ctx.guards?.graph !== undefined;
-  const plan = isWhole ? null : readPlanDoc(ctx.dir);
+  const plan = isWhole ? null : readPlanDoc(ctx.dir, { allowMalformed: mode === 'claim' });
   const own = plan && readNodeFile(ctx.dir, id);
-  if (!own) return editLocked(ctx, fn);
+  if (!own) return editPlanLocked(ctx, mode === 'claim' ? validatedClaimEdit(id, fn) : fn, mode);
   sweepTemps(ctx.dir);
   const guarded = checkGuards(ctx);
   if (!guarded.ok) return guarded;
   const before = { plan, nodes: new Map([[id, own.node]]), revisions: new Map([[id, own.revision]]) };
   const after = cloneState(before);
   const done = fn(after, before);
-  return done.ok ? saveAndReport(ctx, before, after, done) : done;
+  return done.ok ? saveAndReport(ctx, before, after, done, mode) : done;
 }

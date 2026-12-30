@@ -85,7 +85,7 @@ Failed approaches and why they did not help: retrying the same command from the 
 Smallest successful correction: change to the main checkout (or any directory outside the
   worktree), close other shells or processes inside it, then run git worktree remove without
   force. The retire step refuses a worktree that holds its own current directory.
-Verification procedure and actual result/revision: tests/retire (the current-directory case)
+Verification procedure and actual result/revision: tests/retire/retire.test.mjs in the Imperium-Tools repository at v0.5.0, not in the pinned copy (the current-directory case)
   refuses with "run the retire step from outside the worktree", then retires it from outside.
 Recurrence/evidence links; last verified date; maintainer/owner: as Evidence; 2026-12-20;
   workflow maintainer.

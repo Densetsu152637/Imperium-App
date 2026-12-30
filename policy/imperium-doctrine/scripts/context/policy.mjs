@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { tryCatch } from '../pursue/result.mjs';
+import { tryCatch } from '../lib/helpers.mjs';
+import { realPath } from '../lib/real-path.mjs';
 import { openStore, pruneStore } from './store.mjs';
 import { privateWindowsDirectory } from './windows.mjs';
 
@@ -30,8 +31,9 @@ const CREDENTIAL_FIELD = /\b(?:authorization["']?\s*[:=]\s*["']?(?:bearer|basic)
 const CREDENTIAL_SOURCE = /(?:^|[\s"'\\/])(?:\.env(?:\.[a-z0-9_-]+)?|\.netrc|\.npmrc|\.pypirc|\.git-credentials|id_(?:rsa|ecdsa|ed25519)|credentials)(?=$|[\s"'\\/;])|(?:^|[;&|]\s*)(?:printenv\b|env(?:\s|$)|set(?:\s|$)|Get-ChildItem\s+env:|Get-Item\s+env:)|\bgit\s+credential\b/i;
 
 function disabled(env) {
-  return ['0', 'off'].includes(String(env.DOCTRINE_CONTEXT ?? '').trim().toLowerCase())
-    || String(env.CLAUDE_PLUGIN_OPTION_TRIMCHARS ?? '').trim() === '0';
+  // Every off switch counts: an older setting that turned capture off must keep doing so.
+  return [env.IMPERIUM_CONTEXT, env.DOCTRINE_CONTEXT].some((value) => ['0', 'off'].includes(String(value ?? '').trim().toLowerCase()))
+    || [env.IMPERIUM_CONTEXT_TRIMCHARS, env.CLAUDE_PLUGIN_OPTION_TRIMCHARS].some((value) => String(value ?? '').trim() === '0');
 }
 
 function identity(value) {
@@ -48,7 +50,7 @@ function indexRoot(env, host) {
   const hostRoot = host === 'claude'
     ? env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
     : env.CODEX_HOME || path.join(os.homedir(), '.codex');
-  const base = env.DOCTRINE_DATA_DIR || path.join(hostRoot, 'imperium-doctrine');
+  const base = env.IMPERIUM_CONTEXT_DIR || env.DOCTRINE_DATA_DIR || path.join(hostRoot, 'imperium-tools');
   const absolute = absolutePath(base);
   if (!absolute) return null;
   if (process.platform === 'win32') {
@@ -246,7 +248,7 @@ export function resolveScope(input, env = process.env, host = 'codex', { create 
   if (!cwd) return null;
   const located = tryCatch(() => {
     const dir = indexRoot(env, host);
-    if (!dir || insideWorkspace(cwd, dir)) return null;
+    if (!dir || insideWorkspace(cwd, dir) || insideWorkspace(cwd, realPath(dir))) return null;
     const key = createHash('sha256').update(JSON.stringify([host, input.session_id, agent, cwd])).digest('hex');
     return locateScope(dir, key, create, reportPermissionFailure);
   });

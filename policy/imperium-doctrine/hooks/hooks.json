@@ -10,15 +10,15 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Agent|Task|SendMessage|mcp__imperium__start_session|mcp__imperium__send_message",
+        "matcher": "Agent|Task|Workflow|SendMessage|mcp__imperium__start_session|mcp__imperium__send_message",
         "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hooks/pursue-policy.mjs"], "timeout": 10 }
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hooks/pursue-policy.mjs"], "timeout": 10, "onFailure": "block" }
         ]
       },
       {
         "matcher": "Bash|PowerShell|Monitor",
         "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hooks/git-guard.mjs"], "timeout": 15 }
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hooks/git-guard.mjs"], "timeout": 15, "onFailure": "block" }
         ]
       },
       {
@@ -28,7 +28,7 @@
         ]
       },
       {
-        "matcher": "SubagentHandback",
+        "matcher": "SubagentHandback|StructuredOutput",
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hooks/result-gate.mjs"], "timeout": 10 }
         ]
@@ -96,11 +96,25 @@
         ]
       }
     ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hooks/output-trim.mjs"], "timeout": 10, "async": true }
+        ]
+      }
+    ],
     "PermissionDenied": [
       {
         "matcher": "Agent|Task|SendMessage|mcp__imperium__start_session|mcp__imperium__send_message",
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hooks/writer-cap.mjs"], "timeout": 10 }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hooks/output-trim.mjs"], "timeout": 10, "async": true }
         ]
       }
     ],
@@ -118,6 +132,14 @@
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hooks/subagent-start.mjs"], "timeout": 10 },
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hooks/writer-cap.mjs"], "timeout": 10 }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hooks/request-queue.mjs"], "timeout": 10 },
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hooks/plan-review.mjs"], "timeout": 10 }
         ]
       }
     ],

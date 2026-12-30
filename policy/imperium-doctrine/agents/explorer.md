@@ -14,3 +14,4 @@ Execute under [leaf authority](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md). 
 - Treat product/source paths as read-only; implementation or environment mutation requires a separately assigned execution task. Evidence/result artifacts use the assigned paths.
 - Identify conflicting sources, inaccessible references, missing interfaces, and partial coverage; separate observed structure from hypotheses.
 - Return the smallest useful implementation or verification scope and precise follow-up questions.
+- Stopping early: [hand-over](${CLAUDE_PLUGIN_ROOT}/templates/handover.md#parts), part `explorer`.

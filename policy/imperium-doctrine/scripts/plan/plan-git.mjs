@@ -90,8 +90,13 @@ function contentsAlong(live, input, ...args) {
   return ok(out);
 }
 
-/** What the target branch went through between two commits, along the first parents, so that a merged pull request is one step. null when the second does not continue the first. */
-export const wayOf = (live, from, to) => (from === to ? ok(new Map()) : isAncestor(live, from, to) ? contentsAlong(live, '', '--reverse', `${from}..${to}`) : ok(null));
+/** What the target branch went through between two commits along the first parents. A null result means that Git found no ancestry path. */
+export function wayOf(live, from, to) {
+  if (from === to) return ok(new Map());
+  const ancestry = git(live.worktree, 'merge-base', '--is-ancestor', from, to);
+  if (ancestry.ok) return contentsAlong(live, '', '--reverse', `${from}..${to}`);
+  return ancestry.status === 1 ? ok(null) : ancestry;
+}
 
 /** What commits brought, in their order; nothing if that cannot be read. */
 export const broughtBy = (live, shas) => (shas.length ? contentsAlong(live, `${shas.join('\n')}\n`, '--no-walk=unsorted', '--stdin').value : null) ?? new Map();

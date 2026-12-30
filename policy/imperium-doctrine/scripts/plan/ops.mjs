@@ -1,13 +1,16 @@
 // Plan edits. Each function takes a state ({ plan, nodes: Map }) that the caller cloned, changes it in place and
 // returns a Result of { text, data }; on an error the caller discards the clone, so nothing is half-applied.
-import { findCycle, findGateCycle } from './graph.mjs';
+import { howToDeclare, looksExternal, splitRef } from './external-ref.mjs';
+import { buildSchedule, gateKey } from './schedule.mjs';
 import { err, idCompare, ok, uniqSorted } from './result.mjs';
-import { GROUP_RE, ID_RE, KINDS, REF_RE, SIZES, STATUSES, newNode } from './schema.mjs';
+import { retree } from './forest.mjs';
+import { needsRequirementsSchema } from './requirements.mjs';
+import { GROUP_RE, ID_RE, KINDS, REF_RE, SIZES, STATUSES, isDay, newNode, settleCheckoff } from './schema.mjs';
 import { isReservedSlug, slug } from './store.mjs';
 
 const SIZE_RANK = Object.fromEntries(SIZES.map((s, i) => [s, i]));
 const day = (now) => now.toISOString().slice(0, 10);
-const cyc = (c) => c.join(' -> ');
+const cycleOf = ({ plan, nodes }) => buildSchedule(plan, nodes).findings.find(({ code }) => code === 'cycle' || code === 'gate-cycle');
 const normPath = (p) => p.replace(/\\/g, '/');
 
 /** Forget what was confirmed about nodes whose work is no longer what it was. */
@@ -39,6 +42,14 @@ function ensureGroup(state, id) {
   return ok(null);
 }
 
+/** Why a new dependency is refused, or ''. A node of another plan needs only a declared name; nothing is read here. */
+function badDependency(state, d) {
+  if (state.nodes.has(d)) return '';
+  const other = splitRef(state.plan, d);
+  if (other) return ID_RE.test(other.id) ? '' : `${d} names no node ID after the colon`;
+  return looksExternal(d, ID_RE) ? howToDeclare(d) : `unknown dependency ${d}`;
+}
+
 const item = (text, origin) => ({ text, done: false, origin });
 
 /** Add a node. f: id, title, group, kind, status, size, security, reason, repos, paths, depends, accept, notes. */
@@ -50,8 +61,12 @@ export function addNode(state, f) {
   if (f.kind && !KINDS.includes(f.kind)) return err(`kind must be one of ${KINDS.join(', ')}`);
   if (f.size && !SIZES.includes(f.size)) return err(`size must be one of ${SIZES.join(', ')}`);
   if (f.status && !STATUSES.includes(normStatus(f.status))) return err(`status must be one of ${STATUSES.join(', ')}`);
-  for (const d of f.depends ?? []) if (!state.nodes.has(d)) return err(`unknown dependency ${d}`);
+  for (const d of f.depends ?? []) {
+    const bad = badDependency(state, d);
+    if (bad) return err(bad);
+  }
   if (f.security && !f.reason?.trim()) return err('--security needs --reason');
+  if (f.requested !== undefined && !isDay(f.requested)) return err('--requested needs the date the owner asked, YYYY-MM-DD');
   const group = f.group || 'default';
   const g = ensureGroup(state, group);
   if (!g.ok) return g;
@@ -59,9 +74,14 @@ export function addNode(state, f) {
     id: f.id, title: f.title.trim(), group, kind: f.kind || 'pr', status: f.status ? normStatus(f.status) : 'pending', size: f.size || null,
     security: Boolean(f.security), securityReason: f.security ? f.reason.trim() : '',
     repos: f.repos ?? [], paths: (f.paths ?? []).map(normPath), depends: f.depends ?? [],
-    acceptance: (f.accept ?? []).map((t) => item(t, f.id)), notes: f.notes ?? '',
+    acceptance: (f.accept ?? []).map((t) => ({ ...item(t, f.id), ...(f.requires !== undefined && { requires: f.requires }) })), notes: f.notes ?? '',
+    ...(f.requested && { requested: f.requested }),
   });
   state.nodes.set(node.id, node);
+  if (f.requires !== undefined) {
+    const supported = needsRequirementsSchema(state.plan);
+    if (!supported.ok) return supported;
+  }
   return ok({ text: `added ${node.id}`, data: { id: node.id } });
 }
 
@@ -85,6 +105,12 @@ const SETTERS = {
   'blocked-reason': (n, v) => { n.blockedReason = v; return ''; },
   notes: (n, v) => { n.notes = v; return ''; },
   repos: (n, v) => { n.repos = list(v); return ''; },
+  requested: (n, v) => {
+    if (v === 'none') delete n.requested;
+    else if (isDay(v)) n.requested = v;
+    else return 'requested must be a date, YYYY-MM-DD, or none';
+    return '';
+  },
   paths: (n, v) => { n.paths = list(v).map(normPath); return ''; },
 };
 export const SETTABLE = Object.keys(SETTERS);
@@ -97,6 +123,7 @@ export const SETTABLE = Object.keys(SETTERS);
 export function setFields(state, id, pairs, extra = {}) {
   const n = state.nodes.get(id);
   if (!n) return err(`no node ${id}`);
+  const before = n.status;
   for (const [k, v] of pairs) {
     if (!SETTERS[k]) return err(`cannot set ${k}; settable fields: ${SETTABLE.join(', ')}`);
     const bad = SETTERS[k](n, v);
@@ -110,12 +137,16 @@ export function setFields(state, id, pairs, extra = {}) {
     if (!REF_RE.test(r)) return err(`${r} is not an issue reference (owner/repo#N)`);
     n.issues.push(r);
   }
-  for (const t of extra.accept ?? []) n.acceptance.push(item(t, n.id));
+  for (const t of extra.accept ?? []) n.acceptance.push({ ...item(t, n.id), ...(extra.requires !== undefined && { requires: extra.requires }) });
+  if (extra.requires !== undefined) {
+    const supported = needsRequirementsSchema(state.plan);
+    if (!supported.ok) return supported;
+  }
   for (const [list_, done] of [[extra.check ?? [], true], [extra.uncheck ?? [], false]]) {
     for (const s of list_) {
       const i = Number(s);
       if (!Number.isInteger(i) || i < 1 || i > n.acceptance.length) return err(`${id} has no acceptance item ${s} (1 to ${n.acceptance.length})`);
-      const { evidence: _e, unmet: _u, ...bare } = n.acceptance[i - 1];
+      const { evidence: _e, unmet: _u, ...bare } = settleCheckoff(n.acceptance[i - 1]);
       n.acceptance[i - 1] = { ...bare, done };
     }
   }
@@ -125,7 +156,9 @@ export function setFields(state, id, pairs, extra = {}) {
     return err(`${id} still has unticked checks (${unticked.join(', ')}); use accept, or say why with --force --note <why>`);
   }
   for (const t of extra.note ?? []) n.notes = n.notes ? `${n.notes}\n${t}` : t;
-  if (n.status !== 'blocked' && !pairs.some(([k]) => k === 'blocked-reason')) n.blockedReason = '';
+  // A postponed node keeps the reason it was given, through later edits.
+  const keepsReason = n.status === 'blocked' || (n.status === 'owner-deferred' && before === n.status);
+  if (!keepsReason && !pairs.some(([k]) => k === 'blocked-reason')) n.blockedReason = '';
   if (!n.security) n.securityReason = '';
   if (!state.plan.groups.some((g) => g.id === n.group)) {
     const g = ensureGroup(state, n.group);
@@ -142,15 +175,16 @@ export function editDeps(state, action, id, deps) {
   for (const d of deps) {
     if (action === 'add') {
       if (d === id) return err(`${id} cannot depend on itself`);
-      if (!state.nodes.has(d)) return err(`unknown dependency ${d}`);
+      const bad = badDependency(state, d);
+      if (bad) return err(bad);
       if (!n.depends.includes(d)) n.depends.push(d);
     } else {
       if (!n.depends.includes(d)) return err(`${id} does not depend on ${d}`);
       n.depends = n.depends.filter((x) => x !== d);
     }
   }
-  const c = action === 'add' ? findCycle(state.nodes) ?? findGateCycle(state.nodes, state.plan.gates) : null;
-  if (c) return err(`that would make a cycle: ${cyc(c)}`);
+  const cycle = action === 'add' ? cycleOf(state) : null;
+  if (cycle) return err(`that would make a cycle: ${cycle.check ? cycle.message : cycle.path.join(' -> ')}`);
   return ok({ text: `${id} depends on: ${uniqSorted(n.depends).join(', ') || 'nothing'}`, data: { id, depends: uniqSorted(n.depends) } });
 }
 
@@ -172,6 +206,8 @@ export function mergeNodes(state, ids, as, now) {
   const flagged = members.filter((m) => m.security);
   if (flagged.length && flagged.length < members.length) return err(`cannot merge: ${flagged.map((m) => m.id).join(', ')} is security-flagged and must not mix with other nodes`);
   if (new Set(members.map((m) => m.kind)).size > 1) return err('cannot merge nodes of different kinds');
+  const { forest } = members[0];
+  if (members.some((m) => m.forest !== forest)) return err('cannot merge nodes of different forests; move them into one forest first');
   const target = state.nodes.get(as);
   const ordered = [target, ...members.filter((m) => m !== target)];
   const merged = {
@@ -187,8 +223,17 @@ export function mergeNodes(state, ids, as, now) {
     securityReason: uniqSorted(ordered.map((m) => m.securityReason).filter(Boolean)).join('; '),
     notes: ordered.map((m, i) => (i === 0 ? m.notes : m.notes && `[from ${m.id}] ${m.notes}`)).filter(Boolean).join('\n'),
   };
+  const [requested] = members.map((m) => m.requested).filter(Boolean).sort();
+  if (requested) merged.requested = requested;
   for (const id of ids) state.nodes.delete(id);
   state.nodes.set(as, merged);
+  if (forest !== undefined) {
+    // The trees of the merged nodes are one tree from now on.
+    const trees = new Set(members.map((m) => m.tree));
+    Object.assign(merged, { forest, tree: members[0].tree });
+    for (const n of state.nodes.values()) if (n.forest === forest && trees.has(n.tree)) n.tree = merged.tree;
+    retree(state.plan, state.nodes, [forest]);
+  }
   for (const g of state.plan.gates) {
     if (g.nodes.some((x) => set.has(x))) g.nodes = uniqSorted(g.nodes.map((x) => (set.has(x) ? as : x)));
     if (g.dependsOnNodes?.some((x) => set.has(x))) g.dependsOnNodes = uniqSorted(g.dependsOnNodes.map((x) => (set.has(x) ? as : x)));
@@ -196,8 +241,8 @@ export function mergeNodes(state, ids, as, now) {
   for (const n of state.nodes.values()) {
     if (n.id !== as && n.depends.some((d) => set.has(d))) n.depends = uniqSorted(n.depends.map((d) => (set.has(d) ? as : d)));
   }
-  const c = findCycle(state.nodes) ?? findGateCycle(state.nodes, state.plan.gates);
-  if (c) return err(`the merge would leave a cycle: ${cyc(c)}`);
+  const cycle = cycleOf(state);
+  if (cycle) return err(`the merge would leave a cycle: ${cycle.check ? cycle.message : cycle.path.join(' -> ')}`);
   dropDelivery(state, ids);
   const from = ids.filter((i) => i !== as);
   logRevision(state, now, 'merge', `merged ${from.join(', ')} into ${as}`, { into: as, from });
@@ -233,7 +278,7 @@ export function splitNode(state, id, parts, now) {
   }
   if (used.size === n.acceptance.length) return err(`${id} must keep at least one acceptance item; assign fewer items`);
   n.acceptance = n.acceptance.filter((_, i) => !used.has(i + 1)).map((a) => ({ ...a, origin: a.origin || id }));
-  for (const m of made) state.nodes.set(m.id, m);
+  for (const m of made) state.nodes.set(m.id, n.forest === undefined ? m : Object.assign(m, { forest: n.forest, tree: n.tree }));
   const newIds = made.map((m) => m.id);
   for (const o of state.nodes.values()) {
     if (o.id !== id && !newIds.includes(o.id) && o.depends.includes(id)) o.depends = uniqSorted([...o.depends, ...newIds]);
@@ -243,6 +288,7 @@ export function splitNode(state, id, parts, now) {
     if (g.dependsOnNodes?.includes(id)) g.dependsOnNodes = uniqSorted([...g.dependsOnNodes, ...newIds]);
   }
   logRevision(state, now, 'split', `split ${newIds.join(', ')} out of ${id}`, { from: id, into: newIds });
+  if (n.forest !== undefined) retree(state.plan, state.nodes, [n.forest]);
   return ok({ text: `split ${newIds.join(', ')} out of ${id}`, data: { from: id, parts: newIds } });
 }
 
@@ -254,6 +300,10 @@ export function moveToIssue(state, id, ref, now) {
   if (!['pending', 'blocked', 'owner-deferred'].includes(n.status)) return err(`cannot move ${id}: its status is ${n.status} (only pending, blocked or owner-deferred nodes move)`);
   const gate = state.plan.gates.find((g) => g.dependsOnNodes?.includes(id));
   if (gate) return err(`cannot move ${id}: gate ${gate.id} requires it`);
+  for (const [consumer, edges] of buildSchedule(state.plan, state.nodes).edges) {
+    const required = edges.find(({ to, check }) => to === id && check !== undefined);
+    if (required && consumer !== id) return err(`cannot move ${id}: ${consumer} check ${required.check} requires ${required.reference}; update that requirement first`);
+  }
   state.nodes.delete(id);
   dropDelivery(state, [id]);
   for (const g of state.plan.gates) g.nodes = g.nodes.filter((x) => x !== id);
@@ -270,7 +320,7 @@ export function moveToIssue(state, id, ref, now) {
 }
 
 /** Add, open or close a gate: a named hold on groups or nodes that keeps them out of the ready set. */
-export function editGate(state, action, id, f, now) {
+export function editGate(state, action, id, f, now, scheduleFor = ({ plan, nodes }) => buildSchedule(plan, nodes)) {
   if (!ID_RE.test(id ?? '')) return err('give a gate ID');
   const g = state.plan.gates.find((x) => x.id === id);
   if (action === 'add') {
@@ -281,7 +331,10 @@ export function editGate(state, action, id, f, now) {
   } else {
     if (!g) return err(`no gate ${id}`);
     if (action === 'close') {
-      const unfinished = (g.dependsOnNodes ?? []).filter((nodeId) => state.nodes.get(nodeId)?.status !== 'done');
+      const schedule = scheduleFor(state);
+      const problem = schedule.blocked.get(gateKey(id));
+      if (problem) return err(`cannot close ${gateKey(id)}: ${problem.message}`);
+      const unfinished = schedule.dependencies.get(gateKey(id)).filter((key) => !key.startsWith('gate ') && state.nodes.get(key)?.status !== 'done');
       const open = (g.dependsOnGates ?? []).filter((gateId) => state.plan.gates.find((other) => other.id === gateId)?.open !== false);
       const unmet = [...unfinished, ...open.map((gateId) => `gate ${gateId}`)];
       if (unmet.length) return err(`gate ${id} still needs ${unmet.join(', ')}`);

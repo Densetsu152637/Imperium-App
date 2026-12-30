@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  RESULT_SCHEMA_ID, appendJsonl, candidatesPath, dataDir, readJsonFile, resultSchemaPath, safeSegment, str,
+  RESULT_SCHEMA_ID, appendCounted, appendJsonl, candidatesPath, dataDir, readJsonFile, resultSchemaPath, safeSegment, str,
 } from './hook-io.mjs';
 import { validate } from './json-schema.mjs';
 
@@ -118,20 +118,26 @@ export function gateReason(errors, id = RESULT_SCHEMA_ID) {
   );
 }
 
-/** A complete minimal block that passes validation, for refusals. It ends with a line break so text may follow. */
-export function resultExample(id = RESULT_SCHEMA_ID) {
-  const example = {
+/** The pointer line form, as the start text and every refusal show it. */
+export const POINTER_FORM = 'RESULT <task_id> | <status> | <passed>/<total> pass | <file>';
+
+/** The minimal valid block as one line. */
+export function resultShortForm(id = RESULT_SCHEMA_ID) {
+  return JSON.stringify({
     schema: id,
-    task_id: '<task-id>',
+    task_id: '<id>',
     status: 'ready for review',
-    verdicts: [{ goal: '<goal>', pass: null, evidence: '<command and result>' }],
+    verdicts: [{ goal: '<goal>', pass: null, evidence: '<proof>' }],
     commits: [],
     paths: [],
-    next_action: { action: '<next step>', owner: 'root' },
+    next_action: { action: '<next>', owner: 'root' },
     lessons: [],
-    gaps: [],
-  };
-  return `\nMinimal block that passes (fill in <...>; set pass true or false once checked; a lesson is {"trigger","lesson"}):\n\`\`\`json\n${JSON.stringify(example)}\n\`\`\`\n`;
+  });
+}
+
+/** The block and line to copy, for refusals. It ends with a line break so text may follow. */
+export function resultExample(id = RESULT_SCHEMA_ID) {
+  return `\nMinimal block that passes (fill in <...>; set pass true or false once checked; a lesson is {"trigger","lesson"}):\n\`\`\`json\n${resultShortForm(id).replace(/}$/, ',"gaps":[]}')}\n\`\`\`\nThen hand back one line: ${POINTER_FORM}\n`;
 }
 
 /* ---------- workflow leaf detection ---------- */
@@ -153,6 +159,17 @@ function readHead(file, bytes = 262144) {
   try {
     const buf = Buffer.alloc(bytes);
     const n = fs.readSync(fd, buf, 0, bytes, 0);
+    return buf.subarray(0, n).toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function readTail(file, bytes = 1048576) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(bytes);
+    const n = fs.readSync(fd, buf, 0, bytes, Math.max(0, fs.fstatSync(fd).size - bytes));
     return buf.subarray(0, n).toString('utf8');
   } finally {
     fs.closeSync(fd);
@@ -199,6 +216,42 @@ export function isWorkflowLeaf(input) {
   return false;
 }
 
+/**
+ * True when the subagent answered through a forced output schema since its last user text message (its caller reads
+ * that call, not a report): the transcript shows an accepted StructuredOutput call there. A final message that holds
+ * a result block, however broken, or a fenced json block with verdicts, is a report and is gated as one.
+ */
+export function answeredBySchema(input, message = '', env = process.env) {
+  const text = str(message);
+  if (text.includes('```') && text.includes(schemaId(loadSchema(env)))) return false;
+  if (/^\s*`{3,}\s*json\b[\s\S]*?"verdicts"/im.test(text)) return false;
+  for (const file of subagentTranscriptCandidates(input)) {
+    try {
+      const calls = new Set();
+      let answered = false;
+      for (const line of readTail(file).split(/\r?\n/)) {
+        let rec;
+        try {
+          rec = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        const content = rec?.message?.content;
+        const parts = Array.isArray(content) ? content : [];
+        if (rec?.message?.role === 'user' && (typeof content === 'string' || parts.some((p) => p?.type === 'text'))) answered = false;
+        for (const part of parts) {
+          if (part?.type === 'tool_use' && part.name === 'StructuredOutput') calls.add(part.id);
+          if (part?.type === 'tool_result' && calls.has(part.tool_use_id) && !part.is_error) answered = true;
+        }
+      }
+      if (answered) return true;
+    } catch {
+      /* try the next candidate */
+    }
+  }
+  return false;
+}
+
 /* ---------- gate state ---------- */
 
 function statePath(input, env) {
@@ -226,7 +279,7 @@ export function writeState(input, state, env = process.env) {
 /** Record in gate-misses.jsonl that a leaf finished without a valid result block. Never throws. */
 export function logGateMiss(input, via, errors, env = process.env) {
   try {
-    appendJsonl(path.join(dataDir(env), 'gate-misses.jsonl'), {
+    appendCounted(path.join(dataDir(env), 'gate-misses.jsonl'), {
       ts: new Date().toISOString(),
       session_id: str(input.session_id),
       agent_id: str(input.agent_id),

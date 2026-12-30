@@ -14,3 +14,4 @@ Execute under [leaf authority](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md) a
 - Treat implementation/product paths as read-only. Checks may create assigned outputs or use assigned isolated test resources under Git resource isolation (`doctrine:worktrees`).
 - Do not repair the implementation, relax criteria, or rewrite tests to obtain success. Send defects to root.
 - Evaluating whether the check set itself is sufficient belongs to the [critic](${CLAUDE_PLUGIN_ROOT}/agents/critic.md); combine these assignments only when root scopes both responsibilities.
+- Stopping early: [hand-over](${CLAUDE_PLUGIN_ROOT}/templates/handover.md#parts), part `validator`.

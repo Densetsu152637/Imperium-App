@@ -1,7 +1,7 @@
 // Command-line parsing and help text of the merge train.
 
-export const HELP = `usage: node scripts/merge-train.mjs --repo <owner/name> --base <branch> --checkout <path> --prs <n,n,...> [options]
-       node scripts/merge-train.mjs --repo <owner/name> --base <branch> --checkout <path> <n> <n> ...
+export const HELP = `usage: node merge-train.mjs --repo <owner/name> --base <branch> --checkout <path> --prs <n,n,...> [options]
+       node merge-train.mjs --repo <owner/name> --base <branch> --checkout <path> <n> <n> ...
 
 Merges the listed PRs, in order, through a train branch and prints a JSON summary on stdout (progress goes to
 stderr). Exit status: 0 nothing failed, 1 a culprit, a stopped run or any error after preflight, 2 usage or
@@ -17,12 +17,14 @@ preflight error.
   --grace-sec <n>       how long to wait for the first check run to appear (default 180)
   --require <name>      a check run that must be present and successful on the train head; repeatable
                         (for example --require "CI gate")
+  --any-check           merge without --require: one successful check is then enough (needed otherwise, unless
+                        --dry-run)
   --allow-author <login>  author whose PRs may join the train; repeatable (default: the repository owner)
   --allow-forks         also admit PRs from forks and from authors not allowed above; the summary then flags
                         that the train contains outside code
   --dry-run             build the train locally to find conflicts; no push, no merge, no remote change
   --retire              after merging, retire every worktree of the repository whose head is a merged PR's head
-                        (clean apart from build output; never the primary checkout; see scripts/retire.mjs)
+                        (clean apart from build output; never the primary checkout; see retire.mjs)
   --help                this text
 
 Provenance: by default only PRs from branches of the repository itself by an allowed author are admitted; others are
@@ -37,7 +39,7 @@ train was cut. Repositories using the train must not require branches to be up t
 
 /** Parse the command line into options; throws an Error with a usage message for bad input. */
 export function parseArgs(argv) {
-  const o = { remote: 'origin', timeoutMin: 90, pollSec: 20, graceSec: 180, dryRun: false, prs: [], require: [], allowAuthors: [], allowForks: false, retire: false };
+  const o = { remote: 'origin', timeoutMin: 90, pollSec: 20, graceSec: 180, dryRun: false, prs: [], require: [], allowAuthors: [], allowForks: false, anyCheck: false, retire: false };
   const num = (flag, v) => {
     const n = Number(v);
     if (!Number.isFinite(n) || n <= 0) throw new Error(`${flag} needs a positive number`);
@@ -60,6 +62,7 @@ export function parseArgs(argv) {
     else if (a === '--require') o.require.push(val());
     else if (a === '--allow-author') o.allowAuthors.push(val());
     else if (a === '--allow-forks') o.allowForks = true;
+    else if (a === '--any-check') o.anyCheck = true;
     else if (a === '--dry-run') o.dryRun = true;
     else if (a === '--retire') o.retire = true;
     else if (a === '--prs') o.prs.push(...val().split(',').filter(Boolean));

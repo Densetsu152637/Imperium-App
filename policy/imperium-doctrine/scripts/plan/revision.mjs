@@ -1,5 +1,6 @@
 // Fingerprints that tell a caller whether what it read is still true. Pure; computed from the data, never stored.
 import { createHash } from 'node:crypto';
+import { REQUIREMENTS_SCHEMA_VERSION, requirementsOn } from './requirements.mjs';
 import { idCompare, ok, usageErr } from './result.mjs';
 
 const short = (data) => createHash('sha256').update(data).digest('hex').slice(0, 16);
@@ -14,6 +15,9 @@ const canonical = (v) => {
   if (v && typeof v === 'object') return `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
   return JSON.stringify(v);
 };
+/** Fingerprint the requirement a worker checked, independently of status or evidence. */
+export const checkCriterionRevision = ({ text, origin, requires }) => short(canonical({ text, origin, requires }));
+
 const DECIDING = ['done', 'blocked', 'owner-deferred'];
 
 /**
@@ -26,8 +30,16 @@ export function graphRevision({ plan, nodes }) {
   const graph = Object.fromEntries([...nodes.values()].map((n) => [n.id, {
     aliases: sorted(n.aliases), kind: n.kind, group: n.group, depends: sorted(n.depends), security: n.security,
     status: DECIDING.includes(n.status) ? n.status : 'open',
+    ...(n.forest === undefined ? {} : { forest: n.forest }),
+    ...(n.acceptance?.some((item) => Object.hasOwn(item, 'requires'))
+      ? { requirements: n.acceptance.map((item) => Object.hasOwn(item, 'requires') ? { value: item.requires } : null) } : {}),
   }]));
-  return short(canonical({ nodes: graph, gates: plan.gates, moves: plan.moves, delivery: plan.delivery ?? {} }));
+  const splits = (plan.revisions ?? []).filter(({ op }) => op === 'split').map(({ from, into }) => ({ from, into }));
+  return short(canonical({
+    nodes: graph, gates: plan.gates, moves: plan.moves, delivery: plan.delivery ?? {},
+    ...(plan.artifacts !== undefined ? { artifacts: plan.artifacts } : {}),
+    ...(requirementsOn(plan) ? { schema: REQUIREMENTS_SCHEMA_VERSION, splits } : {}),
+  }));
 }
 
 /**

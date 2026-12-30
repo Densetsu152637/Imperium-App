@@ -49,9 +49,12 @@ function checkLeafStartup(repo, chars, largestAgentBody) {
   if (repo.has(imperium)) {
     const floor = core + chars(imperium);
     const startup = floor + leafBody;
+    repo.size?.('Imperium floor', floor, CONFIG.budgets.imperiumFloor);
+    repo.size?.('Imperium leaf startup', startup, CONFIG.budgets.imperiumLeafStartup);
     if (floor > CONFIG.budgets.imperiumFloor) repo.add('error', imperium, 1, `Imperium floor is ${floor} chars (budget ${CONFIG.budgets.imperiumFloor})`);
     if (startup > CONFIG.budgets.imperiumLeafStartup) repo.add('error', imperium, 1, `Imperium leaf startup is ${startup} chars (budget ${CONFIG.budgets.imperiumLeafStartup})`);
   }
+  repo.size?.('leaf startup', leaf, CONFIG.budgets.leafStartup);
   if (leaf > CONFIG.budgets.leafStartup) repo.add('error', CONFIG.leafEntrance, 1, `leaf startup Doctrine text is ${leaf} chars (budget ${CONFIG.budgets.leafStartup})`);
 }
 
@@ -60,6 +63,7 @@ async function checkRootStartup(repo, chars) {
   if (!repo.has(CONFIG.sessionStartHook)) return;
   let measured = null;
   try { measured = await rootStartup(repo.root, repo.files, chars); } catch (e) { repo.add('error', CONFIG.sessionStartHook, 1, `cannot measure root startup text: ${e.message}`); }
+  if (measured) repo.size?.('root startup', measured.total, CONFIG.budgets.rootStartup);
   if (measured && measured.total > CONFIG.budgets.rootStartup) {
     repo.add('error', CONFIG.sessionStartHook, 1, `root startup Doctrine text is ${measured.total} chars with personality ${measured.personality ?? '(none)'} (budget ${CONFIG.budgets.rootStartup})`);
   }
@@ -73,6 +77,7 @@ export async function checkStartupBudgets(repo, largestAgentBody) {
   const chars = (f) => (repo.has(f) ? repo.read(f).length : 0);
   for (const hostEntry of CONFIG.lanes.hostEntries) {
     const size = chars(hostEntry);
+    if (repo.has(hostEntry)) repo.size?.(hostEntry, size, CONFIG.budgets.hostEntry);
     if (size > CONFIG.budgets.hostEntry) repo.add('error', hostEntry, 1, `host entry is ${size} chars (budget ${CONFIG.budgets.hostEntry})`);
   }
   checkLeafStartup(repo, chars, largestAgentBody);

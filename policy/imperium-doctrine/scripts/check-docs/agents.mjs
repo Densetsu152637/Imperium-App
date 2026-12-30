@@ -84,6 +84,7 @@ export function checkAgents(repo) {
     checkAgentRole(repo, f, b);
     scanRoleRefs(repo, f, raw, 0);
   }
+  if (descriptionTotal) repo.size?.('agent descriptions total', descriptionTotal, CONFIG.budgets.agentDescriptionsTotal);
   if (descriptionTotal > CONFIG.budgets.agentDescriptionsTotal) repo.add('error', CONFIG.agentsDir, 1, `agent descriptions total ${descriptionTotal} chars (budget ${CONFIG.budgets.agentDescriptionsTotal})`);
   return { descriptionTotal, largestBody };
 }

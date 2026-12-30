@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { tryCatch } from '../pursue/result.mjs';
+import { tryCatch } from '../lib/helpers.mjs';
 
 const WINDOWS_RUNTIME = /^[a-z]:\\.*\\(?:System32|SysWOW64|SysArm32)\\ntdll\.dll$/i;
 const LOCAL_DIRECTORY = /^[a-z]:[\\/][^\x00-\x1f:]+$/i;
@@ -24,7 +24,7 @@ $ErrorActionPreference = 'Stop'
 $PSModuleAutoLoadingPreference = 'None'
 $stage = 11
 try {
-  $directory = [Environment]::GetEnvironmentVariable('DOCTRINE_ACL_DIRECTORY')
+  $directory = [Environment]::GetEnvironmentVariable('IMPERIUM_ACL_DIRECTORY')
   $attributes = [IO.File]::GetAttributes($directory)
   $directoryBit = [int][IO.FileAttributes]::Directory
   $typeBits = $directoryBit -bor [int][IO.FileAttributes]::ReparsePoint
@@ -78,7 +78,7 @@ function checkDacl(dir) {
   const command = Buffer.from(CHECK_DACL, 'utf16le').toString('base64');
   const result = spawnSync(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', command], {
     cwd: systemDirectory,
-    env: { SystemRoot: systemRoot, WINDIR: systemRoot, PATH: systemDirectory, DOCTRINE_ACL_DIRECTORY: dir },
+    env: { SystemRoot: systemRoot, WINDIR: systemRoot, PATH: systemDirectory, IMPERIUM_ACL_DIRECTORY: dir },
     stdio: 'ignore',
     windowsHide: true,
     killSignal: 'SIGKILL',
@@ -89,7 +89,7 @@ function checkDacl(dir) {
 }
 
 /**
- * Verify the DACL of the final canonical Doctrine evidence directory on Windows.
+ * Verify the DACL of the final canonical evidence directory on Windows.
  * Returns false for an unsafe directory or an unavailable check. Leaves ACLs untouched.
  * Tests can receive the fixed outcome code through the optional callback.
  */

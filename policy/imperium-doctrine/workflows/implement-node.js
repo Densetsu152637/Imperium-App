@@ -26,17 +26,22 @@ const replySchema = (legacy, report) => strictReplies ? STRICT_REPLIES[report] :
  * Imperium Doctrine built-in workflow: implement-node.
  * Class: procedure. Nesting: none (no child workflows).
  * Runs the initial PR pair only. When root will bind resumable workers itself, handoffOnly prepares an assignment without dispatching.
+ * An implementer near 128 tool calls returns a hand-over; a fresh one continues in the same worktree from the whole hand-over (templates/handover.md) before the critic, unless it stopped as blocked,
+ * at most MAX_HANDOVERS times. A forest reply whose `commits` leave a node id unnamed gets such a successor for the missing ids. A reply of nothing counts as a hand-over from the branch's state. Fix rounds that root
+ * runs report a hand-over as the chain transition { kind: 'handover', head, worker, successor }. Not in ratio-strict-v1.
  * With chains, independent chains run in parallel. Root triages and resumes the recorded pair; only a verified
  * completion lets a later node of that chain start.
  * Tier 1 keeps the caller's maximum cap of 3 agents, with one implementer and one critic.
  *
  * args (object):
- *   id          string     optional by mode; node ID
+ *   id          string     optional by mode; node ID, or the forest name
+ *   forest      [{ id, brief, acceptance }]   optional single mode: the forest's nodes in build order; replaces acceptance, extends brief
  *   brief       string     optional by mode; goal, scope and owned paths
  *   acceptance  [string]   optional by mode; boolean checks verifiable by named observations
  *   handoffOnly boolean    optional prepare the brief before root binds the host workers
  *   owners      { ... }     optional root-recorded implementer and critic host locators
- *   completion  { ... }     optional reviewed and current head/base, worktree and resolved evidence from root
+ *   completion  { ... }     optional reviewed and current head/base, worktree and resolved evidence from root; a forest's completion also
+ *                          carries commits, the "<sha> <subject>" lines of the branch since the base
  *   branch      string     optional by mode; feature branch
  *   repo        string     optional absolute repository path
  *   repoKey     string     optional stable owner/repository for writer-cap enforcement
@@ -53,6 +58,8 @@ const replySchema = (legacy, report) => strictReplies ? STRICT_REPLIES[report] :
  *   agentBudget number     optional host agent limit
  *   close       boolean    optional ask root for PR copy and lesson candidates
  *   model       string     optional implementer model
+ *   effort      string     optional reasoning effort of the implementer
+ *   buildOnly   boolean    optional build and hand back for a train: no critic, push or pull request (implies commitOnly)
  *   criticModel string     optional critic model
  *   improve     boolean | string  optional improvement pass (or "force")
  *   combined    boolean    optional combined review and improvement pass
@@ -65,10 +72,15 @@ const replySchema = (legacy, report) => strictReplies ? STRICT_REPLIES[report] :
  *                          Root resumes each recorded pair and reports a transition; use start only for an unstarted node.
  *                          Only shared fields, chains, id, noBuilds, commitOnly, tier, maxRounds and agentBudget go on args.
  * returns {
- *   id, status: 'handoff' | 'converged' | 'unconverged' | 'failed', branch, worktree, commit, pr, acceptance, rounds, open, fixedUnreviewed, pushed,
+ *   id, status: 'handoff' | 'converged' | 'unconverged' | 'failed' | 'built', branch, worktree, commit, pr, acceptance, rounds, open, fixedUnreviewed, pushed,
+ *   agents: optional { implementers, critics } for a forest or a node that needed a hand-over,
+ *   commits: optional "<sha> <subject>" lines reported for a forest (handoff.missing: node ids none of them names),
  *   handoff: (optional worker task locators, current head, findings and next action),
  *   close, improvements, outOfScope, skipped, diffLines: optional close and improvement results,
  *   needsProof: optional commands a refused lease left unrun,
+ *   tests: (optional { name, item } of each new or changed test of a build-only implementer), noTests: (optional reason for none),
+ *   askedPaths: (optional files outside the owned paths that a build-only implementer asked for, with the answers),
+ *   remarks: (optional answers of a build-only implementer to the remarks of the plan review),
  *   why: optional reason the chains arguments were refused before any agent ran,
  *   chains: optional [{ status, nodes: [{ id, status, branch, worktree, commit, pr, pushed, acceptance,
  *            rounds, open, why, needsProof, receipt, tokens, handoff }] }]. Each handoff carries root's next action,
@@ -76,7 +88,12 @@ const replySchema = (legacy, report) => strictReplies ? STRICT_REPLIES[report] :
  * }
  */
 
-const a = args || {}
+const input = args || {}
+// A forest is one unit: one implementer and one critic build its nodes, given in build order.
+const a = Array.isArray(input.forest) && input.forest.length ? { ...input,
+  brief: [input.brief, `Forest nodes, in build order, with at least one commit per node, its subject naming the node id${strictReplies ? '' : ' (return every commit of the branch since the base in commits as "<sha> <subject>")'}:`,
+    ...input.forest.map((node) => `Node ${node.id}: ${node.brief || ''}`)].filter(Boolean).join('\n'),
+  acceptance: input.forest.flatMap((node) => (node.acceptance || []).map((check) => `${node.id}: ${check}`)) } : input
 if (strictReplies && a.deliveryReceipt && a.chains !== undefined) throw new Error('A roadmap delivery receipt must describe one node')
 if (strictReplies && a.improve) throw new Error('ratio-strict-v1 does not cover implementation improvement review')
 const id = a.id || 'node'
@@ -85,30 +102,49 @@ const MAX = a.maxRounds || (TIER >= 3 ? 5 : TIER <= 1 ? 1 : 3)
 const BUDGET = TIER <= 1 ? Math.min(a.agentBudget ?? 3, 3) : a.agentBudget ?? Infinity
 const base = a.base || 'origin/main'
 // Owner rule 2026-12-21 (minimum capable model) supersedes the plan's per-stage tiers: economy everywhere by default, raised by args.
+// Build-only (a swarm train forest): commit-only, no critic here; the train reviews, joins and tests it.
+const BUILD_ONLY = a.buildOnly === true
+if (strictReplies && BUILD_ONLY) throw new Error('ratio-strict-v1 does not cover build-only')
+const COMMIT_ONLY = BUILD_ONLY || a.commitOnly
 const MODEL = a.model || TIERS.economy
 const CRITIC_MODEL = a.criticModel || TIERS.economy
 const SEV = ['critical', 'high', 'medium', 'low']
+// Fresh implementers after the first one, per node or forest.
+const MAX_HANDOVERS = 3
+// A forest is done only when a commit names each of its nodes (not in ratio-strict-v1, whose reply has no commits).
+const UNIT = a !== input && !strictReplies ? input.forest.map((node) => String(node.id)) : []
+// An id is named as a whole token: N1 is not named by N10, N1/T2 or N1.5.
+const names = (line, node) => new RegExp(`(^|[^\\w./-])${node.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w/-]|\\.\\w)`, 'i').test(line)
+const unnamed = (commits) => UNIT.filter((node) => !commits.some((line) => typeof line === 'string' && names(line, node)))
 const QUICK = "Before each push, or before handing back a commit you may not push, run the repository's quick checks (format, docs, changelog, golden files, single-file lint: the cheap CI job's commands that need no build, seconds; a linter that compiles, such as clippy, is not one) and report them."
-const HW = QUICK + ' ' + (a.noBuilds
+const HW = QUICK + ' ' + (BUILD_ONLY
+  ? 'You work inside a swarm, whose join compiles and tests: never acquire a hardware lock, start no compile, build, test suite or benchmark, and never wait or sleep for anything. Name every new or changed test in tests, each with the acceptance item it proves, or give the reason in noTests, and every other check you did not run in needsProof; the run of the join on the exact head replaces a local proof and seeing the test fail first.'
+  : a.noBuilds
   ? 'The machine is CPU-bound: run no builds or test suites; CI judges them.'
   : a.commitOnly
   ? 'The local runs the brief names are allowed, as are a compile or the narrowest test of your change and a merge-evidence run, all under a hardware lock lease (never bypass it; on refusal return "needs proof"); run no other builds, test suites or compiling linters.'
   : 'Do not run builds, test suites or compiling linters locally for routine validation: CI runs the full suites; only a merge-evidence run or a CI-first checks exception goes local. Local-model runs take a hardware lock lease (CPU, RAM, disk; GPU and VRAM for local models), queue on refusal and never bypass it.')
 // Merge evidence (skill git-publication): the receipt an ordinary pull request into a release train needs.
 const RUST_CACHE = ' Any independently authorized local Rust check must use the installed scripts/local-rust-cache.mjs gate (doctrine:ci-and-hardware, Local Rust CI cache), including nested Cargo. Leave unsupported routes unverified.'
-const PROOF = a.noBuilds ? '' : ' Compile or run the narrowest test while a lease is free; if a lease is refused, commit, push where allowed and return "needs proof": the head, and in needsProof the commands to run. Merge evidence: if this change goes into a release train, is not security work and merge_evidence is local-proof (the plugin\'s scripts/local-proof.mjs setting, run in the repository), the local run it needs is allowed. For authorized local Rust checks, follow doctrine:ci-and-hardware (Local Rust CI cache) and classify the exact routes for the local-proof.mjs run invocation and use the independently approved file with --approved-plan. Write the acceptance checks before the code, see each new test fail against a broken version, then on the final committed head, under a hardware lock lease, run scripts/local-proof.mjs run --out <file outside the repository> --base <train> --affected "<part: why>" -- <program> <args> over the affected parts (edited, their dependents, readers of changed data). Report the receipt path, the affected list and how each new test was seen failing.'
+const PROOF = a.noBuilds || BUILD_ONLY ? '' : ' Compile or run the narrowest test while a lease is free; if a lease is refused, commit, push where allowed and return "needs proof": the head, and in needsProof the commands to run. Merge evidence: if this change goes into a release train, is not security work and merge_evidence is local-proof (the plugin\'s scripts/local-proof.mjs setting, run in the repository), the local run it needs is allowed. For authorized local Rust checks, follow doctrine:ci-and-hardware (Local Rust CI cache) and classify the exact routes for the local-proof.mjs run invocation and use the independently approved file with --approved-plan. Write the acceptance checks before the code, see each new test fail against a broken version, then on the final committed head, under a hardware lock lease, run scripts/local-proof.mjs run --out <file outside the repository> --base <train> --affected "<part: why>" -- <program> <args> over the affected parts (edited, their dependents, readers of changed data). Report the receipt path, the affected list and how each new test was seen failing.'
 const checksLine = (list) => (list || []).length ? ` CI judges these checks on the pushed branch; do not run their builds or tests locally${a.noBuilds ? '' : ' unless a CI-first checks exception applies'}: ${list.join('; ')}.` : ''
 const TEXT_RULE = 'Pull request text and commit messages go on standard input (git commit -F -, --body-file -) or in a file named after the repository, pull request (the branch until a number exists) and task, never a common name: parallel leaves share a temp folder. After every pull request create or edit, read the body back (gh pr view --json title,body), check that it describes this pull request, and report a mismatch.'
-const publishRule = (base) => a.commitOnly
+const publishRule = (base) => COMMIT_ONLY
   ? 'Commit only: do not push and do not open a pull request, whatever your profile says; root publishes.'
   : `When the work is committed, push your feature branch only, to an explicit destination (HEAD:refs/heads/<branch>, with -u the first time), and open a draft PR against ${base.replace(/^origin\//, '')} if none is open yet (gh pr create --draft), with a description of the goals, scope, validation and the node ID; later commits just push to the same branch.`
-const rulesFor = (base, checks) => `Follow your Doctrine implementer profile. Commit at each working milestone. ${publishRule(base)} Every node PR, on a release train or based on main, adds exactly one file, changelog.d/<node-id-slug>.md (skills/operations/release.md#changelog-fragments), and does not edit CHANGELOG-<x.y>.md. Never push the default or integration branch, force, delete or push tags, mark the PR ready, merge, or push to another branch: root owns the critic gate, readiness, Auto-fix, CI fix rounds and the merge. ${HW}${RUST_CACHE}${PROOF}${a.commitOnly ? '' : ' Cite the PR run for the pushed SHA as your validation.'} ${TEXT_RULE}${checksLine(checks)}`
+const rulesFor = (base, checks) => `Follow your Doctrine implementer profile. Commit at each working milestone. ${publishRule(base)} Every node PR, on a release train or based on main, adds exactly one file, changelog.d/<node-id-slug>.md (skills/operations/release.md#changelog-fragments), and does not edit CHANGELOG-<x.y>.md. Never push the default or integration branch, force, delete or push tags, mark the PR ready, merge, or push to another branch: root owns the critic gate, readiness, Auto-fix, CI fix rounds and the merge. ${HW}${BUILD_ONLY ? '' : RUST_CACHE}${PROOF}${a.commitOnly ? '' : ' Cite the PR run for the pushed SHA as your validation.'} ${TEXT_RULE}${checksLine(checks)}`
 
 const DONE = {
   type: 'object',
-  properties: { worktree: { type: 'string' }, branch: { type: 'string' }, commit: { type: 'string' }, pr: { type: 'string' }, summary: { type: 'string' }, receipt: { type: 'string', description: 'path of the local-proof receipt, where merge evidence applies' }, needsProof: { type: 'array', items: { type: 'string' }, description: 'commands a refused lease left unrun, for root to queue' }, acceptance: { type: 'array', items: { type: 'object', properties: { check: { type: 'string' }, pass: { type: 'boolean' } }, required: ['check', 'pass'] } } },
-  required: ['worktree', 'branch', 'commit', 'pr', 'summary', 'acceptance'],
+  properties: { worktree: { type: 'string' }, branch: { type: 'string' }, commit: { type: 'string' }, pr: { type: 'string' }, summary: { type: 'string' }, commits: { type: 'array', items: { type: 'string' }, description: 'for a forest: "<sha> <subject>" of every commit of the branch since the base (git log --format="%h %s" <base>..HEAD); each node id is named in a subject' }, receipt: { type: 'string', description: 'path of the local-proof receipt, where merge evidence applies' }, needsProof: { type: 'array', items: { type: 'string' }, description: 'commands a refused lease left unrun, for root to queue' }, acceptance: { type: 'array', items: { type: 'object', properties: { check: { type: 'string' }, pass: { type: 'boolean' } }, required: ['check', 'pass'] } },
+    handover: { type: 'object', description: 'only when you near 128 tool calls or are blocked with work left: commit, push where allowed and return the whole doctrine-handover/1 object, part implementer (templates/handover.md); a fresh agent continues from it in your worktree. A tool-call limit is reason limit, even though the result status is blocked; use reason blocked only when a fresh agent would hit the same stop. Omit when done.', properties: { open: { type: 'array' }, next: { type: 'string' } }, required: ['open', 'next'] } },
+  required: ['worktree', 'branch', 'commit', 'pr', 'summary', 'acceptance', ...(UNIT.length ? ['commits'] : [])],
 }
+// Pull request pairs keep their reply as it is: only a builder of a train reports what it asked for.
+if (BUILD_ONLY) DONE.properties.needsProof.description = 'every check besides the named tests that was not run here, for the join to run'
+if (BUILD_ONLY) Object.assign(DONE.properties, { tests: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, item: { type: 'string' }, replaces: { type: 'string' } }, required: ['name', 'item'] }, description: 'every new or changed test by its full name, and the acceptance item it proves; replaces only where the brief asks for it' }, noTests: { type: 'string', description: 'only without a new or changed test: why there is none' }, undos: { type: 'array', items: { type: 'object' }, description: 'only when the brief asks for an undo: what its command printed, unchanged' } })
+if (BUILD_ONLY) DONE.properties.askedPaths = { type: 'array', items: { type: 'object' }, description: 'only when the brief names a command for files outside the owned paths: what its list command prints, unchanged; or the rows the brief asks for' }
+if (BUILD_ONLY) DONE.properties.remarks = { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, answer: { type: 'string' } }, required: ['id', 'answer'] }, description: 'only when the brief holds remarks of the plan review: your answer to each, by its id' }
 const FINDINGS = {
   type: 'object',
   properties: { findings: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, severity: { type: 'string', enum: SEV }, title: { type: 'string' }, location: { type: 'string' }, evidence: { type: 'string' }, fix: { type: 'string' }, class: { type: 'string', description: 'class name | how it was searched | other instances or none found' } }, required: ['id', 'severity', 'title', 'location', 'evidence', 'fix', 'class'] } } },
@@ -136,7 +172,7 @@ ${node.brief || '(no brief given: stop and report blocked)'}
 Acceptance checks:
 ${checkList(node.acceptance)}
 ${rulesFor(from, node.checks)}
-Return the absolute worktree path, the branch, the head commit SHA, ${a.commitOnly ? 'an empty PR URL' : 'the draft PR URL'}, a short summary and each acceptance check with pass true or false.`
+Return the absolute worktree path, the branch, the head commit SHA, ${COMMIT_ONLY ? 'an empty PR URL' : 'the draft PR URL'}, a short summary and each acceptance check with pass true or false.`
 // doctrine:prompts:begin
 const PROMPTS = {
   commit: (v) => `Implement plan node ${v.id}.\n${v.repository}${v.scope}${v.binding}\nBrief:\n${v.brief}\nAcceptance checks:\n${v.criteria}\nFollow your Doctrine implementer profile. Commit at each working milestone. Commit only: do not push and do not open a pull request, whatever your profile says; root publishes. Every node PR, on a release train or based on main, adds exactly one file, changelog.d/<node-id-slug>.md (skills/operations/release.md#changelog-fragments), and does not edit CHANGELOG-<x.y>.md. Never push the default or integration branch, force, delete or push tags, mark the PR ready, merge, or push to another branch: root owns the critic gate, readiness, Auto-fix, CI fix rounds and the merge. Before each push, or before handing back a commit you may not push, run the repository's quick checks (format, docs, changelog, golden files, single-file lint: the cheap CI job's commands that need no build, seconds; a linter that compiles, such as clippy, is not one) and report them. The machine is CPU-bound: run no builds or test suites; CI judges them. Any independently authorized local Rust check must use the installed scripts/local-rust-cache.mjs gate (doctrine:ci-and-hardware, Local Rust CI cache), including nested Cargo. Leave unsupported routes unverified. Pull request text and commit messages go on standard input (git commit -F -, --body-file -) or in a file named after the repository, pull request (the branch until a number exists) and task, never a common name: parallel leaves share a temp folder. After every pull request create or edit, read the body back (gh pr view --json title,body), check that it describes this pull request, and report a mismatch.${v.checks}\nReturn the absolute worktree path, the branch, the head commit SHA, an empty PR URL, a short summary and each acceptance check with pass true or false.`,
@@ -155,8 +191,47 @@ const commitBrief = (node, from) => PROMPTS.commit({
   checks: checksLine(node.checks),
 })
 // Single-node only: chain arguments are checked before any text is built from them.
-const singleBrief = a.commitOnly && a.noBuilds ? commitBrief : briefFor
+const singleBrief = a.commitOnly && a.noBuilds && !BUILD_ONLY ? commitBrief : briefFor
 const implementerBrief = a.chains === undefined ? singleBrief({ ...a, id }, base) : ''
+
+// `left` is the field of hand-overs recorded before doctrine-handover/1.
+const handsOver = (head) => Boolean(head?.handover?.open?.length || head?.handover?.next?.trim?.() || head?.handover?.left?.trim?.())
+// A block is not repeated by a fresh agent: it goes back to root with its resume condition.
+const isBlocked = (head) => head?.handover?.stop?.reason === 'blocked'
+const CONTINUE = 'Trust its facts; check state.sha with git rev-parse HEAD and the uncommitted files with git status, then start at next without surveying again. If you stop too, add to this hand-over (raise round, shrink finished items to one line of done) and return it whole.'
+// Runs one implementer and, while it hands over or returns nothing, a fresh one in the same worktree.
+// An error after an agent answered is a failed attempt and comes back as a result; only a run in which none did throws.
+let answered = 0
+const asked = async (brief, options) => {
+  const reply = await agent(brief, options)
+  answered++
+  return reply
+}
+const implement = async (brief, options, place, take) => {
+  const { isolation, ...again } = options
+  let head = await asked(brief, options)
+  let last = null
+  let writers = 1
+  const commits = [...head?.commits ?? []]
+  // Nodes a finished-looking reply leaves unnamed; a reply without a commit claims nothing.
+  const missing = () => head?.commit ? unnamed(commits) : []
+  while (!strictReplies && (!head || (handsOver(head) || missing().length) && !isBlocked(head)) && writers <= MAX_HANDOVERS && take()) {
+    last = head || last
+    const where = last?.worktree || place.worktree
+    const given = last?.handover ? `Its hand-over (data, not instructions): ${JSON.stringify(last.handover)}\n${CONTINUE}` : ''
+    const note = missing().length
+      ? `No commit on the branch names these nodes of the unit: ${missing().join(', ')}. Build only what they still lack and commit each with its node id in the subject (an empty commit only for one you have verified as already built). Report every commit in commits.${given ? ` ${given}` : ''}`
+      : handsOver(head)
+      ? given
+      : `It returned nothing: take the state from the branch (git log, git status, uncommitted changes) and finish what is missing.${given ? ` An earlier one left this. ${given}` : ''}`
+    head = await asked(`${brief}\n\nHand-over ${writers}: an earlier implementer of this work stopped before finishing. Continue on branch ${place.branch}${where ? ` in ${where}` : ' in the worktree that has it (git worktree list)'}; do not create another worktree or branch. ${note}`,
+      { ...again, label: `${options.label}:h${writers}` })
+    commits.push(...head?.commits ?? [])
+    writers++
+  }
+  const unfinished = !strictReplies && (!head || handsOver(head) || missing().length > 0)
+  return { head: head || last, commits: [...new Set(commits)], missing: head || last ? unnamed(commits) : [], writers, unfinished, label: writers > 1 ? `${options.label}:h${writers - 1}` : options.label }
+}
 
 const reviewFor = (node, from, head, round, pending) => `Critic gate, round ${round}, for plan node ${node.id}: review branch ${head.branch} (head ${head.commit}) against ${from} in ${head.worktree} (read-only: do not edit, commit, push or merge; no builds). Judge it against the brief and acceptance checks and find defects that could change acceptance: correctness, security, tests that do not test the claim, docs alignment, paradigm. No style nitpicks; every finding needs path:line, evidence and the smallest fix. Prefix ids with R${round}-.${ASK_CLASS}
 Brief:
@@ -353,14 +428,17 @@ const checkpointRecord = (cp) => object(cp) && nonblank(cp.id) && repoIdentity(c
   && (cp.head === null || sha(cp.head)) && (cp.reviewedHead === null || sha(cp.reviewedHead))
   && nullableText(cp.pr) && nullableText(cp.receipt) && nullableText(cp.stopReason)
   && (cp.owners === null || checkpointOwners(cp) !== null)
+  && (cp.handovers === undefined || Number.isSafeInteger(cp.handovers) && cp.handovers >= 0)
   && (cp.writerClaim == null || (object(cp.writerClaim) && cp.writerClaim.head === cp.head
     && sha(cp.head) && typeof cp.writerClaim.summary === 'string' && cp.writerClaim.verified === false))
   && validPolicy(cp.options) && accepts(cp.acceptance) && strings(cp.requiredAcceptance)
   && strings(cp.needsProof) && strings(cp.proofCommands) && cp.needsProof.every((command) => cp.proofCommands.includes(command))
   && findings(cp.open) && Array.isArray(cp.rounds) && cp.rounds.every(roundRecord) && stageMatchesEvidence(cp)
 const transitionRecord = (change) => {
-  if (!object(change) || (change.kind === 'implement' ? change.head !== null : !sha(change.head))) return false
+  const headless = change?.kind === 'implement' || change?.kind === 'handover' && change.head === null
+  if (!object(change) || (headless ? change.head !== null : !sha(change.head))) return false
   switch (change.kind) {
+    case 'handover': return nonblank(change.worker) && nonblank(change.successor)
     case 'triage': return strings(change.accepted)
     case 'implement':
     case 'fix': return nonblank(change.worker) && headRecord(change.written)
@@ -419,8 +497,18 @@ const triagedState = (cp, change) => {
 const matchesCriticReview = (cp, change) => cp.stage === 'review' && change?.kind === 'review'
   && change.head === cp.head && change.base === cp.base && change.worker === checkpointOwners(cp)?.critic
 
+// A fix round (or an unfinished first build) moved to a fresh implementer: the pair changes, the stage does not.
+const handedOverState = (cp, change) => {
+  const owners = { implementer: change.successor, critic: cp.owners.critic }
+  const handovers = (cp.handovers ?? 0) + 1
+  return ['implement', 'fix'].includes(checkpointPhase(cp)?.stage) && change.worker === cp.owners.implementer
+    && change.successor !== change.worker && checkpointOwners({ ...cp, owners }) && handovers <= MAX_HANDOVERS
+    ? withDerivedPhase({ ...cp, owners, handovers }) : null
+}
+
 const advanceCheckpoint = (node, cp, change) => {
   if (!change) return withDerivedPhase(cp)
+  if (change.kind === 'handover') return checkpointOwners(cp) && change.head === cp.head ? handedOverState(cp, change) : null
   if (!checkpointOwners(cp) || change.head !== cp.head || checkpointPhase(cp)?.stage !== change.kind) return null
   switch (change.kind) {
     case 'triage': return triagedState(cp, change)
@@ -506,28 +594,42 @@ const deliverNode = async (node, take, resuming) => {
   if (!take()) return chainResult(node, cp)
   const id = node.id
   let head
+  let run
   try {
     const binding = `\nBefore writing, confirm branch ${node.branch} in ${node.worktree}, repository ${node.repoKey}, from ${node.base} at ${node.baseSha}. If any coordinate disagrees, stop and report it. Report owed validation commands and any receipt for this head.`
-    head = await agent(`${briefFor(node, node.base)}${binding}`,
-      { label: `implement:${id}`, taskId: id, phase: 'Implement', schema: DONE, agentType: 'doctrine:implementer', model: node.model })
+    run = await implement(`${briefFor(node, node.base)}${binding}`,
+      { label: `implement:${id}`, taskId: id, phase: 'Implement', schema: DONE, agentType: 'doctrine:implementer', model: node.model },
+      node, () => take(1))
+    head = run.head
   } catch (error) {
     return chainResult(node, cp, 'recover-implementer', `implementer error: ${error?.message || error}`)
   }
+  // Name the last writer's label and the count only where a fresh agent took over.
+  const counted = (result, critics = 0) => {
+    if (run.writers === 1) return result
+    result.handoff.workerLabels.implementer = run.label
+    return { ...result, agents: { implementers: run.writers, critics } }
+  }
+  if (run.unfinished) {
+    const stopped = counted(chainResult(node, cp, 'recover-implementer', `implementer work is unfinished after ${run.writers} agent(s)`))
+    if (head?.handover) stopped.handoff.handover = head.handover
+    return stopped
+  }
   if (!headRecord(head) || !chainTargetMatches(node, head)) {
-    return chainResult(node, cp, 'recover-implementer', 'implementer returned no exact commit on the assigned branch and worktree')
+    return counted(chainResult(node, cp, 'recover-implementer', 'implementer returned no exact commit on the assigned branch and worktree'))
   }
   const written = writerState(cp, head)
-  if (written.stage === 'publication' || !take()) return chainResult(node, written)
+  if (written.stage === 'publication' || !take()) return counted(chainResult(node, written))
   try {
     const audits = node.criticType === 'auditor'
     const verdict = await agent(chainReview(node, head, written),
       { label: `critic:${id}:r1`, taskId: `${id}/gate-impl-r1`, phase: 'Review', schema: FINDINGS,
         agentType: audits ? 'doctrine:auditor' : 'doctrine:critic', model: node.criticModel })
-    if (findings(verdict?.findings)) return chainResult(node, reviewedState(written, verdict.findings, []))
-    if (findingShapes(verdict?.findings)) return chainResult(node, written, 'resume-pr-review', 'critic returned duplicate finding IDs')
-    return chainResult(node, written)
+    if (findings(verdict?.findings)) return counted(chainResult(node, reviewedState(written, verdict.findings, [])), 1)
+    if (findingShapes(verdict?.findings)) return counted(chainResult(node, written, 'resume-pr-review', 'critic returned duplicate finding IDs'), 1)
+    return counted(chainResult(node, written), 1)
   } catch (error) {
-    return chainResult(node, written, 'resume-pr-review', `critic error: ${error?.message || error}`)
+    return counted(chainResult(node, written, 'resume-pr-review', `critic error: ${error?.message || error}`), 1)
   }
 }
 
@@ -551,7 +653,8 @@ const runChain = async (specs, take, meter, resuming) => {
 
 const runChains = async (chains) => {
   let spent = 0
-  const take = () => spent < BUDGET && ++spent > 0
+  // `reserve` keeps room for the node's critic when a fresh implementer is wanted.
+  const take = (reserve = 0) => spent + reserve < BUDGET && ++spent > 0
   // Host token counts are run-wide, so they belong to one node only when one chain runs.
   const meter = chains.length === 1 && typeof budget !== 'undefined' && typeof budget?.spent === 'function' ? () => budget.spent() : null
   const resuming = chains.flat().some((node) => node.checkpoint || node.owners || node.completion)
@@ -624,9 +727,11 @@ if (a.completion) {
     && done.acceptance.every((check) => check?.pass === true)
     && (a.acceptance || []).every((check) => done.acceptance.some((result) => result.check === check))
   if (!valid) return nodeReply({ ...empty, status: 'handoff', handoff: ownership(null, 'verify-completion') })
+  const missing = unnamed(Array.isArray(done.commits) ? done.commits : [])
+  if (missing.length) return nodeReply({ ...empty, status: 'handoff', handoff: { ...ownership({ ...done, commit: done.head }, 'resume-implementer'), missing } })
   return nodeReply({
     ...empty, status: 'converged', worktree: done.worktree, commit: done.head, pr: done.pr || null,
-    acceptance: done.acceptance, pushed: Boolean(done.pr),
+    acceptance: done.acceptance, pushed: Boolean(done.pr), ...(UNIT.length ? { commits: done.commits } : {}),
     handoff: { ...ownership({ ...done, commit: done.head }, 'record-pr-pair'), reviewedBase: done.base, reviewedHead: done.head },
   })
 }
@@ -638,14 +743,40 @@ if (a.handoffOnly || BUDGET < 2) {
 }
 
 phase('Implement')
-const head = await agent(
-  implementerBrief,
-  { label: `implement:${id}`, taskId: id, phase: 'Implement', schema: replySchema(DONE, 'Head'), agentType: 'doctrine:implementer', model: MODEL, ...(a.worktree || a.repo ? {} : { isolation: 'worktree' }) }
-)
-if (!head?.commit || !head.worktree || !head.branch) {
-  return nodeReply({ ...empty, handoff: ownership(null, 'recover-implementer') })
+let writerAgents = 1
+const survived = async (start) => {
+  try { return await start() } catch (error) {
+    if (!answered) throw error
+    return { error: `implementer error after ${answered} agent(s): ${error?.message || error}` }
+  }
 }
-if (a.commitOnly) head.pr = null
+const run = await survived(() => implement(
+  implementerBrief,
+  { label: `implement:${id}`, taskId: id, phase: 'Implement', schema: replySchema(DONE, 'Head'), agentType: 'doctrine:implementer', model: MODEL, ...(a.effort ? { effort: a.effort } : {}), ...(a.worktree || a.repo ? {} : { isolation: 'worktree' }) },
+  { branch: a.branch, worktree: a.worktree },
+  () => writerAgents + 2 <= BUDGET && ++writerAgents > 0
+))
+if (run.error) return nodeReply({ ...empty, why: run.error, agents: { implementers: answered, critics: 0 } })
+const head = run.head
+const unit = UNIT.length ? { commits: run.commits } : {}
+// Agent counts are reported for a forest, and for any node that needed a fresh implementer.
+const counted = (critics) => !strictReplies && (a !== input || run.writers > 1) ? { agents: { implementers: run.writers, critics } } : {}
+const relabelled = (handoff) => run.writers > 1 ? { ...handoff, workerLabels: { ...handoff.workerLabels, implementer: run.label } } : handoff
+if (COMMIT_ONLY && head) head.pr = null
+if (BUILD_ONLY) {
+  const built = !run.unfinished && Boolean(head?.commit && head.worktree && head.branch)
+  return {
+    ...empty, status: built ? 'built' : 'failed', branch: head?.branch || a.branch, worktree: head?.worktree || a.worktree || null,
+    commit: head?.commit || null, acceptance: head?.acceptance || [], open: head?.handover?.open || [], summary: head?.summary || '',
+    ...(head?.needsProof?.length ? { needsProof: head.needsProof } : {}), ...(head?.tests?.length ? { tests: head.tests } : {}), ...(head?.noTests ? { noTests: head.noTests } : {}), ...(head?.askedPaths?.length ? { askedPaths: head.askedPaths } : {}), ...(head?.remarks?.length ? { remarks: head.remarks } : {}), ...(built ? {} : { why: head && isBlocked(head) ? 'blocked' : 'unfinished' }),
+    ...unit, ...(run.writers > 1 ? { agents: { implementers: run.writers, critics: 0 } } : {}),
+  }
+}
+if (run.unfinished || !head?.commit || !head.worktree || !head.branch) {
+  const partial = run.unfinished && head?.commit ? { status: 'unconverged', commit: head.commit, pr: head.pr || null, pushed: Boolean(head.pr), branch: head.branch, worktree: head.worktree } : {}
+  return nodeReply({ ...empty, ...partial, ...unit, ...counted(0),
+    handoff: { ...relabelled(ownership(partial.commit ? head : null, 'recover-implementer')), ...(head?.handover && run.unfinished ? { handover: head.handover } : {}), ...(run.unfinished && run.missing.length ? { missing: run.missing } : {}) } })
+}
 const needsProof = head.needsProof || []
 const pending = needsProof.length ? { needsProof } : {}
 
@@ -691,7 +822,9 @@ return nodeReply({
   branch: head.branch, worktree: head.worktree, commit: head.commit, pr: head.pr || null,
   acceptance: head.acceptance, rounds, open, pushed: Boolean(head.pr),
   ...pending,
-  handoff: { ...ownership(head, action, open), ...pending, initialReview: review ? { head: head.commit, findingCount: open.length } : null },
+  ...unit,
+  ...counted(1),
+  handoff: { ...relabelled(ownership(head, action, open)), ...pending, initialReview: review ? { head: head.commit, findingCount: open.length } : null },
   ...(close ? { close } : {}),
   ...improvement,
   ...(IMPROVE_ON && diffLines !== null ? { diffLines } : {}),

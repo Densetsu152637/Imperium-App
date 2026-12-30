@@ -7,7 +7,8 @@ import { repoKey } from './repos.mjs';
 import { attempt, err, idCompare, ok } from './result.mjs';
 import { GROUP_RE, ID_RE } from './schema.mjs';
 
-const KEYS = ['schema', 'bases', 'consumes', 'areas', 'hot', 'caps', 'priority'];
+const KEYS = ['schema', 'bases', 'consumes', 'areas', 'hot', 'caps', 'priority', 'forests'];
+const FOREST_KEYS = ['maxNodes', 'hardMax', 'pairs', 'shareLimit', 'appendOnly'];
 const CAP_KEYS = ['total', 'perRepo', 'security', 'large', 'pendingCi', 'localBuilds'];
 const HOT_KEYS = ['repo', 'path', 'closeOut'];
 const BRANCH_RE = /^[A-Za-z0-9*][A-Za-z0-9._/*+-]*$/;
@@ -94,6 +95,16 @@ export function checkPolicy(raw, plan) {
     if (typeof value !== 'number' || !Number.isFinite(value)) bad(`priority.${name} must be a number`);
     return [name, value];
   }));
+  if (raw.forests !== undefined) {
+    const forest = Object.fromEntries(section(raw.forests, 'forests'));
+    for (const [name, value] of Object.entries(forest)) {
+      if (!FOREST_KEYS.includes(name)) bad(`forests: unknown key ${name}`);
+      else if (name === 'appendOnly') { if (!Array.isArray(value) || !value.every(isText)) bad('forests.appendOnly must be a list of patterns'); }
+      else if (!isCount(value) || value < 1) bad(`forests.${name} must be a whole number above 0`);
+    }
+    if ((forest.maxNodes ?? 4) > (forest.hardMax ?? 6)) bad('forests.maxNodes cannot be above forests.hardMax');
+    policy.forests = forest;
+  }
   return problems.length ? err(`policy.json: ${problems[0]}${problems.length > 1 ? ` (and ${problems.length - 1} more)` : ''}`) : ok(policy);
 }
 

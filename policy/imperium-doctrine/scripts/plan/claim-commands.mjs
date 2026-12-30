@@ -2,14 +2,17 @@
 // agent reports about its own node. Locks are always taken in one order: the plan, then the claim store.
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeClaim, activeClaims, claimByToken, describe, endClaim, MAX_UPDATES, openClaims, SUSPECT_MS, takeClaim, touchClaim } from './claims.mjs';
+import { activeClaim, activeClaims, claimByToken, describe, endClaim, extraOf, forestClaim, membersOfClaim, MAX_UPDATES, openClaims, SUSPECT_MS, takeClaim, touchClaim } from './claims.mjs';
 import { git, realPath, worktreeOf } from './git.mjs';
+import { buildOrder, dependencyEdges, membersOf } from './forest.mjs';
 import { gatesHolding } from './graph.mjs';
+import { scheduleWithLinks } from './external.mjs';
 import { normStatus } from './ops.mjs';
 import { attempt, err, idCompare, ok, usageErr } from './result.mjs';
 import { notAllowed } from './rights.mjs';
-import { REF_RE } from './schema.mjs';
-import { editNodeLocked, readingLocked } from './snapshot.mjs';
+import { checkCriterionRevision } from './revision.mjs';
+import { isPendingCheckoff, otherObservation, REF_RE } from './schema.mjs';
+import { editNodeLocked, editPlanLocked, loadScheduleSnapshot, readingLocked } from './snapshot.mjs';
 import { planKey, putAside, STORE_EXIT, storeFile, withStore } from './state.mjs';
 import { readNodeFile, slug, withLock } from './store.mjs';
 import { clean } from './text.mjs';
@@ -66,55 +69,94 @@ function withLife(claim, now) {
 const claimLine = (c) => `${c.node}  ${c.state}  ${c.holder} (${c.host})  ${c.branch}  ${c.worktree}${c.announcedPr ? `  announced ${c.announcedPr}` : ''}`;
 
 /** Why a node cannot be worked on now, or null. The same rules as for `ready`, but an open or merged pull request is no obstacle. */
-function obstacle(state, node, { facts, policy }) {
+export function obstacle(ctx, state, node, { facts, policy }, together) {
   if (['done', 'blocked', 'owner-deferred'].includes(node.status)) return `its status is ${node.status}`;
   if (node.kind === 'unrefined') return 'it is unrefined';
+  const schedule = scheduleWithLinks(ctx, state, facts.external);
+  const problem = schedule.blocked.get(node.id);
+  if (problem) return `${problem.message} [${problem.code}]`;
   const [gate] = gatesHolding(state.plan, node);
   if (gate) return `gate ${gate.id} holds it`;
-  const at = startable(state, node, facts, policy);
+  const at = startable(state, node, facts, policy, schedule, together);
   return at.ok ? null : `${at.dep ? `it waits for ${at.dep}: ` : ''}${at.detail} [${at.code}]`;
 }
 
-/** Claim for a folder: checks the node and the folder, then stores the claim and puts its file into the folder's Git data. */
-function claimFor(ctx, id, f, before) {
+/** The forest and its open members in build order, or an error. */
+export function openMembers(state, id) {
+  const forest = state.plan.forests?.find((x) => x.id === id);
+  if (!forest) return err(`no forest ${id}`);
+  const list = buildOrder(membersOf(state.plan, state.nodes).get(id), dependencyEdges(state.plan, state.nodes)).filter((n) => n.status !== 'done');
+  return list.length ? ok({ forest, list }) : err(`forest ${id} has no open member`);
+}
+
+/**
+ * Claim for a folder: checks the node and the folder, then stores the claim and puts its file into the folder's Git data.
+ * With `forestId`, every open member of that forest is checked and one claim covers them all.
+ */
+function claimFor(ctx, nodeId, f, before, forestId) {
   const folder = path.resolve(ctx.cwd, last(f, 'worktree') ?? '.');
   const place = fs.existsSync(folder) ? worktreeOf(folder) : ok(null);
   if (!place.ok) return place;
   const at = place.value;
   if (!at) return err(`${folder} is not in a Git worktree; create the node's worktree first`);
+  if (ctx.live?.mode === 'primary' && at.gitDir === at.commonDir) {
+    return err('a primary live plan requires a linked worktree for each claim; name it with --worktree');
+  }
   if (ctx.live && realPath(ctx.live.worktree) === at.top) return err('the live plan folder is not a place to work in; name the worktree of the node');
   const branch = last(f, 'branch');
   if (branch !== undefined && !git(at.top, 'check-ref-format', '--branch', branch).ok) return usageErr('--branch needs a branch name');
   return readingLocked(ctx, (state) => {
-    const node = state.nodes.get(id);
-    if (!node) return err(`no node ${id}`);
+    const group = forestId === undefined ? null : openMembers(state, forestId);
+    if (group && !group.ok) return group;
+    const targets = group ? group.value.list : [state.nodes.get(nodeId)];
+    if (!targets[0]) return err(`no node ${nodeId}`);
     const context = known(ctx, state);
     if (!context.ok) return context;
-    const why = obstacle(state, node, context.value);
-    if (why) return { ...err(`${id} cannot be claimed: ${why}`), data: { code: 'not-startable' } };
+    const together = new Set(group ? targets.map((n) => n.id) : []);
+    for (const node of targets) {
+      const why = obstacle(ctx, state, node, context.value, together);
+      if (why) return { ...err(group ? `forest ${forestId} cannot be claimed, nothing was taken: ${node.id}: ${why}` : `${node.id} cannot be claimed: ${why}`), data: { code: 'not-startable' } };
+    }
+    const id = (targets.find((n) => n.status !== 'in review') ?? targets[0]).id;
     const key = storeKey(ctx);
     if (!key.ok) return key;
     return withStore(ctx.env, key.value, (db) => {
       const old = before(db, at.top);
       if (!old.ok) return old;
-      const taken = takeClaim(db, { node: id, worktree: at.top, branch, name: `node/${slug(id)}`, who: whoIs(ctx, f), now: ctx.now });
+      const sameFolder = group && old.value?.worktree === at.top;
+      const kept = old.value ? extraOf(old.value) : {};
+      const extra = group ? {
+        ...(sameFolder ? { unrenewed: true } : {}),
+        forest: { id: forestId, members: targets.map((n) => n.id) },
+        current: targets.some((n) => n.id === kept.current) ? kept.current : id,
+        ...(old.value ? { handover: clean(last(f, 'note'), MAX_NOTE) } : {}),
+      } : {};
+      const taken = takeClaim(db, {
+        node: id, worktree: at.top, branch: branch ?? (sameFolder ? old.value.branch : group?.value.forest.branch),
+        name: group ? `forest/${slug(forestId)}` : `node/${slug(id)}`, who: whoIs(ctx, f), now: ctx.now, extra,
+      });
       if (!taken.ok) return taken;
       const { claim, token } = taken.value;
       const written = writeClaimFile(at.gitDir, { key: key.value, plan: realPath(ctx.dir), node: id, branch: claim.branch, token });
       if (!written.ok) return written;
       const previous = old.value ? { branch: old.value.branch, worktree: old.value.worktree, holder: old.value.holder } : null;
       const lines = [
-        `claimed ${id} for ${at.top}, branch ${claim.branch}`,
+        `claimed ${group ? `forest ${forestId} (${extra.forest.members.join(', ')})` : id} for ${at.top}, branch ${claim.branch}`,
+        ...(extra.handover ? [`hand-over note: ${extra.handover}`] : []),
         ...(previous ? [`earlier work: branch ${previous.branch} in ${previous.worktree}`] : []),
         `The agent works in that folder: "claim renew" first, "update" to report, "claim end --pr <owner/repo#N>" to hand in.`,
         `token, shown only now; the folder has it already: ${token}`,
       ];
       return ok({ text: lines.join('\n'), data: { claim: describe(claim, ctx.now), previous, token } });
     }, { create: true });
-  });
+  }, loadScheduleSnapshot);
 }
 
-const take = (ctx, [, , id], f) => (id ? claimFor(ctx, id, f, () => ok(null)) : usageErr('usage: claim take <ID> [--worktree <folder>] [--branch <name>] [--holder <who>]'));
+function take(ctx, [, , id], f) {
+  const forest = last(f, 'forest');
+  if (!id === (forest === undefined)) return usageErr('usage: claim take <ID>|--forest <F> [--worktree <folder>] [--branch <name>] [--holder <who>]');
+  return claimFor(ctx, id, f, () => ok(null), forest);
+}
 
 /** Refuse to end the claim of somebody who worked in its folder a moment ago. */
 function checkQuiet(ctx, claim, f, whatForceDoes) {
@@ -124,25 +166,40 @@ function checkQuiet(ctx, claim, f, whatForceDoes) {
 
 function takeover(ctx, [, , id], f) {
   const note = last(f, 'note')?.trim();
-  if (!id || !note) return usageErr('usage: claim takeover <ID> --note <why> [--worktree <folder>] [--holder <who>]');
+  const forest = last(f, 'forest');
+  if (!note || !id === (forest === undefined)) return usageErr('usage: claim takeover <ID>|--forest <F> --note <why> [--worktree <folder>] [--holder <who>]');
   return claimFor(ctx, id, f, (db, top) => {
-    const claim = activeClaim(db, id);
-    if (!claim) return err(`${id} has no active claim; use claim take`);
+    const claim = forest === undefined ? activeClaim(db, id) : forestClaim(db, forest);
+    if (!claim) return err(`${forest ?? id} has no active claim; use claim take`);
+    if (forest === undefined && extraOf(claim).forest) return err(`${id} is claimed with its forest; use claim takeover --forest ${extraOf(claim).forest.id}`);
     // The claim file of a folder serves whoever works there, so in the same folder the old agent would get the new token.
-    if (claim.worktree === top) return { ...err(`${top} is the folder of the claim that you take over. An agent that still runs there would simply go on with the new claim. Name another worktree with --worktree; the earlier work is on branch ${claim.branch}`), data: { code: 'same-folder' } };
+    // A forest does change hands in one folder; there the quiet check asks that the earlier agent has stopped.
+    if (forest === undefined && claim.worktree === top) return { ...err(`${top} is the folder of the claim that you take over. An agent that still runs there would simply go on with the new claim. Name another worktree with --worktree; the earlier work is on branch ${claim.branch}`), data: { code: 'same-folder' } };
     const quiet = checkQuiet(ctx, claim, f, 'takes over');
     if (!quiet.ok) return quiet;
     endClaim(db, claim, 'taken-over', ctx.now, note);
     return ok(claim);
-  });
+  }, forest);
 }
+
+/** After a hand-over in one folder, nothing is reported or handed in before `claim renew`: the next caller may be the agent that was replaced. */
+const handedOver = (claim) => (extraOf(claim).unrenewed
+  ? notAllowed('this claim was handed over to a fresh agent. If you are that agent, run claim renew first. If you were replaced, stop work, change nothing and report that to the coordinating session', { code: 'handed-over', node: claim.node })
+  : null);
 
 /** What an agent needs at the start, and after a pause: is the claim still mine, and what does the node say now? */
 const renew = (ctx, _pos, f) => withOwnClaim(ctx, f, (db, claim) => {
-  touchClaim(db, claim, ctx.now);
-  const own = readNodeFile(ctx.dir, claim.node);
-  const checks = (own?.node.acceptance ?? []).map((a, i) => `  ${i + 1}. [${a.done ? 'x' : ' '}] ${clean(a.text, 400)}`);
-  const text = [`${claim.node} is yours, on branch ${claim.branch}`, ...(own ? [`title (data): ${clean(own.node.title)}`, `status ${own.node.status}`, ...checks, `revision for --evidence: ${own.revision}`] : [])].join('\n');
+  const { unrenewed, ...extra } = extraOf(claim);
+  touchClaim(db, claim, ctx.now, unrenewed ? { extra } : {});
+  const current = extra.current ?? claim.node;
+  const own = readNodeFile(ctx.dir, current);
+  const checks = (own?.node.acceptance ?? []).map((a, i) => `  ${i + 1}. [${a.done || isPendingCheckoff(a) ? 'x' : ' '}] ${clean(a.text, 400)}`);
+  const forest = extra.forest ? [
+    `forest ${extra.forest.id}, in build order: ${extra.forest.members.join(', ')}; report another member with update --node <ID>`,
+    ...(extra.handover ? [`hand-over note (data): ${extra.handover}`] : []),
+    ...(own?.node.notes ? [`notes of ${current} (data): ${clean(own.node.notes.split('\n').slice(-3).join(' | '), MAX_NOTE)}`] : []),
+  ] : [];
+  const text = [`${current} is yours, on branch ${claim.branch}`, ...forest, ...(own ? [`title (data): ${clean(own.node.title)}`, `status ${own.node.status}`, ...checks, `revision for --evidence or --check: ${own.revision}`] : [])].join('\n');
   return ok({ text, data: { claim: describe(activeClaim(db, claim.node), ctx.now), node: own ? { ...own.node, nodeRevision: own.revision } : null } });
 });
 
@@ -150,16 +207,25 @@ const renew = (ctx, _pos, f) => withOwnClaim(ctx, f, (db, claim) => {
 function end(ctx, _pos, f) {
   if (f.pr?.length > 1) return usageErr('claim end takes one --pr; the coordinating session can record more');
   return withLock(ctx.dir, () => withOwnClaim(ctx, f, (db, claim) => {
+    const replaced = handedOver(claim);
+    if (replaced) return replaced;
     const pr = last(f, 'pr') ?? claim.announced_pr;
     if (!pr) return usageErr('claim end needs --pr <owner/repo#N>. To give the node back without one, use claim release');
     if (!REF_RE.test(pr)) return err(`${clean(pr)} is not a pull request reference (owner/repo#N)`);
-    const saved = editNodeLocked(ctx, claim.node, (s) => {
-      s.nodes.get(claim.node)?.prs.push(pr);
-      return s.nodes.has(claim.node) ? ok({ text: '', data: { id: claim.node } }) : err(`no node ${claim.node}`);
-    });
+    const members = membersOfClaim(claim);
+    const record = (s) => {
+      const missing = members.find((id) => !s.nodes.has(id));
+      if (missing) return err(`no node ${missing}`);
+      for (const id of members) {
+        const node = s.nodes.get(id);
+        if (node.status !== 'done' && !node.prs.includes(pr)) node.prs.push(pr);
+      }
+      return ok({ text: '', data: { id: claim.node, ...(members.length > 1 ? { members } : {}) } });
+    };
+    const saved = extraOf(claim).forest ? editPlanLocked(ctx, record, 'claim') : editNodeLocked(ctx, claim.node, record, 'claim');
     if (!saved.ok) return saved;
     endClaim(db, claim, 'handed-in', ctx.now);
-    return ok({ text: `handed in ${claim.node} with ${pr}; the claim has ended`, data: { ...saved.value.data, pr, state: 'handed-in' }, notes: saved.value.notes });
+    return ok({ text: `handed in ${members.join(', ')} with ${pr}; the claim has ended`, data: { ...saved.value.data, pr, state: 'handed-in' }, notes: saved.value.notes });
   }), ctx);
 }
 
@@ -202,17 +268,27 @@ function signsOfWork(ctx, state, { facts, matches }) {
     }
   }
   const signs = new Map();
+  const branches = new Set([...trees.keys(), ...Object.values(facts.repos).flatMap((r) => Object.keys(r.branches))]);
+  /** The branches of a forest that exist: its own, and the numbered ones of later claims. */
+  const forestBranches = (id) => {
+    const forest = state.plan.forests?.find((x) => x.id === id);
+    if (!forest) return [];
+    const base = forest.branch ?? `forest/${slug(forest.id)}`;
+    return [...branches].filter((b) => b === base || (b.startsWith(`${base}-`) && /^[0-9]+$/.test(b.slice(base.length + 1)))).sort();
+  };
   for (const n of [...state.nodes.values()].sort((a, b) => idCompare(a.id, b.id))) {
     if (n.status === 'done') continue;
     const name = `node/${slug(n.id)}`;
     const m = matches.byNode.get(n.id);
+    const names = [name, ...forestBranches(n.forest)];
     const hints = [
       ...(['in progress', 'in review'].includes(n.status) ? [`status ${n.status}`] : []),
       ...[...m.recorded, ...m.matched].filter((x) => x.pull.state === 'OPEN').map((x) => `open pull request ${x.ref}`),
-      ...Object.values(facts.repos).filter((r) => Object.hasOwn(r.branches, name)).map((r) => `branch ${name} in ${r.name}`),
-      ...(trees.has(name) ? [`worktree ${trees.get(name)}`] : []),
+      ...names.flatMap((b) => Object.values(facts.repos).filter((r) => Object.hasOwn(r.branches, b)).map((r) => `branch ${b} in ${r.name}`)),
+      ...names.filter((b) => trees.has(b)).map((b) => `worktree ${trees.get(b)}`),
     ];
-    if (hints.length) signs.set(n.id, { hints, worktree: trees.get(name) ?? `unknown folder of ${n.id}`, branch: name });
+    const used = names.find((b) => trees.has(b)) ?? names.find((b) => branches.has(b)) ?? name;
+    if (hints.length) signs.set(n.id, { hints, worktree: trees.get(used) ?? `unknown folder of ${n.id}`, branch: used });
   }
   return signs;
 }
@@ -267,18 +343,28 @@ export function claimCommand(ctx, pos, f) {
   return action(ctx, pos, f);
 }
 
-/** After the coordinating session recorded a pull request itself: it replaces the claim of a holder that is gone. */
-export function handInFor(ctx, id) {
+/**
+ * After the coordinating session recorded pull requests itself: that replaces the claim of a holder that is gone. A forest
+ * claim ends only when every open member it covers records one of them; until then the value is { kept: why }.
+ */
+export function handInFor(ctx, id, prs) {
   return onClaims(ctx, (db) => {
     const claim = activeClaim(db, id);
+    if (claim && extraOf(claim).forest) {
+      const open = membersOfClaim(claim).map((m) => readNodeFile(ctx.dir, m)?.node).filter((n) => n && n.status !== 'done');
+      if (!prs.some((pr) => open.every((n) => n.prs.includes(pr)))) {
+        const lacking = open.filter((n) => !prs.some((pr) => n.prs.includes(pr))).map((n) => n.id);
+        return ok({ kept: `the claim of ${claim.holder} on forest ${extraOf(claim).forest.id} stays: ${lacking.join(', ') || 'not every member'} does not record ${prs.join(', ')}` });
+      }
+    }
     if (claim) endClaim(db, claim, 'handed-in', ctx.now, 'the pull request was recorded by the coordinating session');
     return ok(claim ? describe(claim, ctx.now) : null);
   });
 }
 
 const RANK = { pending: 0, 'in progress': 1, 'in review': 2 };
-const CAN = 'update knows --status "in progress"|"in review"|blocked (with --reason), --note, --pr, --evidence "<number>=<text>" with --if-node, and nothing else';
-export const UPDATE_FLAGS = ['status', 'reason', 'note', 'pr', 'evidence', 'if-node', 'json', 'help'];
+const CAN = 'update knows --status "in progress"|"in review"|blocked (with --reason), --note, --pr, --evidence "<number>=<text>" and --check <number> with --if-node, and nothing else';
+export const UPDATE_FLAGS = ['node', 'status', 'reason', 'note', 'pr', 'evidence', 'check', 'if-node', 'json', 'help'];
 export const refuseUpdate = () => notAllowed(`${CAN}. Everything else is decided by the coordinating session: put it into a note`);
 
 /** Move the status forward, block with a reason, or lift a block that this same claim made. Returns the new claim memory. */
@@ -299,7 +385,8 @@ function moveStatus(node, wanted, reason, memory) {
   return ok(rest);
 }
 
-function addEvidence(node, texts, by, at) {
+function readEvidence(node, texts) {
+  const reports = new Map();
   for (const given of texts) {
     const eq = given.indexOf('=');
     const n = Number(given.slice(0, eq));
@@ -307,42 +394,92 @@ function addEvidence(node, texts, by, at) {
     if (eq < 1 || !/^\s*[0-9]+\s*$/.test(given.slice(0, eq)) || !text) return usageErr('--evidence must look like "2=<what shows that check 2 is met>"');
     if (n < 1 || n > node.acceptance.length) return err(`${node.id} has no check ${n} (1 to ${node.acceptance.length})`);
     if ([...text].length > MAX_EVIDENCE) return usageErr(`evidence may have ${MAX_EVIDENCE} characters; put a link or a path there`);
-    node.acceptance[n - 1] = { ...node.acceptance[n - 1], reported: { text, by, at } };
+    reports.set(n, text);
   }
-  return ok(null);
+  return ok(reports);
 }
 
-/** `update [<ID>]`: report about the node that this folder has claimed. */
+function readCheckoffs(node, numbers, reports) {
+  if (numbers.length && !Object.hasOwn(RANK, node.status)) {
+    return notAllowed(`cannot check off items on ${node.id} while it is ${node.status}`);
+  }
+  const checked = new Set();
+  for (const number of numbers) {
+    const n = Number(number);
+    const item = node.acceptance[n - 1];
+    if (!/^\s*[0-9]+\s*$/.test(number) || !item) return err(`${node.id} has no check ${number} (1 to ${node.acceptance.length})`);
+    if (checked.has(n)) return usageErr(`check ${n} is named twice`);
+    if (item.done || isPendingCheckoff(item) || item.unmet !== undefined || item.evidence !== undefined) return notAllowed(`check ${n} is already checked or judged`);
+    if (!reports.has(n)) return usageErr(`--check ${n} needs --evidence "${n}=<what shows it>" in the same update`);
+    checked.add(n);
+  }
+  return ok(checked);
+}
+
+function updateChecklist(node, flags, { holder: by }, at) {
+  const reports = readEvidence(node, flags.evidence ?? []);
+  if (!reports.ok) return reports;
+  const checked = readCheckoffs(node, flags.check ?? [], reports.value);
+  if (!checked.ok) return checked;
+  if (!reports.value.size) return ok(node.acceptance);
+  return ok(node.acceptance.map((item, index) => {
+    const number = index + 1;
+    if (!reports.value.has(number)) return item;
+    const report = { text: reports.value.get(number), by, at };
+    if (!checked.value.has(number)) return { ...item, reported: report };
+    // Older writers protect a criterion once it has an ordinary report.
+    const reported = otherObservation(item) ?? report;
+    const checkoff = { ...report, pending: true, criterion: checkCriterionRevision(item) };
+    return { ...item, reported, checkoff };
+  }));
+}
+
+/** `update [<ID>]`: report about the node that this folder has claimed and check off its items. */
 export function updateCommand(ctx, pos, f) {
   const [status, reason, pr] = ['status', 'reason', 'pr'].map((k) => last(f, k)?.trim());
-  if (!status && !f.note && !pr && !f.evidence) return usageErr(`nothing to report: ${CAN}`);
+  if (!status && !f.note && !pr && !f.evidence && !f.check) return usageErr(`nothing to report: ${CAN}`);
   if (f.reason && !status) return usageErr('--reason goes with --status blocked');
   if (pr && !REF_RE.test(pr)) return usageErr('--pr needs a pull request reference (owner/repo#N)');
   const notes = (f.note ?? []).map((n) => clean(n, Infinity)).filter(Boolean);
   if (notes.some((n) => [...n].length > MAX_NOTE)) return usageErr(`a note may have ${MAX_NOTE} characters`);
   return withLock(ctx.dir, () => withOwnClaim(ctx, f, (db, claim) => {
-    if (pos[1] !== undefined && pos[1] !== claim.node) return notAllowed(`this folder's claim is on ${claim.node}, not on ${clean(pos[1], 60)}; nothing was changed`, { code: 'other-node', node: claim.node });
-    if (claim.updates >= MAX_UPDATES) return notAllowed(`this claim has used its ${MAX_UPDATES} updates. Report to the coordinating session directly`, { code: 'too-many-updates', node: claim.node });
-    let memory = attempt(() => JSON.parse(claim.extra)).value ?? {};
-    const saved = editNodeLocked(ctx, claim.node, (s) => {
-      const node = s.nodes.get(claim.node);
-      if (!node) return err(`${claim.node} is no longer in the plan. Stop work on it, and report that to the coordinating session`);
+    const replaced = handedOver(claim);
+    if (replaced) return replaced;
+    let memory = extraOf(claim);
+    const members = membersOfClaim(claim);
+    const named = pos[1] ?? last(f, 'node');
+    const id = named ?? memory.current ?? claim.node;
+    if (!members.includes(id)) return notAllowed(`this folder's claim is on ${members.join(', ')}, not on ${clean(id, 60)}; nothing was changed`, { code: 'other-node', node: claim.node });
+    if (memory.forest && named === undefined && (f.check || f['if-node'])) return usageErr('a forest claim needs --node <ID> with --check and --if-node');
+    const limit = MAX_UPDATES * members.length;
+    if (claim.updates >= limit) return notAllowed(`this claim has used its ${limit} updates. Report to the coordinating session directly`, { code: 'too-many-updates', node: id });
+    const saved = editNodeLocked(ctx, id, (s) => {
+      const node = s.nodes.get(id);
+      if (!node) return err(`${id} is no longer in the plan. Stop work on it, and report that to the coordinating session`);
       if (status) {
-        const moved = moveStatus(node, status, reason && clean(reason, MAX_EVIDENCE), memory);
+        const own = memory.forest ? { ...memory, blocked: memory.blockedBy?.[id] } : memory;
+        const moved = moveStatus(node, status, reason && clean(reason, MAX_EVIDENCE), own);
         if (!moved.ok) return moved;
-        memory = moved.value;
+        if (memory.forest) {
+          const { blocked, ...rest } = moved.value;
+          memory = { ...rest, blockedBy: { ...memory.blockedBy, [id]: blocked } };
+        } else memory = moved.value;
       }
-      const evidence = addEvidence(node, f.evidence ?? [], claim.holder, ctx.now.toISOString());
-      if (!evidence.ok) return evidence;
+      const checklist = updateChecklist(node, f, claim, ctx.now.toISOString());
+      if (!checklist.ok) return checklist;
+      node.acceptance = checklist.value;
       for (const n of notes) node.notes = `${node.notes ? `${node.notes}\n` : ''}[${ctx.now.toISOString().slice(0, 10)} ${claim.holder}] ${n}`;
-      return ok({ text: '', data: { id: claim.node, status: node.status } });
-    });
-    // --evidence needs the revision of now, and the agent's own earlier update moved it.
-    if (saved.data?.code === 'conflict' && f.evidence?.length) return { ...saved, error: `${saved.error}; run claim renew again just before --evidence` };
+      return ok({ text: '', data: { id, status: node.status } });
+    }, 'claim');
+    if (saved.data?.code === 'conflict' && (f.check || f.evidence)) {
+      const flag = f.check ? '--check' : '--evidence';
+      return { ...saved, error: `${saved.error}; run claim renew again just before ${flag}` };
+    }
     if (!saved.ok) return saved;
+    if (memory.forest) memory.current = id;
     touchClaim(db, claim, ctx.now, { announcedPr: pr, extra: memory, isUpdate: true });
-    if (pr && Object.keys(saved.value.nodeRevisions).length === 0) ctx.onSaved?.({ announced: claim.node });
-    const left = MAX_UPDATES - claim.updates - 1;
-    return ok({ ...saved.value, text: `reported on ${claim.node}: ${saved.value.data.status}${pr ? `, announced ${pr}` : ''}`, data: { ...saved.value.data, announcedPr: pr ?? claim.announced_pr, updatesLeft: left } });
+    if (pr && Object.keys(saved.value.nodeRevisions).length === 0) ctx.onSaved?.({ announced: id });
+    const left = limit - claim.updates - 1;
+    return ok({ ...saved.value, text: `reported on ${id}: ${saved.value.data.status}${pr ? `, announced ${pr}` : ''}`, data: { ...saved.value.data, announcedPr: pr ?? claim.announced_pr, updatesLeft: left } });
   }), ctx);
 }

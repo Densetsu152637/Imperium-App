@@ -2,7 +2,9 @@
 // GitHub is asked before the plan lock is taken. Without --apply no plan file changes; the facts cache always may.
 import fs from 'node:fs';
 import { complete, accept } from './accept.mjs';
-import { activeClaims } from './claims.mjs';
+import { activeClaims, membersOfClaim } from './claims.mjs';
+import { membersOf } from './forest.mjs';
+import { REF_RE } from './schema.mjs';
 import { acceptHistory, cacheDir, journalFile, openPullFiles, readFacts, refreshRepo, writeRepoFacts } from './facts.mjs';
 import { connect, RUN_SECONDS, runGh, stopsEverything } from './github.mjs';
 import { readyNodes } from './graph.mjs';
@@ -11,6 +13,7 @@ import { logRevision } from './ops.mjs';
 import { isListed, readPolicy } from './policy.mjs';
 import { canonicalRepo, githubRepo, nodeRepoKeys, parseRef, repoKey } from './repos.mjs';
 import { attempt, err, idCompare, ok, uniqSorted, usageErr } from './result.mjs';
+import { externalRefs, externalRepoNames, resolveExternal, scheduleWithLinks } from './external.mjs';
 import { editing, reading } from './snapshot.mjs';
 import { annotate, mayRecord, nextStatus, stageOf } from './stages.mjs';
 import { planKey, stateDir, withStore } from './state.mjs';
@@ -28,6 +31,7 @@ function planRepos({ plan, nodes }, policy) {
   const named = [...nodes.values()].flatMap((n) => [...n.repos, ...n.prs.map((r) => r.slice(0, r.lastIndexOf('#')))]);
   const found = new Map(uniqSorted(named).filter((r) => repoKey(plan, r)).map((r) => [repoKey(plan, r), githubRepo(plan, r)]));
   for (const key of policy.bases.keys()) if (!found.has(key)) found.set(key, key);
+  for (const r of externalRepoNames(plan)) if (!found.has(repoKey(plan, r))) found.set(repoKey(plan, r), githubRepo(plan, r));
   return { found, unresolved: uniqSorted([...nodes.values()].flatMap((n) => nodeRepoKeys(plan, n).unresolved.map((r) => canonicalRepo(plan, r)))) };
 }
 
@@ -41,7 +45,7 @@ function heldNodes(ctx) {
   const key = ctx.live ? ok(ctx.live.key) : planKey(ctx.dir);
   if (!key.ok) return ok(Object.assign(new Map(), { isUnsure: key.error }));
   const claims = withStore(ctx.env, key.value, (db) => ok(activeClaims(db)));
-  return claims.ok ? ok(new Map((claims.value ?? []).map((c) => [c.node, c]))) : claims;
+  return claims.ok ? ok(new Map((claims.value ?? []).flatMap((c) => membersOfClaim(c).map((id) => [id, c])))) : claims;
 }
 
 /** The cached facts and the policy for a plan state, with the owners of the pull requests worked out. */
@@ -52,11 +56,12 @@ export function known(ctx, state) {
   const claims = heldNodes(ctx);
   if (!claims.ok) return claims;
   const { facts, matches } = annotate(state, readFacts(cacheDir(ctx.env), [...repos.found.keys()]), claims.value);
+  if (externalRefs(state.plan, state.nodes.values()).length) facts.external = resolveExternal(ctx, state.plan, state.nodes.values());
   return ok({ policy: policy.value, facts, matches, repos, claims: claims.value });
 }
 
 /** What one repository's refresh has to cover, worked out from the plan. Only numbers leave this function for a request. */
-function needOf({ plan, nodes }, policy, key, name) {
+function needOf({ plan, nodes }, policy, key, name, releases) {
   const all = [...nodes.values()];
   const here = (n) => n.prs.map((r) => parseRef(plan, r)).filter((r) => r.repo === key).map((r) => r.number);
   const isOpen = (n) => n.status !== 'done';
@@ -67,7 +72,7 @@ function needOf({ plan, nodes }, policy, key, name) {
     isBase: (branch) => isListed(policy, key, branch),
     confirmable: (pull) => placed.has(pull.number),
     oldest: (pulls) => [...watched].map((n) => pulls[n]?.mergedAt).filter(Boolean).sort()[0] ?? null,
-    released: [...policy.consumes.values()].some((m) => m.get(key) === 'release'),
+    released: releases || [...policy.consumes.values()].some((m) => m.get(key) === 'release'),
   };
 }
 
@@ -103,7 +108,7 @@ function readRepo(ctx, client, key, before, need) {
 }
 
 /** Refresh each repository; one that fails keeps its old facts. Returns [{ key, name, ok, kind, error, fetchedAt }]. */
-function refreshAll(ctx, state, { policy, facts, repos }, only, seconds) {
+function refreshAll(ctx, state, { policy, facts, repos }, only, seconds, releases) {
   const wanted = [...repos.found].filter(([key]) => !only || only.includes(key));
   if (wanted.length === 0) return [];
   const progress = progressOf(ctx, wanted.length);
@@ -115,7 +120,10 @@ function refreshAll(ctx, state, { policy, facts, repos }, only, seconds) {
     if (stopped) return { ...entry, ok: false, kind: stopped.kind, error: stopped.error };
     const asked = client.value.requests();
     progress.begin(name, i);
-    const need = needOf(state, policy, key, name);
+    // The nodes of other plans that this one waits for: only their pull request numbers go into a request.
+    const outside = facts.external;
+    const all = outside?.nodes.size ? { plan: { ...state.plan, delivery: { ...state.plan.delivery, ...outside.delivery } }, nodes: new Map([...state.nodes, ...outside.nodes]) } : state;
+    const need = needOf(all, policy, key, name, releases);
     const read = readRepo(ctx, client.value, key, before, need);
     const requests = client.value.requests() - asked;
     progress.end(read.ok ? `${Object.keys(read.value.pulls).length} pull requests known, ${need.recorded.length} recorded in the plan, ${requests} requests` : read.error);
@@ -297,7 +305,7 @@ export function syncCommand(ctx, pos, f) {
   if (stranger) return err(`the plan uses no repository ${stranger}`);
   const seconds = f['max-seconds'] ? Number(last(f, 'max-seconds')) : RUN_SECONDS;
   if (!(seconds > 0)) return usageErr('--max-seconds needs a number above 0');
-  const repos = refreshAll(ctx, state, before.value, only, seconds);
+  const repos = refreshAll(ctx, state, before.value, only, seconds, f.releases);
   const now = known(ctx, state);
   if (!now.ok) return now;
   const fresh = new Set(repos.filter((r) => r.ok).map((r) => r.key));
@@ -329,14 +337,58 @@ export function completeCommand(ctx, pos, f) {
   if (!f.prs && !f['revert-cleared']) return usageErr('complete needs --prs <owner/repo#N,...> or --revert-cleared <pull request or commit> --note <why>');
   if (f.prs && csv(f.prs).length === 0) return usageErr('--prs needs at least one pull request');
   if (f['revert-cleared']?.length > 1) return usageErr('clear one revert at a time');
+  const forest = last(f, 'forest');
+  if (forest !== undefined) return pos[1] || !f.prs || f['revert-cleared'] ? usageErr('usage: complete --forest <F> --prs <owner/repo#N,...>') : completeForest(ctx, forest, f);
+  if (!pos[1]) return usageErr('complete needs a node ID or --forest <F>');
   return judged(ctx, pos[1], (s, k) => complete(s, pos[1], { prs: f.prs && csv(f.prs), revert: last(f, 'revert-cleared'), note: last(f, 'note') }, k.facts, ctx.now));
+}
+
+/** Record the pull requests on every open member of a forest, all of them in review, or on none. `accept` stays one node at a time. */
+function completeForest(ctx, forest, f) {
+  return editing(ctx, (state) => {
+    const members = state.plan.forests && membersOf(state.plan, state.nodes).get(forest);
+    if (!members) return err(`no forest ${forest}`);
+    const open = members.filter((n) => n.status !== 'done');
+    if (!open.length) return err(`forest ${forest} has no open member`);
+    // A member that was never built must not count as delivered, or what depends on it is released.
+    const unbuilt = open.filter((n) => n.status !== 'in review');
+    if (unbuilt.length) return err(`nothing was recorded: every open member of ${forest} has to be in review, but ${unbuilt.map((n) => `${n.id} is ${n.status}`).join(', ')}`);
+    const facts = known(ctx, state);
+    if (!facts.ok) return facts;
+    const texts = [];
+    const notes = [];
+    const prs = csv(f.prs);
+    const bad = prs.find((ref) => !REF_RE.test(ref));
+    if (bad) return usageErr(`${bad} is not a pull request reference (owner/repo#N)`);
+    for (const node of open) {
+      const { id } = node;
+      node.prs.push(...prs.filter((ref) => !node.prs.includes(ref)));
+      const done = complete(state, id, { prs, note: last(f, 'note') }, facts.value.facts, ctx.now);
+      if (!done.ok) return done;
+      texts.push(done.value.text);
+      notes.push(...(done.value.notes ?? []));
+    }
+    return ok({ text: texts.join('\n'), data: { forest, nodes: open.map((n) => n.id) }, notes });
+  });
 }
 
 export function acceptCommand(ctx, pos, f) {
   const covered = last(f, 'title-covered');
   if (!['yes', 'no'].includes(covered)) return usageErr('accept needs --title-covered yes|no');
-  const input = { met: csv(f.met), unmet: f.unmet ?? [], covered: covered === 'yes', reason: last(f, 'reason') };
+  const input = { met: csv(f.met), unmet: f.unmet ?? [], covered: covered === 'yes', reason: last(f, 'reason'), guards: ctx.guards };
   return judged(ctx, pos[1], (s, k) => accept(s, pos[1], input, k.facts, k.policy, ctx.now));
+}
+
+/** Pending nodes held by a dependency on another plan that nobody can judge now, one line each. */
+function unknownWaits(state, facts, policy) {
+  const { why, nodes, delivery } = facts.external;
+  const judged = { ...state.plan, delivery: { ...state.plan.delivery, ...delivery } };
+  return [...state.nodes.values()].filter((n) => n.status === 'pending' && n.kind !== 'unrefined').sort((a, b) => idCompare(a.id, b.id)).flatMap((n) => [...n.depends].sort(idCompare).flatMap((d) => {
+    const found = nodes.get(d);
+    const verdict = found && usable(judged, found, facts, policy, n);
+    const reason = why.get(d) ?? (verdict?.code === 'facts-unavailable' ? verdict.detail : null);
+    return reason ? [`unknown, so not ready: ${n.id} waits for ${d}: ${reason}`] : [];
+  }));
 }
 
 /** Pending nodes that may start, counting merged work that root confirmed: { rows, notes }. Uses stored facts only. */
@@ -344,8 +396,11 @@ export function readyWithFacts(ctx, state) {
   const read = known(ctx, state);
   if (!read.ok) return read;
   const { facts, policy } = read.value;
-  const isMet = (dep, node) => usable(state.plan, dep, facts, policy, node).ok;
-  const judgedRows = readyNodes(state.plan, state.nodes, isMet).map((n) => ({ n, at: startable(state, n, facts, policy) }));
+  const outside = facts.external;
+  const judged = outside ? { ...state.plan, delivery: { ...state.plan.delivery, ...outside.delivery } } : state.plan;
+  const isMet = (dep, node) => usable(judged, dep, facts, policy, node).ok;
+  const schedule = scheduleWithLinks(ctx, state, outside);
+  const judgedRows = readyNodes(state.plan, state.nodes, isMet, outside?.nodes, schedule).map((n) => ({ n, at: startable(state, n, facts, policy, schedule) }));
   const kept = judgedRows.filter(({ at }) => at.ok);
   const provisional = kept.filter(({ at }) => at.provisional.length);
   const ages = Object.values(facts.repos).map((r) => `${r.name} read ${age(r.fetchedAt, ctx.now)}`);
@@ -354,5 +409,6 @@ export function readyWithFacts(ctx, state) {
     ...provisional.map(({ n, at }) => `${n.id} would build on merged work that is not accepted yet: ${at.provisional.join(', ')}`),
     ...(reverted.length ? [`a revert is suspected, so nothing builds on: ${reverted.join(', ')}`] : []),
   ];
-  return ok({ rows: kept.map(({ n }) => n), notes: notes.length ? [...notes, `stored facts: ${ages.join(', ')}`] : [] });
+  const apart = outside ? unknownWaits(state, facts, policy) : [];
+  return ok({ rows: kept.map(({ n }) => n), notes: [...(notes.length ? [...notes, `stored facts: ${ages.join(', ')}`] : []), ...apart, ...schedule.findings.filter(({ level }) => level === 'error').map(({ message }) => message), ...(outside?.notes ?? [])] });
 }

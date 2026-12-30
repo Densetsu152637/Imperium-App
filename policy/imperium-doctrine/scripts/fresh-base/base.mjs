@@ -1,4 +1,4 @@
-// Fresh-base worktrees (skills/worktrees/SKILL.md, admission; skills/git-usage/SKILL.md, preflight).
+// Fresh-base worktrees.
 // admit: fetch the remote base, cut the worktree from the fetched tip and record base_sha; offline, fall back to the
 // remote-tracking base (else the local base) and record why. check: warn when base_sha is not an ancestor of HEAD; never deny, never rebase.
 // Every function takes `run(cmd, args) -> { ok, status, out }` and never throws.
@@ -51,7 +51,7 @@ export function chooseBase(run, { repo, base = 'main', remote = 'origin', fetch 
 }
 
 /**
- * Root's admission step: choose the base, then `git worktree add -b <branch> <path> <base_sha>` (skipped with dryRun).
+ * Admission: choose the base, then `git worktree add -b <branch> <path> <base_sha>` (skipped with dryRun).
  * Returns { ok, record } where the record carries path, branch, base, base_ref, base_sha, fetched, fallback_reason
  * and created; or { ok: false, error, record? }.
  */
@@ -66,7 +66,7 @@ export function admit(run, { repo, branch, path, base, remote, fetch = true, dry
 }
 
 /**
- * The leaf's preflight check. Returns { ok: true, warning: null } when base_sha is an ancestor of HEAD, else
+ * The preflight check of whoever works in the worktree. Returns { ok: true, warning: null } when base_sha is an ancestor of HEAD, else
  * { ok: true, warning } naming what to report. `ok` is false only for a usage problem; a stale base is a warning.
  * It runs only read-only git commands.
  */
@@ -76,12 +76,12 @@ export function check(run, { path, baseSha }) {
   if (!head) return { ok: false, error: `${path} has no HEAD commit (not a git checkout?)` };
   const known = resolveCommit(run, path, baseSha);
   if (!known) {
-    return { ok: true, head, warning: `base_sha ${baseSha} is not in this repository; report it to root (the record may name another repository or an unfetched commit). Do not rebase.` };
+    return { ok: true, head, warning: `base_sha ${baseSha} is not in this repository; report it (the record may name another repository or an unfetched commit). Do not rebase.` };
   }
   const anc = run('git', ['-C', path, 'merge-base', '--is-ancestor', known, head]);
   if (anc.ok) return { ok: true, head, warning: null };
   if (anc.status === 1) {
-    return { ok: true, head, warning: `base_sha ${baseSha} is not an ancestor of HEAD ${head.slice(0, 12)}: this branch was not cut from its recorded base, or its history was rewritten. Report it to root; do not rebase.` };
+    return { ok: true, head, warning: `base_sha ${baseSha} is not an ancestor of HEAD ${head.slice(0, 12)}: this branch was not cut from its recorded base, or its history was rewritten. Report it; do not rebase.` };
   }
-  return { ok: true, head, warning: `could not compare base_sha ${baseSha} with HEAD: ${firstLine(anc.out) || `exit ${anc.status}`}. Report it to root; do not rebase.` };
+  return { ok: true, head, warning: `could not compare base_sha ${baseSha} with HEAD: ${firstLine(anc.out) || `exit ${anc.status}`}. Report it; do not rebase.` };
 }

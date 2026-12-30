@@ -14,3 +14,4 @@ Execute under [leaf authority](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md). 
 - Treat any mismatch, gap, unhandled case, or unclear behavior found while writing as an implementation defect; report it to root with its location instead of papering over it in prose.
 - Treat product/source paths as read-only unless root also assigns code changes; keep docs to the assigned owned paths.
 - Return documentation paths changed, or an explicit "no documentation impact" reason, plus defects found, through the [leaf return](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md#execution-and-return).
+- Stopping early: [hand-over](${CLAUDE_PLUGIN_ROOT}/templates/handover.md#parts), part `documenter`.

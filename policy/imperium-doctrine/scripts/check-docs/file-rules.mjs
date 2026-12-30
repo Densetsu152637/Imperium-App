@@ -16,12 +16,14 @@ const countLines = (text) => (text.endsWith('\n') ? text.split('\n').length - 1 
 function checkBudget(ctx, f, text, isSkill) {
   if (isSkill) {
     const lineCount = countLines(text);
+    ctx.size?.(f, lineCount, CONFIG.skillMaxLines, 'lines', true);
     if (lineCount > CONFIG.skillMaxLines) ctx.add('error', f, 1, `SKILL.md has ${lineCount} lines (max ${CONFIG.skillMaxLines})`);
     return;
   }
   if (!Object.hasOwn(CONFIG.fileBudgets, f) && CONFIG.budgetExemptDirs.some((d) => f.startsWith(`${d}/`))) return;
   const bytes = statSync(join(ctx.root, f)).size;
   const max = CONFIG.fileBudgets[f] ?? (CONFIG.entryFiles.includes(f) ? CONFIG.entryBudgetBytes : CONFIG.otherBudgetBytes);
+  ctx.size?.(f, bytes, max, 'bytes', true);
   if (bytes > max) ctx.add('error', f, 1, `file is ${bytes} bytes (budget ${max})`);
 }
 

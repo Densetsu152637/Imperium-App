@@ -3,7 +3,8 @@
 //   post  PostToolUse Read|Grep: when root reads workflows/root-delegation.md, write the per-session marker
 //         ${CLAUDE_PLUGIN_DATA}/state/<session>/intake-done.
 //   pre   PreToolUse Edit|Write|NotebookEdit: root without the marker is denied (DOCTRINE-DENY:intake:).
-// Subagents are never gated by intake; in mode pre they get the plan check (plan-guard.mjs). Unparseable input, a missing session id or a missing plugin data dir fail open
+// Subagents are never gated by intake; in mode pre implementers get the protected paths (lib/protected-paths.mjs) and
+// all subagents the plan check (plan-guard.mjs). Unparseable input, a missing session id or a missing plugin data dir fail open
 // (allow) and are logged to hook-errors.jsonl when a data dir exists.
 import {
   isMain, isSubagent, planDecision, parseInput, preToolDecision, readStdin, str, trace,
@@ -11,6 +12,7 @@ import {
 import {
   denyMessage, intakeState, isDelegationFile, logFailOpen, markIntake, unknownReason,
 } from './lib/intake-state.mjs';
+import { protectedDenial } from './lib/protected-paths.mjs';
 import { isDocumentation, readOwnerOverrides, ROOT_EDIT_REASON } from './lib/owner-overrides.mjs';
 
 const PRE_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit']);
@@ -21,9 +23,9 @@ function readTarget(input) {
   return str(input.tool_name) === 'Grep' ? str(ti.path) : str(ti.file_path);
 }
 
-/** Gate for root intake. mode "post" (PostToolUse Read|Grep): mark intake done when root-delegation.md is read. mode "pre" (PreToolUse Edit|Write|NotebookEdit): deny until intake is done. Returns a PreToolUse decision object or null (allow); subagents and unknown state allow. */
+/** Gate for root intake. mode "post" (PostToolUse Read|Grep): mark intake done when root-delegation.md is read. mode "pre" (PreToolUse Edit|Write|NotebookEdit): deny until intake is done. Returns a PreToolUse decision object or null (allow); subagents (but see protected paths) and unknown state allow. */
 export function handle(input, env = process.env, mode = 'pre') {
-  if (isSubagent(input)) return null;
+  if (isSubagent(input)) return mode === 'pre' ? protectedDenial(input) : null;
   const tool = str(input.tool_name);
   if (mode === 'post') {
     if (tool !== 'Read' && tool !== 'Grep') return null;

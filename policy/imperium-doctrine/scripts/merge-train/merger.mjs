@@ -37,10 +37,12 @@ export function makeMerger(d) {
         try { oid = JSON.parse(v.out).mergeCommit?.oid || null; } catch { oid = null; }
         if (!oid) await sleep(2000);
       }
+      // A successful `gh pr merge` can mean only that the PR joined a merge queue. Without its merge commit it is not
+      // merged, and nothing of it may be retired.
+      if (!oid) return stop(n, 'base moved', 'merge commit not reported (the PR may only be queued); cannot confirm the merge', rest);
       summary.merged.push(n);
       summary.mergedHeads = { ...summary.mergedHeads, [n]: res.heads[n] };
       log(`merged PR #${n}`);
-      if (!oid) return stop(n, 'base moved', 'merge commit not reported; cannot confirm the base', rest.slice(1));
       // Our squash must sit directly on the base we tested against: a foreign commit that landed between the check
       // above and the merge would make the tip equal our merge commit while the combination went untested.
       const parent = tryRun('gh', ['api', `repos/${o.repo}/commits/${oid}`, '--jq', '.parents[0].sha']);

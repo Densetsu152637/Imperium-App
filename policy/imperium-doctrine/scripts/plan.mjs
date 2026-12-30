@@ -4,33 +4,40 @@
 //   node tools/plan.mjs <command> --plan <dir> [--json] [--if-revision <revision>] ...
 //   --version                                 the tool's release version
 //   revision                                  the revision of the whole plan, and of its graph
+//   migrate --dry-run | migrate --if-revision <revision>   opt in to acceptance requirements
 //   --if-node <rev> | --if-node A=<rev>,...   on an edit: refuse it (exit 5) if a node changed since it was read
 //   --if-graph <rev>, --if-revision <rev>     the same for dependencies and gates, and for the whole plan
 //   repair [--keep-current --note <why>]      look at, or give up, a change that was interrupted
 //   init --title <t>                          start a plan in <dir>
 //   add <ID> --title <t> [--group g --kind k --size s --status s --repo r --path p --depends A,B --accept text
-//                         --security --reason r --notes n]    (--repo, --path and --accept repeat)
+//                         --security --reason r --notes n --requested YYYY-MM-DD]    (--repo, --path and --accept repeat)
 //   set <ID> <field> <value>... [--pr o/r#N --issue o/r#N --accept text --check n --uncheck n --note text --force]
+//   replace-check <ID> <number> --if-node <revision> --expect <old text> --text <new text> [--requires ref]
 //   dep add|rm <ID> <DEP>...
 //   merge <A> <B>... --as <A>                 union the nodes into one (pending nodes only; refuses cycles and security mixes)
 //   split <ID> --part <NEW>=<n,n> [--part-title <NEW>=<title>]... --if-node <rev>
 //   move-to-issue <ID> <owner/repo#N>         the node becomes an issue; dependents get a note
-//   sync [--repo r] [--apply] [--overlaps] [--max-seconds n]   compare the plan with GitHub; writes only with --apply
+//   sync [--repo r] [--apply] [--overlaps] [--releases] [--max-seconds n]   compare the plan with GitHub; writes only with --apply
+//   status                                    per group: left, merged, released in which version, waiting on the owner
 //   sync --accept-history <owner/repo> <branch>          accept a gap in the history of a base
-//   complete <ID> --prs <ref,...> | --revert-cleared <ref or sha> --note <why>   confirm the node's pull requests
+//   complete <ID>|--forest <F> --prs <ref,...> | --revert-cleared <ref or sha> --note <why>   confirm the node's pull requests
 //   accept <ID> [--met 1,2] [--unmet "3=<reason>"]... --title-covered yes|no [--reason <why>]   judge the merged work
 //   live init --plan <dir> --name <n> --dir <new folder> --base <branch> | live list    one live copy for everybody: @<n>
+//   live register-primary --plan <primary plan folder> --name <existing name> --as root
 //   publish [--no-push] [--allow-public] [--take main|live[=<ID,...>] --digest <digest>] | publish --discard <ID> --note <why>
 //   live adopt --from <folder> --dry-run                  what another copy of the plan holds that the live one does not
-//   claim take <ID> [--worktree <folder> --branch b --holder who] | claim takeover <ID> --note <why> | claim list [--all]
+//   claim take <ID>|--forest <F> [--worktree <folder> --branch b --holder who] | claim takeover <ID> --note <why> | claim list [--all]
 //   claim drop <ID> --note <why> [--force]
 //   claim reconcile [--held A,B] [--free C|rest] | claim reset --note <why>
 //   claim renew | claim end --pr <ref> | claim release    for the claim of the current folder
-//   update [--status s --reason r] [--note t] [--pr ref] [--evidence "2=<text>" --if-node <rev>]    about the claimed node
+//   update [--status s --reason r] [--note t] [--pr ref] [--check 2 --evidence "2=<text>" --if-node <rev>]    about the claimed node
 //   history [<ID>] [--actor a] [--since <ISO time>] | history --verify    who changed what in the live plan
-//   gate add <ID> [--title t --group g --node n]... | gate show|open|close <ID>
+//   gate add <ID> [--title t --group g --node n]... | gate show|open|close|set <ID>
+//   group show|set <ID> | artifact list|register|retire
 //   repo show | repo alias <repository> [<name>...] | repo rm <name>...     one name per repository, for list, ready and view
-//   show <ID> | list [--status s --group g --kind k --security --repo r --holds] | ready [--repo r --holds]
+//   external add <name> --repo o/r --path <folder> [--branch main] | external remove|list | external link <name> <checkout>
+//   external refresh [<name>]                 other repositories' plans; `dep add <ID> <name>:<node ID>` depends on their nodes
+//   show <ID> | list [--status s --group g --kind k --security --repo r --holds] | ready [--repo r --holds] | ready --forests [--running F,...]
 //   oversplit | check [--strict]
 //   render [--out <dir>]                      plan.md, plan.mmd and plan.dot (default <plan>/render)
 //   view --out <file.html> [--made-at <t> --made-from <revision> --force]   one interactive page; holds the plan's whole text
@@ -43,15 +50,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkPlan, formatFindings } from './plan/check.mjs';
+import { forestCommand } from './plan/forest-cli.mjs';
+import { forestConfig } from './plan/forest.mjs';
+import { renameForestRepos } from './plan/forest-ops.mjs';
+import { readPolicy } from './plan/policy.mjs';
+import { artifactCommand, descriptionCommand, groupCommand, migrateCommand, newCheckRequirements, replaceCheckCommand } from './plan/corrections.mjs';
 import { claimCommand, handInFor, onClaims, refuseUpdate, UPDATE_FLAGS, updateCommand } from './plan/claim-commands.mjs';
 import { activeClaim, describe } from './plan/claims.mjs';
+import { readyForests } from './plan/forest-work.mjs';
 import { byHolds, chainRoot, holdCounts, oversplitChains } from './plan/graph.mjs';
 import { readHistory } from './plan/history.mjs';
+import { describeRef, externalCommand, externalFindings, externalRefs, resolveExternal, scheduleWithLinks } from './plan/external.mjs';
 import { parseStagedPlan } from './plan/importmd.mjs';
 import { isMain } from './plan/is-main.mjs';
-import { initLive, isInLive, readRegistry } from './plan/live.mjs';
+import { initLive, isInLive, readRegistry, registerPrimary, revalidatePlace } from './plan/live.mjs';
+import { isPrimary } from './plan/live-primary.mjs';
 import { addNode, editDeps, editGate, logRevision, mergeNodes, moveToIssue, setFields, splitNode } from './plan/ops.mjs';
 import { renderPlan } from './plan/render.mjs';
+import { repairPrimary } from './plan/primary-repair.mjs';
 import { publishCommand } from './plan/publish.mjs';
 import { addRepoAliases, canonicalRepo, describeRepos, nodeRepos, removeRepoAliases, unknownReposNote } from './plan/repos.mjs';
 import { attempt, err, idCompare, ok, usageErr } from './plan/result.mjs';
@@ -59,10 +75,12 @@ import { findPlan, hostOf, recordEdit } from './plan/place.mjs';
 import { notAllowed, readRole, rightOf } from './plan/rights.mjs';
 import { isEcosystemRoadmap, parseEcosystemRoadmap } from './plan/roadmap-import.mjs';
 import { graphRevision, needsNode, parseGuards } from './plan/revision.mjs';
-import { SCHEMA_VERSION } from './plan/schema.mjs';
-import { checkGuards, editing, editingNode, loadSnapshot, reading, readingLocked, readOneNode, saveAndReport } from './plan/snapshot.mjs';
-import { cloneState, commitChanges, planPaths, planRevision, readPlanDir, sortKeys, stringify, withLock } from './plan/store.mjs';
-import { acceptCommand, completeCommand, readyWithFacts, syncCommand } from './plan/sync.mjs';
+import { editingSchedule, editingScheduleGroup, scheduleEditProblem } from './plan/schedule-edit.mjs';
+import { isPendingCheckoff, isStaleCheckoff, otherObservation, SCHEMA_VERSION } from './plan/schema.mjs';
+import { formatStatus, planStatus } from './plan/status.mjs';
+import { checkGuards, editing, editingNode, loadScheduleSnapshot, loadSnapshot, reading, readingLocked, readOneNode, saveAndReport } from './plan/snapshot.mjs';
+import { cloneState, commitChanges, planPaths, planRevision, readPlanDir, readPlanDoc, sortKeys, stringify, withLock } from './plan/store.mjs';
+import { acceptCommand, completeCommand, known, readyWithFacts, syncCommand } from './plan/sync.mjs';
 import { forgetTransaction, hasTransaction, inspectTransaction, sweepTemps } from './plan/transaction.mjs';
 import { buildModel } from './plan/view/model.mjs';
 import { viewPage } from './plan/view/page.mjs';
@@ -70,8 +88,8 @@ import { checkTarget } from './plan/view/target.mjs';
 import { adoptCommand, unpublished, verifyHistory } from './plan/verify.mjs';
 import { VERSION } from './plan/version.mjs';
 
-const USAGE = 'usage: plan.mjs init|add|set|dep|merge|split|move-to-issue|sync|complete|accept|update|claim|live|publish|history|gate|repo|revision|show|list|ready|oversplit|check|repair|render|view|import-md --plan <dir or @name> [--json] [--if-node <revision>] [--if-graph <revision>] [--if-revision <revision>] (see plan/README.md beside plan.mjs)';
-const BOOL_FLAGS = new Set(['json', 'security', 'strict', 'help', 'holds', 'force', 'apply', 'overlaps', 'keep-current', 'branch-copy', 'all', 'no-push', 'allow-public', 'dry-run', 'verify']);
+const USAGE = 'usage: plan.mjs init|migrate|add|set|replace-check|dep|merge|split|move-to-issue|sync|status|complete|accept|update|claim|live|publish|history|forest|gate|group|artifact|repo|external|revision|show|list|ready|oversplit|check|repair|render|view|import-md --plan <dir or @name> [--json] [--if-node <revision>] [--if-graph <revision>] [--if-revision <revision>] (see plan/README.md beside plan.mjs)';
+const BOOL_FLAGS = new Set(['json', 'security', 'strict', 'help', 'holds', 'force', 'apply', 'overlaps', 'keep-current', 'branch-copy', 'all', 'no-push', 'allow-public', 'dry-run', 'verify', 'releases', 'rebuild', 'forests']);
 /**
  * Flags that take a value, each with what the value names. 'number' marks a flag that names a node's items by their
  * position. Positions move when a node is split, merged or edited, so `run` refuses such a flag without --if-node, whatever
@@ -80,25 +98,28 @@ const BOOL_FLAGS = new Set(['json', 'security', 'strict', 'help', 'holds', 'forc
 export const VALUE_FLAGS = Object.freeze({
   'if-revision': 'plain', 'if-node': 'plain', 'if-graph': 'plain', plan: 'plain', title: 'plain', group: 'plain',
   kind: 'plain', size: 'plain', status: 'plain', repo: 'plain', path: 'plain', depends: 'plain', accept: 'plain',
-  notes: 'plain', note: 'plain', reason: 'plain', pr: 'plain', issue: 'plain', as: 'plain', 'part-title': 'plain',
-  out: 'plain', node: 'plain', 'source-ref': 'plain', 'alias-map': 'plain', 'made-at': 'plain', 'made-from': 'plain',
+  notes: 'plain', requested: 'plain', note: 'plain', reason: 'plain', pr: 'plain', issue: 'plain', as: 'plain', 'part-title': 'plain',
+  forest: 'plain', running: 'plain', out: 'plain', node: 'plain', 'source-ref': 'plain', 'alias-map': 'plain', 'made-at': 'plain', 'made-from': 'plain',
   'accept-history': 'plain', prs: 'plain', 'revert-cleared': 'plain', 'title-covered': 'plain',
   'max-seconds': 'plain', worktree: 'plain', branch: 'plain', holder: 'plain', token: 'plain', held: 'plain',
   free: 'plain', name: 'plain', dir: 'plain', base: 'plain', actor: 'plain', since: 'plain', take: 'plain', digest: 'plain', discard: 'plain', from: 'plain',
+  to: 'plain', tree: 'plain', keep: 'plain', max: 'plain', pairs: 'plain',
+  requires: 'plain', expect: 'plain', text: 'plain', goal: 'plain', producer: 'plain',
   check: 'number', uncheck: 'number', met: 'number', unmet: 'number', part: 'number', evidence: 'number',
 });
 
 /** Flags that only some commands know; anywhere else they are a usage error, so a slip is not silently ignored. */
 const FLAG_COMMANDS = {
-  holds: ['list', 'ready'], force: ['view', 'set', 'claim'], 'made-at': ['view'], 'made-from': ['view'], apply: ['sync'], overlaps: ['sync'], 'max-seconds': ['sync'], 'keep-current': ['repair'],
-  worktree: ['claim'], branch: ['claim'], holder: ['claim'], token: ['claim'], held: ['claim'], free: ['claim'], all: ['claim'],
+  holds: ['list', 'ready'], forest: ['claim', 'complete'], forests: ['ready'], running: ['ready'], force: ['view', 'set', 'claim'], 'made-at': ['view'], 'made-from': ['view'], apply: ['sync', 'forest'], to: ['forest'], tree: ['forest'], keep: ['forest'], max: ['forest'], pairs: ['forest'], rebuild: ['forest'], overlaps: ['sync'], 'max-seconds': ['sync'], releases: ['sync'], requested: ['add'], 'keep-current': ['repair'],
+  worktree: ['claim'], branch: ['claim', 'external'], holder: ['claim'], token: ['claim'], held: ['claim'], free: ['claim'], all: ['claim'],
   name: ['live'], dir: ['live'], base: ['live'], actor: ['history'], since: ['history'], evidence: ['update'],
-  take: ['publish'], discard: ['publish'], 'no-push': ['publish'], 'allow-public': ['publish'], digest: ['publish'], from: ['live'], 'dry-run': ['live'], verify: ['history'], 'accept-history': ['sync'],
+  take: ['publish'], discard: ['publish'], 'no-push': ['publish'], 'allow-public': ['publish'], digest: ['publish'], from: ['live', 'forest'], 'dry-run': ['live', 'migrate'], verify: ['history'], 'accept-history': ['sync'],
   prs: ['complete'], 'revert-cleared': ['complete'], met: ['accept'], unmet: ['accept'], 'title-covered': ['accept'],
+  requires: ['add', 'set', 'replace-check'], expect: ['replace-check', 'gate', 'group'], text: ['replace-check'], goal: ['group'], producer: ['artifact'],
 };
 
 /** Commands that change the plan, with the position of their one node ID (0: none). Only these take --if-node and --if-graph. */
-const EDITS = { add: 0, set: 1, dep: 2, merge: 0, split: 1, 'move-to-issue': 1, gate: 0, repo: 0, 'import-md': 0, sync: 0, complete: 1, accept: 1, update: 1 };
+const EDITS = { add: 0, set: 1, 'replace-check': 1, dep: 2, merge: 0, split: 1, 'move-to-issue': 1, gate: 0, repo: 0, 'import-md': 0, sync: 0, complete: 1, accept: 1, update: 1, external: 0 };
 
 /** Split argv into positionals and flags; a value flag collects every value given (always a list). */
 export function parseArgv(argv) {
@@ -147,19 +168,34 @@ function selectRows(state, rows, f) {
   return { rows: sorted, holds, lines: sorted.map((n) => [`holds ${holds.get(n.id)}`, ...nodeLine(n)]) };
 }
 
-const showNode = (n, revision) => {
+function showCheck(item, number, nodeId) {
+  const pending = isPendingCheckoff(item);
+  const checked = item.done || pending;
+  const parts = [`  ${number}. [${checked ? 'x' : ' '}] ${item.text}`];
+  if (item.origin !== nodeId) parts.push(`(from ${item.origin})`);
+  if (pending) parts.push('(awaiting acceptance)');
+  if (isStaleCheckoff(item)) parts.push('(criterion changed after worker checkoff)');
+  if (!item.done && item.unmet) parts.push(`(unmet: ${item.unmet})`);
+  if (item.checkoff) parts.push(`(worker checkoff by ${item.checkoff.by}: ${item.checkoff.text})`);
+  const report = otherObservation(item);
+  if ((!item.done || item.checkoff) && report) parts.push(`(reported by ${report.by}: ${report.text})`);
+  return parts.join(' ');
+}
+
+const showNode = (n, revision, outside = []) => {
   const text = [`${n.id}: ${n.title}`, `status ${n.status}${n.blockedReason ? ` (${n.blockedReason})` : ''}, group ${n.group}, kind ${n.kind}, size ${n.size ?? 'unset'}${n.security ? `, security: ${n.securityReason}` : ''}`,
     `depends on: ${n.depends.join(', ') || 'none'}`, n.aliases.length ? `aliases: ${n.aliases.join(', ')}` : '', n.repos.length ? `repos: ${n.repos.join(', ')}` : '', n.paths.length ? `paths: ${n.paths.join(', ')}` : '',
     n.prs.length ? `prs: ${n.prs.join(', ')}` : '', n.issues.length ? `issues: ${n.issues.join(', ')}` : '',
-    ...n.acceptance.map((a, i) => `  ${i + 1}. [${a.done ? 'x' : ' '}] ${a.text}${a.origin !== n.id ? ` (from ${a.origin})` : ''}${!a.done && a.unmet ? ` (unmet: ${a.unmet})` : ''}${!a.done && a.reported ? ` (reported by ${a.reported.by}: ${a.reported.text})` : ''}`), n.notes ? `notes: ${n.notes}` : '',
+    ...n.acceptance.map((item, index) => showCheck(item, index + 1, n.id)), n.notes ? `notes: ${n.notes}` : '',
+    ...outside.flatMap((e) => [`other plan: ${describeRef(e)}`, e.renamed && `  ${e.renamed}`]),
     `revision: ${revision}`].filter(Boolean).join('\n');
-  return ok({ text, data: { ...n, nodeRevision: revision } });
+  return ok({ text, data: { ...n, nodeRevision: revision, ...(outside.length ? { externalDependencies: outside } : {}) } });
 };
 
 /** `show` for an ID that has no file of its own: an alias or a moved node of an imported roadmap, or none. */
-function showFrom({ nodes, plan, revisions }, id) {
+function showFrom({ nodes, plan, revisions }, id, outsideOf) {
   const n = nodes.get(id) ?? (plan.source && [...nodes.values()].find((node) => node.aliases.includes(id)));
-  if (n) return showNode(n, revisions.get(n.id));
+  if (n) return showNode(n, revisions.get(n.id), outsideOf(plan, n));
   const move = plan.source && plan.moves.find((item) => item.id === id || item.aliases?.includes(id));
   return move ? ok({ text: `${move.id} moved to ${move.ref}`, data: move }) : err(`no node ${id}`);
 }
@@ -169,6 +205,7 @@ function repairCommand(ctx, _pos, f) {
   const note = one(f, 'note')?.trim();
   if (f['keep-current'] && !note) return usageErr('repair --keep-current needs --note <why>');
   if (f.note && !f['keep-current']) return usageErr('--note goes with --keep-current');
+  if (ctx.live?.mode === 'primary') return repairPrimary(ctx, f['keep-current'], note);
   return withLock(ctx.dir, () => {
     if (!hasTransaction(ctx.dir)) return ok({ text: 'nothing to repair', data: { files: [], verdict: 'none' } });
     const seen = inspectTransaction(ctx.dir);
@@ -201,7 +238,8 @@ const COMMANDS = {
     const revision = planRevision(state);
     const graph = graphRevision(state);
     return ok({ text: revision, data: { revision, graph }, notes: [`graph ${graph}`] });
-  }),
+  }, loadScheduleSnapshot),
+  migrate: migrateCommand,
   init(ctx, pos, f) {
     const title = one(f, 'title');
     if (!title?.trim()) return usageErr('init needs --title');
@@ -215,31 +253,41 @@ const COMMANDS = {
       return saved.ok ? ok({ text: `started plan "${title.trim()}" in ${ctx.dir}`, data: { dir: ctx.dir, title: title.trim() } }) : saved;
     }, ctx);
   },
-  add: (ctx, [, id], f) => editing(ctx, (s) => addNode(s, {
-    id, title: one(f, 'title'), group: one(f, 'group'), kind: one(f, 'kind'), size: one(f, 'size'), status: one(f, 'status'),
-    security: f.security === true, reason: one(f, 'reason'), repos: csv(f, 'repo'), paths: f.path ?? [], depends: csv(f, 'depends'), accept: f.accept ?? [], notes: one(f, 'notes') ?? '',
-  })),
+  add(ctx, [, id], f) {
+    const requires = newCheckRequirements(f);
+    if (!requires.ok) return requires;
+    return editingSchedule(ctx, (s) => addNode(s, {
+      id, title: one(f, 'title'), group: one(f, 'group'), kind: one(f, 'kind'), size: one(f, 'size'), status: one(f, 'status'),
+      security: f.security === true, reason: one(f, 'reason'), repos: csv(f, 'repo'), paths: f.path ?? [], depends: csv(f, 'depends'), accept: f.accept ?? [], notes: one(f, 'notes') ?? '', requested: one(f, 'requested'), requires: requires.value,
+    }));
+  },
   set(ctx, [, id, ...rest], f) {
     if (rest.length % 2) return usageErr('set takes <ID> then pairs of <field> <value>');
     const pairs = [];
     for (let i = 0; i < rest.length; i += 2) pairs.push([rest[i], rest[i + 1]]);
-    const extra = { pr: f.pr, issue: f.issue, accept: f.accept, check: f.check, uncheck: f.uncheck, note: f.note, force: f.force };
+    const requires = newCheckRequirements(f);
+    if (!requires.ok) return requires;
+    const extra = { pr: f.pr, issue: f.issue, accept: f.accept, check: f.check, uncheck: f.uncheck, note: f.note, force: f.force, requires: requires.value };
     if (!pairs.length && !Object.values(extra).some(Boolean)) return usageErr('set needs a field and value, or --pr, --issue, --accept, --check, --uncheck or --note');
     if (pairs.length && (ctx.live || pairs.some(([k]) => k === 'notes'))) {
       const allowed = needsNode(ctx.guards, id, ctx.live ? 'replacing a value in a live plan' : 'replacing the notes');
       if (!allowed.ok) return allowed;
     }
-    const done = editingNode(ctx, id, (s) => setFields(s, id, pairs, extra));
+    const edit = (state) => setFields(state, id, pairs, extra);
+    const groupChange = pairs.some(([field]) => field === 'group');
+    const done = extra.requires !== undefined || readPlanDoc(ctx.dir)?.forests ? editingSchedule(ctx, edit)
+      : groupChange ? editingScheduleGroup(ctx, id, edit) : editingNode(ctx, id, edit);
     if (!done.ok || !f.pr || !ctx.live) return done;
-    const ended = handInFor(ctx, id);
-    const note = !ended.ok ? ended.error : ended.value ? `this ended the claim of ${ended.value.holder}` : null;
+    const ended = handInFor(ctx, id, f.pr);
+    const note = !ended.ok ? ended.error : ended.value ? ended.value.kept ?? `this ended the claim of ${ended.value.holder}` : null;
     return ok({ ...done.value, notes: note ? [note] : [] });
   },
+  'replace-check': replaceCheckCommand,
   dep(ctx, [, action, id, ...deps]) {
     if (!['add', 'rm'].includes(action)) return usageErr('usage: dep add|rm <ID> <DEP>...');
-    return editing(ctx, (s) => editDeps(s, action, id, deps));
+    return editingSchedule(ctx, (s) => editDeps(s, action, id, deps));
   },
-  merge: (ctx, [, ...ids], f) => editing(ctx, (s) => mergeNodes(s, ids, one(f, 'as'), ctx.now)),
+  merge: (ctx, [, ...ids], f) => editingSchedule(ctx, (s) => mergeNodes(s, ids, one(f, 'as'), ctx.now)),
   split(ctx, [, id], f) {
     const titles = new Map((f['part-title'] ?? []).map((t) => [t.split('=')[0], t.slice(t.indexOf('=') + 1)]));
     const parts = [];
@@ -248,13 +296,14 @@ const COMMANDS = {
       if (!m) return usageErr(`--part must look like NEWID=1,2 (got ${p})`);
       parts.push({ id: m[1], title: titles.get(m[1]), items: m[2].split(',').filter((x) => x.trim()).map(Number) });
     }
-    return editing(ctx, (s) => splitNode(s, id, parts, ctx.now));
+    return editingSchedule(ctx, (s) => splitNode(s, id, parts, ctx.now));
   },
-  'move-to-issue': (ctx, [, id, ref]) => editing(ctx, (s) => moveToIssue(s, id, ref, ctx.now)),
+  'move-to-issue': (ctx, [, id, ref]) => editingSchedule(ctx, (s) => moveToIssue(s, id, ref, ctx.now)),
   sync: syncCommand,
   update: updateCommand,
   claim: claimCommand,
-  live(ctx, [, action], f) {
+  live(ctx, pos, f) {
+    const [, action] = pos;
     if (action === 'list') {
       const plans = readRegistry(ctx.env);
       if (!plans.ok) return plans;
@@ -262,7 +311,14 @@ const COMMANDS = {
       return ok({ text: rows.length ? pad(rows.map(Object.values)) : 'no live plans', data: rows });
     }
     if (action === 'adopt') return adoptCommand(ctx, f);
-    if (action !== 'init') return usageErr('usage: live init --plan <dir> --name <name> --dir <new folder> --base <branch> | live list | live adopt --from <folder> --dry-run');
+    if (action === 'register-primary') {
+      if (f.name?.length !== 1 || pos.length !== 2 || Object.keys(f).some((flag) => !['as', 'name', 'plan', 'json'].includes(flag))) {
+        return usageErr('usage: live register-primary --plan <primary plan folder> --name <existing name>');
+      }
+      const registered = registerPrimary(ctx, one(f, 'name'));
+      return registered.ok ? ok({ text: `the live plan @${registered.value.name} is registered in the primary checkout at ${registered.value.plan}`, data: registered.value }) : registered;
+    }
+    if (action !== 'init') return usageErr('usage: live init --plan <dir> --name <name> --dir <new folder> --base <branch> | live list | live adopt --from <folder> --dry-run | live register-primary --plan <primary plan folder> --name <existing name>');
     const made = initLive(ctx, ctx.dir, { name: one(f, 'name'), dir: one(f, 'dir'), base: one(f, 'base') });
     if (!made.ok) return made;
     return ok({ text: `the live plan is @${made.value.name}, in ${made.value.plan}, from ${made.value.base} at ${made.value.commit.slice(0, 12)}. Never commit, check out or reset in that folder`, data: made.value, notes: ['Git now has the setting extensions.worktreeConfig in this repository, because the live copy holds only a part of the files; the README says how to undo it'] });
@@ -274,13 +330,16 @@ const COMMANDS = {
     if (f.since && Number.isNaN(Date.parse(one(f, 'since')))) return usageErr('--since needs an ISO time');
     const read = readHistory(ctx.dir, { id, actor: one(f, 'actor'), since: f.since && new Date(one(f, 'since')).toISOString() });
     const { lines, unreadable } = read.value;
-    const text = lines.map((l) => `${l.at}  ${l.actor}  ${l.command}  ${l.nodes.map((n) => `${n.id}: ${n.fields.join(', ')}`).join('; ')}${l.plan ? `  plan: ${l.plan.join(', ')}` : ''}`);
+    const text = lines.map((l) => `${l.at}  ${l.actor}  ${l.command}  ${l.nodes.map((n) => `${n.id}: ${n.fields.join(', ')}`).join('; ')}${l.plan ? `  plan: ${l.plan.join(', ')}` : ''}${l.replaced ? `  kept over a newer version on main: ${l.replaced.join(', ')}` : ''}`);
     const open = unpublished(ctx);
-    return ok({ text: text.join('\n') || 'no edits yet', data: lines, notes: [...(unreadable ? [`${unreadable} line(s) of the history cannot be read`] : []), ...(open.ok ? [`${open.value} plan file(s) are not in a published batch yet`] : [])] });
+    return ok({ text: text.join('\n') || 'no edits yet', data: lines, notes: [...(unreadable ? [`${unreadable} line(s) of the history cannot be read`] : []), ...(open.ok ? [`${open.value} plan file(s) are ${ctx.live.mode === 'primary' ? 'different from the primary checkout’s HEAD' : 'not in a published batch yet'}`] : [])] });
   },
   complete: completeCommand,
   accept: acceptCommand,
-  gate(ctx, [, action, id], f) {
+  gate(ctx, pos, f) {
+    const [, action, id] = pos;
+    if (action === 'set') return descriptionCommand(ctx, pos, f);
+    if (f.expect) return usageErr('--expect is supported by gate set');
     if (action === 'show') return reading(ctx, ({ plan }) => {
       const gate = plan.gates.find((item) => item.id === id);
       if (!gate) return err(`no gate ${id}`);
@@ -290,12 +349,18 @@ const COMMANDS = {
         ...(gate.acceptance ?? []).map((item) => `- [${item.done ? 'x' : ' '}] ${item.text}`)];
       return ok({ text: lines.join('\n'), data: gate });
     });
-    if (!['add', 'open', 'close'].includes(action)) return usageErr('usage: gate add|show|open|close <ID>');
-    return editing(ctx, (s) => editGate(s, action, id, { title: one(f, 'title'), groups: f.group, nodes: f.node }, ctx.now));
+    if (!['add', 'open', 'close'].includes(action)) return usageErr('usage: gate add|show|open|close|set <ID>');
+    return editingSchedule(ctx, (s) => editGate(s, action, id, { title: one(f, 'title'), groups: f.group, nodes: f.node }, ctx.now,
+      action === 'close' ? (state) => scheduleWithLinks(ctx, state) : undefined));
   },
+  group: groupCommand,
+  artifact: artifactCommand,
+  external: externalCommand,
   show(ctx, [, id]) {
+    const outsideOf = (plan, n) => [...resolveExternal(ctx, plan, [n]).info.values()];
     const own = readOneNode(ctx, id);
-    const shown = own ? showNode(own.node, own.revision) : reading(ctx, (state) => showFrom(state, id));
+    // A dependency with a colon may name another plan, and only the whole plan says so.
+    const shown = own && !own.node.depends.some((d) => d.includes(':')) ? showNode(own.node, own.revision) : reading(ctx, (state) => showFrom(state, id, outsideOf), loadScheduleSnapshot);
     if (!shown.ok || !ctx.live) return shown;
     const held = onClaims(ctx, (db) => ok(activeClaim(db, id) ?? null));
     if (!held.ok) return ok({ ...shown.value, notes: [held.error] });
@@ -308,13 +373,31 @@ const COMMANDS = {
     const want = (k, v) => !f[k] || f[k].includes(v);
     const matching = [...state.nodes.values()].filter((n) => want('status', n.status) && want('group', n.group) && want('kind', n.kind) && (!f.security || n.security)).sort((a, b) => idCompare(a.id, b.id));
     const { rows, holds, lines } = selectRows(state, matching, f);
-    return ok({ text: rows.length ? pad(lines) : 'no matching nodes', data: rows.map((n) => ({ ...n, nodeRevision: state.revisions.get(n.id), ...(holds ? { holds: holds.get(n.id) } : {}) })), notes: repoNotes(state, f) });
+    const outside = externalRefs(state.plan, rows).length ? resolveExternal(ctx, state.plan, rows) : null;
+    const others = (n) => (outside ? n.depends.filter((d) => outside.info.has(d)).map((d) => outside.info.get(d)) : []);
+    rows.forEach((n, i) => { if (others(n).length) lines[i][lines[i].length - 1] += `  [needs ${others(n).map(describeRef).join('; ')}]`; });
+    const data = rows.map((n) => ({ ...n, nodeRevision: state.revisions.get(n.id), ...(holds ? { holds: holds.get(n.id) } : {}), ...(others(n).length ? { externalDependencies: others(n) } : {}) }));
+    return ok({ text: rows.length ? pad(lines) : 'no matching nodes', data, notes: [...repoNotes(state, f), ...(outside?.notes ?? [])] });
   }),
   ready: (ctx, _pos, f) => reading(ctx, (state) => {
+    if (f.forests) return readyForests(ctx, state, csv(f, 'running'), { repos: f.repo ?? [] });
+    if (f.running) return usageErr('--running goes with --forests');
     const ready = readyWithFacts(ctx, state);
     if (!ready.ok) return ready;
     const { rows, lines } = selectRows(state, ready.value.rows, f);
-    return ok({ text: rows.length ? pad(lines) : 'nothing is ready', data: rows.map((n) => n.id), notes: [...repoNotes(state, f), ...ready.value.notes] });
+    const marked = lines.map((line, i) => (rows[i].forest ? [...line, `forest ${rows[i].forest}`] : line));
+    return ok({ text: rows.length ? pad(marked) : 'nothing is ready', data: rows.map((n) => n.id), notes: [...repoNotes(state, f), ...ready.value.notes] });
+  }, loadScheduleSnapshot),
+  status: (ctx) => reading(ctx, (state) => {
+    const found = known(ctx, state);
+    if (!found.ok) return found;
+    const data = planStatus(state, found.value.facts);
+    const { repos } = found.value;
+    const notes = [...repos.found].map(([key, name]) => {
+      const at = found.value.facts.repos[key]?.fetchedAt;
+      return at ? `${name} as GitHub showed it at ${at}` : `nothing is known about ${name}; run sync --releases`;
+    });
+    return ok({ text: formatStatus(data, pad), data, notes });
   }),
   repo(ctx, [, action, ...names]) {
     if (action === 'show') return reading(ctx, (state) => {
@@ -323,8 +406,13 @@ const COMMANDS = {
       return ok({ text: data.repositories.length ? pad(data.repositories.map(line)) : 'no repositories', data });
     });
     if (!['alias', 'rm'].includes(action) || !names.length) return usageErr('usage: repo show | repo alias <repository> [<name>...] | repo rm <name>...');
-    return editing(ctx, (s) => (action === 'alias' ? addRepoAliases(s, names[0], names.slice(1)) : removeRepoAliases(s, names)));
+    return editingSchedule(ctx, (s) => {
+      const made = action === 'alias' ? addRepoAliases(s, names[0], names.slice(1)) : removeRepoAliases(s, names);
+      if (made.ok) renameForestRepos(s);
+      return made;
+    });
   },
+  forest: forestCommand,
   oversplit: (ctx) => reading(ctx, (state) => {
     const canMerge = (ids) => mergeNodes(cloneState(state), ids, chainRoot(state.nodes, ids), ctx.now).ok;
     const chains = oversplitChains(state.nodes, canMerge);
@@ -336,7 +424,9 @@ const COMMANDS = {
     return ok({ text, data: { proposals } });
   }),
   check: (ctx, _pos, f) => reading(ctx, (state) => {
-    const findings = checkPlan(state);
+    const policy = state.plan.forests && readPolicy(ctx.dir, state.plan);
+    if (policy && !policy.ok) return policy;
+    const findings = [...checkPlan(state, policy ? forestConfig(policy.value) : undefined), ...externalFindings(ctx, state.plan, state.nodes)].sort((a, b) => (a.level === b.level ? 0 : a.level === 'error' ? -1 : 1));
     const errors = findings.filter((x) => x.level === 'error').length;
     const failed = errors > 0 || (f.strict === true && findings.length > 0);
     return ok({ text: formatFindings(findings, state.nodes.length), data: { ok: !failed, errors, warnings: findings.length - errors, findings }, code: failed ? 1 : 0 });
@@ -344,24 +434,26 @@ const COMMANDS = {
   repair: repairCommand,
   render: (ctx, _pos, f) => readingLocked(ctx, ({ plan, nodes }) => {
     if (ctx.live && !f.out) return usageErr('render needs --out <folder> here, because the live plan holds only the plan itself');
-    const out = path.resolve(one(f, 'out') ?? path.join(ctx.dir, 'render'));
-    const files = renderPlan(plan, [...nodes.values()]);
+    const out = path.resolve(ctx.cwd, one(f, 'out') ?? path.join(ctx.dir, 'render'));
+    const outside = resolveExternal(ctx, plan, nodes.values());
+    const files = renderPlan(plan, [...nodes.values()], [...outside.info.values()]);
     const saved = commitChanges(Object.entries(files).map(([name, content]) => ({ file: path.join(out, name), content })), ctx.io);
     return saved.ok ? ok({ text: `rendered ${Object.keys(files).join(', ')} to ${out}`, data: { out, files: Object.keys(files) } }) : saved;
   }),
   view(ctx, _pos, f) {
     if (!one(f, 'out')) return usageErr('view needs --out <file.html>');
-    const target = checkTarget(path.resolve(one(f, 'out')), { force: f.force === true });
+    const target = checkTarget(path.resolve(ctx.cwd, one(f, 'out')), { force: f.force === true });
     if (!target.ok) return target;
     return readingLocked(ctx, (state) => {
-      const model = buildModel(state, { madeAt: one(f, 'made-at'), madeFrom: one(f, 'made-from') });
+      const outside = resolveExternal(ctx, state.plan, state.nodes.values());
+      const model = buildModel(state, { madeAt: one(f, 'made-at'), madeFrom: one(f, 'made-from') }, outside);
       const page = viewPage(model);
       if (!page.ok) return page;
       const saved = commitChanges([{ file: target.value, content: page.value }], ctx.io);
       if (!saved.ok) return saved;
       const text = `wrote ${model.items.length} item(s) to ${target.value}; the page contains the plan's whole text, so share it only with people who may read the plan`;
       return ok({ text, data: { out: target.value, items: model.items.length, notices: model.notices }, notes: model.notices });
-    });
+    }, loadScheduleSnapshot);
   },
   'import-md'(ctx, [, file], flags) {
     if (!file) return usageErr('import-md needs the path of a plan Markdown file');
@@ -404,6 +496,8 @@ const COMMANDS = {
       }
       const check = checkPlan({ plan: after.plan, nodes: [...after.nodes.values()], problems: [] }).filter((x) => x.level === 'error');
       if (check.length) return err(`the imported plan is not valid: ${check[0].message}; nothing was imported`);
+      const cycle = scheduleEditProblem(ctx, before.value, after);
+      if (cycle) return err(`the imported plan is not valid: ${cycle.message}; nothing was imported`);
       logRevision(after, ctx.now, 'import-md', `imported ${parsed.value.nodes.length} node(s) from ${path.basename(file)}`);
       const saved = saveAndReport(ctx, before.value, after, ok({ text: '' }));
       const n = parsed.value.nodes.length;
@@ -456,7 +550,7 @@ export function run(argv, opts = {}) {
   }
   const guarding = flags['if-node'] ? 'if-node' : flags['if-graph'] ? 'if-graph' : null;
   if (guarding && !(cmd in EDITS)) return usageErr(`--${guarding} is not supported by ${cmd}`);
-  const target = cmd === 'update' ? place.claimed.claim.node : EDITS[cmd] ? pos[EDITS[cmd]] : undefined;
+  const target = cmd === 'update' ? pos[1] ?? one(flags, 'node') ?? place.claimed.claim.node : EDITS[cmd] ? pos[EDITS[cmd]] : undefined;
   const guards = parseGuards({ node: flags['if-node'], graph: flags['if-graph'] }, target);
   if (!guards.ok) return guards;
   const repairs = [];
@@ -467,14 +561,22 @@ export function run(argv, opts = {}) {
   };
   if (place.live) ctx.onSaved = (change) => recordEdit(ctx, right.name, change);
   if (place.noWrites) repairs.push(place.noWrites.error);
-  const written = ['render', 'view'].includes(cmd) && one(flags, 'out');
-  if (written && !role.value.isRoot && isInLive(env, path.resolve(cwd, written))) return notAllowed('the live plan folder holds only the plan; name another place with --out');
+  if (place.noWrites || isPrimary(place.copyOf)) ctx.keepTransaction = true;
+  if (!place.noWrites && (place.live || (place.copyOf && !isPrimary(place.copyOf)))) {
+    ctx.revalidatePlace = () => revalidatePlace(env, place);
+  }
+  const defaultRender = cmd === 'render' && !place.live ? path.join(place.dir, 'render') : undefined;
+  const written = (['render', 'view'].includes(cmd) || (cmd === 'forest' && pos[1] === 'off')) && (one(flags, 'out') ?? defaultRender);
+  if (written && isInLive(env, path.resolve(cwd, written), { primaryOnly: role.value.isRoot })) {
+    return notAllowed('the live plan folder holds only the plan; name another place with --out');
+  }
   if (place.copyOf) repairs.push(`this is a branch's own copy; the live plan is @${place.copyOf.name} at ${place.copyOf.plan}`);
-  if (['add', 'set', 'show', 'move-to-issue', 'split', 'dep', 'complete', 'accept'].includes(cmd) && !pos[1]) return usageErr(`${cmd} needs a node ID`);
-  const numbered = Object.keys(flags).find((name) => Object.hasOwn(VALUE_FLAGS, name) && VALUE_FLAGS[name] !== 'plain');
+  if (['add', 'set', 'replace-check', 'show', 'move-to-issue', 'split', 'dep', 'accept'].includes(cmd) && !pos[1]) return usageErr(`${cmd} needs a node ID`);
+  // `forest` edits are guarded by --if-revision, which covers every item number.
+  const numbered = cmd !== 'forest' && Object.keys(flags).find((name) => Object.hasOwn(VALUE_FLAGS, name) && VALUE_FLAGS[name] !== 'plain');
   if (numbered && target === undefined) return usageErr(`--${numbered} is not supported by ${cmd}`);
-  if (numbered) {
-    const allowed = needsNode(ctx.guards, target, `--${numbered} names items by their number, so ${cmd}`);
+  if (numbered || cmd === 'replace-check') {
+    const allowed = needsNode(ctx.guards, target, numbered ? `--${numbered} names items by their number, so ${cmd}` : 'replace-check');
     if (!allowed.ok) return allowed;
   }
   if (['complete', 'accept'].includes(cmd) && pos.length > 2) return usageErr(`${cmd} takes one node ID`);

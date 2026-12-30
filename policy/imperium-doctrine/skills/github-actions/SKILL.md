@@ -87,15 +87,15 @@ For affected-only PR jobs, fast-fail ordering, sccache and nextest, the `push: t
 
 ### Trace a docs-only PR
 
-The [Doctrine Docs workflow](../../.github/workflows/docs.yml) admits `pull_request` actions `opened`, `synchronize`, `reopened` and `edited` without base or path filters. The jobs inherit `contents: read`. For a `synchronize` that changes only `guides/validation.md` into `release/0.19.0`, the event triggers the workflow before job scope is determined.
+The [Doctrine Docs workflow](../../.github/workflows/docs.yml) admits `pull_request` actions `opened`, `synchronize`, `reopened` and `edited` with no path filter, and ignores a `release/**` base. A `synchronize` that changes only `guides/validation.md` into `release/0.19.0` therefore starts no run, so no job or `gate` result is expected there. Retargeting that PR to the default branch sends `edited` with the new base, which triggers the workflow. The jobs inherit `contents: read`.
 
 | Jobs | Needs | Runner selection |
 | --- | --- | --- |
-| `scope`, `docs`, `tools-pin`, `ratio` | None | Ubuntu in both scopes |
-| `xhost` | `scope` | Linux for the release-branch PR. Linux, Windows and macOS after a retarget to the default branch. |
-| `gate` | `scope`, `docs`, `tools-pin`, `xhost`, `ratio` | Ubuntu in both scopes. Evaluates completed needs even when an upstream job fails or is skipped. |
+| `scope`, `docs`, `tools-pin`, `ratio` | None | Ubuntu |
+| `xhost` | `scope` | Linux, Windows and macOS |
+| `gate` | `scope`, `docs`, `tools-pin`, `xhost`, `ratio` | Ubuntu. Evaluates completed needs even when an upstream job fails or is skipped. |
 
-For the docs edit, `scope` reads the event and base and sets the cheap OS list. Only `xhost` consumes it as a matrix. The [gate](../../.github/ci-scope.mjs) reads the job results. If `tools-pin` is missing, it reports `tools-pin: missing` and fails. A `closed` event is outside the declared triggers and provides no run evidence.
+For the retargeted docs edit, `scope` reads the event and base and sets the full OS list. Only `xhost` consumes it as a matrix. The [gate](../../.github/ci-scope.mjs) reads the job results. If `tools-pin` is missing, it reports `tools-pin: missing` and fails. A `closed` event is outside the declared triggers and provides no run evidence.
 
 ### Verify action and workflow pins
 
