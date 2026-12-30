@@ -19,6 +19,7 @@ use imperium_config::{HarnessMode, HarnessSettings, MemorySettings, MemoryWrite,
 use imperium_engine::ratio::{
     AuthoredConfig, Harness, HarnessTurn, HarnessWatch, Keys, MemoryJournal, Program, compile,
 };
+use imperium_engine::requests::{book_path, read, record};
 use imperium_engine::{
     LaunchFuture, LoopGuardConfig, Session, SessionConfig, SessionLauncher, SessionMemory,
     SessionOptions,
@@ -92,6 +93,10 @@ const CANDIDATES: [&str; 5] = [
 /// Offered only in a turn a user client offered it to, which no turn here is. `run_workflow`
 /// (tests/run_workflow.rs) covers its offering; no test yet puts a permission rule on its calls.
 const OF_AN_OFFERED_TURN: [&str; 1] = ["run_workflow"];
+
+/// Offered only while a request of the user's is there to settle, which the turns here are not,
+/// but in `the_rules_decide_request_update`.
+const OF_A_REQUEST: [&str; 1] = ["request_update"];
 
 /// The loader tools, offered with `harness.tool_loading` on.
 const LOADERS: [&str; 2] = ["tool_search", "call_tool"];
@@ -272,12 +277,15 @@ struct Case {
     answer: PermissionDecision,
     /// Whether the session can start sessions.
     launches: bool,
+    /// Whether two requests of an earlier message are open (`r1`, `r2`).
+    open_requests: bool,
 }
 
 impl Case {
     fn new(mode: PermissionMode, calls: Vec<(&'static str, Value)>) -> Case {
         Case {
             launches: true,
+            open_requests: false,
             mode,
             rules: Vec::new(),
             change: no_change(),
@@ -304,6 +312,8 @@ struct Seen {
     offered: BTreeSet<String>,
     sent: usize,
     wrote: bool,
+    /// The state of each of the user's requests after the first turn.
+    requests: Vec<String>,
 }
 
 impl Seen {
@@ -467,6 +477,81 @@ async fn run(mut case: Case) -> Seen {
     run_with(case, program).await
 }
 
+fn session_memory(data: &Path, policy: WritePolicy) -> SessionMemory {
+    SessionMemory {
+        embedder: None,
+        store: Store::new(data),
+        settings: MemorySettings {
+            write: MemoryWrite {
+                global: policy,
+                ..MemoryWrite::default()
+            },
+            ..MemorySettings::default()
+        },
+        environment: None,
+    }
+}
+
+fn harness_settings(loading: bool) -> HarnessSettings {
+    HarnessSettings {
+        dereference: HarnessMode::Off,
+        hints: HarnessMode::Off,
+        state: HarnessMode::On,
+        clarify: HarnessMode::On,
+        task_scope: HarnessMode::On,
+        code_mode: HarnessMode::On,
+        peer_board: 1,
+        tool_loading: if loading {
+            HarnessMode::On
+        } else {
+            HarnessMode::Off
+        },
+        ..HarnessSettings::default()
+    }
+}
+
+async fn observe_turn(session: &Session, open_requests: bool, answer: PermissionDecision) -> Seen {
+    let mut events = session.subscribe();
+    if open_requests {
+        // Only a typed turn offers the user's open requests to the root agent.
+        session.send_typed("go".into()).unwrap();
+    } else {
+        session.send("go".into()).unwrap();
+    }
+    let mut seen = Seen::default();
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(30), events.recv())
+            .await
+            .unwrap_or_else(|_| panic!("no event within 30 s: {seen:?}"))
+            .unwrap();
+        if event.agent_id != ROOT_AGENT {
+            continue;
+        }
+        match event.event {
+            SessionEvent::PermissionRequested {
+                request_id,
+                tool,
+                summary,
+                ..
+            } => {
+                seen.asked.push((tool, summary));
+                session.respond(request_id, answer.clone()).unwrap();
+            }
+            SessionEvent::ToolStarted { tool, .. } => seen.started.push(tool),
+            SessionEvent::ToolFinished {
+                tool, ok, output, ..
+            } => seen.finished.push((tool.unwrap_or_default(), ok, output)),
+            SessionEvent::TurnCompleted { .. } => break,
+            SessionEvent::TurnFailed { message, .. } => {
+                panic!("the turn failed: {message}\n{seen:?}")
+            }
+            _ => {}
+        }
+    }
+    session.stop();
+    seen
+}
+
 /// Runs the case's turn, with `program` as the session's harness. The model makes the case's calls.
 async fn run_with(case: Case, program: Option<Program>) -> Seen {
     let project = tempfile::tempdir().unwrap();
@@ -489,23 +574,18 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
         sent: Arc::clone(&sent),
     });
     let watch = Arc::new(Watch::default());
+    let book = book_path(&data.path().join("journal.jsonl"));
+    if case.open_requests {
+        // Two, so the turn's end answers neither by itself.
+        let words = ["Tidy up", "Write it down"].map(|words| (words.to_owned(), None));
+        record(&book, "an earlier message", words.into()).unwrap();
+    }
     let session = Session::spawn_with(
         SessionConfig {
             model: Some(crate::common::openai_model("m", url)),
             tools: vec![server as Arc<dyn ToolProvider>],
             extensions: extensions(config.path(), &root),
-            memory: Some(SessionMemory {
-                embedder: None,
-                store: Store::new(data.path()),
-                settings: MemorySettings {
-                    write: MemoryWrite {
-                        global: case.memory,
-                        ..MemoryWrite::default()
-                    },
-                    ..MemorySettings::default()
-                },
-                environment: None,
-            }),
+            memory: Some(session_memory(data.path(), case.memory)),
             context: Some(Arc::new(ContextIndex::new(
                 vec![Pack::load(pack.path()).unwrap()],
                 &root,
@@ -515,21 +595,7 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
                 .then(|| Arc::new(Launcher) as Arc<dyn SessionLauncher>),
             max_steps: 0,
             loop_guard: LoopGuardConfig::off(),
-            harness: HarnessSettings {
-                dereference: HarnessMode::Off,
-                hints: HarnessMode::Off,
-                state: HarnessMode::On,
-                clarify: HarnessMode::On,
-                task_scope: HarnessMode::On,
-                code_mode: HarnessMode::On,
-                peer_board: 1,
-                tool_loading: if case.loading {
-                    HarnessMode::On
-                } else {
-                    HarnessMode::Off
-                },
-                ..HarnessSettings::default()
-            },
+            harness: harness_settings(case.loading),
             ..crate::common::session_config(
                 "rules".into(),
                 workspace,
@@ -548,42 +614,11 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
         },
     )
     .unwrap();
-    let mut events = session.subscribe();
-    session.send("go".into()).unwrap();
-    let mut seen = Seen::default();
-    loop {
-        let event = tokio::time::timeout(Duration::from_secs(30), events.recv())
-            .await
-            .unwrap_or_else(|_| panic!("no event within 30 s: {seen:?}"))
-            .unwrap();
-        if event.agent_id != ROOT_AGENT {
-            continue;
-        }
-        match event.event {
-            SessionEvent::PermissionRequested {
-                request_id,
-                tool,
-                summary,
-                ..
-            } => {
-                seen.asked.push((tool, summary));
-                session.respond(request_id, case.answer.clone()).unwrap();
-            }
-            SessionEvent::ToolStarted { tool, .. } => seen.started.push(tool),
-            SessionEvent::ToolFinished {
-                tool, ok, output, ..
-            } => seen.finished.push((tool.unwrap_or_default(), ok, output)),
-            SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message, .. } => {
-                panic!("the turn failed: {message}\n{seen:?}")
-            }
-            _ => {}
-        }
-    }
-    session.stop();
+    let mut seen = observe_turn(&session, case.open_requests, case.answer).await;
     seen.reply = lock(&watch.0).concat();
     seen.sent = sent.load(Ordering::SeqCst);
     seen.wrote = root.join("a.txt").exists();
+    seen.requests = read(&book).into_iter().map(|r| r.state).collect();
     seen.offered = lock(&bodies)
         .first()
         .and_then(|body| body["tools"].as_array().cloned())
@@ -634,6 +669,7 @@ async fn every_tool_of_the_agents_own_is_listed_here() {
         .chain(OF_A_RUN)
         .chain(CANDIDATES)
         .chain(OF_AN_OFFERED_TURN)
+        .chain(OF_A_REQUEST)
         .collect();
     let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src/agent")];
     let mut defined = 0;
@@ -669,6 +705,33 @@ async fn every_tool_of_the_agents_own_is_listed_here() {
         defined >= listed.len() - CANDIDATES.len(),
         "only {defined} specs were found"
     );
+}
+
+/// `request_update` is offered only over an open request, and the rules decide its calls too: a
+/// deny rule refuses one, an ask rule asks first, and without either it settles the request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_rules_decide_request_update() {
+    let tool = OF_A_REQUEST[0];
+    for rule in [None, Some(RuleAction::Deny), Some(RuleAction::Ask)] {
+        let call = json!({"id": "r1", "state": "done", "note": "tidied"});
+        let mut case = Case::new(PermissionMode::Default, vec![(tool, call)]);
+        case.open_requests = true;
+        case.rules = rule.map_or_else(Vec::new, |action| on_each(action, &[tool]));
+        let seen = run(case).await;
+        assert!(seen.offered.contains(tool), "{rule:?}: {seen:?}");
+        let (_, ok, output) = seen.of(tool);
+        assert_eq!(*ok, rule.is_none(), "{rule:?}: {output}");
+        let asked = usize::from(rule == Some(RuleAction::Ask));
+        assert_eq!(seen.questions(tool).len(), asked, "{rule:?}: {seen:?}");
+        let first = if rule.is_none() { "done" } else { "new" };
+        assert_eq!(seen.requests, [first, "new"], "{rule:?}");
+        if rule == Some(RuleAction::Deny) {
+            assert!(
+                output.contains("A permission rule denies this action"),
+                "{output}"
+            );
+        }
+    }
 }
 
 /// A deny rule added during a turn refuses the next call of each of the agent's own tools, for the

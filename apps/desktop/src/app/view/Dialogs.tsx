@@ -4,6 +4,7 @@
 import { useEffect } from "react";
 
 import { sessionTitle } from "@imperium/client";
+import { focusHomeWhenLost } from "@imperium/ui";
 
 import { isAttachedDaemon, userCaller, wideningCaller } from "../../daemon/userCall";
 import { environmentById } from "../../environments/byId";
@@ -103,7 +104,7 @@ export function SessionDialogs({ app }: DialogsProps) {
       )}
       {/* Tips point at features in use, so none shows over a window whose daemon is away (F-13). */}
       {!touring && !isDetached && client && <FirstUseTips settings={settings} changeSettings={changeSettings} />}
-      {touring && <Tour client={state.client} hold={approvalsWaiting && tourAuto} onEnd={endTour} />}
+      {touring && <Tour client={state.client} firstRun={tourAuto} hold={approvalsWaiting && tourAuto} onEnd={endTour} />}
       <MoveDialog app={app} />
       <SharingDialogs app={app} />
       {state.client && state.client.daemon?.server !== true && deleting && sessions[deleting] && (
@@ -178,7 +179,7 @@ export function ModelDialogs({ app }: DialogsProps) {
 export function EnvironmentDialog({ app }: DialogsProps) {
   const { client } = app.state;
   const { environments, setEnvironments, setEnvId } = app.state.envs;
-  const { envWindow, setEnvWindow } = app.state.overlays;
+  const { envWindow, setEnvWindow, setSettingsRequest, setShowSettings } = app.state.overlays;
   const { replaceEnvironment, showEnvironment } = app.workspace;
   if (!envWindow || !(envWindow.id === null || environments.some((env) => env.id === envWindow.id))) return null;
   return (
@@ -199,8 +200,17 @@ export function EnvironmentDialog({ app }: DialogsProps) {
         setEnvironments((all) => all.filter((env) => env.id !== id));
         setEnvId((current) => (current === id ? null : current));
       }}
-      onClose={() => setEnvWindow(null)}
+      onClose={() => {
+        setEnvWindow(null);
+        // A resize can fold Projects while the dialog is open. Its menu button is still
+        // mounted but cannot take focus, so recover on the next frame if focus was lost.
+        focusHomeWhenLost(0);
+      }}
       onOpenSession={app.actions.selectSession}
+      onOpenSettings={() => {
+        setSettingsRequest({ section: "config:agents" });
+        setShowSettings(true);
+      }}
     />
   );
 }

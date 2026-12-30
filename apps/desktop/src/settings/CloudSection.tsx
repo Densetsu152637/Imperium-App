@@ -1,5 +1,5 @@
 // Settings → Imperium Cloud: the account, its balance and spend, the cloud and local caps, the
-// data policy, top-up, the low-balance alert and the security notices.
+// data policy, the account portal, the low-balance alert and the security notices.
 
 import { useCallback, useEffect, useState } from "react";
 
@@ -32,13 +32,13 @@ export function CloudAccountRows({ values }: { values: Map<string, AccountValue>
       {text("gap") && <Notice tone="info">{text("gap")}</Notice>}
       {text("balance") && <Row label="Balance">{text("balance")}</Row>}
       {SPEND.map(([name, label]) => text(name) && <Row key={name} label={`Spent: ${label.toLowerCase()}`}>{text(name)}</Row>)}
-      {CLOUD_CAPS.map(([name, label]) => text(name) && <Row key={name} label={`Cloud cap: ${label.toLowerCase()}`} description="Changed in the web portal.">{text(name)}</Row>)}
-      {text("data_policy") && <Row label="Data policy" description="Chosen in the web portal.">{text("data_policy")?.replaceAll("_", " ")}</Row>}
+      {CLOUD_CAPS.map(([name, label]) => text(name) && <Row key={name} label={`Cloud cap: ${label.toLowerCase()}`}>{text(name)}</Row>)}
+      {text("data_policy") && <Row label="Data policy">{text("data_policy")?.replaceAll("_", " ")}</Row>}
     </>
   );
 }
 
-export function CloudSection({ client, saveOn }: { client: DaemonClient; saveOn?: DaemonClient }) {
+export function CloudSection({ client, saveOn, onDevices }: { client: DaemonClient; saveOn?: DaemonClient; onDevices?: () => void }) {
   const [status, setStatus] = useState<CloudStatusResult | null>(null);
   const [view, setView] = useState<CloudUsageResult | null>(null);
   const [drafts, setDrafts] = useState<Record<CapKey, string> | null>(null);
@@ -73,7 +73,7 @@ export function CloudSection({ client, saveOn }: { client: DaemonClient; saveOn?
       if (micro === undefined) return setError(`${label}: enter an amount of zero or more, or leave it empty.`);
       next[key] = micro;
     }
-    if (raisesCap(status.limits, next) && !(await confirm({ title: "Raise the spending cap?", body: "Imperium will be allowed to spend more of your Imperium Cloud balance.", confirmLabel: "Raise" }))) return;
+    if (raisesCap(status.limits, next) && !(await confirm({ title: "Raise the spending cap?", body: "Imperium will be allowed to spend more of your Imperium Cloud inference balance.", confirmLabel: "Raise" }))) return;
     try {
       await wideningCaller(saveOn ?? client).call<CloudSetLimitsResult>("cloud.set_limits", next);
       await load();
@@ -82,11 +82,11 @@ export function CloudSection({ client, saveOn }: { client: DaemonClient; saveOn?
     }
   };
 
-  const topUp = async () => {
+  const openPortal = async () => {
     setError(null);
     try {
-      const result = await wideningCaller(saveOn ?? client).call<CloudOpenTopUpResult>("cloud.open_top_up", { page: "top_up" });
-      setInfo(result.opened ? null : `Open this page to add credit: ${result.url}`);
+      const result = await wideningCaller(saveOn ?? client).call<CloudOpenTopUpResult>("cloud.open_top_up", { page: "account" });
+      setInfo(result.opened ? null : `Open this page in your browser: ${result.url}`);
     } catch (failed) {
       setError(message(failed));
     }
@@ -103,16 +103,20 @@ export function CloudSection({ client, saveOn }: { client: DaemonClient; saveOn?
       {question}
       {error && <Notice tone="danger">{error}</Notice>}
       {info && <Notice tone="info">{info}</Notice>}
-      <Row label="Account" description={status.key_hint ?? undefined}>
-        {status.signed_in ? (status.account?.email ?? "Signed in") : "Not signed in"}
-      </Row>
-      <CloudSignInRow caller={wideningCaller(saveOn ?? client)} signedIn={status.signed_in} onChange={load} />
-      <CloudAccountRows values={values} />
-      {status.signed_in && (
-        <Row label="Add credit" description="Payment happens only on the web portal.">
-          <button type="button" onClick={() => void topUp()}>Top up</button>
-        </Row>
+      {!status.signed_in && status.revocation_pending && <Notice tone="info">Signed out here. The key is revoked when the gateway can be reached.</Notice>}
+      {status.signed_in ? (
+        <>
+          <Row label="Account" description={status.key_hint ?? undefined}>
+            {status.account?.email ?? "Signed in"}
+          </Row>
+          {status.account && <Row label="Signed in with">{status.account.provider}</Row>}
+        </>
+      ) : (
+        <CloudSignInRow caller={wideningCaller(saveOn ?? client)} signedIn={false} available={status.available} onChange={load} />
       )}
+      <h3 className="settings-subhead">Hosted model inference</h3>
+      <p>The balance, spending caps and alerts here apply to inference only. Hosting is separate.</p>
+      <CloudAccountRows values={values} />
       {drafts && (
         <section className="settings-section" aria-label="Local caps">
           <h3 className="settings-subhead">Local caps ({symbol})</h3>
@@ -130,6 +134,19 @@ export function CloudSection({ client, saveOn }: { client: DaemonClient; saveOn?
       {status.notices.map((notice) => (
         <Notice key={notice.id} tone="info">{notice.message}</Notice>
       ))}
+      {status.signed_in && (
+        <>
+          {onDevices && (
+            <Row label="Devices" description="Your computers and phones.">
+              <button type="button" onClick={onDevices}>Open Devices</button>
+            </Row>
+          )}
+          <Row label="Manage account" description="Open the account dashboard in your browser.">
+            <button type="button" onClick={() => void openPortal()}>Manage account</button>
+          </Row>
+          <CloudSignInRow caller={wideningCaller(saveOn ?? client)} signedIn onChange={load} />
+        </>
+      )}
     </>
   );
 }

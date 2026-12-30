@@ -8,11 +8,12 @@
 import { Plus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { CloudCatalogueModel, CloudCatalogueResult } from "@imperium/protocol";
+import type { CloudCatalogueModel, CloudCatalogueResult, CloudStatusResult } from "@imperium/protocol";
 
 import { Badge, EmptyState, Notice } from "@imperium/ui";
 import { Dialog } from "../components/Dialog";
 import { LoadingState } from "../components/LoadingState";
+import { CloudSignInRow } from "../settings/CloudSignInRow";
 import { Select } from "../components/Select";
 import {
   addCloudModel,
@@ -60,6 +61,17 @@ export function CloudModelPicker({
   const callRef = useRef(call);
   callRef.current = call;
   useEffect(() => fetchOnOpen(callRef.current, setResult, (failure) => setError(message(failure))), []);
+  // Signed out, the same dialog opens here; after it the catalogue is asked for again.
+  const [available, setAvailable] = useState<boolean | undefined>(undefined);
+  const signedOut = result?.signed_in === false;
+  useEffect(() => {
+    if (!signedOut) return;
+    callRef.current<CloudStatusResult>("cloud.status", {}).then((status) => setAvailable(status.available), () => undefined);
+  }, [signedOut]);
+  const signInCaller = useMemo(() => ({ call: <T,>(method: string, params?: unknown) => callAsUser<T>(method, params) }), [callAsUser]);
+  const afterSignIn = () => {
+    fetchOnOpen(callRef.current, setResult, (failure) => setError(message(failure)));
+  };
 
   const shown = useMemo(() => filterCatalogue(result?.models ?? [], query), [result, query]);
   const note = result ? catalogueNote(result) : null;
@@ -123,6 +135,7 @@ export function CloudModelPicker({
         {error && <Notice tone="danger">{error}</Notice>}
         {note && <Notice tone={result?.signed_in ? "warn" : "info"}>{note}</Notice>}
         {!result && !error && <LoadingState label="Fetching the catalogue…" />}
+        {signedOut && <CloudSignInRow caller={signInCaller} signedIn={false} available={available} onChange={afterSignIn} />}
         {result && result.signed_in && (
           <>
             <input

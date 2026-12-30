@@ -62,6 +62,10 @@ export const J4: Journey = {
     await session.getByRole("button", { name: "Send" }).click();
     await expect(session.getByRole("button", { name: "Stop" })).toBeVisible();
 
+    // Normal hides the thinking: the next level shows it.
+    await page.keyboard.press("Control+o");
+    await expect(session.getByText("Session output: Thinking")).toBeAttached();
+
     live.think("The lexer feeds the parser one token at a time.", 2_000);
     live.say("First I read the sources.\n\n");
     live.tool("c1", "read_file", "src/parser.rs", "fn parse() {}");
@@ -79,9 +83,10 @@ export const J4: Journey = {
     await thought.click();
     await expect(thought).toHaveAttribute("aria-expanded", "true");
     await expect(session.getByText("The lexer feeds the parser one token at a time.")).toBeVisible();
-    const tools = session.getByRole("group").filter({ hasText: "Read 2 files" });
-    await tools.getByText("Read 2 files").click();
-    await expect(tools.getByText("src/lexer.rs")).toBeVisible();
+    const tools = session.getByRole("button", { name: /Read 2 files/ });
+    await tools.click();
+    await expect(tools).toHaveAttribute("aria-expanded", "true");
+    await expect(session.getByText("src/lexer.rs")).toBeVisible();
 
     live.say("The newest paragraph.\n\n");
     await expect(session.getByText("The newest paragraph.")).not.toBeInViewport();

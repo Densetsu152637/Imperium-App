@@ -5,7 +5,7 @@
 //! What the worker sends is not trusted. A request is re-digested from its own arguments and
 //! judged by [`approvals::judge`] against what was left out of what it was sent.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
@@ -57,6 +57,9 @@ struct Offer {
     worker_key: [u8; KEY_LEN],
     project: PathBuf,
     model: String,
+    /// The shipped profile the task runs, by name and closure hash, and its tape's key.
+    profile: Option<(String, String)>,
+    tape_key: Option<String>,
     approved: bool,
     prepared: snapshot::Prepared,
 }
@@ -131,6 +134,9 @@ pub(super) async fn offer(
         worker_key,
         project: ask.project,
         model: ask.model,
+        // Never on the wire while the pool resumes no run.
+        profile: ask.profile.filter(|_| pool.ratio_resume_on()),
+        tape_key: ask.tape_key.filter(|_| pool.ratio_resume_on()),
         approved: record.approved,
         prepared,
     }))
@@ -193,6 +199,9 @@ impl RemoteOffer for Offer {
                 writer: false,
                 grants: Vec::new(),
                 transcript: None,
+                tape_key: self.tape_key.clone().filter(|_| self.profile.is_some()),
+                profile: self.profile.as_ref().map(|(name, _)| name.clone()),
+                profile_hash: self.profile.as_ref().map(|(_, hash)| hash.clone()),
             });
             // Dropped before the task is handed over (a stop, a lost reply), it is cancelled.
             let mut unstarted = CancelUnstarted(Some((self.requester.clone(), task_id.clone())));
@@ -238,6 +247,7 @@ impl RemoteOffer for Offer {
                     .map(|l| l.path.clone())
                     .collect(),
                 calls: HashMap::new(),
+                signed: VecDeque::new(),
             });
             Ok(task)
         })
@@ -257,6 +267,8 @@ struct Running {
     left_out: Vec<String>,
     /// The digest and the refusal of each call that waits, by call id.
     calls: HashMap<String, (String, bool)>,
+    /// The answers signed and not yet handed to the engine, which keeps them.
+    signed: VecDeque<RemoteEvent>,
 }
 
 /// The event of one reply of the worker; `None` for one that says nothing to the engine.
@@ -293,6 +305,8 @@ fn event(
                 refused,
             })
         }
+        "tape" => Some(super::ratio_run::tape_event(event)),
+        "tape_dropped" => Some(RemoteEvent::TapeDropped),
         "done" => Some(RemoteEvent::Done(text("text"))),
         "failed" => Some(RemoteEvent::Failed(super::plain(&text("error"), 500))),
         _ => None,
@@ -325,6 +339,9 @@ impl RemoteTask for Running {
 
     fn next(&mut self) -> RemoteFuture<'_, RemoteEvent> {
         Box::pin(async move {
+            if let Some(signed) = self.signed.pop_front() {
+                return signed;
+            }
             loop {
                 let Some(replies) = &mut self.replies else {
                     return RemoteEvent::Lost;
@@ -362,6 +379,12 @@ impl RemoteTask for Running {
                 signature: String::new(),
             };
             approvals::sign(&mut decision, &self.key, &self.worker_key);
+            if let Ok(value) = serde_json::to_value(&decision) {
+                self.signed.push_back(RemoteEvent::Signed {
+                    call_id: decision.call_id.clone(),
+                    decision: value,
+                });
+            }
             // A lost connection shows in `next`.
             let _ = self.requester.tell(json!({DECIDE: decision})).await;
         })
@@ -501,6 +524,53 @@ mod tests {
         assert!(calls["0-0"].1);
         let forged = event(&request("cat a.rs", Some("other")), &left, &mut calls);
         assert!(refusal(forged).is_some());
+    }
+
+    #[tokio::test]
+    async fn a_signed_answer_is_the_next_event_of_the_task() {
+        let (requester, _outbox) = crate::pool::requests::pair();
+        let mut running = Running {
+            pool: Weak::new(),
+            peer: "w".into(),
+            lease_s: 1,
+            requester,
+            replies: None,
+            task_id: "t".into(),
+            key: RelaySigningKey::generate(),
+            worker_key: [1; KEY_LEN],
+            left_out: Vec::new(),
+            calls: HashMap::from([("0-1".to_string(), ("digest".to_string(), false))]),
+            signed: VecDeque::new(),
+        };
+        running.decide("0-1", true).await;
+        match running.next().await {
+            RemoteEvent::Signed { call_id, decision } => {
+                assert_eq!(call_id, "0-1");
+                assert_eq!(decision["allow"], true, "{decision}");
+                assert!(!decision["signature"].as_str().unwrap().is_empty());
+            }
+            other => panic!("not the signed answer: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn tape_lines_are_read_and_a_malformed_batch_gives_the_tape_up() {
+        let mut calls = HashMap::new();
+        let mut read = |body: Value| event(&json!({ "event": body }), &[], &mut calls);
+        assert_eq!(
+            read(json!({"kind": "tape", "from": 2, "lines": ["{}"]})),
+            Some(RemoteEvent::Tape {
+                from: 2,
+                lines: vec!["{}".into()]
+            })
+        );
+        for body in [
+            json!({"kind": "tape", "from": -1, "lines": []}),
+            json!({"kind": "tape", "from": 0, "lines": [1]}),
+            json!({"kind": "tape_dropped"}),
+        ] {
+            assert_eq!(read(body), Some(RemoteEvent::TapeDropped));
+        }
     }
 
     #[test]

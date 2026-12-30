@@ -67,7 +67,7 @@ fn redirect(location: &str) -> Response {
 
 /// `GET /oauth/authorize`: stands in for the browser page. It ends in a redirect to the loopback
 /// URI, approved, denied or with a wrong `state` as scripted.
-pub async fn authorize(
+pub(crate) async fn authorize(
     State(world): State<Shared>,
     headers: HeaderMap,
     query: Result<Query<AuthorizeQuery>, QueryRejection>,
@@ -128,7 +128,7 @@ pub async fn authorize(
 }
 
 /// `POST /oauth/token`: the code exchange and the device-code poll.
-pub async fn token(
+pub(crate) async fn token(
     State(world): State<Shared>,
     form: Result<Form<HashMap<String, String>>, FormRejection>,
 ) -> Response {
@@ -237,7 +237,7 @@ fn approve_at(outcome: DeviceOutcome) -> u32 {
 }
 
 /// `POST /oauth/device/code`.
-pub async fn device_code(
+pub(crate) async fn device_code(
     State(world): State<Shared>,
     headers: HeaderMap,
     form: Result<Form<HashMap<String, String>>, FormRejection>,

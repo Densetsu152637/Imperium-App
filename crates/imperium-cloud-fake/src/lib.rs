@@ -20,6 +20,8 @@
 //!
 //! Dev-only: only `[dev-dependencies]` may name this crate, and it is never in a release build.
 
+#![warn(unreachable_pub)]
+
 mod account;
 mod chat;
 mod oauth;

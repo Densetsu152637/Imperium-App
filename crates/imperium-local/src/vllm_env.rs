@@ -44,7 +44,8 @@ pub use containers::{
 };
 pub use docker::docker_run_args;
 pub use plan::{
-    DEFAULT_COMMAND, DOCKER_ON_SERVER, Mode, Plan, pinned_image, pinned_python, pinned_version,
+    DEFAULT_COMMAND, DOCKER_ON_SERVER, Mode, Plan, describe_launch, installer_variables,
+    pinned_image, pinned_python, pinned_version, removal_target,
 };
 pub use record::{Managed, managed, root, venv_dir, venv_program};
 pub use resolve::{Launch, resolve, resolve_for};

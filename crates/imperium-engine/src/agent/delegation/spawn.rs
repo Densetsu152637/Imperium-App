@@ -2,6 +2,7 @@ use crate::agent::*;
 
 use super::harness::{SpawnBudget, SubHarness};
 use super::hooked::Routed;
+use super::remote::{Package, Profile, Runs, runs_there};
 use super::retry::{Retry, claude_alias_tier, named_agent, parse_file_tier, task_request};
 
 impl Agent {
@@ -627,12 +628,18 @@ impl Agent {
         let (placed, note) = self.place_in_pool(&mut model, pin, writes, confined);
         route_notes.extend(note);
         // The whole task on the worker: only one that reads, and only where its model would run.
+        let mut profile = None;
         let remote = if args.run_there {
+            let placer = self.shared.runtime.placer().filter(|p| p.profiles_on());
+            // Only a package that came with the app runs on a worker, named by its hash.
+            let carried = sub_harness.as_ref().is_some_and(|sub| {
+                placer.is_some() && Package::of(&sub.resolved.harness).shipped()
+            });
             // The wire carries neither an agent file's instructions nor its tool list.
             if writes
                 || named.is_some()
                 || args.single_call
-                || sub_harness.is_some()
+                || (sub_harness.is_some() && !carried)
                 || report.is_some()
                 || knowledge.is_some()
                 || critiques.is_some()
@@ -646,7 +653,28 @@ impl Agent {
                         .into(),
                 );
             };
-            Some(((model.endpoint.base_url.clone(), name), model.model.clone()))
+            let worker = model.endpoint.base_url.clone();
+            if let Some(placer) = placer {
+                let session = lock(&self.shared.ratio_harness).clone();
+                let named = sub_harness.as_ref().map(|sub| &sub.resolved.harness);
+                // A budget would not be held there.
+                if named.is_some() && args.budget.is_some() {
+                    return Err("run_there takes no budget".into());
+                }
+                let runs = runs_there(
+                    placer.as_ref(),
+                    &worker,
+                    named.map(Package::of),
+                    args.harness.is_none(),
+                    session.as_deref().map(Package::of),
+                )?;
+                match runs {
+                    Runs::Named => profile = named.map(Profile::of),
+                    Runs::Session => profile = session.as_deref().map(Profile::of),
+                    Runs::Plain(why) => route_notes.extend(why),
+                }
+            }
+            Some(((worker, name), model.model.clone()))
         } else {
             None
         };
@@ -829,7 +857,15 @@ impl Agent {
         }
         match remote {
             Some((worker, model)) => {
-                self.launch_remote(agent.pausable(), args.brief, &task_id, worker, model, slot);
+                self.launch_remote(
+                    agent.pausable(),
+                    args.brief,
+                    &task_id,
+                    worker,
+                    model,
+                    slot,
+                    profile,
+                );
             }
             None => self.launch_subagent(agent.pausable(), args.brief, &task_id, retry, slot),
         }

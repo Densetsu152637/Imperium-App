@@ -139,6 +139,30 @@
   min-width: 0;
 }
 
+.settings-row-description:not(.expanded) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.settings-row .settings-row-more {
+  min-height: var(--size-floor);
+  padding: 0 var(--sp-1);
+  font-size: var(--fs-sm);
+}
+
+/* The switch's click target is at least 24 x 24 CSS px at every interface scale. */
+.settings-row .switch::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 24px);
+  height: max(100%, 24px);
+  transform: translate(-50%, -50%);
+}
+
 .settings-row .slider {
   display: flex;
   align-items: center;
@@ -183,7 +207,7 @@
 .glass-preview {
   display: grid;
   grid-template-columns: 30% minmax(0, 1fr);
-  width: var(--settings-control-w);
+  width: min(100%, var(--settings-control-w));
   height: calc(120 * var(--px));
   margin-top: var(--sp-2);
   overflow: hidden;
@@ -587,6 +611,16 @@
   gap: var(--sp-2);
 }
 
+/* Rows are spaced by their own padding: a gap between them as well would push a section of switches
+   out of view. Only the part's title keeps its distance. */
+.settings-part:has(> .settings-row) {
+  gap: 0;
+}
+
+.settings-part:has(> .settings-row) > .settings-part-title {
+  margin-bottom: var(--sp-2);
+}
+
 .settings-part[hidden] {
   display: none;
 }
@@ -602,4 +636,113 @@
   font-size: var(--fs-xs);
   font-weight: var(--fw-regular);
   opacity: var(--opacity-rest);
+}
+
+/* Updates of outside workflow packs (PackUpdates.tsx). Pack text wraps and never widens the pane. */
+.pack-updates,
+.pack-review,
+.pack-file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.pack-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pack-row,
+.pack-actions,
+.pack-consent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+.pack-row-text {
+  display: flex;
+  flex: 1 1 16rem;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pack-review li,
+.pack-file h4 {
+  overflow-wrap: anywhere;
+}
+
+.pack-file h4 {
+  margin: 0;
+}
+
+.pack-lines {
+  max-height: 24rem;
+  overflow: auto;
+}
+
+/* The keyboard handling's wrapper round the sidebar's entries: no box of its own. */
+.settings-nav-keys {
+  display: contents;
+}
+
+/* ---- Compact rows: label and control on one line, the description under both ----
+   The dialog body's width decides, not the window's. Narrower than 560 px every control wraps
+   under its label (the column layout above). */
+.settings-window .dialog-body {
+  container: settings-body / inline-size;
+}
+
+@container settings-body (min-width: 560px) {
+  .settings-row.inline:not(:has(textarea)) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) fit-content(60%);
+    align-items: center;
+    column-gap: var(--sp-3);
+    row-gap: calc(2 * var(--px));
+    padding: calc(6 * var(--px)) 0;
+  }
+
+  /* With a description the row is tighter, so that a whole section of switches fits. */
+  .settings-row.inline.described:not(:has(textarea)) {
+    padding: calc(3 * var(--px)) 0;
+  }
+
+  .settings-row.inline.sub:not(:has(textarea)) {
+    padding-top: 0;
+  }
+
+  .settings-row.inline:not(:has(textarea)) > .settings-row-text {
+    display: contents;
+  }
+
+  .settings-row.inline:not(:has(textarea)) .settings-row-label {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  /* Not a child selector: the tooltip wrapper (display: contents) stands between the two. */
+  .settings-row.inline:not(:has(textarea)) .settings-row-control {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    justify-content: flex-end;
+  }
+
+  .settings-row.inline:not(:has(textarea)) .settings-row-description,
+  .settings-row.inline:not(:has(textarea)) .settings-row-more {
+    grid-column: 1 / -1;
+    justify-self: start;
+    max-width: calc(640 * var(--px));
+  }
+
+  .settings-row.inline:not(:has(textarea)) .settings-row-control .field:not(.numeric, .budget-number),
+  .settings-row.inline:not(:has(textarea)) .settings-row-control button.select {
+    width: var(--settings-control-w);
+    max-width: 100%;
+  }
 }

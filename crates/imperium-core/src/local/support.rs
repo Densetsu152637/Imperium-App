@@ -6,9 +6,10 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use imperium_api::sync::lock;
 use imperium_config::{LLAMACPP_ENDPOINT, Settings};
 use imperium_local::supervisor::Supervisor;
 use imperium_local::{preflight, runtime_check};
@@ -37,10 +38,6 @@ pub(crate) struct Support {
     known: Mutex<Option<Probed>>,
     /// The default models already reported as skipped since this daemon started.
     told: Mutex<HashSet<String>>,
-}
-
-fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Support {

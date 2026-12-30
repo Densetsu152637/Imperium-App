@@ -49,9 +49,10 @@ the manifest, the files and the pack version.
 
 ## Pack updates
 
-**Status:** implemented, as the `imperium pack` command. It needs no
-daemon and no protocol change: sources are read from the user's config folder, pins are files in
-the data folder, and a session reads the pins when it starts.
+**Status:** implemented, as the `imperium pack` command and, for reviewing an update, in the
+app (Settings, **Agents and workflow**). The command needs no daemon: sources are read from the
+user's config folder, pins are files in the data folder, and a session reads the pins when it
+starts. Adding and removing sources stays in the command line.
 
 - **Sources are the user's own.** A source is a name and a Git URL (`https://`, `ssh://`,
   `git@host:path` or `file://`; never `http://`, never credentials in the address, never an
@@ -82,7 +83,9 @@ the data folder, and a session reads the pins when it starts.
   compare with, so it is shown as a full listing to read before accepting. When no
   comparison was possible (nothing pinned yet, or the pinned files failed their check),
   `check`, `diff` and `accept` say so in capitals, say that nothing can be flagged as
-  loosening, and, for the first pack pinned, say that the bundled snapshot stops loading.
+  loosening, and, for the first pack pinned, say that the bundled snapshot stops loading. The
+  app's review shows the same note; for the first pack pinned and for a pin that could not be
+  verified it needs the tick that loosening changes need.
 - **An update cannot loosen quietly.** Changes that may reduce what agents are required or
   allowed to do are listed first, marked `!`, and accepting an update that has any needs
   `--allow-loosening` (or the longer phrase typed at a terminal) on top of the usual
@@ -120,6 +123,14 @@ the data folder, and a session reads the pins when it starts.
   `<source name>:<path>`. With a pinned pack present the bundled snapshot is not also loaded.
   Pinned packs also supply personalities. Running sessions are unaffected until they restart.
 - **Removing a source** (`imperium pack remove-source`) also removes its pin and files.
+- **The app asks the daemon** (`packs.list`, `check`, `diff`, `accept`, `reject`), which fetches
+  with the same code and works on the same files. A check runs only when the user asks for it;
+  `check`, `accept` and `reject` are the user's own calls, and a second one for a pack that is
+  still being changed is refused as busy. `accept` takes the whole hash of the diff the app
+  showed, and an update with loosening findings also needs the user's separate confirmation.
+  `diff` sends at most 200 lines of each file unless every line is asked for. Pack text is shown
+  as plain text. The command line and the daemon do not lock each other out: do not decide on
+  the same pack in both at once.
 
 **Signatures: not supported, and why.** The pack format has no signature field, and verifying
 one needs a signing scheme and key distribution that Imperium does not have (and a new
@@ -128,7 +139,7 @@ authenticated to the host), Git's own object hashes for the commit, the user's r
 diff, the explicit hash-bound accept, and the SHA-256 pin re-checked at every load. A pack
 author who wants detached signatures can add them later (Ed25519 over the content hash, public
 keys in the source entry); until then trust in a source is the user's choice and the pin makes
-any later change visible.
+any later change visible. Revisit this when a pack author publishes signing keys.
 
 **What a pack can and cannot do.** A pack is instructions: it ranks below the host's and the
 user's instructions and cannot widen the permission rules, the safety floor or the sandbox,
@@ -136,10 +147,9 @@ which Imperium enforces whatever an agent is told. "Loosening" above therefore m
 what the workflow asks of agents (asking, confirming, loading rules), which is what a changed
 pack can do; it is highlighted because a weaker workflow is still a weaker guard.
 
-**Not built:** scheduled or automatic checks (a check runs only when asked); a desktop screen
-for the diff (the CLI is the review surface for now); rolling back to a previous pin (re-fetch
-the old commit by pointing a new source at it); several sources layered by priority beyond
-list order; detached signatures; pinning a commit instead of a branch.
+**Not built:** scheduled or automatic checks (a check runs only when asked); rolling back to a
+previous pin (re-fetch the old commit by pointing a new source at it); several sources layered
+by priority beyond list order; detached signatures; pinning a commit instead of a branch.
 
 **The policy crate (implemented).** `imperium-policy` holds the permission rules, modes, safety
 floor and agent profiles that used to live in `imperium-tools`, and the layering of workflow

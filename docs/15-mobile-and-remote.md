@@ -91,7 +91,8 @@ these four actions wait for the phone to be unlocked.
 default stays `read,approve`, and a device paired before keeps it. `interact` is paired by the QR
 link only (no numeric code is made) and adds `session.send` (no attachments, budget confirmation or
 reference expansion), `session.answer`, `session.control` with `stop` or `resume`, and
-`session.create` with `environment_id` alone, never for an environment whose own permissions allow
+`session.create` with `environment_id` and optionally a `profile` this computer accepts
+(`profile.remote`, listed for it by `harnesses.list`), never for an environment whose own permissions allow
 more. A session that reaches further than a plain one stays read-only, and `interact` approves no
 tool call. With the app lock on, each of these waits for the phone to be unlocked.
 
@@ -103,6 +104,9 @@ keep arriving, and the app lock holds the call until the user has authenticated.
 one-time secret. `--url` gives another address; `phone.public_url` saves one. Behind `tailscale serve`,
 add `--trust system`: the phone then checks the publicly trusted certificate instead of pinning a key.
 This works only for `*.ts.net` addresses.
+The desktop app shows the same link under Settings, Devices, "Pair a phone", for read and
+approve, with a box that adds `resume`; `interact`, `--url`, system trust and a new certificate stay in the
+CLI.
 
 **The phone app** (`apps/phone`, Tauri 2) pairs from that link, with one or
 more computers. Its native side owns the connections, over TLS 1.3 pinned to the paired key
@@ -277,6 +281,17 @@ each worker (remembered in `<data>/pool/notices.json`).
 `-32005`, and so does everyone on a server. A build without the `pool` feature answers every
 `pool.*` call with "not available in this build" and has no pool listener.
 
+In a build with the `pool-relay` feature too (not a release build), two computers that are not on
+one network can pair and work through the relay once both users turned that on:
+`imperium pool relay on` (`pool.relay.set`; `off` and `status` likewise, and these are the user's
+own calls). It is off until then. The switch is kept in the signed `<data>/remote/state.json`, so
+no setting, environment variable or edited file turns it on. It needs a relay host and a signed-in
+Imperium Cloud account; the computer that takes work also needs `imperium phone away on`. The relay
+carries encrypted channel frames and keeps which computers connect, when and how much. A pair moves
+to the local network when the two see each other there, and `off` ends relayed channels at once.
+When the month's relay limit is used up, `imperium pool status` says so; the local network still
+works.
+
 ### When a worker takes work
 
 By default (`pool.worker.when = "idle_or_away"`) a worker takes work only while none of its
@@ -359,7 +374,9 @@ off by default. Only a command of your own on this computer may call `remote.ena
 `remote.disable` or `remote.status`: agents, mods, loopback token holders and paired phones are
 refused, and a server refuses them too. The state is `<data>/remote/state.json`, signed with a
 key in the keychain; a missing, unreadable or badly signed file means off, and no setting or
-environment variable turns it on. This build names no relay host yet, so enabling fails.
+environment variable turns it on. This build names no relay host yet, so enabling fails with
+"Imperium Cloud is not open yet", and `remote.status` carries no `relay` (it carries one, on or
+off, in a build that names a relay).
 
 While it is on and this computer is signed in to Imperium Cloud, the daemon keeps one outbound
 `wss` connection to the relay (TLS 1.3, checked as the system checks certificates). It sends the
@@ -368,8 +385,19 @@ Noise session per phone the relay forwards, with the same scopes and method limi
 local network. The relay sees ciphertext only and admits nobody by itself. Turning remote access
 off or signing out closes the connection and every session on it. It serves at most 16 phones.
 
-`imperium phone pair --qr` (with the phone listener on) then adds the daemon's relay address,
-the relay host and a short-lived pairing ticket to the link. A phone that names its relay key
+`imperium phone pair --qr` and the desktop app then add the daemon's relay address, the relay
+host and a short-lived pairing ticket to the link. The phone listener is not needed: without one a
+phone can use (`phone.bind` empty, or a listener only this computer or a proxy reaches) the link is
+of version 3 and names only the relay, and no port is open on the computer. It holds the computer's
+Noise key, which the phone pins, the one-time secret, the relay part and the expiry, and no address.
+The phone names such a computer by the relay address, the fingerprint the computer shows as its own.
+An app that does not know version 3 says to update. With a listener, the link holds both ways and
+the phone tries the local network first.
+
+What a link could lose, and why it does not: a stolen ticket or link pairs at most once, within two
+minutes, and the computer then lists the phone, to be revoked. A swapped relay address or relay key
+does not fit the proof derived from the secret, so the relay or the computer refuses, and the phone
+dials only the built-in relay host. A replayed pairing message finds its ticket and secret used. A phone that names its relay key
 while pairing gets a ticket that lasts 30 days; when fewer than 7 days are left the daemon sends
 a new one in a `relay.ticket` notice over the channel. A phone that was paired without a relay
 key pairs again to use the relay. `imperium phone revoke` ends the phone's sessions and tells
@@ -413,5 +441,7 @@ end-to-end channel and answers with `relay.push_handle` `{handle, titles}`; a `n
 it. Without `titles: true` the request carries no title. With it, the first line of the approval's
 summary is sealed (XChaCha20-Poly1305, associated data `imperium-push/v1 || handle || counter`,
 at most 256 bytes), which `imperium_remote_client::open_push` opens, refusing forged and replayed
-blobs. The phone app does not register for push yet: the iOS notification extension and the FCM
-service need store setup.
+blobs. On the phone, a bound relay session registers the platform push token and answers the
+computer; key, handle and last counter of each computer are kept in the credential store and go
+with sign-out and with forgetting the computer. The app has no platform push code yet, so it has
+no token and registers nothing: the iOS notification extension and the FCM service need store setup.

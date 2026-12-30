@@ -10,7 +10,7 @@ import { rememberGlass, rememberPalettes, rememberTheme } from "../shared/boot.t
 import { requestWindowGlass } from "../shared/windowGlass.ts";
 import { DEFAULT_SLIDERS, fractionText, slidersInEffect, slidersOf, wantsNativeGlass, type Sliders } from "./glass.ts";
 import { DEFAULT_PALETTES, palettesOf, type DarkPalette, type LightPalette } from "./palettes.ts";
-import { migrateAccent, REDUCED_QUERIES, resolvedTransparency, SETTINGS_VERSION, type Transparency } from "./appearance.ts";
+import { migrateAccent, migratePalettes, REDUCED_QUERIES, resolvedTransparency, SETTINGS_VERSION, windowFrameOf, type Transparency, type WindowFrame } from "./appearance.ts";
 import { getDoc, setDoc, takeLegacy } from "../shared/store.ts";
 import { pttChord, sanitizeOverrides, savedPttKey, type ShortcutOverrides } from "./shortcuts.ts";
 import { migrateTour, type TourState } from "../tour/tourSteps.ts";
@@ -39,18 +39,23 @@ export type ProseFont = "sans" | "serif" | "mono";
 export type SendKey = "enter" | "mod-enter";
 /** Light or dark surfaces; "system" follows the operating system. */
 export type Theme = "system" | "light" | "dark";
+/** How much of the agent's work a session's transcript shows. */
+export type TranscriptView = "summary" | "normal" | "thinking" | "verbose";
+const TRANSCRIPT_VIEWS: readonly TranscriptView[] = ["summary", "normal", "thinking", "verbose"];
 export type { Transparency } from "./appearance.ts";
 
 export type AppSettings = {
   // Appearance
   theme: Theme;
-  /** The palette each theme wears (palettes.ts); both are kept, since "system" may show either. */
+  /** The background colour (colours.ts), under both names; `darkPalette` is the one the row writes (palettes.ts). */
   darkPalette: DarkPalette;
   lightPalette: LightPalette;
   transparency: Transparency;
   /** How much of the desktop shows through the window, and how thin the panes are: fractions, 0 solid (glass.ts). */
   windowTransparency: number;
   glassTransparency: number;
+  /** The system's title bar or Imperium's own; applies at the next start. */
+  windowFrame: WindowFrame;
   uiScale: number;
   proseScale: number;
   codeScale: number;
@@ -64,6 +69,7 @@ export type AppSettings = {
   renderMarkdown: boolean;
   wrapCode: boolean;
   autoScroll: boolean;
+  transcriptView: TranscriptView;
   /** Hold to record speech into the composer; "off" leaves only the mic button. */
   pushToTalkKey: PttKey;
   // Notifications
@@ -89,7 +95,7 @@ export type AppSettings = {
   enabledMods: Record<string, boolean>;
   // Models: favourites and hidden ones, by spec (modelPrefs.ts).
   modelMarks: ModelMarks;
-  // The first-run suggestion of Emperor and Consul was dismissed (houseModels.ts).
+  // The first-run suggestion of Imperium's own model was dismissed (houseModels.ts).
   houseModelsDismissed: boolean;
   // The first-run tour: how it last ended, null until it has run (tourSteps.ts).
   tour: TourState;
@@ -107,6 +113,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ...DEFAULT_PALETTES,
   transparency: "system",
   ...DEFAULT_SLIDERS,
+  windowFrame: "system",
   uiScale: 1,
   proseScale: 1,
   codeScale: 1,
@@ -119,6 +126,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   renderMarkdown: true,
   wrapCode: false,
   autoScroll: true,
+  transcriptView: "normal",
   pushToTalkKey: "Ctrl+Space",
   soundOnApproval: true,
   soundOnFinish: false,
@@ -146,7 +154,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 /** The saved document: the settings plus a version for future migrations. */
 type Saved = Partial<AppSettings> & { version?: number };
 
-/** 2: white became the default accent (appearance.ts, migrateAccent). */
+/** 2: white became the default accent; 3: one background colour (appearance.ts). */
 const VERSION = SETTINGS_VERSION;
 
 export function loadSettings(): AppSettings {
@@ -164,18 +172,20 @@ export function loadSettings(): AppSettings {
     // A document from before the tour existed: its user is not new.
     const tour = migrateTour(saved);
     const accent = migrateAccent(saved);
+    const palettes = migratePalettes(saved, resolvedTheme(saved.theme ?? "system"));
     if (tour || accent || (saved.version ?? 1) < VERSION) {
-      saved = { ...saved, ...(tour ? { tour } : {}), ...(accent ? { accent } : {}) };
+      saved = { ...saved, ...(tour ? { tour } : {}), ...(accent ? { accent } : {}), ...(palettes ?? {}) };
       setDoc("settings", { ...saved, version: VERSION });
     }
   }
   const merged = { ...DEFAULT_SETTINGS, ...saved };
   merged.pushToTalkKey = savedPttKey(merged.pushToTalkKey);
+  if (!TRANSCRIPT_VIEWS.includes(merged.transcriptView)) merged.transcriptView = DEFAULT_SETTINGS.transcriptView;
   // A document from before shortcuts could be rebound has none; one with stale or clashing
   // bindings (an action removed, a default another action now holds) is cleaned.
-  // A document from before the palettes has none and gets the defaults; one naming a palette
+  // A document from before the palettes has none and gets the default; one naming a colour
   // this version does not have (a downgrade) falls back to the default too.
-  return { ...merged, ...palettesOf(merged), ...slidersOf(merged), shortcuts: sanitizeOverrides(saved.shortcuts, reservedChords(merged)) };
+  return { ...merged, ...palettesOf(merged), ...slidersOf(merged), windowFrame: windowFrameOf(merged.windowFrame), shortcuts: sanitizeOverrides(saved.shortcuts, reservedChords(merged)) };
 }
 
 /** The chords no action may take besides the fixed ones: the push-to-talk key. */
@@ -186,7 +196,8 @@ export const reservedChords = (settings: Pick<AppSettings, "pushToTalkKey">): st
 
 export function saveSettings(settings: AppSettings): void {
   // Keep fields this version does not know, so a downgrade then upgrade loses nothing.
-  setDoc("settings", { ...getDoc<Saved>("settings"), ...settings, version: VERSION });
+  // Both palette names are written with the one colour: main.rs reads the one of the theme.
+  setDoc("settings", { ...getDoc<Saved>("settings"), ...settings, ...palettesOf(settings), version: VERSION });
 }
 
 /** Bundled mods that are on until the user turns them off; other bundled mods are opt-in. */

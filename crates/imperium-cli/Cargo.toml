@@ -13,12 +13,17 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.104"
+# The HTTP transport of `mcp-serve --http`, on 127.0.0.1 only.
+axum = "0.8.9"
 # The parts of a session bundle fetched from the daemon (`imperium session bundle -o`).
 base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 clap = { version = "4.6.7", features = ["derive"] }
 # The download of `imperium update` and its signature.
 flate2 = "1.1.11"
+# The event stream of `mcp-serve --http` and its token and session ids.
+futures-util = "0.3.34"
+getrandom = "0.4.3"
 imperium-api = { version = "0.2.0", path = "../imperium-api" }
 imperium-client = { version = "0.2.0", path = "../imperium-client" }
 imperium-engine = { version = "0.2.0", path = "../imperium-engine" }
@@ -61,9 +66,10 @@ workspace = true
 # `ws` for the old daemon a test stands up (imperium-core turns it on in this build anyway).
 axum = { version = "0.8.9", features = ["ws"] }
 imperium-cli = { path = ".", features = ["pool"] }
-imperium-core = { path = "../imperium-core", features = ["testing"] }
+imperium-core = { path = "../imperium-core", features = ["testing", "test-hooks", "pool", "pool-relay"] }
 imperium-github = { path = "../imperium-github", features = ["test-host"] }
 imperium-github-fake = { path = "../imperium-github-fake" }
 imperium-ipc = { path = "../imperium-ipc" }
+imperium-relay-fake = { path = "../imperium-relay-fake" }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time"] }

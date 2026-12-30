@@ -110,7 +110,35 @@ impl Placer {
     }
 }
 
+/// Whether the worker of `report` said it runs the shipped profile `name` of `hash`; why not.
+fn takes(report: Option<&PoolWorkerReport>, name: &str, hash: &str) -> Result<(), String> {
+    let shown = super::plain(name, 100);
+    match report.and_then(|report| report.profiles.get(name)) {
+        Some(theirs) if theirs == hash => Ok(()),
+        Some(_) => Err(format!(
+            "the pool worker has another version of the profile {shown}: its closure hash differs"
+        )),
+        None => Err(format!("the pool worker does not run the profile {shown}")),
+    }
+}
+
 impl PoolPlacer for Placer {
+    fn profiles_on(&self) -> bool {
+        self.pool
+            .upgrade()
+            .is_some_and(|pool| pool.ratio_resume_on())
+    }
+
+    fn accepts_profile(&self, worker: &str, name: &str, hash: &str) -> Result<(), String> {
+        let pool = self.pool.upgrade().ok_or("this computer is stopping")?;
+        let report = pool
+            .workers()
+            .into_iter()
+            .find(|found| found.id == worker)
+            .and_then(|found| found.report);
+        takes(report.as_ref(), name, hash)
+    }
+
     fn free_in(&self, task: &LostTask) -> Duration {
         self.pool.upgrade().map_or(Duration::ZERO, |pool| {
             tracked(&pool, task).free_in(&task.task_id, Instant::now())
@@ -228,6 +256,7 @@ mod tests {
                 reason: None,
                 offered_models: vec!["m".into()],
                 free_vram_mb: Some(free_vram_mb),
+                profiles: Default::default(),
             }),
         }
     }
@@ -286,6 +315,17 @@ mod tests {
         assert!(!wanted(true, &ask(None, true)));
         assert!(wanted(true, &ask(None, false)));
         assert!(wanted(false, &ask(Some("desk"), true)));
+    }
+
+    #[test]
+    fn a_profile_goes_only_to_a_worker_that_reports_its_hash() {
+        let mut report = worker("desk", &[], 1).report.unwrap();
+        assert!(takes(Some(&report), "user:consul", "c").is_err());
+        report.profiles.insert("user:consul".into(), "c".into());
+        assert_eq!(takes(Some(&report), "user:consul", "c"), Ok(()));
+        let other = takes(Some(&report), "user:consul", "d").unwrap_err();
+        assert!(other.contains("closure hash"), "{other}");
+        assert!(takes(None, "user:consul", "c").is_err());
     }
 
     #[test]

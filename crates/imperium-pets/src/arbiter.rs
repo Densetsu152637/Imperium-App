@@ -19,6 +19,8 @@ use crate::package::{Animation, Pet};
 
 const COALESCE_MS: u64 = 1500;
 const FIDGET_EVERY_MS: u64 = 40_000;
+/// The priority of a behaviour's one-shot: below every priority of the format.
+const SUGGESTED: u8 = 7;
 
 /// What a source reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +114,15 @@ impl Arbiter {
         if priority < 6 {
             self.last_activity = now;
         }
+        // A behaviour's one-shot gives way to any state or reaction.
+        if event != PetEvent::Clear
+            && self
+                .once
+                .as_ref()
+                .is_some_and(|(animation, ..)| animation.priority == SUGGESTED)
+        {
+            self.once = None;
+        }
         let asleep = self.shown.animation.name == self.pet.resolve("sleeping").name
             && self.once.is_none()
             && self.loops.is_empty();
@@ -148,6 +159,33 @@ impl Arbiter {
             self.start_once("waking", None, now);
         }
         self.refresh(now)
+    }
+
+    /// Plays the one-shot a behaviour asks for, only over an idle pet that nothing holds; it
+    /// has the lowest priority, so every state and reaction replaces it, and it counts as no
+    /// activity. Returns the new shown state when it changed.
+    pub fn suggest(&mut self, name: &str, now: u64) -> Option<Shown> {
+        let idle = self.shown.source.is_none()
+            && self.shown.animation.name == self.pet.resolve("idle").name;
+        if self.hidden || self.once.is_some() || self.is_busy() || !idle {
+            return None;
+        }
+        self.start_once(name, None, now);
+        if let Some((animation, ..)) = &mut self.once {
+            animation.priority = SUGGESTED;
+            animation.next = None;
+        }
+        self.refresh(now)
+    }
+
+    /// Whether a source holds a state.
+    pub fn is_busy(&self) -> bool {
+        !self.loops.is_empty()
+    }
+
+    /// Milliseconds since the last activity.
+    pub fn quiet_ms(&self, now: u64) -> u64 {
+        now.saturating_sub(self.last_activity)
     }
 
     /// Every source whose name starts with `prefix` and is `waiting` is `working` again; the
@@ -419,5 +457,48 @@ mod tests {
         assert!(pet.shown().hidden || pet.tick(5_001).is_some_and(|shown| shown.hidden));
         pet.handle("app", PetEvent::Once("pop-out".into()), 6_000);
         assert!(!pet.shown().hidden);
+    }
+
+    #[test]
+    fn a_behaviours_one_shot_never_replaces_another_animation() {
+        // Over a session's state, even one of lower priority than the one-shot.
+        let mut pet = arbiter();
+        pet.handle("s1", PetEvent::Loop("working".into()), 1_000);
+        assert_eq!(pet.suggest("jumping", 5_000), None);
+        assert_eq!(name(&pet), "working");
+        // Over the daemon's own reaction.
+        let mut pet = arbiter();
+        pet.handle("daemon", PetEvent::Once("waving".into()), 1_000);
+        assert_eq!(pet.suggest("jumping", 1_100), None);
+        assert_eq!(name(&pet), "waving");
+        // Over sleep, which is the daemon's too.
+        let mut pet = arbiter();
+        pet.tick(300_000);
+        assert_eq!(pet.suggest("jumping", 301_000), None);
+        assert_eq!(name(&pet), "sleeping");
+    }
+
+    #[test]
+    fn every_state_and_reaction_replaces_a_behaviours_one_shot_at_once() {
+        let mut pet = arbiter();
+        assert!(pet.suggest("jumping", 1_000).is_some());
+        assert_eq!(name(&pet), "jumping");
+        // `waving` is of lower priority than `jumping`, and comes within the coalescing time.
+        pet.handle("s1", PetEvent::Once("waving".into()), 1_100);
+        assert_eq!(name(&pet), "waving");
+
+        let mut pet = arbiter();
+        pet.suggest("jumping", 1_000);
+        pet.handle("s1", PetEvent::Loop("working".into()), 1_100);
+        assert_eq!(name(&pet), "working");
+    }
+
+    #[test]
+    fn a_behaviours_one_shot_is_no_activity() {
+        let mut pet = arbiter();
+        pet.suggest("jumping", 299_000);
+        assert_eq!(pet.quiet_ms(299_000), 299_000);
+        pet.tick(310_000);
+        assert_eq!(name(&pet), "sleeping");
     }
 }

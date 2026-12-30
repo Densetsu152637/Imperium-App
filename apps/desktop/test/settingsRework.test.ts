@@ -110,12 +110,13 @@ test("the accept_edits file command switch shows in Permissions, a deprecated ke
 test("a reset keeps user data, names every key it resets, and counts keys", async () => {
   const { KEPT_BY_RESET, RESET_NAMES, changedKeys, changedNames, resetQuestion, resetSettings } = await import("../src/settings/resetScope.ts");
   // Every key of DEFAULT_SETTINGS a reset changes has a name: a Settings row's label (fields.ts)
-  // or RESET_NAMES. (settings.ts and fields.ts import the app, which node cannot load: read them.)
+  // or RESET_NAMES. (settings.ts and the fields import the app, which node cannot load: read them.)
   const settings = readFileSync(new URL("../src/settings/settings.ts", import.meta.url), "utf8");
   const block = settings.slice(settings.indexOf("export const DEFAULT_SETTINGS"), settings.indexOf("};", settings.indexOf("export const DEFAULT_SETTINGS")));
   const keys = [...block.matchAll(/^\s+([a-zA-Z]+):/gm)].map((match) => match[1]);
   assert.ok(keys.length > 30, `${keys.length} keys`);
-  const fields = new Set([...readFileSync(new URL("../src/settings/fields.ts", import.meta.url), "utf8").matchAll(/key: "([a-zA-Z]+)"/g)].map((match) => match[1]));
+  const rows = ["general", "appearance", "chat", "notifications"].map((name) => readFileSync(new URL(`../src/settings/fields/${name}.ts`, import.meta.url), "utf8")).join("\n");
+  const fields = new Set([...rows.matchAll(/key: "([a-zA-Z]+)"/g)].map((match) => match[1]));
   for (const key of keys.filter((key) => !KEPT_BY_RESET.has(key))) assert.ok(fields.has(key) || RESET_NAMES[key], `${key} has no name`);
   for (const kept of ["modelMarks", "enabledMods", "tour", "tipsSeen"]) assert.ok(KEPT_BY_RESET.has(kept), kept);
 

@@ -2,6 +2,7 @@
 //! judges its work and its question goes to the dispatcher. A fake endpoint plays the root, the
 //! subagent it delegates to and the critic.
 
+use crate::common;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -380,4 +381,102 @@ async fn a_takeover_refused_for_balance_is_not_retried_elsewhere() {
 #[tokio::test]
 async fn a_cancelled_takeover_hands_back_cancelled() {
     assert_eq!(run(Takes::Hangs).await, [HandbackStatus::Cancelled]);
+}
+
+/// A task on a local model stays on this computer: the hosted model its takeover's profile names,
+/// which is also the only other critic route, is never called.
+#[tokio::test]
+async fn local_work_reaches_no_hosted_takeover_and_no_hosted_critic() {
+    local_subagent_reaches_nothing_hosted(true).await;
+}
+
+/// The same for a subagent on a local model in a session whose own model is hosted: nothing but
+/// the subagent's own model keeps the takeover and its critic on this computer.
+#[tokio::test]
+async fn a_local_subagent_of_a_hosted_session_reaches_no_hosted_takeover_and_no_hosted_critic() {
+    local_subagent_reaches_nothing_hosted(false).await;
+}
+
+/// A subagent on the local model `m` is taken over while the takeover's profile names a hosted
+/// model, which is also the only frontier row. `root_local`: the session's model is `m` too.
+async fn local_subagent_reaches_nothing_hosted(root_local: bool) {
+    let hosted = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::clone(&hosted);
+    let hosted_url = common::serve_chat(Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let calls = Arc::clone(&calls);
+            async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                (
+                    [("content-type", "text/event-stream")],
+                    common::text_body("hosted"),
+                )
+            }
+        }),
+    ))
+    .await;
+    let url = serve(Takes::Finishes, Critic::NoRoute).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = common::openai_model("m", url.clone());
+    model.local = true;
+    let root = if root_local {
+        model.clone()
+    } else {
+        common::openai_model("root", url.clone())
+    };
+    let row = |id: &str, model, tier, location| CatalogModel {
+        id: id.into(),
+        model,
+        tier,
+        location,
+        tags: Vec::new(),
+        named_only: false,
+        cpu_lane: false,
+    };
+    let remote = common::openai_model("hosted", hosted_url);
+    let mut profiles = imperium_extensions::builtin_profiles(&["consul"]);
+    profiles[0].model = Some(remote.spec.clone());
+    let session = Session::spawn_with(
+        SessionConfig {
+            local: Some(Arc::new(Runtime { url }) as Arc<dyn LocalModels>),
+            model: Some(root),
+            catalog: vec![
+                row("m", model, Tier::Standard, Location::Local),
+                row("hosted", remote, Tier::Frontier, Location::Cloud),
+            ],
+            max_steps: 4,
+            ..common::session_config(
+                "s".into(),
+                Workspace::new(dir.path()).unwrap(),
+                dir.path().join(".sessions/s.jsonl"),
+            )
+        },
+        SessionOptions {
+            escalation: Some(EscalationConfig {
+                binding: Binding {
+                    profile: "consul".into(),
+                    kinds: vec![RejectionKind::ToolFailed],
+                    threshold: 1,
+                },
+                profiles,
+                hook: None,
+            }),
+            ..SessionOptions::default()
+        },
+    )
+    .unwrap();
+    let mut events = session.subscribe();
+    session.send("go".into()).unwrap();
+    let seen = common::until(&mut events, ROOT_AGENT, |event| {
+        matches!(event, SessionEvent::TurnCompleted { .. })
+    })
+    .await;
+    assert_eq!(handbacks(&seen), [HandbackStatus::Unverified]);
+    assert_eq!(hosted.load(Ordering::SeqCst), 0);
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event.event, SessionEvent::CriticStarted { .. }))
+    );
 }

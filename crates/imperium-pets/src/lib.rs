@@ -4,8 +4,10 @@
 #![warn(unreachable_pub)]
 
 pub mod arbiter;
+pub mod behaviour;
 pub mod package;
 pub mod term;
 
 pub use arbiter::{Arbiter, PetEvent, Shown};
+pub use behaviour::Behaviour;
 pub use package::{Animation, Pet, PetError, discover};

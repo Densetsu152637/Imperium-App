@@ -16,6 +16,7 @@ use imperium_remote_proto::noise::Channel;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, timeout, timeout_at};
 use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::{WebSocketStream, tungstenite};
@@ -35,17 +36,27 @@ pub(super) type Client = WebSocketStream<TlsStream<TcpStream>>;
 /// One WebSocket's binary messages, on either side of it.
 pub(super) trait Frames: Send + 'static {
     /// Whether the frames travel through the internet relay and not the local network.
-    #[cfg(feature = "pool-relay")]
     const OVER_RELAY: bool = false;
     /// Whether the frame was sent.
     fn send_frame(&mut self, frame: Vec<u8>) -> impl Future<Output = bool> + Send;
     /// The next frame, `None` when the connection ended or sent anything else.
     fn next_frame(&mut self) -> impl Future<Output = Option<Vec<u8>>> + Send;
+    /// Tells the other end that this side closes the connection. Dropping a socket alone does not
+    /// say so while another handle to it is open: on Windows a program started by this process
+    /// (`nvidia-smi` for the activity reading, say) holds a copy of it until it ends.
+    fn close(&mut self) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
+    }
 }
 
 impl Frames for WebSocket {
     async fn send_frame(&mut self, frame: Vec<u8>) -> bool {
         self.send(ws::Message::Binary(frame.into())).await.is_ok()
+    }
+
+    async fn close(&mut self) {
+        // A connection that already ended has nothing to be told.
+        let _ = SinkExt::close(self).await;
     }
 
     async fn next_frame(&mut self) -> Option<Vec<u8>> {
@@ -64,6 +75,10 @@ impl Frames for Client {
         self.send(tungstenite::Message::Binary(frame.into()))
             .await
             .is_ok()
+    }
+
+    async fn close(&mut self) {
+        let _ = SinkExt::close(self).await;
     }
 
     async fn next_frame(&mut self) -> Option<Vec<u8>> {
@@ -148,6 +163,11 @@ impl<S: Frames> Link<S> {
         timeout(TELL, sending).await.unwrap_or(false)
     }
 
+    /// Ends the connection so that the other side learns of it at once, within [`TELL`].
+    pub(super) async fn close(&mut self) {
+        let _ = timeout(TELL, self.socket.close()).await;
+    }
+
     /// The next message, `None` when the connection ended or did not hold to the protocol.
     pub(super) async fn hear(&mut self) -> Option<Message> {
         loop {
@@ -208,11 +228,24 @@ pub(super) async fn tell_revoked<S: Frames>(
     mut closing: oneshot::Receiver<oneshot::Sender<bool>>,
 ) -> End {
     let told = link.say_revoked().await;
+    link.close().await;
     drop(link);
     if let Ok(answer) = closing.try_recv() {
         let _ = answer.send(told);
     }
     End::Revoked
+}
+
+/// What the report being read says, once it is read; none is being read after that.
+async fn read(
+    reading: &mut Option<JoinHandle<Option<PoolWorkerReport>>>,
+) -> Option<PoolWorkerReport> {
+    let Some(job) = reading else {
+        return std::future::pending().await;
+    };
+    let report = job.await.ok().flatten();
+    *reading = None;
+    report
 }
 
 /// Holds `link` open until `closing` says to close it, the other side does, or it falls silent.
@@ -236,14 +269,18 @@ pub(super) async fn hold<S: Frames>(
     let (mut last_seq, mut last_sent) = (0, heard);
     let mut told_addresses = Vec::new();
     let mut told_report = None;
+    // The report being read, off this task: a slow one must not keep the channel from closing.
+    let mut reading = None;
     loop {
         tokio::select! {
             biased;
             close = &mut closing => {
                 let Ok(answer) = close else {
+                    link.close().await;
                     return End::Replaced;
                 };
                 let told = link.say_revoked().await;
+                link.close().await;
                 drop(link);
                 let _ = answer.send(told);
                 return End::Revoked;
@@ -255,19 +292,26 @@ pub(super) async fn hold<S: Frames>(
                 if !link.say(&Message::Beat { seq: last_seq }).await {
                     return End::Lost;
                 }
-                // On connect, then whenever it changed.
-                if let Some(report) = desk.as_ref().and_then(Desk::report)
-                    && told_report.as_ref() != Some(&report)
-                {
-                    told_report = Some(report.clone());
-                    if !link.say(&Message::Report(Box::new(report))).await {
-                        return End::Lost;
-                    }
+                if reading.is_none() {
+                    reading = desk
+                        .as_ref()
+                        .map(|desk| tokio::task::spawn_blocking(desk.report()));
                 }
                 let addresses = listening();
                 if !addresses.is_empty() && addresses != told_addresses {
                     told_addresses.clone_from(&addresses);
                     if !link.say(&Message::Addresses { addresses }).await {
+                        return End::Lost;
+                    }
+                }
+            }
+            // On connect, then whenever it changed.
+            report = read(&mut reading) => {
+                if let Some(report) = report
+                    && told_report.as_ref() != Some(&report)
+                {
+                    told_report = Some(report.clone());
+                    if !link.say(&Message::Report(Box::new(report))).await {
                         return End::Lost;
                     }
                 }
@@ -306,6 +350,7 @@ pub(super) async fn hold<S: Frames>(
                         if drop_half() {
                             link.say(&Message::Dropped).await;
                         }
+                        link.close().await;
                         return End::RevokedByPeer;
                     }
                     _ => return End::Lost,

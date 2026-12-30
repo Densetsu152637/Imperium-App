@@ -20,15 +20,24 @@ fn daemon_with_secrets(
     extra: &str,
     secrets: Arc<dyn imperium_config::SecretStore>,
 ) -> Arc<DaemonState> {
+    daemon_with_endpoint(home, "http://127.0.0.1:9/v1", extra, secrets)
+}
+
+fn daemon_with_endpoint(
+    home: &Path,
+    url: &str,
+    extra: &str,
+    secrets: Arc<dyn imperium_config::SecretStore>,
+) -> Arc<DaemonState> {
     let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"http://127.0.0.1:9/v1\"\n\
+        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
          [workflow]\nenabled = false\n[memory]\nenabled = false\n{extra}"
     );
     crate::common::config::configured_daemon(home, &config, secrets)
 }
 
 fn connect(state: &Arc<DaemonState>) -> Connection {
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(state));
     let frame = json!({"jsonrpc": "2.0", "id": 1, "method": "system.handshake", "params":
         {"client": {"name": "test", "version": "0"}, "protocol": {"major": 0, "minor": 103}}});
@@ -631,16 +640,24 @@ async fn a_harness_turn_reports_each_model_call() {
     assert!(calls[0].1.prompt_tokens > 0, "{calls:?}");
 }
 
+/// A model endpoint that refuses every request at once. A turn that does reach the model must not
+/// use a closed port: Windows takes about two seconds to refuse each connection, and Consul makes
+/// enough calls in one turn for that to use up the whole bound of `memory_notices`.
+async fn refusing_model() -> String {
+    let app = axum::Router::new().fallback(|| async { axum::http::StatusCode::BAD_REQUEST });
+    crate::common::http::serve_chat(app).await
+}
+
 /// The session's notices that say its Ratio state or tapes are kept in memory only.
 ///
 /// The notices are emitted by the session's own task, so one turn runs first (it may fail: the
-/// endpoint is unreachable) and the history is read after it ends.
+/// model cannot be used) and the history is read after it ends.
 async fn memory_notices(state: &Arc<DaemonState>, id: &str) -> Vec<String> {
     use imperium_protocol::session::SessionEvent;
     let session = state.session(id).unwrap();
     let mut events = session.subscribe();
     session.send("hi".into()).unwrap();
-    tokio::time::timeout(Duration::from_secs(60), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let event = events.recv().await.unwrap();
             if event.agent_id == "root"
@@ -695,9 +712,11 @@ async fn a_harness_session_without_a_secret_store_says_it_cannot_be_resumed() {
 async fn a_full_secret_store_is_told_once_and_not_after_each_restart() {
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
+    let url = refusing_model().await;
     let start = || {
-        daemon_with_secrets(
+        daemon_with_endpoint(
             home.path(),
+            &url,
             "[ratio]\nenabled = true",
             Arc::new(imperium_config::LimitedSecrets::new(0)),
         )
@@ -736,7 +755,12 @@ async fn a_full_secret_store_is_told_once_and_not_after_each_restart() {
 #[tokio::test]
 async fn a_harness_session_with_a_secret_store_has_no_memory_only_notice() {
     let home = tempfile::tempdir().unwrap();
-    let state = daemon(home.path(), "[ratio]\nenabled = true");
+    let state = daemon_with_endpoint(
+        home.path(),
+        &refusing_model().await,
+        "[ratio]\nenabled = true",
+        Arc::new(imperium_config::MemorySecrets::new()),
+    );
     let project = tempfile::tempdir().unwrap();
     let mut user = connect(&state);
     let created = rpc(
@@ -807,4 +831,149 @@ async fn a_recorded_harness_turn_is_replayed_with_no_model_call() {
         .await
         .unwrap_err();
     assert!(changed.contains("changed since"), "{changed}");
+}
+
+/// The notices a session was given at its start.
+/// The session's notices, once one of them holds `needle`: the session's own task tells them,
+/// which may run only after `session.create` has answered.
+async fn start_notices(state: &Arc<DaemonState>, id: &str, needle: &str) -> Vec<String> {
+    use imperium_protocol::session::SessionEvent;
+    let notice = |event: &SessionEvent| match event {
+        SessionEvent::Notice { message } => Some(message.clone()),
+        _ => None,
+    };
+    let (history, mut events) = state.session(id).unwrap().subscribe_with_history();
+    let mut notices: Vec<String> = history.iter().filter_map(|e| notice(&e.event)).collect();
+    let told = tokio::time::timeout(Duration::from_secs(60), async {
+        while !notices.iter().any(|n| n.contains(needle)) {
+            let event = events.recv().await.expect("the session is running");
+            notices.extend(notice(&event.event));
+        }
+    })
+    .await;
+    assert!(told.is_ok(), "no notice names {needle}: {notices:?}");
+    notices
+}
+
+async fn environment_with(user: &mut Connection, folder: &Path, sessions: Value) -> String {
+    let env = rpc(
+        user,
+        "environments.create",
+        json!({"name": "Work", "folders": [folder.to_string_lossy()], "sessions": sessions}),
+    )
+    .await
+    .unwrap();
+    env["id"].as_str().unwrap().to_owned()
+}
+
+async fn started(user: &mut Connection, params: Value) -> (String, Value) {
+    let created = rpc(user, "session.create", params).await.unwrap();
+    let id = created["session_id"].as_str().unwrap().to_owned();
+    let summary = summary(user, &id).await;
+    (id, summary)
+}
+
+/// A session a person starts takes the environment's mode and profile; a pick for the session
+/// wins; Home without values stays chat; a running and a resumed session keep what they had.
+#[tokio::test]
+async fn a_persons_session_takes_the_environments_mode_and_profile_and_a_pick_wins() {
+    let home = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(imperium_config::MemorySecrets::new());
+    let config = "[ratio]\nenabled = true\n[harness]\nselect = \"std:default\"";
+    let state = daemon_with_secrets(home.path(), config, secrets.clone());
+    let mut user = connect(&state);
+    let folder = tempfile::tempdir().unwrap();
+    let env = environment_with(
+        &mut user,
+        folder.path(),
+        json!({"mode": "code", "profile": "consul"}),
+    )
+    .await;
+
+    let (kept, session) = started(&mut user, json!({"environment_id": env})).await;
+    assert_eq!(session["mode"], "code", "{session}");
+    assert_eq!(session["harness"]["profile"], "consul", "{session}");
+    let (_, picked) = started(
+        &mut user,
+        json!({"environment_id": env, "harness": "native"}),
+    )
+    .await;
+    assert_eq!(picked["mode"], "chat", "{picked}");
+    let (_, chat_pick) = started(&mut user, json!({"environment_id": env, "mode": "chat"})).await;
+    assert_eq!(chat_pick["mode"], "chat", "{chat_pick}");
+    let (_, at_home) = started(&mut user, json!({})).await;
+    assert_eq!(at_home["mode"], "chat", "{at_home}");
+
+    // The environment over Settings: chat although `harness.select` names a harness, and a
+    // custom environment would default to code.
+    rpc(
+        &mut user,
+        "environments.update",
+        json!({"id": env, "sessions": {"mode": "chat"}}),
+    )
+    .await
+    .unwrap();
+    let (_, chat) = started(&mut user, json!({"environment_id": env})).await;
+    assert_eq!(chat["mode"], "chat", "{chat}");
+    assert_eq!(summary(&mut user, &kept).await["mode"], "code");
+
+    for session in state.sessions() {
+        session.release_journal();
+    }
+    drop(user);
+    drop(state);
+    let state = daemon_with_secrets(home.path(), config, secrets);
+    state.resume_sessions();
+    let mut user = connect(&state);
+    let resumed = summary(&mut user, &kept).await;
+    assert_eq!(resumed["mode"], "code", "{resumed}");
+    assert_eq!(resumed["harness"]["profile"], "consul", "{resumed}");
+}
+
+/// With Ratio off, or a profile that is gone, the session starts in chat and says why.
+#[tokio::test]
+async fn an_environments_code_that_cannot_run_starts_in_chat_with_a_notice() {
+    let home = tempfile::tempdir().unwrap();
+    let state = daemon(home.path(), "[ratio]\nenabled = false");
+    let mut user = connect(&state);
+    let folder = tempfile::tempdir().unwrap();
+    let env = environment_with(
+        &mut user,
+        folder.path(),
+        json!({"mode": "code", "profile": "consul"}),
+    )
+    .await;
+    let (id, session) = started(&mut user, json!({"environment_id": env})).await;
+    assert_eq!(session["mode"], "chat", "{session}");
+    start_notices(&state, &id, "ratio.enabled").await;
+
+    let home = tempfile::tempdir().unwrap();
+    let state = daemon(home.path(), "[ratio]\nenabled = true");
+    let config = imperium_config::Paths::under(home.path())
+        .config_dir()
+        .to_path_buf();
+    std::fs::create_dir_all(config.join("agents")).unwrap();
+    let profile = config.join("agents/mine.md");
+    std::fs::write(&profile, "---\nname: mine\ndescription: d\n---\nHelp.\n").unwrap();
+    let mut user = connect(&state);
+    let env = environment_with(
+        &mut user,
+        folder.path(),
+        json!({"mode": "code", "profile": "mine"}),
+    )
+    .await;
+    std::fs::remove_file(&profile).unwrap();
+    let (id, session) = started(&mut user, json!({"environment_id": env})).await;
+    assert_eq!(session["mode"], "chat", "{session}");
+    start_notices(&state, &id, "mine").await;
+
+    // Code asked for by name: refused, never run with another profile.
+    let refused = rpc(
+        &mut user,
+        "session.create",
+        json!({"environment_id": env, "mode": "code"}),
+    )
+    .await;
+    let error = refused.expect_err("code cannot run the removed profile");
+    assert!(error.contains("mine"), "{error}");
 }

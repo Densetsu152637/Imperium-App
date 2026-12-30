@@ -230,13 +230,6 @@ impl Bubblewrap {
         })
     }
 
-    /// The system program folders bound read-only (a test seam).
-    #[must_use]
-    pub fn with_system_folders(mut self, folders: Vec<PathBuf>) -> Self {
-        self.system_folders = folders;
-        self
-    }
-
     /// The arguments `bwrap` takes for `spec` (everything before the program), without the
     /// seccomp option, which depends on a file the command writes.
     ///

@@ -102,7 +102,12 @@ const difference = (page: Page, a: Buffer, b: Buffer) =>
       let max = 0;
       let sum = 0;
       for (let index = 0; index < one.data.length; index += 4) {
-        const worst = Math.max(...[0, 1, 2, 3].map((channel) => Math.abs(one.data[index + channel]! - two.data[index + channel]!)));
+        const worst = Math.max(
+          Math.abs(one.data[index]! - two.data[index]!),
+          Math.abs(one.data[index + 1]! - two.data[index + 1]!),
+          Math.abs(one.data[index + 2]! - two.data[index + 2]!),
+          Math.abs(one.data[index + 3]! - two.data[index + 3]!),
+        );
         sum += worst;
         max = Math.max(max, worst);
       }
@@ -131,15 +136,20 @@ for (const kind of ["full", "small"] as const) {
     test.describe(`the ${kind} picture at ${deviceScaleFactor} device pixels per pixel`, () => {
       test.use({ deviceScaleFactor });
 
-      test("matches the gradients in every palette of both themes", async ({ page }, testInfo) => {
-        await openFor(page, kind, testInfo);
-        await page.addStyleTag({ content: BARE });
-        for (const { theme, palette } of LOOKS) {
-          await wear(page, theme, palette);
-          await pictured(page, kind);
-          await expectParity(page, testInfo, `${kind} @${deviceScaleFactor} ${theme} ${palette}`, LIMITS[kind].opaque);
-        }
-      });
+      // At 2× the full-resolution worker and screenshot comparison can exhaust a test's budget.
+      const size = kind === "full" && deviceScaleFactor === 2 ? 4 : 7;
+      const groups = Array.from({ length: Math.ceil(LOOKS.length / size) }, (_, index) => LOOKS.slice(index * size, (index + 1) * size));
+      for (const [index, looks] of groups.entries()) {
+        test(`matches the gradients in every palette of both themes (${index + 1} of ${groups.length})`, async ({ page }, testInfo) => {
+          await openFor(page, kind, testInfo);
+          await page.addStyleTag({ content: BARE });
+          for (const { theme, palette } of looks) {
+            await wear(page, theme, palette);
+            await pictured(page, kind);
+            await expectParity(page, testInfo, `${kind} @${deviceScaleFactor} ${theme} ${palette}`, LIMITS[kind].opaque);
+          }
+        });
+      }
 
       for (const through of ["0.5", "1"]) {
         test(`matches the gradients over native glass with the ground thinned by ${through}`, async ({ page }, testInfo) => {

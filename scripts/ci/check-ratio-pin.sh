@@ -50,6 +50,8 @@ dependency_specs() {
     /^[ \t]*\[/ {
       flush()
       h = $0; gsub(/[ \t"]/, "", h)
+      # This table maps package names to Rust library names, not dependency sources.
+      machete_renames = (h ~ /^\[package\.metadata\.cargo-machete\.renamed\](#.*)?$/)
       if (h ~ /dependencies\.[^.]+\]$/) {
         intable = 1
         name = h; sub(/.*dependencies\./, "", name); sub(/\]$/, "", name)
@@ -58,6 +60,7 @@ dependency_specs() {
       }
       next
     }
+    machete_renames { next }
     intable { tbl = tbl " " $0; if ($0 ~ /package[ \t]*=[ \t]*"ratio-lang"/) isratio = 1; next }
     /^[ \t]*"?ratio-lang"?[ \t]*\./ { print "DOTTED " $0; next }
     /^[ \t]*"?ratio-lang"?[ \t]*=/ { print; next }

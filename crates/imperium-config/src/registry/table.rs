@@ -81,14 +81,14 @@ pub static SETTINGS: &[SettingDef] = &[
     def("runtime.vllm.version", "vLLM version", STRING, "The vLLM release the managed environment installs (`imperium runtime vllm setup`); empty is the one Imperium pins."),
     def("runtime.vllm.docker_image", "vLLM Docker image", STRING, "The Docker image the managed environment pulls (`imperium runtime vllm setup --docker`); empty is the one Imperium pins."),
     def("runtime.vllm.wsl_distro", "vLLM WSL distribution", STRING, "On Windows, the WSL2 distribution vLLM runs in (`imperium runtime vllm setup --wsl`); empty is WSL's default distribution."),
-    def("runtime.ncm.custom_path", "ncm-server", PathKind, "The ncm-server you built (cargo build --release -p ncm-server --features cuda in Imperium-Models models/ncm), for Princeps (ncm:) models. Set it with `imperium runtime ncm use <path>` at a terminal, which shows its SHA-256 without running it and, once you confirm, copies it into Imperium's data folder and records whether it has CUDA; that copy is what runs. There are no ncm-server releases yet, and none is looked for on PATH."),
-    choice("runtime.ncm.device", "NCM device", &["auto", "cuda", "cpu"], "Where ncm-server runs a model: auto (CUDA when the approved build has it and the model fits on the GPU, else the CPU), cuda, or cpu."),
-    // TODO: `runtime.ncm.quant` (--quant) and `runtime.ncm.speculate` (--speculate) return once a
-    // published ncm-server (Imperium-Models main) takes those flags; until then either one would
-    // make every NCM load fail on an unknown argument.
-    def("runtime.ncm.context", "NCM context per call", STRING, "Most tokens one call to an NCM model may use: auto (the model's ceiling, capped to what fits) or a number of tokens. Default 32768: prefill, not memory, is what a long context costs."),
-    def("runtime.ncm.extra_args", "Extra ncm-server arguments", StringList, "Arguments added to every ncm-server. --host and --port are refused: it always listens on 127.0.0.1."),
-    choice("runtime.ncm.update", "NCM release updates", &["ask", "off"], "When Imperium pins a newer ncm-server release than the installed one: ask (say so, and wait for `imperium runtime ncm update`) or off (say nothing). Nothing installs by itself."),
+    def("runtime.cursus.custom_path", "cursus-server", PathKind, "The cursus-server you built (cargo build --release -p cursus-server --features cuda in Imperium-Models models/cursus), for Princeps (cursus:) models. Set it with `imperium runtime cursus use <path>` at a terminal, which shows its SHA-256 without running it and, once you confirm, copies it into Imperium's data folder and records whether it has CUDA; that copy is what runs. There are no cursus-server releases yet, and none is looked for on PATH."),
+    choice("runtime.cursus.device", "Cursus device", &["auto", "cuda", "cpu"], "Where cursus-server runs a model: auto (CUDA when the approved build has it and the model fits on the GPU, else the CPU), cuda, or cpu."),
+    // TODO: `runtime.cursus.quant` (--quant) and `runtime.cursus.speculate` (--speculate) return once a
+    // published cursus-server (Imperium-Models main) takes those flags; until then either one would
+    // make every Cursus load fail on an unknown argument.
+    def("runtime.cursus.context", "Cursus context per call", STRING, "Most tokens one call to a Cursus model may use: auto (the model's ceiling, capped to what fits) or a number of tokens. Default 32768: prefill, not memory, is what a long context costs."),
+    def("runtime.cursus.extra_args", "Extra cursus-server arguments", StringList, "Arguments added to every cursus-server. --host and --port are refused: it always listens on 127.0.0.1."),
+    choice("runtime.cursus.update", "Cursus release updates", &["ask", "off"], "When Imperium pins a newer cursus-server release than the installed one: ask (say so, and wait for `imperium runtime cursus update`) or off (say nothing). Nothing installs by itself."),
     live(choice("limits.mode", "Resource caps", &["enforce", "warn", "off"], "What happens when a process Imperium started reaches its cap: enforce (the OS stops it and the agent is told), warn (only noted), or off (no caps at all; the low-memory watchdog keeps its own switch). Only you can change it: an agent's `imperium config set limits.mode` is refused, and a project's file or an environment variable can only move it towards enforce.")),
     live(def("limits.commands.memory_mb", "Commands: memory (MiB)", STRING, "Memory of one unit of an agent's commands (foreground, background, scheduled, environment runtimes, installs): auto (25% of RAM, between 2 and 16 GiB) or a number of MiB (at least 64). A unit that reaches it is stopped whole, with everything it started.")),
     live(def("limits.commands.processes", "Commands: processes", STRING, "Processes in one unit of an agent's commands (foreground, background, scheduled, environment runtimes, installs): auto (1024) or a number (at least 8). Linux counts tasks, threads included, so its cap is a multiple of this.")),
@@ -228,6 +228,7 @@ pub static SETTINGS: &[SettingDef] = &[
     def("pets.folders", "Pet folders", PathList, "More folders of Pixel Pets v3 packages, besides <config>/pets."),
     def("pets.sleep_after_minutes", "Pet sleeps after (minutes)", Integer, "Idle minutes before the pet sleeps."),
     def("pets.fidget", "Pet fidgets", Bool, "Idle fidget animations."),
+    def("pets.behaviours", "Pet behaviours", Bool, "Run the WebAssembly behaviour of the selected pet's package (code from the package, sandboxed and metered)."),
     choice("resume.mode", "When usage runs out", &["wait_for_reset", "at_time", "retry_every", "stop"], "How sessions wait when a provider's usage or rate limit is hit."),
     def("resume.at_time", "Resume at", STRING, "Local HH:MM time to resume, for at_time."),
     def("resume.retry_every_minutes", "Retry every (minutes)", Integer, "Retry interval, for retry_every."),
@@ -264,6 +265,7 @@ pub static SETTINGS: &[SettingDef] = &[
     def("sessions.auto_archive_after_days", "Archive idle sessions after (days)", Integer, "Archive a session after this many days without activity; 0 never does. Working, waiting, pinned, and project-agent sessions are never archived."),
     def("sessions.auto_archive_on_pr_close", "Archive when the pull request closes", Bool, "Archive a session once the pull request it watches is merged or closed."),
     def("sessions.agent_state_keep", "Keep agent state", Bool, "Keep each agent's conversation, plan, and usage beside the session's files, so finished subagents can be resumed with a follow-up, also after a restart. Deleted with the session."),
+    live(def("sessions.requests", "Request queue", Bool, "Keep every request of your messages until it is settled: each point of a list is one request, the agent sees the open ones, and a turn that would end over one goes on up to twice. Off records, adds and holds back nothing.")),
     def("sessions.checkpoints", "Checkpoints", Bool, "Before each turn that changes files in a git repository, record the session's files as a commit on a private ref (refs/imperium/checkpoints/<session>/<n>), so the files and the conversation can be rewound. The index, HEAD, and branches are never touched."),
     def("attachments.describe", "Describe images", Bool, "When the session's model cannot see images, describe an attached image (or the pages of a scanned PDF) with a vision-capable model and give the model the description, marked as machine-generated, in place of the image. Off, or with no such model, the model is told the image could not be seen."),
     def("attachments.describe_with", "Describing model", STRING, "The model that describes images: a model table id or <endpoint>:<model> spec of a row in the model table, used as given: naming a hosted row sends the image to that provider even when the session's model runs on this machine. Empty: a row tagged vision, picked by routing (on this machine when the session's model runs here; in a hosted session possibly another provider's)."),
@@ -295,6 +297,7 @@ pub static SETTINGS: &[SettingDef] = &[
     def("voice.speak.personality_voice", "Personality voice", STRING, "auto, off, or a voice id."),
     def("profile.select", "Default profile", STRING, "The new name of harness.select."),
     def("profile.offered", "Offered profiles", StringList, "The new name of harness.offered."),
+    def("profile.remote", "Profiles for other devices", StringList, "What a paired phone or another computer may choose for a new session: shipped, qualified names and source prefixes."),
     def("ratio.resume", "Resume Ratio turns", Bool, "Keep a running turn's tape in the session's data folder, so it can resume."),
     def("pool.dispatch.auto", "Automatic pool placement", Bool, "Place read-only subagents on your pool workers without being asked."),
     choice("pool.dispatch.writers", "Pool placement of writers", &["ask", "never"], "Whether subagents that write may run on a pool worker."),

@@ -84,6 +84,7 @@ mod host_impl;
 mod journal;
 pub use declared::Declarable;
 pub use host_impl::EMBEDDING_ALIAS;
+use imperium_api::sync::lock;
 mod models;
 mod observe;
 mod ops;
@@ -163,8 +164,11 @@ pub use ops::{MAX_SETTING_BYTES, MainMessage, RunRecord};
 pub use program::{MainSystemText, Program, ProgramError, compile};
 pub(crate) use program_scopes::ProgramScopeState;
 pub use program_scopes::ProgramScopes;
-pub use replay::{ReplayedTurn, SetupModel, TapeReport, TurnSetup, replay_turn};
-pub(crate) use resume::{Claimed, claim as claim_resume};
+pub use replay::{
+    ReplayedTurn, SetupModel, TapeReport, TurnSetup, replay_turn, run_entry_durable,
+    run_entry_resumed,
+};
+pub(crate) use resume::{Claimed, Header as ResumeHeader, ResumeFile, claim as claim_resume};
 pub use store::{
     AgentCommitments, AgentStore, Batch, BriefSlice, Commitment, CommitmentEntry, CommitmentKind,
     CommitmentRecord, CommitmentStatus, CommitmentStore, DISCARDED, Head, Keys, MAX_BASIS,
@@ -493,10 +497,6 @@ pub(crate) fn cancel_root_turn(runs: &RunEntries) {
     if let Some(run) = lock(runs).get(ROOT_TURN) {
         run.token.cancel();
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// 32 bytes from the operating system's generator.

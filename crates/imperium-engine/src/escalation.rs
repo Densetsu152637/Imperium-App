@@ -424,6 +424,16 @@ impl Escalation {
         }
     }
 
+    /// Whether `task` was taken over, or a takeover of it waits.
+    pub(crate) fn taken_over(&self, task: &str) -> bool {
+        if self.config.is_none() {
+            return false;
+        }
+        // Before the lock: the lineage reads the agent store.
+        let lineage = self.lineage(task);
+        self.lock().taken.contains(&lineage)
+    }
+
     /// Whether that very call of `task` was declined before.
     pub(crate) fn was_declined(&self, task: &str, tool: &str, arguments: &str) -> bool {
         let call = (task.to_string(), tool.to_string(), canonical(arguments));
@@ -551,12 +561,6 @@ impl Escalation {
             .find(|profile| profile.name == takeover.profile)?
             .clone();
         Some((takeover, profile))
-    }
-
-    /// Whether `task`'s lineage has been taken over.
-    #[cfg(test)]
-    pub(crate) fn taken_over(&self, task: &str) -> bool {
-        self.lock().taken.contains(&self.lineage(task))
     }
 }
 

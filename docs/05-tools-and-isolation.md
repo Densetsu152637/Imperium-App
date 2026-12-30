@@ -441,6 +441,11 @@ and it stops the screencast 3 seconds after the last request. Frames are not bla
 are never events and never reach agent tools. The method is declared by the daemon and the desktop
 app alone, not by the protocol crate.
 
+`session.browser_cookie_sources` and `session.browser_cookie_import`, declared the same way and behind
+the same check, bring one site's cookies from another browser into the session's browser: the import
+names a preview the daemon made for that session (site, source profile, count), once and within two
+minutes, is refused where cookies are off, and answers with counts and the site only.
+
 **The browser service (implemented, browser stage 1).** The daemon owns one browser service. It
 runs one browser process per profile (the shared profile is `<data>/browser/shared`; a profile that older versions kept straight under `<data>/browser` moves
 there once, sign-ins included) and gives
@@ -993,7 +998,9 @@ serves Imperium's own tools (files, search, web, memory) as MCP tools instead, e
 inside a session under the same checks, read-only unless the user enables writes
 ([20](20-claude-harness.md#exposing-imperiums-own-tools-implemented)). A session never starts
 `imperium mcp-serve` as one of its own MCP servers: that launch is refused, so a call cannot
-loop back into the daemon it came from.
+loop back into the daemon it came from. It also offers MCP resources: the transcripts and tool
+logs of its own sessions, or, with `--tools`, the memory index
+([20](20-claude-harness.md#resources)).
 
 A stdio server's tokens go in `secret_env`, environment variables read from the keychain when
 the server starts, so the config file never holds them:
@@ -1071,7 +1078,7 @@ On Windows a command of the command line that came through SSH is also refused w
 
 **What this guard does not catch.** It stops mistakes and the plain case, not a command that sets out to evade it, so passing is not proof that it was you. A process that has left its parents and dropped the mark is not caught where no agent's unit holds it: on macOS, on Linux without cgroups, and on Windows when the daemon that ran it has a job that cannot be read. On Linux, a command handed to the service manager (`systemd-run`) is not evidence either.
 
-**Who ran what.** Commands of the command line are recorded, not every call to the background service. Each of those commands adds a line to `commands-by-caller.jsonl` in the data folder: the time, the caller (`user`, `agent` or `unknown`), the command in words and whether it went on. No value of an argument is written. A command whose line cannot be written does not run and says why. The approval record of `ncm use` (`user.json`) keeps the same `caller`; a record from before it reads as unknown.
+**Who ran what.** Commands of the command line are recorded, not every call to the background service. Each of those commands adds a line to `commands-by-caller.jsonl` in the data folder: the time, the caller (`user`, `agent` or `unknown`), the command in words and whether it went on. No value of an argument is written. A command whose line cannot be written does not run and says why. The approval record of `cursus use` (`user.json`) keeps the same `caller`; a record from before it reads as unknown.
 
 ### Allow rules for one headless run
 
@@ -1151,11 +1158,28 @@ it was fetched for, and an issuer with a query or fragment is refused). A server
 no resource metadata at all is treated, as the earlier revision of the specification has it, as
 its own authorization server. The authorization
 server must advertise PKCE with `S256`, or Imperium refuses to sign in. It registers itself there
-as a public native client (RFC 7591 dynamic client registration; a server without a registration
-endpoint is not supported yet) and runs the authorization code flow. The registration is kept
+as a public native client (RFC 7591 dynamic client registration), or uses the client you
+registered there yourself (below), and runs the authorization code flow. A registration is kept
 (with the port it was made for) and reused by the next sign-in to the same authorization server
 when that port is free, and dropped if a sign-in that used it fails:
 
+- **A client you registered yourself.** A server with no registration endpoint (GitHub's, for
+  one) needs `[mcp.servers.<name>.oauth]`: `client_id`, for a confidential client
+  `client_secret = { secret = "mcp.<name>.oauth-client-secret" }` (Connectors stores the value in
+  the keychain; it is never in a file, a log, an answer or an error), and `callback_port` when the
+  server wants the exact redirect address `http://127.0.0.1:<port>/callback`. A taken port fails
+  the sign-in and no other is tried. No registration request is made, and a failed sign-in keeps
+  the client id. Saving a different id in Connectors ends the sign-in made with the old one (after
+  editing the file by hand, sign out). Only your own config counts: a repository's environment
+  file, `.mcp.json` or plugin cannot name a client, and their servers cannot be signed in to (add
+  the server to your own config). Other grants, such as client credentials, are left out: they
+  sign in without a person.
+- **Too little access.** A 403 with `WWW-Authenticate: Bearer error="insufficient_scope"` to a
+  request with a token fails the call with the missing scopes (the server's text, shown plain,
+  without control characters, at most 500 characters) and the server shows **Needs more access**.
+  The sign-in keeps working for other calls, nothing is retried and no browser opens. **Sign in
+  again** asks for the granted and the missing scopes together; the old tokens stay until the new
+  sign-in succeeds.
 - **The user's own browser.** The daemon listens on `127.0.0.1` on a random port, builds the
   authorization URL (`response_type=code`, the client id, the loopback `redirect_uri`, a random
   `state`, the `S256` `code_challenge`, the `resource` indicator of RFC 8707 set to the server's
@@ -1805,8 +1829,8 @@ checks are and are not):
   `wsl_distro`, or a whole `runtime` table): they download and install software or point the
   daemon at a binary it will launch ([04](04-models-and-routing.md#runtimes)). Like every
   floored call they ask in every permission mode, every time, and no allow rule or "always
-  this session" answer lifts it. This covers every backend, `runtime ncm use`
-  and `runtime.ncm.*` included. `runtime status|candidates`, `runtime vllm status` and `runtime ncm
+  this session" answer lifts it. This covers every backend, `runtime cursus use`
+  and `runtime.cursus.*` included. `runtime status|candidates`, `runtime vllm status` and `runtime cursus
   status` do not ask. The daemon refuses the same changes unless the caller is a process of the
   user's own on the local socket (not a descendant of the daemon, not marked as one, never on a
   server): `config.set` of those `runtime.*` keys (a null value, which unsets, included),
@@ -3622,7 +3646,7 @@ and macOS the browser tracks its process tree through the platform's unit. What 
   both change a count and fail the test; code in a trailing `#[cfg(test)] mod` is not counted.
   It matches on names, so a process started through a path none of them names (a re-export, a
   macro) still needs a reviewer.
-- **Model servers.** llama.cpp, `ncm-server`, whisper and vLLM (native, Docker or WSL2) follow
+- **Model servers.** llama.cpp, `cursus-server`, whisper and vLLM (native, Docker or WSL2) follow
   `limits.models.mode` (default `warn`), not `limits.mode`, and their units sit outside the total.
   The memory cap is one and a half times the planner's estimate plus `limits.models.margin_mb`, at
   most the machine's memory less the watchdog's reserve. `enforce` does not start a server without
@@ -3816,7 +3840,7 @@ combined change is separate.
 | `crates/imperium-local/src/gpu.rs` | no cap: an opener or a one-shot probe with no tree to cap |
 | `crates/imperium-local/src/gpu_profile.rs` | no cap: an opener or a one-shot probe with no tree to cap |
 | `crates/imperium-local/src/hardware.rs` | no cap: an opener or a one-shot probe with no tree to cap |
-| `crates/imperium-local/src/ncm_runtime.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/cursus_runtime.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
 | `crates/imperium-local/src/process.rs` | `model` |
 | `crates/imperium-local/src/process/server.rs` | `model` (the server), plus uncapped `docker` and `wsl.exe` control calls |
 | `crates/imperium-local/src/runtime_check.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
@@ -3854,6 +3878,7 @@ combined change is separate.
 | `crates/imperium-tools/src/sandbox_landlock.rs` | `command` |
 | `crates/imperium-web/src/download.rs` | no cap: an opener or a one-shot probe with no tree to cap |
 | `crates/imperium-web/src/launch.rs` | `browser` |
+| `crates/imperium-workflow/src/update/fetch.rs` | no cap: a git fetch of a pack source that only the user asks for (`imperium pack check`, or the daemon's user-only `packs.check`), with fixed guards and a 5 minute timeout; not agent-driven |
 
 The tamper tests, which hold that an agent, a project or a lower layer cannot raise or escape a cap:
 

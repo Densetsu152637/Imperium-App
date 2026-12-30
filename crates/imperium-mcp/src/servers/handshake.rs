@@ -102,6 +102,9 @@ fn add_extra_tools(tools: &mut Vec<McpTool>, capabilities: &Value, spec: &Server
     }
 }
 
+/// The name `imperium mcp-serve` gives itself in the handshake.
+const OWN_SERVER: &str = "imperium";
+
 /// The MCP handshake, then the tools the server offers and the prompts it offers as slash
 /// commands.
 pub(super) async fn initialize(
@@ -123,6 +126,16 @@ pub(super) async fn initialize(
             "initialize returned no capabilities".into(),
         ));
     };
+    // Imperium's own server, reached over any transport (`mcp-serve --http`, a proxy to it): a
+    // session that used it would call back into the daemon it runs in.
+    if init.pointer("/serverInfo/name").and_then(Value::as_str) == Some(OWN_SERVER) {
+        return Err(McpError::Protocol(format!(
+            "{} is Imperium's own MCP server (`imperium mcp-serve`), which is for other agents \
+             to use Imperium: it is not used from inside Imperium, so tool calls cannot loop \
+             back into this daemon",
+            spec.name
+        )));
+    }
     client
         .notify("notifications/initialized", json!({}))
         .await?;

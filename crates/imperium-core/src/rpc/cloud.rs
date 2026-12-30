@@ -18,6 +18,7 @@
 //! These gates stop the plain case; they are not a boundary against an agent set on evading
 //! them (it can read the keychain). The caps on the key, in the cloud, are the boundary (G4).
 
+use imperium_api::sync::lock as lock_owned;
 use imperium_protocol::methods::{
     CloudAddModel, CloudAddModelParams, CloudCatalogue, CloudCatalogueParams, CloudLimits,
     CloudOpenTopUp, CloudOpenTopUpParams, CloudSetLimits, CloudSetLimitsResult, CloudSignInPoll,
@@ -202,10 +203,4 @@ pub(super) fn close_owned(owned: &std::sync::Mutex<OwnedSignIns>) -> Vec<String>
     let mut owned = lock_owned(owned);
     owned.closed = true;
     std::mem::take(&mut owned.ids)
-}
-
-fn lock_owned(owned: &std::sync::Mutex<OwnedSignIns>) -> std::sync::MutexGuard<'_, OwnedSignIns> {
-    owned
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

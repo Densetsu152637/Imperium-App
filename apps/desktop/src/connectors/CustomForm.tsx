@@ -5,10 +5,10 @@ import type { McpSaveResult, McpServerConfig, McpServerInfo } from "@imperium/pr
 import { Field } from "../components/Field";
 import { Select } from "../components/Select";
 import { userCaller, type Caller } from "../daemon/userCall";
-import { message, missingSecretIndex, nameProblem, urlProblem } from "./common";
+import { message, missingSecretIndex, nameProblem, oauthFields, oauthProblem, oauthSettings, urlProblem, type OAuthFields } from "./common";
 import { FormShell, focusField } from "./FormParts";
 
-import { LocalCommandFields, RemoteUrlFields, SecretEnvironmentFields, type SecretRow } from "./CustomTransportFields";
+import { LocalCommandFields, OAuthClientFields, RemoteUrlFields, SecretEnvironmentFields, type SecretRow } from "./CustomTransportFields";
 
 const lines = (text: string) =>
   text
@@ -38,7 +38,7 @@ const secretName = (server: string, key: string) =>
 type Transport = "stdio" | "http";
 
 function connectorConfig({
-  name, transport, command, args, env, secretRows, url, headers, bearer, clearBearer, allow, seconds, config,
+  name, transport, command, args, env, secretRows, url, headers, bearer, clearBearer, oauth, allow, seconds, config,
 }: {
   name: string;
   transport: Transport;
@@ -50,6 +50,7 @@ function connectorConfig({
   headers: string;
   bearer: string;
   clearBearer: boolean;
+  oauth: OAuthFields;
   allow: string;
   seconds: number | null;
   config: McpServerConfig | undefined;
@@ -86,6 +87,7 @@ function connectorConfig({
     url: transport === "http" ? url.trim() : null,
     headers: transport === "http" ? pairs(headers, ":") : {},
     bearer_secret: bearerSecret,
+    ...(transport === "http" && oauthSettings(oauth) ? { oauth: oauthSettings(oauth) } : {}),
     allow: lines(allow),
     enabled: config?.enabled ?? true,
     timeout_s: seconds,
@@ -96,7 +98,7 @@ function connectorConfig({
 }
 
 function validateConnector({
-  name, taken, editing, transport, command, url, secretRows, timeout,
+  name, taken, editing, transport, command, url, secretRows, oauth, timeout,
 }: {
   name: string;
   taken: Set<string>;
@@ -105,6 +107,7 @@ function validateConnector({
   command: string;
   url: string;
   secretRows: SecretRow[];
+  oauth: OAuthFields;
   timeout: string;
 }) {
   const found: Record<string, string> = {};
@@ -113,11 +116,13 @@ function validateConnector({
   if (transport === "stdio" && !command.trim()) found.command = "Enter the command that starts the server.";
   const addressProblem = transport === "http" ? urlProblem(url, true) : null;
   if (addressProblem) found.url = addressProblem;
+  const clientProblem = transport === "http" ? oauthProblem(oauth) : null;
+  if (clientProblem) found.oauth = clientProblem;
   const missingSecret = transport === "stdio" ? missingSecretIndex(secretRows) : -1;
   if (missingSecret >= 0) found.secrets = `Enter a value for ${secretRows[missingSecret].key.trim()}.`;
   const seconds = timeout.trim() ? Number(timeout) : null;
   if (seconds !== null && !(Number.isInteger(seconds) && seconds > 0)) found.timeout = "The timeout is a whole number of seconds.";
-  const first = ["name", "command", "url", "secrets", "timeout"].find((key) => key in found);
+  const first = ["name", "command", "url", "oauth", "secrets", "timeout"].find((key) => key in found);
   const invalidField = first === "secrets" ? "secret-" + missingSecret : first;
   return { found, seconds, invalidField };
 }
@@ -151,6 +156,7 @@ export function CustomForm({
   const [headers, setHeaders] = useState(config ? unpairs(config.headers, ": ") : "");
   const [bearer, setBearer] = useState("");
   const [clearBearer, setClearBearer] = useState(false);
+  const [oauth, setOauth] = useState(() => oauthFields(config?.oauth));
   const [allow, setAllow] = useState(config?.allow.join("\n") ?? "");
   const [timeout, setTimeoutSeconds] = useState(config?.timeout_s?.toString() ?? "");
   const [busy, setBusy] = useState(false);
@@ -163,12 +169,12 @@ export function CustomForm({
   const submit = async () => {
     setError(null);
     const { found, seconds, invalidField } = validateConnector({
-      name, taken, editing: Boolean(editing), transport, command, url, secretRows, timeout,
+      name, taken, editing: Boolean(editing), transport, command, url, secretRows, oauth, timeout,
     });
     setProblems(found);
     if (invalidField) return focusField(base + "-" + invalidField);
     const { next, secrets } = connectorConfig({
-      name, transport, command, args, env, secretRows, url, headers, bearer, clearBearer, allow, seconds, config,
+      name, transport, command, args, env, secretRows, url, headers, bearer, clearBearer, oauth, allow, seconds, config,
     });
     setBusy(true);
     try {
@@ -208,11 +214,19 @@ export function CustomForm({
           {!serverMode && <SecretEnvironmentFields {...{ base, secretRows, setSecretRows, problems, clear }} />}
         </>
       ) : (
-        <RemoteUrlFields
-          base={base} urlField={[url, setUrl]} headersField={[headers, setHeaders]}
-          bearerField={[bearer, setBearer]} clearBearer={clearBearer} setClearBearer={setClearBearer}
-          existingBearer={config?.bearer_secret} serverMode={serverMode} problems={problems} clear={clear}
-        />
+        <>
+          <RemoteUrlFields
+            base={base} urlField={[url, setUrl]} headersField={[headers, setHeaders]}
+            bearerField={[bearer, setBearer]} clearBearer={clearBearer} setClearBearer={setClearBearer}
+            existingBearer={config?.bearer_secret} serverMode={serverMode} problems={problems} clear={clear}
+          />
+          {!serverMode && (
+            <OAuthClientFields
+              base={base} fields={oauth} setFields={setOauth} saved={config?.oauth}
+              problem={problems.oauth} clear={clear}
+            />
+          )}
+        </>
       )}
       <ConnectorOptions {...{ base, allow, setAllow, timeout, setTimeoutSeconds, problems, clear }} />
     </FormShell>

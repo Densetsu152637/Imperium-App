@@ -749,7 +749,7 @@ async fn the_write_methods_are_refused_to_everyone_but_the_user() {
     // Nothing reached the gateway or the browser.
     assert!(fake.requests().is_empty(), "{:?}", fake.requests());
     assert!(daemon.browser.opened().is_empty());
-    // The user's own (here the desktop app) may raise it again and open the top-up page.
+    // The user's own (here the desktop app) may raise it again and open the account dashboard.
     let mut app = daemon.app();
     let raised = ok(
         &mut app,
@@ -758,9 +758,28 @@ async fn the_write_methods_are_refused_to_everyone_but_the_user() {
     )
     .await;
     assert_eq!(raised["raised"], true);
-    let opened = ok(&mut app, "cloud.open_top_up", json!({})).await;
-    assert_eq!(opened["opened"], true);
-    assert_eq!(daemon.browser.opened(), [opened["url"].as_str().unwrap()]);
+    assert!(daemon.browser.opened().is_empty());
+}
+
+#[tokio::test]
+async fn every_portal_request_opens_only_the_account_dashboard() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let daemon = daemon(false);
+    let mut app = daemon.app();
+    let mut expected = Vec::new();
+    for params in [
+        json!({"page": "account"}),
+        json!({}),
+        json!({"page": "top_up"}),
+        json!({"page": "subscribe"}),
+    ] {
+        let opened = ok(&mut app, "cloud.open_top_up", params).await;
+        assert_eq!(opened["opened"], true);
+        let url = opened["url"].as_str().unwrap();
+        assert_eq!(reqwest::Url::parse(url).unwrap().path(), "/portal");
+        expected.push(url.to_owned());
+        assert_eq!(daemon.browser.opened(), expected);
+    }
 }
 
 /// On a server sign-in and raising a cap are `-32010` with the feature `cloud_sign_in`, before
@@ -1268,4 +1287,27 @@ async fn sign_in_needs_the_accepted_disclosure() {
     let refused = call(&mut app, "cloud.sign_in_start", json!({"flow": "loopback"})).await;
     assert_eq!(refused.unwrap_err().code, codes::INVALID_PARAMS);
     assert!(daemon.browser.opened().is_empty());
+}
+
+#[tokio::test]
+async fn a_gateway_without_a_public_address_is_not_available_and_nothing_starts() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    imperium_api::cloud_host::set_test_default("https://api.imperium-cloud.invalid");
+    let daemon = daemon(false);
+    let mut app = daemon.app();
+    let status = ok(&mut app, "cloud.status", json!({})).await;
+    assert_eq!(status["available"], false);
+    let refused = call(
+        &mut app,
+        "cloud.sign_in_start",
+        json!({"flow": "loopback", "accepted_disclosure": true}),
+    )
+    .await
+    .unwrap_err();
+    assert!(refused.message.contains("not open yet"), "{refused:?}");
+    assert_eq!(daemon.browser.opened(), Vec::<String>::new());
+
+    let _fake = start_fake().await;
+    let status = ok(&mut app, "cloud.status", json!({})).await;
+    assert_eq!(status["available"], true);
 }

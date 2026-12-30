@@ -142,6 +142,20 @@ manifest() {
 good="git = \"https://github.com/Densetsu152637/Ratio\", tag = \"$tagname\""
 
 fresh
+manifest "[package.metadata.cargo-machete.renamed]
+ratio-lang = \"ratio\"
+[dependencies]
+ratio-lang = { $good }"
+passes "a cargo-machete library name followed by a pinned dependency"
+
+fresh
+manifest "[package.metadata.cargo-machete.renamed]
+ratio-lang = \"ratio\"
+[dev-dependencies]
+ratio-lang = \"ratio\""
+fails "the same library name used as an unpinned dependency after cargo-machete metadata"
+
+fresh
 manifest "[dependencies]
 ratio = { package = \"ratio-lang\", ${good} }"
 passes "a renamed dependency at the tag"

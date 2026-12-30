@@ -68,17 +68,69 @@ notified=0
 wait_for 120 answered
 grep -q 'imperium-phone-harness: approved' "$out/harness.txt"
 status=$?
-pet_shown() { adb logcat -d | grep -q 'IMPERIUM_PHONE_E2E pet: celebrating bounds='; }
+# Consume the whole log under pipefail so a match cannot cause an adb SIGPIPE.
+pet_shown() { adb logcat -d | grep -F 'IMPERIUM_PHONE_E2E pet: celebrating bounds=' > /dev/null; }
 patted() { grep -q 'pet.interact from a paired phone' "$out/harness.txt"; }
+
+# Prefer absolute screen coordinates. Keep the hierarchy and unrelated logs out of artifacts.
+pet_target() {
+  local dump report now
+  dump=$(adb shell uiautomator dump /sdcard/window.xml) || return 1
+  [[ "$dump" == *"dumped to:"* ]] || return 1
+  report=$(adb logcat -d -v epoch |
+    awk '/IMPERIUM_PHONE_E2E pet: celebrating bounds=/ { last = $1 " " $NF } END { print last }')
+  now=$(adb shell date +%s) || return 1
+  adb exec-out cat /sdcard/window.xml | python3 -c '
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+package, report, now = sys.argv[1:]
+root = ET.parse(sys.stdin).getroot()
+nodes = [node for node in root.iter("node") if node.get("package") == package]
+buttons = [node for node in nodes if "Pat" in (node.get("text"), node.get("content-desc"))]
+if buttons:
+    targets = [node for node in buttons if node.get("enabled") == node.get("clickable") == "true"]
+else:
+    targets = [node for node in nodes if node.get("class") == "android.webkit.WebView"]
+if len(targets) != 1:
+    sys.exit("No unique enabled Pat button or fallback WebView")
+box = targets[0].get("bounds", "")
+match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", box)
+if not match:
+    sys.exit("Missing or malformed screen bounds")
+left, top, right, bottom = map(int, match.groups())
+if right <= left or bottom <= top:
+    sys.exit("Empty screen bounds")
+print("Pat" if buttons else "WebView", box, file=sys.stderr)
+if not buttons:
+    # PetCard reports physical pixels. Only add the WebView origin, never scale again.
+    match = re.fullmatch(r"(\d+(?:\.\d+)?) bounds=(\d+),(\d+),(\d+),(\d+)", report.strip())
+    if not match or not -1 < int(now) - float(match[1]) <= 10:
+        sys.exit("No recent celebrating button bounds")
+    x, y, width, height = map(int, match.groups()[1:])
+    if not width or not height or left + x + width > right or top + y + height > bottom:
+        sys.exit("Pat bounds are empty or outside the WebView")
+    print("Pat relative bounds", x, y, width, height, file=sys.stderr)
+    left, top = left + x, top + y
+    right, bottom = left + width, top + height
+print((left + right) // 2, (top + bottom) // 2)
+' "$app_id" "$report" "$now"
+}
+
 if [[ $status -eq 0 && -n ${IMPERIUM_E2E_PET_FOLDER:-} ]]; then
   if wait_for 60 pet_shown; then
-    IFS=, read -r x y width height < <(adb logcat -d | grep -o 'pet: celebrating bounds=[0-9,]*' | tail -1 | cut -d= -f2)
-    # The bounds are within the web view: its place on screen is added.
-    adb shell uiautomator dump /sdcard/window.xml > /dev/null
-    read -r left top < <(adb shell cat /sdcard/window.xml |
-      grep -oE 'class="android.webkit.WebView"[^>]*bounds="\[[0-9]+,[0-9]+\]' | head -1 |
-      sed -E 's/.*\[([0-9]+),([0-9]+)\]/\1 \2/')
-    adb shell input tap $((${left:-0} + x + width / 2)) $((${top:-0} + y + height / 2))
+    # Retry only observation. A delayed acknowledgement must never cause a second tap.
+    for attempt in 1 2 3; do
+      if target=$(pet_target); then
+        read -r tap_x tap_y <<< "$target"
+        adb exec-out screencap -p > "$out/before-pat.png" || echo "Pat screenshot unavailable"
+        adb shell input tap "$tap_x" "$tap_y"
+        echo "Pat tap at $tap_x,$tap_y: adb status $?"
+        break
+      fi
+      echo "Pat target unavailable on attempt $attempt"
+    done
   fi
   if ! wait_for 30 patted; then
     echo "the pet step failed"

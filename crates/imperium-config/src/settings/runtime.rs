@@ -7,42 +7,42 @@ pub struct RuntimeSettings {
     #[serde(default)]
     pub vllm: VllmSettings,
     #[serde(default)]
-    pub ncm: NcmSettings,
+    pub cursus: CursusSettings,
 }
 
-/// `ncm-server` serves NCM weight files (Princeps). There are no release builds yet: it runs
-/// only from a binary the user built and approved (`imperium runtime ncm use <path>`), which is
+/// `[runtime.cursus]`: `cursus-server` serves Cursus weight files (Princeps). There are no release builds yet: it runs
+/// only from a binary the user built and approved (`imperium runtime cursus use <path>`), which is
 /// copied into the data folder and re-hashed at every launch.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
-pub struct NcmSettings {
-    /// The `ncm-server` the user built and approved, as they named it; what runs is the approved
-    /// copy in `<data>/runtimes/ncm-server/user/<sha256>/`. Unset, NCM models cannot load. Never
+pub struct CursusSettings {
+    /// The `cursus-server` the user built and approved, as they named it; what runs is the approved
+    /// copy in `<data>/runtimes/cursus-server/user/<sha256>/`. Unset, Cursus models cannot load. Never
     /// searched for on `PATH`.
     pub custom_path: Option<PathBuf>,
     /// `auto` (CUDA when the model fits on the GPU, else the CPU), `cuda`, or `cpu`.
     pub device: String,
     // TODO: `quant` (`--quant`) and `speculate` (`--speculate`) return when the published
-    // ncm-server (Imperium-Models main) takes those flags.
+    // cursus-server (Imperium-Models main) takes those flags.
     /// Most tokens one call may use: `auto` (the model's ceiling, capped to what fits) or a
     /// number. Prefill, not memory, is the cost of a long context.
     pub context: ContextLimit,
-    /// Extra arguments passed to every `ncm-server`; `--host` and `--port` are refused.
+    /// Extra arguments passed to every `cursus-server`; `--host` and `--port` are refused.
     pub extra_args: Vec<String>,
-    /// `ask` (say that a newer release is pinned, and wait for `runtime ncm update`) or `off`.
+    /// `ask` (say that a newer release is pinned, and wait for `runtime cursus update`) or `off`.
     /// Neither installs anything by itself.
     pub update: String,
 }
 
-/// `runtime.ncm.context` by default: 32k tokens per call.
-pub const NCM_DEFAULT_CONTEXT: u32 = 32_768;
+/// `runtime.cursus.context` by default: 32k tokens per call.
+pub const CURSUS_DEFAULT_CONTEXT: u32 = 32_768;
 
-impl Default for NcmSettings {
+impl Default for CursusSettings {
     fn default() -> Self {
-        NcmSettings {
+        CursusSettings {
             custom_path: None,
             device: "auto".into(),
-            context: ContextLimit::Tokens(NCM_DEFAULT_CONTEXT),
+            context: ContextLimit::Tokens(CURSUS_DEFAULT_CONTEXT),
             extra_args: Vec::new(),
             update: "ask".into(),
         }
@@ -59,12 +59,12 @@ pub fn moves_listener(arg: &str) -> bool {
     name.len() >= 2 && ("host".starts_with(name) || "port".starts_with(name))
 }
 
-impl NcmSettings {
+impl CursusSettings {
     /// Checks the choices and that `extra_args` cannot move the server off `127.0.0.1`.
     pub fn validate(&self) -> Result<(), String> {
         if !matches!(self.device.as_str(), "auto" | "cuda" | "cpu") {
             return Err(format!(
-                "runtime.ncm.device must be auto, cuda or cpu, not {:?}",
+                "runtime.cursus.device must be auto, cuda or cpu, not {:?}",
                 self.device
             ));
         }
@@ -72,13 +72,13 @@ impl NcmSettings {
             && !path.is_absolute()
         {
             return Err(format!(
-                "runtime.ncm.custom_path must be an absolute path, not {:?}",
+                "runtime.cursus.custom_path must be an absolute path, not {:?}",
                 path.display().to_string()
             ));
         }
         if let Some(arg) = self.extra_args.iter().find(|arg| moves_listener(arg)) {
             return Err(format!(
-                "runtime.ncm.extra_args cannot set {arg:?}: ncm-server always listens on 127.0.0.1 \
+                "runtime.cursus.extra_args cannot set {arg:?}: cursus-server always listens on 127.0.0.1 \
                  at a port Imperium picks"
             ));
         }

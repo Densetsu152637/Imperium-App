@@ -82,7 +82,7 @@ export function RuntimeCard({ client, onChanged }: { client: DaemonClient; onCha
   const [update, setUpdate] = useState<RuntimeUpdateJob | null>(null);
   const [candidate, setCandidate] = useState("");
   // A download waiting for the user's yes: what it is, shown with its source and size first.
-  const [pending, setPending] = useState<"install" | "update" | null>(null);
+  const [pending, setPending] = useState<"install" | "update" | "external" | null>(null);
   const [asking, setAsking] = useState(false);
   // The server last reported, so the model listing is refreshed when it changes.
   const usedRef = useRef<string | null>(null);
@@ -172,7 +172,9 @@ export function RuntimeCard({ client, onChanged }: { client: DaemonClient; onCha
   const approve = async () => {
     const what = pending;
     setPending(null);
-    if (what === "update") {
+    if (what === "external") {
+      startUpdate();
+    } else if (what === "update") {
       const release = status?.update_check?.latest;
       if (!release) return;
       userCall<RuntimeInstallJob>("runtime.update", { release }).then(setInstall, (failure) => setError(message(failure)));
@@ -228,7 +230,7 @@ export function RuntimeCard({ client, onChanged }: { client: DaemonClient; onCha
           </dl>
           {status.installed && <p>{status.summary}</p>}
           {onServer && (
-            <ServerUnavailable>A server installs, updates and chooses its llama-server for no connection. Its state is shown here.</ServerUnavailable>
+            <ServerUnavailable>A server installs, updates and chooses its llama-server for no connection: its owner manages it there. Its state is shown here.</ServerUnavailable>
           )}
           {!onServer && !status.installed && status.source === "pack" && (
             <p>
@@ -245,7 +247,7 @@ export function RuntimeCard({ client, onChanged }: { client: DaemonClient; onCha
                 </button>
               ) : (
                 <p className="muted">
-                  Approve it from a terminal with <code>{offer.command}</code>; it shows what it needs and asks before downloading.
+                  Set it up with the vLLM card, or from a terminal with <code>{offer.command}</code>; both show what it needs and ask before downloading.
                 </p>
               )}
             </div>
@@ -258,7 +260,20 @@ export function RuntimeCard({ client, onChanged }: { client: DaemonClient; onCha
               </button>
             </div>
           )}
-          {pending && (
+          {pending === "external" && status.update && (
+            <div className="runtime-update" role="group" aria-label="Confirm update">
+              <p>
+                Run <code>{status.update.command}</code>?
+              </p>
+              <button className="primary small" onClick={() => void approve()} disabled={updating || checking}>
+                <Download aria-hidden="true" /> Run the update
+              </button>
+              <button className="small" autoFocus onClick={() => setPending(null)}>
+                Cancel
+              </button>
+            </div>
+          )}
+          {pending && pending !== "external" && (
             <div className="runtime-update" role="group" aria-label="Confirm download">
               <p>{downloadSummary(status.update_check)}</p>
               <button className="primary small" onClick={() => void approve()} disabled={asking || installing}>
@@ -274,7 +289,7 @@ export function RuntimeCard({ client, onChanged }: { client: DaemonClient; onCha
             <div className="runtime-update">
               <p className={status.update.action === "managed" ? "muted" : "update-warning"}>{status.update.message}</p>
               {status.update.action === "package_manager" && (
-                <button className="small" onClick={startUpdate} disabled={updating || checking} title={status.update.command ?? undefined}>
+                <button className="small" onClick={() => setPending("external")} disabled={updating || checking} title={status.update.command ?? undefined}>
                   <Download aria-hidden="true" /> Update
                 </button>
               )}

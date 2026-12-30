@@ -3,13 +3,17 @@
 //! leaves this computer, and this computer's rules judge what the worker asks to run.
 
 use std::path::Path;
+use std::sync::Arc;
 
-use imperium_models::{RemoteAsk, RemoteEvent, RemoteTask};
+use ::ratio::tape::TapeSink as _;
+use imperium_models::{PoolPlacer, RemoteAsk, RemoteEvent, RemoteTask};
 use imperium_policy::permissions::Permissions;
 use serde_json::Value;
+use sha2::{Digest as _, Sha256};
 
 use crate::agent::*;
 use crate::agents::PoolTask;
+use crate::ratio::{ResumeFile, ResumeHeader};
 
 use super::resume::resume_subagent;
 use super::task::Abandonment;
@@ -19,6 +23,192 @@ const LISTED: usize = 500;
 /// The longest arguments a question shows whole; a longer request is denied, since the user
 /// could not read what they allow.
 const SHOWN: usize = 4000;
+
+/// The most bytes of a worker's tape that are kept.
+const MAX_TAPE: usize = 16 * 1024 * 1024;
+
+/// The shipped Ratio profile a task on a worker runs. Only its name and closure hash go there.
+pub(super) struct Profile {
+    name: String,
+    hash: String,
+    closure_hash: String,
+    /// The session's tape key, which chains the kept tape and never leaves this computer.
+    chain_key: [u8; 32],
+}
+
+impl Profile {
+    pub(super) fn of(harness: &crate::ratio::Harness) -> Profile {
+        Profile {
+            name: harness.program.name.clone(),
+            hash: harness.program.hash.clone(),
+            closure_hash: harness.program.closure_hash.clone(),
+            chain_key: harness.keys.tape(),
+        }
+    }
+
+    /// The key of the redaction digests of the tape of the task `agent`: the worker gets this
+    /// one and never the session's.
+    fn tape_key(&self, agent: &str) -> String {
+        let mut digest = Sha256::new();
+        digest.update(self.chain_key);
+        digest.update(b"pool tape");
+        digest.update(agent.as_bytes());
+        digest
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+}
+
+/// A package as the choice of a task's profile reads it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Package<'a> {
+    name: &'a str,
+    closure_hash: &'a str,
+    source: &'a str,
+}
+
+impl<'a> Package<'a> {
+    pub(super) fn of(harness: &'a crate::ratio::Harness) -> Package<'a> {
+        Package {
+            name: &harness.program.name,
+            closure_hash: &harness.program.closure_hash,
+            source: &harness.source,
+        }
+    }
+
+    /// Whether it came with the app, the only kind a worker runs.
+    pub(super) fn shipped(self) -> bool {
+        matches!(self.source, "std" | "user (shipped)")
+    }
+}
+
+/// Which package a task on a worker runs.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Runs {
+    /// The one named for the task.
+    Named,
+    /// The one chosen for the session.
+    Session,
+    /// None: the worker's plain loop, and why the session's profile does not run there.
+    Plain(Option<String>),
+}
+
+/// The profile of a task for the worker `worker`: the one named for it, which the worker must
+/// take; with none named (`unnamed`), the session's when the worker takes it; else none.
+///
+/// # Errors
+///
+/// Why the named package does not run there.
+pub(super) fn runs_there(
+    placer: &dyn PoolPlacer,
+    worker: &str,
+    named: Option<Package<'_>>,
+    unnamed: bool,
+    session: Option<Package<'_>>,
+) -> Result<Runs, String> {
+    if !placer.profiles_on() {
+        return Ok(Runs::Plain(None));
+    }
+    let taken = |package: Package<'_>| {
+        if !package.shipped() {
+            return Err("it did not come with the app".to_string());
+        }
+        placer.accepts_profile(worker, package.name, package.closure_hash)
+    };
+    if let Some(named) = named {
+        taken(named)?;
+        return Ok(Runs::Named);
+    }
+    Ok(match session.filter(|_| unnamed) {
+        None => Runs::Plain(None),
+        Some(session) => match taken(session) {
+            Ok(()) => Runs::Session,
+            Err(why) => Runs::Plain(Some(format!(
+                "the session's profile {} does not run on the pool worker ({why}), so the task \
+                 runs without a profile",
+                session.name
+            ))),
+        },
+    })
+}
+
+/// A worker's tape as it is kept beside the task's checkpoint, readable by the user alone. The
+/// worker is not trusted: a tape that is torn, does not follow on or grows too large is removed,
+/// and the task then resumes from its transcript.
+struct KeptTape {
+    file: Option<Arc<ResumeFile>>,
+    lines: u64,
+    bytes: usize,
+}
+
+impl KeptTape {
+    fn create(path: &Path, key: [u8; 32], header: &ResumeHeader) -> std::io::Result<KeptTape> {
+        Ok(KeptTape {
+            file: Some(ResumeFile::create(path, key, header)?),
+            lines: 0,
+            bytes: 0,
+        })
+    }
+
+    /// Keeps the lines of which the first is line `from`; why the whole tape is refused.
+    fn take(&mut self, from: u64, lines: &[String]) -> Result<(), &'static str> {
+        if self.file.is_none() {
+            return Ok(());
+        }
+        if from != self.lines {
+            return self.refuse("its lines do not follow on");
+        }
+        for line in lines {
+            let whole = !line.contains('\n')
+                && serde_json::from_str::<Value>(line)
+                    .is_ok_and(|line| line.is_object() && line.get("pool_decision").is_none());
+            if !whole {
+                return self.refuse("a line of it is torn or changed");
+            }
+            self.keep(line)?;
+            self.lines += 1;
+        }
+        Ok(())
+    }
+
+    /// Keeps an answer this computer signed and the request it answers, beside the calls of the
+    /// tape: a resume elsewhere signs it again only for that request.
+    fn signed(
+        &mut self,
+        decision: &Value,
+        request: Option<&(String, Value)>,
+    ) -> Result<(), &'static str> {
+        let request = request
+            .map(|(tool, arguments)| serde_json::json!({ "tool": tool, "arguments": arguments }));
+        let line = serde_json::json!({ "pool_decision": decision, "request": request });
+        self.keep(&line.to_string())
+    }
+
+    fn keep(&mut self, line: &str) -> Result<(), &'static str> {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
+        self.bytes = self.bytes.saturating_add(line.len());
+        if self.bytes > MAX_TAPE || file.append(line).is_err() {
+            return self.refuse("it is too large or cannot be written");
+        }
+        Ok(())
+    }
+
+    fn refuse(&mut self, why: &'static str) -> Result<(), &'static str> {
+        self.remove();
+        Err(why)
+    }
+
+    /// Removes the file: the task ended, or its tape is refused.
+    fn remove(&mut self) {
+        if let Some(file) = self.file.take() {
+            file.finish();
+        }
+    }
+}
 
 /// What this computer's rules say about a worker's request.
 #[derive(Debug, PartialEq, Eq)]
@@ -88,6 +278,7 @@ impl Agent {
     /// Starts the subagent `agent` on the worker `worker` with its local model `model`. A task
     /// that fails there is reported as it is. One whose worker is lost is left interrupted with
     /// its checkpoint, to be resumed here.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn launch_remote(
         &mut self,
         agent: Agent,
@@ -96,9 +287,10 @@ impl Agent {
         worker: (String, String),
         model: String,
         slot: Option<crate::workflow_run::WorkflowSlot>,
+        profile: Option<Profile>,
     ) {
         let end = Abandonment::of(&agent);
-        let run = end.or(run_remote(agent, brief, worker, model));
+        let run = end.or(run_remote(agent, brief, worker, model, profile));
         let handle = tokio::spawn(async move {
             // A workflow run's agent counts against its cap for as long as it runs.
             let _slot = slot;
@@ -144,6 +336,7 @@ impl Agent {
         brief: String,
         (id, name): (String, String),
         model: String,
+        profile: Option<Profile>,
     ) -> Result<Ended, String> {
         let placer = self
             .shared
@@ -172,12 +365,36 @@ impl Agent {
         self.shared
             .agents
             .save_conversation(&self.id, &checkpoint(&brief, &name, &[]));
+        // No tape while secrecy labels are on, as for `ratio.resume`.
+        let tape_key = profile
+            .as_ref()
+            .filter(|_| self.workspace.permissions().secrecy().is_none())
+            .map(|profile| profile.tape_key(&self.id));
+        let mut tape = None;
+        if let Some(profile) = profile.as_ref().filter(|_| tape_key.is_some()) {
+            let path =
+                crate::agents_dir(&self.shared.scopes_dir).join(format!("{}.pooltape", self.id));
+            let header = ResumeHeader::new(
+                (&profile.hash, &profile.closure_hash),
+                &brief,
+                0,
+                String::new(),
+            );
+            match KeptTape::create(&path, profile.chain_key, &header) {
+                Ok(kept) => tape = Some(kept),
+                Err(error) => tracing::warn!(%error, "a worker's tape cannot be kept"),
+            }
+        }
         let offering = placer.offer(RemoteAsk {
             worker: id.clone(),
             model,
             session: self.shared.session_id.clone(),
             project: root,
             guarded,
+            profile: profile
+                .as_ref()
+                .map(|profile| (profile.name.clone(), profile.closure_hash.clone())),
+            tape_key,
         });
         let offer = match self.unless_halted(&cancel, offering).await {
             Ok(offer) => offer?,
@@ -206,6 +423,8 @@ impl Agent {
         };
         self.shared.agents.set_pool_task(&self.id, sent.clone());
         let mut calls = Vec::new();
+        // The requests not yet answered, by call id.
+        let mut asked = std::collections::HashMap::new();
         self.shared
             .agents
             .save_conversation(&self.id, &checkpoint(&brief, &name, &calls));
@@ -256,6 +475,9 @@ impl Agent {
                     arguments,
                     refused,
                 } => {
+                    if tape.is_some() {
+                        asked.insert(call_id.clone(), (tool.clone(), arguments.clone()));
+                    }
                     let allow = match refused {
                         Some(why) => {
                             // Each refusal is written down, so a worker that keeps asking
@@ -284,12 +506,41 @@ impl Agent {
                     }
                     task.decide(&call_id, allow).await;
                 }
-                RemoteEvent::Done(text) => {
+                RemoteEvent::Tape { from, lines } => {
+                    let refused = tape.as_mut().and_then(|tape| tape.take(from, &lines).err());
+                    self.tape_refused(&name, refused);
+                }
+                RemoteEvent::TapeDropped => {
+                    if let Some(mut tape) = tape.take() {
+                        tape.remove();
+                        self.tape_refused(&name, Some("the worker stopped sending it"));
+                    }
+                }
+                RemoteEvent::Signed { call_id, decision } => {
+                    let request = asked.remove(&call_id);
+                    let refused = tape
+                        .as_mut()
+                        .and_then(|tape| tape.signed(&decision, request.as_ref()).err());
+                    self.tape_refused(&name, refused);
+                }
+                RemoteEvent::Done(mut text) => {
                     self.shared.agents.end_pool_task(&self.id);
+                    if let Some(tape) = &mut tape {
+                        tape.remove();
+                    }
+                    if let Some(profile) = &profile {
+                        text.push_str(&format!(
+                            "\n\n(Ran the Ratio profile {} on the pool worker {name}.)",
+                            profile.name
+                        ));
+                    }
                     return Ok(Ended::Done(text));
                 }
                 RemoteEvent::Failed(error) => {
                     self.shared.agents.end_pool_task(&self.id);
+                    if let Some(tape) = &mut tape {
+                        tape.remove();
+                    }
                     return Err(format!("the pool worker {name} failed the task: {error}"));
                 }
                 RemoteEvent::Lost => return Ok(Ended::Lost(name, sent)),
@@ -299,6 +550,19 @@ impl Agent {
 }
 
 impl Agent {
+    /// Says that the tape of the worker `name` was refused, if it was.
+    fn tape_refused(&self, name: &str, why: Option<&str>) {
+        if let Some(why) = why {
+            self.emit(SessionEvent::Notice {
+                message: format!(
+                    "the tape of the pool worker {name} was refused ({why}); {} resumes from \
+                     its transcript",
+                    self.id
+                ),
+            });
+        }
+    }
+
     /// Awaits `work`, dropping it when the task is to be given up first.
     async fn unless_halted<F: std::future::Future>(
         &mut self,
@@ -406,8 +670,9 @@ async fn run_remote(
     brief: String,
     worker: (String, String),
     model: String,
+    profile: Option<Profile>,
 ) -> TaskReport {
-    let ended = agent.work_there(brief, worker, model).await;
+    let ended = agent.work_there(brief, worker, model, profile).await;
     let id = agent.id.clone();
     let shared = Arc::clone(&agent.shared);
     if let Ok(Ended::Paused) = ended {
@@ -493,6 +758,128 @@ mod tests {
     use super::*;
     use imperium_policy::permissions::SharedRules;
     use serde_json::json;
+
+    const KEY: [u8; 32] = [7; 32];
+
+    /// A pool whose worker takes `user:consul` of the hash `c` alone.
+    struct Takes(bool);
+
+    impl PoolPlacer for Takes {
+        fn place(
+            &self,
+            _: &imperium_models::PlaceAsk<'_>,
+        ) -> Option<Result<imperium_models::Placed, String>> {
+            None
+        }
+
+        fn profiles_on(&self) -> bool {
+            self.0
+        }
+
+        fn accepts_profile(&self, _: &str, name: &str, hash: &str) -> Result<(), String> {
+            (name == "user:consul" && hash == "c")
+                .then_some(())
+                .ok_or_else(|| "the worker does not run it".to_string())
+        }
+    }
+
+    fn package<'a>(name: &'a str, hash: &'a str, source: &'a str) -> Package<'a> {
+        Package {
+            name,
+            closure_hash: hash,
+            source,
+        }
+    }
+
+    #[test]
+    fn a_task_on_a_worker_runs_the_named_profile_else_the_sessions_else_none() {
+        let consul = package("user:consul", "c", "user (shipped)");
+        let other = package("user:emperor", "e", "user (shipped)");
+        let own = package("user:consul", "c", "user");
+        let on = Takes(true);
+        let said = |named, unnamed, session| runs_there(&on, "w", named, unnamed, session);
+        assert_eq!(said(Some(consul), false, Some(other)), Ok(Runs::Named));
+        assert!(said(Some(other), false, Some(consul)).is_err());
+        assert_eq!(said(None, true, Some(consul)), Ok(Runs::Session));
+        for session in [other, own] {
+            assert!(matches!(
+                said(None, true, Some(session)),
+                Ok(Runs::Plain(Some(_)))
+            ));
+        }
+        assert_eq!(said(None, false, Some(consul)), Ok(Runs::Plain(None)));
+        assert_eq!(said(None, true, None), Ok(Runs::Plain(None)));
+    }
+
+    #[test]
+    fn only_a_shipped_package_goes_to_a_worker_and_none_with_the_seam_off() {
+        let consul = package("user:consul", "c", "user (shipped)");
+        assert!(consul.shipped());
+        for source in ["user", "project", "plugin", "authored"] {
+            let other = package("user:consul", "c", source);
+            assert!(!other.shipped(), "{source}");
+            assert!(runs_there(&Takes(true), "w", Some(other), false, None).is_err());
+        }
+        let off = runs_there(&Takes(false), "w", None, true, Some(consul));
+        assert_eq!(off, Ok(Runs::Plain(None)));
+    }
+
+    fn kept(path: &Path) -> KeptTape {
+        let header = ResumeHeader::new(("h", "c"), "brief", 0, String::new());
+        KeptTape::create(path, KEY, &header).unwrap()
+    }
+
+    #[test]
+    fn a_workers_tape_is_kept_with_the_signed_answers_for_the_user_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t1.pooltape");
+        let mut tape = kept(&path);
+        tape.take(0, &[r#"{"e":1}"#.to_string()]).unwrap();
+        let request = ("run_command".to_string(), json!({"command": "ls"}));
+        tape.signed(&json!({"call_id": "1-a", "allow": true}), Some(&request))
+            .unwrap();
+        tape.take(1, &[r#"{"e":2}"#.to_string()]).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let claimed = crate::ratio::claim_resume(&path, &KEY).unwrap().unwrap();
+        let lines: Vec<&str> = claimed.tape.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], r#"{"e":1}"#);
+        let kept: Value = serde_json::from_str(lines[1]).unwrap();
+        assert_eq!(kept["pool_decision"]["call_id"], "1-a");
+        assert_eq!(kept["request"]["tool"], "run_command");
+        assert_eq!(kept["request"]["arguments"], json!({"command": "ls"}));
+        assert_eq!(lines[2], r#"{"e":2}"#);
+    }
+
+    #[test]
+    fn a_torn_altered_or_oversized_tape_of_a_worker_is_refused_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t1.pooltape");
+        let line = |text: &str| vec![text.to_string()];
+        let huge = format!(r#"{{"e":"{}"}}"#, "x".repeat(MAX_TAPE));
+        for (from, lines) in [
+            (0, line(r#"{"e":"#)),
+            (0, line("{\"e\":1}\n{\"e\":2}")),
+            (0, line(r#"{"pool_decision":{}}"#)),
+            (3, line(r#"{"e":1}"#)),
+            (0, vec![huge]),
+        ] {
+            let mut tape = kept(&path);
+            assert!(tape.take(from, &lines).is_err());
+            assert!(!path.exists());
+        }
+        // Changed on disk after it was kept.
+        let mut tape = kept(&path);
+        tape.take(0, &line(r#"{"e":1}"#)).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace(r#"{"e":1}"#, r#"{"e":9}"#)).unwrap();
+        assert!(crate::ratio::claim_resume(&path, &KEY).is_err());
+    }
 
     fn rules(tool: &str, pattern: &str, action: RuleAction) -> Permissions {
         let rule = PermissionRule {

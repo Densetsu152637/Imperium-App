@@ -10,9 +10,10 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use imperium_api::sync::lock;
 use imperium_api::{
     BrowserTabView, ContainedCall, LiveCheck, SiteAnswer, SiteCheck, SiteVerdict, ToolCheck,
     ToolContext, ToolEvent, ToolFuture, ToolProvider, ToolSpec, parse_arguments,
@@ -90,10 +91,6 @@ pub(crate) const BROWSER_TOOLS: [&str; 25] = [
 ];
 
 /// The tools that act on the page by input events.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 fn is_input(name: &str) -> bool {
     matches!(
         name,

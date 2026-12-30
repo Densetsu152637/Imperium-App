@@ -125,7 +125,9 @@ pub(super) struct SlotPool {
     /// Whether every lease carries a `max_tokens`, because the server would otherwise generate
     /// to the end of its context ([`RuntimeBackend::requires_max_tokens`]).
     always_caps: bool,
-    pub(super) last_used: Mutex<Instant>,
+    /// On tokio's clock, so a test that pauses it decides how long a model has been idle,
+    /// not how loaded the machine is.
+    pub(super) last_used: Mutex<tokio::time::Instant>,
     /// The supervisor's change signal, raised when a slot is released.
     pub(super) changed: Arc<Notify>,
     /// Whose turn it is for tokens; switched on for a balanced pool.
@@ -158,7 +160,7 @@ impl SlotPool {
             last_interactive: Mutex::new(None),
             pins_slots,
             always_caps,
-            last_used: Mutex::new(Instant::now()),
+            last_used: Mutex::new(tokio::time::Instant::now()),
             changed,
             turns: Turns::default(),
         })
@@ -309,7 +311,7 @@ struct Slot {
 impl Drop for Slot {
     fn drop(&mut self) {
         lock(&self.pool.table).give_back(self.index, &self.holder);
-        *lock(&self.pool.last_used) = Instant::now();
+        *lock(&self.pool.last_used) = tokio::time::Instant::now();
         if self.interactive {
             *lock(&self.pool.last_interactive) = Some(Instant::now());
             self.pool.held_interactive.fetch_sub(1, Ordering::SeqCst);

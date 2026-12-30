@@ -16,6 +16,7 @@ mod harness_approval;
 mod microphone;
 mod mod_frames;
 mod mod_latch;
+mod phone_pair;
 mod plugin_approval;
 mod pool_indicator;
 mod quit_menu;
@@ -28,14 +29,21 @@ mod terminal;
 mod update;
 mod upload;
 mod webview2_policy;
+mod window_frame;
 mod window_glass;
 
 use tauri::Manager;
 
-/// The palettes of apps/desktop/src/settings/palettes.ts, each theme's default first
-/// (test/boot.test.ts holds the two files together).
-const DARK_PALETTES: [&str; 4] = ["navy", "aubergine", "teal", "ember"];
-const LIGHT_PALETTES: [&str; 3] = ["lilac", "peach", "mint"];
+/// The colour ids of apps/desktop/src/settings/colours.ts, in its order; each names a palette of
+/// both themes (test/boot.test.ts holds the two files together).
+const DARK_PALETTES: [&str; 14] = [
+    "white", "silver", "cyan", "teal", "green", "lime", "amber", "orange", "rose", "magenta",
+    "violet", "indigo", "blue", "sky",
+];
+const LIGHT_PALETTES: [&str; 14] = [
+    "white", "silver", "cyan", "teal", "green", "lime", "amber", "orange", "rose", "magenta",
+    "violet", "indigo", "blue", "sky",
+];
 
 /// A saved palette as one of the names this version knows, else `None` (the theme's default).
 /// The settings file is free text, so nothing from it goes further than this match.
@@ -89,12 +97,33 @@ fn seed_script(saved: &FirstPaint) -> String {
 fn background(light: bool, palette: Option<&str>) -> tauri::window::Color {
     use tauri::window::Color;
     match (light, palette) {
-        (true, Some("peach")) => Color(0xf8, 0xed, 0xe4, 0xff),
-        (true, Some("mint")) => Color(0xe9, 0xf6, 0xf0, 0xff),
-        (true, _) => Color(0xf1, 0xed, 0xfa, 0xff),
-        (false, Some("aubergine")) => Color(0x0a, 0x05, 0x14, 0xff),
+        (true, Some("white")) => Color(0xef, 0xef, 0xef, 0xff),
+        (true, Some("silver")) => Color(0xf0, 0xef, 0xed, 0xff),
+        (true, Some("cyan")) => Color(0xe9, 0xf5, 0xf9, 0xff),
+        (true, Some("teal")) => Color(0xe7, 0xf6, 0xf7, 0xff),
+        (true, Some("green")) => Color(0xe9, 0xf6, 0xf0, 0xff),
+        (true, Some("lime")) => Color(0xee, 0xf5, 0xeb, 0xff),
+        (true, Some("amber")) => Color(0xf3, 0xef, 0xe3, 0xff),
+        (true, Some("orange")) => Color(0xf8, 0xed, 0xe4, 0xff),
+        (true, Some("rose")) => Color(0xfb, 0xeb, 0xeb, 0xff),
+        (true, Some("magenta")) => Color(0xf6, 0xec, 0xf2, 0xff),
+        (true, Some("violet")) => Color(0xf1, 0xed, 0xfa, 0xff),
+        (true, Some("indigo")) => Color(0xed, 0xee, 0xfc, 0xff),
+        (true, Some("sky")) => Color(0xeb, 0xf4, 0xfb, 0xff),
+        (true, _) => Color(0xe7, 0xf0, 0xfc, 0xff),
+        (false, Some("white")) => Color(0x08, 0x08, 0x08, 0xff),
+        (false, Some("silver")) => Color(0x09, 0x08, 0x06, 0xff),
+        (false, Some("cyan")) => Color(0x03, 0x0c, 0x0f, 0xff),
         (false, Some("teal")) => Color(0x03, 0x0c, 0x0d, 0xff),
-        (false, Some("ember")) => Color(0x0e, 0x08, 0x06, 0xff),
+        (false, Some("green")) => Color(0x06, 0x0c, 0x07, 0xff),
+        (false, Some("lime")) => Color(0x08, 0x0b, 0x04, 0xff),
+        (false, Some("amber")) => Color(0x0b, 0x09, 0x06, 0xff),
+        (false, Some("orange")) => Color(0x0e, 0x08, 0x06, 0xff),
+        (false, Some("rose")) => Color(0x0e, 0x08, 0x08, 0xff),
+        (false, Some("magenta")) => Color(0x11, 0x03, 0x0d, 0xff),
+        (false, Some("violet")) => Color(0x0a, 0x05, 0x14, 0xff),
+        (false, Some("indigo")) => Color(0x07, 0x06, 0x16, 0xff),
+        (false, Some("sky")) => Color(0x04, 0x0b, 0x11, 0xff),
         (false, _) => Color(0x04, 0x08, 0x13, 0xff),
     }
 }
@@ -143,8 +172,18 @@ fn open_windows(app: &tauri::App) -> tauri::Result<()> {
     for window in &app.config().app.windows {
         // Built hidden and shown once its native background matches the theme, so
         // the system's white never shows before the interface paints.
-        let mut builder =
+        let builder =
             tauri::WebviewWindowBuilder::from_config(app.handle(), window)?.visible(false);
+        // The frame is decided before the window exists (see `window_frame`).
+        let frame = window_frame::Frame::choose(
+            &window.label,
+            store::saved_imperium_frame(),
+            std::env::consts::OS,
+        );
+        let mut builder = frame.apply(builder);
+        if let Some(script) = frame.script() {
+            builder = builder.initialization_script(script);
+        }
         // With nothing remembered in the webview (first launch after an upgrade,
         // cleared data) the saved look is handed to boot.js before the first paint.
         builder = builder.initialization_script(seed_script(&saved_first_paint()));
@@ -267,6 +306,7 @@ fn main() {
             plugin_approval::plugin_approve,
             harness_approval::harness_approve,
             auto_merge::auto_merge_enable,
+            phone_pair::phone_pair_link,
             declassify::declassify_conversation,
             runtime_call::runtime_user_call,
             session_erase::session_erase,
@@ -275,6 +315,8 @@ fn main() {
             browser_takeover::browser_pane,
             browser_takeover::browser_cookies_opt_out,
             browser_takeover::browser_clear_data,
+            browser_takeover::browser_cookie_sources,
+            browser_takeover::browser_cookie_import,
             terminal::terminal_open,
             terminal::terminal_attach,
             terminal::terminal_detach,
@@ -370,9 +412,12 @@ mod tests {
 
     #[test]
     fn a_saved_palette_is_a_known_name_or_nothing() {
-        assert_eq!(known_palette(&DARK_PALETTES, Some("ember")), Some("ember"));
-        assert_eq!(known_palette(&LIGHT_PALETTES, Some("peach")), Some("peach"));
-        // Another theme's palette, a later version's, markup, or none: the default.
+        assert_eq!(
+            known_palette(&DARK_PALETTES, Some("orange")),
+            Some("orange")
+        );
+        assert_eq!(known_palette(&LIGHT_PALETTES, Some("sky")), Some("sky"));
+        // A name from before the colour table, a later version's, markup, or none: the default.
         for odd in [
             Some("peach"),
             Some("sunset"),
@@ -388,8 +433,8 @@ mod tests {
     fn the_seed_script_writes_the_saved_look_for_boot_js() {
         let script = seed_script(&FirstPaint {
             theme: Some("light"),
-            dark: Some("ember"),
-            light: Some("peach"),
+            dark: Some("orange"),
+            light: Some("sky"),
             window: Some(0.5),
             glass: Some(2.0),
         });
@@ -398,8 +443,8 @@ mod tests {
             concat!(
                 "try{if(window.top===window){var s=localStorage;",
                 "s.setItem(\"imperium.theme\",\"light\");",
-                "s.setItem(\"imperium.palette.dark\",\"ember\");",
-                "s.setItem(\"imperium.palette.light\",\"peach\");",
+                "s.setItem(\"imperium.palette.dark\",\"orange\");",
+                "s.setItem(\"imperium.palette.light\",\"sky\");",
                 "if(s.getItem(\"imperium.glass\")===null)s.setItem(\"imperium.glass\",\"1.000\");",
                 "if(s.getItem(\"imperium.window\")===null)s.setItem(\"imperium.window\",\"0.500\");",
                 "}}catch(e){}"

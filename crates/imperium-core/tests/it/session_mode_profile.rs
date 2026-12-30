@@ -80,7 +80,7 @@ fn project_without_ratio() -> tempfile::TempDir {
 
 /// The user's own connection, as the `imperium` command makes it.
 fn connect(state: &Arc<DaemonState>) -> Connection {
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection =
         Connection::new(Arc::clone(state)).with_peer(Some((std::process::id(), 0)));
     let frame = json!({"jsonrpc": "2.0", "id": 1, "method": "system.handshake", "params":

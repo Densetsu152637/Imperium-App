@@ -1,6 +1,7 @@
 // The `browser-takeover` scenario: the live pane's frames are drawn, a click on one takes the
 // browser over, and *Give back to agent* restores it. That the agent's calls are refused while
 // the user drives is the daemon's doing, and is tested there (crates/imperium-web).
+import { expectAccessible } from "./a11y.ts";
 import { expect, test } from "./fixtures.ts";
 import { openApp, panel } from "./journeys/journey.ts";
 
@@ -50,4 +51,39 @@ test("browser-takeover", async ({ page, daemon, native }) => {
   await expect(browser.getByRole("button", { name: "Give back to agent" })).toBeVisible();
   await browser.getByRole("button", { name: "Give back to agent" }).click();
   await expect(browser.getByRole("button", { name: "Take over" })).toBeVisible();
+});
+
+test("cookie-import is usable by keyboard and named for assistive technology", async ({ page, native }) => {
+  const imports: unknown[] = [];
+  native.on("browser_pane", () => ({}));
+  native.on("browser_cookie_sources", (args) => {
+    const look = args.look as { site?: string; source?: string };
+    const preview = { id: "p1", site: "example.com", source: "0:Default", count: 2, skipped: { app_bound: 1 }, target: "shared" };
+    return {
+      target: "shared",
+      sources: [{ id: "0:Default", browser: "Chrome", name: "Work" }],
+      ...(look.source ? { preview } : {}),
+    };
+  });
+  native.on("browser_cookie_import", (args) => {
+    imports.push(args.confirmed);
+    return { site: "example.com", imported: 2, skipped: {}, target: "shared" };
+  });
+  await openApp(page);
+  const browser = panel(page, "Browser");
+  await browser.getByText("Cookies", { exact: true }).press("Enter");
+  await browser.getByRole("button", { name: "Import from another browser…" }).press("Enter");
+
+  const dialog = page.getByRole("dialog", { name: "Import cookies" });
+  await dialog.getByRole("radio", { name: "Chrome: Work" }).press("Space");
+  await dialog.getByRole("textbox", { name: "Site" }).fill("example.com");
+  await dialog.getByRole("textbox", { name: "Site" }).press("Enter");
+  await expect(dialog.getByText("Chrome protects cookies for example.com")).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: /own profile/ })).toBeVisible();
+  await expectAccessible(page, "cookie-import");
+  expect(imports).toEqual([]);
+
+  await dialog.getByRole("button", { name: "Import 2 cookies" }).press("Enter");
+  await expect(dialog.getByText("Imported 2 cookies for example.com.")).toBeVisible();
+  expect(imports).toEqual([{ preview: "p1", site: "example.com", source: "0:Default", count: 2, own: false }]);
 });

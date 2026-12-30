@@ -18,6 +18,8 @@
 //! `eval` or `exec` is refused before a worker starts ([`dynamic_code`]); every call a program
 //! makes is checked again at call time with a [`HandleTable`].
 
+#![warn(unreachable_pub)]
+
 #[cfg(target_os = "linux")]
 mod cgroup;
 mod driver;

@@ -383,8 +383,8 @@ impl Kv {
 
     /// The estimate for a local model's header at its planned context.
     pub(crate) fn of_local(info: &imperium_local::gguf::GgufInfo, context: u32) -> Kv {
-        if info.ncm.is_some() {
-            return Kv::unknown("an NCM model sizes its own cache".into());
+        if info.cursus.is_some() {
+            return Kv::unknown("a Cursus model sizes its own cache".into());
         }
         let mut kv = match KvShape::from_gguf(info) {
             Ok(shape) => Kv::of(&shape, context.max(1)),
@@ -1111,7 +1111,12 @@ impl Downloads {
 
 /// The model id without its `<runtime>:` prefix.
 fn bare_id(model: &str) -> &str {
-    for runtime in ["llamacpp:", "vllm:", "ncm:"] {
+    for runtime in [
+        "llamacpp:",
+        "vllm:",
+        imperium_policy::old_runtime::NEW_PREFIX,
+        imperium_policy::old_runtime::PREFIX,
+    ] {
         if let Some(id) = model.strip_prefix(runtime) {
             return id;
         }

@@ -20,6 +20,9 @@ on:
 permissions:
   contents: read
 
+env:
+  IMPERIUM_PHONE_TESTS: ${{ vars.IMPERIUM_PHONE_TESTS == 'owner-enabled' }}
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -54,12 +57,10 @@ jobs:
       windows: ${{ steps.train.outputs.full == 'true' || steps.detect.outputs.windows == 'true' }}
       # `lint` runs before the test jobs on an ordinary pull request and a train push. On a release
       # or main run it does nothing, so no test job waits for it, and `clippy` does Linux too.
-      lint_first: ${{ (github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) || (github.event_name == 'pull_request' && (github.event.pull_request.draft == true || (steps.train.outputs.full != 'true' && github.base_ref != 'main'))) }}
-      # The OS legs of `rust` and `limits`, and of `clippy` (Linux there only when `lint` does not run).
-      # macOS runs on every one and blocks nothing; Windows where the paths or the label call for it.
-      rust_os: ${{ (steps.train.outputs.full == 'true' || steps.detect.outputs.windows == 'true') && '["ubuntu-22.04","windows-latest","macos-latest"]' || '["ubuntu-22.04","macos-latest"]' }}
-      clippy_os: ${{ ((github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) || (github.event_name == 'pull_request' && (github.event.pull_request.draft == true || (steps.train.outputs.full != 'true' && github.base_ref != 'main')))) && ((steps.train.outputs.full == 'true' || steps.detect.outputs.windows == 'true') && '["windows-latest","macos-latest"]' || '["macos-latest"]') || ((steps.train.outputs.full == 'true' || steps.detect.outputs.windows == 'true') && '["ubuntu-22.04","windows-latest","macos-latest"]' || '["ubuntu-22.04","macos-latest"]') }}
-      clippy: ${{ steps.detect.outputs.rust }}
+      lint_first: ${{ steps.matrix.outputs.lint_first }}
+      rust_os: ${{ steps.matrix.outputs.rust_os }}
+      clippy_os: ${{ steps.matrix.outputs.clippy_os }}
+      clippy: ${{ steps.matrix.outputs.clippy }}
       draft: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true }}
       heavy: ${{ github.event.pull_request.draft != true && steps.train.outputs.light != 'true' && (steps.train.outputs.full == 'true' || github.base_ref == 'main' || steps.detect.outputs.code == 'true') }}
     steps:
@@ -81,6 +82,7 @@ jobs:
           bash scripts/ci/test-check-glibc-baseline.sh
           bash scripts/ci/test-check-protocol.sh
           bash scripts/ci/test-kani-guard.sh
+          bash scripts/ci/test-platforms-matrix.sh
           bash scripts/ci/test-toolchain-pin.sh
           python3 scripts/ci/test-check-test-inventory.py
           bash scripts/ci/test-failed-tests.sh
@@ -116,6 +118,14 @@ jobs:
           fi
           grep '^security=' <<< "$classified" >> "$GITHUB_OUTPUT"
 
+      - id: matrix
+        env:
+          LINT_FIRST: ${{ (github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) || (github.event_name == 'pull_request' && (github.event.pull_request.draft == true || (steps.train.outputs.full != 'true' && github.base_ref != 'main'))) }}
+          WINDOWS: ${{ steps.train.outputs.full == 'true' || steps.detect.outputs.windows == 'true' }}
+          MACOS: ${{ vars.IMPERIUM_MACOS_TESTS == 'owner-enabled' }}
+          RUST: ${{ steps.detect.outputs.rust }}
+        run: bash scripts/ci/test-platforms.sh >> "$GITHUB_OUTPUT"
+
   docs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -136,7 +146,7 @@ jobs:
       - name: No default relay host outside its one definition
         run: bash scripts/ci/test-check-relay-host.sh && bash scripts/ci/check-relay-host.sh .
       - name: Lines-of-code report tests
-        run: node --test scripts/ci/loc-report.test.mjs scripts/knob-prompt.test.mjs scripts/ncm-pin.test.mjs
+        run: node --test scripts/ci/loc-report.test.mjs scripts/knob-prompt.test.mjs scripts/cursus-pin.test.mjs scripts/harness-freeze.test.mjs
       - name: Lookup evaluation runner tests
         run: node --test tools/lookup-eval/lookup-eval.test.mjs
       - name: CI report and measurement script tests
@@ -234,7 +244,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.detect.outputs.clippy_os) }}
     runs-on: ${{ matrix.os }}
-    # macOS runs and reports, and blocks nothing (docs/11-ci-cd.md, macOS).
+    # macOS, when enabled, reports and blocks nothing (docs/11-ci-cd.md, macOS).
     continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 45
     steps:
@@ -286,14 +296,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS always (reports only); Windows for OS-specific paths, the `security` label, a train
+        # macOS by owner opt-in; Windows for OS-specific paths, the `security` label, a train
         # or main (scripts/ci/detect.sh, detect's `rust_os`).
         os: ${{ fromJSON(needs.detect.outputs.rust_os) }}
         # The tests of one OS, split in two that run side by side (scripts/check-rust.sh). Shard 1
         # also does what must happen once. The OS passed only if both did (gate-any-os.sh).
         shard: [1, 2]
     runs-on: ${{ matrix.os }}
-    # macOS runs and reports, and blocks nothing (docs/11-ci-cd.md, macOS).
+    # macOS, when enabled, reports and blocks nothing (docs/11-ci-cd.md, macOS).
     continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 70
     steps:
@@ -361,8 +371,10 @@ jobs:
         timeout-minutes: ${{ runner.os == 'macOS' && 60 || 70 }}
       # The maths tool over a real environment inside the real confinement. Until uv's digests are
       # in runtimes/cas.env there is nothing to set up, and the step says so.
+      # The archive loses the Windows AppContainer ACL but keeps the setup record.
+      # Build the pinned environment on this runner so setup grants read and execute access.
       - name: Cache of the CAS environment
-        if: matrix.shard == 1
+        if: matrix.shard == 1 && runner.os != 'Windows'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/cas-data
@@ -514,10 +526,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Full train and main validation include macOS. Experimental runs use Linux and Windows.
-        os: ${{ fromJSON((needs.detect.outputs.train_push == 'true' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+        # Full train and main validation can include macOS. Experimental runs use Linux and Windows.
+        os: ${{ fromJSON(vars.IMPERIUM_MACOS_TESTS == 'owner-enabled' && (needs.detect.outputs.train_push == 'true' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
-    # macOS runs and reports, and blocks nothing (docs/11-ci-cd.md, macOS).
+    # macOS, when enabled, reports and blocks nothing (docs/11-ci-cd.md, macOS).
     continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 35
     steps:
@@ -659,6 +671,17 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check
+      # Unused dependencies: cargo-machete at a pinned version, its download checked by hash.
+      - name: Unused dependencies
+        env:
+          MACHETE: cargo-machete-v0.10.1-x86_64-unknown-linux-musl
+          MACHETE_SHA256: 785d381985140ffa172246d82089adeb7f2eb9c774d961c48f77a4494023afb5
+        run: |
+          mkdir -p "$RUNNER_TEMP/machete"
+          curl -fsSL -o "$RUNNER_TEMP/machete/release" "https://github.com/bnjbvr/cargo-machete/releases/download/v0.10.1/$MACHETE.tar.gz"
+          echo "$MACHETE_SHA256  $RUNNER_TEMP/machete/release" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/machete/release" -C "$RUNNER_TEMP/machete"
+          "$(find "$RUNNER_TEMP/machete" -type f -name cargo-machete)"
 
   # The relay wire protocol's decoders under cargo fuzz for 10 minutes (remote relay plan, stage
   # R0), on a change that touches the crate, the lockfile, the script or this workflow (detect.sh).
@@ -708,9 +731,9 @@ jobs:
       fail-fast: false
       matrix:
         # The same OS rules as the Rust matrix above, with a Linux ARM64 leg.
-        os: ${{ fromJSON((needs.detect.outputs.train_push == 'true' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && '["ubuntu-22.04","ubuntu-24.04-arm","macos-latest","windows-latest"]' || (needs.detect.outputs.windows == 'true' && '["ubuntu-22.04","ubuntu-24.04-arm","windows-latest"]' || '["ubuntu-22.04","ubuntu-24.04-arm"]')) }}
+        os: ${{ fromJSON((needs.detect.outputs.train_push == 'true' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && (vars.IMPERIUM_MACOS_TESTS == 'owner-enabled' && '["ubuntu-22.04","ubuntu-24.04-arm","macos-latest","windows-latest"]' || '["ubuntu-22.04","ubuntu-24.04-arm","windows-latest"]') || (needs.detect.outputs.windows == 'true' && '["ubuntu-22.04","ubuntu-24.04-arm","windows-latest"]' || '["ubuntu-22.04","ubuntu-24.04-arm"]')) }}
     runs-on: ${{ matrix.os }}
-    # macOS runs and reports, and blocks nothing (docs/11-ci-cd.md, macOS).
+    # macOS, when enabled, reports and blocks nothing (docs/11-ci-cd.md, macOS).
     continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 40
     steps:
@@ -741,11 +764,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS always (reports only); Windows for OS-specific paths, the `security` label, a train
+        # macOS by owner opt-in; Windows for OS-specific paths, the `security` label, a train
         # or main (scripts/ci/detect.sh, detect's `rust_os`).
         os: ${{ fromJSON(needs.detect.outputs.rust_os) }}
     runs-on: ${{ matrix.os }}
-    # macOS runs and reports, and blocks nothing (docs/11-ci-cd.md, macOS).
+    # macOS, when enabled, reports and blocks nothing (docs/11-ci-cd.md, macOS).
     continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 60
     steps:

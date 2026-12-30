@@ -1,4 +1,4 @@
-//! A daemon that could not set up its cap units. A file of its own: the daemon's caps are
+//! A daemon that could not set up its cap units. A process of its own: the daemon's caps are
 //! installed once per process.
 
 use std::process::Stdio;
@@ -8,6 +8,8 @@ use imperium_config::{LimitsStatus, Paths, limits_status_file};
 use imperium_core::limits::{LimitsState, install};
 use imperium_limits::{Mechanism, delegation::Outcome};
 use imperium_tools::{CapClass, CapScope, RunSpec, SpawnIo, start_supervised};
+
+use crate::own_process::in_own_process;
 
 /// Starts a short program as `class` and says why when it was refused.
 async fn start(class: CapClass) -> Result<(), String> {
@@ -34,6 +36,11 @@ fn status(paths: &Paths) -> LimitsStatus {
 
 #[tokio::test]
 async fn enforce_refuses_mcp_servers_and_the_browser_and_status_says_so() {
+    if !in_own_process(
+        "caps_unavailable::enforce_refuses_mcp_servers_and_the_browser_and_status_says_so",
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::under(dir.path());
     let config = paths.user_config_file();

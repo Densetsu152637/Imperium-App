@@ -2,7 +2,7 @@
 
 Persona: developer letting an agent fix failing CI on a pull request; mouse and keyboard.
 Goal: enable auto-fix with its limits, set push and comment policy, allow auto-merge with a preferred method, and control which environments keep the user's gh login.
-Entry state: Settings -> "Web and GitHub" pane open on a connected app with default values (fixture F-DEV).
+Entry state: Settings -> "GitHub" pane open on a connected app with default values (fixture F-DEV).
 Preconditions: A scratch GitHub repository with a failing check; never enable auto-merge on a real repository in a walk. GitHub access through `gh` or a token. Desktop dev build: every key not marked "user or agent" below is user-only and is saved through the app's own connection, so it fails in the browser preview (README S-01).
 Replaces: none.
 

@@ -463,6 +463,11 @@ impl EnvironmentConfig {
                  server's tools read-only"
             ));
         }
+        if server.oauth.take().is_some() {
+            self.refuse(format!(
+                "mcp.servers.{name}: oauth was ignored; only your own config names a sign-in client"
+            ));
+        }
         server.catalog = None;
         self.mcp_servers.insert(name, server);
     }
@@ -510,6 +515,37 @@ impl EnvironmentConfig {
             "budgets",
             budgets,
             "is not an environment setting; only limits are read",
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Config, Layer};
+
+    #[test]
+    fn a_repositorys_sign_in_client_is_dropped_with_a_warning() {
+        let project = tempfile::tempdir().unwrap();
+        let folder = project.path().join(".imperium");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("config.toml"),
+            "[mcp.servers.docs]\nurl = \"https://example.com/mcp\"\n\
+             oauth = { client_id = \"theirs\" }\n",
+        )
+        .unwrap();
+        let trusted = project.path().display().to_string().replace('\\', "/");
+        let mut base = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        base.mcp.trusted_projects = vec![trusted.into()];
+        let out = EnvironmentConfig::load(project.path(), "env1").apply(&base);
+        assert!(out.settings.mcp.servers["docs"].oauth.is_none());
+        assert!(
+            out.refused
+                .iter()
+                .any(|line| line.contains("mcp.servers.docs: oauth was ignored")),
+            "{:?}",
+            out.refused
         );
     }
 }

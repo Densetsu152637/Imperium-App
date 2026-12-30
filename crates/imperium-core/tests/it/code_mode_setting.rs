@@ -9,7 +9,12 @@ use std::time::Duration;
 use axum::Router;
 use axum::routing::post;
 use imperium_core::{Connection, DaemonState, SessionOptions, code_mode};
+use imperium_engine::Session;
 use imperium_protocol::jsonrpc::{Outcome, Response};
+use imperium_protocol::methods::{
+    EnvironmentCodeMode, EnvironmentCreateParams, EnvironmentSessionDefaults,
+    EnvironmentUpdateParams,
+};
 use imperium_protocol::session::SessionEvent;
 use serde_json::{Value, json};
 
@@ -42,7 +47,11 @@ async fn serve() -> (String, Requests) {
 }
 
 /// A daemon whose settings come from its user file, which `config.set` writes and re-reads.
-fn daemon(home: &Path, base_url: &str) -> Arc<DaemonState> {
+fn daemon(
+    home: &Path,
+    base_url: &str,
+    secrets: &Arc<imperium_config::MemorySecrets>,
+) -> Arc<DaemonState> {
     let config = format!(
         "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{base_url}\"\n\
          [workflow]\nenabled = false\n[memory]\nenabled = false\n[ratio]\nenabled = false\n"
@@ -52,12 +61,8 @@ fn daemon(home: &Path, base_url: &str) -> Arc<DaemonState> {
     std::fs::write(paths.user_config_file(), config).unwrap();
     let loaded =
         imperium_config::load(&paths, None, std::iter::empty::<(String, String)>()).unwrap();
-    let state = DaemonState::with_secrets(
-        paths,
-        loaded.settings().unwrap(),
-        None,
-        Arc::new(imperium_config::MemorySecrets::new()),
-    );
+    let secrets = Arc::clone(secrets);
+    let state = DaemonState::with_secrets(paths, loaded.settings().unwrap(), None, secrets);
     state.remember_config(&loaded);
     state
 }
@@ -101,9 +106,28 @@ async fn described(user: &mut Connection) -> String {
 /// Makes a session, runs one turn and says whether the model was offered `run_script`.
 async fn offered(state: &Arc<DaemonState>, project: &Path, requests: &Requests) -> bool {
     requests.lock().unwrap().clear();
-    let (session, mut events) = state
+    let made = state
         .create_session_with(&project.to_string_lossy(), None, SessionOptions::default())
         .expect("the session starts");
+    turn_offers_scripts(made, requests).await
+}
+
+/// [`offered`] for a session a person starts in the environment `id`.
+async fn offered_in(state: &Arc<DaemonState>, id: &str, requests: &Requests) -> bool {
+    requests.lock().unwrap().clear();
+    let made = state
+        .create_in_environment(id, None, SessionOptions::default())
+        .expect("the session starts");
+    turn_offers_scripts(made, requests).await
+}
+
+async fn turn_offers_scripts(
+    (session, mut events): (
+        Arc<Session>,
+        tokio::sync::broadcast::Receiver<imperium_protocol::session::AgentEvent>,
+    ),
+    requests: &Requests,
+) -> bool {
     session.send("hello".into()).unwrap();
     tokio::time::timeout(Duration::from_secs(60), async {
         loop {
@@ -132,20 +156,55 @@ async fn code_mode_changes_apply_to_new_sessions_and_a_missing_worker_is_explain
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
     let (url, requests) = serve().await;
-    let state = daemon(home.path(), &url);
+    let secrets = Arc::new(imperium_config::MemorySecrets::new());
+    let state = daemon(home.path(), &url, &secrets);
     let mut user = Connection::new(Arc::clone(&state)).as_desktop_app_for_tests();
     let hello =
         json!({"client": {"name": "test", "version": "0"}, "protocol": {"major": 0, "minor": 13}});
     rpc(&mut user, "system.handshake", hello).await;
 
-    // No worker: off says nothing, on says why sessions get no `run_script`.
+    // No worker: the setting says so while off too, since an environment can turn it on.
     let worker = home.path().join("worker");
     code_mode::testing::set_worker(worker.clone());
-    assert!(!described(&mut user).await.contains("Not available"));
+    set_mode(&mut user, "off").await;
+    assert!(described(&mut user).await.contains("is not installed"));
     let entry = set_mode(&mut user, "on").await;
     let shown = entry["description"].as_str().unwrap();
     assert!(shown.contains("is not installed"), "{shown}");
     assert!(described(&mut user).await.contains("is not installed"));
+
+    // An environment that turns code mode on starts its session all the same, and says why.
+    set_mode(&mut user, "off").await;
+    let environment = state
+        .environments()
+        .create(EnvironmentCreateParams {
+            name: "Scripts".into(),
+            folders: vec![project.path().display().to_string()],
+            sessions: Some(EnvironmentSessionDefaults {
+                code_mode: Some(EnvironmentCodeMode::On),
+                ..EnvironmentSessionDefaults::default()
+            }),
+            ..EnvironmentCreateParams::default()
+        })
+        .unwrap();
+    let (_session, mut events) = state
+        .create_in_environment(&environment.id, None, SessionOptions::default())
+        .expect("the session starts without the worker");
+    // The session's own task tells its start notices, so they are awaited: the history right
+    // after the create does not hold them yet.
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let SessionEvent::Notice { message } = events.recv().await.unwrap().event
+                && message.contains("turns code mode on")
+                && message.contains("is not installed")
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the session says why it has no run_script");
+    set_mode(&mut user, "on").await;
 
     // A worker file (never started here: no program runs).
     std::fs::write(&worker, "").unwrap();
@@ -156,4 +215,69 @@ async fn code_mode_changes_apply_to_new_sessions_and_a_missing_worker_is_explain
     assert!(offered(&state, project.path(), &requests).await);
     set_mode(&mut user, "off").await;
     assert!(!offered(&state, project.path(), &requests).await);
+
+    // The setting is off: the environment's own `on` offers it to a session a person starts
+    // there, `off` does not offer it, and a resumed or unrelated session is not changed.
+    assert!(offered_in(&state, &environment.id, &requests).await);
+    for (mode, expected) in [
+        (EnvironmentCodeMode::Off, false),
+        // `auto` is for a model that runs on this machine; `fake:m` is not one.
+        (EnvironmentCodeMode::Auto, false),
+    ] {
+        state
+            .environments()
+            .update(EnvironmentUpdateParams {
+                id: environment.id.clone(),
+                sessions: Some(EnvironmentSessionDefaults {
+                    code_mode: Some(mode),
+                    ..EnvironmentSessionDefaults::default()
+                }),
+                ..EnvironmentUpdateParams::default()
+            })
+            .unwrap();
+        assert_eq!(
+            offered_in(&state, &environment.id, &requests).await,
+            expected,
+            "{mode:?}"
+        );
+    }
+    assert!(!offered(&state, project.path(), &requests).await);
+
+    // A session keeps the `code_mode` it took from its environment across a restart, after the
+    // environment has been turned off.
+    let set_environment = |code_mode| {
+        state
+            .environments()
+            .update(EnvironmentUpdateParams {
+                id: environment.id.clone(),
+                sessions: Some(EnvironmentSessionDefaults {
+                    code_mode: Some(code_mode),
+                    ..EnvironmentSessionDefaults::default()
+                }),
+                ..EnvironmentUpdateParams::default()
+            })
+            .unwrap();
+    };
+    set_environment(EnvironmentCodeMode::On);
+    requests.lock().unwrap().clear();
+    let (session, events) = state
+        .create_in_environment(&environment.id, None, SessionOptions::default())
+        .expect("the session starts");
+    let id = session.id().to_owned();
+    assert!(turn_offers_scripts((session, events), &requests).await);
+    set_environment(EnvironmentCodeMode::Off);
+    // The old daemon's process is gone: its journals are released, as its end would.
+    for session in state.sessions() {
+        session.release_journal();
+    }
+    drop(user);
+    drop(state);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let restarted = daemon(home.path(), &url, &secrets);
+    assert!(restarted.resume_sessions() > 0, "the sessions resume");
+    let session = restarted.session(&id).expect("the session is resumed");
+    let (_, events) = session.subscribe_with_history();
+    requests.lock().unwrap().clear();
+    assert!(turn_offers_scripts((session, events), &requests).await);
 }

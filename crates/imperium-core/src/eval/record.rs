@@ -4,12 +4,14 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
+pub(crate) use imperium_api::sync::lock;
 use imperium_api::{ChatMessage, Pricing, ToolCall, ToolSpec, Usage};
 use imperium_engine::{BudgetGate, BudgetVerdict, ChatClient, ChatRequest, ToolWatch};
 use imperium_models::{
-    ChatFuture, Completion, ModelError, RequestSeam, SeamCompletion, StreamDelta,
+    ChatFuture, Completion, ModelError, RequestSeam, SeamCompletion, SeamFuture, SeamSupport,
+    StreamDelta,
 };
 use imperium_protocol::methods::{
     EvalCalled, EvalCodeMode, EvalLedger, EvalProgram, EvalRequest, EvalSearched, EvalVariant,
@@ -236,11 +238,6 @@ impl Secrets {
 /// The record a session's client and ceilings share.
 pub(crate) type Shared = Arc<Mutex<Record>>;
 
-/// Locks the record, going on with what it holds if a thread panicked while holding it.
-pub(crate) fn lock(record: &Shared) -> MutexGuard<'_, Record> {
-    record.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 fn add(ledger: &mut EvalLedger, usage: &Usage, cost_usd: f64) {
     ledger.calls += 1;
     ledger.prompt_tokens += usage.prompt_tokens;
@@ -308,7 +305,34 @@ impl ChatClient for Recorder {
         request: ChatRequest<'a>,
         on_text: &'a mut (dyn FnMut(&str) + Send),
     ) -> ChatFuture<'a> {
-        Box::pin(self.call(request, on_text))
+        Box::pin(async move {
+            let answered = self.call(request, &RequestSeam::default(), on_text).await?;
+            Ok(answered.completion)
+        })
+    }
+
+    /// What the real client takes of a seam, so that an evaluation sends what a session does.
+    /// Not a raw completion: it has no messages to record or to apply the variant to.
+    fn seam_support(&self) -> SeamSupport {
+        self.inner
+            .as_ref()
+            .map(|inner| SeamSupport {
+                raw: false,
+                ..inner.seam_support()
+            })
+            .unwrap_or_default()
+    }
+
+    fn stream_seam<'a>(
+        &'a self,
+        request: ChatRequest<'a>,
+        seam: &'a RequestSeam,
+        on_delta: &'a mut (dyn FnMut(StreamDelta<'_>) + Send),
+    ) -> SeamFuture<'a> {
+        Box::pin(async move {
+            let mut on_text = |text: &str| on_delta(StreamDelta::Text(text));
+            self.call(request, seam, &mut on_text).await
+        })
     }
 }
 
@@ -316,8 +340,9 @@ impl Recorder {
     async fn call(
         &self,
         request: ChatRequest<'_>,
+        seam: &RequestSeam,
         on_text: &mut (dyn FnMut(&str) + Send),
-    ) -> Result<Completion, ModelError> {
+    ) -> Result<SeamCompletion, ModelError> {
         let root = matches!(
             request.messages.first(),
             Some(ChatMessage::System { content }) if content.starts_with(ROOT_PREFIX)
@@ -344,16 +369,14 @@ impl Recorder {
             effort: request.effort,
         };
         let result = match &self.inner {
-            // The empty seam changes nothing sent; its result says which effort was.
+            // The result says which effort was sent, even for an empty seam.
             Some(inner) => {
                 let mut on_delta = |delta: StreamDelta<'_>| {
                     if let StreamDelta::Text(text) = delta {
                         on_text(text);
                     }
                 };
-                inner
-                    .stream_seam(sent, &RequestSeam::default(), &mut on_delta)
-                    .await
+                inner.stream_seam(sent, seam, &mut on_delta).await
             }
             None => Ok(SeamCompletion {
                 completion: Completion {
@@ -363,21 +386,22 @@ impl Recorder {
                 ..SeamCompletion::default()
             }),
         };
-        let (completion, effort_sent) = match result {
-            Ok(answered) => (answered.completion, answered.effort),
+        let answered = match result {
+            Ok(answered) => answered,
             Err(error) => {
                 lock(&self.record).errors.push(error.to_string());
                 return Err(error);
             }
         };
+        let completion = &answered.completion;
         let reported = completion.usage;
-        let usage = reported.unwrap_or_else(|| estimate(&messages, &completion));
+        let usage = reported.unwrap_or_else(|| estimate(&messages, completion));
         let priced = !self.unpriced.iter().any(|id| id == request.model);
         self.account(root, &usage, reported.is_none(), priced);
         if let Some(number) = number {
-            self.remember_reply(number, &completion, effort_sent);
+            self.remember_reply(number, completion, answered.effort.clone());
         }
-        Ok(completion)
+        Ok(answered)
     }
 
     /// Keeps a root request and returns its number, which its reply is remembered with.
@@ -573,6 +597,149 @@ mod tests {
         let record = lock(&recorder.record);
         assert_eq!(record.last_root.as_ref().unwrap().system_prompt, "hello");
         assert_eq!(record.last_reply.as_ref().unwrap()["content"], "hi");
+    }
+
+    /// Keeps the seam it was sent; it takes a temperature and has a completions route.
+    #[derive(Debug, Default)]
+    struct Seamed(Mutex<Vec<RequestSeam>>);
+
+    impl ChatClient for Seamed {
+        fn stream<'a>(
+            &'a self,
+            _request: ChatRequest<'a>,
+            _on_text: &'a mut (dyn FnMut(&str) + Send),
+        ) -> ChatFuture<'a> {
+            Box::pin(async { Ok(Completion::default()) })
+        }
+
+        fn seam_support(&self) -> SeamSupport {
+            SeamSupport {
+                temperature: true,
+                raw: true,
+                ..SeamSupport::default()
+            }
+        }
+
+        fn stream_seam<'a>(
+            &'a self,
+            _request: ChatRequest<'a>,
+            seam: &'a RequestSeam,
+            _on_delta: &'a mut (dyn FnMut(StreamDelta<'_>) + Send),
+        ) -> SeamFuture<'a> {
+            self.0.lock().unwrap().push(seam.clone());
+            Box::pin(async {
+                Ok(SeamCompletion {
+                    effort: Some("high".into()),
+                    ..SeamCompletion::default()
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_requests_seam_reaches_the_real_client_and_its_answer_comes_back() {
+        let inner = Arc::new(Seamed::default());
+        let recorder = Recorder {
+            inner: Some(inner.clone()),
+            record: Shared::default(),
+            variant: Arc::default(),
+            placeholders: Placeholders {
+                context_tokens: None,
+            },
+            pricing: None,
+            unpriced: Arc::from(Vec::new()),
+        };
+        let support = recorder.seam_support();
+        assert!(support.temperature);
+        assert!(!support.raw, "a raw prompt would not be recorded");
+        let seam = RequestSeam {
+            temperature: Some(0.4),
+            ..RequestSeam::default()
+        };
+        let request = ChatRequest {
+            model: "m",
+            messages: &[],
+            tools: &[],
+            slot: None,
+            max_tokens: None,
+            effort: None,
+        };
+        let mut on_delta = |_: StreamDelta<'_>| {};
+        let answered = recorder
+            .stream_seam(request, &seam, &mut on_delta)
+            .await
+            .unwrap();
+        assert_eq!(answered.effort.as_deref(), Some("high"));
+        assert_eq!(inner.0.lock().unwrap()[0].temperature, Some(0.4));
+    }
+
+    /// An endpoint that takes a temperature and a completions route, and keeps the seam it got.
+    #[derive(Debug, Default)]
+    struct Endpoint(std::sync::Mutex<Option<RequestSeam>>);
+
+    impl ChatClient for Endpoint {
+        fn stream<'a>(
+            &'a self,
+            _: ChatRequest<'a>,
+            _: &'a mut (dyn FnMut(&str) + Send),
+        ) -> ChatFuture<'a> {
+            Box::pin(async { Ok(Completion::default()) })
+        }
+
+        fn seam_support(&self) -> SeamSupport {
+            SeamSupport {
+                temperature: true,
+                raw: true,
+                ..SeamSupport::default()
+            }
+        }
+
+        fn stream_seam<'a>(
+            &'a self,
+            _: ChatRequest<'a>,
+            seam: &'a RequestSeam,
+            _: &'a mut (dyn FnMut(StreamDelta<'_>) + Send),
+        ) -> SeamFuture<'a> {
+            *self.0.lock().unwrap() = Some(seam.clone());
+            Box::pin(async { Ok(SeamCompletion::default()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_recorder_hands_the_request_seam_to_the_endpoint_and_offers_no_raw_route() {
+        let endpoint = Arc::new(Endpoint::default());
+        let recorder = Recorder {
+            inner: Some(Arc::clone(&endpoint) as Arc<dyn ChatClient>),
+            record: Shared::default(),
+            variant: Arc::default(),
+            placeholders: Placeholders {
+                context_tokens: None,
+            },
+            pricing: None,
+            unpriced: Arc::from(Vec::new()),
+        };
+        let support = recorder.seam_support();
+        assert!(support.temperature);
+        assert!(!support.raw);
+        let seam = RequestSeam {
+            temperature: Some(0.4),
+            ..RequestSeam::default()
+        };
+        let request = ChatRequest {
+            model: "root",
+            messages: &[],
+            tools: &[],
+            slot: None,
+            max_tokens: None,
+            effort: None,
+        };
+        let mut on_delta = |_: StreamDelta<'_>| {};
+        recorder
+            .stream_seam(request, &seam, &mut on_delta)
+            .await
+            .unwrap();
+        let sent = endpoint.0.lock().unwrap().clone().expect("a seam");
+        assert_eq!(sent.temperature, Some(0.4));
     }
 
     #[test]

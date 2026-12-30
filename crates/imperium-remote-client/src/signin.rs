@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use imperium_cloud_client::oauth::{
-    AuthorizeQuery, CALLBACK_PATH, Callback, TokenRequest, TokenResponse, generate_state,
-    generate_verifier, percent_encode,
+    AuthorizeQuery, CALLBACK_PATH, Callback, DeviceKeyKind, TokenRequest, TokenResponse,
+    generate_state, generate_verifier, percent_encode,
 };
 use imperium_cloud_client::routes;
 use imperium_phone_link::Token;
@@ -157,6 +157,17 @@ async fn exchange(
         return Err(FAILED.into());
     }
     let response: TokenResponse = serde_json::from_str(body).map_err(|_| FAILED.to_string())?;
+    // Only a relay-capable phone grant may reach the phone's credential store.
+    // Cloud issues space-separated scopes. Never accept an extra grant or a substring.
+    if response.key_kind != DeviceKeyKind::Phone
+        || response.token_type != "Bearer"
+        || !matches!(
+            response.scope.as_str(),
+            "relay" | "relay read_account" | "read_account relay"
+        )
+    {
+        return Err(FAILED.into());
+    }
     Ok(Token::new(
         response.access_token.expose_secret().to_string(),
     ))
@@ -165,6 +176,77 @@ async fn exchange(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use imperium_cloud_client::key::{ApiKey, KeyKind};
+    use serde_json::{Value, json};
+
+    fn phone_grant() -> Value {
+        let key = ApiKey::from_body(KeyKind::Test, &"a".repeat(32)).unwrap();
+        json!({
+            "access_token": key.expose_secret(),
+            "token_type": "Bearer",
+            "scope": "read_account relay",
+            "key_kind": "phone",
+            "account": { "email": "test@example.com", "provider": "google" }
+        })
+    }
+
+    async fn exchange_grant(body: &Value) -> Result<Token, String> {
+        let (stream, mut server) = tokio::io::duplex(4096);
+        let answer = format!("HTTP/1.0 200 OK\r\n\r\n{body}");
+        server.write_all(answer.as_bytes()).await.unwrap();
+        server.shutdown().await.unwrap();
+        exchange(
+            stream,
+            "example.test",
+            "code".into(),
+            "verifier".into(),
+            "http://127.0.0.1/",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn phone_accepts_only_relay_with_optional_account_read_access() {
+        for scope in ["relay", "read_account relay", "relay read_account"] {
+            let mut grant = phone_grant();
+            grant["scope"] = json!(scope);
+            let token = exchange_grant(&grant).await.unwrap();
+            assert!(Some(token.expose()) == grant["access_token"].as_str());
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_phone_grants_return_only_the_generic_error() {
+        for (field, value) in [
+            ("key_kind", "computer"),
+            ("key_kind", "other"),
+            ("token_type", "Basic"),
+            ("token_type", "bearer"),
+            ("access_token", "malformed"),
+            ("scope", ""),
+            ("scope", " "),
+            ("scope", "read_account"),
+            ("scope", "not_relay"),
+            ("scope", "relay_admin"),
+            ("scope", "relay inference"),
+            ("scope", "read_account relay inference"),
+            ("scope", "relay unknown"),
+            ("scope", "relay relay"),
+        ] {
+            let mut grant = phone_grant();
+            grant[field] = json!(value);
+            assert_eq!(exchange_grant(&grant).await.unwrap_err(), FAILED, "{field}");
+        }
+        for missing in ["access_token", "key_kind", "token_type", "scope", "account"] {
+            let mut grant = phone_grant();
+            grant.as_object_mut().unwrap().remove(missing);
+            assert_eq!(
+                exchange_grant(&grant).await.unwrap_err(),
+                FAILED,
+                "{missing}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn the_browser_gets_pkce_and_only_this_sign_ins_redirect_is_taken() {

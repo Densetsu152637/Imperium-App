@@ -626,7 +626,7 @@ async fn gone_during_a_question(goes: Goes) {
     drop(session);
 
     // The question is the user's own call.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(&state));
     let shake = json!({"client": {"name": "test", "version": "0"},
                        "protocol": {"major": 0, "minor": 121}});

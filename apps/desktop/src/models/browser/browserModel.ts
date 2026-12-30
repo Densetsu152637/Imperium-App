@@ -233,7 +233,7 @@ function place(weights: number, kv: number, budget: Budget, experts: Experts | n
  * How a variant of `weights` bytes with a `kv`-byte cache would load within the total budget,
  * by the daemon's rules (`suggest::fit_moe`): GGUF (llama.cpp) all on the GPU, else on the GPU
  * with the experts of the fewest first layers in RAM (a mixture-of-experts model), else split
- * across GPU and RAM, else on the CPU; safetensors (vLLM, NCM) only on Linux and only all on the
+ * across GPU and RAM, else on the CPU; safetensors (vLLM, Cursus) only on Linux and only all on the
  * GPU. `linux`: the app runs on Linux.
  */
 export function fitOf(weights: number, kv: number, budget: Budget, runtime: HfVariant["runtime"], linux: boolean, experts: Experts | null = null, overhead: number = RUNTIME_OVERHEAD_BYTES): Placement {

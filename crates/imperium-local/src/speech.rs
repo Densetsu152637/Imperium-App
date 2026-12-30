@@ -23,9 +23,10 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
+use imperium_api::sync::lock;
 use tokio::time::Instant;
 
 use crate::caps::{Process, Setup};
@@ -374,10 +375,6 @@ impl SpeechProcess for ProcessSpeech {
             }
         })
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// How a [`SpeechServer`] runs.

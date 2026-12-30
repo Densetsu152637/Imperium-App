@@ -30,6 +30,7 @@ mod error;
 pub mod fake;
 mod noise;
 mod pair_uri;
+mod pairing;
 mod reconnect;
 mod spki;
 mod tls;
@@ -41,6 +42,9 @@ pub use error::LinkError;
 pub use noise::NoiseTransport;
 pub use pair_uri::{
     NoiseOffer, PairAddress, PairTransport, PairTrust, PairUri, PairUriError, RelayOffer, hex_key,
+};
+pub use pairing::{
+    PairingError, SCOPES_MINOR, ignores_scopes, pair_address, pairing_link, pairing_offers,
 };
 pub use reconnect::{Backoff, connect_with_retry, random_unit};
 pub use spki::spki_of_certificate;

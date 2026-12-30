@@ -15,6 +15,7 @@ mod cli;
 mod cli_tests;
 mod cloud;
 mod commands;
+mod cursus;
 mod env;
 mod harness;
 mod initiative;
@@ -25,7 +26,6 @@ mod mcp_login;
 mod memory;
 mod model_check;
 mod mods;
-mod ncm;
 mod pack;
 mod permissions;
 mod phone;
@@ -127,6 +127,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             allow_write,
             approval_timeout_s,
             allow_models,
+            http,
         } => commands::mcp::serve(
             tools,
             environment,
@@ -136,6 +137,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             allow_write,
             approval_timeout_s,
             allow_models,
+            http,
         ),
         Command::Mcp { command } => commands::mcp::run(command),
         Command::Agents { command } => commands::agents::run(command),

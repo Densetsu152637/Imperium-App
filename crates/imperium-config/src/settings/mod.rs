@@ -270,13 +270,13 @@ pub const LLAMACPP_ENDPOINT: &str = "llamacpp";
 /// `vllm:<folder name>`.
 pub const VLLM_ENDPOINT: &str = "vllm";
 
-/// The endpoint id that names NCM models (Princeps) served by a supervised `ncm-server`, as in
-/// `ncm:<weight file stem>`.
-pub const NCM_ENDPOINT: &str = "ncm";
+/// The endpoint id that names Cursus models (Princeps) served by a supervised `cursus-server`, as in
+/// `cursus:<weight file stem>`.
+pub const CURSUS_ENDPOINT: &str = imperium_policy::old_runtime::NEW_NAME;
 
 /// The endpoint ids of the runtimes the daemon supervises: a spec on one of them names a local
 /// model in `models.folders`.
-pub const LOCAL_ENDPOINTS: [&str; 3] = [LLAMACPP_ENDPOINT, VLLM_ENDPOINT, NCM_ENDPOINT];
+pub const LOCAL_ENDPOINTS: [&str; 3] = [LLAMACPP_ENDPOINT, VLLM_ENDPOINT, CURSUS_ENDPOINT];
 
 /// Whether `endpoint` is one of [`LOCAL_ENDPOINTS`].
 pub fn is_local_endpoint(endpoint: &str) -> bool {
@@ -347,7 +347,11 @@ impl Settings {
                  pointed at another source"
             ));
         }
-        for reserved in LOCAL_ENDPOINTS {
+        // The id Cursus had before stays reserved: specs on it are read as `cursus:`.
+        for reserved in LOCAL_ENDPOINTS
+            .into_iter()
+            .chain([imperium_policy::old_runtime::NAME])
+        {
             if self.endpoints.contains_key(reserved) {
                 return Err(format!(
                     "endpoints.{reserved} is reserved for local models in models.folders"
@@ -645,7 +649,7 @@ impl Settings {
                 dir.display().to_string()
             ));
         }
-        self.runtime.ncm.validate()?;
+        self.runtime.cursus.validate()?;
         self.escalation.validate()?;
         let swap_gain = self.runtime.llamacpp.swap_gain;
         if !swap_gain.is_finite() || swap_gain < 1.0 {

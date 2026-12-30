@@ -220,6 +220,11 @@ export const GATED_METHODS = [
   "voice.consent_grant",
   "runtime.whisper_install",
   "runtime.whisper_update",
+  "runtime.vllm_setup",
+  "runtime.vllm_remove",
+  "packs.check",
+  "packs.accept",
+  "packs.reject",
   "voice.consent_revoke",
   "scope.list",
   "scope.read",
@@ -280,7 +285,8 @@ export const widensRules = (permissions: PermissionSet | null | undefined): bool
 
 /**
  * The connection a turn in a session is started or steered on (`session.send`, `session.builtin`,
- * `session.agent_resume`, `session.agent_ask`, `session.compare`, `session.merge`, `session.queue`, and resuming or
+ * `session.agent_resume`, `session.agent_ask`, `session.compare`, `session.merge`, `session.queue`,
+ * `session.request_update`, and resuming or
  * unarchiving it): `own`, the app's (`userCaller`), when the daemon says the session reaches
  * further than a plain one (`SessionSummary.reaches_further`: a persistent or project agent's
  * session, an agent-bound one, or one in an environment whose own permissions allow more), since

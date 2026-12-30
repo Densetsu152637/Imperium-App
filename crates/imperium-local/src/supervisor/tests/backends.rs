@@ -1,4 +1,4 @@
-//! Backend selection and NCM serving tests.
+//! Backend selection and Cursus serving tests.
 
 use super::*;
 
@@ -183,39 +183,42 @@ async fn a_registered_backend_serves_the_formats_it_accepts() {
     assert_eq!(launched[1].0, "llamacpp");
 }
 
-fn ncm_model(id: &str) -> LocalModel {
+fn cursus_model(id: &str) -> LocalModel {
     LocalModel {
         id: id.into(),
         path: PathBuf::from(format!("{id}.safetensors")),
         parts: 1,
         size_bytes: GIB / 2,
         info: GgufInfo {
-            architecture: Some("ncm".into()),
-            context_length: Some(crate::ncm::NCM_MAX_CONTEXT),
-            ncm: Some(crate::ncm::NcmShape {
-                arch: crate::ncm::NcmArch::Ncm,
-                vocab_size: 32000,
-                layers: 16,
-                width: 1024,
-                k: 4,
-                quant: None,
+            architecture: Some("looped".into()),
+            context_length: Some(crate::cursus::CURSUS_MAX_CONTEXT),
+            cursus: Some(crate::cursus::CursusShape {
+                vocab: 32000,
+                width: 512,
+                heads: 8,
+                kv_heads: 2,
+                head_dim: 64,
+                ff: 1408,
+                middle_passes: 4,
+                untied: false,
+                window: None,
             }),
             ..GgufInfo::default()
         },
         mmproj: None,
         repo: None,
-        format: Format::NcmSafetensors,
+        format: Format::CursusSafetensors,
     }
 }
 
 #[tokio::test]
-async fn an_ncm_model_is_served_by_one_ncm_server_with_one_slot_and_capped_replies() {
+async fn a_cursus_model_is_served_by_one_cursus_server_with_one_slot_and_capped_replies() {
     let launcher = Arc::new(FakeLauncher::default());
     let supervisor = Supervisor::start(
-        vec![ncm_model("princeps"), model("gguf", 2)],
+        vec![cursus_model("princeps"), model("gguf", 2)],
         settings(),
         Runtimes {
-            ncm_cuda: true,
+            cursus_cuda: true,
             ..Runtimes::default()
         },
         &hardware(),
@@ -223,7 +226,7 @@ async fn an_ncm_model_is_served_by_one_ncm_server_with_one_slot_and_capped_repli
     );
     assert_eq!(supervisor.availability("princeps"), Availability::Fits);
     let first = supervisor.acquire("princeps", "emperor").await.unwrap();
-    // ncm-server generates to the end of its context without a cap, and has no slots to pin.
+    // cursus-server generates to the end of its context without a cap, and has no slots to pin.
     assert!(first.max_tokens.is_some());
     assert_eq!(first.slot, None);
     // One request at a time: a second caller (another profile) queues in Imperium.
@@ -240,7 +243,7 @@ async fn an_ncm_model_is_served_by_one_ncm_server_with_one_slot_and_capped_repli
     let launched = lock(&launcher.launched);
     assert_eq!(launched.len(), 1, "{launched:?}");
     let (runtime, args) = &launched[0];
-    assert_eq!(runtime, backend::NCM);
+    assert_eq!(runtime, backend::CURSUS);
     for pair in [
         ["--host", "127.0.0.1"],
         ["--parallel", "1"],
@@ -250,15 +253,15 @@ async fn an_ncm_model_is_served_by_one_ncm_server_with_one_slot_and_capped_repli
     ] {
         assert!(args.windows(2).any(|w| w == pair), "{pair:?} in {args:?}");
     }
-    // llama.cpp's global extra arguments are not passed to ncm-server.
+    // llama.cpp's global extra arguments are not passed to cursus-server.
     assert!(!args.iter().any(|arg| arg == "--kv-unified"), "{args:?}");
 }
 
 #[tokio::test]
-async fn an_ncm_file_with_a_problem_is_listed_but_never_launched() {
+async fn a_cursus_file_with_a_problem_is_listed_but_never_launched() {
     let launcher = Arc::new(FakeLauncher::default());
-    let mut broken = ncm_model("broken");
-    broken.info.ncm = None;
+    let mut broken = cursus_model("broken");
+    broken.info.cursus = None;
     broken.info.load_problem = Some("its header is too large to read".into());
     let supervisor = Supervisor::start(
         vec![broken],

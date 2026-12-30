@@ -3,8 +3,9 @@
 //! them. A refusal that names a short wait is waited for and asked again; every other refusal
 //! ends with an error that says what happened and what to do.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+use imperium_api::time::unix_secs as unix_now;
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use reqwest::{RequestBuilder, Response, StatusCode};
 
@@ -44,12 +45,6 @@ pub(crate) async fn send(request: RequestBuilder) -> Result<Response, String> {
             _ => return Err(refusal(&response, wait)),
         }
     }
-}
-
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
 }
 
 /// The wait a refusal names: `Retry-After` in seconds, else, when no request is left, the time

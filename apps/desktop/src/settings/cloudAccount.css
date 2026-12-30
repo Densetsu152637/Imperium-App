@@ -1,0 +1,15 @@
+/* The account dialog and the Imperium Cloud section's signed-out text. */
+.cloud-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+
+.cloud-sign-in .cloud-code {
+  user-select: all;
+}
+
+.cloud-offer ul {
+  margin-block: var(--sp-2);
+}

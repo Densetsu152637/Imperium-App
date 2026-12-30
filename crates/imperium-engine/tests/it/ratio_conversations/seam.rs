@@ -41,10 +41,10 @@ fn generate(
 }
 
 /// A schema call is sent with its schema and reported enforced where the card says the backend
-/// enforces one; an `ncm:` row is sent none and a call that requires enforcement on it fails
+/// enforces one; an `cursus:` row is sent none and a call that requires enforcement on it fails
 /// before any request.
 #[test]
-fn a_schema_goes_to_a_backend_that_enforces_it_and_never_to_an_ncm_row() {
+fn a_schema_goes_to_a_backend_that_enforces_it_and_never_to_a_cursus_row() {
     let rt = runtime();
     let schema = r#"{"type":"object"}"#;
     let support = SeamSupport {
@@ -75,12 +75,12 @@ fn a_schema_goes_to_a_backend_that_enforces_it_and_never_to_an_ncm_row() {
     assert_eq!(reply.constrained, None);
     assert_eq!(client.calls()[1].seam.schema, None);
 
-    let ncm = endpoint(support);
+    let cursus = endpoint(support);
     let host = new_host(
         &rt,
         vec![entry(
-            "ncm:princeps-lite-ncm-250m",
-            ncm.clone(),
+            "cursus:princeps-lite-250m",
+            cursus.clone(),
             Location::Local,
             card(Structured::JsonSchema, true, true),
         )],
@@ -88,16 +88,16 @@ fn a_schema_goes_to_a_backend_that_enforces_it_and_never_to_an_ncm_row() {
     let reply = generate(&host, model_request(Some(schema)), None).expect("replies");
     assert_eq!(reply.constrained, None);
     assert_eq!(
-        ncm.calls()[0].seam.schema,
+        cursus.calls()[0].seam.schema,
         None,
-        "an `ncm:` row is sent no schema"
+        "an `cursus:` row is sent no schema"
     );
     let mut required = model_request(Some(schema));
     required.require_schema = true;
     let err = generate(&host, required, None).expect_err("unsupported");
     assert!(matches!(err, HostError::Unsupported { .. }), "{err:?}");
     assert_eq!(
-        ncm.calls().len(),
+        cursus.calls().len(),
         1,
         "nothing was sent for the required call"
     );

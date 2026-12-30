@@ -10,10 +10,11 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::StreamExt;
+use imperium_api::sync::lock;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -41,6 +42,22 @@ pub enum McpError {
     /// The server answered 401: it wants a sign-in (the `WWW-Authenticate` challenge is kept).
     #[error("needs sign-in: the server refused the request as unauthorised")]
     AuthRequired(String),
+    /// The server answered 403 `insufficient_scope`: the sign-in lacks a permission. Carries the
+    /// scopes it named, as plain text (empty when none).
+    #[error(
+        "needs more access: the server says this sign-in lacks a permission for this{}. \
+         Sign in again on the server in Connectors to grant it, then ask again",
+        named_scope(.0)
+    )]
+    InsufficientScope(String),
+}
+
+fn named_scope(scope: &str) -> String {
+    if scope.is_empty() {
+        String::new()
+    } else {
+        format!(" (missing access: {scope})")
+    }
 }
 
 /// A boxed future that yields an access token, if there is one.
@@ -53,6 +70,10 @@ pub trait TokenSource: Send + Sync + std::fmt::Debug {
     /// The access token to send to `url`, refreshed when it has expired or when `refresh` is
     /// set (the server just rejected the last one). `None` when signed out.
     fn token<'a>(&'a self, url: &'a str, refresh: bool) -> TokenFuture<'a>;
+
+    /// The server at `url` refused a request made with this token for lacking `scope`. It only
+    /// takes note: a sign-in starts when the user asks for one.
+    fn insufficient_scope(&self, _url: &str, _scope: &str) {}
 }
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, McpError>>>>>;
@@ -167,10 +188,6 @@ impl std::fmt::Debug for Client {
             .field("transport", &kind)
             .finish_non_exhaustive()
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Client {
@@ -407,6 +424,17 @@ impl Drop for Refusal<'_> {
     }
 }
 
+/// Every `WWW-Authenticate` header of a response, joined.
+fn challenges(response: &reqwest::Response) -> String {
+    response
+        .headers()
+        .get_all("www-authenticate")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 impl Http {
     /// POSTs one message and checks the status.
     async fn send(&self, message: &Value) -> Result<reqwest::Response, McpError> {
@@ -450,14 +478,19 @@ impl Http {
                     force = true;
                     continue;
                 }
-                let challenge = response
-                    .headers()
-                    .get_all("www-authenticate")
-                    .iter()
-                    .filter_map(|value| value.to_str().ok())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                return Err(McpError::AuthRequired(challenge));
+                return Err(McpError::AuthRequired(challenges(&response)));
+            }
+            if status == reqwest::StatusCode::FORBIDDEN
+                && token.is_some()
+                && let Some(auth) = &self.auth
+            {
+                let challenge = crate::oauth::parse_challenge(&challenges(&response));
+                if challenge.error.as_deref() == Some("insufficient_scope") {
+                    let scope =
+                        crate::oauth::shown_scope(challenge.scope.as_deref().unwrap_or_default());
+                    auth.insufficient_scope(&self.url, &scope);
+                    return Err(McpError::InsufficientScope(scope));
+                }
             }
             if !status.is_success() {
                 let body = response.text().await.unwrap_or_default();

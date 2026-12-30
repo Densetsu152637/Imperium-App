@@ -16,7 +16,7 @@ use regex::RegexBuilder;
 use crate::remote_files::{self, Engine, join_path, path_order};
 use crate::{ToolError, Workspace};
 use imperium_api::RuleAction;
-use imperium_api::glob::exact;
+use imperium_api::glob::{exact, expand_braces};
 
 /// Default and largest number of results one call returns.
 pub(crate) const DEFAULT_RESULTS: usize = 100;
@@ -266,21 +266,6 @@ fn walk(
         stopped,
         withheld,
     })
-}
-
-/// `pattern` with `{a,b}` alternatives expanded into separate patterns.
-fn expand_braces(pattern: &str) -> Vec<String> {
-    let Some(open) = pattern.find('{') else {
-        return vec![pattern.to_string()];
-    };
-    let Some(close) = pattern[open..].find('}').map(|at| open + at) else {
-        return vec![pattern.to_string()];
-    };
-    let (head, tail) = (&pattern[..open], &pattern[close + 1..]);
-    pattern[open + 1..close]
-        .split(',')
-        .flat_map(|choice| expand_braces(&format!("{head}{choice}{tail}")))
-        .collect()
 }
 
 /// A file-name pattern: without `/` it matches the file name at any depth (`*.rs`); with one it

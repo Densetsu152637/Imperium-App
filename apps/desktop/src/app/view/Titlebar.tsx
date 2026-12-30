@@ -1,6 +1,7 @@
 // The title bar: the sidebar toggle of a narrow window, the brand and what layout applies, the
 // connection, the update control, the folded panels' menu, and the tool buttons.
 
+import { useAccountButton } from "../../account/AccountButton";
 import { RecordingIndicator } from "../../components/RecordingIndicator";
 import { SpeakingAnnouncer } from "../../components/SpeakingAnnouncer";
 import { PoolBadge } from "../../pool/PoolBadge";
@@ -23,6 +24,7 @@ import { UpdateControl } from "../../shared/UpdateControl";
 import { HelpMenu } from "../../tour/HelpMenu";
 import type { WorkspaceView } from "../layout/workspaceView";
 import type { AppState } from "../useAppState";
+import { dragRegion, frameInEffect, TitlebarRoom, WindowControls } from "./WindowControls.tsx";
 
 /** What the title bar shows of the window. */
 export type TitlebarProps = {
@@ -48,10 +50,19 @@ const connectionText = (status: Status): string => {
 
 /** The buttons on the right: help, the model browser and dialog, connectors, plugins, the panel editor and Settings. */
 function TitlebarTools({ state, startTour }: Pick<TitlebarProps, "state" | "startTour">) {
+  const { status } = state;
   const { narrow } = state.fold;
   const { settings } = state.settingsModel;
   const { setSettingsRequest, setShowSettings, showSettings, showModelBrowser, setShowModelBrowser, localPageOpen, setModelDialog, openLocalModels } = state.overlays;
   const { showExtensions, setShowExtensions, editingLayout, setEditingLayout } = state.overlays;
+  const account = useAccountButton(
+    status.kind === "connected" ? status.client : null,
+    (section) => {
+      setSettingsRequest({ section });
+      setShowSettings(true);
+    },
+    narrow,
+  );
   const sayNarrow = () =>
     state.failures.setFailureToasts((all) => [
       ...all.filter((toast) => toast.id !== "layout:narrow").slice(-3),
@@ -59,7 +70,9 @@ function TitlebarTools({ state, startTour }: Pick<TitlebarProps, "state" | "star
     ]);
   return (
     <div className="titlebar-tools">
-      <HelpMenu onTour={startTour} onSettings={(section) => { setSettingsRequest({ section }); setShowSettings(true); }} />
+      {account.button}
+      {account.dialog}
+      <HelpMenu extra={account.items} onTour={startTour} onSettings={(section) => { setSettingsRequest({ section }); setShowSettings(true); }} />
       <IconButton
         icon={PackageSearch}
         onClick={() => setShowModelBrowser((open) => !open)}
@@ -114,8 +127,11 @@ export function Titlebar({ state, view, approvalsWaiting, environmentName, start
   const { narrow, setSheet, sidebarButton } = state.fold;
   const { setSettingsRequest, setShowSettings } = state.overlays;
   const { navPanels, morePanels, openSheet } = view;
+  // With Imperium's frame, the bar's empty parts drag the window (double-click maximises).
+  const frame = frameInEffect();
+  const drag = dragRegion(frame);
   return (
-    <header className="titlebar">
+    <header className="titlebar" data-frame={frame ?? undefined} {...drag}>
       {navPanels.length > 0 && (
         <IconButton
           icon={PanelLeft}
@@ -128,7 +144,7 @@ export function Titlebar({ state, view, approvalsWaiting, environmentName, start
           tooltip="Environments and sessions"
         />
       )}
-      <strong className="brand">Imperium</strong>
+      <strong className="brand" {...drag}>Imperium</strong>
       <RecordingIndicator />
       <SpeakingAnnouncer />
       {layout.projectLayout && (
@@ -137,7 +153,7 @@ export function Titlebar({ state, view, approvalsWaiting, environmentName, start
         </Badge>
       )}
       <RepoLayoutBadge state={layout.repoLayout} environment={envId} using={usingRepoLayout(layout.shapes, envId)} />
-      <span className="muted connection" data-state={status.kind}>
+      <span className="muted connection" data-state={status.kind} {...drag}>
         {connectionText(status)}
         {status.kind === "connected" && status.client.daemon?.server === true && <Badge>Server</Badge>}
         {secretsNotice(status) && (
@@ -148,7 +164,7 @@ export function Titlebar({ state, view, approvalsWaiting, environmentName, start
       </span>
       <PoolBadge client={status.kind === "connected" ? status.client : null} />
       {status.kind === "connected" && <RemoteIndicator client={status.client} />}
-      <span className="spacer" />
+      <span className="spacer" {...drag} />
       <UpdateControl updates={updates} onOpen={() => { setSettingsRequest({ section: "updates" }); setShowSettings(true); }} />
       {morePanels.length > 0 && (
         <Menu
@@ -160,6 +176,8 @@ export function Titlebar({ state, view, approvalsWaiting, environmentName, start
         />
       )}
       <TitlebarTools state={state} startTour={startTour} />
+      {frame === "windows" && <WindowControls />}
+      {frame !== null && <TitlebarRoom />}
     </header>
   );
 }

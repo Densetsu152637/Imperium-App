@@ -3,18 +3,111 @@
    wash over every surface. */
 :root[data-theme="light"],
 :root[data-theme="light"][data-accent="white"] {
-  --accent: #2a1a66;
-  --accent-hover: #38248a;
-  --accent-soft: rgb(42 26 102 / 0.09);
-  --selected-hover: rgb(42 26 102 / 0.11);
-  --selected-press: rgb(42 26 102 / 0.13);
+
+  --accent: #00304a;
+  --accent-hover: #004160;
+  --accent-soft: rgb(0 48 74 / 0.09);
+  --selected-hover: rgb(0 48 74 / 0.11);
+  --selected-press: rgb(0 48 74 / 0.13);
   --accent-ink: #ffffff;
-  --accent-text: #2a1a66;
-  --focus: #5a2fc2;
+  --accent-text: #00304a;
+  --focus: #005d8e;
 }
 
-:root[data-theme="light"]:where([data-light="peach"]),
-:root[data-theme="light"][data-light="peach"][data-accent="white"] {
+:root[data-theme="light"]:where([data-light="white"]),
+:root[data-theme="light"][data-light="white"][data-accent="white"] {
+
+  --accent: #2c2c2c;
+  --accent-hover: #3c3c3c;
+  --accent-soft: rgb(44 44 44 / 0.09);
+  --selected-hover: rgb(44 44 44 / 0.11);
+  --selected-press: rgb(44 44 44 / 0.13);
+  --accent-ink: #ffffff;
+  --accent-text: #2c2c2c;
+  --focus: #575757;
+}
+
+:root[data-theme="light"]:where([data-light="silver"]),
+:root[data-theme="light"][data-light="silver"][data-accent="white"] {
+
+  --accent: #332a20;
+  --accent-hover: #463a2c;
+  --accent-soft: rgb(51 42 32 / 0.09);
+  --selected-hover: rgb(51 42 32 / 0.11);
+  --selected-press: rgb(51 42 32 / 0.13);
+  --accent-ink: #ffffff;
+  --accent-text: #332a20;
+  --focus: #63553f;
+}
+
+:root[data-theme="light"]:where([data-light="cyan"]),
+:root[data-theme="light"][data-light="cyan"][data-accent="white"] {
+
+  --accent: #003435;
+  --accent-hover: #004646;
+  --accent-soft: rgb(0 52 53 / 0.09);
+  --selected-hover: rgb(0 52 53 / 0.11);
+  --selected-press: rgb(0 52 53 / 0.13);
+  --accent-ink: #ffffff;
+  --accent-text: #003435;
+  --focus: #016468;
+}
+
+:root[data-theme="light"]:where([data-light="teal"]),
+:root[data-theme="light"][data-light="teal"][data-accent="white"] {
+
+  --accent: #00352a;
+  --accent-hover: #004839;
+  --accent-soft: rgb(0 53 42 / 0.09);
+  --selected-hover: rgb(0 53 42 / 0.11);
+  --selected-press: rgb(0 53 42 / 0.13);
+  --accent-ink: #ffffff;
+  --accent-text: #00352a;
+  --focus: #046657;
+}
+
+:root[data-theme="light"]:where([data-light="green"]),
+:root[data-theme="light"][data-light="green"][data-accent="white"] {
+
+  --accent: #0c3b2e;
+  --accent-hover: #114c3b;
+  --accent-soft: rgb(12 59 46 / 0.09);
+  --selected-hover: rgb(12 59 46 / 0.11);
+  --selected-press: rgb(12 59 46 / 0.13);
+  --accent-ink: #ffffff;
+  --accent-text: #0c3b2e;
+  --focus: #0f6b52;
+}
+
+:root[data-theme="light"]:where([data-light="lime"]),
+:root[data-theme="light"][data-light="lime"][data-accent="white"] {
+
+  --accent: #2e2f00;
+  --accent-hover: #3f3f00;
+  --accent-soft: rgb(46 47 0 / 0.09);
+  --selected-hover: rgb(46 47 0 / 0.11);
+  --selected-press: rgb(46 47 0 / 0.13);
+  --accent-ink: #ffffff;
+  --accent-text: #2e2f00;
+  --focus: #575d00;
+}
+
+:root[data-theme="light"]:where([data-light="amber"]),
+:root[data-theme="light"][data-light="amber"][data-accent="white"] {
+
+  --accent: #3f2600;
+  --accent-hover: #563401;
+  --accent-soft: rgb(63 38 0 / 0.09);
+  --selected-hover: rgb(63 38 0 / 0.11);
+  --selected-press: rgb(63 38 0 / 0.13);
+  --accent-ink: #ffffff;
+  --accent-text: #3f2600;
+  --focus: #774d00;
+}
+
+:root[data-theme="light"]:where([data-light="orange"]),
+:root[data-theme="light"][data-light="orange"][data-accent="white"] {
+
   --accent: #4a2410;
   --accent-hover: #5e2f16;
   --accent-soft: rgb(74 36 16 / 0.09);
@@ -25,16 +118,69 @@
   --focus: #9a4a12;
 }
 
-:root[data-theme="light"]:where([data-light="mint"]),
-:root[data-theme="light"][data-light="mint"][data-accent="white"] {
-  --accent: #0c3b2e;
-  --accent-hover: #114c3b;
-  --accent-soft: rgb(12 59 46 / 0.09);
-  --selected-hover: rgb(12 59 46 / 0.11);
-  --selected-press: rgb(12 59 46 / 0.13);
+:root[data-theme="light"]:where([data-light="rose"]),
+:root[data-theme="light"][data-light="rose"][data-accent="white"] {
+
+  --accent: #56002d;
+  --accent-hover: #71003f;
+  --accent-soft: rgb(86 0 45 / 0.09);
+  --selected-hover: rgb(86 0 45 / 0.11);
+  --selected-press: rgb(86 0 45 / 0.13);
   --accent-ink: #ffffff;
-  --accent-text: #0c3b2e;
-  --focus: #0f6b52;
+  --accent-text: #56002d;
+  --focus: #a00053;
+}
+
+:root[data-theme="light"]:where([data-light="magenta"]),
+:root[data-theme="light"][data-light="magenta"][data-accent="white"] {
+
+  --accent: #411944;
+  --accent-hover: #57235d;
+  --accent-soft: rgb(65 25 68 / 0.09);
+  --selected-hover: rgb(65 25 68 / 0.11);
+  --selected-press: rgb(65 25 68 / 0.13);
+  --accent-ink: #ffffff;
+  --accent-text: #411944;
+  --focus: #803180;
+}
+
+:root[data-theme="light"]:where([data-light="violet"]),
+:root[data-theme="light"][data-light="violet"][data-accent="white"] {
+
+  --accent: #2a1a66;
+  --accent-hover: #38248a;
+  --accent-soft: rgb(42 26 102 / 0.09);
+  --selected-hover: rgb(42 26 102 / 0.11);
+  --selected-press: rgb(42 26 102 / 0.13);
+  --accent-ink: #ffffff;
+  --accent-text: #2a1a66;
+  --focus: #5a2fc2;
+}
+
+:root[data-theme="light"]:where([data-light="indigo"]),
+:root[data-theme="light"][data-light="indigo"][data-accent="white"] {
+
+  --accent: #0c2369;
+  --accent-hover: #0b318d;
+  --accent-soft: rgb(12 35 105 / 0.09);
+  --selected-hover: rgb(12 35 105 / 0.11);
+  --selected-press: rgb(12 35 105 / 0.13);
+  --accent-ink: #ffffff;
+  --accent-text: #0c2369;
+  --focus: #2941ca;
+}
+
+:root[data-theme="light"]:where([data-light="sky"]),
+:root[data-theme="light"][data-light="sky"][data-accent="white"] {
+
+  --accent: #00323e;
+  --accent-hover: #004452;
+  --accent-soft: rgb(0 50 62 / 0.09);
+  --selected-hover: rgb(0 50 62 / 0.11);
+  --selected-press: rgb(0 50 62 / 0.13);
+  --accent-ink: #ffffff;
+  --accent-text: #00323e;
+  --focus: #056178;
 }
 
 :root[data-theme="light"][data-accent="cyan"] {

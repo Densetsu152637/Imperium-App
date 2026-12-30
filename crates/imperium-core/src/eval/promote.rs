@@ -6,8 +6,9 @@
 //! Anything else falls back to the previous version, with a notice.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::Mutex;
 
+use imperium_api::sync::lock;
 use imperium_config::{Paths, SecretStore};
 use imperium_engine::ratio::{Record as Proposal, thought_gate, trial};
 use imperium_protocol::methods::{
@@ -30,10 +31,6 @@ const MAX_OPEN: usize = 16;
 
 static STORE: Mutex<()> = Mutex::new(());
 static CHALLENGES: Mutex<Vec<Open>> = Mutex::new(Vec::new());
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Approved {

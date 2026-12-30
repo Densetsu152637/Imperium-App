@@ -9,12 +9,12 @@ Replaces: none.
 Steps
 | # | Intent | Action | Expected visible result |
 | 1 | Start the tour | Wait for first launch or Help -> "Take the tour" | Dialog "Welcome to Imperium": "A short tour of the main areas. Use the arrow keys or Next and Back to move, and Esc to skip it..." Buttons Next, Skip tour |
-| 2 | Walk every step | Click Next (or Right arrow) repeatedly | Steps in order: Environments and Home; Sessions; The composer; Panels and layouts; The command palette; Permissions and approvals; Memory; Models on this computer; Reference packs; Settings. Each highlights the area it describes; Back (Left arrow) returns |
+| 2 | Walk every step | Click Next (or Right arrow) repeatedly | Steps in order: in a first run that started by itself, signed out and with Imperium Cloud open, "An account, if you want one" ("Create account", "Sign in", and "Use Imperium without an account" passes it in one press; after signing in from it the tour goes on to the next step; a retaken tour has no such step); Environments and Home; Sessions; The composer; Panels and layouts; The command palette; Permissions and approvals; Memory; Models on this computer; Reference packs; Settings. Each highlights the area it describes; Back (Left arrow) returns |
 | 2a | See the reference packs | The "Reference packs" step | Each pack with version, size, licence and attribution, and "Install the core packs" (disabled while none is published). Pressing it installs the core set with no further question; Next works whether it succeeds, fails or is not pressed |
 | 3 | Finish | Next on the last step | Tour closes; `tour` records it ended |
 | 4 | Skip another time | Retake the tour, press Esc | Tour closes at once; not shown again at next launch |
 | 5 | See contextual tips | Open a session / Review / Agents / Browser / Preview for the first time | A tip card appears once, titles: "Writing to an agent", "An agent is asking first", "Reviewing changes", "Agents", "The browser panel", "Preview". Footer "Esc dismisses this tip"; button "Dismiss tip: <title>" |
-| 6 | Open the Help menu | Titlebar "Help" | Menu: "Take the tour", "Keyboard shortcuts" (opens Settings -> Keyboard), "About Imperium" (Settings -> Updates and about) |
+| 6 | Open the Help menu | Titlebar "Help" | Menu: "Take the tour", "Keyboard shortcuts" (opens Settings -> Keyboard), "About Imperium" (Settings -> Updates and about). In a window under 600 px the account's entries follow (title bar account button, ONB-01) |
 | 7 | Retake from About | Settings -> Updates and about -> "Take the tour" | Settings closes and the tour starts again |
 | 8 | Palette route | Ctrl+K, type "tour" | Command "Take the tour" runs it |
 

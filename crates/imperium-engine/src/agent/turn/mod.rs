@@ -32,5 +32,6 @@ mod tool_round;
 
 use model_call::Called;
 pub(crate) use ratio_loop::{RatioLoopWatch, turn_token};
+pub(crate) use run::DECLINED_NOTICE;
 use support::thinking_finished;
 pub(super) use support::{Streamed, TurnCost, add_cost, add_usage, maybe_signalled, signalled};

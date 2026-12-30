@@ -13,11 +13,12 @@ use imperium_protocol::agents::{
     EnvironmentAgentRef, EnvironmentAgentUpdate, EnvironmentAgentUpdateParams, ToolAccess,
 };
 use imperium_protocol::methods::{
-    EnvironmentAddFolder, EnvironmentConfigGet, EnvironmentConfigResult, EnvironmentCreate,
-    EnvironmentCreateParams, EnvironmentDelete, EnvironmentDeleteParams, EnvironmentFolderParams,
-    EnvironmentInfo, EnvironmentList, EnvironmentListParams, EnvironmentRef,
-    EnvironmentRemoveFolder, EnvironmentRuntime, EnvironmentTestRuntime, EnvironmentUpdate,
-    EnvironmentUpdateParams, SessionDelete, SessionDeleteParams,
+    EnvironmentAddFolder, EnvironmentCodeMode, EnvironmentConfigGet, EnvironmentConfigResult,
+    EnvironmentCreate, EnvironmentCreateParams, EnvironmentDelete, EnvironmentDeleteParams,
+    EnvironmentFolderParams, EnvironmentInfo, EnvironmentList, EnvironmentListParams,
+    EnvironmentRef, EnvironmentRemoveFolder, EnvironmentRuntime, EnvironmentSessionDefaults,
+    EnvironmentTestRuntime, EnvironmentUpdate, EnvironmentUpdateParams, SessionDelete,
+    SessionDeleteParams, SessionMode,
 };
 
 use crate::rpc::{block_on, connect};
@@ -181,6 +182,83 @@ pub fn set_runtime(env: String, runtime: EnvironmentRuntime) -> anyhow::Result<(
         println!("Check it with: imperium env test {}", env.id);
         Ok(())
     })
+}
+
+/// The flags of `imperium env sessions`; a flag not given keeps its value, `follow` clears it.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SessionFlags {
+    pub mode: Option<String>,
+    pub profile: Option<String>,
+    pub code_mode: Option<String>,
+}
+
+impl SessionFlags {
+    /// `current` with the flags applied.
+    pub fn apply(
+        &self,
+        current: &EnvironmentSessionDefaults,
+    ) -> anyhow::Result<EnvironmentSessionDefaults> {
+        let mut next = current.clone();
+        if let Some(mode) = self.mode.as_deref() {
+            next.mode = match mode {
+                "chat" => Some(SessionMode::Chat),
+                "code" => Some(SessionMode::Code),
+                "follow" => None,
+                other => bail!("unknown --mode {other:?}: use chat, code, or follow"),
+            };
+        }
+        if let Some(profile) = self.profile.as_deref() {
+            next.profile = (profile != "follow").then(|| profile.to_string());
+        }
+        if let Some(code_mode) = self.code_mode.as_deref() {
+            next.code_mode = match code_mode {
+                "on" => Some(EnvironmentCodeMode::On),
+                "off" => Some(EnvironmentCodeMode::Off),
+                "auto" => Some(EnvironmentCodeMode::Auto),
+                "follow" => None,
+                other => bail!("unknown --code-mode {other:?}: use on, off, auto, or follow"),
+            };
+        }
+        Ok(next)
+    }
+}
+
+/// Shows how sessions started in an environment begin, after setting what the flags name.
+pub fn sessions(env: String, flags: SessionFlags) -> anyhow::Result<()> {
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let mut env = resolve(&mut client, &env).await?;
+        if flags != SessionFlags::default() {
+            let sessions = flags.apply(&env.sessions.unwrap_or_default())?;
+            env = client
+                .call::<EnvironmentUpdate>(EnvironmentUpdateParams {
+                    id: env.id,
+                    sessions: Some(sessions),
+                    ..EnvironmentUpdateParams::default()
+                })
+                .await?;
+        }
+        println!("{}: new sessions", env.name);
+        print!("{}", describe_sessions(env.sessions.as_ref()));
+        Ok(())
+    })
+}
+
+/// The three values, one line each; `follow Settings` for one the environment leaves unset.
+fn describe_sessions(sessions: Option<&EnvironmentSessionDefaults>) -> String {
+    const FOLLOW: &str = "follow Settings";
+    let sessions = sessions.cloned().unwrap_or_default();
+    let code_mode = sessions.code_mode.map(|mode| match mode {
+        EnvironmentCodeMode::Off => "off",
+        EnvironmentCodeMode::On => "on",
+        EnvironmentCodeMode::Auto => "auto",
+    });
+    format!(
+        "    mode: {}\n    profile: {}\n    code mode: {}\n",
+        sessions.mode.map_or(FOLLOW, SessionMode::as_str),
+        sessions.profile.as_deref().unwrap_or(FOLLOW),
+        code_mode.unwrap_or(FOLLOW),
+    )
 }
 
 /// Lists an environment's persistent agents.
@@ -608,6 +686,9 @@ fn describe(env: &EnvironmentInfo) -> String {
     if env.runtime != EnvironmentRuntime::Local {
         text.push_str(&format!("    runtime: {}\n", runtime_label(&env.runtime)));
     }
+    if env.sessions.is_some() {
+        text.push_str(&describe_sessions(env.sessions.as_ref()));
+    }
     for agent in &env.agents {
         let session = agent.session_id.as_deref().unwrap_or("not started");
         text.push_str(&format!("    agent {}: {session}\n", agent.name));
@@ -666,7 +747,44 @@ mod tests {
             plugins: Default::default(),
             builtin: false,
             temporary: false,
+            sessions: None,
         }
+    }
+
+    #[test]
+    fn session_flags_keep_what_they_do_not_name_and_follow_clears() {
+        let current = EnvironmentSessionDefaults {
+            mode: Some(SessionMode::Code),
+            profile: Some("consul".into()),
+            code_mode: None,
+        };
+        let flags = SessionFlags {
+            code_mode: Some("auto".into()),
+            mode: Some("follow".into()),
+            profile: None,
+        };
+        let next = flags.apply(&current).unwrap();
+        assert_eq!(
+            next,
+            EnvironmentSessionDefaults {
+                mode: None,
+                profile: Some("consul".into()),
+                code_mode: Some(EnvironmentCodeMode::Auto),
+            }
+        );
+        let text = describe_sessions(Some(&next));
+        assert_eq!(
+            text,
+            "    mode: follow Settings\n    profile: consul\n    code mode: auto\n"
+        );
+        assert!(
+            SessionFlags {
+                mode: Some("work".into()),
+                ..SessionFlags::default()
+            }
+            .apply(&current)
+            .is_err()
+        );
     }
 
     #[test]

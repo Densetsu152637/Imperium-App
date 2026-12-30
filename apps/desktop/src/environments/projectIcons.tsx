@@ -4,6 +4,8 @@
 import { Folder } from "lucide-react";
 import { useCallback, useState } from "react";
 
+import { COLOUR_IDS, COLOURS, glyphInk, OLD_ICON_COLOURS } from "../settings/colours.ts";
+import { ACCENTS } from "../settings/settings.ts";
 import { iconFor, iconName } from "../shared/icons.ts";
 
 /** A saved icon name from the app's icon registry (icons.ts). */
@@ -24,19 +26,24 @@ export const GLYPH_NAMES: Glyph[] = [
   "bolt",
 ];
 
-/** Tile colours, dark enough for a white glyph in both themes. */
-export const ICON_COLORS = [
-  "#2f6fdb",
-  "#7b4fd6",
-  "#c43f86",
-  "#cf3f37",
-  "#d06a1c",
-  "#a67c0b",
-  "#2e8b57",
-  "#13827f",
-  "#4d6a86",
-  "#6b5a45",
-];
+/** Tile colours: the fourteen of the colour table, as the dark theme's accent fills, the same in both themes. */
+export const ICON_COLORS: string[] = COLOUR_IDS.map((id) => ACCENTS[id].base);
+
+/** The ten slots a default colour is drawn from, one for each old tile colour, so defaults do not jump around. */
+const DEFAULT_COLORS: string[] = Object.values(OLD_ICON_COLOURS).map((id) => ACCENTS[id].base);
+
+/** A tile colour as it shows: one of the ten old ones is its counterpart in the table, any other is itself. */
+export function shownColour(color: string): string {
+  const old = OLD_ICON_COLOURS[color.toLowerCase()];
+  return old ? ACCENTS[old].base : color;
+}
+
+/** A swatch for each of the fourteen colours, and a `Current` one for each of `kept` that is none of them. */
+export function tileOptions(...kept: string[]): { value: string; label: string; color: string }[] {
+  const table = COLOUR_IDS.map((id) => ({ value: ACCENTS[id].base, label: COLOURS[id].label, color: ACCENTS[id].base }));
+  const own = [...new Set(kept.map((color) => color.toLowerCase()))].filter((color) => !table.some((option) => option.value === color));
+  return [...table, ...own.map((color, index) => ({ value: color, label: index === 0 ? "Current" : `Current ${index + 1}`, color }))];
+}
 
 export type ProjectIconChoice = { icon: Glyph; color: string };
 
@@ -54,7 +61,7 @@ function hash(text: string): number {
 
 export function defaultIcon(path: string): ProjectIconChoice {
   const h = hash(path);
-  return { icon: GLYPH_NAMES[h % GLYPH_NAMES.length], color: ICON_COLORS[(h >>> 8) % ICON_COLORS.length] };
+  return { icon: GLYPH_NAMES[h % GLYPH_NAMES.length], color: DEFAULT_COLORS[(h >>> 8) % DEFAULT_COLORS.length] };
 }
 
 function loadChoices(): Record<string, ProjectIconChoice> {
@@ -120,7 +127,7 @@ export function environmentIcon(env: { id: string; icon: string | null; color: s
   const fallback = defaultIcon(env.id);
   return {
     icon: iconName(env.icon) ?? fallback.icon,
-    color: env.color && /^#[0-9a-f]{6}$/i.test(env.color) ? env.color : fallback.color,
+    color: env.color && /^#[0-9a-f]{6}$/i.test(env.color) ? shownColour(env.color) : fallback.color,
   };
 }
 
@@ -131,14 +138,12 @@ export function GlyphSvg({ glyph }: { glyph: Glyph }) {
   return <Icon aria-hidden="true" focusable="false" />;
 }
 
-/** The glyph colour on a tile: every tile colour above is dark enough for white. */
-const TILE_INK = "#ffffff";
-
 /** The coloured tile. Decorative; whatever wraps it supplies the accessible name. */
 export function ProjectIcon({ choice, size = "normal" }: { choice: ProjectIconChoice; size?: "normal" | "small" }) {
+  const color = shownColour(choice.color);
   return (
-    // The glyph is white on every tile colour: the pair is data, so both come from here, not the stylesheet.
-    <span className={`project-icon ${size}`} style={{ background: choice.color, color: TILE_INK }}>
+    // The glyph's ink depends on the tile colour: the pair is data, so both come from here, not the stylesheet.
+    <span className={`project-icon ${size}`} style={{ background: color, color: glyphInk(color) }}>
       <GlyphSvg glyph={choice.icon} />
     </span>
   );

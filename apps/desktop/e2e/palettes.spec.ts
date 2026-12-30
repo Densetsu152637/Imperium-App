@@ -1,8 +1,8 @@
-// Palettes (Settings → Appearance; src/settings/palettes.ts): each theme has its own picker, a
-// choice applies at once, is saved and remembered for the next first paint, leaves the other
-// theme's palette alone, and the accent still works on it.
+// Colours (Settings → Appearance): Background and Accent are two rows of the same fourteen colours,
+// each drawn as the theme in effect draws it. One background serves both themes, applies at once,
+// is saved and remembered for the next first paint, and the accent still works on it.
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures.ts";
 import { openApp } from "./journeys/journey.ts";
@@ -34,56 +34,125 @@ async function openAppearance(page: Page) {
   return settings;
 }
 
-test("a dark palette applies at once, survives a reload, and is what the first paint wears", async ({ page }) => {
+const names = (row: Locator) => row.getByRole("radio").evaluateAll((radios) => radios.map((radio) => radio.getAttribute("aria-label")));
+/** What the swatches of a row are painted with. */
+const paint = (row: Locator) => row.getByRole("radio").evaluateAll((radios) => radios.map((radio) => `${getComputedStyle(radio).backgroundImage} ${getComputedStyle(radio).backgroundColor}`));
+
+test("both rows offer the same colours and follow the theme at once", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await openApp(page);
-  expect(await look(page)).toMatchObject({ theme: "dark", dark: "navy", light: "lilac", bg: "#040813" });
-
   const settings = await openAppearance(page);
-  const dark = settings.getByRole("radiogroup", { name: "Dark palette" });
-  await expect(dark.getByRole("radio")).toHaveCount(4);
-  await expect(dark.getByRole("radio", { name: "Navy" })).toBeChecked();
-  // Each swatch is a picture of its palette: no two are painted alike.
-  const fills = await dark.getByRole("radio").evaluateAll((swatches) => swatches.map((swatch) => getComputedStyle(swatch).backgroundImage));
-  expect(new Set(fills).size).toBe(4);
-  expect(fills.every((fill) => fill.startsWith("radial-gradient("))).toBe(true);
+  const background = settings.getByRole("radiogroup", { name: "Background" });
+  const accent = settings.getByRole("radiogroup", { name: "Accent" });
+  await expect(background.getByRole("radio")).toHaveCount(14);
+  expect(await names(accent)).toEqual(await names(background));
+  await expect(settings.getByText(/Dark palette|Light palette/)).toHaveCount(0);
+  await expect(background.getByRole("radio", { name: "Blue" })).toBeChecked();
 
-  await dark.getByRole("radio", { name: "Ember" }).click();
-  await expect(dark.getByRole("radio", { name: "Ember" })).toBeChecked();
-  // No reload: the root wears it and every token follows.
-  expect(await look(page)).toMatchObject({ dark: "ember", light: "lilac", bg: "#0e0806" });
-  expect(await page.evaluate(() => localStorage.getItem("imperium.palette.dark"))).toBe("ember");
-
-  await page.reload();
-  await expect(page.getByRole("banner")).toBeVisible();
-  // The loading screen's own stylesheet (boot.css) has the palette's background too, so the restart shows no other colour first.
-  expect(await look(page)).toMatchObject({ dark: "ember", bg: "#0e0806", bootBg: "#0e0806" });
-  const again = await openAppearance(page);
-  await expect(again.getByRole("radiogroup", { name: "Dark palette" }).getByRole("radio", { name: "Ember" })).toBeChecked();
+  const dark = { background: await paint(background), accent: await paint(accent) };
+  expect(new Set(dark.background).size).toBe(14);
+  // The system turns light while Theme is System: the swatches follow without a reload.
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect.poll(() => paint(background)).not.toEqual(dark.background);
+  await expect.poll(() => paint(accent)).not.toEqual(dark.accent);
 });
 
-test("a light palette is chosen apart from the dark one, and a coloured accent keeps working on it", async ({ page }) => {
-  await page.emulateMedia({ colorScheme: "light" });
+test("a background is chosen for both themes, survives a reload, and is what the first paint wears", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
   await openApp(page);
-  expect(await look(page)).toMatchObject({ theme: "light", light: "lilac", bg: "#f1edfa", accent: "#2a1a66" });
+  expect(await look(page)).toMatchObject({ theme: "dark", dark: "blue", light: "blue", bg: "#040813" });
 
   const settings = await openAppearance(page);
-  const light = settings.getByRole("radiogroup", { name: "Light palette" });
-  await expect(light.getByRole("radio")).toHaveCount(3);
-  await light.getByRole("radio", { name: "Peach" }).click();
-  // The white accent inverts to the palette's own ink.
-  expect(await look(page)).toMatchObject({ dark: "navy", light: "peach", bg: "#f8ede4", accent: "#4a2410" });
-
-  await settings.getByRole("radiogroup", { name: "Accent colour" }).getByRole("radio", { name: "Cyan" }).click();
-  expect(await look(page)).toMatchObject({ light: "peach", bg: "#f8ede4", accent: "#0a7186" });
-
-  // The dark theme still wears navy: the light choice did not touch it.
-  await page.emulateMedia({ colorScheme: "dark" });
-  await expect.poll(async () => (await look(page)).theme).toBe("dark");
-  expect(await look(page)).toMatchObject({ dark: "navy", light: "peach", bg: "#040813" });
-
+  const background = settings.getByRole("radiogroup", { name: "Background" });
+  await background.getByRole("radio", { name: "Orange" }).click();
+  expect(await look(page)).toMatchObject({ dark: "orange", light: "orange", bg: "#0e0806" });
   await page.emulateMedia({ colorScheme: "light" });
-  await page.reload();
-  await expect(page.getByRole("banner")).toBeVisible();
-  expect(await look(page)).toMatchObject({ theme: "light", light: "peach", bg: "#f8ede4", bootBg: "#f8ede4" });
+  await expect.poll(async () => (await look(page)).theme).toBe("light");
+  // The same colour is ringed, and the page wears its other look; the white accent is its ink.
+  await expect(background.getByRole("radio", { name: "Orange" })).toBeChecked();
+  expect(await look(page)).toMatchObject({ bg: "#f8ede4", accent: "#4a2410" });
+
+  await settings.getByRole("radiogroup", { name: "Accent" }).getByRole("radio", { name: "Cyan" }).click();
+  expect(await look(page)).toMatchObject({ light: "orange", accent: "#0a7186" });
+
+  for (const [scheme, bg] of [["light", "#f8ede4"], ["dark", "#0e0806"]] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.reload();
+    await expect(page.getByRole("banner")).toBeVisible();
+    // boot.css has the palette's background too, so the restart shows no other colour first.
+    expect(await look(page)).toMatchObject({ theme: scheme, dark: "orange", light: "orange", bg, bootBg: bg });
+  }
+});
+
+test("a row is one tab stop, the arrows move and choose, and the chosen name is written beside it", async ({ page }) => {
+  await openApp(page);
+  const settings = await openAppearance(page);
+  const background = settings.getByRole("radiogroup", { name: "Background" });
+  const radio = (name: string) => background.getByRole("radio", { name, exact: true });
+  await expect(background.locator('[tabindex="0"]')).toHaveCount(1);
+  await radio("Blue").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(radio("Sky")).toBeChecked();
+  await expect(radio("Sky")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(radio("White")).toBeChecked();
+  await page.keyboard.press("End");
+  await expect(radio("Sky")).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(radio("White")).toBeChecked();
+  await expect(background.locator("xpath=following-sibling::span")).toHaveText("White");
+});
+
+test("at 320 px the swatches wrap without a sideways scroll", async ({ page }) => {
+  // Playwright's WebKit on Windows crashes on a resize that follows a view transition (opening
+  // Settings is one). The layout is what is tested, so no motion.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openApp(page);
+  const settings = await openAppearance(page);
+  await page.setViewportSize({ width: 320, height: 800 });
+  for (const name of ["Background", "Accent"]) {
+    const row = settings.getByRole("radiogroup", { name });
+    await row.scrollIntoViewIfNeeded();
+    expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth && element.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
+  }
+});
+
+test("search draws Background and Accent as the same colour rows as Appearance", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await openApp(page);
+  const settings = await openAppearance(page);
+  const row = (name: string) => settings.getByRole("radiogroup", { name, exact: true });
+  const onPage = { background: await paint(row("Background")), accent: await paint(row("Accent")) };
+  const search = settings.getByRole("searchbox", { name: "Search settings" });
+
+  await search.fill("background");
+  await expect(row("Background").getByRole("radio")).toHaveCount(14);
+  expect(await paint(row("Background"))).toEqual(onPage.background);
+  await expect(row("Background").locator('[tabindex="0"]')).toHaveCount(1);
+  await row("Background").getByRole("radio", { name: "Blue", exact: true }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(row("Background").getByRole("radio", { name: "Sky", exact: true })).toBeChecked();
+  expect(await look(page)).toMatchObject({ dark: "sky", light: "sky" });
+
+  await search.fill("");
+  await row("Background").getByRole("radio", { name: "Blue", exact: true }).click();
+  await search.fill("accent");
+  expect(await paint(row("Accent"))).toEqual(onPage.accent);
+});
+
+test("a swatch and an unchanged row say their words in a tooltip, not a native title", async ({ page }) => {
+  await openApp(page);
+  const settings = await openAppearance(page);
+  const accent = settings.getByRole("radiogroup", { name: "Accent" });
+  await expect(settings.locator(".settings-row-control[title], .swatch[title]")).toHaveCount(0);
+  // By the keys, out and back, so that the focus is one the keyboard moved. The swatch's own name
+  // wins over the row's default, which is around it.
+  await accent.locator('[tabindex="0"]').focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByRole("tooltip")).toHaveText((await accent.locator('[tabindex="0"]').getAttribute("aria-label")) ?? "");
+  // The row's default is reached by resting beside the swatches.
+  const control = accent.locator("xpath=ancestor::div[contains(@class, 'settings-row-control')]");
+  await control.locator(".colour-row-name").hover();
+  await expect(page.getByRole("tooltip")).toContainText("Default: ");
 });

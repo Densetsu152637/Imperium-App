@@ -79,6 +79,12 @@ fn save_server(
             key: format!("mcp.servers.{name}.limits"),
             message,
         })?;
+    server
+        .validate_oauth(name)
+        .map_err(|message| SetError::InvalidValue {
+            key: format!("mcp.servers.{name}.oauth"),
+            message,
+        })?;
     let config = edit_user_file(paths, env, |document| {
         let entry = server_table(document, name, true)?.expect("created");
         write_server(entry, server);
@@ -139,6 +145,7 @@ pub fn remove_mcp_server(
                     .secret_env
                     .into_values()
                     .chain(server.bearer_token)
+                    .chain(server.oauth.and_then(|oauth| oauth.client_secret))
                     .collect()
             })
             .unwrap_or_default()
@@ -236,6 +243,21 @@ fn write_server(table: &mut dyn TableLike, server: &McpServerSettings) {
     set_key(table, "sampling", server.sampling.then(|| true.into()));
     set_key(table, "read_only_tools", list(&server.read_only_tools));
     set_key(table, "catalog", text(&server.catalog));
+    set_key(
+        table,
+        "oauth",
+        server.oauth.as_ref().map(|oauth| {
+            let mut client = InlineTable::new();
+            client.insert("client_id", oauth.client_id.as_str().into());
+            if let Some(reference) = &oauth.client_secret {
+                client.insert("client_secret", secret(reference));
+            }
+            if let Some(port) = oauth.callback_port {
+                client.insert("callback_port", i64::from(port).into());
+            }
+            Value::InlineTable(client)
+        }),
+    );
 }
 
 fn write_limits(table: &mut dyn TableLike, limits: Option<&NamedLimits>) -> Result<(), String> {
@@ -267,6 +289,34 @@ fn write_limits(table: &mut dyn TableLike, limits: Option<&NamedLimits>) -> Resu
 }
 
 impl McpServerSettings {
+    /// Validates `oauth` at the connector-write boundary: it belongs to a remote server, names
+    /// a client and a usable port, and its secret is not another owner's.
+    pub fn validate_oauth(&self, name: &str) -> Result<(), String> {
+        let Some(oauth) = &self.oauth else {
+            return Ok(());
+        };
+        let key = format!("mcp.servers.{name}.oauth");
+        if self.url.is_none() {
+            return Err(format!(
+                "{key}: only a server reached by URL takes a sign-in"
+            ));
+        }
+        if oauth.client_id.trim().is_empty() || oauth.client_id.chars().any(char::is_control) {
+            return Err(format!(
+                "{key}.client_id: enter the client id the server gave you"
+            ));
+        }
+        if oauth.callback_port == Some(0) {
+            return Err(format!("{key}.callback_port: a port is 1 to 65535"));
+        }
+        if let Some(why) = oauth.client_secret.as_ref().and_then(|reference| {
+            crate::foreign_reference(crate::SecretUser::Connector(name), &reference.secret)
+        }) {
+            return Err(format!("{key}.client_secret: {why}"));
+        }
+        Ok(())
+    }
+
     /// Validates the cap fields at both the settings-load and connector-write boundaries.
     pub fn validate_limits(&self, name: &str) -> Result<(), String> {
         let Some(limits) = &self.limits else {
@@ -445,6 +495,47 @@ mod tests {
             ..McpServerSettings::default()
         };
         assert!(save_mcp_server(&paths, "docs", &server, []).is_err());
+    }
+
+    #[test]
+    fn an_oauth_client_is_written_with_a_secret_reference_and_removed_with_its_server() {
+        let (_home, paths) = home();
+        let mut server = McpServerSettings {
+            url: Some("https://api.example.com/mcp".into()),
+            ..McpServerSettings::default()
+        };
+        server.set_oauth(
+            "app-1",
+            Some(secret("mcp.gh.oauth-client-secret")),
+            Some(8123),
+        );
+        let saved = save_mcp_server(&paths, "gh", &server, []).unwrap();
+        assert_eq!(saved.oauth, server.oauth);
+        let text = read(&paths);
+        assert!(
+            text.contains(
+                "oauth = { client_id = \"app-1\", client_secret = { secret = \"mcp.gh.oauth-client-secret\" }, callback_port = 8123 }"
+            ),
+            "{text}"
+        );
+        assert_eq!(
+            remove_mcp_server(&paths, "gh", []).unwrap().unwrap(),
+            [secret("mcp.gh.oauth-client-secret")]
+        );
+    }
+
+    #[test]
+    fn a_client_secret_of_another_owner_is_refused_and_nothing_is_written() {
+        let (_home, paths) = home();
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(paths.user_config_file(), "[daemon]\nport = 7000\n").unwrap();
+        let mut server = McpServerSettings {
+            url: Some("https://api.example.com/mcp".into()),
+            ..McpServerSettings::default()
+        };
+        server.set_oauth("app-1", Some(secret("mcp.slack.client-secret")), None);
+        assert!(save_mcp_server(&paths, "gh", &server, []).is_err());
+        assert_eq!(read(&paths), "[daemon]\nport = 7000\n");
     }
 
     #[test]

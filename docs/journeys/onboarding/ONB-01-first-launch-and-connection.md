@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Start the app | Launch the app (`pnpm --filter @imperium/desktop tauri dev`, or the installed Imperium) | A window titled "Imperium" opens on a loading screen (no white flash in dark theme), then the main window: titlebar with the buttons Model browser, Local models, Connectors, Plugins, Edit layout, Settings, Help; columns holding the Projects panel and a session area |
+| 1 | Start the app | Launch the app (`pnpm --filter @imperium/desktop tauri dev`, or the installed Imperium) | A window titled "Imperium" opens on a loading screen (no white flash in dark theme), then the main window: titlebar with the buttons Model browser, Local models, Connectors, Plugins, Edit layout, Settings, Help, and Account (signed out: "Create account", "Sign in"; signed in: the initial and balance, "Low balance" in words, then Account, Devices, Sign out; under 600 px these are in the Help menu; a window on a server has none); columns holding the Projects panel and a session area |
 | 2 | See the daemon came up | Look at the connection light in the titlebar and the sidebar | No "Imperium Core is not connected." banner. The light shows connected and the text beside it says "Imperium Core <version>". Home is listed in the Projects panel. Its project shows "No sessions" and the panel its empty state |
 | 3 | Confirm what is running | Settings (Ctrl+,) -> Daemon | Row "imperium-core" shows a running status; "Start imperium-core with Imperium" is on; "Keep running after Imperium closes" is visible; row "Log" has "Show log" |
 | 4 | See the first-run guidance | Look at the new-session area and any overlay | The first-run tour dialog "Welcome to Imperium" appears (see ONB-03); the New session view says "Sessions need a model" (see ONB-02) |
@@ -48,3 +48,5 @@ What changed
 - 2026-12-20 UX-JOURNEYS/map-1: journey created from the code as of origin/experimental 89f6d003e; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: the banner names the daemon "Imperium Core". While disconnected, the Environments and Sessions empty states and the New session view say "Imperium Core is not connected. Reconnect from the bar at the top of the window."; the Profile picker is hidden instead of "Loading profiles..." for good; no first-use tip shows until connected (F-12, F-13). Step 1 branches changed.
 - 2026-12-22 UIX/3: step 2: the title bar names the core "Imperium Core <version>"; the title bar and the columns are separate rounded sheets with an 8 px gutter.
+
+2026-12-29. Step 1 keeps the account optional and removes the unsupported checkout shortcut.

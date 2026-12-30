@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 use crate::FakeConfig;
 use crate::util::{api_error, random_base62};
 
-pub type Shared = Arc<Mutex<World>>;
+pub(crate) type Shared = Arc<Mutex<World>>;
 
 /// One request the fake received. The `Authorization` value keeps only the redacted key.
 #[derive(Debug, Clone)]
@@ -130,61 +130,61 @@ pub enum DeviceOutcome {
 }
 
 #[derive(Debug)]
-pub struct KeyInfo {
-    pub label: String,
+pub(crate) struct KeyInfo {
+    pub(crate) label: String,
 }
 
 #[derive(Debug)]
-pub struct AuthCode {
-    pub client_id: String,
-    pub challenge: String,
-    pub redirect_uri: String,
-    pub created: Instant,
-    pub used: bool,
+pub(crate) struct AuthCode {
+    pub(crate) client_id: String,
+    pub(crate) challenge: String,
+    pub(crate) redirect_uri: String,
+    pub(crate) created: Instant,
+    pub(crate) used: bool,
 }
 
 #[derive(Debug)]
-pub struct DeviceGrant {
-    pub outcome: DeviceOutcome,
-    pub interval_secs: u64,
-    pub last_poll: Option<Instant>,
-    pub accepted_polls: u32,
-    pub polls: u32,
-    pub expires: Instant,
+pub(crate) struct DeviceGrant {
+    pub(crate) outcome: DeviceOutcome,
+    pub(crate) interval_secs: u64,
+    pub(crate) last_poll: Option<Instant>,
+    pub(crate) accepted_polls: u32,
+    pub(crate) polls: u32,
+    pub(crate) expires: Instant,
 }
 
 #[derive(Debug)]
-pub struct ChargeEntry {
-    pub model: String,
-    pub key_label: String,
-    pub day: String,
-    pub charge: Charge,
-    pub prompt_tokens: u64,
-    pub completion_tokens: u64,
+pub(crate) struct ChargeEntry {
+    pub(crate) model: String,
+    pub(crate) key_label: String,
+    pub(crate) day: String,
+    pub(crate) charge: Charge,
+    pub(crate) prompt_tokens: u64,
+    pub(crate) completion_tokens: u64,
 }
 
 #[derive(Debug)]
-pub struct World {
-    pub cfg: FakeConfig,
-    pub keys: HashMap<String, KeyInfo>,
-    pub balance_micro: i64,
-    pub ids: HashMap<(String, String), IdState>,
-    pub chat_script: VecDeque<ChatFailure>,
-    pub authorize_script: VecDeque<AuthorizeOutcome>,
-    pub device_script: VecDeque<DeviceOutcome>,
-    pub codes: HashMap<String, AuthCode>,
-    pub devices: HashMap<String, DeviceGrant>,
-    pub notices: Vec<Notice>,
-    pub charges: Vec<ChargeEntry>,
-    pub requests: Vec<Recorded>,
-    pub seq: u64,
+pub(crate) struct World {
+    pub(crate) cfg: FakeConfig,
+    pub(crate) keys: HashMap<String, KeyInfo>,
+    pub(crate) balance_micro: i64,
+    pub(crate) ids: HashMap<(String, String), IdState>,
+    pub(crate) chat_script: VecDeque<ChatFailure>,
+    pub(crate) authorize_script: VecDeque<AuthorizeOutcome>,
+    pub(crate) device_script: VecDeque<DeviceOutcome>,
+    pub(crate) codes: HashMap<String, AuthCode>,
+    pub(crate) devices: HashMap<String, DeviceGrant>,
+    pub(crate) notices: Vec<Notice>,
+    pub(crate) charges: Vec<ChargeEntry>,
+    pub(crate) requests: Vec<Recorded>,
+    pub(crate) seq: u64,
     /// Keys minted by a sign-in flow so far.
-    pub minted: u64,
+    pub(crate) minted: u64,
     counter: u64,
 }
 
 impl World {
-    pub fn new(cfg: FakeConfig) -> Self {
+    pub(crate) fn new(cfg: FakeConfig) -> Self {
         let notice = Notice {
             // Ids from `next_id` start at `notice-1`.
             id: "notice-0".to_string(),
@@ -215,17 +215,17 @@ impl World {
         }
     }
 
-    pub fn next_id(&mut self, prefix: &str) -> String {
+    pub(crate) fn next_id(&mut self, prefix: &str) -> String {
         self.counter += 1;
         format!("{prefix}-{}", self.counter)
     }
 
-    pub fn currency(&self) -> Currency {
+    pub(crate) fn currency(&self) -> Currency {
         self.cfg.currency
     }
 
     /// Mints a test key the fake then accepts.
-    pub fn mint_active_key(&mut self, label: &str) -> ApiKey {
+    pub(crate) fn mint_active_key(&mut self, label: &str) -> ApiKey {
         let key = mint_key(KeyKind::Test);
         self.minted += 1;
         self.keys.insert(
@@ -239,19 +239,19 @@ impl World {
 }
 
 /// A fresh random key of `kind`.
-pub fn mint_key(kind: KeyKind) -> ApiKey {
+pub(crate) fn mint_key(kind: KeyKind) -> ApiKey {
     ApiKey::from_body(kind, &random_base62(BODY_LEN)).expect("32 base62 characters")
 }
 
 /// The key a request presents, when it is a known, valid one.
-pub fn authenticate(world: &World, headers: &HeaderMap) -> Option<ApiKey> {
+pub(crate) fn authenticate(world: &World, headers: &HeaderMap) -> Option<ApiKey> {
     let value = headers.get("authorization")?.to_str().ok()?;
     let key = ApiKey::parse(value.strip_prefix("Bearer ")?).ok()?;
     world.keys.contains_key(key.expose_secret()).then_some(key)
 }
 
 /// `401` for a missing, malformed, unknown or revoked key.
-pub fn unauthorized() -> Response {
+pub(crate) fn unauthorized() -> Response {
     api_error(
         &ErrorBody::new(ErrorCode::InvalidApiKey, "invalid or revoked API key"),
         None,
@@ -259,7 +259,7 @@ pub fn unauthorized() -> Response {
 }
 
 /// The scenario a request asks for. Honoured only when the request carries a known test key.
-pub fn scenario_of(key: Option<&ApiKey>, headers: &HeaderMap) -> Option<Scenario> {
+pub(crate) fn scenario_of(key: Option<&ApiKey>, headers: &HeaderMap) -> Option<Scenario> {
     key.filter(|key| key.kind() == KeyKind::Test)?;
     headers
         .get(TEST_SCENARIO_HEADER.to_ascii_lowercase())?

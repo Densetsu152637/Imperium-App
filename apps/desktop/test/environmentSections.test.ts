@@ -22,6 +22,12 @@ import {
   remoteWorktreeNotice,
   worktreeDirDraft,
   worktreeOverridePlaceholder,
+  builtInMode,
+  followLabel,
+  sessionsChanged,
+  sessionsDraftOf,
+  sessionsRecord,
+  workerMissing,
 } from "../src/environments/environmentSections.ts";
 
 const ids = (kind: { creating: boolean; builtin: boolean }) => sectionsFor(kind).map((section) => section.id);
@@ -31,6 +37,7 @@ test("an existing environment shows every section, in order", () => {
   assert.deepEqual(ids({ creating: false, builtin: false }), [
     "general",
     "folders",
+    "sessions",
     "agents",
     "memory",
     "config",
@@ -40,13 +47,14 @@ test("an existing environment shows every section, in order", () => {
 });
 
 test("a new environment has no working folder, configuration file or delete", () => {
-  assert.deepEqual(ids({ creating: true, builtin: false }), ["general", "folders", "agents", "permissions"]);
+  assert.deepEqual(ids({ creating: true, builtin: false }), ["general", "folders", "sessions", "agents", "permissions"]);
 });
 
 test("Home cannot be deleted but keeps its other sections", () => {
   assert.deepEqual(ids({ creating: false, builtin: true }), [
     "general",
     "folders",
+    "sessions",
     "agents",
     "memory",
     "config",
@@ -85,9 +93,11 @@ test("an agent form is dirty once something differs from what it opened with", (
 });
 
 test("switching sections only hides the Agents pane, so its state is kept", () => {
-  const all: EnvironmentSectionId[] = ["general", "folders", "agents", "permissions"];
+  const all: EnvironmentSectionId[] = ["general", "folders", "sessions", "agents", "permissions"];
   assert.equal(paneHidden("agents", "agents"), false);
   for (const other of all.filter((id) => id !== "agents")) assert.equal(paneHidden(other, "agents"), true);
+  // Each of them is a section a person can switch to, Sessions among them.
+  for (const id of all) assert.ok(ids({ creating: true, builtin: false }).includes(id), id);
   const source = read("environments/EnvironmentWindow.tsx");
   assert.ok(/<div className="environment-section" hidden=\{paneHidden\(current\.id, "agents"\)\}>\s*<DraftContext\.Provider value=\{w\.reportDraft\}>\s*<EnvironmentAgents/.test(source));
   assert.ok(!source.includes('current.id === "agents"'));
@@ -112,10 +122,10 @@ test("suggestions waiting show as a badge", () => {
 });
 
 /** The controls each section holds (accessible names or text) and the source that renders them. */
-const SECTION_CONTROLS: Record<EnvironmentSectionId, { file: string; controls: string[] }> = {
+const SECTION_CONTROLS: Record<EnvironmentSectionId, { file: string; controls: (string | RegExp)[] }> = {
   general: {
     file: "environments/EnvironmentWindow.tsx",
-    controls: ['label="Name"', "Search icons", 'aria-label="Icon"', 'aria-label="Colour"', 'label="Pet"'],
+    controls: ['label="Name"', "Search icons", 'aria-label="Icon"', "<ColourPicker ", /<ColourRow\s+label="Colour"/, 'label="Pet"'],
   },
   folders: {
     file: "environments/EnvironmentWindow.tsx",
@@ -138,6 +148,7 @@ const SECTION_CONTROLS: Record<EnvironmentSectionId, { file: string; controls: s
   config: { file: "panels/EnvironmentConfigSection.tsx", controls: ["Reload", "Applied", "Refused"] },
   permissions: { file: "environments/EnvironmentWindow.tsx", controls: ["<PermissionsEditor"] },
   danger: { file: "environments/EnvironmentWindow.tsx", controls: ["Delete environment", "Keep"] },
+  sessions: { file: "environments/window/SessionsSection.tsx", controls: ['label="New sessions start in"', 'label="Ratio profile"'] },
 };
 
 test("every section lists controls, and each control is rendered by its source", () => {
@@ -146,8 +157,13 @@ test("every section lists controls, and each control is rendered by its source",
   for (const id of all) {
     const { file, controls } = SECTION_CONTROLS[id];
     const source = read(file);
-    for (const control of controls) assert.ok(source.includes(control), `${id}: ${file} renders "${control}"`);
+    for (const control of controls) {
+      const found = typeof control === "string" ? source.includes(control) : control.test(source);
+      assert.ok(found, `${id}: ${file} renders "${control}"`);
+    }
   }
+  // The Colour control is the shared colour row, which gives its radio group the label as its accessible name.
+  assert.match(read("components/ColourRow.tsx"), /role="radiogroup" aria-label=\{label\}/);
 });
 
 test("the window is built on the shared modal and asks before discarding", () => {
@@ -209,4 +225,39 @@ test("the three worktree controls have distinct labels that say what each does",
   assert.equal(WORKTREE_LABELS.projectWorktrees, "Use the repositories' existing worktrees");
   assert.match(WORKTREE_LABELS.newSessionHint, /new git worktree/);
   assert.equal(new Set([mode, WORKTREE_LABELS.newSession, WORKTREE_LABELS.projectWorktrees]).size, 3);
+});
+
+test("the Sessions section starts each choice on Follow Settings and sends a whole record", () => {
+  const blank = sessionsDraftOf(undefined);
+  assert.deepEqual(blank, { mode: "", profile: "", codeMode: "" });
+  assert.equal(sessionsChanged(undefined, blank), false);
+  assert.deepEqual(sessionsRecord(blank), {});
+  const saved = { mode: "code" as const, profile: "consul", code_mode: "auto" as const };
+  const draft = sessionsDraftOf(saved);
+  assert.equal(sessionsChanged(saved, draft), false);
+  assert.deepEqual(sessionsRecord(draft), saved);
+  assert.equal(sessionsChanged(saved, { ...draft, mode: "" }), true, "back to Settings is a change to save");
+  assert.deepEqual(sessionsRecord({ ...draft, mode: "", profile: "" }), { code_mode: "auto" });
+  assert.equal(followLabel("Code"), "Follow Settings (now: Code)");
+  assert.equal(builtInMode(false, true), "code");
+  assert.equal(builtInMode(true, true), "chat", "Home");
+  assert.equal(builtInMode(false, false), "chat", "Ratio off");
+});
+
+test("a missing script worker is read from the setting's description", () => {
+  assert.equal(workerMissing("Offer run_script. Not available: the worker is not installed."), "Not available: the worker is not installed.");
+  assert.equal(workerMissing("Offer run_script."), null);
+  assert.equal(workerMissing(undefined), null);
+});
+
+test("the Sessions part renders its three choices and the way to the Ratio switch", () => {
+  const source = read("environments/window/SessionsSection.tsx");
+  for (const control of ['label="New sessions start in"', 'label="Ratio profile"', 'label="Code mode (agents may run small scripts)"', "Open Settings"])
+    assert.ok(source.includes(control), control);
+});
+
+test("Sessions is a section of its own, listed with its icon and drawn only when open", () => {
+  assert.deepEqual(sectionsFor({ creating: true, builtin: false }).find((section) => section.id === "sessions"), { id: "sessions", label: "Sessions" });
+  assert.match(read("environments/window/WindowChrome.tsx"), /\n  sessions: MessagesSquare,/);
+  assert.match(read("environments/window/WindowSections.tsx"), /current\.id === "sessions" && \(\s*<SessionsSection /);
 });

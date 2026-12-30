@@ -1,76 +1,45 @@
-// The house-model catalogue and the rule for showing its suggestion (src/models/houseModels.ts).
+// When the new-session view suggests Imperium's own model (src/models/houseModels.ts).
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import {
-  HOUSE_MODELS,
-  approxSize,
-  downloadable,
-  houseModelSuggestion,
-  parseHouseCatalogue,
-  type ModelInventory,
-} from "../src/models/houseModels.ts";
+import { foundBesides, houseModelSuggestion, type ModelInventory } from "../src/models/houseModels.ts";
 
 const none: ModelInventory = { hostedConfigured: 0, localFound: 0, defaultModel: null, loaded: true };
+const house = { name: "Fixture", size_bytes: 1, unmet: [], installed: false, installing: false, error: null };
 
-test("the shipped catalogue lists Emperor and Consul, neither downloadable yet", () => {
-  assert.deepEqual(
-    HOUSE_MODELS.map((model) => model.id),
-    ["emperor", "consul"],
-  );
-  assert.ok(HOUSE_MODELS.every((model) => model.source === null && !downloadable(model)));
-  assert.ok(HOUSE_MODELS.every((model) => model.role.length > 0 && model.approxBytes !== null));
+test("the suggestion shows with no models, and only then, with what the daemon offers", () => {
+  assert.deepEqual(houseModelSuggestion(none, false, house), [house]);
+  assert.equal(houseModelSuggestion({ ...none, localFound: 1 }, false, house), null);
+  assert.equal(houseModelSuggestion({ ...none, hostedConfigured: 1 }, false, house), null);
+  assert.equal(houseModelSuggestion({ ...none, defaultModel: "llamacpp:x" }, false, house), null);
+  assert.equal(houseModelSuggestion({ ...none, loaded: false }, false, house), null);
+  assert.equal(houseModelSuggestion(none, true, house), null);
 });
 
-test("parsing keeps good entries, drops bad ones and never invents a source", () => {
-  const parsed = parseHouseCatalogue([
-    { id: "a", name: "A", role: "r", approx_bytes: 2e9, source: { repo: "owner/a-GGUF", quant: " Q4_K_M " } },
-    { id: "a", name: "Again", role: "r" },
-    { id: "b", name: "B", role: "r", approx_bytes: -1, source: { repo: "not a repo" } },
-    { id: "c", name: "C" },
-    "nonsense",
-    null,
-    { id: "d", name: "D", role: "r", source: { repo: "owner/d" } },
-    { id: "e", name: "E", role: "r", source: { repo: "owner/.." } },
-    { id: "f", name: "F", role: "r", source: { repo: "./x" } },
-  ]);
-  assert.deepEqual(
-    parsed.map((model) => model.id),
-    ["a", "b", "d", "e", "f"],
-  );
-  assert.deepEqual(parsed[0].source, { repo: "owner/a-GGUF", quant: "Q4_K_M" });
-  assert.equal(parsed[1].source, null);
-  assert.equal(parsed[1].approxBytes, null);
-  assert.deepEqual(parsed[2].source, { repo: "owner/d" });
-  assert.equal(parsed[3].source, null);
-  assert.equal(parsed[4].source, null);
-  assert.ok(downloadable(parsed[0]) && !downloadable(parsed[1]));
+test("with nothing offered the suggestion is the card without a model", () => {
+  assert.deepEqual(houseModelSuggestion(none, false, null), []);
+  assert.deepEqual(houseModelSuggestion(none, false, { ...house, name: null }), []);
 });
 
-test("a catalogue that is not an array is empty", () => {
-  assert.deepEqual(parseHouseCatalogue({ id: "x" }), []);
-  assert.deepEqual(parseHouseCatalogue(undefined), []);
+test("no file of the house package ends its own suggestion, downloaded or broken off", () => {
+  // Whether the package is installed does not matter: a broken-off download leaves finished files.
+  assert.equal(foundBesides([{ path: "/d/house/princeps/w.gguf" }]), 0);
+  assert.equal(foundBesides([{ path: "C:\\d\\house\\princeps\\w.gguf" }]), 0);
+  assert.equal(foundBesides([{ path: "/d/house/princeps/w.gguf" }, { path: "C:\\m\\other.gguf" }]), 1);
 });
 
-test("the suggestion shows with no models, and only then", () => {
-  assert.equal(houseModelSuggestion(none, false).length, 2);
-  assert.deepEqual(houseModelSuggestion({ ...none, localFound: 1 }, false), []);
-  assert.deepEqual(houseModelSuggestion({ ...none, hostedConfigured: 1 }, false), []);
-  assert.deepEqual(houseModelSuggestion({ ...none, defaultModel: "llamacpp:x" }, false), []);
-});
-
-test("nothing is suggested before the model lists have loaded", () => {
-  assert.deepEqual(houseModelSuggestion({ ...none, loaded: false }, false), []);
-  assert.equal(houseModelSuggestion({ ...none, loaded: true }, false).length, 2);
-});
-
-test("a dismissed suggestion stays gone, and an empty catalogue suggests nothing", () => {
-  assert.deepEqual(houseModelSuggestion(none, true), []);
-  assert.deepEqual(houseModelSuggestion(none, false, []), []);
-});
-
-test("sizes are approximate and may be unknown", () => {
-  assert.equal(approxSize(2.7e9), "about 2.7 GB");
-  assert.equal(approxSize(null), "size not known yet");
+test("both views draw the one card, and the desktop names no download source", () => {
+  const read = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
+  for (const view of ["panels/NewSessionPanel.tsx", "models/local/LocalOverview.tsx"]) {
+    assert.match(read(view), /<PrincepsCard[\s>]/, view);
+    assert.match(read(view), /useHouse\(client\)/, view);
+  }
+  for (const file of ["models/houseModels.ts", "models/local/PrincepsCard.tsx", "models/local/princeps.ts"]) {
+    assert.doesNotMatch(read(file), /models\.download|models\.hf_files|repo:|https?:\/\//, file);
+  }
+  assert.match(read("models/local/PrincepsCard.tsx"), /"models\.house"/);
+  // After a dismissal the Local models page offers the suggestion again.
+  assert.match(read("models/local/LocalOverview.tsx"), /onSuggestAgain=\{dismissed \?/);
 });

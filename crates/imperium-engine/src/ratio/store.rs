@@ -25,6 +25,7 @@ use ::ratio::SessionStore;
 use ::ratio::host::{DeniedBy, HostError};
 use ::ratio::interp::commitments::KeySet;
 use ::ratio::tape::redaction_digest;
+use imperium_api::encoding::hex;
 use imperium_api::framing::ratio::frame_data;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -146,14 +147,6 @@ impl MemoryJournal {
     pub fn lines(&self) -> std::sync::MutexGuard<'_, Vec<Batch>> {
         self.lines.lock().unwrap_or_else(PoisonError::into_inner)
     }
-
-    /// Removes an agent's head (the secret store cleared).
-    pub fn forget_head(&self, agent: &str) {
-        self.heads
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(agent);
-    }
 }
 
 impl StoreJournal for MemoryJournal {
@@ -188,10 +181,6 @@ impl StoreJournal for MemoryJournal {
 }
 
 const ZERO: &str = "0000000000000000000000000000000000000000000000000000000000000000";
-
-fn hex(bytes: &[u8]) -> String {
-    ::ratio::tape::hex(bytes)
-}
 
 /// The batch's MAC: over the agent, the chain, the epoch, `prev` and the records' SHA-256, each
 /// length-prefixed after a domain tag.

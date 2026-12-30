@@ -1,10 +1,10 @@
-//! `imperium runtime`: inference runtimes, and the vLLM and NCM servers under it.
+//! `imperium runtime`: inference runtimes, and the vLLM and Cursus servers under it.
 
 use clap::Subcommand;
 
 use std::path::PathBuf;
 
-use crate::{local, ncm, vllm, whisper};
+use crate::{cursus, local, vllm, whisper};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum RuntimeCommand {
@@ -74,12 +74,12 @@ pub(crate) enum RuntimeCommand {
         #[command(subcommand)]
         command: VllmCommand,
     },
-    /// The ncm-server for NCM (Princeps) models (`ncm:<id>`). There are no release builds yet
-    /// (`install` refuses until Imperium pins one): build it (`cargo build --release -p ncm-server --features cuda` in Imperium-Models
-    /// models/ncm) and approve it with `use`. Nothing is searched for on PATH.
-    Ncm {
+    /// The cursus-server for Cursus (Princeps) models (`cursus:<id>`). There are no release builds yet
+    /// (`install` refuses until Imperium pins one): build it (`cargo build --release -p cursus-server --features cuda` in Imperium-Models
+    /// models/cursus) and approve it with `use`. Nothing is searched for on PATH.
+    Cursus {
         #[command(subcommand)]
-        command: NcmCommand,
+        command: CursusCommand,
     },
 }
 
@@ -103,20 +103,20 @@ pub(crate) enum WhisperCommand {
 }
 
 #[derive(Debug, Subcommand)]
-pub(crate) enum NcmCommand {
-    /// Approve an ncm-server you built, at a terminal (there is no --yes): shows its path,
+pub(crate) enum CursusCommand {
+    /// Approve a cursus-server you built, at a terminal (there is no --yes): shows its path,
     /// size and SHA-256 without running it, then copies it into Imperium's data folder (the copy
     /// is what runs, re-checked at every launch), records whether it has CUDA, and sets
-    /// runtime.ncm.custom_path.
+    /// runtime.cursus.custom_path.
     Use { path: PathBuf },
-    /// Download and install the ncm-server release Imperium pins, at a terminal (there is no
+    /// Download and install the cursus-server release Imperium pins, at a terminal (there is no
     /// --yes). With no release pinned it refuses.
     Install,
     /// Replace the installed release with the pinned one, at a terminal.
     Update,
     /// Remove the installed release, at a terminal. A build you approved with `use` stays.
     Remove,
-    /// Show the approved ncm-server and whether its copy is intact.
+    /// Show the approved cursus-server and whether its copy is intact.
     Status,
 }
 
@@ -168,7 +168,7 @@ pub(crate) fn run(command: RuntimeCommand) -> anyhow::Result<()> {
             WhisperCommand::Update { yes } => whisper::install(true, yes),
             WhisperCommand::Status => whisper::status(),
         },
-        RuntimeCommand::Ncm { command } => ncm_run(command),
+        RuntimeCommand::Cursus { command } => cursus_run(command),
     }
 }
 
@@ -186,13 +186,13 @@ fn vllm_run(command: VllmCommand) -> anyhow::Result<()> {
     }
 }
 
-/// Runs one `imperium runtime ncm` subcommand.
-fn ncm_run(command: NcmCommand) -> anyhow::Result<()> {
+/// Runs one `imperium runtime cursus` subcommand.
+fn cursus_run(command: CursusCommand) -> anyhow::Result<()> {
     match command {
-        NcmCommand::Use { path } => ncm::use_server(path),
-        NcmCommand::Install => ncm::install(false),
-        NcmCommand::Update => ncm::install(true),
-        NcmCommand::Remove => ncm::remove(),
-        NcmCommand::Status => ncm::status(),
+        CursusCommand::Use { path } => cursus::use_server(path),
+        CursusCommand::Install => cursus::install(false),
+        CursusCommand::Update => cursus::install(true),
+        CursusCommand::Remove => cursus::remove(),
+        CursusCommand::Status => cursus::status(),
     }
 }

@@ -127,7 +127,11 @@ impl Registry {
         ComputerView {
             id: computer.id.clone(),
             name: computer.name.clone(),
-            address: computer.url.clone(),
+            address: if computer.url.is_empty() {
+                "through Imperium Cloud".into()
+            } else {
+                computer.url.clone()
+            },
             status: link.map_or(LinkStatus::Offline, |link| link.status),
             message: link.and_then(|link| link.message.clone()),
             scopes: link.and_then(|link| link.scopes.clone()),
@@ -443,19 +447,23 @@ impl Bridge {
 
 /// The record a pairing by `request` belongs to: a known computer's, or a new one.
 fn record_for(computers: &ComputerStore, request: &PairRequest) -> Computer {
-    let mut computer = computers.record_for(
-        request.address.host(),
-        &request.address.url(),
-        &request.pin.to_hex(),
-    );
-    computer.daemon_key = Some(
-        request
-            .noise
-            .daemon_key
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
-    );
+    let hex = |bytes: &[u8]| -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() };
+    let key = hex(&request.noise.daemon_key);
+    let Some((address, pin)) = &request.lan else {
+        // Named by the fingerprint the computer shows as its own.
+        let addr = request.relay.as_ref().map(|relay| hex(&relay.addr));
+        return computers.record_for_relay(&addr.unwrap_or_default(), &key);
+    };
+    let mut computer = computers.record_for(address.host(), &address.url(), &pin.to_hex());
+    // One paired through the relay alone, now with an address, keeps its record.
+    if let Some(known) = computers
+        .all()
+        .iter()
+        .find(|known| known.url.is_empty() && known.daemon_key.as_ref() == Some(&key))
+    {
+        computer.id = known.id.clone();
+    }
+    computer.daemon_key = Some(key);
     computer
 }
 

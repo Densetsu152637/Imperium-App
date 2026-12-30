@@ -187,6 +187,7 @@ mod lookup;
 mod media;
 mod memory;
 mod models;
+mod packs;
 mod pets;
 mod phone_gate;
 mod policy;
@@ -517,6 +518,7 @@ impl Connection {
             imperium_protocol::methods::RESOURCES_CHANGED => self.watches_resources(),
             imperium_protocol::methods::MODEL_BENCH_PROGRESS => self.allowed.is_none(),
             imperium_protocol::methods::MODEL_TUNE_PROGRESS => self.allowed.is_none(),
+            imperium_protocol::methods::RUNTIME_VLLM_PROGRESS => self.allowed.is_none(),
             // Suggestions, reasons and sources are the user's own business, not a phone's.
             imperium_protocol::initiative::INITIATIVE_CHANGED => self.allowed.is_none(),
             // An older client cannot parse the kinds added after it.
@@ -688,6 +690,9 @@ impl Connection {
         if let Some(outcome) = self.dispatch_models(&mut c) {
             return outcome;
         }
+        if let Some(outcome) = self.dispatch_packs(&mut c) {
+            return outcome;
+        }
         if let Some(outcome) = self.dispatch_local_search(&mut c) {
             return outcome;
         }
@@ -813,12 +818,33 @@ impl EvalSessions {
     }
 
     /// The connection ended: its sessions go, and so does any made after this.
-    fn close(&self, state: &DaemonState) {
+    fn close(&self, state: &Arc<DaemonState>) {
         let ids = {
             let mut list = self.list();
             list.closed = true;
             std::mem::take(&mut list.ids)
         };
+        // Only throwaway evaluations can run commands. Keep idle previews synchronous.
+        // A missing session can still be in the middle of deletion under the workspace lock.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current()
+            && runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread
+            && ids.iter().any(|id| {
+                state.session(id).is_none_or(|session| {
+                    matches!(
+                        session.workspace().sandbox(),
+                        imperium_tools::Sandbox::Throwaway(_)
+                    )
+                })
+            })
+        {
+            let state = Arc::clone(state);
+            runtime.spawn_blocking(move || Self::delete_all(&state, ids));
+        } else {
+            Self::delete_all(state, ids);
+        }
+    }
+
+    fn delete_all(state: &DaemonState, ids: Vec<String>) {
         for id in ids {
             let _ = state.delete_session(&id, false);
         }
@@ -3153,7 +3179,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ncm_settings_are_refused_to_a_mod_frame_and_a_phone_with_config_scope() {
+    async fn cursus_settings_are_refused_to_a_mod_frame_and_a_phone_with_config_scope() {
         let mut user = handshaken().as_desktop_app_for_tests();
         let state = Arc::clone(&user.state);
         let mut callers = [
@@ -3164,11 +3190,16 @@ mod tests {
             ),
         ];
         let config = state.paths().user_config_file();
-        let key = "runtime.ncm.device";
+        let key = "runtime.cursus.device";
         let call =
             |id, key, value| request(id, ConfigSet::NAME, json!({"key": key, "value": value}));
         let saved = settle(user.handle_text(&call(2, key, json!("cpu")))).await;
         assert_eq!(result_of(&saved)["entry"]["value"], "cpu");
+        let read = imperium_config::load(state.paths(), None, std::iter::empty())
+            .unwrap()
+            .settings()
+            .unwrap();
+        assert_eq!(read.runtime.cursus.device, "cpu");
         let before = std::fs::read(&config).unwrap();
 
         for (name, caller) in &mut callers {
@@ -3181,8 +3212,8 @@ mod tests {
             for (key, value) in [
                 (key, json!("auto")),
                 (key, Value::Null),
-                ("runtime.ncm.custom_path", json!("/opt/ncm-server")),
-                ("runtime.ncm.custom_path", Value::Null),
+                ("runtime.cursus.custom_path", json!("/opt/cursus-server")),
+                ("runtime.cursus.custom_path", Value::Null),
             ] {
                 let handled = settle(caller.handle_text(&call(2, key, value))).await;
                 assert_eq!(
@@ -3219,14 +3250,14 @@ mod tests {
             ),
             (3, "runtime.llamacpp.extra_args", json!(["--x"])),
             (4, "runtime.vllm.command", json!("/opt/evil/vllm")),
-            (5, "runtime.ncm.custom_path", json!("/opt/evil/ncm")),
-            (6, "runtime.ncm.extra_args", json!(["--x"])),
+            (5, "runtime.cursus.custom_path", json!("/opt/evil/cursus")),
+            (6, "runtime.cursus.extra_args", json!(["--x"])),
             (7, "runtime.llamacpp.update_external", json!("auto")),
             (9, "mcp.trusted_projects", json!(["/tmp/x"])),
             // Unset is a null value: refused the same.
             (10, "mcp.trusted_projects", json!(null)),
             (11, "runtime.llamacpp.custom_path", json!(null)),
-            (12, "runtime.ncm", json!({})),
+            (12, "runtime.cursus", json!({})),
         ] {
             let refused = connection.handle_text(&request(
                 id,
@@ -3238,6 +3269,12 @@ mod tests {
                 Some(codes::USER_ONLY_SETTING),
                 "{key}"
             );
+            if key.starts_with("runtime") {
+                assert!(
+                    imperium_policy::permissions::runtime_binary_key(key),
+                    "{key}"
+                );
+            }
         }
         assert!(!paths.user_config_file().exists());
         // Every other runtime setting is the user's too, and so is a key nobody has classified.
@@ -3495,16 +3532,16 @@ mod tests {
         }
         let text = std::fs::read_to_string(paths.user_config_file()).unwrap();
         assert!(text.contains("backend = \"cpu\""));
-        let fixture = home.path().join("ncm-fixture");
+        let fixture = home.path().join("cursus-fixture");
         std::fs::write(&fixture, b"synthetic fixture").unwrap();
-        refused_ncm_edits_leave_the_original_file_untouched(user, &fixture).await;
+        refused_cursus_edits_leave_the_original_file_untouched(user, &fixture).await;
         // This process is the daemon: the same peer is its child, an agent's shell, and is refused.
         for (key, value) in [
             ("runtime.llamacpp.backend", json!("cpu")),
-            ("runtime.ncm.device", json!("cpu")),
-            ("runtime.ncm.device", Value::Null),
-            ("runtime.ncm.custom_path", json!("/opt/ncm-server")),
-            ("runtime.ncm.custom_path", Value::Null),
+            ("runtime.cursus.device", json!("cpu")),
+            ("runtime.cursus.device", Value::Null),
+            ("runtime.cursus.custom_path", json!("/opt/cursus-server")),
+            ("runtime.cursus.custom_path", Value::Null),
         ] {
             let (_home, paths, _connection, handled) = call(std::process::id(), key, value);
             let handled = settle(handled).await;
@@ -3519,7 +3556,7 @@ mod tests {
         let _ = person.wait();
     }
 
-    async fn refused_ncm_edits_leave_the_original_file_untouched(
+    async fn refused_cursus_edits_leave_the_original_file_untouched(
         mut user: Connection,
         source: &std::path::Path,
     ) {
@@ -3545,7 +3582,7 @@ mod tests {
             request(
                 2,
                 ConfigSet::NAME,
-                json!({"key": "runtime.ncm.custom_path", "value": value}),
+                json!({"key": "runtime.cursus.custom_path", "value": value}),
             )
         };
         for seeded in [false, true] {
@@ -3560,7 +3597,7 @@ mod tests {
                 .settings()
                 .unwrap()
                 .runtime
-                .ncm
+                .cursus
                 .custom_path;
             assert!(
                 configured.as_deref() == seeded.then_some(source),
@@ -4708,9 +4745,7 @@ mod tests {
             .count()
     }
 
-    #[tokio::test]
-    async fn a_preview_session_goes_with_a_connection_that_ends_first() {
-        let folder = tempfile::tempdir().unwrap();
+    fn owned_preview(folder: &std::path::Path) -> (Connection, String) {
         let mut connection = connection().with_peer(Some((std::process::id(), 0)));
         connection.handle_text(&request(
             1,
@@ -4722,7 +4757,7 @@ mod tests {
         ));
         let state = connection.state();
         let params: SessionEvalCreateParams =
-            serde_json::from_value(preview_params(folder.path())).unwrap();
+            serde_json::from_value(preview_params(folder)).unwrap();
         let prepared = Arc::new(crate::eval::Prepared::new(&params.options, true).unwrap());
         // The preview is under way: its session exists, in an environment made for the run.
         let (session, _events) = state
@@ -4732,6 +4767,60 @@ mod tests {
         drop(session);
         assert!(connection.eval_sessions.add(&state, &id));
         assert_eq!(made_environments(&state), 1);
+        (connection, id)
+    }
+
+    #[tokio::test]
+    async fn only_authorized_eval_deletes_wait_for_cleanup_off_the_executor() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut owner, id) = owned_preview(folder.path());
+        let state = owner.state();
+        let delete = request(2, SessionDelete::NAME, json!({"session_id": id}));
+        let mut stranger = Connection::new(Arc::clone(&state));
+        stranger.handle_text(&request(
+            1,
+            Handshake::NAME,
+            handshake_params(PROTOCOL_VERSION.major),
+        ));
+        assert_eq!(
+            error_code(&stranger.handle_text(&delete)),
+            Some(codes::FORBIDDEN)
+        );
+
+        let first = owner.handle_text(&delete);
+        assert!(first.deferred.is_some());
+        assert!(owner.eval_sessions.owns(&id));
+        let second = owner.handle_text(&request(3, SessionDelete::NAME, json!({"session_id": id})));
+        assert!(second.deferred.is_some());
+        assert_eq!(error_code(&settle(first).await), None);
+        assert!(!owner.eval_sessions.owns(&id));
+        assert_eq!(
+            error_code(&settle(second).await),
+            Some(codes::INVALID_PARAMS)
+        );
+        assert!(state.sessions().is_empty());
+        assert_eq!(made_environments(&state), 0);
+    }
+
+    #[tokio::test]
+    async fn abandoning_a_deferred_delete_keeps_the_run_owned_until_disconnect() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut owner, id) = owned_preview(folder.path());
+        let state = owner.state();
+        let delete = owner.handle_text(&request(2, SessionDelete::NAME, json!({"session_id": id})));
+        assert!(delete.deferred.is_some());
+        drop(delete);
+        assert!(owner.eval_sessions.owns(&id));
+        drop(owner);
+        assert!(state.sessions().is_empty());
+        assert_eq!(made_environments(&state), 0);
+    }
+
+    #[tokio::test]
+    async fn a_preview_session_goes_with_a_connection_that_ends_first() {
+        let folder = tempfile::tempdir().unwrap();
+        let (connection, _id) = owned_preview(folder.path());
+        let state = connection.state();
         // The client disconnects.
         drop(connection);
         assert!(state.sessions().is_empty(), "the preview session is gone");

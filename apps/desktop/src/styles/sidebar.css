@@ -151,7 +151,8 @@
   margin-inline: calc((var(--nav-lead) - 0.45rem) / 2);
 }
 
-.session-ago {
+.session-ago,
+.session-open {
   flex: none;
   font-size: var(--fs-xs);
   color: var(--text-subtle);

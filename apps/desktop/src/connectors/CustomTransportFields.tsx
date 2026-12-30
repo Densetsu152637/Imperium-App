@@ -2,7 +2,8 @@ import { KeyRound, Plus, X } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import { Field } from "../components/Field";
 import { IconButton } from "../components/IconButton";
-import { missingSecretIndex } from "./common";
+import { clientSecretPlaceholder, missingSecretIndex, type OAuthFields } from "./common";
+import type { McpOAuthConfig } from "@imperium/protocol";
 import { FieldGroup } from "./FormParts";
 
 /** A secret environment variable being edited: an existing secret is kept unless a value is typed. */
@@ -161,5 +162,51 @@ export function RemoteUrlFields({
         <textarea rows={2} value={headers} onChange={(event) => setHeaders(event.target.value)} spellCheck={false} />
       </Field>
     </>
+  );
+}
+
+/** The client the user registered with the server themselves, for servers that offer no automatic registration. */
+export function OAuthClientFields({ base, fields, setFields, saved, problem, clear }: {
+  base: string;
+  fields: OAuthFields;
+  setFields: (fields: OAuthFields) => void;
+  saved: McpOAuthConfig | undefined;
+  problem: string | undefined;
+  clear: (key: string) => void;
+}) {
+  const change = (patch: Partial<OAuthFields>) => {
+    setFields({ ...fields, ...patch });
+    clear("oauth");
+  };
+  return (
+    <FieldGroup
+      id={`${base}-oauth-group`}
+      label="Sign-in client"
+      error={problem}
+      hint="Only for a server that offers no automatic registration. Register http://127.0.0.1:<port>/callback there as the redirect address."
+    >
+      <Field label="Client ID">
+        <input id={`${base}-oauth`} value={fields.clientId} onChange={(event) => change({ clientId: event.target.value })} spellCheck={false} />
+      </Field>
+      <Field
+        label="Client secret"
+        hint={
+          <>
+            <KeyRound aria-hidden="true" /> Saved to your system keychain and never shown again.
+          </>
+        }
+      >
+        <input
+          type="password"
+          autoComplete="new-password"
+          value={fields.clientSecret}
+          placeholder={clientSecretPlaceholder(saved)}
+          onChange={(event) => change({ clientSecret: event.target.value })}
+        />
+      </Field>
+      <Field label="Callback port" hint="The port in the redirect address you registered; any free port when empty.">
+        <input type="number" min={1} max={65535} value={fields.callbackPort} onChange={(event) => change({ callbackPort: event.target.value })} />
+      </Field>
+    </FieldGroup>
   );
 }

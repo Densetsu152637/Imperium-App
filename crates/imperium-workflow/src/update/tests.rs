@@ -521,3 +521,138 @@ fn forgetting_a_pack_removes_its_pin_and_files() {
     assert!(store.pins().unwrap().is_empty());
     assert!(!data.path().join("packs/acw").exists());
 }
+
+fn run_git(dir: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "protocol.file.allow=always",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("git is installed");
+    assert!(status.success(), "git {args:?}");
+}
+
+fn repository(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let repo = tempfile::tempdir().unwrap();
+    run_git(repo.path(), &["init", "-q"]);
+    run_git(repo.path(), &["config", "uploadpack.allowFilter", "true"]);
+    for (path, text) in files {
+        let target = repo.path().join(path);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, text).unwrap();
+    }
+    run_git(repo.path(), &["add", "-A"]);
+    run_git(repo.path(), &["commit", "-q", "-m", "v1"]);
+    repo
+}
+
+fn source_at(path: &std::path::Path) -> Source {
+    let text = path.to_string_lossy().replace('\\', "/");
+    Source {
+        url: format!("file:///{}", text.trim_start_matches('/')),
+        revision: None,
+    }
+}
+
+#[test]
+fn a_fetch_sets_every_guard_on_each_git_command() {
+    let hooks = std::path::Path::new("no-hooks");
+    let vars = ["GIT_DIR", "git_config_count", "GIT_SSL_CAINFO", "PATH"].map(Into::into);
+    let command = super::fetch::git_command(&["status"], None, hooks, vars);
+    let args: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    for setting in [
+        "protocol.ext.allow=never",
+        "core.symlinks=false",
+        "core.fsmonitor=false",
+        "core.hooksPath=no-hooks",
+    ] {
+        assert!(args.iter().any(|arg| arg == setting), "{setting}: {args:?}");
+    }
+    let envs: std::collections::BTreeMap<String, Option<String>> = command
+        .get_envs()
+        .map(|(name, value)| {
+            let value = value.map(|v| v.to_string_lossy().into_owned());
+            (name.to_string_lossy().into_owned(), value)
+        })
+        .collect();
+    for (name, value) in [
+        ("GIT_TERMINAL_PROMPT", "0"),
+        ("GIT_LFS_SKIP_SMUDGE", "1"),
+        ("GCM_INTERACTIVE", "never"),
+        ("GIT_SSH_COMMAND", "ssh -o BatchMode=yes"),
+    ] {
+        assert_eq!(envs.get(name), Some(&Some(value.to_string())), "{name}");
+    }
+    assert_eq!(envs.get("GIT_DIR"), Some(&None), "removed");
+    assert_eq!(envs.get("git_config_count"), Some(&None), "removed");
+    assert!(!envs.contains_key("GIT_SSL_CAINFO"), "kept");
+    assert!(!envs.contains_key("PATH"), "kept");
+}
+
+#[test]
+fn a_fetch_reads_the_files_at_the_commit_without_submodules_and_cleans_up() {
+    let inner = repository(&[("inside.md", "inside\n")]);
+    let repo = repository(&[("guides/git.md", "one\n")]);
+    let url = source_at(inner.path()).url;
+    run_git(repo.path(), &["submodule", "add", "-q", &url, "sub"]);
+    run_git(repo.path(), &["commit", "-q", "-m", "submodule"]);
+    let data = tempfile::tempdir().unwrap();
+    let store = PackStore::new(data.path());
+
+    let (snapshot, commit) = fetch(&store, &source_at(repo.path())).unwrap();
+    assert!(snapshot.files().contains_key("guides/git.md"));
+    assert!(
+        !snapshot.files().keys().any(|path| path.starts_with("sub/")),
+        "{:?}",
+        snapshot.files().keys()
+    );
+    assert_eq!(commit.len(), 40);
+    let left = std::fs::read_dir(store.scratch()).unwrap().count();
+    assert_eq!(left, 0, "the clone is removed");
+}
+
+#[test]
+fn a_fetch_refuses_a_file_over_the_size_limit_and_too_many_files() {
+    let data = tempfile::tempdir().unwrap();
+    let store = PackStore::new(data.path());
+    let big = "x".repeat(MAX_FILE_BYTES as usize + 1);
+    let repo = repository(&[("big.md", &big)]);
+    let refused = fetch(&store, &source_at(repo.path())).unwrap_err();
+    assert!(
+        refused.to_string().contains("a file over 2 MiB"),
+        "{refused}"
+    );
+
+    let names: Vec<String> = (0..=MAX_FILES).map(|n| format!("f/{n}.md")).collect();
+    let files: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "x")).collect();
+    let repo = repository(&files);
+    let refused = fetch(&store, &source_at(repo.path())).unwrap_err();
+    assert!(
+        refused.to_string().contains("more than 2000 files"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_fetch_refuses_the_ext_transport() {
+    let data = tempfile::tempdir().unwrap();
+    let source = Source {
+        url: "ext::false".into(),
+        revision: None,
+    };
+    let refused = fetch(&PackStore::new(data.path()), &source).unwrap_err();
+    assert!(
+        refused.to_string().contains("'ext' not allowed"),
+        "{refused}"
+    );
+}

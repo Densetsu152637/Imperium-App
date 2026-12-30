@@ -10,6 +10,9 @@ use imperium_protocol::methods::{
 use imperium_protocol::methods::{SessionImport, SessionImportParams};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
 use imperium_protocol::methods::{
+    SessionRequestUpdate, SessionRequestUpdateParams, SessionRequests, SessionRequestsParams,
+};
+use imperium_protocol::methods::{
     SigningPin, SigningPinEntry, SigningPins, SigningPinsParams, SigningPinsResult,
 };
 use imperium_protocol::session::{
@@ -19,6 +22,7 @@ use imperium_protocol::session::{
 
 use super::pull_requests::forbidden;
 use crate::browser_control::SessionBrowserPane;
+use crate::browser_import::{SessionBrowserCookieImport, SessionBrowserCookieSources};
 
 use super::*;
 
@@ -454,6 +458,38 @@ impl Connection {
                     crate::attachments::transcribe(Arc::clone(&self.state), params)
                 })
             }
+            // The requests hold the user's words and steer the agent: a process of an agent's
+            // neither reads another session's nor changes any.
+            SessionRequests::NAME => {
+                call::<SessionRequests>(c.params.take(), |params: SessionRequestsParams| {
+                    self.not_an_agents_process("read a session's requests")?;
+                    self.session(&params.session_id)?;
+                    Ok(self.state.requests(&params.session_id))
+                })
+            }
+            SessionRequestUpdate::NAME => call::<SessionRequestUpdate>(
+                c.params.take(),
+                |params: SessionRequestUpdateParams| {
+                    let what = "change a session's requests";
+                    self.not_an_agents_process(what)?;
+                    if self.allowed.is_some() {
+                        return Err(forbidden(
+                            "a paired device cannot change a session's requests",
+                        ));
+                    }
+                    // Like a message to the session: it steers what the agent does there.
+                    self.steering_gate(&params.session_id, what)?;
+                    self.session(&params.session_id)?;
+                    self.state
+                        .change_request(
+                            &params.session_id,
+                            &params.action,
+                            params.id.as_deref(),
+                            params.words.as_deref(),
+                        )
+                        .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
+                },
+            ),
             SessionQueue::NAME => {
                 call::<SessionQueue>(c.params.take(), |params: SessionQueueParams| {
                     self.queue(params)
@@ -734,6 +770,28 @@ impl Connection {
                     }
                 })
             }
+            // The import of another browser's cookies, behind the same gate: refused before any
+            // store is opened.
+            SessionBrowserCookieSources::NAME => {
+                call_later::<SessionBrowserCookieSources, _>(c.params.take(), c.later, |params| {
+                    let gate = self.browser_takeover_gate();
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        gate?;
+                        crate::browser_import::sources(state, params).await
+                    }
+                })
+            }
+            SessionBrowserCookieImport::NAME => {
+                call_later::<SessionBrowserCookieImport, _>(c.params.take(), c.later, |params| {
+                    let gate = self.browser_takeover_gate();
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        gate?;
+                        crate::browser_import::import(state, params).await
+                    }
+                })
+            }
             BrowserCookiesOptOut::NAME => {
                 call_later::<BrowserCookiesOptOut, _>(c.params.take(), c.later, |params| {
                     let gate = self.browser_takeover_gate();
@@ -809,24 +867,8 @@ impl Connection {
             ),
             // The user's own process only (see `Connection::delete_gate`): an agent's command, a
             // mod, a phone or a plain token holder cannot delete sessions.
-            SessionDelete::NAME => {
-                call::<SessionDelete>(c.params.take(), |params: SessionDeleteParams| {
-                    if let Some((pid, accepted_at)) = self.delete_gate(&params.session_id)?
-                        && crate::peer::may_grant(
-                            &self.state,
-                            self.identity.as_deref(),
-                            pid,
-                            accepted_at,
-                        )
-                        .is_err()
-                    {
-                        return Err(forbidden(NOT_A_USER));
-                    }
-                    self.state
-                        .delete_session(&params.session_id, params.remove_worktrees)
-                        .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
-                })
-            }
+            SessionDelete::NAME => decode::<SessionDelete>(c.params.take())
+                .and_then(|params| self.dispatch_delete(params, c.later)),
             // The desktop app's alone (see `SessionErase`): refused on a server before any
             // caller is looked at, then for every caller that is not the installed app.
             SessionErase::NAME => call_later::<SessionErase, _>(
@@ -1196,6 +1238,37 @@ impl Connection {
             )?;
         }
         Ok(())
+    }
+
+    fn dispatch_delete(
+        &self,
+        params: SessionDeleteParams,
+        later: &mut Option<Later>,
+    ) -> Result<Value, ErrorObject> {
+        if let Some((pid, accepted_at)) = self.delete_gate(&params.session_id)?
+            && crate::peer::may_grant(&self.state, self.identity.as_deref(), pid, accepted_at)
+                .is_err()
+        {
+            return Err(forbidden(NOT_A_USER));
+        }
+        if self.state.eval_run(&params.session_id).is_none() {
+            return self
+                .state
+                .delete_session(&params.session_id, params.remove_worktrees)
+                .map(|result| to_value(&result))
+                .map_err(refused);
+        }
+        // The client's deadline can beat the daemon's. Deletion waits for foreground
+        // commands to halt, so their tasks must still be able to run on a single thread.
+        let state = Arc::clone(&self.state);
+        let owner = Arc::clone(&self.eval_sessions);
+        *later = Some(Box::pin(blocking(move || {
+            let result = state.delete_session(&params.session_id, params.remove_worktrees)?;
+            // Keep disconnect cleanup responsible until the deletion succeeds.
+            owner.remove(&params.session_id);
+            Ok(to_value(&result))
+        })));
+        Ok(Value::Null)
     }
 
     /// Whether this connection may delete sessions with `session.delete`: it is not a paired
@@ -1826,9 +1899,24 @@ impl Connection {
                 .as_deref()
                 .ok_or_else(|| ErrorObject::new(codes::INVALID_PARAMS, "this action needs id"))
         };
+        // The requests follow the user's queued message: gone with it, or in its new words.
+        let root = agent.is_none_or(|agent| agent == imperium_protocol::session::ROOT_AGENT);
+        let users = root && self.not_an_agents_process("change a request").is_ok();
+        let queued = || {
+            let messages = session.queue(agent).ok()?;
+            let id = params.id.as_deref()?;
+            messages.into_iter().find(|message| message.id == id)
+        };
         match params.action.as_str() {
             "list" => {}
-            "remove" => session.remove_queued(agent, id()?).map_err(queue_error)?,
+            "remove" => {
+                let removed = queued();
+                session.remove_queued(agent, id()?).map_err(queue_error)?;
+                if let Some(message) = removed.filter(|message| users && message.user_typed) {
+                    self.state
+                        .forget_requests(&params.session_id, &message.text);
+                }
+            }
             // Steering a queued message into the running turn, or rewriting one, is a turn's
             // text like `session.send`'s: the same gate.
             "steer" => {
@@ -1841,9 +1929,18 @@ impl Connection {
                     .text
                     .clone()
                     .ok_or_else(|| ErrorObject::new(codes::INVALID_PARAMS, "edit needs text"))?;
+                let edited = queued();
                 session
-                    .edit_queued(agent, id()?, text)
+                    .edit_queued(agent, id()?, text.clone())
                     .map_err(queue_error)?;
+                if let Some(message) = edited.filter(|message| users && message.user_typed) {
+                    self.state
+                        .forget_requests(&params.session_id, &message.text);
+                    if let Err(error) = self.state.record_requests(&params.session_id, &text) {
+                        tracing::warn!(session = %params.session_id, %error,
+                            "could not record the requests");
+                    }
+                }
             }
             other => {
                 return Err(ErrorObject::new(
@@ -1946,18 +2043,33 @@ impl Connection {
             return Err(queue_full_error());
         }
         let attachments = crate::attachments::verify(&self.state, &session, &params.attachments)?;
+        // What a person typed is recorded before the turn can start.
+        let recorded = self.types_a_request(&params).then(|| params.text.clone());
+        if let Some(text) = &recorded
+            && let Err(error) = self.state.record_requests(&params.session_id, text)
+        {
+            tracing::warn!(session = %params.session_id, %error, "could not record the requests");
+        }
+        let forget = || {
+            if let Some(text) = &recorded {
+                self.state.forget_requests(&params.session_id, text);
+            }
+        };
         if !steering
             && self.may_trigger_workflow(&params)
             && let Some(offer) = self.state.workflow_offer(&params.session_id, &params.text)
         {
             let id = session
-                .send_with_offer(params.text, attachments, offer)
-                .map_err(|_| queue_error(QueueError::Closed))?;
+                .send_with_offer(params.text.clone(), attachments, offer)
+                .map_err(|_| {
+                    forget();
+                    queue_error(QueueError::Closed)
+                })?;
             return Ok(SessionSendResult { id });
         }
         let id = session
             .send_with_attachments(
-                params.text,
+                params.text.clone(),
                 attachments,
                 params.mode.unwrap_or_default(),
                 params.agent_id.as_deref(),
@@ -1966,8 +2078,33 @@ impl Connection {
                 // older client, any other caller) the text reaches the model as written.
                 params.typed,
             )
-            .map_err(queue_error)?;
+            .map_err(|error| {
+                forget();
+                queue_error(error)
+            })?;
         Ok(SessionSendResult { id })
+    }
+
+    /// Whether the message's requests are the user's to keep: a client says a person typed it,
+    /// to the root agent. Schedules, hooks, workflows, other agents, mods and tools never set
+    /// `typed`. The app's own composer comes over loopback TCP, so this does not ask for
+    /// [`Self::is_the_user`]; an agent's process on the local socket is not believed.
+    fn types_a_request(&self, params: &SessionSendParams) -> bool {
+        params.typed
+            && params
+                .agent_id
+                .as_deref()
+                .is_none_or(|id| id == imperium_protocol::session::ROOT_AGENT)
+            && self.not_an_agents_process("record a request").is_ok()
+    }
+
+    /// Refuses a caller on the local socket that is not the user: an agent's command. A paired
+    /// device and a connection without a process of its own (the app's window) pass.
+    fn not_an_agents_process(&self, what: &str) -> Result<(), ErrorObject> {
+        if self.peer.is_none() || self.allowed.is_some() {
+            return Ok(());
+        }
+        self.user_only_widening(false, what)
     }
 
     /// Whether this message's words may offer a workflow run: a person typed it, to the root

@@ -38,7 +38,7 @@ while any GPU job runs and the user's **own profile** when the last one stops.
   selects the compute profile, 1 to 0 selects the restore profile. Clocks are read on every
   acquire while switching is on, and a reading above `max_clock_mhz` is warned about.
 - `GpuAccountingLauncher` wraps the supervisor's `Launcher`: every non-`cpu_only` llama.cpp,
-  vLLM or ncm server holds a `GpuJob` for its lifetime (the profile is selected before the model
+  vLLM or cursus-server process holds a `GpuJob` for its lifetime (the profile is selected before the model
   loads). Training and media jobs call `GpuProfiles::acquire` the same way when they land.
 
 ## Failure handling

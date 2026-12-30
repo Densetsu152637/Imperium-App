@@ -2,7 +2,7 @@
 
 Persona: user sharing a screenshot and dictating a prompt; mouse and keyboard.
 Goal: attach files three ways, understand how the model will receive them, and dictate text into the composer.
-Entry state: open session; a vision model and a non-vision model available; speech-to-text configured for the voice branch (Settings -> Media and voice, `voice.transcription`).
+Entry state: open session; a vision model and a non-vision model available; speech-to-text configured for the voice branch (Settings -> Speech, `voice.transcription`).
 Preconditions: image and text files on disk; microphone permission; for local transcription a whisper-server and model (SET-11).
 Replaces: none.
 
@@ -38,10 +38,10 @@ Edge and error branches
 | 6 | A chip is still uploading | Send disabled until all uploads finish (comments alone can send) |
 | 7 | Push-to-talk key "Off (mic button only)" | Key does nothing; the mic works |
 | 7 | Recording key mode "toggle" | One press of the key starts, the next stops; it also stops by itself after the longest recording (default 120 s) with a notice; Esc cancels |
-| 7 | First use of a hosted transcription host | A card names the host and that audio is sent, with Allow once, Always for this endpoint and Cancel; Cancel sends nothing; Settings, Media and voice lists "Always" grants with Remove |
+| 7 | First use of a hosted transcription host | A card names the host and that audio is sent, with Allow once, Always for this endpoint and Cancel; Cancel sends nothing; Settings, Speech lists "Always" grants with Remove |
 | 7 | Microphone refused | The message names the setting of this operating system |
 | 7 | Switch session or close the window while recording | The microphone is released; nothing is sent |
-| 7 | No speech-to-text set up | Status strip "Speech-to-text is not set up. Turn it on in Settings -> Media and voice, then hold the microphone again." with Dismiss (no configuration keys); a window with no usable microphone says "This window cannot use a microphone..." instead of "Not supported" (S-04) |
+| 7 | No speech-to-text set up | Status strip "Speech-to-text is not set up. Turn it on in Settings -> Speech, then hold the microphone again." with Dismiss (no configuration keys); a window with no usable microphone says "This window cannot use a microphone..." instead of "Not supported" (S-04) |
 | 7 | Microphone denied | Error strip with the microphone message, Dismiss |
 | 7 | Key chosen collides with a rebound shortcut | In Settings -> General the key is refused: "<key> is used by the <action> shortcut. Change that shortcut in Keyboard first." |
 

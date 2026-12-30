@@ -49,6 +49,7 @@ pub(crate) fn serve(
     allow_write: bool,
     approval_timeout_s: u64,
     allow_models: bool,
+    http: Option<u16>,
 ) -> anyhow::Result<()> {
     // A server the daemon started for a session must not serve Imperium back to it. A
     // remote daemon is another daemon, so `--remote` is not a loop.
@@ -61,18 +62,64 @@ pub(crate) fn serve(
              sessions would loop"
         );
     }
-    if tools {
-        mcp_serve_tools(BridgeOptions {
-            environment,
-            project_dir: project_dir.map(|dir| dir.display().to_string()),
-            session,
-            model,
-            allow_write,
-            approval_timeout: Duration::from_secs(approval_timeout_s),
-        })
-    } else {
-        mcp_serve(imperium_cli::mcp_serve::HarnessOptions { allow_models })
+    let bridge = tools.then(|| BridgeOptions {
+        environment,
+        project_dir: project_dir.map(|dir| dir.display().to_string()),
+        session,
+        model,
+        allow_write,
+        approval_timeout: Duration::from_secs(approval_timeout_s),
+    });
+    let harness = imperium_cli::mcp_serve::HarnessOptions { allow_models };
+    match (http, bridge) {
+        (Some(port), bridge) => mcp_serve_http(port, bridge, harness),
+        (None, Some(options)) => mcp_serve_tools(options),
+        (None, None) => mcp_serve(harness),
     }
+}
+
+/// Serves over HTTP on 127.0.0.1 at `port` until Ctrl+C (or SIGTERM).
+fn mcp_serve_http(
+    port: u16,
+    bridge: Option<BridgeOptions>,
+    harness: imperium_cli::mcp_serve::HarnessOptions,
+) -> anyhow::Result<()> {
+    use imperium_cli::mcp_serve::http;
+    block_on(async {
+        // Starts the daemon as the stdio server does; each session then connects for itself.
+        drop(connect_mcp(true).await?);
+        let paths = imperium_config::Paths::from_env()?;
+        let mut options = http::HttpOptions::for_paths(port, &paths);
+        options.bridge = bridge;
+        options.harness = harness;
+        let server = http::bind(options).await?;
+        eprintln!(
+            "imperium mcp-serve: listening on http://{}{}",
+            server.address(),
+            http::PATH
+        );
+        eprintln!(
+            "imperium mcp-serve: the bearer token is in {}",
+            server.token_file().display()
+        );
+        server.run(reconnector(), stop_signal()).await
+    })
+}
+
+/// Completes when the user stops the server.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// Serves the Claude harness on standard input and output until the caller closes it. Only

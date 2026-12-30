@@ -47,7 +47,7 @@ reviews, are in [22, UI design principles](22-ui-design-principles.md).
   stored per viewer in local storage for now and move into the daemon's configuration with
   the settings UI.
 - Light and dark themes follow the system: glass panes over the app's own backdrop, in a
-  palette chosen per theme (dark: Navy by default; light: Lilac by default), quiet hairline borders and
+  background colour chosen once for both themes (Blue by default), quiet hairline borders and
   one accent (white by default), with the chrome finish kept to the wordmark.
   Side columns are plain panels; the conversation is a centred column with the user's turns
   as pills on the right.
@@ -86,7 +86,8 @@ conversations that leave no room for answers, and the reason is shown). A kept a
 its card (topic, model, what it read with the changed files marked, the share of its files that
 changed, its context, what one question costs, how much of the last one was cached, and any web
 pages or tool results in its context), its questions newest first with who asked, how each ended,
-what it cost and the answer (marked when degraded or possibly holding outside material), an
+what it cost and the answer (marked when degraded or possibly holding outside material; while it is
+written, the text so far, labelled unverified), an
 **Ask** box that asks it as you (`session.agent_ask`; the question and answer appear in the list),
 and **Retire**. The cards and questions come from the session's events (`packages/client/src/sessions/knowledge.ts`).
 
@@ -343,6 +344,8 @@ the others and follow the open session.
   cannot drive the signed-in browser
   ([05](05-tools-and-isolation.md#the-browsers-debugger-pipe-and-profile-implemented)). Outside
   the desktop app (the web build) the takeover is refused.
+  The panel's Cookies menu also has *Import from another browser…*: the user picks a browser profile,
+  looks at a site, sees the count, what is left out and the target profile, and confirms.
 
 Both panels use the shared states: the "You are driving", preview-command and error messages
 are Notices, and an empty panel is the compact empty state. Their toolbars wrap, and under 22 rem
@@ -351,7 +354,7 @@ the address field takes a row of its own. The preview frame keeps a white canvas
 
 ### Resources panel (implemented)
 
-The Resources panel (in Settings → Appearance, closable and detachable like the others) shows what
+The Resources panel (in Settings → Panels, closable and detachable like the others) shows what
 the machine and the sessions are using: CPU, RAM, and per GPU its utilisation and VRAM as bars
 with a two-minute sparkline each (hover a bar for per-core figures or swap), a table of the
 local models loaded, in use or idle, with placement (or the CPU lane), the most context one agent may use
@@ -385,7 +388,7 @@ Not yet: themes beyond light and dark.
 
 The **Files** panel reads one file of the open session at a time, read-only. It is closed by
 default (a layout saved before it existed has it closed once, then keeps the user's choice) and
-opens from Settings → Appearance, the command palette (*Open Files*) and **Toggle files** (Ctrl+Shift+F,
+opens from Settings → Panels, the command palette (*Open Files*) and **Toggle files** (Ctrl+Shift+F,
 rebindable). It follows the open session: switching away and back returns to the file that session
 had open. Nothing is read while it is closed or the daemon is away; the content on screen stays and
 is read again when the connection returns.
@@ -515,7 +518,7 @@ is read again when the connection returns.
 
 ## Desktop server connections
 
-Open **Settings → Phone, servers and API** to add, test, connect to, or remove a saved server profile. **Use local
+Open **Settings → Self-hosting** to add, test, connect to, or remove a saved server profile. **Use local
 daemon** returns the workspace to the daemon on this computer. The app remembers the selected
 profile name and opens a fresh authenticated connection after restart or Retry.
 
@@ -729,7 +732,7 @@ has no code that names `plugins.approve` or `plugins.approval_challenge` (a test
 
 ### Terminal panel (implemented)
 
-**Terminal** (closed by default; Settings → Appearance, the command palette, or Ctrl+Backquote). The open
+**Terminal** (closed by default; Settings → Panels, the command palette, or Ctrl+Backquote). The open
 session's shells, one tab each, with *New terminal*, *Close terminal* and, for an exited shell, its
 exit code and *Restart*. Shells belong to Imperium Core: a reload re-attaches and replays their
 output, and they end about 10 seconds after the app closes unless Imperium Core is kept running.
@@ -942,7 +945,7 @@ layout outside it. It also adds, on the same pure rules (`layout/placement.ts`,
   screen. A menu choice and the matching drag land the same way, since both go through
   `dropPanel`.
 - **Project layouts.** The layout is global until the user chooses *Save as project layout*
-  (Settings → Appearance, or the editor bar) for the selected environment, which copies what it
+  (Settings → Panels, or the editor bar) for the selected environment, which copies what it
   shows; from then on that environment's panel edits (arrangement, closed panels, modules) go to
   its own copy and other environments are untouched. While one is active the title bar shows a
   *Project layout* marker, and *Use global layout* removes it. Overrides are stored in the local
@@ -964,7 +967,7 @@ layout outside it. It also adds, on the same pure rules (`layout/placement.ts`,
   is not a valid preset is ignored, with a *Repo layout ignored* marker whose tooltip gives the reason. Panels
   of mods that are not installed stay out of sight, as for an import, and nothing is installed or
   run (`layout/projectFile.ts`, `layout/useRepoLayout.ts`, tested in `test/projectLayoutFile.test.ts`).
-- **Layout presets.** Settings → Appearance has *Export…* (the layout that applies now, saved as
+- **Layout presets.** Settings → Panels has *Export…* (the layout that applies now, saved as
   `imperium-layout-<name>.json` through the save dialog) and *Import…* (a file picker). A preset
   is data only:
   `{ format: "imperium-layout-preset", version: 1, name, arrangement, hidden, modules, mods }`,
@@ -1105,16 +1108,16 @@ Appearance → UI scale zooms everything. Spacing, row and control heights also 
 `--panel`, `--fg`, `--muted`, `--space` and `--radius` are the names UI mods read
 ([06](06-extensibility.md#ui-mods)); they keep their meaning for good. No other alias remains.
 The title-bar wordmark is the one gradient on a component (`--wordmark`). `--bg` is `#040813`
-(dark, Navy) and `#f1edfa` (light, Lilac), and each other palette has its own (`settings/palettes.ts`);
+(dark, Blue) and `#e7f0fc` (light, Blue), and each other colour has its own (`settings/colours.ts`);
 the loading screen (`boot.css`), `main.rs` and, for the default dark one, `tauri.conf.json` repeat
 them (`test/boot.test.ts`). The surface tokens (`--bg`, `--surface`,
 `--surface-raised`, `--surface-sunken`, `--surface-overlay`, `--code-bg`) are opaque, because mod
 frames, the native window and every `color-mix` read them.
 
-**Palettes (implemented):** each theme has several palettes, chosen in Settings → Appearance
-(*Dark palette*, *Light palette*; one picker a theme, because *System* may show either). Dark:
-Navy (the default), Aubergine, Deep teal and Ember. Light: Lilac (the default), Peach and Mint; no
-light palette is blue, so light is not dark turned pale. A palette is one token set in `tokens.css`:
+**Palettes (implemented):** fourteen colours (`settings/colours.ts`), each with a dark and a
+light palette. Settings → Appearance has two rows of the same swatches, *Background* and *Accent*,
+painted for the theme in use; one background serves both themes, and Blue is the default for people
+who never chose one. A palette is one token set in `tokens.css`:
 the opaque surfaces, the backdrop with its glows, the glass tints, the link, the wordmark and, in
 light, the text, borders, state layers and the ink the white accent inverts to. The default of each
 theme is the theme's own block; the others are `:root:where([data-dark="…"])` and
@@ -1463,8 +1466,7 @@ takes a moment) nothing shows white:
   cleared data), `main.rs` seeds that key from the saved `settings.json` with an initialization
   script, with both palettes (only names this version knows) and, where nothing is remembered, the
   two transparency sliders (`seed_script`). With "System", `prefers-color-scheme` decides. The
-  loading screen uses the palette's accent (`#ffffff` dark; light `#2a1a66` Lilac, `#4a2410` Peach,
-  `#0c3b2e` Mint).
+  loading screen uses the palette's accent (`#ffffff` dark; in light, the palette's ink).
 - **Native window:** the configuration makes the main window `transparent`, so it can become
   glass later, and gives it no `backgroundColor`: the shell (tauri-runtime-wry) repaints a
   transparent window's surface with its build-time colour on every redraw, under the page, and a
@@ -1506,6 +1508,13 @@ click away, never removed.
   (the [model configuration dialog](#model-configuration-dialog-implemented) on its Local models
   page), Connectors, Plugins, the panel editor toggle and Settings are one group of `IconButton`s, each with a tooltip that also shows on keyboard focus. A project layout is marked
   with an accent `Badge`.
+- **Window frame:** *Settings → Appearance → Window frame* is **System** (default) or **Imperium**
+  (`windowFrame`), read before the main window is built, so it applies at the next start. On Windows
+  the system decorations go (the shadow keeps the resize edges) and the title bar ends in minimise,
+  maximise or restore and close; close asks about unsaved files like the system button. On macOS the
+  traffic lights stay over an overlay title bar. Linux offers only System, and detached panel windows
+  always keep the system frame. The bar's empty parts drag the window and double-click maximises it.
+  The snap layout flyout is not offered on the maximise button (Win+Z and drag to an edge remain).
 - **Launch focus:** once the panels have rendered, the app asks for document focus and moves it to
   the app's root element (`useLaunchFocus` in `shared/useWindows.ts`) unless a field already has it,
   so Ctrl+, and Ctrl+K do not need a click first. Only the web view's own focus is requested; if
@@ -1520,7 +1529,7 @@ click away, never removed.
 - **Decisions:** a permission request shows *Allow*, *Deny*, *Deny with a comment…* and *Always…*
   ([permissions](#permissions-implemented)). A paused subagent's view shows *Resume* with *Cancel*
   in a ⋯ menu. The environment window's delete is in its Danger zone section, and
-  Settings → General plays its three sounds from one *Play* menu.
+  Settings → Notifications plays its three sounds from one *Play* menu.
 - **Tokens:** control heights (`--control-h`, `--control-h-sm`), paddings, icon sizes (`--icon`,
   `--icon-sm`) and type steps (`--fs-xs`, `--fs-sm`, `--fs-md`) are shared custom properties in
   `packages/ui/src/styles/tokens.css`; `.icon-only`, `.small`, `.panel-tool`, and `.row-tool` buttons use them instead
@@ -1819,28 +1828,29 @@ The rules and the daemon calls live in `plugins/model.ts` and `plugins/trust.ts`
 ## Settings and persistence (implemented)
 
 **Settings** (title bar, or Ctrl+,) opens a window with sections on the left and search across
-every setting. The sidebar has 16 pages in four groups; a page holding several sections shows
-each under its own sub-heading, and a section named by the command palette opens its page scrolled
-to it (`SETTINGS_PAGES` in `src/settings/sections.ts`):
+every setting. The sidebar lists the pages below in six groups; a page holding several sections
+shows each under its own sub-heading, and a section named by the command palette opens its page
+scrolled to it (`SETTINGS_PAGES` in `src/settings/sections.ts`):
 
-- **App:** General (General, Chat, Notifications), Appearance (Appearance, Panels, Mods, Pets),
-  Keyboard, Media and voice.
-- **Agents:** Agents and workflow, Personality, Models, Knowledge and memory, Permissions and
-  budgets (with Isolation).
-- **Connections:** Connectors, Web and GitHub, Phone, servers and API (with Away from home,
-  Imperium Cloud, Team and Machine pool).
-- **System:** Daemon, Sessions and worktrees, Data and changes (with Changes by agents), Updates
-  and about.
+- **App:** General (General, Chat), Appearance, Panels, Notifications, Keyboard, Editor, Speech,
+  Pets, Mods.
+- **Account:** Imperium Cloud, Devices (Away from home, Machine pool), Team.
+- **Agents:** Agents and workflow (Agents, Workflow), Personality, Knowledge and memory, Permissions
+  (with Isolation), Budgets, Images and video.
+- **Models:** Models, llama.cpp, vLLM, Princeps. A runtime has its page only while it is installed or
+  one of its keys is set; Models lists the others with a button that sets them up.
+- **Connections:** Connectors, Web and search, GitHub.
+- **System:** Sessions, Worktrees, Data and changes (Data and storage, Changes by agents), Daemon,
+  Self-hosting (Servers, Phone, API), Updates and about (Updates, About).
 
 A row at its default says "Default: <value>"; a changed row has a labelled **Reset**. The sections:
 
 - **Imperium:** General (reopen where you left off), Appearance
   (theme, accent colour, transparency, interface, message, and code scale, line length, density,
-  message font, reduce motion), Chat (send key, Markdown, code wrapping, following new output, the
-  [push-to-talk](#attachments-and-voice-input-implemented) key),
+  message font, reduce motion), Chat (send key, Markdown, code wrapping, following new output),
   Notifications (sounds, a title badge, and system notifications; see
   [notifications](#notifications-implemented)), Panels (show or
-  hide each panel, reset the layout), Keyboard (the shortcuts, rebindable; see [rebindable shortcuts](#rebindable-shortcuts-implemented)), Daemon (start imperium-core with the app; start, stop,
+  hide each panel, reset the layout), Keyboard (the [push-to-talk](#attachments-and-voice-input-implemented) key and the shortcuts, rebindable; see [rebindable shortcuts](#rebindable-shortcuts-implemented)), Daemon (start imperium-core with the app; start, stop,
   restart, log, keep running; and the daemon's own `daemon.*` network settings, so Daemon and
   Network are one section), Updates (installed version with **Check for updates** and **Check and install**,
   channel, how often to check, and checking when the computer starts; see
@@ -1849,9 +1859,9 @@ A row at its default says "Default: <value>"; a changed row has a labelled **Res
   which build it would install, notes when the number is older, and installs only after
   **Install** is pressed, and a channel with no release says so), and Connectors (opens the Connectors
   window; the `mcp.*` and `extensions.*` settings are here and nowhere else).
-- **Accent colours:** thirteen, shown as a row of swatches: white (the default), then in hue
-  order cyan, teal, green, lime, amber, orange, rose, magenta, violet, indigo, blue and silver;
-  the chosen one is ringed.
+- **Accent colours:** the same fourteen as the backgrounds, in the same order: white (the default),
+  silver, cyan, teal, green, lime, amber, orange, rose, magenta, violet, indigo, blue and sky; the
+  chosen one is ringed.
 - **Layout:** every section uses the same rows, and every row starts on one left edge, the
   dialog's gutter (`--dialog-gutter`, the same inset as the title, notices and footer): the
   setting's title and description, then its control under them, flush left (text fields, selects
@@ -1866,21 +1876,27 @@ A row at its default says "Default: <value>"; a changed row has a labelled **Res
   sections to panes, many to one (`SECTION_PANES` in `src/settings/sections.ts`, with per-key
   overrides), and the sidebar, each pane and search all go through that map: Agents (`agents`,
   `harness`, `ratio`, `context`, `limits`), Personality, Models (`models`, `routing`, `runtime`,
-  `hardware`), Knowledge (`knowledge`, and `routing.knowledge_model`), Memory, Workflow, Web and
-  browser, Media and voice (`media`, `voice`), Isolation, GitHub, Pets, Phone, Sessions
-  (`sessions`, `resume`, `attachments`, `terminal`) and Worktrees. `daemon.*` shows under
-  Daemon, `mcp.*` and `extensions.*` under Connectors, `permissions.*` under Permissions, `api.*`
-  in the API section's own controls, and `workspaces.root` under Data and storage. Search matches
-  a key's label, description, key and the label of the pane it shows in. The deprecated
-  `sessions.worktree_dir` shows in no pane (Settings → Sessions and worktrees offers to move it; see
+  `hardware`), llama.cpp (`runtime.llamacpp.*`), vLLM (`runtime.vllm.*`), Princeps
+  (`runtime.cursus.*`), Knowledge (`knowledge`, and `routing.knowledge_model`), Memory, Workflow,
+  Web and search (`web`, `browser`), Speech (`media`, `voice`), Images and video, Isolation, GitHub,
+  Pets, Phone, Sessions (`sessions`, `resume`, `attachments`, `terminal`) and Worktrees. The
+  push-to-talk key and mode show in Keyboard. `daemon.*` shows under Daemon, `mcp.*` and
+  `extensions.*` under Connectors, `permissions.*` under Permissions, `api.*` in the API section's
+  own controls, and `workspaces.root` under Data and storage. Search matches a key's label,
+  description, key and the label of the pane it shows in. The deprecated
+  `sessions.worktree_dir` shows in no pane (Settings → Worktrees offers to move it; see
   [worktrees](14-projects-and-automation.md#worktrees)). *Personality* is a select of the personalities `personalities.list`
   returns, by name, with the default marked, local ones labelled, and None. *Default profile*
   (`harness.select`) is a select of the Ratio profiles that can run a session, as the new-session
   picker lists them.
+  Under the Workflow rows, *Workflow packs from outside* lists each pack source with its pinned
+  version and **Check for update**; a waiting update is reviewed there (loosening findings, notes,
+  then each file's diff, all as plain text) and accepted or rejected, see
+  [pack updates](08-agent-policy.md#pack-updates).
   Long panes group their rows under sub-headings by key prefix (`src/settings/configGroups.ts`:
   Agents has *Agent loop*, *Context*, *Ratio profiles*, *Small-model aids*, *Escalation* and
   *Resource limits*; Models has *Models*, *Routing*, *llama.cpp*, *vLLM*, *Princeps runtime*,
-  *Hardware* and *GPU profile*; Media and voice, GitHub, Sessions and Permissions likewise); a
+  *Hardware* and *GPU profile*; Speech, GitHub, Sessions and Permissions likewise); a
   pane of one group has none. A row shows its label and description, never its key (search still
   finds it by key); enum values read as words (*Ask*, *CPU*, *On request*) and an unset select
   reads *Default: value*.
@@ -1932,7 +1948,7 @@ The draft stays in the composer and can be sent manually when the connection ret
 
 ### Installing a mod (implemented)
 
-Settings → Appearance → **Install a mod…** is the desktop's `imperium mods install`
+Settings → Mods → **Install a mod…** is the desktop's `imperium mods install`
 ([06](06-extensibility.md#installing-and-updating-mods-implemented)), shown in place in the
 section (not a second dialog over Settings, so Escape still closes Settings as a whole):
 
@@ -1973,7 +1989,7 @@ file: no daemon method returns them yet. The environment window also shows that 
 as text (the same draft as the editor, saved with the window) and its repository's rules, read-only,
 each with whether it applies or waits for trust.
 
-**Settings → Permissions and budgets** edits the global [path grants and rules](05-tools-and-isolation.md#permissions)
+**Settings → Permissions** edits the global [path grants and rules](05-tools-and-isolation.md#permissions)
 (`permissions.get` / `permissions.set`, saved to `[permissions]` in the user config), and the
 **environment window** has a *Permissions* section with the same editor for that environment
 (saved in the environment with *Create* or *Save*). The editor (`PermissionsEditor`) has two
@@ -2017,7 +2033,7 @@ Approvals panel card lose their buttons and show the reason; the panel card can 
 
 ## Notifications (implemented)
 
-Imperium gets your attention in three ways, each switched in Settings → General:
+Imperium gets your attention in three ways, each switched in Settings → Notifications:
 
 - **Sounds:** a short chime when an agent needs approval (on by default), and one when a session
   finishes (off by default); a failed turn uses the finish setting with a lower chime.
@@ -2049,7 +2065,7 @@ settings)` in `apps/desktop/src/shared/notify.ts`, which applies these settings;
 
 ## API settings (implemented)
 
-**Settings → Phone, servers and API** manages the [OpenAI-compatible local API](04-models-and-routing.md#openai-compatible-local-api-implemented)
+**Settings → Self-hosting**, under API, manages the [OpenAI-compatible local API](04-models-and-routing.md#openai-compatible-local-api-implemented)
 that lets other tools use the local models (`api.get`, `api.set`, `api.token`; the settings are
 saved to `[api.openai_compatible]` in the user config and apply at once):
 
@@ -2068,7 +2084,7 @@ saved to `[api.openai_compatible]` in the user config and apply at once):
 - **Hosted models**: one switch per hosted row of the model table, all off, since each call
   spends the user's key and money; the list is `api.openai_compatible.expose`;
 - a note that the API's calls count toward budgets and that a budget with the scope *API calls*
-  (Settings → Permissions and budgets) caps them alone.
+  (Settings → Budgets) caps them alone.
 
 ## Local model benchmark (implemented)
 
@@ -2091,7 +2107,7 @@ The section needs the daemon; it follows runs started from the CLI or another wi
 
 ## Budgets and usage (implemented)
 
-**Settings → Permissions and budgets** edits the daemon's [budgets](10-configuration.md#budgets)
+**Settings → Budgets** edits the daemon's [budgets](10-configuration.md#budgets)
 (`budgets.get` / `budgets.set`, saved to `[budgets]` in the user config): when weekly budgets
 start, the day monthly ones reset, the default alert thresholds, and one card per budget with an
 optional name, its scope (*All usage*, an environment picked from the list, an endpoint, or a
@@ -2101,7 +2117,7 @@ a token limit, a cost limit in US dollars (either may be empty), what happens wh
 (*Warn only*, *Ask first*, *Block*), and its own alert thresholds (empty: the defaults). Each
 saved budget shows where it stands in its current window. *Save* applies the budgets at once.
 
-The **Usage** panel (in Settings → Appearance, closable and detachable like the others) is the
+The **Usage** panel (in Settings → Panels, closable and detachable like the others) is the
 dashboard: every budget's current window as a bar with its share, tokens and cost against the
 limits, when it resets, and its action; a bar chart of the last 30 days, by tokens or cost, for
 all usage or, after clicking a budget, that budget's scope; and the top five environments,
@@ -2202,7 +2218,7 @@ or *SSH* with that runtime's fields (the image and an optional running container
 distribution, or the host), *Test*, which calls `environments.test_runtime` for the saved
 runtime and shows its answer in green or red (for example *Docker is running but image rust:1
 is not present; get it with: docker pull rust:1*), and the *Use the repositories' existing worktrees* switch (on by default, disabled for a remote runtime), which opens the
-folders' existing [git worktrees](14-projects-and-automation.md#worktrees) to its sessions and makes none, and the *Worktree folder override* field beside it, where sessions of this environment started in a new worktree, and its writer subagents, put theirs instead of the location in Settings → Sessions and worktrees (its placeholder shows that inherited location, from `worktrees.location`; with a remote runtime a notice says the override applies to this machine only, rather than dropping a typed folder). They apply
+folders' existing [git worktrees](14-projects-and-automation.md#worktrees) to its sessions and makes none, and the *Worktree folder override* field beside it, where sessions of this environment started in a new worktree, and its writer subagents, put theirs instead of the location in Settings → Worktrees (its placeholder shows that inherited location, from `worktrees.location`; with a remote runtime a notice says the override applies to this machine only, rather than dropping a typed folder). They apply
 with *Create* or *Save*. For a remote runtime the folders are paths inside it
 ([runtimes](14-projects-and-automation.md#runtimes-implemented)), typed in with *Add path*
 instead of the folder picker.
@@ -2213,7 +2229,7 @@ waiting and why, the last review, the `act` allowance), the **suggestions** it m
 reason, source and prompt and **Start** (opens the new session) and **Dismiss**, the handled ones,
 and its latest *Work left* reminder, following `initiative.changed`. A session an agent started
 carries a note under its header (*Started by Planner in Work on its own initiative: …*) and in its
-tooltip in the list, and `initiative.notice` raises an OS notification (Settings → General →
+tooltip in the list, and `initiative.notice` raises an OS notification (Settings → Notifications →
 *Notify about agents' suggestions and sessions*; clicking one for a started session opens it).
 
 The window's *Agents* section (`EnvironmentAgents`) lists the environment's
@@ -2232,7 +2248,7 @@ session's options under it, in the same footer row an open session uses: the *En
 (the selected one, else the first, pinned ones leading), the *Model* (the model table and local
 models, as in the [session footer](#environments-and-sessions-implemented); it starts on
 `models.default`, read with `config.describe`, and offers *No model* when none is configured),
-the *Profile* (the Ratio profile the session runs, described below), and *Start in a new worktree* (it creates a new git worktree and branch for this session; `worktrees.mode` in Settings → Sessions and worktrees is the default for new sessions), shown only for a local environment with a folder inside a git
+the *Profile* (the Ratio profile the session runs, described below), and *Start in a new worktree* (it creates a new git worktree and branch for this session; `worktrees.mode` in Settings → Worktrees is the default for new sessions), shown only for a local environment with a folder inside a git
 repository (`environments.list` and `environments.changed` name those in `git`). Sending (Enter,
 or Ctrl+Enter, as set in Settings) creates the session with `session.create` (`environment_id`,
 `model`, `worktree`, `harness`) and sends the message to it; the send button alone starts it without one.
@@ -2257,7 +2273,8 @@ An untouched picker sends no `harness`: the daemon applies the default itself, s
 cannot run (an environment's file turned Ratio off, a profile that no longer resolves) the session
 still starts, on the native loop with the daemon's notice, instead of being refused. A profile other
 than native is the user's own choice, so the desktop sends that create on the app's own connection
-(`runtime_user_call`) and the webview subscribes afterwards. When the choice is refused because the
+(`runtime_user_call`) and the webview subscribes afterwards. A window attached to another computer
+sends the profile on its own connection, and that computer decides (`profile.remote`). When the choice is refused because the
 connection is not the user's own on the local socket (the daemon's `-32005`, or the window is
 attached to another daemon), the session is created on *Native*, named explicitly, and a toast
 titled *<Profile> was not used* gives the daemon's words; it never runs another profile. Any other
@@ -2293,7 +2310,7 @@ across restarts, archived sessions included, and no generated title replaces it;
 announced as `session.updated`.
 
 Archived sessions (archived by hand, or on their own once
-their pull request closes or after the inactivity set in Settings → Sessions and worktrees; see
+their pull request closes or after the inactivity set in Settings → Sessions; see
 [archiving sessions](14-projects-and-automation.md#archiving-sessions)) leave the list and are
 kept in a collapsed *Archived* group pinned to the bottom of the panel, apart from active
 sessions, most recently archived first, with *Unarchive* in their menu. Opening one shows its
@@ -2769,7 +2786,7 @@ no text layer) is described by a model that has, and the model reads the descrip
   described and why and that it has not seen it, and the user gets a notice naming the
   attachment and the reason. An image is never left out without a word.
 
-**Push-to-talk.** Hold the push-to-talk key (Settings → General: Ctrl+Space by default, Alt+Space,
+**Push-to-talk.** Hold the push-to-talk key (Settings → Keyboard: Ctrl+Space by default, Alt+Space,
 Ctrl+Shift+Space, F8, or *Off*; on macOS Cmd counts as Ctrl, and where the system keeps a
 combination for itself, such as Spotlight's, pick another) while
 focus is in a session, to record from the microphone and release to transcribe, or press the mic button beside the message
@@ -2798,7 +2815,7 @@ daemon refuses it (`VOICE_CONSENT_REQUIRED`) and sends nothing. After something 
 window the app shows a card: Allow once, Always for this endpoint, or Cancel. Loopback endpoints and
 local engines never ask. "Always" is kept in `voice-consent.json` in the data folder (only your own
 process can change it; a missing or unreadable file means no consent) and listed, removable, under
-Settings, Media and voice. Speech requests follow no redirect and use no proxy. While a hosted
+Settings, Speech. Speech requests follow no redirect and use no proxy. While a hosted
 transcription is in flight the status line reads *Transcribing on <host>*.
 
 **Reading replies aloud.** `voice.speak` strips markdown, leaves out code blocks unless
@@ -2806,9 +2823,9 @@ transcription is in flight the status line reads *Transcribing on <host>*.
 connection only; nothing is written to disk or the session log. `voice.stop`, a new `voice.speak` or
 closing the connection ends it. `voice.speak.engine = "auto"` uses a local engine, else the system
 voices, never the hosted one; `"hosted"` uses `[media.speech]` behind the consent gate. Settings,
-Media and voice says when the system has no voices.
+Speech says when the system has no voices.
 
-**Voice section (implemented).** Settings, Media and voice has a "Voice" sub-heading with the
+**Voice section (implemented).** Settings, Speech has a "Voice" sub-heading with the
 engine, voice, speed, auto-read, read code blocks, recording mode and key, language and live
 transcripts. The voice row (`VoiceRow`) lists the engine's voices (`voice.voices` for Kokoro, the
 webview's for the system) with licence and attribution, and "Preview" reads a fixed sentence.
@@ -2915,8 +2932,7 @@ to the running daemon at once ([04](04-models-and-routing.md#setting-up-models-f
   the system keychain, `models.add_endpoint`). The cards stack in a narrow column and sit side by
   side in a wide one; failures show as `Notice`s.
 - **Local models off by default.** A card at the top of the Local models page holds the *Enabled* switch of
-  `models.local.enabled`. While it is off the card says so, with how to turn them on, and lists the
-  house models (Emperor, Consul) as *off*; the models below carry an *off* badge, their *Use* and
+  `models.local.enabled`. While it is off the card says so, with how to turn them on; the models below carry an *off* badge, their *Use* and
   *Test* buttons are disabled, and setup (*Add folder*, *Download*, the download form) waits for
   the switch. Each model row also has its own *Enabled* switch (*Use this model*), kept while the
   global one is off. The Models panel says the local rows are off, and the new-session view
@@ -2958,8 +2974,15 @@ to the running daemon at once ([04](04-models-and-routing.md#setting-up-models-f
   would download, from where (`github.com/ggml-org/llama.cpp`), how many MiB and the SHA-256 of
   each file, with *Download and install* and *Cancel*, and only then starts (through the app's
   own `runtime_user_call` command, so the daemon knows it is the user's own process), with a progress bar from
-  `runtime.install_progress`; a vLLM model folder with no vLLM set up shows its offer with the
-  command that sets it up (`imperium runtime vllm setup`). *Use detected…* is a choice list of
+  `runtime.install_progress`; a vLLM model folder with no vLLM set up shows its offer, which
+  points to the vLLM card below (and names `imperium runtime vllm setup`). The **vLLM** card
+  (`runtime.vllm_status`) says whether vLLM is set up, or why this computer cannot run it. Each
+  allowed way has a *Download and set up* button that first lists every line of the plan, the
+  download size among them, with *Cancel*; only the confirmation starts it. While it runs the step
+  is announced; a failure shows the step, the last lines and *Try again*; after success, and after
+  *Remove…* (which first names what is deleted), the card offers *Restart now* (the window may then
+  need *Retry* to reconnect). A server shows the state without buttons, and an older
+  imperium-core shows no card. *Use detected…* is a choice list of
   the other `llama-server` executables found on this computer, with *Use this*; *Install
   official build* installs llama.cpp's latest build for this machine (falling back to the next
   build when one does not run); when the daily check found a newer release the card says
@@ -3069,17 +3092,17 @@ drawn. Session totals and recent outputs follow.
 ## House models on first run (implemented)
 
 While the user has no model at all (no configured hosted endpoint, no local model found in the
-model folders, no default), the new-session view shows a `.card` above the model setup, titled at `--fs-lg`, suggesting
-Emperor (the root agent and planner, on a base of about 4B) and Consul (its critic and reviewer,
-which checks Emperor's plans and delegated work and can reject them, on a base of about 9B),
-Imperium's own fine-tuned open-weight models, each with a role blurb and an approximate size
-in a `.table` like the model lists (placeholders until the models are published). The catalogue is `apps/desktop/src/models/houseModels.ts`; an entry with no download
-source (both, today) shows a *Not yet available: still in training* badge under its name and has no button. An entry
-with a Hugging Face source gets a *Download* button that runs the same `models.hf_files` and
-`models.download` calls as the Local models page's form. The ghost × icon button dismisses the card for good (the
-`houseModelsDismissed` setting), and it never shows once any model is present. Not built, until
-the models are fully trained: a hardware-based pick of size and quantisation, progress and resume
-on the card, checksum verification, and making the model the default after the download.
+model folders, no default) and local models are on, the new-session view shows the house-model
+card above the model setup. The Local models page shows the same card
+(`models/local/PrincepsCard.tsx`), fed by `models.house`; the desktop code names no model and no
+download source. The card names the offered package and its size, says in one sentence why that
+version fits this computer, lists what is missing, shows downloaded and total size while it
+downloads and offers *Resume* after a failure. Once installed it offers *Make default* and says
+that the Emperor and Consul profiles then use it too; nothing becomes the default without that
+press. With nothing offered it says in one line that Imperium's own model is still in training,
+with no download button. The ghost × button dismisses the suggestion for good (the
+`houseModelsDismissed` setting); the Local models page still shows the card and offers *Suggest
+again on new sessions*.
 
 ## Model browser (implemented)
 
@@ -3294,7 +3317,9 @@ unchanged. A notice already shown keeps the name it was written with.
 
 Settings, Agents has a "Consul escalation" switch that asks before turning on and writes the
 user's own `escalation.*` keys. A takeover's question and hand-back show in the conversation as
-plain-text notices (the takeover and a skip have the daemon's own notices).
+plain-text notices (the takeover and a skip have the daemon's own notices). A takeover's and a
+critic's replies are also ordinary agent text in the transcript, rendered as Markdown like any
+other.
 
 ### Waiting on you (implemented)
 

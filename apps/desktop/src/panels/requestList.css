@@ -1,0 +1,53 @@
+/* The requests above the composer (RequestList.tsx): one quiet line, and the list under it. */
+.requests {
+  position: relative; /* holds the visually hidden announcement */
+  padding: 0 var(--space);
+  font-size: var(--fs-sm);
+  min-width: 0;
+}
+
+.requests-line {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--space) / 2);
+  background: none;
+  border: 0;
+  padding: calc(var(--space) / 4) 0;
+  color: var(--muted);
+}
+
+.requests ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
+.requests li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space);
+  padding: calc(var(--space) / 4) 0;
+}
+
+.requests-words,
+.requests li .field {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.requests-state {
+  display: block;
+}
+
+.requests .buttons {
+  display: flex;
+  flex: none;
+}
+
+.requests form .field {
+  width: 100%;
+}

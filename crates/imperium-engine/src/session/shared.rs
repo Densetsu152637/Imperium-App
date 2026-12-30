@@ -171,6 +171,22 @@ impl Drop for OpenGate {
 }
 
 impl Shared {
+    /// The session's request queue, beside its journal (as the scope store is).
+    pub(crate) fn request_book(&self) -> PathBuf {
+        crate::requests::book_path(&self.scopes_dir)
+    }
+
+    /// Whether a turn is held to the user's requests: a person reads it and can answer.
+    pub(crate) fn holds_requests(&self) -> bool {
+        self.attended && !self.headless && !self.controls.always_unattended()
+    }
+
+    /// The words of the messages that still wait for the root agent.
+    pub(crate) fn waiting_messages(&self) -> Vec<String> {
+        let waiting = self.inboxes.open(ROOT_AGENT).list();
+        waiting.into_iter().map(|message| message.text).collect()
+    }
+
     /// Whether a workflow run holds the session without the user's option for hosted models.
     pub(crate) fn no_hosted_choice(&self) -> bool {
         self.controls

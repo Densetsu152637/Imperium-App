@@ -8,8 +8,8 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open Mods | Settings -> "Appearance" | Buttons "Install a mod..." (disabled without a client); a row per mod with a switch, badges (bundled, installed by an agent, modified); empty state "No mods are installed." with "Put one in the mods folder of the Imperium config folder." |
-| 2 | Toggle | Switch a mod | Its panels appear or disappear (Settings -> Appearance / palette "Open <panel>"); the choice is stored by mod id |
+| 1 | Open Mods | Settings -> "Mods" | Buttons "Install a mod..." (disabled without a client); a row per mod with a switch, badges (bundled, installed by an agent, modified); empty state "No mods are installed." with "Put one in the mods folder of the Imperium config folder." |
+| 2 | Toggle | Switch a mod | Its panels appear or disappear (Settings -> Panels / palette "Open <panel>"); the choice is stored by mod id |
 | 3 | Start installing | "Install a mod..." | Dialog "Install a mod": "Git URL or folder" (placeholder <https://example.com/my-mod.git>), "Branch, tag or commit (optional)", "Folder inside it (optional)"; buttons Cancel and the inspect action |
 | 4 | Review | Submit | The daemon inspects the source: shows name, version, what it contributes and a trust summary (a mod asking for `sessions:select` is listed as "switch which session the app shows (and bring its window forward)"); title "Not trusted; nothing was installed" appears if refused; buttons "Trust and install" and "Back" |
 | 5 | Install | "Trust and install" | OS confirmation; dialog shows "Done"; the mod list refreshes |

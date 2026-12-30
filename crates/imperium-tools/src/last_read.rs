@@ -4,8 +4,10 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
+
+use imperium_api::sync::lock;
 
 use crate::file_locks::{self, LockKey};
 
@@ -33,10 +35,6 @@ pub(crate) fn stamp(bytes: &[u8], modified: Option<SystemTime>) -> Stamp {
     } else {
         Stamp::Content(hash(bytes))
     }
-}
-
-fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
-    value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[derive(Debug, Default)]

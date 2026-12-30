@@ -1,6 +1,7 @@
 //! Where an install lives on disk, and the records of what is installed.
 
 use super::pins::{commit12, valid_commit};
+use imperium_api::fs::replace_file;
 use serde::Deserialize;
 use serde::Serialize;
 use std::path::Path;
@@ -97,9 +98,7 @@ pub(super) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T
 }
 
 pub(super) fn write_atomic(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
-    let temp = path.with_extension("tmp");
-    std::fs::write(&temp, bytes)?;
-    std::fs::rename(&temp, path)
+    replace_file(path, path.with_extension("tmp"), bytes)
 }
 
 /// The record of the install of `commit`, when it is complete and its launcher is there.

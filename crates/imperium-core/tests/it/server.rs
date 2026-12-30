@@ -8,6 +8,10 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Message};
 
 async fn start_server(token: &str) -> String {
+    start_daemon(token).await.0
+}
+
+async fn start_daemon(token: &str) -> (String, std::sync::Arc<imperium_core::DaemonState>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/rpc", listener.local_addr().unwrap());
     let settings = crate::common::config::default_settings();
@@ -19,10 +23,10 @@ async fn start_server(token: &str) -> String {
     tokio::spawn(imperium_core::serve(
         listener,
         AccessToken::from(token.to_string()),
-        daemon,
+        std::sync::Arc::clone(&daemon),
         std::future::pending(),
     ));
-    url
+    (url, daemon)
 }
 
 #[tokio::test]
@@ -128,7 +132,7 @@ fn call(id: u32, method: &str, params: serde_json::Value) -> Message {
 
 #[tokio::test]
 async fn resource_snapshots_reach_only_subscribed_connections() {
-    let url = start_server("secret").await;
+    let (url, daemon) = start_daemon("secret").await;
     let mut watcher = client(&url).await;
     let mut bystander = client(&url).await;
 
@@ -172,13 +176,13 @@ async fn resource_snapshots_reach_only_subscribed_connections() {
 
     // The bystander's next frame is the reply to its own call, not a snapshot. Unloading is the
     // user's own call; the TCP client stands in for the user's process here.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    daemon.treat_every_caller_as_the_user_for_tests(true);
     bystander
         .send(call(3, "models.unload", json!({"model": "none"})))
         .await
         .unwrap();
     let reply = next_json(&mut bystander).await;
-    imperium_core::treat_every_caller_as_the_user_for_tests(false);
+    daemon.treat_every_caller_as_the_user_for_tests(false);
     assert_eq!(reply["id"], 3, "{reply}");
     assert!(
         reply["error"]["message"]

@@ -12,7 +12,7 @@ pub(super) fn internal(message: impl Into<String>) -> ErrorObject {
 /// update) while they are off.
 pub(crate) fn local_off_message(what: &str) -> String {
     format!(
-        "{what} is refused while local models are off (the default): turn them on first with `imperium config set models.local.enabled true` or in Settings → Local models"
+        "{what} is refused while local models are off (the default): turn them on first with `imperium config set models.local.enabled true` or on the desktop app's Local models page"
     )
 }
 
@@ -53,7 +53,7 @@ pub(crate) fn refuse_disabled_default(
     let spec = settings.models.spec_of(named);
     if settings.models.is_disabled(spec) {
         let why = if settings.models.local_off_for(spec) {
-            "local models are off; turn them on (models.local.enabled, or Settings → Local models)"
+            "local models are off; turn them on (models.local.enabled, or the desktop app's Local models page)"
         } else {
             "turn it on in Settings → Models"
         };
@@ -280,7 +280,7 @@ pub(crate) fn use_model(
     let settings = state.settings();
     if settings.models.is_disabled(&spec) {
         let why = if settings.models.local_off_for(&spec) {
-            "local models are off; turn them on (models.local.enabled, or Settings → Local models)"
+            "local models are off; turn them on (models.local.enabled, or the desktop app's Local models page)"
         } else {
             "turn it on in Settings → Models"
         };

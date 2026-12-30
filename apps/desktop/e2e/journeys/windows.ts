@@ -61,7 +61,7 @@ export const J10: Journey = {
     const search = settings.getByRole("searchbox", { name: "Search settings" });
     await search.fill("accent");
     await expect(settings.getByRole("heading", { name: "Search" })).toBeVisible();
-    const accent = settings.getByRole("radiogroup", { name: "Accent colour" });
+    const accent = settings.getByRole("radiogroup", { name: "Accent" });
     await accent.getByRole("radio", { name: "Violet" }).click();
     await expect(accent.getByRole("radio", { name: "Violet" })).toBeChecked();
     await search.fill("");
@@ -109,7 +109,7 @@ export const J10: Journey = {
     await expect(settings.getByRole("combobox", { name: "Theme" })).toHaveText("Light");
     await expect(settings.getByRole("combobox", { name: "Density" })).toHaveText("Compact");
     await expect(settings.getByRole("combobox", { name: "Transparency" })).toHaveText("Reduced");
-    await expect(settings.getByRole("radio", { name: "Violet" })).toBeChecked();
+    await expect(accent.getByRole("radio", { name: "Violet" })).toBeChecked();
     await expect(settings.getByRole("switch", { name: "Reduce motion" })).toBeChecked();
     expect(await light()).toBe(true);
   },

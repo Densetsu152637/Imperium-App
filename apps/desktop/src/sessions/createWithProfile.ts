@@ -3,7 +3,8 @@
 // socket (`-32005` to anyone else, imperium-core `rpc/sessions.rs`), so inside the desktop app the
 // create goes through the app's own connection (`runtime_user_call`, daemon/userCall.ts). That
 // connection refuses, sending nothing, when the window is attached to another daemon than the one
-// on this computer's local socket.
+// on this computer's local socket. A picked profile then goes on the window's own connection, and
+// that computer decides (its `profile.remote`).
 //
 // When the profile is refused for that reason (the connection is not the user's own), the
 // session is created on the native loop instead, named explicitly, and the refusal is returned so
@@ -62,14 +63,22 @@ const settle = <T,>(promise: Promise<T>): Promise<Result<T, unknown>> =>
 /** Whether `harness` is a profile only the user may choose. */
 const userChoice = (harness: string | undefined): boolean => harness !== undefined && harness.trim() !== NATIVE;
 
+/** Whether the app's own connection sent nothing: the window is attached to another daemon. */
+const attachedElsewhere = (error: unknown): boolean => /attached to another imperium-core/.test(rejectionText(error));
+
 /**
  * Creates a session from `params`. `wide`: the environment's own permissions allow more, which is
  * also the user's own call. A refusal other than the not-local one comes back as the error.
  */
 export async function createWithProfile(callers: Callers, params: SessionCreateParams, wide: boolean): Promise<Result<Created, unknown>> {
   const create = async (sent: SessionCreateParams, refused: string | null): Promise<Result<Created, unknown>> => {
-    const own = (wide || userChoice(sent.profile)) && callers.own !== null ? callers.own : null;
-    const answer = await settle((own ?? callers.webview).call<SessionCreateResult>("session.create", sent));
+    let own = (wide || userChoice(sent.profile)) && callers.own !== null ? callers.own : null;
+    let answer = await settle((own ?? callers.webview).call<SessionCreateResult>("session.create", sent));
+    // Another computer's sessions are the window's connection's to create, profile and all.
+    if (!answer.ok && own !== null && !wide && attachedElsewhere(answer.error)) {
+      own = null;
+      answer = await settle(callers.webview.call<SessionCreateResult>("session.create", sent));
+    }
     return answer.ok ? { ok: true, value: { created: answer.value, viaOwn: own !== null, refused } } : answer;
   };
   const first = await create(params, null);

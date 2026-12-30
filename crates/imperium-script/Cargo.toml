@@ -21,7 +21,9 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["process", "io-util", "time", "sync", "rt", "macros", "net"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# The memory watchdog (watchdog.rs): `proc_pid_rusage` (the physical footprint) and `kill`.
+# The memory watchdog (watchdog.rs): the physical footprint (`macos::footprint`, shared with the
+# unit poll) and `kill`.
+imperium-limits = { version = "0.2.0", path = "../imperium-limits" }
 libc = "0.2.191"
 
 [target.'cfg(windows)'.dependencies]

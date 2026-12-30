@@ -16,21 +16,16 @@ use super::{Method, SessionCreateResult};
 /// What a client says about itself in the handshake when it is the `imperium` command.
 pub const EVAL_CLIENT: &str = "imperium-cli";
 
-/// `session.eval_create`: starts an evaluation session. It works in an environment or folder
-/// like `session.create` and has the user's permission rules, grants, isolation tier and
-/// protected folders, but none of the user's models, memory, skills, hooks, MCP servers or
-/// project instructions: the root agent has the engine's own tools and the web tools (search
-/// answers with an error), and its model is `options.model`. The session is not remembered, so
-/// it does not continue after a restart. Its events follow on the connection like a session's
-/// from `session.create`; permission requests and questions are answered by the daemon.
-#[derive(Debug)]
-pub struct SessionEvalCreate;
-
-impl Method for SessionEvalCreate {
-    const NAME: &'static str = "session.eval_create";
-    type Params = SessionEvalCreateParams;
-    type Result = SessionCreateResult;
-}
+method!(
+    /// `session.eval_create`: starts an evaluation session. It works in an environment or folder
+    /// like `session.create` and has the user's permission rules, grants, isolation tier and
+    /// protected folders, but none of the user's models, memory, skills, hooks, MCP servers or
+    /// project instructions: the root agent has the engine's own tools and the web tools (search
+    /// answers with an error), and its model is `options.model`. The session is not remembered, so
+    /// it does not continue after a restart. Its events follow on the connection like a session's
+    /// from `session.create`; permission requests and questions are answered by the daemon.
+    pub SessionEvalCreate("session.eval_create"): SessionEvalCreateParams => SessionCreateResult
+);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionEvalCreateParams {
@@ -54,32 +49,22 @@ pub struct SessionEvalCreateParams {
     pub no_wall: bool,
 }
 
-/// `session.eval_result`: what an evaluation session's model calls, subagent answers and
-/// ceilings recorded so far.
-#[derive(Debug)]
-pub struct SessionEvalResult;
-
-impl Method for SessionEvalResult {
-    const NAME: &'static str = "session.eval_result";
-    type Params = SessionEvalResultParams;
-    type Result = EvalResult;
-}
+method!(
+    /// `session.eval_result`: what an evaluation session's model calls, subagent answers and
+    /// ceilings recorded so far.
+    pub SessionEvalResult("session.eval_result"): SessionEvalResultParams => EvalResult
+);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionEvalResultParams {
     pub session_id: String,
 }
 
-/// `session.prompt_preview`: the system prompt and tool schemas a run with these options would
-/// send first, from the same code that starts the session, with no model called.
-#[derive(Debug)]
-pub struct SessionPromptPreview;
-
-impl Method for SessionPromptPreview {
-    const NAME: &'static str = "session.prompt_preview";
-    type Params = SessionEvalCreateParams;
-    type Result = PromptPreview;
-}
+method!(
+    /// `session.prompt_preview`: the system prompt and tool schemas a run with these options would
+    /// send first, from the same code that starts the session, with no model called.
+    pub SessionPromptPreview("session.prompt_preview"): SessionEvalCreateParams => PromptPreview
+);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PromptPreview {

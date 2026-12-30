@@ -15,7 +15,7 @@ import { RpcFailure } from "./fake-daemon.ts";
 import { expect, test } from "./fixtures.ts";
 import { choose, openApp } from "./journeys/journey.ts";
 import { TOUR_STEPS } from "../src/tour/tourSteps.ts";
-import { CONFIG_SECTIONS, SECTION_PANES, SETTINGS_PAGES, paneOf } from "../src/settings/sections.ts";
+import { CONFIG_SECTIONS, PREFIX_PANES, SECTION_PANES, SETTINGS_PAGES, paneOf } from "../src/settings/sections.ts";
 
 test.use({ viewport: { width: 1440, height: 900 }, store: { layout: { environment: "env-demo", session: "s1" } } });
 
@@ -143,7 +143,7 @@ test("Discard closes without saving, and a clean Settings closes on Esc at once"
   await nav(settings).getByRole("button", { name: "Permissions" }).click();
   await settings.getByRole("textbox", { name: "Path to grant" }).fill("/work/shared");
   await settings.getByRole("button", { name: "Add path" }).click();
-  await expect(pane(settings, "Permissions and budgets Unsaved")).toBeVisible();
+  await expect(pane(settings, "Permissions Unsaved")).toBeVisible();
   await page.keyboard.press("Escape");
   await settings.getByRole("alertdialog", { name: "Save changes?" }).getByRole("button", { name: "Discard" }).click();
   await expect(settings).toHaveCount(0);
@@ -162,10 +162,10 @@ test("a budget edit survives a change of pane and is named in the question", asy
     (params): BudgetsResult => ({ settings: params as BudgetsResult["settings"], status: [] }),
   );
   const settings = await openSettings(page);
-  await nav(settings).getByRole("button", { name: /Permissions/ }).click();
+  await nav(settings).getByRole("button", { name: /^Budgets/ }).click();
   await settings.getByRole("spinbutton", { name: "Month resets on day" }).fill("15");
   await pane(settings, "Appearance").click();
-  await nav(settings).getByRole("button", { name: /Permissions/ }).click();
+  await nav(settings).getByRole("button", { name: /^Budgets/ }).click();
   await expect(settings.getByRole("spinbutton", { name: "Month resets on day" })).toHaveValue("15");
   await page.keyboard.press("Escape");
   await expect(settings.getByRole("alertdialog", { name: "Save changes?" })).toContainText("Budgets has changes that are not saved.");
@@ -243,10 +243,10 @@ test("Reset app settings asks first, and Undo brings the settings back", async (
 /** Opens Permissions and adds a path, so Permissions holds a draft. */
 async function permissionsDraft(page: Page): Promise<Locator> {
   const settings = await openSettings(page);
-  await pane(settings, "Permissions and budgets").click();
+  await pane(settings, "Permissions").click();
   await settings.getByRole("textbox", { name: "Path to grant" }).fill("/work/shared");
   await settings.getByRole("button", { name: "Add path" }).click();
-  await expect(pane(settings, "Permissions and budgets Unsaved")).toBeVisible();
+  await expect(pane(settings, "Permissions Unsaved")).toBeVisible();
   return settings;
 }
 
@@ -297,7 +297,7 @@ test("a draft and its Unsaved mark survive imperium-core going away, and closing
   daemon.drop();
   await expect(settings.getByText("Your unsaved changes are kept; save them once it is back.")).toBeVisible();
   await expect(settings.getByRole("list", { name: "Granted paths" })).toContainText("/work/shared");
-  await expect(pane(settings, "Permissions and budgets Unsaved")).toBeVisible();
+  await expect(pane(settings, "Permissions Unsaved")).toBeVisible();
   // Still guarded while away: closing asks, and Keep editing keeps the draft.
   await page.keyboard.press("Escape");
   await expect(question(settings)).toBeVisible();
@@ -315,7 +315,7 @@ test("a save that fails during Save and close keeps Settings open on that pane w
   await page.keyboard.press("Escape");
   await question(settings).getByRole("button", { name: "Save and close" }).click();
   await expect(settings).toBeVisible();
-  await expect(settings.getByRole("heading", { name: "Permissions and budgets", level: 2 })).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "Permissions", level: 2 })).toBeVisible();
   await expect(settings.getByRole("alert").filter({ hasText: "path must be absolute" })).toBeVisible();
   await expect(settings.getByRole("list", { name: "Granted paths" })).toContainText("/work/shared");
 });
@@ -325,9 +325,9 @@ test("a typed API port is a draft; a second click on the close button discards i
   daemon.on("api.get", () => status);
   daemon.on("api.set", (params) => (status = { ...status, ...(params as Partial<ApiStatus>) }));
   const settings = await openSettings(page);
-  await pane(settings, "Phone, servers and API").click();
+  await pane(settings, "Self-hosting").click();
   await settings.getByRole("spinbutton", { name: "API port" }).fill("11600");
-  await expect(pane(settings, "Phone, servers and API Unsaved")).toBeVisible();
+  await expect(pane(settings, "Self-hosting Unsaved")).toBeVisible();
   await settings.getByRole("button", { name: "Close settings" }).click();
   await expect(question(settings)).toContainText("API has changes that are not saved.");
   await settings.getByRole("button", { name: "Close settings" }).click();
@@ -369,6 +369,9 @@ const EVERY_PANE: ConfigEntry[] = [
   ...Object.keys(CONFIG_SECTIONS)
     .filter((id) => !ENTRIES.some((row) => paneOf(row) === `config:${id}`))
     .map((id) => {
+      // A runtime's section shows when the user set one of its keys.
+      const prefix = Object.entries(PREFIX_PANES).find(([, pane]) => pane === `config:${id}`)?.[0];
+      if (prefix) return entry(`${prefix}example_switch`, `Example switch for ${CONFIG_SECTIONS[id]}`, "bool", false, false, { source: "user" });
       const section = Object.entries(SECTION_PANES).find(([, pane]) => pane === `config:${id}`)?.[0] ?? id;
       return entry(`${section}.example_switch`, `Example switch for ${CONFIG_SECTIONS[id]}`, "bool", false, false);
     }),
@@ -422,4 +425,71 @@ test("Code mode is a choice on the Agents pane: a change is saved and a missing 
   await expect.poll(() => saved).toEqual([{ key: "harness.code_mode", value: "on" }]);
   await expect(settings.getByRole("combobox", { name: "Code mode", exact: true })).toContainText("On");
   await expect(settings.getByText(reason)).toBeVisible();
+});
+
+test("Notifications, Panels, Editor, Mods, Speech and Worktrees are entries of their own", async ({ page, daemon }) => {
+  daemon.config = EVERY_PANE;
+  const settings = await openSettings(page);
+  for (const label of ["Notifications", "Panels", "Editor", "Mods", "Speech", "Worktrees"]) {
+    await pane(settings, label).click();
+    await expect(settings.getByRole("heading", { name: label, level: 2 })).toBeVisible();
+    await expect(settings.locator(".settings-part:visible")).toHaveCount(1);
+  }
+});
+
+test("Models offers to open a runtime that is not installed", async ({ page, daemon }) => {
+  daemon.config = [entry("runtime.vllm.extra_args", "Extra vLLM arguments", "string", "", "")];
+  const settings = await openSettings(page);
+  await expect(pane(settings, "vLLM")).toHaveCount(0);
+  await pane(settings, "Models").click();
+  await settings.getByRole("button", { name: "Open vLLM settings" }).click();
+  await expect(settings.getByRole("heading", { name: "vLLM", level: 2 })).toBeVisible();
+  await expect(settings.getByText("vLLM is not installed.")).toBeVisible();
+});
+
+for (const width of [600, 400]) {
+  test(`at ${width} px the list of sections is used and closed by keyboard`, async ({ page, daemon }) => {
+    daemon.config = EVERY_PANE;
+    const settings = await openSettings(page);
+    await page.setViewportSize({ width, height: 800 });
+    await pane(settings, "General").focus();
+    await page.keyboard.press("End");
+    await expect(pane(settings, "Updates and about")).toBeFocused();
+    await expect(pane(settings, "Updates and about")).toBeInViewport();
+    await page.keyboard.press("Home");
+    await expect(pane(settings, "General")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(pane(settings, "Appearance")).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(pane(settings, "General")).toBeFocused();
+    await expectAccessible(page, `settings at ${width} px`);
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+  });
+}
+
+const channelEntry = () => entry("update.channel", "Update channel", "enum", "main", "main", { options: ["main", "experimental"] });
+
+test.describe("in a browser", () => {
+  test.use({ tauri: false });
+
+  test("without the desktop updater the daemon's update channel row shows, once", async ({ page, daemon }) => {
+    daemon.config = [channelEntry()];
+    const settings = await openSettings(page);
+    await pane(settings, "Updates and about").click();
+    await expect(settings.getByText("Updates are available in the desktop app.")).toBeVisible();
+    await expect(settings.getByRole("combobox", { name: "Update channel" })).toHaveCount(1);
+    await settings.getByRole("searchbox", { name: "Search settings" }).fill("update.channel");
+    await expect(settings.getByRole("combobox", { name: "Update channel" })).toHaveCount(1);
+  });
+});
+
+test("with the desktop updater its control stands alone for the update channel, on the page and in search", async ({ page, daemon }) => {
+  daemon.config = [channelEntry()];
+  const settings = await openSettings(page);
+  await pane(settings, "Updates and about").click();
+  await expect(settings.getByRole("button", { name: "Check for updates", exact: true })).toBeVisible();
+  await expect(settings.getByRole("combobox", { name: "Update channel" })).toHaveCount(1);
+  await settings.getByRole("searchbox", { name: "Search settings" }).fill("update.channel");
+  await expect(settings.getByRole("combobox", { name: "Update channel" })).toHaveCount(1);
 });

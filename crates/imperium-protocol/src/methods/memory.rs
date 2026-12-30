@@ -6,215 +6,198 @@ use ts_rs::TS;
 
 use super::*;
 
-/// Names one entry or `Memory.md`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MemoryHistoryTarget {
-    /// Absent for the global scope.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub environment_id: Option<String>,
-    pub name: String,
-}
+wire_default!(
+    /// Names one entry or `Memory.md`.
+    pub struct MemoryHistoryTarget {
+        /// Absent for the global scope.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub environment_id: Option<String>,
+        pub name: String,
+    }
+);
 
-/// `memory.history`: the changes of one entry, newest first.
-#[derive(Debug)]
-pub struct MemoryHistory;
+method!(
+    /// `memory.history`: the changes of one entry, newest first.
+    pub MemoryHistory("memory.history"): MemoryHistoryTarget => MemoryHistoryResult
+);
 
-impl Method for MemoryHistory {
-    const NAME: &'static str = "memory.history";
-    type Params = MemoryHistoryTarget;
-    type Result = MemoryHistoryResult;
-}
+wire_default!(
+    pub struct MemoryHistoryResult {
+        #[serde(default)]
+        pub changes: Vec<MemoryChange>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub warning: Option<String>,
+    }
+);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MemoryHistoryResult {
-    #[serde(default)]
-    pub changes: Vec<MemoryChange>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub warning: Option<String>,
-}
+wire_default!(
+    pub struct MemoryChange {
+        pub rev: String,
+        #[ts(type = "number")]
+        #[serde(default)]
+        pub at_ms: u64,
+        pub tool: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub session_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub agent_id: Option<String>,
+    }
+);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MemoryChange {
-    pub rev: String,
-    #[ts(type = "number")]
-    #[serde(default)]
-    pub at_ms: u64,
-    pub tool: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub agent_id: Option<String>,
-}
+method!(
+    /// `memory.show`: an entry as it was at a revision.
+    pub MemoryShow("memory.show"): MemoryShowParams => MemoryShowResult
+);
 
-/// `memory.show`: an entry as it was at a revision.
-#[derive(Debug)]
-pub struct MemoryShow;
+wire_default!(
+    pub struct MemoryShowParams {
+        pub target: MemoryHistoryTarget,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub rev: Option<String>,
+    }
+);
 
-impl Method for MemoryShow {
-    const NAME: &'static str = "memory.show";
-    type Params = MemoryShowParams;
-    type Result = MemoryShowResult;
-}
+wire_default!(
+    pub struct MemoryShowResult {
+        pub text: String,
+    }
+);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MemoryShowParams {
-    pub target: MemoryHistoryTarget,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub rev: Option<String>,
-}
+method!(
+    /// `memory.restore`: write an old revision back, as a new write.
+    pub MemoryRestore("memory.restore"): MemoryRestoreParams => Accepted
+);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MemoryShowResult {
-    pub text: String,
-}
+wire_default!(
+    pub struct MemoryRestoreParams {
+        pub target: MemoryHistoryTarget,
+        pub rev: String,
+    }
+);
 
-/// `memory.restore`: write an old revision back, as a new write.
-#[derive(Debug)]
-pub struct MemoryRestore;
+method!(
+    /// `memory.history_purge`: the user's own call: delete one entry's history.
+    pub MemoryHistoryPurge("memory.history_purge"): MemoryHistoryTarget => Accepted
+);
 
-impl Method for MemoryRestore {
-    const NAME: &'static str = "memory.restore";
-    type Params = MemoryRestoreParams;
-    type Result = Accepted;
-}
+method!(
+    /// `memory.forget`: the user's own call: delete a global entry and record it in the history
+    /// (protocol 0.132).
+    pub MemoryForget("memory.forget"): MemoryForgetParams => MemoryForgetResult
+);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MemoryRestoreParams {
-    pub target: MemoryHistoryTarget,
-    pub rev: String,
-}
+wire_default!(
+    pub struct MemoryForgetParams {
+        pub name: String,
+    }
+);
 
-/// `memory.history_purge`: the user's own call: delete one entry's history.
-#[derive(Debug)]
-pub struct MemoryHistoryPurge;
+wire_default!(
+    pub struct MemoryForgetResult {
+        /// False when no entry has that name.
+        pub forgotten: bool,
+        /// The history could not be written.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub warning: Option<String>,
+    }
+);
 
-impl Method for MemoryHistoryPurge {
-    const NAME: &'static str = "memory.history_purge";
-    type Params = MemoryHistoryTarget;
-    type Result = Accepted;
-}
+method!(
+    /// `memory.consolidate`: the user's own call: run memory consolidation now.
+    pub MemoryConsolidate("memory.consolidate"): MemoryConsolidateParams => MemoryConsolidateResult
+);
 
-/// `memory.consolidate`: the user's own call: run memory consolidation now.
-#[derive(Debug)]
-pub struct MemoryConsolidate;
+wire_default!(
+    pub struct MemoryConsolidateParams {}
+);
 
-impl Method for MemoryConsolidate {
-    const NAME: &'static str = "memory.consolidate";
-    type Params = MemoryConsolidateParams;
-    type Result = MemoryConsolidateResult;
-}
+wire_default!(
+    /// What a consolidation run did, by entry name.
+    pub struct MemoryConsolidateResult {
+        /// Model calls made.
+        #[serde(default)]
+        pub calls: u32,
+        #[serde(default)]
+        pub applied: Vec<String>,
+        #[serde(default)]
+        pub declined: Vec<String>,
+    }
+);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MemoryConsolidateParams {}
+method!(
+    /// `memory.overlay_list`: the user's own call: the memory changes waiting on a branch.
+    pub MemoryOverlayList("memory.overlay_list"): MemoryOverlayListParams => MemoryOverlayListResult
+);
 
-/// What a consolidation run did, by entry name.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MemoryConsolidateResult {
-    /// Model calls made.
-    #[serde(default)]
-    pub calls: u32,
-    #[serde(default)]
-    pub applied: Vec<String>,
-    #[serde(default)]
-    pub declined: Vec<String>,
-}
+wire_default!(
+    pub struct MemoryOverlayListParams {
+        pub session_id: String,
+    }
+);
 
-/// `memory.overlay_list`: the user's own call: the memory changes waiting on a branch.
-#[derive(Debug)]
-pub struct MemoryOverlayList;
+wire_default!(
+    pub struct MemoryOverlayListResult {
+        #[serde(default)]
+        pub changes: Vec<MemoryOverlayChange>,
+    }
+);
 
-impl Method for MemoryOverlayList {
-    const NAME: &'static str = "memory.overlay_list";
-    type Params = MemoryOverlayListParams;
-    type Result = MemoryOverlayListResult;
-}
+wire_default!(
+    /// One change waiting over the shared memory.
+    pub struct MemoryOverlayChange {
+        /// Names the change to `memory.overlay_apply` and `memory.overlay_drop`; opaque.
+        pub id: String,
+        /// A `Memory.md` section; a global entry otherwise.
+        #[serde(default)]
+        pub section: bool,
+        pub name: String,
+        /// The shared text when the branch first changed it; absent when there was none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub base: Option<String>,
+        /// The new text; absent is a forget.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub text: Option<String>,
+    }
+);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MemoryOverlayListParams {
-    pub session_id: String,
-}
+wire_default!(
+    /// Names one waiting change of a branch, or all of them.
+    pub struct MemoryOverlayTarget {
+        pub session_id: String,
+        /// Absent for every waiting change.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub id: Option<String>,
+    }
+);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MemoryOverlayListResult {
-    #[serde(default)]
-    pub changes: Vec<MemoryOverlayChange>,
-}
+method!(
+    /// `memory.overlay_apply`: the user's own call: write waiting changes to the shared memory.
+    pub MemoryOverlayApply("memory.overlay_apply"): MemoryOverlayTarget => MemoryOverlayApplyResult
+);
 
-/// One change waiting over the shared memory.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MemoryOverlayChange {
-    /// Names the change to `memory.overlay_apply` and `memory.overlay_drop`; opaque.
-    pub id: String,
-    /// A `Memory.md` section; a global entry otherwise.
-    #[serde(default)]
-    pub section: bool,
-    pub name: String,
-    /// The shared text when the branch first changed it; absent when there was none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub base: Option<String>,
-    /// The new text; absent is a forget.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub text: Option<String>,
-}
+wire_default!(
+    pub struct MemoryOverlayApplyResult {
+        #[serde(default)]
+        pub applied: Vec<String>,
+        /// The shared text changed since the branch read it: these still wait.
+        #[serde(default)]
+        pub conflicts: Vec<String>,
+    }
+);
 
-/// Names one waiting change of a branch, or all of them.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MemoryOverlayTarget {
-    pub session_id: String,
-    /// Absent for every waiting change.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub id: Option<String>,
-}
-
-/// `memory.overlay_apply`: the user's own call: write waiting changes to the shared memory.
-#[derive(Debug)]
-pub struct MemoryOverlayApply;
-
-impl Method for MemoryOverlayApply {
-    const NAME: &'static str = "memory.overlay_apply";
-    type Params = MemoryOverlayTarget;
-    type Result = MemoryOverlayApplyResult;
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MemoryOverlayApplyResult {
-    #[serde(default)]
-    pub applied: Vec<String>,
-    /// The shared text changed since the branch read it: these still wait.
-    #[serde(default)]
-    pub conflicts: Vec<String>,
-}
-
-/// `memory.overlay_drop`: the user's own call: discard waiting changes.
-#[derive(Debug)]
-pub struct MemoryOverlayDrop;
-
-impl Method for MemoryOverlayDrop {
-    const NAME: &'static str = "memory.overlay_drop";
-    type Params = MemoryOverlayTarget;
-    type Result = Accepted;
-}
+method!(
+    /// `memory.overlay_drop`: the user's own call: discard waiting changes.
+    pub MemoryOverlayDrop("memory.overlay_drop"): MemoryOverlayTarget => Accepted
+);
 
 #[cfg(test)]
 mod tests {

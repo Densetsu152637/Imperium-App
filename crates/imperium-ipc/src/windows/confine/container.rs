@@ -1,7 +1,9 @@
 //! The AppContainer profile and the ACL grant to its SID.
 
 use std::ffi::OsStr;
+use std::fs::File;
 use std::io;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 
 use windows_sys::Win32::Security::Authorization::{
@@ -14,12 +16,73 @@ use windows_sys::Win32::Security::Isolation::{
 };
 use windows_sys::Win32::Security::{
     ACL, DACL_SECURITY_INFORMATION, FreeSid, PSECURITY_DESCRIPTOR, PSID,
-    SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+    SUB_CONTAINERS_AND_OBJECTS_INHERIT, TOKEN_IMPERSONATE, TOKEN_QUERY,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath};
 
 use super::{LocalMemory, hresult, wide, win32};
+
+/// The file, in the user's local application data, that is locked while a profile is made. It is
+/// the one `imperium-script` locks around making and deleting profiles.
+const PROFILE_LOCK: &str = "imperium-appcontainer-profile.lock";
+
+/// Waits for the user's one lock on making and deleting profiles; it is released when the file
+/// is dropped, or with the process that holds it. Two of those calls at the same time, from any
+/// of the user's processes, can delete a profile that exists (`CreateAppContainerProfile` rolls
+/// back what it could not make), and its folder is then "file not found".
+fn profile_lock() -> io::Result<File> {
+    // The variable first, as `imperium-script` reads it. The confinement launcher runs with a
+    // cleared environment, so there the user's known folder is asked for.
+    let data = match std::env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty()) {
+        Some(value) => PathBuf::from(value),
+        None => known_local_app_data()?,
+    };
+    let path = data.join(PROFILE_LOCK);
+    let named =
+        |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", path.display()));
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(named)?;
+    file.lock().map_err(named)?;
+    Ok(file)
+}
+
+/// The current user's local application data folder, asked of Windows for this process's token,
+/// without the environment.
+fn known_local_app_data() -> io::Result<PathBuf> {
+    let mut token = std::ptr::null_mut();
+    // SAFETY: the pseudo handle of this process needs no closing; `token` is a valid out pointer.
+    let ok = unsafe {
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_QUERY | TOKEN_IMPERSONATE,
+            &mut token,
+        )
+    };
+    if ok == 0 {
+        return Err(super::os_error("OpenProcessToken"));
+    }
+    // SAFETY: OpenProcessToken succeeded, so the handle is new and owned by nothing else.
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    let mut path: *mut u16 = std::ptr::null_mut();
+    // SAFETY: the folder id is a constant, the token is open with the rights the call needs and
+    // `path` is a valid out pointer. The result is CoTaskMem memory, freed below.
+    let result = unsafe {
+        SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, token.as_raw_handle(), &mut path)
+    };
+    let found =
+        hresult(result, "SHGetKnownFolderPath").map(|()| PathBuf::from(read_wide_raw(path)));
+    // SAFETY: `path` was allocated by `SHGetKnownFolderPath` with CoTaskMemAlloc, or is null
+    // (which CoTaskMemFree accepts); it is freed whether or not the call succeeded.
+    unsafe { CoTaskMemFree(path.cast()) };
+    found
+}
 
 /// An AppContainer profile of the current user, with no capabilities: no network (loopback too),
 /// no home folder and no other user data, whatever the user's own access.
@@ -51,6 +114,8 @@ impl AppContainer {
             ));
         }
         let wide_name = wide(OsStr::new(name))?;
+        // Held until the profile's folder has been checked.
+        let _lock = profile_lock()?;
         let mut sid: PSID = std::ptr::null_mut();
         // SAFETY: `wide_name` is nul-terminated and outlives the call; the capability list is
         // empty (null with a count of 0); `sid` is a valid out pointer. On success the SID is
@@ -272,4 +337,20 @@ fn grant(container: &AppContainer, root: &Path) -> io::Result<()> {
         )
     };
     win32(status, "SetNamedSecurityInfoW")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A process with a cleared environment must lock the same file as one that has the variable.
+    #[test]
+    fn confine_the_known_local_app_data_folder_is_the_one_the_variable_names() {
+        let variable = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
+        let known = known_local_app_data().expect("the known folder");
+        assert!(
+            known.as_os_str().eq_ignore_ascii_case(&variable),
+            "{known:?} is not {variable:?}"
+        );
+    }
 }

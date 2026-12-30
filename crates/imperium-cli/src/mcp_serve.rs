@@ -28,8 +28,10 @@
 //! emperor (`profile`), which hands work to Aedile subagents; profiles without a turn entry
 //! (aedile, apparitor, quaestor) cannot be a root.
 //!
-//! The transport is newline-delimited JSON-RPC 2.0 (the MCP stdio transport), handled by hand:
-//! the harness needs only `initialize`, `ping`, `tools/list` and `tools/call`.
+//! The transport is newline-delimited JSON-RPC 2.0 (the MCP stdio transport), handled by hand,
+//! or, when the user asks with `--http`, the same messages over HTTP on this computer ([`http`]):
+//! the harness needs only `initialize`, `ping`, `tools/list`, `tools/call` and the
+//! `resources/*` requests ([`resources`]).
 //!
 //! Two things keep a long wait usable. A `tools/call` that carries a `_meta.progressToken` has
 //! the agent's reply streamed back while it waits, as `notifications/progress` for that token
@@ -49,8 +51,11 @@ use std::time::Duration;
 
 mod access;
 mod envelope;
+pub mod http;
+mod knowledge;
 mod models;
 mod profile;
+mod resources;
 mod schedules;
 mod workflows;
 mod workspace;
@@ -612,22 +617,8 @@ where
     .await
 }
 
-/// Like [`serve`], and when the daemon connection drops, connects again with `reconnect`
-/// (see [`Reconnect`]) instead of ending every call with an error.
-pub async fn serve_reconnecting<R, W>(
-    client: Client,
-    reconnect: Reconnect,
-    input: R,
-    output: W,
-) -> anyhow::Result<()>
-where
-    R: AsyncBufRead + Unpin,
-    W: AsyncWrite + Unpin + Send + 'static,
-{
-    serve_reconnecting_with(client, reconnect, ReconnectPolicy::default(), input, output).await
-}
-
-/// Like [`serve_reconnecting`], with its own limits on connecting again.
+/// Like [`serve`], and when the daemon connection drops, connects again with `reconnect` (see
+/// [`Reconnect`]) within the limits of `policy`, instead of ending every call with an error.
 pub async fn serve_reconnecting_with<R, W>(
     client: Client,
     reconnect: Reconnect,
@@ -716,6 +707,83 @@ where
     .await
 }
 
+/// One MCP client's session against the daemon: its connection, and the requests it has running.
+/// The stdio loop holds one; [`http`] holds one for each session id.
+struct Session {
+    hub: Hub,
+    pump: tokio::task::JoinHandle<()>,
+    running: JoinSet<()>,
+    /// The tool calls that may still be running, by request id, so a cancellation can stop one.
+    in_flight: HashMap<String, AbortHandle>,
+}
+
+impl Session {
+    fn start(
+        client: Client,
+        bridge: Option<Arc<Bridge>>,
+        reconnect: Option<Reconnect>,
+        policy: ReconnectPolicy,
+        options: HarnessOptions,
+    ) -> Session {
+        let (hub, pump) = Hub::start(client, bridge, reconnect, policy, options);
+        Session {
+            hub,
+            pump,
+            running: JoinSet::new(),
+            in_flight: HashMap::new(),
+        }
+    }
+
+    /// Handles one JSON-RPC message for both transports: a cancellation stops its call, anything
+    /// else runs as its own task, which sends progress and the reply, if there is one, to `out`.
+    fn dispatch(&mut self, message: Value, out: &mpsc::UnboundedSender<String>) {
+        while self.running.try_join_next().is_some() {}
+        if message.get("id").is_none() && message["method"] == "notifications/cancelled" {
+            // Only the harness's own calls are cancelled; the bridge's calls run to the end.
+            if self.hub.bridge.is_none()
+                && let Some(request) = message["params"].get("requestId")
+                && let Some(task) = self.in_flight.remove(&request.to_string())
+            {
+                // Dropping the call drops its follower, so no progress or result goes out.
+                task.abort();
+            }
+            return;
+        }
+        let key = message.get("id").map(Value::to_string);
+        let calls_a_tool = message["method"] == "tools/call";
+        let hub = self.hub.clone();
+        let out = out.clone();
+        let task = self.running.spawn(async move {
+            if let Some(reply) = handle(&hub, message, &out).await {
+                let _ = out.send(reply.to_string());
+            }
+        });
+        if let (Some(key), true) = (key, calls_a_tool) {
+            self.in_flight.retain(|_, task| !task.is_finished());
+            self.in_flight.insert(key, task);
+        }
+    }
+
+    /// Whether a request of this session is still running.
+    fn busy(&mut self) -> bool {
+        while self.running.try_join_next().is_some() {}
+        !self.running.is_empty()
+    }
+
+    /// Ends the session: its calls stop, its bridge is closed, the tasks its client never ended
+    /// are ended for it and its daemon connection goes.
+    async fn close(mut self) {
+        self.running.abort_all();
+        while self.running.join_next().await.is_some() {}
+        if let Some(bridge) = &self.hub.bridge {
+            bridge.close(&self.hub).await;
+        }
+        // The client has gone: a task it never ended is ended for it.
+        end_abandoned_tasks(&self.hub).await;
+        self.pump.abort();
+    }
+}
+
 async fn serve_with<R, W>(
     client: Client,
     input: R,
@@ -729,7 +797,7 @@ where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin + Send + 'static,
 {
-    let (hub, pump) = Hub::start(client, bridge, reconnect, policy, options);
+    let mut session = Session::start(client, bridge, reconnect, policy, options);
     let (out, mut replies) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
         let mut output = output;
@@ -744,9 +812,6 @@ where
     });
 
     let mut input = input;
-    let mut running = JoinSet::new();
-    // The calls that may still be running, by request id, so a cancellation can stop one.
-    let mut in_flight: HashMap<String, AbortHandle> = HashMap::new();
     let mut buffer: Vec<u8> = Vec::new();
     loop {
         buffer.clear();
@@ -787,41 +852,11 @@ where
                 continue;
             }
         };
-        if message.get("id").is_none() && message["method"] == "notifications/cancelled" {
-            // Only the harness's own calls are cancelled; the bridge's calls run to the end.
-            if hub.bridge.is_none()
-                && let Some(request) = message["params"].get("requestId")
-                && let Some(task) = in_flight.remove(&request.to_string())
-            {
-                // Dropping the call drops its follower, so no progress or result goes out.
-                task.abort();
-            }
-            continue;
-        }
-        let key = message.get("id").map(Value::to_string);
-        let calls_a_tool = message["method"] == "tools/call";
-        let hub = hub.clone();
-        let out = out.clone();
-        let task = running.spawn(async move {
-            if let Some(reply) = handle(&hub, message, &out).await {
-                let _ = out.send(reply.to_string());
-            }
-        });
-        if let (Some(key), true) = (key, calls_a_tool) {
-            in_flight.retain(|_, task| !task.is_finished());
-            in_flight.insert(key, task);
-        }
+        session.dispatch(message, &out);
     }
-    running.abort_all();
-    while running.join_next().await.is_some() {}
-    if let Some(bridge) = &hub.bridge {
-        bridge.close(&hub).await;
-    }
-    // The client has gone: a task it never ended is ended for it.
-    end_abandoned_tasks(&hub).await;
+    session.close().await;
     drop(out);
     let _ = writer.await;
-    pump.abort();
     Ok(())
 }
 
@@ -862,6 +897,12 @@ async fn handle(hub: &Hub, message: Value, out: &mpsc::UnboundedSender<String>) 
             Some(bridge) => bridge.call(hub, &params).await,
             None => call_tool(hub, &params, out).await,
         },
+        "resources/list" | "resources/templates/list" | "resources/read" => {
+            match resources::handle(hub, method, &params).await {
+                Ok(result) => result,
+                Err((code, message)) => return Some(error_reply(id, code, &message)),
+            }
+        }
         other => {
             return Some(error_reply(
                 id,
@@ -880,17 +921,18 @@ fn initialize(params: &Value, bridge: Option<&Bridge>) -> Value {
         .find(|version| **version == asked)
         .copied()
         .unwrap_or(SUPPORTED[0]);
+    let capabilities = json!({"tools": {}, "resources": {}});
     if let Some(bridge) = bridge {
         return json!({
             "protocolVersion": version,
-            "capabilities": {"tools": {}},
+            "capabilities": capabilities,
             "serverInfo": {"name": "imperium", "version": env!("CARGO_PKG_VERSION")},
             "instructions": bridge.instructions(),
         });
     }
     json!({
         "protocolVersion": version,
-        "capabilities": {"tools": {}},
+        "capabilities": capabilities,
         "serverInfo": {"name": "imperium", "version": env!("CARGO_PKG_VERSION")},
         "instructions": "Drives the running Imperium daemon. Start a session in an environment \
             with start_session (an environment it makes for a project_dir, or that \
@@ -971,6 +1013,9 @@ async fn run_tool(
                 return result;
             }
             if let Some(result) = schedules::run(hub, other, args).await {
+                return result;
+            }
+            if let Some(result) = knowledge::run(hub, other, args).await {
                 return result;
             }
             match workspace::run(hub, other, args).await {
@@ -2331,6 +2376,7 @@ fn tools() -> Vec<Value> {
     .chain(workspace::tools())
     .chain(schedules::tools())
     .chain(workflows::tools())
+    .chain(knowledge::tools())
     .collect()
 }
 
@@ -2418,6 +2464,8 @@ mod tests {
             "wait_for_workflow",
             "stop_workflow",
             "resume_workflow",
+            "list_knowledge_agents",
+            "ask_agent",
         ];
         let mut sorted = names.clone();
         sorted.sort();
@@ -2745,6 +2793,12 @@ mod tests {
         assert!(!repeatable("session.send"));
         assert!(!repeatable("session.respond"));
         assert!(!repeatable("session.control"));
+    }
+
+    /// A question is a model call that costs money: a dropped connection must not send it again.
+    #[test]
+    fn a_reconnect_never_sends_a_question_twice() {
+        assert!(!repeatable("session.agent_ask"));
     }
 
     #[test]

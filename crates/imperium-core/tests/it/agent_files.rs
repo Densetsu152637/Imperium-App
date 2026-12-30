@@ -5,14 +5,11 @@
 //! save or delete.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use imperium_core::{Connection, DaemonState};
 use imperium_protocol::jsonrpc::{Outcome, Response, codes};
 use serde_json::{Value, json};
-
-/// The tests switch one process-wide flag, so they run one at a time.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -73,9 +70,6 @@ fn project(environment: &str, folder: &str, file: &str) -> Value {
 
 #[test]
 fn agent_files_are_listed_checked_saved_and_deleted() {
-    let _one = ONE_AT_A_TIME
-        .lock()
-        .unwrap_or_else(|held| held.into_inner());
     let home = tempfile::tempdir().unwrap();
     let repo = tempfile::tempdir().unwrap();
     let state = daemon(home.path(), "");
@@ -101,7 +95,7 @@ fn agent_files_are_listed_checked_saved_and_deleted() {
     assert!(agents.join("old.md").is_file());
     std::fs::remove_file(agents.join("old.md")).unwrap();
 
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = connect(&state);
 
     // Create: validation problems are returned and nothing is written.
@@ -265,6 +259,16 @@ fn agent_files_are_listed_checked_saved_and_deleted() {
             repo.path().display().to_string()
         ),
     );
+    // The switch is each daemon's own: the first daemon's does not reach this one.
+    assert_eq!(
+        call(
+            &mut connect(&trusted),
+            "agent_files.delete",
+            user("reviewer.md")
+        ),
+        Err(codes::FORBIDDEN)
+    );
+    trusted.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = connect(&trusted);
     let environment = call(
         &mut connection,
@@ -296,7 +300,6 @@ fn agent_files_are_listed_checked_saved_and_deleted() {
     .unwrap();
     assert_eq!(removed["removed"], true);
     assert!(!repo.path().join(".imperium/agents/helper.md").exists());
-    imperium_core::treat_every_caller_as_the_user_for_tests(false);
 }
 
 /// A repository can point an agents folder or a file anywhere on the machine: nothing is
@@ -304,15 +307,12 @@ fn agent_files_are_listed_checked_saved_and_deleted() {
 #[cfg(unix)]
 #[test]
 fn nothing_is_written_or_removed_through_a_symbolic_link() {
-    let _one = ONE_AT_A_TIME
-        .lock()
-        .unwrap_or_else(|held| held.into_inner());
     use std::os::unix::fs::symlink;
     let home = tempfile::tempdir().unwrap();
     let repo = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     let state = daemon(home.path(), "");
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = connect(&state);
     let environment = call(
         &mut connection,
@@ -349,7 +349,6 @@ fn nothing_is_written_or_removed_through_a_symbolic_link() {
     .unwrap();
     assert_eq!(listed["files"], json!([]));
     assert!(!listed["problems"].as_array().unwrap().is_empty());
-    imperium_core::treat_every_caller_as_the_user_for_tests(false);
 }
 
 /// A link planted where the save used to put its temporary file is not written through.
@@ -357,9 +356,6 @@ fn nothing_is_written_or_removed_through_a_symbolic_link() {
 #[test]
 fn a_planted_temporary_file_link_is_not_written_through() {
     use std::os::unix::fs::symlink;
-    let _one = ONE_AT_A_TIME
-        .lock()
-        .unwrap_or_else(|held| held.into_inner());
     let home = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     let state = daemon(home.path(), "");
@@ -368,7 +364,7 @@ fn a_planted_temporary_file_link_is_not_written_through() {
     let victim = outside.path().join("victim");
     write(&victim, "untouched");
     symlink(&victim, agents.join("x.md.saving")).unwrap();
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = connect(&state);
     let saved = save(&mut connection, user("x.md"), REVIEWER, true);
     assert_eq!(saved["saved"], true, "{saved}");
@@ -377,18 +373,14 @@ fn a_planted_temporary_file_link_is_not_written_through() {
         std::fs::read_to_string(agents.join("x.md")).unwrap(),
         REVIEWER
     );
-    imperium_core::treat_every_caller_as_the_user_for_tests(false);
 }
 
 /// A name Windows treats as a device is refused, on every platform.
 #[test]
 fn windows_device_names_are_not_written() {
-    let _one = ONE_AT_A_TIME
-        .lock()
-        .unwrap_or_else(|held| held.into_inner());
     let home = tempfile::tempdir().unwrap();
     let state = daemon(home.path(), "");
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = connect(&state);
     for bad in ["con.md", "NUL.md", "com1.md", "a./b.md"] {
         assert_eq!(
@@ -401,5 +393,42 @@ fn windows_device_names_are_not_written() {
             "{bad}"
         );
     }
-    imperium_core::treat_every_caller_as_the_user_for_tests(false);
+}
+
+/// Tests share a process under plain `cargo test`: the switch that makes a caller the user is one
+/// daemon's alone, so switching it in one test leaves another test's strangers refused.
+#[test]
+fn switching_one_daemons_callers_to_the_user_leaves_another_daemons_refused() {
+    let (switched, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let users = daemon(switched.path(), "");
+    let strangers = daemon(other.path(), "");
+    let save = json!({"target": user("reviewer.md"), "text": REVIEWER, "create": true});
+
+    users.treat_every_caller_as_the_user_for_tests(true);
+    let saved = call(&mut connect(&users), "agent_files.save", save.clone()).unwrap();
+    assert_eq!(saved["saved"], true, "{saved}");
+    assert_eq!(
+        call(&mut connect(&strangers), "agent_files.save", save),
+        Err(codes::FORBIDDEN)
+    );
+    assert!(!strangers.config_dir().join("agents/reviewer.md").exists());
+}
+
+/// The switch that makes a caller count as the user's own process is one daemon's: these tests
+/// share a program with others under plain `cargo test`, where it must not reach their daemons.
+#[test]
+fn the_user_switch_of_one_daemon_does_not_reach_another() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let switched = daemon(first.path(), "");
+    let untouched = daemon(second.path(), "");
+    switched.treat_every_caller_as_the_user_for_tests(true);
+    let save = json!({"target": user("reviewer.md"), "text": REVIEWER, "create": true});
+    assert_eq!(
+        call(&mut connect(&untouched), "agent_files.save", save.clone()),
+        Err(codes::FORBIDDEN)
+    );
+    assert!(!untouched.config_dir().join("agents/reviewer.md").exists());
+    let saved = call(&mut connect(&switched), "agent_files.save", save).unwrap();
+    assert_eq!(saved["saved"], true, "{saved}");
 }

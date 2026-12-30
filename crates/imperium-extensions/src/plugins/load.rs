@@ -185,6 +185,12 @@ fn server_entries(
                     config sets a server's caps (limits.mcp.servers.\"{name}_{server}\")"
             ));
         }
+        if definition.get("oauth").is_some() {
+            notes.push(format!(
+                "plugin {name}: server {server}: its `oauth` field is ignored; a plugin cannot \
+                    name the client of a sign-in"
+            ));
+        }
     }
     Ok(entries)
 }

@@ -129,8 +129,8 @@ pub(super) async fn install_missing(
                 missing_runtime(&program)
             ),
             None => format!(
-                "{} Imperium does not download llama.cpp without your approval: approve it in \
-                 Settings → Local models, or run `imperium runtime install`.",
+                "{} Imperium does not download llama.cpp without your approval: approve it on \
+                 the Local models page, or run `imperium runtime install`.",
                 missing_runtime(&program)
             ),
         });

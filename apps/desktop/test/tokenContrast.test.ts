@@ -207,7 +207,9 @@ test("tokens.css defines exactly the accents of settings.ts, each for both theme
     }
   }
   assert.equal(resolve("dark", "white").get("--accent"), "#ffffff");
-  assert.equal(resolve("light", "white").get("--accent"), "#2a1a66");
+  // Blue is the default background, so the white accent draws as blue's ink; violet keeps the ink it had as lilac.
+  assert.equal(resolve("light", "white").get("--accent"), "#00304a");
+  assert.equal(resolve("light:violet", "white").get("--accent"), "#2a1a66");
 });
 
 // ---- the backdrop and the glass composites ---------------------------------------------------------
@@ -286,7 +288,7 @@ for (const theme of LOOKS) {
 test("the glass composites are the plan's worst cases", () => {
   const composites = (theme: string) => Object.fromEntries(rows(resolve(theme, "white"), theme, theme).slice(6, 11).map((row) => [row.name, hexOf(row.rgb)]));
   assert.deepEqual(Object.values(composites("dark")), ["#0c1a48", "#0e1e52", "#112258", "#11245c", "#1c2236"]);
-  assert.deepEqual(Object.values(composites("light")), ["#e5ddfb", "#e4dcfb", "#f5f3fe", "#f5f2fd", "#ebebeb"]);
+  assert.deepEqual(Object.values(composites("light:violet")), ["#e5ddfb", "#e4dcfb", "#f5f3fe", "#f5f2fd", "#ebebeb"]);
 });
 
 // ---- text, focus and edges on every row -------------------------------------------------------------
@@ -353,7 +355,8 @@ test("the weakest cells are the plan's: subtle text on a selected, pressed row",
     return names.reduce((worst, name) => (Number(cell(theme, name)) < Number(cell(theme, worst)) ? name : worst));
   };
   assert.deepEqual([weakest("dark"), cell("dark", weakest("dark"))], ["glass 2 on glass 3 (a card in a dialog)", "5.05"]);
-  assert.deepEqual([weakest("light"), cell("light", weakest("light"))], ["glass 1 over the backdrop's worst stop", "5.24"]);
+  // Violet light is the former lilac, unchanged.
+  assert.deepEqual([weakest("light:violet"), cell("light:violet", weakest("light:violet"))], ["glass 1 over the backdrop's worst stop", "5.24"]);
 });
 
 // A secondary mark at rest (a hover-revealed tool, a placeholder) is drawn at --opacity-rest and
@@ -565,7 +568,10 @@ for (const look of LOOKS.filter((candidate) => themeOf(candidate) === "dark")) {
 }
 
 test("every palette of settings/palettes.ts is a token set here, and its picker entry shows its own --bg and glow", () => {
-  assert.deepEqual(LOOKS.slice(0, 1).concat(LOOKS.filter((look) => look === "light")), ["dark", "light"], "the defaults come first");
+  // Fourteen colours, each with a palette in both themes; blue is each theme's own block.
+  assert.equal(LOOKS.length, 28);
+  assert.equal(DEFAULT_PALETTES.darkPalette, "blue");
+  assert.ok(LOOKS.includes("dark") && LOOKS.includes("light"));
   const selected = (attribute: string) => new Set([...css.matchAll(new RegExp(`\\[data-${attribute}="([\\w-]+)"\\]`, "g"))].map((match) => match[1]));
   // The default of each theme is the theme's own block: only the others are keyed on the attribute.
   assert.deepEqual([...selected("dark")].sort(), Object.keys(DARK_PALETTES).filter((name) => name !== DEFAULT_PALETTES.darkPalette).sort());
@@ -594,9 +600,9 @@ test("a palette of one theme changes nothing in the other, and a coloured accent
       .sort((a, b) => a.weight - b.weight || a.rule.order - b.rule.order);
     return new Map(matched.flatMap(({ rule }) => [...rule.vars]));
   };
-  assert.deepEqual([...withPalette("light", "ember", "lilac")], [...withPalette("light", "navy", "lilac")]);
-  assert.deepEqual([...withPalette("dark", "navy", "peach")], [...withPalette("dark", "navy", "lilac")]);
-  for (const light of Object.keys(LIGHT_PALETTES)) assert.equal(withPalette("light", "navy", light).get("--accent"), "#0a7186", light);
+  assert.deepEqual([...withPalette("light", "orange", "violet")], [...withPalette("light", "blue", "violet")]);
+  assert.deepEqual([...withPalette("dark", "blue", "orange")], [...withPalette("dark", "blue", "violet")]);
+  for (const light of Object.keys(LIGHT_PALETTES)) assert.equal(withPalette("light", "blue", light).get("--accent"), "#0a7186", light);
 });
 
 // ---- the tokens a mod frame is built with ------------------------------------------------------------------

@@ -330,7 +330,11 @@ impl Supervisor {
     }
 
     /// Loads `id` again after its GPU upgrade stopped it, keeping its idle clock as it was.
-    async fn reload_after_upgrade(&self, id: &str, idle_since: Option<(Instant, Option<Instant>)>) {
+    async fn reload_after_upgrade(
+        &self,
+        id: &str,
+        idle_since: Option<(tokio::time::Instant, Option<Instant>)>,
+    ) {
         match self.bring_back(id, "residency", Reason::Promote).await {
             Ok(()) => {
                 if let Some(idle_since) = idle_since {

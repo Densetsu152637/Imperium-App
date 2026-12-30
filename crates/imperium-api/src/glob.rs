@@ -22,6 +22,23 @@
 //! They also choose whether case counts (`fold` ignores it). The time taken is bounded by the
 //! pattern's length times the path's.
 
+/// `pattern` with `{a,b}` alternatives expanded into separate patterns, the first group first.
+/// Groups do not nest, and from a `{` with no `}` after it the pattern stays as it is.
+#[must_use]
+pub fn expand_braces(pattern: &str) -> Vec<String> {
+    let Some(open) = pattern.find('{') else {
+        return vec![pattern.to_string()];
+    };
+    let Some(close) = pattern[open..].find('}').map(|at| open + at) else {
+        return vec![pattern.to_string()];
+    };
+    let (head, tail) = (&pattern[..open], &pattern[close + 1..]);
+    pattern[open + 1..close]
+        .split(',')
+        .flat_map(|choice| expand_braces(&format!("{head}{choice}{tail}")))
+        .collect()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reach {
     Exact,
@@ -167,5 +184,18 @@ mod tests {
         let path = "a/".repeat(200) + "y";
         assert!(!exact(&pattern, &path, false));
         assert!(!wide(&pattern, &path, false));
+    }
+
+    #[test]
+    fn braces_expand_into_alternatives_in_order() {
+        assert_eq!(expand_braces("*.{ts,tsx}"), ["*.ts", "*.tsx"]);
+        assert_eq!(expand_braces("{a,b}/{c,d}"), ["a/c", "a/d", "b/c", "b/d"]);
+        assert_eq!(expand_braces("src/*.{rs,toml}"), ["src/*.rs", "src/*.toml"]);
+        assert_eq!(expand_braces("plain"), ["plain"]);
+        assert_eq!(expand_braces("a{b"), ["a{b"]);
+        assert_eq!(expand_braces("a}{b"), ["a}{b"]);
+        assert_eq!(expand_braces("x{,y}"), ["x", "xy"]);
+        // Not nested: the first `}` closes the group.
+        assert_eq!(expand_braces("{a,{b,c}}"), ["a}", "b", "c}"]);
     }
 }

@@ -20,11 +20,22 @@ import { Tooltip } from "../components/Tooltip";
 import { type DaemonClient, browserAddress, clickFraction, keyAction, shownTab, type SessionState } from "@imperium/client";
 import { withAttachedDaemon } from "../daemon/userCall";
 import { actInBrowser, clearBrowsingData, controlBrowser, optOutOfCookies, watchPane } from "../sessions/browserTakeover";
+import { CookieImportDialog } from "./CookieImportDialog";
 
 /** How long typed characters are gathered before they are sent as one action. */
 const TYPE_DELAY_MS = 200;
 
 const message = (failure: unknown): string => (failure instanceof Error ? failure.message : String(failure));
+
+/** The host of a web page's address, to start an import from; empty for anything else. */
+const siteOf = (url: string | undefined): string => {
+  try {
+    const parsed = new URL(url ?? "");
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.hostname : "";
+  } catch {
+    return "";
+  }
+};
 
 /** The app's own command bridge; outside the desktop app (a plain browser) there is none. */
 const appInvoke = (command: string, args: Record<string, unknown>): Promise<unknown> =>
@@ -67,6 +78,8 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
   const [cookies, setCookies] = useState<{ session: string; shared: boolean; sites: string[] } | null>(null);
   // The menu's buttons exist only while it is open: a closed disclosure holds nothing the panel has to fit.
   const [cookiesOpen, setCookiesOpen] = useState(false);
+  // The session whose import dialog is open.
+  const [importing, setImporting] = useState<string | null>(null);
   const noteCookies = useCallback((id: string, page?: { shared_cookies?: boolean; cookie_sites?: string[] } | null) => {
     if (page) setCookies({ session: id, shared: !!page.shared_cookies, sites: page.cookie_sites ?? [] });
   }, []);
@@ -254,6 +267,15 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
   return (
     <div className="browser">
       {confirmDialog}
+      {canControl && sessionId && importing === sessionId && (
+        <CookieImportDialog
+          sessionId={sessionId}
+          invoke={appInvoke}
+          site={siteOf(view?.url)}
+          onImported={() => setCookies(null)}
+          onClose={() => setImporting(null)}
+        />
+      )}
       <div className="browser-bar">
         {driving ? (
           <>
@@ -301,6 +323,9 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
                     ))}
                   </ul>
                 )}
+                <button className="ghost small" onClick={() => setImporting(sessionId)}>
+                  Import from another browser…
+                </button>
                 <button
                   className="ghost small"
                   onClick={() => void optOutOfCookies(appInvoke, sessionId).then(() => setCookies(null), (failure) => setError(message(failure)))}

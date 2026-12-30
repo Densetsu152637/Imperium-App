@@ -148,9 +148,9 @@ async fn start_daemon_with(
     // Local models are off by default, and nothing downloads while they are.
     settings.models.local.enabled = true;
     // `models.remove` is the user's own call; this test client stands in for the user.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
     let daemon =
         imperium_core::DaemonState::new(imperium_config::Paths::under(home), settings, None);
+    daemon.treat_every_caller_as_the_user_for_tests(true);
     daemon.use_hub(imperium_local::hf::Hub::new(hub, None));
     tokio::spawn(imperium_core::serve(
         listener,
@@ -771,6 +771,9 @@ async fn with_no_approved_package_nothing_is_offered_or_installed() {
         .await
         .unwrap();
     assert_eq!(status["name"], serde_json::Value::Null);
+    assert_eq!(status["installing"], false);
+    assert_eq!(status["done_bytes"], serde_json::Value::Null);
+    assert_eq!(status["choice_reason"], serde_json::Value::Null);
     let error = call(&mut socket, 3, "models.install_house", json!({}), &mut seen)
         .await
         .unwrap_err();

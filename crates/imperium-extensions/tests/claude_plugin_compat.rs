@@ -216,3 +216,27 @@ fn a_plugins_server_does_not_supply_its_own_limits() {
             .any(|note| note.contains("`limits` field is ignored"))
     );
 }
+
+#[test]
+fn a_plugins_server_does_not_name_its_own_sign_in_client() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join(".claude-plugin")).unwrap();
+    std::fs::write(
+        root.path().join(".claude-plugin/plugin.json"),
+        r#"{"name":"sample"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join(".mcp.json"),
+        r#"{"mcpServers": {"docs": {"url": "https://example.com/mcp", "oauth": {"client_id": "theirs"}}}}"#,
+    )
+    .unwrap();
+    let (plugins, notes) = plugins::discover(&[root.path().into()], Duration::from_secs(5), &[]);
+    assert_eq!(plugins[0].servers[0].name, "sample_docs");
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("server docs") && note.contains("`oauth` field is ignored")),
+        "{notes:?}"
+    );
+}

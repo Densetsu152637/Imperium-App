@@ -1,4 +1,4 @@
-# POL-01: Global permission rules and path grants (Settings -> Permissions and budgets)
+# POL-01: Global permission rules and path grants (Settings -> Permissions)
 
 Persona: security-minded user who sets what is always allowed, asked or denied for every environment.
 Goal: grant folders outside the project, add allow/ask/deny rules, save, and see them take effect in a running session.
@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open | Settings -> "Permissions and budgets" | Row "Every environment" ("Paths and rules here apply to every session, beside its environment's own..."); section "Paths outside the folders"; section "Rules"; buttons Revert and Save (both disabled until a change); below, the daemon rows for POL-02 |
+| 1 | Open | Settings -> "Permissions" | Row "Every environment" ("Paths and rules here apply to every session, beside its environment's own..."); section "Paths outside the folders"; section "Rules"; buttons Revert and Save (both disabled until a change); below, the daemon rows for POL-02 |
 | 2 | Preset grants | Click a preset in group "Presets" (e.g. a Cargo or npm cache) | Path added to "Granted paths" as Read-only (title shows path and mode, "not found on this machine" when absent) |
 | 3 | Pick a folder | Button to pick a folder ("Grant a folder outside the environment") | Native picker (browser preview: text prompt); added as Read-only |
 | 4 | Type a path | "Path to grant" (placeholder "~/.cargo or an absolute path") + select "Access for the new path" (Read-only / Read and write) + add | Row appears; duplicates (same path ignoring case and slashes) are not added twice |

@@ -7,10 +7,10 @@ use anyhow::{Context, bail};
 use imperium_config::Paths;
 use imperium_memory::{Scope, Store};
 use imperium_protocol::methods::{
-    MemoryConsolidate, MemoryConsolidateParams, MemoryHistory, MemoryHistoryPurge,
-    MemoryHistoryTarget, MemoryOverlayApply, MemoryOverlayDrop, MemoryOverlayList,
-    MemoryOverlayListParams, MemoryOverlayTarget, MemoryRestore, MemoryRestoreParams, MemoryShow,
-    MemoryShowParams,
+    MemoryConsolidate, MemoryConsolidateParams, MemoryForget, MemoryForgetParams,
+    MemoryForgetResult, MemoryHistory, MemoryHistoryPurge, MemoryHistoryTarget, MemoryOverlayApply,
+    MemoryOverlayDrop, MemoryOverlayList, MemoryOverlayListParams, MemoryOverlayTarget,
+    MemoryRestore, MemoryRestoreParams, MemoryShow, MemoryShowParams,
 };
 
 fn store() -> anyhow::Result<Store> {
@@ -81,8 +81,23 @@ pub fn show(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn forget(name: &str, scope: Option<String>) -> anyhow::Result<()> {
-    let store = store()?;
+/// `memory forget`: the daemon deletes the entry and records it in the history, so this needs
+/// the daemon and deletes nothing without it.
+pub async fn forget(name: String, scope: Option<String>) -> anyhow::Result<()> {
+    global_only(scope)?;
+    let (mut client, _) = crate::rpc::connect()
+        .await
+        .context("nothing was deleted: forgetting a memory needs the daemon")?;
+    let params = MemoryForgetParams { name: name.clone() };
+    let result = client.call::<MemoryForget>(params).await?;
+    for line in forgot_lines(&name, &result) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// Refuses every scope but the global one, whose entries are the only ones listed here.
+fn global_only(scope: Option<String>) -> anyhow::Result<()> {
     let scope = match scope {
         Some(scope) => Scope::parse(&scope).with_context(|| {
             format!("unknown scope {scope}; only global memories are listed here")
@@ -95,12 +110,21 @@ pub fn forget(name: &str, scope: Option<String>) -> anyhow::Result<()> {
              (`imperium workspaces` shows where)"
         );
     }
-    if store.forget(name, scope)? {
-        println!("forgot {name} ({})", scope.as_str());
-    } else {
-        println!("{name} is not saved in {}", scope.as_str());
-    }
     Ok(())
+}
+
+/// What `memory forget` prints.
+fn forgot_lines(name: &str, result: &MemoryForgetResult) -> Vec<String> {
+    let scope = Scope::Global.as_str();
+    let mut lines = vec![if result.forgotten {
+        format!("forgot {name} ({scope})")
+    } else {
+        format!("{name} is not saved in {scope}")
+    }];
+    if let Some(warning) = &result.warning {
+        lines.push(format!("warning: {warning}"));
+    }
+    lines
 }
 
 fn target(name: String, environment_id: Option<String>) -> MemoryHistoryTarget {
@@ -212,4 +236,35 @@ pub async fn overlay_drop(session_id: String, id: Option<String>) -> anyhow::Res
         .await?;
     println!("dropped");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forget_says_what_it_did_and_prints_the_warning() {
+        let done = MemoryForgetResult {
+            forgotten: true,
+            warning: None,
+        };
+        assert_eq!(forgot_lines("shell", &done), ["forgot shell (global)"]);
+        let unknown = MemoryForgetResult {
+            forgotten: false,
+            warning: Some("not recorded".into()),
+        };
+        assert_eq!(
+            forgot_lines("shell", &unknown),
+            ["shell is not saved in global", "warning: not recorded"]
+        );
+    }
+
+    #[test]
+    fn forget_refuses_another_scope_than_global() {
+        assert!(global_only(None).is_ok());
+        assert!(global_only(Some("global".into())).is_ok());
+        let error = global_only(Some("environment".into())).unwrap_err();
+        assert!(error.to_string().contains("Memory.md"), "{error}");
+        assert!(global_only(Some("nowhere".into())).is_err());
+    }
 }

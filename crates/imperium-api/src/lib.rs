@@ -19,6 +19,7 @@ pub mod markdown;
 mod permissions;
 mod pricing;
 pub mod secrets;
+pub mod sync;
 mod template_effort;
 pub mod time;
 mod tools;

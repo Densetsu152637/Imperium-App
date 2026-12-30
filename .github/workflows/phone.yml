@@ -49,7 +49,7 @@ jobs:
   android-build:
     name: Android debug APK
     runs-on: ubuntu-latest
-    if: ${{ !startsWith(github.base_ref, 'release/') }}
+    if: ${{ (vars.IMPERIUM_PHONE_TESTS == 'owner-enabled' || (github.event_name == 'workflow_dispatch' && inputs.dry_run)) && !startsWith(github.base_ref, 'release/') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,6 +74,7 @@ jobs:
       # (part of every app build) reads it.
       - run: pnpm --filter @imperium/protocol run generate
       - name: The app's own checks
+        if: vars.IMPERIUM_PHONE_TESTS == 'owner-enabled'
         run: |
           pnpm --filter @imperium/phone run typecheck
           pnpm --filter @imperium/phone run test
@@ -108,7 +109,7 @@ jobs:
     name: Android emulator smoke
     needs: android-build
     runs-on: ubuntu-latest
-    if: ${{ !startsWith(github.base_ref, 'release/') }}
+    if: ${{ vars.IMPERIUM_PHONE_TESTS == 'owner-enabled' && !startsWith(github.base_ref, 'release/') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -143,7 +144,7 @@ jobs:
     name: Android end to end
     needs: android-build
     runs-on: ubuntu-latest
-    if: ${{ !startsWith(github.base_ref, 'release/') }}
+    if: ${{ vars.IMPERIUM_PHONE_TESTS == 'owner-enabled' && !startsWith(github.base_ref, 'release/') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -187,7 +188,7 @@ jobs:
     name: Android release build has no test entry point
     needs: android-build
     runs-on: ubuntu-latest
-    if: ${{ !startsWith(github.base_ref, 'release/') }}
+    if: ${{ vars.IMPERIUM_PHONE_TESTS == 'owner-enabled' && !startsWith(github.base_ref, 'release/') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -285,7 +286,7 @@ jobs:
   ios-sim-build:
     name: iOS simulator build
     runs-on: macos-latest
-    if: ${{ !startsWith(github.base_ref, 'release/') }}
+    if: ${{ vars.IMPERIUM_PHONE_TESTS == 'owner-enabled' && vars.IMPERIUM_MACOS_TESTS == 'owner-enabled' && !startsWith(github.base_ref, 'release/') }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -330,7 +331,7 @@ jobs:
     name: iOS simulator smoke
     needs: ios-sim-build
     runs-on: macos-latest
-    if: ${{ !startsWith(github.base_ref, 'release/') }}
+    if: ${{ vars.IMPERIUM_PHONE_TESTS == 'owner-enabled' && vars.IMPERIUM_MACOS_TESTS == 'owner-enabled' && !startsWith(github.base_ref, 'release/') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

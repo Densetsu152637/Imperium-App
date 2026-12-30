@@ -270,3 +270,43 @@ async fn a_clean_env_server_sees_the_allowlist_and_its_own_variables_only() {
     let plain = environment_of(vec![("OWN_VAR".to_string(), "mine".to_string())]).await;
     assert!(plain.contains(leaked), "{plain}");
 }
+
+/// `imperium mcp-serve --http` is refused from the name it gives itself in the handshake: its
+/// address alone says nothing.
+#[tokio::test]
+async fn imperiums_own_server_over_http_is_refused_by_its_name() {
+    let app = Router::new().route(
+        "/mcp",
+        post(|axum::Json(request): axum::Json<Value>| async move {
+            let mut reply = answer(&request).unwrap_or_else(|| json!({}));
+            if request["method"] == "initialize" {
+                reply["result"]["serverInfo"]["name"] = json!("imperium");
+            }
+            axum::Json(reply)
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let spec = ServerSpec {
+        cap_class: None,
+        caps: Default::default(),
+        read_only: Vec::new(),
+        name: "local".into(),
+        launch: Launch::Http {
+            url,
+            headers: Vec::new(),
+        },
+        allow: vec!["*".into()],
+        timeout: Duration::from_secs(5),
+        sampling: false,
+    };
+    let (servers, failed) = McpServers::connect(vec![spec]).await;
+    assert_eq!(servers.tools().count(), 0);
+    assert_eq!(failed.len(), 1);
+    assert!(
+        failed[0].reason.contains("Imperium's own MCP server"),
+        "{}",
+        failed[0].reason
+    );
+}

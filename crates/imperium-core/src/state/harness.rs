@@ -7,7 +7,10 @@ use imperium_engine::ratio::{
     Harness, HarnessTape, HarnessWatch, MainSystemText, MemoryJournal, Program, ROOT_MODEL,
     StoreJournal,
 };
-use imperium_protocol::methods::{HarnessConstant, HarnessInfo, HarnessPromptPreview};
+use imperium_protocol::methods::{
+    EnvironmentSessionDefaults, HarnessConstant, HarnessInfo, HarnessPackage, HarnessProfile,
+    HarnessPromptPreview, HarnessesListResult,
+};
 
 use std::collections::BTreeMap;
 
@@ -132,6 +135,25 @@ impl RootProfile {
     }
 }
 
+/// Whether `chosen` can use no tool that the profile `own` keeps from a session's root.
+fn keeps_tool_limit(
+    own: &imperium_extensions::AgentDef,
+    chosen: Option<&imperium_extensions::AgentDef>,
+) -> bool {
+    if own.tools.is_none() && !own.no_tools {
+        return true;
+    }
+    let Some(chosen) = chosen else {
+        return false;
+    };
+    chosen.no_tools
+        || !own.no_tools
+            && chosen.tools.as_ref().is_some_and(|tools| {
+                let mine = own.tools.as_deref().unwrap_or_default();
+                tools.iter().all(|tool| mine.contains(tool))
+            })
+}
+
 /// What a selection's pinned package is, as clients see it.
 pub(crate) fn info(selection: &Selection) -> HarnessInfo {
     HarnessInfo {
@@ -182,9 +204,73 @@ impl DaemonState {
         crate::harnesses::named_profile(&spec, &self.harness_profiles()).cloned()
     }
 
+    /// The environment's own record of how sessions start there, for a new session a person
+    /// starts. Empty for every other start (resumed, background, persistent, launched,
+    /// evaluation), which keeps what it did before or what it recorded.
+    pub(super) fn environment_start(
+        &self,
+        options: &SessionOptions,
+        environment_id: Option<&str>,
+    ) -> EnvironmentSessionDefaults {
+        if options.eval.is_some()
+            || options.resume_id.is_some()
+            || options.background
+            || options.persistent
+            || options.launcher.is_some()
+        {
+            return EnvironmentSessionDefaults::default();
+        }
+        environment_id
+            .and_then(|id| self.environments.get(id))
+            .and_then(|env| env.sessions)
+            .unwrap_or_default()
+    }
+
+    /// Refuses a profile an environment cannot be saved with: one that does not resolve.
+    /// `ratio.enabled` is not asked here; a start with it off falls back to chat with a notice.
+    pub(crate) fn check_environment_profile(
+        &self,
+        spec: &str,
+        environment_id: Option<&str>,
+        project: Option<&Path>,
+    ) -> Result<(), String> {
+        let spec = spec.trim();
+        if spec.is_empty() || spec == "native" {
+            return Ok(());
+        }
+        let mut settings = self.environment_settings(environment_id).settings;
+        settings.ratio.enabled = true;
+        self.select_harness(spec, &settings, project, environment_id)
+            .map(drop)
+    }
+
+    /// The harness code mode runs when the user picks code in an environment: its profile,
+    /// unless it has none or one that runs the native loop, which give
+    /// [`Self::code_harness_spec`]. A profile that does not resolve is kept, so that the start
+    /// is refused rather than run with another.
+    pub(super) fn environment_code_spec(
+        &self,
+        profile: Option<&str>,
+        settings: &imperium_config::Settings,
+        project: Option<&Path>,
+        environment_id: Option<&str>,
+    ) -> String {
+        profile
+            .filter(|spec| {
+                !matches!(
+                    self.select_harness(spec, settings, project, environment_id),
+                    Ok(Choice::Native { .. })
+                )
+            })
+            .map_or_else(|| self.code_harness_spec(), str::to_owned)
+    }
+
     /// What a new session in chat mode takes from the user's `harness.select`: the native loop
     /// with the selected profile's model, tools and instructions, so the mode never drops what
     /// the profile narrows. `None`: nothing is selected, or a package, which carries none.
+    ///
+    /// `environment_profile` is the environment's own, which takes the place of
+    /// `harness.select` (`native`: no profile at all).
     ///
     /// `instead_of_code`: the environment's default is code and it cannot run, so the refusal of
     /// the selection is told. A bare name that resolves to nothing is told in any case, since it
@@ -195,14 +281,24 @@ impl DaemonState {
         project: Option<&Path>,
         environment_id: Option<&str>,
         instead_of_code: bool,
+        environment_profile: Option<&str>,
     ) -> Option<EarlyHarness> {
-        let spec = self.selected_harness_spec()?;
+        let spec = match environment_profile {
+            Some(spec) => (spec != "native").then(|| spec.to_owned())?,
+            None => self.selected_harness_spec()?,
+        };
         let refusal = || {
             self.select_harness(&spec, settings, project, environment_id)
                 .err()
         };
-        let Some(profile) = self.selected_profile() else {
-            if !instead_of_code && !crate::harnesses::is_bare(&spec) {
+        let Some(profile) =
+            crate::harnesses::named_profile(&spec, &self.harness_profiles()).cloned()
+        else {
+            // A profile the environment names that is gone is told, as a bare name is.
+            if !instead_of_code
+                && environment_profile.is_none()
+                && !crate::harnesses::is_bare(&spec)
+            {
                 return None;
             }
             let choice = Err(refusal()?);
@@ -365,6 +461,119 @@ impl DaemonState {
             }
         }
         sources
+    }
+
+    /// Whether a paired phone or another computer may start a session with `spec`: the package
+    /// it resolves to, as `settings` and `project` select it, is one `profile.remote` accepts
+    /// and `spec` does not take away a tool limit of the user's `harness.select`. Returns that
+    /// package's qualified name. A file path is refused unread, and a profile that runs the
+    /// native loop is not a package.
+    ///
+    /// # Errors
+    ///
+    /// Why not, in words safe to answer another device with: no path and no diagnostics.
+    pub(crate) fn remote_profile(
+        &self,
+        spec: &str,
+        settings: &imperium_config::Settings,
+        project: Option<&Path>,
+        environment_id: Option<&str>,
+    ) -> Result<String, String> {
+        let spec = spec.trim();
+        let own_settings = self.settings();
+        let accepted = &own_settings.profile.remote;
+        let not_accepted = || {
+            format!(
+                "the profile {spec} is not accepted from other devices: `profile.remote` on the \
+                 computer that runs sessions does not list it"
+            )
+        };
+        if spec.ends_with(".ratio") {
+            return Err(not_accepted());
+        }
+        if !settings.ratio.enabled {
+            return Err(format!(
+                "the profile {spec} cannot run: `ratio.enabled` is off on this computer"
+            ));
+        }
+        let cannot_run = || {
+            format!(
+                "the profile {spec} cannot run on this computer: it is unknown, does not \
+                 compile or has no `@turn` entry (`profile.remote` names what it accepts)"
+            )
+        };
+        let choice = self
+            .select_harness(spec, settings, project, environment_id)
+            .map_err(|why| {
+                tracing::debug!(%why, "a profile another device named does not select");
+                cannot_run()
+            })?;
+        let Choice::Ratio(selection) = &choice else {
+            return Err(not_accepted());
+        };
+        if !crate::harnesses::accepted_remotely(&selection.resolved, accepted) {
+            return Err(not_accepted());
+        }
+        // A session runs the `@turn` entry: a subagent-only package (Aedile) selects, but no
+        // session of it could ever take a turn.
+        if selection.resolved.program.turn_entry().is_none() {
+            return Err(cannot_run());
+        }
+        if let Some(own) = self.selected_profile()
+            && !keeps_tool_limit(&own, choice.agent())
+        {
+            return Err(format!(
+                "the profile {spec} would lift the tool limit of this computer's own default \
+                 profile ({}), so only the computer itself may choose it",
+                own.name
+            ));
+        }
+        Ok(selection.resolved.program.name.clone())
+    }
+
+    /// `harnesses.list` as a paired phone sees it: only what [`Self::remote_profile`] accepts,
+    /// without paths, hashes, diagnostics or settings.
+    pub(crate) fn harnesses_list_remote(&self) -> HarnessesListResult {
+        let settings = self.settings();
+        let accepted = |spec: &str| self.remote_profile(spec, &settings, None, None).ok();
+        let full = self.harnesses_list();
+        let packages = full
+            .packages
+            .into_iter()
+            .filter(|p| p.active && p.has_turn && p.diagnostics.is_none())
+            .filter(|p| accepted(&p.name).is_some())
+            .map(|p| HarnessPackage {
+                path: None,
+                hash: None,
+                closure_hash: None,
+                diagnostics: None,
+                offered: false,
+                ..p
+            })
+            .collect();
+        let profiles = full
+            .profiles
+            .into_iter()
+            .filter_map(|p| {
+                let package = accepted(&p.name)?;
+                Some(HarnessProfile {
+                    // The profile's own words may name a file.
+                    harness: format!("ratio:{package}"),
+                    settings: Vec::new(),
+                    ..p
+                })
+            })
+            .collect();
+        let select = match accepted(&full.select) {
+            Some(_) => full.select,
+            None => "native".into(),
+        };
+        HarnessesListResult {
+            packages,
+            profiles,
+            enabled: full.enabled,
+            select,
+        }
     }
 
     /// Resolves a selection against `settings` (the user's, narrowed by the environment's):

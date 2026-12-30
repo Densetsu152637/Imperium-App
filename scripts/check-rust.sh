@@ -228,6 +228,9 @@ if [ "$first" = 1 ]; then
     echo "cargo tree no longer lists imperium-protocol's pool feature; fix the leak check." >&2
     exit 1
   }
+  # The pool without its inner features (pool-relay, handover) still compiles. The tests and clippy
+  # turn them on through the crate's own dev-dependency, so only this line builds it that way.
+  cargo check --locked -p imperium-core --features pool
 fi
 if [ -z "${IMPERIUM_SKIP_LINT:-}" ]; then
   cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
@@ -245,13 +248,18 @@ run() {
 # only works within one process; these three programs have their own `main` (`harness = false`),
 # which cannot be listed. check-test-inventory.py holds the same names.
 filter='not (package(imperium-protocol) | binary_id(imperium-core::terminal) | binary_id(imperium-local::held_exec) | binary_id(imperium-local::unit_ledger))'
+source scripts/ci/test-workspace.sh
+# Match check-test-inventory.py. Shared protocol exports and access-control tests still run.
+if [ "${IMPERIUM_PHONE_TESTS:-}" != true ]; then
+  filter="$filter and not test(/^phone(_pair)?::/)"
+fi
 if [ "$first" = 1 ]; then
   run cargo test --locked --no-fail-fast -p imperium-protocol
 fi
-run cargo nextest run --workspace --locked --no-fail-fast -E "$filter" ${partition[@]+"${partition[@]}"}
+run cargo nextest run "${workspace[@]}" --locked --no-fail-fast -E "$filter" ${partition[@]+"${partition[@]}"}
 if [ "$first" = 1 ]; then
-  run cargo test --workspace --locked --no-fail-fast --test terminal --test held_exec --test unit_ledger
-  run cargo test --workspace --locked --no-fail-fast --doc
+  run cargo test "${workspace[@]}" --locked --no-fail-fast --test terminal --test held_exec --test unit_ledger
+  run cargo test "${workspace[@]}" --locked --no-fail-fast --doc
   if [ -n "$shard" ]; then
     run "$(command -v python3 || command -v python)" scripts/ci/check-test-inventory.py "${shard#*/}"
   fi

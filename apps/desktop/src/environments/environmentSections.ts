@@ -1,12 +1,15 @@
 // The sections of the environment window (pure, so which sections show is tested without a window).
 
-export type EnvironmentSectionId = "general" | "folders" | "agents" | "memory" | "config" | "permissions" | "danger";
+import type { EnvironmentCodeMode, EnvironmentSessionDefaults, SessionMode } from "@imperium/protocol";
+
+export type EnvironmentSectionId = "general" | "folders" | "sessions" | "agents" | "memory" | "config" | "permissions" | "danger";
 
 export type EnvironmentSection = { id: EnvironmentSectionId; label: string };
 
 const ALL: EnvironmentSection[] = [
   { id: "general", label: "General" },
   { id: "folders", label: "Folders & runtime" },
+  { id: "sessions", label: "Sessions" },
   { id: "agents", label: "Agents" },
   { id: "memory", label: "Memory & working folder" },
   { id: "config", label: "Configuration file" },
@@ -102,4 +105,40 @@ export const remoteWorktreeNotice = (remote: boolean, typed: string): string | n
   return typed.trim()
     ? `A worktree folder override applies only when the runtime is this machine: ${typed.trim()} is not saved with this runtime. Clear it, or choose This machine.`
     : "A worktree folder override applies only when the runtime is this machine; this runtime's sessions use no worktrees of this machine.";
+};
+
+/** The Sessions section's draft: an empty string follows Settings. */
+export type SessionsDraft = { mode: SessionMode | ""; profile: string; codeMode: EnvironmentCodeMode | "" };
+
+export const sessionsDraftOf = (saved: EnvironmentSessionDefaults | null | undefined): SessionsDraft => ({
+  mode: saved?.mode ?? "",
+  profile: saved?.profile ?? "",
+  codeMode: saved?.code_mode ?? "",
+});
+
+/** The record sent for a draft: a whole record, which leaves out what follows Settings. */
+export const sessionsRecord = ({ mode, profile, codeMode }: SessionsDraft): EnvironmentSessionDefaults => ({
+  ...(mode ? { mode } : {}),
+  ...(profile ? { profile } : {}),
+  ...(codeMode ? { code_mode: codeMode } : {}),
+});
+
+export const sessionsChanged = (saved: EnvironmentSessionDefaults | null | undefined, draft: SessionsDraft): boolean => {
+  const before = sessionsDraftOf(saved);
+  return before.mode !== draft.mode || before.profile !== draft.profile || before.codeMode !== draft.codeMode;
+};
+
+/** The first choice of each of the three, and the one it is on until changed. */
+export const followLabel = (now: string): string => `Follow Settings (now: ${now})`;
+
+/** The mode a session starts in when the environment names none: chat in Home, or with Ratio off. */
+export const builtInMode = (builtin: boolean, ratioOn: boolean): SessionMode => (builtin || !ratioOn ? "chat" : "code");
+
+export const MODE_LABELS: Record<SessionMode, string> = { chat: "Chat", code: "Code" };
+export const CODE_MODE_LABELS: Record<EnvironmentCodeMode, string> = { off: "Off", on: "On", auto: "Auto (local models only)" };
+
+/** What the daemon says when the script worker is missing (part of the `harness.code_mode` description), else null. */
+export const workerMissing = (description: string | null | undefined): string | null => {
+  const at = description?.indexOf("Not available") ?? -1;
+  return at < 0 ? null : (description ?? "").slice(at);
 };

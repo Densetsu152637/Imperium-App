@@ -124,6 +124,8 @@ it and let it expire. A request not received by the daemon cannot consume it.
 | `schedule_create` | Proposes a task (`name`, `prompt`, `environment`, `triggers`, `folders?`, `permission?`, `budget?`). It runs only after the user approves it. |
 | `schedule_update` | Proposes a change to a task an agent made (`id` and the fields to change). The approval ends. |
 | `schedule_delete` | Removes a task an agent made that is not approved and has never run (`id`). |
+| `list_knowledge_agents` | The [knowledge agents](21-knowledge-agents.md) of a session this server started (`session_id`): finished subagents kept so that they can be asked about what they read, each with the daemon's card. |
+| `ask_agent` | Asks one of them (`session_id`, `agent` by id or title, `question`, `timeout_s?`). See [asking knowledge agents](#asking-knowledge-agents). |
 | `hardware_info` | GPUs, RAM, the memory local models may use, free space for downloads, the llama.cpp runtime. |
 | `list_models` | The models `start_session` accepts: model-table rows and enabled local models, each with the `model` to pass. |
 | `list_local_models` | Local models with repository, size, quantisation, context, placement, KV-cache estimate, loaded; the default model and folders. |
@@ -328,6 +330,38 @@ that names no permission gets `auto`. Allow rules, worktrees and the other field
 user's to set. There is no tool that approves, runs, enables, stops, pauses or resumes a task,
 because the daemon cannot tell this server from the user.
 
+### Asking knowledge agents
+
+`ask_agent` is the daemon's `session.agent_ask`, on a session this server started only. It is a
+model call and costs money. The result has the `outcome` (`answered`, `timeout`, `cancelled`,
+`refused` or `failed`), the `answer` (the reason when there is none) inside the untrusted frame,
+the marks `degraded`, `untrusted_web` and `untrusted_tools`, and `cost_usd` and `usage` from the
+session's `question_answered` event. A question the daemon turns down, such as one to a retired
+agent or over 4,000 characters, is a `refused` outcome, not a tool error. The limits are the
+daemon's own. A dropped connection never sends a question again. With `knowledge.enabled` off,
+both tools say so. Neither is offered by `--tools`.
+
+The server has one connection to the daemon, so other calls wait while a question is answered
+(at most `timeout_s`, default 300 seconds).
+
+## Resources
+
+`initialize` announces the `resources` capability, and `resources/list`,
+`resources/templates/list` (both paged by `cursor`) and `resources/read` answer, so a client can
+attach a transcript or the memory index without a tool call. There are no subscriptions.
+
+| URI | Mode | What it reads |
+| --- | ---- | ------------- |
+| `imperium://session/<id>/transcript` | harness | `get_transcript`, with its default limit of 40,000 characters |
+| `imperium://session/<id>/tools` | harness | `get_tool_log`, the newest 50 entries |
+| `imperium://memory/index` | `--tools` | `Memory.md`, through the bridge session's `memory_read` tool |
+
+A session resource is read only for a session this server started; another id is refused with
+the same text as `get_session`. The memory index goes through the permission rules like any
+bridged call, so a rule that denies `memory_read` denies the resource. Any other URI, or one of
+the other mode, is refused without a daemon call. Every body is inside the untrusted frame, with
+tags of the frame inside it made inert.
+
 ## Setting it up
 
 The daemon must be running (`imperium daemon start`, or the desktop app). Register the server in
@@ -352,6 +386,39 @@ reconnected (`/mcp` in Claude Code). Claude Code lists the tools as `mcp__imperi
 
 To use a model without a cloud key, point the environment at a local or fake endpoint in the
 configuration as usual; the harness chooses nothing beyond the optional `model` argument.
+
+## Over HTTP
+
+For a client that only speaks HTTP, or several clients at once on this computer, start the
+server yourself with `imperium mcp-serve --http <port>` (0 picks a free port; `--tools`,
+`--allow-models` and `--remote` work as above). Without `--http` nothing listens. It prints the
+address, `http://127.0.0.1:<port>/mcp`, and the path of the token file; it runs until Ctrl+C.
+The token file is `mcp-http/mcp-http-<port>.token` in Imperium's data folder. The daemon keeps
+that folder from agents: the OS sandbox hides it from their commands and file tools refuse it.
+
+```sh
+claude mcp add --transport http imperium http://127.0.0.1:8765/mcp \
+  --header "Authorization: Bearer $(cat <the printed path>)"
+```
+
+It opens a port that can start agent sessions, so:
+
+- It listens on 127.0.0.1 only; there is no option for another address. Access from elsewhere
+  is what `imperium remote connect` and the relay are for.
+- Every request needs `Authorization: Bearer <token>`. The token is new for each start, is
+  written to `mcp-http-<port>.token` in Imperium's data folder (mode `0600` on Unix; on Windows
+  the folder's per-user access list), is never printed or logged and is removed on stop.
+- A `Host` other than `127.0.0.1:<port>` or `localhost:<port>`, or an `Origin` that is not
+  loopback, is refused. All of these are checked before the body is read.
+- `initialize` answers with an `mcp-session-id` header, which later requests carry. Each session
+  has its own daemon connection and acts only on the tasks it started. `DELETE` with the header
+  ends it, as do 30 minutes without a request and a stop of the server; ending it does what the
+  end of standard input does for the stdio server. At most 32 sessions are open at once, and a
+  body is at most 4 MiB.
+- A `tools/call` with a `_meta.progressToken` from a client that accepts `text/event-stream`
+  answers with server-sent events: the progress, then the result. Other requests answer with
+  JSON. There is no `GET` stream.
+- An agent's shell command `imperium mcp-serve --http` asks the user every time.
 
 ## Testing guide
 
@@ -396,7 +463,8 @@ archived or exported there like any session.
 
 ## Tests
 
-`crates/imperium-cli/tests/mcp_serve.rs` runs the harness over an in-memory stdio pipe against
+`crates/imperium-cli/tests/mcp_transport.rs` covers the HTTP transport's refusals, token,
+sessions and limits. `crates/imperium-cli/tests/mcp_serve.rs` runs the harness over an in-memory stdio pipe against
 a real daemon whose model is a fake HTTP endpoint (no model runtime, no network). The `--tools`
 bridge is tested the same way, plus at the daemon's own method level
 (`crates/imperium-core/tests/it/bridge_tools.rs`): read tools only unless writes are on, a read
@@ -495,8 +563,10 @@ user (`ask_user`), starting sessions, and MCP and plugin tools are never bridged
 - **No loops.** The bridge is for outside agents. An Imperium session never starts
   `imperium mcp-serve` as one of its MCP servers: `imperium-mcp` refuses to launch a command that
   runs it (any spelling of the path, `.exe`, or a shell-style single argument), with the reason
-  in the server's status. The bridge has no HTTP transport, so there is no loopback address to
-  refuse. A bridged tool also cannot start a session or an agent.
+  in the server's status. A server that is reached another way, such as the address of
+  `mcp-serve --http`, is refused by the name it gives in the handshake (`imperium`); the HTTP
+  server opens no session for a client of that name. A bridged tool also cannot start a session
+  or an agent.
 - **Grants are shared with the session.** A bridged call is judged like the session's own: a
   tool the user allowed for the session (`allow_for_session`) or pre-approved runs without
   asking. A bridged request offers this call or no, so an `allow_for_session` answered to one allows
@@ -532,7 +602,7 @@ user.
 
 ## Not built
 
-- MCP resources and prompts for sessions (the memory index, the journal), any bridge tool that
+- MCP prompts for sessions, resource subscriptions and list-changed notices, any bridge tool that
   needs a model or delegates (`spawn_agent`, `ask_user`, `ask_agent`), and MCP or plugin tools
   through the bridge.
 - A setting in the environment that turns writes on; today it is the `--allow-write` flag of

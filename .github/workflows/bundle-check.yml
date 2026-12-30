@@ -11,7 +11,7 @@ name: Bundle check
 # On a pull request into experimental it builds the two x86-64 bundles (Linux and Windows): the
 # owner's merge rule of 2026-12-20 puts release builds after the merge, and the Experimental
 # workflow builds Linux and Windows, arm included, on each push (macOS ships from main only). The
-# macOS bundle is also built there, reporting only. A pull request into main builds the full set. A manual run can build all platforms or macOS only.
+# macOS checks below apply only after the owner restores that suite.
 # Draft pull requests build nothing.
 on:
   pull_request:
@@ -108,12 +108,13 @@ jobs:
     if: >-
       needs.changes.outputs.run == 'true' &&
       github.event.pull_request.draft != true &&
+      (github.event_name != 'workflow_dispatch' || inputs.os != 'macos' || vars.IMPERIUM_MACOS_TESTS == 'owner-enabled') &&
       (github.event_name == 'workflow_dispatch' || !startsWith(github.base_ref, 'release/'))
     uses: ./.github/workflows/build.yml
     with:
       channel: bundle-check
       version: 0.0.0-bundle-check
-      os: ${{ github.event_name == 'workflow_dispatch' && inputs.os || github.base_ref == 'main' && 'all' || 'linux,windows' }}
+      os: ${{ vars.IMPERIUM_MACOS_TESTS == 'owner-enabled' && (github.event_name == 'workflow_dispatch' && inputs.os || github.base_ref == 'main' && 'all') || 'linux,windows' }}
       arch: ${{ (github.event_name == 'workflow_dispatch' || github.base_ref == 'main') && 'all' || 'x64' }}
 
   # The Apple silicon bundle of a pull request into experimental, so a change that breaks macOS
@@ -122,6 +123,7 @@ jobs:
     needs: changes
     if: >-
       needs.changes.outputs.run == 'true' &&
+      vars.IMPERIUM_MACOS_TESTS == 'owner-enabled' &&
       github.event_name == 'pull_request' && github.base_ref == 'experimental' &&
       github.event.pull_request.draft != true
     uses: ./.github/workflows/build.yml

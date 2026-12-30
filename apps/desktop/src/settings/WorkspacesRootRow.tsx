@@ -47,16 +47,18 @@ export function WorkspacesRootRow({
     if (trimmed === shown || (trimmed === "" && entry.source !== "user")) return setDraft(shown);
     void move(trimmed === "" ? null : trimmed);
   };
+  const fallback = typeof entry.default === "string" && entry.default ? entry.default : "not set";
   const badge =
     entry.source === "user" ? (
-      <button className="ghost reset-link" disabled={progress !== null} onClick={() => void move(null)} aria-label={`Reset ${entry.label} to its default`}>
-        Reset
-      </button>
-    ) : entry.source === "default" ? (
-      <span className="settings-default">Default: {typeof entry.default === "string" && entry.default ? entry.default : "not set"}</span>
+      <>
+        <span className="settings-default">Default: {fallback}</span>
+        <button className="ghost reset-link" disabled={progress !== null} onClick={() => void move(null)} aria-label={`Reset ${entry.label} to its default`}>
+          Reset
+        </button>
+      </>
     ) : null;
   return (
-    <Row label={entry.label} description={`${entry.description} (${entry.key})`} badge={badge}>
+    <Row label={entry.label} description={`${entry.description} (${entry.key})`} badge={badge} tooltip={entry.source === "default" ? `Default: ${fallback}` : undefined}>
       <div className="field-with-action">
         <input
           className="field"

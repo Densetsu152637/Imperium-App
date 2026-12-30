@@ -1,6 +1,6 @@
 // The sections of the Settings window, their order and icons.
 
-import { Archive, Bell, BookOpen, Bot, Brain, Download, Feather, Gauge, GitBranch, Globe, HardDrive, Image, Info, Network, Keyboard, KeyRound, LayoutGrid, MessageSquare, Palette, PawPrint, Plug, Server, Shield, ShieldCheck, Users, SlidersHorizontal, Smartphone, Boxes, GitPullRequest, History, Workflow, type LucideIcon, FileCode, Cloud } from "lucide-react";
+import { Archive, Bell, BookOpen, Bot, Brain, Download, Feather, Gauge, GitBranch, Globe, HardDrive, Image, Info, Mic, Cpu, Zap, Network, Keyboard, KeyRound, LayoutGrid, MessageSquare, Palette, PawPrint, Plug, Server, Shield, ShieldCheck, Users, SlidersHorizontal, Smartphone, Boxes, GitPullRequest, History, Workflow, type LucideIcon, FileCode, Cloud, Blocks, ServerCog } from "lucide-react";
 
 /**
  * The panes made of daemon settings (`config:<id>` in the sidebar), with their labels. Which
@@ -13,8 +13,12 @@ export const CONFIG_SECTIONS: Record<string, string> = {
   knowledge: "Knowledge",
   memory: "Memory",
   workflow: "Workflow",
-  web: "Web and browser",
-  media: "Media and voice",
+  web: "Web and search",
+  media: "Speech",
+  images: "Images and video",
+  llamacpp: "llama.cpp",
+  vllm: "vLLM",
+  cursus: "Princeps",
   isolation: "Isolation",
   github: "GitHub",
   pets: "Pets",
@@ -50,7 +54,7 @@ export const SECTION_PANES: Record<string, string> = {
   memory: "config:memory",
   workflow: "config:workflow",
   web: "config:web",
-  media: "config:media",
+  media: "config:images",
   voice: "config:media",
   isolation: "config:isolation",
   github: "config:github",
@@ -78,6 +82,18 @@ export const SECTION_PANES: Record<string, string> = {
   pool: "pool",
 };
 
+/**
+ * Key prefixes that show in another pane than the rest of their registry section (the longest
+ * matching prefix wins, before [`SECTION_PANES`]).
+ */
+export const PREFIX_PANES: Record<string, string> = {
+  "runtime.llamacpp.": "config:llamacpp",
+  "runtime.vllm.": "config:vllm",
+  "runtime.cursus.": "config:cursus",
+  "voice.input.key": "shortcuts",
+  "voice.input.mode": "shortcuts",
+};
+
 /** Keys that show in another pane than their registry section's. */
 export const KEY_PANES: Record<string, string> = {
   "routing.knowledge_model": "config:knowledge",
@@ -95,7 +111,14 @@ export const OWN_CONTROL_PANES: ReadonlySet<string> = new Set(["api"]);
 /** The pane a daemon setting shows in; undefined for a hidden key or an unmapped section. */
 export function paneOf(entry: { key: string; section: string }): string | undefined {
   if (HIDDEN_KEYS.has(entry.key)) return undefined;
-  return KEY_PANES[entry.key] ?? SECTION_PANES[entry.section];
+  return KEY_PANES[entry.key] ?? prefixPane(entry.key) ?? SECTION_PANES[entry.section];
+}
+
+function prefixPane(key: string): string | undefined {
+  const prefix = Object.keys(PREFIX_PANES)
+    .filter((candidate) => key.startsWith(candidate))
+    .sort((a, b) => b.length - a.length)[0];
+  return prefix === undefined ? undefined : PREFIX_PANES[prefix];
 }
 
 /** The daemon settings `pane` shows, in the daemon's order. */
@@ -181,9 +204,11 @@ export const SECTION_ICONS: Record<string, LucideIcon> = {
   chat: MessageSquare,
   notifications: Bell,
   panels: PANELS_ICON,
+  mods: Blocks,
   shortcuts: Keyboard,
   editor: FileCode,
   daemon: Server,
+  servers: ServerCog,
   updates: Download,
   connectors: Plug,
   data: HardDrive,
@@ -201,7 +226,11 @@ export const SECTION_ICONS: Record<string, LucideIcon> = {
   "config:memory": Brain,
   "config:workflow": Workflow,
   "config:web": Globe,
-  "config:media": Image,
+  "config:media": Mic,
+  "config:images": Image,
+  "config:llamacpp": Cpu,
+  "config:vllm": Zap,
+  "config:cursus": Cpu,
   "config:isolation": Shield,
   "config:github": GitPullRequest,
   "config:pets": PawPrint,
@@ -230,25 +259,50 @@ export type SettingsPage = { label: string; group: string; parts: string[] };
 
 /** The sidebar, in order. A page's first part names it (its icon and what choosing it shows). */
 export const SETTINGS_PAGES: SettingsPage[] = [
-  { label: "General", group: "App", parts: ["general", "chat", "notifications", "editor"] },
-  { label: "Appearance", group: "App", parts: ["appearance", "panels", "mods", "config:pets"] },
+  { label: "General", group: "App", parts: ["general", "chat"] },
+  { label: "Appearance", group: "App", parts: ["appearance"] },
+  { label: "Panels", group: "App", parts: ["panels"] },
+  { label: "Notifications", group: "App", parts: ["notifications"] },
   { label: "Keyboard", group: "App", parts: ["shortcuts"] },
-  { label: "Media and voice", group: "App", parts: ["config:media"] },
+  { label: "Editor", group: "App", parts: ["editor"] },
+  { label: "Speech", group: "App", parts: ["config:media"] },
+  { label: "Pets", group: "App", parts: ["config:pets"] },
+  { label: "Mods", group: "App", parts: ["mods"] },
+  { label: "Imperium Cloud", group: "Account", parts: ["cloud"] },
+  { label: "Devices", group: "Account", parts: ["remote", "pool"] },
+  { label: "Team", group: "Account", parts: ["team"] },
   { label: "Agents and workflow", group: "Agents", parts: ["config:agents", "config:workflow"] },
   { label: "Personality", group: "Agents", parts: ["config:policy"] },
-  { label: "Models", group: "Agents", parts: ["config:models"] },
   { label: "Knowledge and memory", group: "Agents", parts: ["config:knowledge", "config:memory"] },
-  { label: "Permissions and budgets", group: "Agents", parts: ["permissions", "budgets", "config:isolation"] },
+  { label: "Permissions", group: "Agents", parts: ["permissions", "config:isolation"] },
+  { label: "Budgets", group: "Agents", parts: ["budgets"] },
+  { label: "Images and video", group: "Agents", parts: ["config:images"] },
+  { label: "Models", group: "Models", parts: ["config:models"] },
+  { label: "llama.cpp", group: "Models", parts: ["config:llamacpp"] },
+  { label: "vLLM", group: "Models", parts: ["config:vllm"] },
+  { label: "Princeps", group: "Models", parts: ["config:cursus"] },
   { label: "Connectors", group: "Connections", parts: ["connectors"] },
-  { label: "Web and GitHub", group: "Connections", parts: ["config:web", "config:github"] },
-  { label: "Phone, servers and API", group: "Connections", parts: ["config:phone", "remote", "servers", "api", "cloud", "team", "pool"] },
-  { label: "Daemon", group: "System", parts: ["daemon"] },
-  { label: "Sessions and worktrees", group: "System", parts: ["config:sessions", "config:worktrees"] },
+  { label: "Web and search", group: "Connections", parts: ["config:web"] },
+  { label: "GitHub", group: "Connections", parts: ["config:github"] },
+  { label: "Sessions", group: "System", parts: ["config:sessions"] },
+  { label: "Worktrees", group: "System", parts: ["config:worktrees"] },
   { label: "Data and changes", group: "System", parts: ["data", "agent-changes"] },
+  { label: "Daemon", group: "System", parts: ["daemon"] },
+  { label: "Self-hosting", group: "System", parts: ["servers", "api", "config:phone"] },
   { label: "Updates and about", group: "System", parts: ["updates", "about"] },
 ];
 
 /** The sidebar with only the sections `available` allows; a page with none is left out. */
 export function settingsPages(available: (part: string) => boolean): SettingsPage[] {
   return SETTINGS_PAGES.map((page) => ({ ...page, parts: page.parts.filter(available) })).filter((page) => page.parts.length > 0);
+}
+
+/** Which entry of the sidebar's `count` a key moves to from the focused one; null for any other key. */
+export function navKeyTarget(key: string, index: number, count: number): number | null {
+  if (count === 0) return null;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  if (key === "ArrowDown" || key === "ArrowRight") return (index + 1) % count;
+  if (key === "ArrowUp" || key === "ArrowLeft") return (index - 1 + count) % count;
+  return null;
 }

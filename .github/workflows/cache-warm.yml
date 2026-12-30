@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        os: ${{ fromJSON(vars.IMPERIUM_MACOS_TESTS == 'owner-enabled' && '["ubuntu-22.04", "windows-latest", "macos-latest"]' || '["ubuntu-22.04", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 70
     steps:
@@ -73,14 +73,19 @@ jobs:
       # dependencies would be kept until the lockfile or the toolchain changes (an exact key hit
       # is not saved again).
       - if: ${{ !cancelled() }}
-        run: cargo test --workspace --locked --no-run
+        shell: bash
+        env:
+          IMPERIUM_PHONE_TESTS: ${{ vars.IMPERIUM_PHONE_TESTS == 'owner-enabled' }}
+        run: |
+          source scripts/ci/test-workspace.sh
+          cargo test "${workspace[@]}" --locked --no-run
 
   limits:
     if: github.ref == 'refs/heads/experimental'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        os: ${{ fromJSON(vars.IMPERIUM_MACOS_TESTS == 'owner-enabled' && '["ubuntu-22.04", "windows-latest", "macos-latest"]' || '["ubuntu-22.04", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:

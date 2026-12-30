@@ -24,10 +24,11 @@ pub enum PairingEntry {
 /// A checked entry: where the computer is, the key it must hold and what the Noise handshake
 /// needs.
 pub struct PairRequest {
-    pub address: PairAddress,
-    pub pin: SpkiPin,
+    /// The computer's address and the key it must hold there; `None` for a link that names only
+    /// the relay.
+    pub lan: Option<(PairAddress, SpkiPin)>,
     pub noise: NoiseOffer,
-    /// From a link of a computer that can also be reached through the relay.
+    /// From a link of a computer that can also, or only, be reached through the relay.
     pub relay: Option<RelayOffer>,
 }
 
@@ -49,10 +50,16 @@ impl PairingEntry {
         let Some(noise) = uri.noise().cloned() else {
             return Err(invalid(NEEDS_NOISE_LINK.into()));
         };
+        if uri.is_relay_only() {
+            return Ok(PairRequest {
+                lan: None,
+                noise,
+                relay: uri.relay().cloned(),
+            });
+        }
         match uri.trust() {
             PairTrust::Pinned(pin) => Ok(PairRequest {
-                address: uri.address().clone(),
-                pin,
+                lan: Some((uri.address().clone(), pin)),
                 noise,
                 relay: uri.relay().cloned(),
             }),
@@ -64,11 +71,23 @@ impl PairingEntry {
     }
 }
 
+/// Why a computer without an address of its own cannot be reached: only the relay can.
+pub(crate) fn needs_relay() -> LinkError {
+    LinkError::Io(
+        "this computer is reached through Imperium Cloud only: sign in on this phone, then try \
+         again"
+            .into(),
+    )
+}
+
 /// Reaches computers over TLS pinned to the paired key.
 pub struct PinnedDialer;
 
 impl Dialer for PinnedDialer {
     fn transport(&self, computer: &Computer) -> Result<Arc<dyn Transport>, LinkError> {
+        if computer.url.is_empty() {
+            return Err(needs_relay());
+        }
         let pin = SpkiPin::parse(&computer.pin)
             .map_err(|error| LinkError::InvalidUrl(error.to_string()))?;
         let Some(daemon) = &computer.daemon_key else {
@@ -87,7 +106,10 @@ impl Dialer for PinnedDialer {
     ) -> BoxFuture<'a, Result<Paired, LinkError>> {
         Box::pin(async move {
             let offer = &request.noise;
-            NoiseTransport::new(&request.address.url(), request.pin, offer.daemon_key)?
+            let Some((address, pin)) = &request.lan else {
+                return Err(needs_relay());
+            };
+            NoiseTransport::new(&address.url(), *pin, offer.daemon_key)?
                 .pair(&offer.secret, device)
                 .await
         })
@@ -118,7 +140,32 @@ mod tests {
         let key = format!("k={}", "ab".repeat(32));
         let request = check(noise_link(&key, "10.0.0.5")).unwrap();
         assert_eq!(request.noise.daemon_key, [1; 32]);
-        assert_eq!(request.address.host(), "10.0.0.5");
+        assert_eq!(request.lan.unwrap().0.host(), "10.0.0.5");
+    }
+
+    #[test]
+    fn a_relay_only_link_has_no_address_to_dial() {
+        let key = imperium_remote_proto::keys::RelaySigningKey::from_seed(&[9; 32]);
+        let addr = imperium_remote_proto::keys::Addr([3; 16]);
+        let (_, proof) =
+            imperium_remote_proto::keys::PairingSecret::from_bytes(&[2; 32]).derive(&addr);
+        let ticket = imperium_remote_proto::ticket::Ticket::pairing(&key, &proof, NOW).encode();
+        let uri = PairUri::new_relay_only(
+            NoiseOffer {
+                daemon_key: [1; 32],
+                secret: [2; 32],
+            },
+            RelayOffer {
+                addr: addr.0,
+                host: "relay.example.net".into(),
+                ticket: ticket.to_vec(),
+            },
+            NOW + 60,
+        );
+        let request = check(uri.to_uri()).unwrap();
+        assert!(request.lan.is_none());
+        assert_eq!(request.noise.daemon_key, [1; 32]);
+        assert_eq!(request.relay.unwrap().addr, addr.0);
     }
 
     #[test]

@@ -56,7 +56,10 @@ async fn badge(browser: &BrowserSetup, page: &mut BrowserPage) {
 }
 
 /// The session's browser; browser tools being off is the one way it can be missing.
-fn browser_of(state: &DaemonState, session_id: &str) -> Result<BrowserSetup, ErrorObject> {
+pub(crate) fn browser_of(
+    state: &DaemonState,
+    session_id: &str,
+) -> Result<BrowserSetup, ErrorObject> {
     if state.session(session_id).is_none() {
         return Err(ErrorObject::new(
             codes::SESSION_NOT_FOUND,

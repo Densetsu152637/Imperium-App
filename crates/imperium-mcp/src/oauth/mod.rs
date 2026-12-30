@@ -7,7 +7,8 @@
 //!   resource metadata (RFC 9728), then the authorization server's metadata (RFC 8414). The
 //!   server must advertise PKCE with `S256`, or the sign-in is refused.
 //! - **Registration.** Imperium registers itself as a public native client (RFC 7591) at the
-//!   authorization server's registration endpoint. A server without one is not supported yet.
+//!   authorization server's registration endpoint, or uses the client the user registered there
+//!   themselves ([`OwnClient`]), which a server without that endpoint needs.
 //! - **Authorization code flow with PKCE.** [`begin`] listens on `127.0.0.1` on a random port,
 //!   builds the authorization URL (with `state`, the `S256` code challenge, and the `resource`
 //!   indicator of RFC 8707) and returns it; the user opens it in their own browser. Imperium
@@ -30,10 +31,11 @@ use std::time::Duration;
 
 #[cfg(test)]
 use discovery::path_covers;
+pub(crate) use discovery::shown_scope;
 pub use discovery::{Challenge, parse_challenge};
 #[cfg(test)]
-use login::{Callback, check_callback};
-pub use login::{PendingLogin, begin};
+use login::{Callback, check_callback, without_secret};
+pub use login::{LoginOptions, OwnClient, PendingLogin, begin, begin_with};
 pub use source::{OAuthSource, Revocation, forget_for_removal, logout};
 #[cfg(test)]
 use store::expiry;

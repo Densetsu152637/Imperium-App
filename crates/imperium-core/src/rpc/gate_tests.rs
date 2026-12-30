@@ -836,10 +836,15 @@ async fn a_bare_folder_found_as_a_widening_environment_is_the_users() {
     // The folder reached through a link: the environment the store finds is the one judged.
     let link = tempfile::tempdir().unwrap();
     let link_path = link.path().join("project");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(folder.path(), &link_path).unwrap();
+    // Windows refuses a symbolic link without a privilege: a junction, which needs none, then.
     #[cfg(windows)]
-    std::os::windows::fs::symlink_dir(folder.path(), &link_path).unwrap();
+    let symlinked = std::os::windows::fs::symlink_dir(folder.path(), &link_path).is_ok();
+    #[cfg(not(windows))]
+    let symlinked = false;
+    assert!(
+        symlinked || crate::plugin_records::make_link(folder.path(), &link_path),
+        "no link to the folder could be made"
+    );
     let refused = call(
         &mut other(&daemon),
         SessionCreate::NAME,

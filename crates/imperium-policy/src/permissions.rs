@@ -1630,7 +1630,7 @@ pub fn decide_call(
     }
 }
 
-/// Whether a settings key (`runtime.llamacpp.custom_path`, `runtime.ncm`, ...) names a runtime
+/// Whether a settings key (`runtime.llamacpp.custom_path`, `runtime.cursus`, ...) names a runtime
 /// binary, a path, extra arguments, a version, an image or the update policy, or is a whole
 /// `runtime` table: what the daemon would launch or fetch. The command-line floor and the
 /// daemon's `config.set` both use it. Case-insensitive; a false alarm only asks or refuses.
@@ -1651,7 +1651,10 @@ pub fn runtime_binary_key(key: &str) -> bool {
     let Some(tail) = key.strip_prefix("runtime") else {
         return false;
     };
-    if tail.is_empty() || matches!(tail, ".llamacpp" | ".vllm" | ".ncm") {
+    if tail.is_empty()
+        || matches!(tail, ".llamacpp" | ".vllm" | ".cursus")
+        || key == crate::old_runtime::TABLE
+    {
         return true;
     }
     tail.starts_with('.') && RISKY.iter().any(|name| tail.contains(name))
@@ -4490,11 +4493,11 @@ mod tests {
     fn runtime_binary_keys_are_told_from_ordinary_runtime_settings() {
         for key in [
             "runtime",
-            "runtime.ncm",
+            "runtime.cursus",
             "Runtime.LlamaCpp",
             "runtime.vllm",
-            "runtime.ncm.custom_path",
-            "runtime.ncm.extra_args",
+            "runtime.cursus.custom_path",
+            "runtime.cursus.extra_args",
             "runtime.llamacpp.custom_path",
             "runtime.llamacpp.update_external",
             "runtime.llamacpp.models.m.extra_args",
@@ -4502,6 +4505,11 @@ mod tests {
             "runtime.vllm.docker_image",
         ] {
             assert!(runtime_binary_key(key), "{key}");
+        }
+        let old = crate::old_runtime::TABLE;
+        for tail in ["", ".custom_path", ".extra_args", ".update"] {
+            let key = format!("{old}{tail}");
+            assert!(runtime_binary_key(&key), "{key}");
         }
         for key in [
             "runtime.llamacpp.context",
@@ -4517,12 +4525,16 @@ mod tests {
     #[test]
     fn writes_into_the_installed_runtimes_folder_are_refused_in_every_mode() {
         refuse_writes_under(std::path::Path::new("/floor-runtime-data/runtimes"));
+        // The folder an approval under the earlier name left behind stays refused.
+        let old = crate::old_runtime::NAME;
+        let record = format!("/floor-runtime-data/runtimes/{old}-server/user.json");
+        let binary = format!("/floor-runtime-data/runtimes/{old}-server/user/abc123/{old}-server");
         for refused in [
             "/floor-runtime-data/runtimes",
             "/floor-runtime-data/runtimes/llamacpp/b1/llama-server",
             "/floor-runtime-data/runtimes/vllm.env",
-            "/floor-runtime-data/runtimes/ncm-server/user.json",
-            "/floor-runtime-data/runtimes/ncm-server/user/abc123/ncm-server",
+            record.as_str(),
+            binary.as_str(),
         ] {
             assert!(refused_write(refused), "{refused}");
             for mode in PermissionMode::ALL {

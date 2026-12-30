@@ -238,3 +238,303 @@ fn a_withdrawn_request_refuses_a_late_answer_and_only_the_latest_are_remembered(
     let (_, mut after) = broker.request();
     assert_eq!(after.try_recv(), Ok(Reply::Unanswered));
 }
+
+fn piece(question: &str, text: &str) -> AgentEvent {
+    at(
+        ROOT_AGENT,
+        SessionEvent::QuestionDelta {
+            question_id: question.into(),
+            text: text.into(),
+        },
+    )
+}
+
+fn said(text: &str) -> AgentEvent {
+    at(ROOT_AGENT, SessionEvent::TextDelta { text: text.into() })
+}
+
+fn answered(question: &str) -> AgentEvent {
+    at(
+        ROOT_AGENT,
+        SessionEvent::QuestionAnswered {
+            question_id: question.into(),
+            outcome: imperium_protocol::session::QuestionOutcome::Answered,
+            answer: "done".into(),
+            degraded: false,
+            untrusted_web: false,
+            untrusted_tools: false,
+            usage: Default::default(),
+            cost_usd: None,
+            cached_ratio: None,
+            at_ms: 1,
+        },
+    )
+}
+
+fn formed(events: &[AgentEvent], question: &str) -> String {
+    events
+        .iter()
+        .filter_map(|event| match &event.event {
+            SessionEvent::QuestionDelta { question_id, text } if question_id == question => {
+                Some(text.as_str())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn replied(events: &[AgentEvent]) -> String {
+    events
+        .iter()
+        .filter_map(|event| match &event.event {
+            SessionEvent::TextDelta { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A key split across two pieces of a forming answer comes out masked, also with the asker's
+/// own reply and another question's answer between them.
+#[test]
+fn a_key_in_a_forming_answer_is_masked_across_its_pieces() {
+    let mut mask = KeyMask::default();
+    let (head, tail) = KEY.split_at(20);
+    let mut out = Vec::new();
+    for event in [
+        piece("q1", ""),
+        piece("q1", &format!("your key is {head}")),
+        said("my own reply"),
+        piece("q2", "another answer"),
+        piece("q1", &format!("{tail}, keep it safe")),
+        answered("q1"),
+        answered("q2"),
+    ] {
+        out.extend(mask.mask(event));
+    }
+    let text = shown(&out);
+    assert!(!text.contains(&KEY[9..20]), "{text}");
+    assert!(!text.contains(&KEY[20..40]), "{text}");
+    assert_eq!(
+        formed(&out, "q1"),
+        "your key is imk_test_...cdef, keep it safe"
+    );
+    assert_eq!(formed(&out, "q2"), "another answer");
+    assert!(mask.streams.is_empty());
+}
+
+/// A question the user asks is under the root while the root's reply streams: neither its
+/// events nor its pieces end that reply's stream, so a key split around them stays masked. A
+/// tail still held when the question ends is dropped, so nothing follows `question_answered`.
+#[test]
+fn a_question_beside_a_streaming_reply_leaves_its_key_masked() {
+    let mut mask = KeyMask::default();
+    let (head, tail) = KEY.split_at(20);
+    let mut out = Vec::new();
+    for event in [
+        said(head),
+        at(
+            ROOT_AGENT,
+            SessionEvent::QuestionAsked {
+                question_id: "q1".into(),
+                from: "user".into(),
+                to: "t1".into(),
+                text: "what?".into(),
+                at_ms: 1,
+            },
+        ),
+        piece("q1", ""),
+        piece("q1", &format!("cut at {head}")),
+        answered("q1"),
+        said(tail),
+    ] {
+        out.extend(mask.mask(event));
+    }
+    assert_eq!(replied(&out), "imk_test_...cdef");
+    assert_eq!(formed(&out, "q1"), "cut at ");
+    assert!(
+        matches!(
+            out.iter()
+                .rev()
+                .find(|event| !matches!(event.event, SessionEvent::TextDelta { .. })),
+            Some(AgentEvent {
+                event: SessionEvent::QuestionAnswered { .. },
+                ..
+            })
+        ),
+        "{out:?}"
+    );
+}
+
+/// A takeover of a labelled task keeps the task's model: the hosted model its profile names is
+/// not chosen for it. The session is hosted and so is the task, so only the label holds it.
+#[tokio::test]
+async fn a_labelled_task_is_not_taken_over_on_the_profiles_hosted_model() {
+    use crate::escalation::{Binding, EscalationConfig};
+    use imperium_protocol::session::RejectionKind;
+    use serde_json::{Value, json};
+    use std::sync::{Arc, OnceLock};
+    use std::time::Duration;
+
+    let slot: Arc<OnceLock<SharedSlot>> = Arc::default();
+    let (held, step) = (Arc::clone(&slot), Arc::new(AtomicUsize::new(0)));
+    let app = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+            let (held, step) = (Arc::clone(&held), Arc::clone(&step));
+            async move {
+                let messages = body["messages"].as_array().unwrap();
+                let subagent = messages.iter().any(|message| {
+                    message["role"] == "system"
+                        && message["content"]
+                            .as_str()
+                            .is_some_and(|text| text.starts_with("You are an Imperium subagent"))
+                });
+                let critic = messages.iter().any(|message| {
+                    message["role"] == "user"
+                        && message["content"]
+                            .as_str()
+                            .is_some_and(|text| text.contains("critic: review t1"))
+                });
+                let call = |name: &str, arguments: Value| {
+                    let chunk = json!({"choices": [{"delta": {"tool_calls": [{"index": 0,
+                        "id": "c", "function": {"name": name,
+                            "arguments": arguments.to_string()}}]}}]});
+                    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+                };
+                let text = |text: &str| {
+                    let chunk = json!({"choices": [{"delta": {"content": text}}]});
+                    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+                };
+                let reply = if critic && subagent {
+                    // The task has finished: it is labelled before its takeover resumes it.
+                    let shared = held.get().and_then(|slot| slot.0.get()).unwrap();
+                    shared.label_agent("t1", 1);
+                    let verdict = json!({
+                        "schema": "doctrine-result/1", "task_id": "t2",
+                        "status": "ready for review",
+                        "verdicts": [{"goal": "done", "pass": false, "evidence": "read it"}],
+                        "commits": [], "paths": [],
+                        "next_action": {"action": "none", "owner": "root"}, "lessons": []
+                    });
+                    text(&format!("```json\n{verdict}\n```"))
+                } else if subagent {
+                    text("done")
+                } else {
+                    match step.fetch_add(1, Ordering::SeqCst) {
+                        0 => call("spawn_agent", json!({"brief": "work"})),
+                        2 => call(
+                            "spawn_agent",
+                            json!({"brief": "critic: review t1", "role": "critic",
+                                "critiques": "t1"}),
+                        ),
+                        1 | 3 => call("await_tasks", json!({})),
+                        _ => text("all done"),
+                    }
+                };
+                ([("content-type", "text/event-stream")], reply)
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let model = |name: &str| crate::ResolvedModel {
+        spec: format!("fake:{name}"),
+        endpoint: imperium_models::Endpoint {
+            base_url: url.clone(),
+            api_key: None,
+        },
+        model: name.into(),
+        pricing: None,
+        local: false,
+        context_window: None,
+        kind: "openai".into(),
+        reasoning: None,
+    };
+    let row = |name: &str, tier| crate::CatalogModel {
+        id: name.into(),
+        model: model(name),
+        tier,
+        location: imperium_config::Location::Cloud,
+        tags: Vec::new(),
+        named_only: false,
+        cpu_lane: false,
+    };
+    let mut profiles = imperium_extensions::builtin_profiles(&["consul"]);
+    profiles[0].model = Some("fake:strong".into());
+    let dir = tempfile::tempdir().unwrap();
+    let session = Session::spawn_with(
+        SessionConfig {
+            id: "s".into(),
+            workspace: imperium_tools::Workspace::new(dir.path()).unwrap(),
+            effort: Default::default(),
+            model: Some(model("m")),
+            catalog: vec![
+                row("m", imperium_config::Tier::Standard),
+                row("strong", imperium_config::Tier::Strong),
+            ],
+            routing: Default::default(),
+            clients: Default::default(),
+            local: None,
+            tools: Vec::new(),
+            notices: Vec::new(),
+            extensions: Default::default(),
+            memory: None,
+            context: None,
+            enforce: imperium_config::Enforce::Warn,
+            pre_approved: Vec::new(),
+            launcher: None,
+            instructions: None,
+            personality: None,
+            resume: false,
+            resume_policy: crate::default_resume_policy(),
+            max_steps: 8,
+            loop_guard: Default::default(),
+            auto_compact: false,
+            auto_compact_at: None,
+            harness: Default::default(),
+            attachments: Default::default(),
+            auto_permissions: Default::default(),
+            attended: true,
+            keep_agent_state: true,
+            journal_path: dir.path().join(".sessions/s.jsonl"),
+            background: None,
+            checkpoints: None,
+            budget_gate: None,
+            knowledge: Default::default(),
+        },
+        SessionOptions {
+            escalation: Some(EscalationConfig {
+                binding: Binding {
+                    profile: "consul".into(),
+                    kinds: vec![RejectionKind::CriticRejected],
+                    threshold: 1,
+                },
+                profiles,
+                hook: None,
+            }),
+            ..SessionOptions::default()
+        },
+    )
+    .unwrap();
+    slot.set(session.shared.clone()).unwrap();
+    let mut events = session.subscribe();
+    session.send("go".into()).unwrap();
+    // The takeover's turn is refused before anything is sent, naming the model it would use.
+    let mut refused = Vec::new();
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(30), events.recv())
+            .await
+            .expect("an event within 30 s")
+            .unwrap();
+        match event.event {
+            SessionEvent::TurnFailed { message, .. } if event.agent_id == "t1" => {
+                refused.push(message);
+            }
+            SessionEvent::EscalationHandback(_) => break,
+            _ => {}
+        }
+    }
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(refused[0].contains("hosted model fake:m;"), "{refused:?}");
+}

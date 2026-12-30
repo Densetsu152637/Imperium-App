@@ -13,38 +13,38 @@ use serde::Serialize;
 const BASE62: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
 /// A random `u64`. Each `RandomState` has fresh random keys, which is plenty for a test fake.
-pub fn random_u64() -> u64 {
+pub(crate) fn random_u64() -> u64 {
     RandomState::new().build_hasher().finish()
 }
 
 /// `len` random base62 characters (not for production: modulo bias, std hasher randomness).
-pub fn random_base62(len: usize) -> String {
+pub(crate) fn random_base62(len: usize) -> String {
     (0..len)
         .map(|_| char::from(BASE62[(random_u64() % 62) as usize]))
         .collect()
 }
 
 /// `len` random characters from `alphabet`.
-pub fn random_from(alphabet: &[u8], len: usize) -> String {
+pub(crate) fn random_from(alphabet: &[u8], len: usize) -> String {
     (0..len)
         .map(|_| char::from(alphabet[(random_u64() % alphabet.len() as u64) as usize]))
         .collect()
 }
 
 /// Seconds since the Unix epoch.
-pub fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
 }
 
 /// Today's UTC date as `YYYY-MM-DD`.
-pub fn today() -> String {
+pub(crate) fn today() -> String {
     date_of(unix_now())
 }
 
 /// The current UTC time as RFC 3339 (`2026-11-29T12:00:00Z`).
-pub fn rfc3339_now() -> String {
+pub(crate) fn rfc3339_now() -> String {
     let now = unix_now();
     let secs = now % 86_400;
     format!(
@@ -72,7 +72,7 @@ fn date_of(unix_secs: u64) -> String {
 }
 
 /// A JSON response with `status`.
-pub fn json_response<T: Serialize>(status: u16, value: &T) -> Response {
+pub(crate) fn json_response<T: Serialize>(status: u16, value: &T) -> Response {
     let mut response = (
         StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
         serde_json::to_string(value).expect("wire types serialise"),
@@ -86,7 +86,7 @@ pub fn json_response<T: Serialize>(status: u16, value: &T) -> Response {
 }
 
 /// An error answer for a `/v1` route, with `Retry-After` when given.
-pub fn api_error(body: &ErrorBody, retry_after: Option<u64>) -> Response {
+pub(crate) fn api_error(body: &ErrorBody, retry_after: Option<u64>) -> Response {
     let mut response = json_response(body.error.code.status(), body);
     if let Some(seconds) = retry_after {
         response
@@ -97,14 +97,14 @@ pub fn api_error(body: &ErrorBody, retry_after: Option<u64>) -> Response {
 }
 
 /// An OAuth error answer (never cached).
-pub fn oauth_error(error: &OAuthError) -> Response {
+pub(crate) fn oauth_error(error: &OAuthError) -> Response {
     let mut response = json_response(error.error.status(), error);
     no_store(&mut response);
     response
 }
 
 /// Marks a token-endpoint response as uncacheable (RFC 6749 section 5.1).
-pub fn no_store(response: &mut Response) {
+pub(crate) fn no_store(response: &mut Response) {
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

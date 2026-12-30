@@ -110,9 +110,9 @@ if [ "${TRAIN_NODE:-false}" = true ]; then
   esac
 fi
 
-# Lint must pass on a merge-train push or release-node PR when Rust checks apply.
+# Linux lint must pass whenever it owns the Linux leg, including Linux-only runs.
 lint="$(result lint)"
-if { [ "${TRAIN_PUSH:-false}" = true ] || [ "${TRAIN_NODE:-false}" = true ]; } &&
+if { [ "${TRAIN_PUSH:-false}" = true ] || [ "${TRAIN_NODE:-false}" = true ] || [ "$(output lint_first)" = true ]; } &&
   [ "$code" = true ] && [ "$(output rust)" = true ]; then
   if [ "$lint" != success ]; then fail "lint: $lint, expected success"; fi
 elif [ "$lint" != success ] && [ "$lint" != skipped ]; then

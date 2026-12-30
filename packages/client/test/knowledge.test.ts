@@ -203,3 +203,36 @@ test("only a finished subagent that is not kept yet offers Keep as knowledge", (
   assert.equal(canKeep("finished", card()), false);
   for (const status of ["running", "paused", "failed"] as const) assert.equal(canKeep(status, undefined), false);
 });
+
+test("a forming answer is built from its pieces, started over by an empty one and replaced by the answer", () => {
+  const asked: SessionEvent = { type: "question_asked", question_id: "q1", from: "user", to: "t1", text: "what?", at_ms: 1 };
+  const delta = (text: string, question_id = "q1"): SessionEvent => ({ type: "question_delta", question_id, text });
+  const answered: SessionEvent = {
+    type: "question_answered",
+    question_id: "q1",
+    outcome: "answered",
+    answer: "the whole answer",
+    degraded: false,
+    untrusted_web: false,
+    untrusted_tools: false,
+    usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
+    cost_usd: null,
+    cached_ratio: null,
+    at_ms: 2,
+  };
+  let state = applyKnowledge(emptyKnowledge, asked);
+  const forming = () => state.questions[0]?.forming;
+  state = [delta(""), delta("let me "), delta("look")].reduce(applyKnowledge, state);
+  assert.equal(forming(), "let me look");
+  state = applyKnowledge(state, delta(""));
+  assert.equal(forming(), "");
+  state = [delta("the "), delta("whole")].reduce(applyKnowledge, state);
+  assert.equal(forming(), "the whole");
+  // A question nobody asked changes nothing.
+  assert.equal(applyKnowledge(state, delta("x", "q9")), state);
+  state = applyKnowledge(state, answered);
+  assert.equal(forming(), "");
+  assert.equal(state.questions[0]?.answer, "the whole answer");
+  // Nor does a piece after the question ended.
+  assert.equal(applyKnowledge(state, delta("late")), state);
+});

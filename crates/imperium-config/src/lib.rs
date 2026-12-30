@@ -90,8 +90,8 @@ pub use registry::set_eval_suite_pins;
 pub use registry::{
     LegacyWorktreeDir, NEVER_SYNC_ROOTS, RuleSpelling, SETTINGS, SYNC_UNITS, SetError, SettingDef,
     SettingKind, SettingState, SyncChange, SyncClass, SyncRule, SyncScope, SyncUnit, describe,
-    describe_key, migrate_local_switch, move_legacy_worktree_dir, set_user_setting,
-    set_user_settings, setting, sync_class, sync_direction, sync_unit, team_unit,
+    describe_key, migrate_local_switch, migrate_runtime_name, move_legacy_worktree_dir,
+    set_user_setting, set_user_settings, setting, sync_class, sync_direction, sync_unit, team_unit,
 };
 pub use sealed::{open_sealed, seal, write_sealed_file};
 mod push_seal;
@@ -115,24 +115,24 @@ pub use secrets_limited::LimitedSecrets;
 pub use settings::CONTAINER_TIER_ON_SERVER;
 pub use settings::{AFTERBURNER_DEFAULT_PATH, GPU_PROFILE_SLOTS, GpuBackend, GpuSettings};
 pub use settings::{
-    ActionSettings, AgentSettings, ApiSettings, AttachmentSettings, AutofixSettings, Capability,
-    CatalogEntry, ConditionSettings, ContextSettings, DaemonSettings, ESCALATION_KINDS,
-    ESCALATION_MAX_THRESHOLD, EffectiveWorktreeLocation, EndpointSettings, Enforce,
-    EscalationSettings, ExtensionSettings, FilesSettings, GithubSettings, GithubWatch,
-    HardwareSettings, HarnessMode, HarnessSettings, HookSettings, ImageSettings,
-    InitiativeSettings, IsolationSettings, KnowledgeSettings, LLAMACPP_ENDPOINT, LOCAL_ENDPOINTS,
-    ListModelsScope, LlamaCppSettings, LoadSettings, LocalModelsSettings, LocalWhisperSettings,
-    Location, MarketplaceSettings, McpServerSettings, McpSettings, MediaServiceSettings,
-    MediaSettings, MemorySettings, MemoryWrite, ModelPlacement, ModelSettings, NCM_DEFAULT_CONTEXT,
-    NCM_ENDPOINT, NcmSettings, OFFICIAL_MARKETPLACE, OFFICIAL_MARKETPLACE_SOURCE,
-    OpenAiApiSettings, PetSettings, PhoneSettings, PluginSettings, PolicySettings, Preference,
-    ProjectSettings, ProviderTools, RatioAuthored, RatioContainedBudget, RatioLimits, RatioSecrets,
-    RatioSettings, RatioTrust, ResumeSettings, RoutingRule, RoutingSettings, RuntimeSettings,
-    ScheduleSettings, SecretRef, SessionSearchScope, SessionSettings, Settings, TerminalSettings,
-    Tier, TriggerSettings, VLLM_ENDPOINT, VllmSettings, VoiceSettings, VoiceStrength,
-    VoiceTranscription, WebSettings, WorkflowSettings, WorkspacesSettings, WorktreeCleanup,
-    WorktreeLocation, WorktreeMode, WorktreeSettings, WritePolicy, default_workspaces_root,
-    is_local_endpoint, moves_listener, same_marketplace_source,
+    ActionSettings, AgentSettings, ApiSettings, AttachmentSettings, AutofixSettings,
+    CURSUS_DEFAULT_CONTEXT, CURSUS_ENDPOINT, Capability, CatalogEntry, ConditionSettings,
+    ContextSettings, CursusSettings, DaemonSettings, ESCALATION_KINDS, ESCALATION_MAX_THRESHOLD,
+    EffectiveWorktreeLocation, EndpointSettings, Enforce, EscalationSettings, ExtensionSettings,
+    FilesSettings, GithubSettings, GithubWatch, HardwareSettings, HarnessMode, HarnessSettings,
+    HookSettings, ImageSettings, InitiativeSettings, IsolationSettings, KnowledgeSettings,
+    LLAMACPP_ENDPOINT, LOCAL_ENDPOINTS, ListModelsScope, LlamaCppSettings, LoadSettings,
+    LocalModelsSettings, LocalWhisperSettings, Location, MarketplaceSettings, McpServerSettings,
+    McpSettings, MediaServiceSettings, MediaSettings, MemorySettings, MemoryWrite, ModelPlacement,
+    ModelSettings, OFFICIAL_MARKETPLACE, OFFICIAL_MARKETPLACE_SOURCE, OpenAiApiSettings,
+    PetSettings, PhoneSettings, PluginSettings, PolicySettings, Preference, ProjectSettings,
+    ProviderTools, RatioAuthored, RatioContainedBudget, RatioLimits, RatioSecrets, RatioSettings,
+    RatioTrust, ResumeSettings, RoutingRule, RoutingSettings, RuntimeSettings, ScheduleSettings,
+    SecretRef, SessionSearchScope, SessionSettings, Settings, TerminalSettings, Tier,
+    TriggerSettings, VLLM_ENDPOINT, VllmSettings, VoiceSettings, VoiceStrength, VoiceTranscription,
+    WebSettings, WorkflowSettings, WorkspacesSettings, WorktreeCleanup, WorktreeLocation,
+    WorktreeMode, WorktreeSettings, WritePolicy, default_workspaces_root, is_local_endpoint,
+    moves_listener, same_marketplace_source,
 };
 pub use settings::{
     BrowserCookies, BrowserSettings, CasToolSettings, EvalSettings, EvalSuitePins,

@@ -341,7 +341,12 @@ async fn the_user_pairs_lists_and_revokes_over_the_protocol() {
     assert_eq!(status["workers"][0]["id"], paired["peer"]["id"], "{status}");
     assert_eq!(status["workers"][0]["state"], "connected", "{status}");
     let none = call(&mut there, 5, "pool.status", json!({})).await;
-    assert_eq!(none, json!({"workers": []}));
+    // A build with the relay also reports its switch, which starts off.
+    let mut idle = json!({"workers": []});
+    if cfg!(feature = "pool-relay") {
+        idle["relay"] = json!({"on": false, "remote_access": false, "capped": false});
+    }
+    assert_eq!(none, idle);
 
     let id = json!({"id": paired["peer"]["id"], "right": "uses"});
     let revoked = call(&mut here, 3, "pool.revoke", id).await;

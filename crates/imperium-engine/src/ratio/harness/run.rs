@@ -6,16 +6,16 @@ use crate::ratio::resume::{self, Claimed, ResumeFile};
 use crate::ratio::turn::run_taped;
 
 /// What a card says its backend enforces of a schema and returns, from its client's support (an
-/// `ncm:` row, which has no schema route, enforces none, and returns no log probabilities until
+/// `cursus:` row, which has no schema route, enforces none, and returns no log probabilities until
 /// its server reports that it does).
-fn card_support(support: imperium_models::SeamSupport, ncm: bool) -> (Structured, bool) {
+fn card_support(support: imperium_models::SeamSupport, cursus: bool) -> (Structured, bool) {
     let structured = match support.schema {
-        Some(_) if ncm => Structured::None,
+        Some(_) if cursus => Structured::None,
         Some(imperium_models::Enforced::Native) => Structured::JsonSchema,
         Some(imperium_models::Enforced::Grammar) => Structured::Grammar,
         None => Structured::None,
     };
-    (structured, support.logprobs && !ncm)
+    (structured, support.logprobs && !cursus)
 }
 
 /// The card of an alias that resolved to a model of its own: the run's card with that model's
@@ -26,8 +26,12 @@ pub(super) fn alias_card(
     runtime: &crate::runtime::ModelRuntime,
 ) -> Card {
     let micros = |usd: f64| (usd * 1_000_000.0).round().max(0.0) as u64;
-    let (structured, logprobs) =
-        card_support(runtime.seam_support(model), model.spec.starts_with("ncm:"));
+    let (structured, logprobs) = card_support(
+        runtime.seam_support(model),
+        model
+            .spec
+            .starts_with(imperium_policy::old_runtime::NEW_PREFIX),
+    );
     Card {
         max_output: runtime.reply_cap(model),
         window: if model.local {
@@ -94,11 +98,12 @@ impl UsageSink for Spent {
 /// The models a harness turn may name and the names that resolve to them: the run's own model
 /// as `root`, the aliases, and each alias that names a model id of its own.
 fn turn_models(harness: &Harness, side: &AgentSide) -> (Vec<ModelEntry>, BTreeMap<String, String>) {
-    // What the card says the backend enforces and returns is what the client does (an `ncm:`
+    // What the card says the backend enforces and returns is what the client does (an `cursus:`
     // row, which has no schema route, enforces none).
     let (structured, logprobs) = card_support(
         side.model_runtime.seam_support(&side.model),
-        side.spec.starts_with("ncm:"),
+        side.spec
+            .starts_with(imperium_policy::old_runtime::NEW_PREFIX),
     );
     let card = Card {
         local: side.local,
@@ -608,15 +613,15 @@ mod card_support_tests {
         }
     }
 
-    // Once an NCM server reports the capability, the expected value follows that report
-    // instead of the `ncm:` prefix.
+    // Once a Cursus server reports the capability, the expected value follows that report
+    // instead of the `cursus:` prefix.
     #[test]
-    fn an_ncm_row_returns_no_logprobs_whatever_the_client_says() {
+    fn a_cursus_row_returns_no_logprobs_whatever_the_client_says() {
         assert_eq!(card_support(support(), true), (Structured::None, false));
     }
 
     #[test]
-    fn a_row_that_is_not_ncm_keeps_the_clients_support() {
+    fn a_row_that_is_not_cursus_keeps_the_clients_support() {
         assert_eq!(
             card_support(support(), false),
             (Structured::JsonSchema, true)

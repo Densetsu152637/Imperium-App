@@ -4,7 +4,7 @@
 // named. Everything here is pure; the picker (panels/ProfileSelect.tsx) and session creation
 // (sessions/createWithProfile.ts) use it.
 
-import type { HarnessInfo, HarnessPackage, HarnessesListResult, HarnessProfile } from "@imperium/protocol";
+import type { EnvironmentSessionDefaults, HarnessInfo, HarnessPackage, HarnessesListResult, HarnessProfile } from "@imperium/protocol";
 
 /** The native loop's name: Imperium's own agent loop, with no Ratio profile. */
 export const NATIVE = "native";
@@ -94,15 +94,17 @@ const defaultOption = (choices: ProfileChoices): ProfileOption | null =>
 const CODE_DEFAULT = "std:default";
 
 /**
- * The option an untouched picker's session runs, by the environment's default mode: the native
- * loop in Home (chat); in a custom environment (code) a non-native `harness.select`, else
- * `std:default`. Null when that one is not offered: the daemon then starts the native loop.
+ * The option an untouched picker's session runs, as the daemon decides it: the environment's own
+ * mode, else chat in Home and code in a custom one. Chat is the native loop; code is the
+ * environment's profile, else a non-native `harness.select`, else `std:default`. Null when that
+ * one is not offered: the daemon then starts the native loop.
  */
-export const untouchedOption = (choices: ProfileChoices, home: boolean): ProfileOption | null => {
+export const untouchedOption = (choices: ProfileChoices, home: boolean, own?: EnvironmentSessionDefaults): ProfileOption | null => {
   if (choices.kind !== "ready") return null;
   const select = choices.select.trim();
-  const code = select === "" || select === NATIVE ? CODE_DEFAULT : select;
-  const wanted = home ? NATIVE : code;
+  const code = own?.profile ?? (select === "" || select === NATIVE ? CODE_DEFAULT : select);
+  const mode = own?.mode ?? (home ? "chat" : "code");
+  const wanted = mode === "chat" ? NATIVE : code;
   return choices.options.find((option) => option.aliases.includes(wanted)) ?? null;
 };
 
@@ -111,10 +113,10 @@ export const untouchedOption = (choices: ProfileChoices, home: boolean): Profile
  * the daemon starts when nothing is named ([`untouchedOption`]), else `native`. Null while Ratio
  * is off, the daemon has no profiles or the list has not loaded.
  */
-export const shownProfile = (choices: ProfileChoices, picked: string | null, home: boolean): string | null => {
+export const shownProfile = (choices: ProfileChoices, picked: string | null, home: boolean, own?: EnvironmentSessionDefaults): string | null => {
   if (choices.kind !== "ready") return null;
   const offered = picked !== null && choices.options.some((option) => option.value === picked);
-  return offered ? picked : (untouchedOption(choices, home)?.value ?? NATIVE);
+  return offered ? picked : (untouchedOption(choices, home, own)?.value ?? NATIVE);
 };
 
 /**
@@ -123,8 +125,8 @@ export const shownProfile = (choices: ProfileChoices, picked: string | null, hom
  * environment's default itself and, when that cannot run (an environment turned Ratio off, a profile
  * that no longer resolves), starts the native loop with its own notice instead of refusing.
  */
-export const harnessToSend = (choices: ProfileChoices, picked: string | null, home: boolean): string | null =>
-  picked === null ? null : shownProfile(choices, picked, home);
+export const harnessToSend = (choices: ProfileChoices, picked: string | null, home: boolean, own?: EnvironmentSessionDefaults): string | null =>
+  picked === null ? null : shownProfile(choices, picked, home, own);
 
 /** Whether the user's `harness.select` names something the picker does not offer (a package without `@turn`, a path). */
 export const defaultUnavailable = (choices: ProfileChoices): boolean =>

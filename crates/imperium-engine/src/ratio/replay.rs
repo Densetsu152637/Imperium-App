@@ -24,7 +24,7 @@ use super::*;
 use ::ratio::frame::{Amounts, Caps, Card, Prices, Structured};
 use ::ratio::interp::EffectRequest;
 use ::ratio::tape::{
-    CacheDecision, Decision, Event, FitRec, RecordMode, RecordOptions, ReplayOptions,
+    CacheDecision, Decision, Event, FitRec, RecordMode, RecordOptions, ReplayOptions, Resolver,
     ResumeOptions, SelectRec, Tape, TapeHost, TapeSink,
 };
 use ::ratio::{CancelToken, Limits, Outcome};
@@ -57,6 +57,52 @@ fn counted(tape: &str) -> (u64, u64) {
             redacted + u64::from(line.starts_with("{\"blob\":\"r:")),
         )
     })
+}
+
+/// [`super::run_entry`] whose tape lines go to `sink` as they are made, so that the run can be
+/// gone on with elsewhere. `key` keys the digests of labelled values.
+///
+/// # Errors
+///
+/// As [`super::run_entry`], and a tape that cannot be recorded.
+pub async fn run_entry_durable(
+    host: &Arc<RatioHost>,
+    program: &Program,
+    input: &EntryInput,
+    limits: Limits,
+    cancel: CancelToken,
+    key: [u8; 32],
+    sink: Arc<dyn TapeSink>,
+) -> Result<TurnOutcome, String> {
+    let taped = Taped::durable(host, key, sink)?;
+    run_taped(host, program, input, limits, cancel, None, Some(taped)).await
+}
+
+/// Goes on with a run that was cut off, from the tape [`run_entry_durable`] wrote: what the tape
+/// answers is not asked again, open tool calls are answered as interrupted, and the lines of what
+/// follows go to `sink`. `since_start` is the time since the run first started.
+///
+/// # Errors
+///
+/// As [`run_entry_durable`], and a tape Ratio refuses, or a host with secrecy labels on.
+///
+/// A tool dispatch open at the cut is answered as failed, call by call; a daemon's own resume
+/// raises it instead.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_entry_resumed(
+    host: &Arc<RatioHost>,
+    program: &Program,
+    input: &EntryInput,
+    limits: Limits,
+    cancel: CancelToken,
+    key: [u8; 32],
+    recorded: &str,
+    since_start: std::time::Duration,
+    sink: Arc<dyn TapeSink>,
+) -> Result<TurnOutcome, String> {
+    let onward = Arc::new(resume::Onward(Arc::clone(host)));
+    let taped = Taped::going_on(host, recorded, key, since_start, sink, onward)?;
+    run_taped(host, program, input, limits, cancel, None, Some(taped)).await
 }
 
 /// A turn's tape: being written, or answering.
@@ -146,6 +192,25 @@ impl Taped {
         claimed: &resume::Claimed,
         key: [u8; 32],
     ) -> Result<Taped, String> {
+        Taped::going_on(
+            live,
+            &claimed.tape,
+            key,
+            claimed.header.since_start(),
+            Arc::new(resume::Discard),
+            Arc::new(resume::Interrupted),
+        )
+    }
+
+    /// The tape `recorded` going on, its new lines to `sink`.
+    fn going_on(
+        live: &Arc<RatioHost>,
+        recorded: &str,
+        key: [u8; 32],
+        since_start: std::time::Duration,
+        sink: Arc<dyn TapeSink>,
+        resolver: Arc<dyn Resolver>,
+    ) -> Result<Taped, String> {
         // A tape from before the setting was turned on would be continued in clear.
         if live.secrecy.is_some() {
             return Err(super::journal::UNRESUMABLE_SECRETS.to_owned());
@@ -153,21 +218,15 @@ impl Taped {
         let options = ResumeOptions {
             redaction_key: key,
             mode: RecordMode::Default,
-            since_start: claimed.header.since_start(),
+            since_start,
             limit: None,
             permute: None,
         };
         let inner: Arc<dyn Host> = Arc::clone(live) as Arc<dyn Host>;
-        let tape = TapeHost::resume(
-            inner,
-            &claimed.tape,
-            options,
-            Arc::new(resume::Discard),
-            Arc::new(resume::Interrupted),
-        )
-        .map_err(|e| e.to_string())?;
+        let tape = TapeHost::resume(inner, recorded, options, sink, resolver)
+            .map_err(|e| e.to_string())?;
         live.watch_asked();
-        let (entries, redacted) = counted(&claimed.tape);
+        let (entries, redacted) = counted(recorded);
         Ok(Taped::Resumed(Arc::new(Replayer {
             durable: false,
             interrupted: tape.open_calls(),

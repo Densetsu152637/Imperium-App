@@ -10,17 +10,20 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use ::ratio::Value;
 use ::ratio::frame::FrameCtx;
 use ::ratio::host::{
-    ChatRequest, ConvId, DeniedBy, EffectKey, HostError, ModelRequest, ModelResponse, Operation,
-    ToolInvocation, ToolOutcome,
+    ChatRequest, ConvId, DeniedBy, EffectKey, HostError, Labelled, ModelRequest, ModelResponse,
+    Operation, ToolInvocation, ToolOutcome, ToolResult,
 };
 use ::ratio::tape::{Resolution, Resolver, TapeError, TapeSink, hex};
+use imperium_api::time::unix_ms as now_ms;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+
+use super::RatioHost;
 
 /// The longest file a turn may grow to; a longer turn cannot be resumed.
 const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -39,6 +42,86 @@ pub(super) fn interrupted() -> HostError {
     }
 }
 
+/// [`Interrupted`] for a run that goes on somewhere else ([`super::run_entry_resumed`]): a
+/// dispatch open at the cut does not end the run. Each of its calls is answered as failed, in the
+/// conversation too, so the model reads it and goes on; none is run.
+pub(super) struct Onward(pub(super) Arc<RatioHost>);
+
+impl Onward {
+    fn answer(&self, frame: &FrameCtx, call: &ToolInvocation) -> Result<ToolOutcome, HostError> {
+        let conv = call
+            .arg("conv")
+            .and_then(Value::as_int)
+            .ok_or_else(interrupted)?;
+        let owner = self.0.owner_of(frame, conv);
+        let answered = call.answered()?;
+        let results = call
+            .tool_calls()?
+            .iter()
+            .map(|asked| {
+                // A call routed to a Ratio tool came with its result.
+                let result = answered
+                    .iter()
+                    .find(|done| done.call_id == asked.id)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        ToolResult::failed(asked, Labelled::plain(INTERRUPTED.to_owned()))
+                    });
+                self.0.convs.answer_call(
+                    &owner,
+                    conv,
+                    &result.call_id,
+                    result.text.value.clone(),
+                    result.text.labels,
+                )?;
+                Ok(result)
+            })
+            .collect::<Result<Vec<_>, HostError>>()?;
+        self.0.note_labelled(conv);
+        match (&*call.builtin, results.first()) {
+            ("tools.dispatch", Some(result)) => Ok(ToolOutcome::result(result)),
+            _ => Ok(ToolOutcome::results(&results)),
+        }
+    }
+}
+
+impl Resolver for Onward {
+    fn tool(
+        &self,
+        frame: &FrameCtx,
+        key: &EffectKey,
+        call: &ToolInvocation,
+    ) -> Resolution<ToolOutcome> {
+        if matches!(&*call.builtin, "tools.dispatch" | "tools.dispatch_all") {
+            return Resolution::Answer(self.answer(frame, call));
+        }
+        Interrupted.tool(frame, key, call)
+    }
+
+    fn generate(
+        &self,
+        frame: &FrameCtx,
+        key: &EffectKey,
+        req: &ModelRequest,
+    ) -> Resolution<ModelResponse> {
+        Interrupted.generate(frame, key, req)
+    }
+
+    fn chat(
+        &self,
+        frame: &FrameCtx,
+        key: &EffectKey,
+        conv: ConvId,
+        req: &ChatRequest,
+    ) -> Resolution<ModelResponse> {
+        Interrupted.chat(frame, key, conv, req)
+    }
+
+    fn operation(&self, frame: &FrameCtx, key: &EffectKey, op: &Operation) -> Resolution<Value> {
+        Interrupted.operation(frame, key, op)
+    }
+}
+
 /// What a turn was run with, checked before it is resumed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Header {
@@ -53,12 +136,6 @@ pub(crate) struct Header {
     pub index: i64,
     pub history: String,
     pub started_ms: u64,
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// The digest of the conversation a turn starts from.

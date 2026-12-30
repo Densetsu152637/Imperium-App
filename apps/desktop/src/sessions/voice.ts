@@ -155,7 +155,7 @@ export function microphoneError(error: unknown, platform: Platform = platformOf(
 export function transcribeError(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   if (/speech-to-text is not set up/i.test(text)) {
-    return "Speech-to-text is not set up. Turn it on in Settings → Media and voice, then hold the microphone again.";
+    return "Speech-to-text is not set up. Turn it on in Settings → Speech, then hold the microphone again.";
   }
   return text;
 }

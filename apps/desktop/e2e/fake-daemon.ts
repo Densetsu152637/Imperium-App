@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import type {
   ApprovalListResult,
+  CloudStatusResult,
   WorktreesListResult,
   WorktreesLocationResult,
   BudgetsResult,
@@ -328,6 +329,15 @@ export class FakeDaemon {
       server: false,
     };
     this.on("system.handshake", () => handshake);
+    this.on("cloud.status", (): CloudStatusResult => ({
+      signed_in: false,
+      account: null,
+      key_hint: null,
+      revocation_pending: false,
+      limits: { per_session_micro: null, daily_micro: null, monthly_micro: null, allow_local_api: false },
+      notices: [],
+      available: true,
+    }));
     this.on("schedules.list", () => ({ schedules: [], paused: false }));
     this.on("schedules.history", () => ({ runs: [] }));
     this.on("models.list", (): ModelListResult => ({ models: this.models, prefer: "cheapest", rules: 0 }));
@@ -398,6 +408,8 @@ export class FakeDaemon {
       };
     });
     this.on("session.skills", () => ({ skills: [] }));
+    // No requests kept, until a test scripts some.
+    this.on("session.requests", (params) => ({ session_id: (params as { session_id: string }).session_id, items: [] }));
     // Local search: another provider is chosen and nothing is installed, so its card offers nothing.
     this.on(
       "local_search.status",
@@ -433,6 +445,8 @@ export class FakeDaemon {
     });
     this.on("scope.list", () => ({ scopes: [], pins: [] }));
     this.on("pool.status", () => ({ workers: [] }));
+    this.on("pool.relay.status", () => ({ on: false, remote_access: false, capped: false }));
+    this.on("pool.relay.set", (params) => ({ on: (params as { on: boolean }).on, remote_access: false, capped: false }));
     this.on(
       "budgets.get",
       (): BudgetsResult => ({

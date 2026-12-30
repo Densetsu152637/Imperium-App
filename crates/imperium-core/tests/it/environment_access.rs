@@ -47,7 +47,7 @@ async fn fixture(config: &str) -> Fixture {
     let home = tempfile::tempdir().unwrap();
     let first = tempfile::tempdir().unwrap();
     let state = daemon(home.path(), config);
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(&state));
     call(
         &mut connection,

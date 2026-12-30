@@ -35,22 +35,22 @@ pub(crate) enum Delivery {
 /// A live process found by a walk, named by its pid and start time.
 #[derive(Debug, Clone)]
 pub(crate) struct Candidate {
-    pub key: (i32, u64),
+    pub(crate) key: (i32, u64),
     /// Live and not stopped, so it may still fork.
-    pub running: bool,
+    pub(crate) running: bool,
     /// In `D` state: killed at once, never stopped first.
-    pub disk_wait: bool,
+    pub(crate) disk_wait: bool,
     /// Killed, never stopped.
-    pub leader: bool,
+    pub(crate) leader: bool,
 }
 
 /// How the loop ended.
 #[derive(Debug, Default)]
 pub(crate) struct Outcome {
     /// Processes that answered `EPERM`.
-    pub denied: Vec<(i32, u64)>,
+    pub(crate) denied: Vec<(i32, u64)>,
     /// Live processes still there when the cap was reached.
-    pub left: usize,
+    pub(crate) left: usize,
 }
 
 /// `SIGSTOP`s a running process this many times before it is killed instead.

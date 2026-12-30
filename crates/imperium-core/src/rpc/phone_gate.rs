@@ -37,11 +37,13 @@ pub(super) fn refuse(
         ))
     };
     if method == SessionCreate::NAME {
-        if params
-            .iter()
-            .any(|(name, value)| name != "environment_id" && !value.is_null())
-        {
-            return refused("choose anything but the environment of a new session");
+        // `profile` is let through as a string only; which one is the session's own gate's to
+        // say (`rpc/sessions/create.rs`).
+        if params.iter().any(|(name, value)| {
+            let chosen = name == "environment_id" || name == "profile" && value.is_string();
+            !chosen && !value.is_null()
+        }) {
+            return refused("choose anything but the environment and profile of a new session");
         }
         let Some(id) = params.get("environment_id").and_then(Value::as_str) else {
             return refused("start a session without naming an environment");
@@ -158,6 +160,30 @@ mod tests {
         for (method, params) in refused {
             let (code, _) = call(&mut phone, method, params.clone());
             assert_eq!(code, Some(codes::FORBIDDEN), "{method} {params}");
+        }
+    }
+
+    #[test]
+    fn a_phone_names_a_new_sessions_profile_only_as_a_string() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        let state = DaemonState::with_secrets(
+            Paths::under(home.path()),
+            settings,
+            None,
+            Arc::new(MemorySecrets::new()),
+        );
+        let gate = |params: Value| refuse(&state, SessionCreate::NAME, Some(&params));
+        assert!(gate(json!({"environment_id": "home", "profile": "consul"})).is_ok());
+        for params in [
+            json!({"environment_id": "home", "profile": ["consul"]}),
+            json!({"environment_id": "home", "profile": {"name": "consul"}}),
+            json!({"environment_id": "home", "harness": "consul"}),
+            json!({"environment_id": "home", "profile": "consul", "model": "m"}),
+            json!({"profile": "consul"}),
+        ] {
+            let refusal = gate(params.clone()).expect_err("refused");
+            assert_eq!(refusal.code, codes::FORBIDDEN, "{params}");
         }
     }
 

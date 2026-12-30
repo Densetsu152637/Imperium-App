@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 
 /// Builds the command only: a unit (or a stage-owned launcher) starts it.
 const BUILDS: &str = "builds the command or names the type; a cap unit starts it";
+const PACK_FETCH: &str = "git fetch of a pack source that only the user asks for (`imperium pack check`, \
+     or the daemon's user-only packs.check), with fixed guards and a timeout; not agent-driven";
 const ONE_SHOT: &str = "one-shot daemon probe or opener with no tree to cap";
 const USER: &str = "the user's own CLI, client or desktop process, not an agent-driven path";
 const PROBE: &str = "test-helper binary, run only by tests";
@@ -41,7 +43,6 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ("apps/desktop/src-tauri/src/daemon.rs", 2, USER),
     ("apps/desktop/src-tauri/src/remote_servers/ssh.rs", 2, USER),
     ("apps/desktop/src-tauri/src/reveal.rs", 7, ONE_SHOT),
-    ("crates/imperium-cli/src/pack.rs", 1, USER),
     // `stty`, for the keys of `imperium pet` in the user's own terminal.
     ("crates/imperium-cli/src/pet.rs", 1, USER),
     ("crates/imperium-cli/src/remote.rs", 4, USER),
@@ -111,10 +112,10 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         OWN_UNIT,
     ),
     ("crates/imperium-local/src/caps.rs", 5, OWN_UNIT),
+    ("crates/imperium-local/src/cursus_runtime.rs", 1, MODELS),
     ("crates/imperium-local/src/gpu.rs", 2, ONE_SHOT),
     ("crates/imperium-local/src/gpu_profile.rs", 2, ONE_SHOT),
     ("crates/imperium-local/src/hardware.rs", 2, ONE_SHOT),
-    ("crates/imperium-local/src/ncm_runtime.rs", 1, MODELS),
     ("crates/imperium-local/src/process.rs", 1, MODELS),
     ("crates/imperium-local/src/process/server.rs", 6, MODELS),
     ("crates/imperium-local/src/runtime_check.rs", 1, MODELS),
@@ -165,6 +166,11 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ("crates/imperium-tools/src/sandbox_landlock.rs", 5, BUILDS),
     ("crates/imperium-web/src/download.rs", 1, ONE_SHOT),
     ("crates/imperium-web/src/launch.rs", 4, BROWSER),
+    (
+        "crates/imperium-workflow/src/update/fetch.rs",
+        1,
+        PACK_FETCH,
+    ),
 ];
 
 const MARKERS: &[&str] = &[

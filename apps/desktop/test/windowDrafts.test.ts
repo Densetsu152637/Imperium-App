@@ -8,6 +8,7 @@ import { test } from "node:test";
 await import(new URL("../../../packages/ui/test/register.mjs", import.meta.url).href);
 const { openSession, windowActions } = await import("../src/environments/window/windowActions.ts");
 const { discardThen } = await import("../src/environments/window/drafts.ts");
+const { sessionsDraftOf } = await import("../src/environments/environmentSections.ts");
 
 /** The window of a saved environment with nothing changed but `drafts`. */
 function window(drafts: Record<string, boolean>) {
@@ -21,6 +22,7 @@ function window(drafts: Record<string, boolean>) {
     pet: "",
     projectWorktrees: true,
     worktreeDir: "",
+    sessions: sessionsDraftOf(undefined),
     runtime: { kind: "local" },
     runtimeChanged: false,
     newFolders: [],

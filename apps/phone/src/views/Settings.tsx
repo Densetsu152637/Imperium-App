@@ -1,9 +1,11 @@
+import { TRANSCRIPT_VIEWS } from "@imperium/client";
 import { Badge, Notice, useConfirm } from "@imperium/ui";
 import { useEffect, useState } from "react";
 
 import { describe } from "../bridge/errors.ts";
 import { getLock, notifySettings, setLock, setNotifySettings, signedIn, signIn, signOut, type ComputerView, type NotifySettings } from "../bridge/native.ts";
 import { PairingForm, type PairingEntry } from "../pairing.tsx";
+import { useTranscriptView, viewStore } from "../state/transcriptView.ts";
 import { LINK_STATUS } from "./status.ts";
 
 export function Settings({
@@ -36,6 +38,7 @@ export function Settings({
           {failure}
         </Notice>
       )}
+      <SessionOutput />
       <AwayFromHome />
       {computers.length > 0 && <AppLock />}
       {computers.length > 0 && <Notifications />}
@@ -61,6 +64,24 @@ export function Settings({
         <PairingForm onPair={onPair} />
       </section>
     </>
+  );
+}
+
+/** How much of the work a session shows; kept on this phone. */
+function SessionOutput() {
+  const chosen = useTranscriptView();
+  return (
+    <fieldset className="stack">
+      <legend>Session output</legend>
+      {TRANSCRIPT_VIEWS.map(({ value, label, description }) => (
+        <label key={value} className="row">
+          <input type="radio" name="session-output" checked={chosen === value} onChange={() => viewStore.set(value)} />
+          <span>
+            {label} <span className="row-detail">{description}</span>
+          </span>
+        </label>
+      ))}
+    </fieldset>
   );
 }
 

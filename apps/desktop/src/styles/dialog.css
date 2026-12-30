@@ -30,8 +30,9 @@
   animation: none;
 }
 
-/* The list holds focus while open; its active item is the focus indicator. */
+/* The list or its active item holds focus while open; the active item's fill is the indicator. */
 .row-menu:focus,
+.row-menu-item:focus,
 .select-list:focus {
   outline: none;
 }
@@ -102,7 +103,7 @@
   background: var(--surface-hover);
 }
 
-.row-menu:focus-visible .row-menu-item.active,
+.row-menu-item.active:focus-visible,
 .select-list:focus-visible .select-option.active {
   background: var(--accent-soft);
 }

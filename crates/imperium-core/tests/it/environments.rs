@@ -148,7 +148,7 @@ async fn pins_on_environments_and_sessions_survive_a_restart() {
     let state = daemon(home.path(), "http://127.0.0.1:9/v1");
     // These tests drive the daemon as the user would: answers, rules, profiles and modes are
     // the user's own calls now, so every caller here stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(&state));
     call(&mut connection, 1, "system.handshake", handshake.clone());
     let env = call(
@@ -228,7 +228,7 @@ async fn pins_on_environments_and_sessions_survive_a_restart() {
     assert_eq!(state.resume_sessions(), 1);
     // These tests drive the daemon as the user would: answers, rules, profiles and modes are
     // the user's own calls now, so every caller here stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
+    state.treat_every_caller_as_the_user_for_tests(true);
     let mut connection = Connection::new(Arc::clone(&state));
     call(&mut connection, 1, "system.handshake", handshake);
     let envs = call(&mut connection, 2, "environments.list", json!({}));
@@ -316,4 +316,74 @@ async fn environment_grants_open_paths_and_rules_deny_calls() {
     );
     let global = call(&mut connection, 7, "permissions.get", json!({}));
     assert_eq!(global["global"]["rules"].as_array().unwrap().len(), 1);
+}
+
+/// How sessions start in an environment is part of its record: saved and listed, replaced as a
+/// whole by a sent `sessions`, left alone by a caller that sends none (an older app), and absent
+/// from a daemon file that never had it.
+#[tokio::test]
+async fn an_environments_sessions_record_is_saved_replaced_and_left_alone_when_absent() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let state = daemon(home.path(), "http://127.0.0.1:9/v1");
+    let mut connection = crate::common::rpc::user_connection(&state, 133);
+    let env = call(
+        &mut connection,
+        2,
+        "environments.create",
+        json!({"name": "Work", "folders": [folder.path()]}),
+    );
+    let id = env["id"].as_str().unwrap().to_string();
+    assert!(env.get("sessions").is_none(), "none means follow Settings");
+    let set = json!({"mode": "code", "profile": "consul", "code_mode": "auto"});
+    let updated = call(
+        &mut connection,
+        3,
+        "environments.update",
+        json!({"id": id, "sessions": set}),
+    );
+    assert_eq!(updated["sessions"], set);
+
+    // An older app renames the environment and sends no `sessions`.
+    let renamed = call(
+        &mut connection,
+        4,
+        "environments.update",
+        json!({"id": id, "name": "Work 2"}),
+    );
+    assert_eq!(renamed["sessions"], set);
+    let reloaded = daemon(home.path(), "http://127.0.0.1:9/v1");
+    let kept = reloaded.environments().get(&id).expect("saved");
+    assert_eq!(serde_json::to_value(kept.sessions).unwrap(), set);
+
+    // A sent record replaces the whole one: what it leaves empty follows Settings again.
+    let replaced = call(
+        &mut connection,
+        5,
+        "environments.update",
+        json!({"id": id, "sessions": {"mode": "chat", "profile": ""}}),
+    );
+    assert_eq!(replaced["sessions"], json!({"mode": "chat"}));
+    let cleared = call(
+        &mut connection,
+        6,
+        "environments.update",
+        json!({"id": id, "sessions": {}}),
+    );
+    assert!(cleared.get("sessions").is_none(), "{cleared}");
+
+    // A profile that does not resolve is refused and nothing is saved.
+    let refused = crate::common::rpc::immediate_result(
+        &mut connection,
+        7,
+        "environments.update",
+        json!({"id": id, "sessions": {"profile": "no-such-profile"}}),
+    )
+    .expect_err("refused");
+    assert!(
+        refused.message.contains("no-such-profile"),
+        "{}",
+        refused.message
+    );
+    assert!(state.environments().get(&id).unwrap().sessions.is_none());
 }

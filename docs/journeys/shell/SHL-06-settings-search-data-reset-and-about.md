@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open | Ctrl+, / titlebar "Settings" / palette "Open Settings" | Dialog "Settings" with nav: group Imperium (General, Appearance, Chat, Notifications, Panels, Mods, Keyboard, Daemon, Updates, Connectors), group "Agent and daemon" (Agents, Personality, Models, Knowledge, Memory, Workflow, Web and browser, Media and voice, Isolation, GitHub, Pets, Phone, Sessions, Worktrees, Permissions, Budgets, API, Changes by agents), group About (Data and storage, About); search box "Search settings" focused |
+| 1 | Open | Ctrl+, / titlebar "Settings" / palette "Open Settings" | Dialog "Settings" with nav: group App (General, Appearance, Panels, Notifications, Keyboard, Editor, Speech, Pets, Mods), group Account (Imperium Cloud, Devices, Team), group Agents (Agents and workflow, Personality, Knowledge and memory, Permissions, Budgets, Images and video), group Models (Models, then llama.cpp, vLLM and Princeps while installed or with a key you set), group Connections (Connectors, Web and search, GitHub), group System (Sessions, Worktrees, Data and changes, Daemon, Self-hosting, Updates and about); Arrow, Home and End move in the list; search box "Search settings" focused |
 | 2 | General | Section "General" | Row "Reopen where you left off" (`restoreSession`): "Select the last project and session when Imperium opens." |
 | 3 | Search | Type "context" | Results from app fields (by label, description, section) and daemon settings (by label, description, key and pane label); no section highlighted; "No settings match "<query>"." when none; clearing the box returns to the last section |
 | 4 | Edit from search | Change a found setting | Works exactly as in its pane |

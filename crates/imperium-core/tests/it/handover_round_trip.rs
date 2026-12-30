@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use base64::Engine as _;
 use imperium_client::Client;
@@ -172,6 +173,20 @@ async fn session_at_home(
         .unwrap();
     crate::common::events::finish_turn(&session, prompt).await;
     let id = session.id().to_string();
+    // The engine clears turn_message before replacing the conversation and appending the
+    // turn index. Both are part of the preview revision, so wait for the saved first turn.
+    let journal = state
+        .data_dir()
+        .join("sessions")
+        .join(format!("{id}.jsonl"));
+    let index = imperium_engine::turns_path(&journal);
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while !std::fs::read(&index).is_ok_and(|bytes| bytes.ends_with(b"\n")) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the first turn is saved before the handover preview");
     // Titled by the user, so that the title generated after the turn does not change the
     // session between a preview and the send that must match it.
     state.set_title(&id, "Handed over", true).unwrap();
@@ -505,7 +520,6 @@ async fn a_far_side_killed_between_any_two_steps_goes_on_from_there() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_remote_caller_settles_nothing_on_a_server() {
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
     let there = tempfile::tempdir().unwrap();
     secret_file(
         &there.path().join("secrets"),
@@ -518,6 +532,7 @@ async fn a_remote_caller_settles_nothing_on_a_server() {
         true,
         "[remote.tls]\nlisten = \"127.0.0.1:0\"",
     );
+    state.treat_every_caller_as_the_user_for_tests(true);
     let listener = remote_tls::start(&state)
         .await
         .unwrap()

@@ -140,6 +140,7 @@ method mcp.set_enabled
 method mcp.test
 method media.setup
 method memory.consolidate
+method memory.forget
 method memory.history
 method memory.history_purge
 method memory.overlay_apply
@@ -181,6 +182,11 @@ method mods.list
 method mods.load_trusted
 method notices.list
 method notices.mark_read
+method packs.accept
+method packs.check
+method packs.diff
+method packs.list
+method packs.reject
 method permissions.add_rule
 method permissions.approve_block
 method permissions.blocks
@@ -219,6 +225,8 @@ method pool.dispatch_preview
 method pool.pair_accept
 method pool.pair_begin
 method pool.peers
+method pool.relay.set
+method pool.relay.status
 method pool.revoke
 method pool.status
 method pool.worker.enable
@@ -243,6 +251,9 @@ method runtime.set_server
 method runtime.status
 method runtime.update
 method runtime.update_external
+method runtime.vllm_remove
+method runtime.vllm_setup
+method runtime.vllm_status
 method runtime.whisper_install
 method runtime.whisper_status
 method runtime.whisper_update
@@ -296,6 +307,8 @@ method session.plan_review_respond
 method session.prepare_envelope
 method session.prompt_preview
 method session.queue
+method session.request_update
+method session.requests
 method session.respond
 method session.review
 method session.review_commit
@@ -379,11 +392,13 @@ notification pull_requests.changed
 notification resource.limited
 notification runtime.install_progress
 notification runtime.update_progress
+notification runtime.vllm_progress
 notification schedule.event
 notification session.checkpoint
 notification session.created
 notification session.deleted
 notification session.event
+notification session.requests_changed
 notification session.updated
 notification system.resources_changed
 notification terminal.changed

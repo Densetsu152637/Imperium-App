@@ -10,9 +10,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use imperium_api::sync::lock as locked;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
@@ -88,10 +89,6 @@ const CONTEXTS: usize = 256;
 /// for a new one.
 const ATTACHED_PER_SESSION: usize = 64;
 pub(crate) const ATTACHED_SESSIONS: usize = 256;
-
-fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// The browser's one debugger connection, over its pipe.
 pub(crate) struct Conn {

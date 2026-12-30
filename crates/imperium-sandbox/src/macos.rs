@@ -137,9 +137,12 @@ const SYSCTL_PREFIXES: [&str; 4] = ["hw.", "machdep.cpu.", "sysctl.proc_", "vm.l
 
 /// The Seatbelt rule every profile of Imperium's holds, after each rule that allows a value: the
 /// arguments and environments of other processes (`kern.procargs`, `kern.procargs2`) are not read.
-/// The kernel names a request with the process id after it, so this is a prefix.
-pub const SEATBELT_PROCESS_ARGUMENTS: &str =
-    "(deny sysctl-read (sysctl-name-prefix \"kern.procargs\"))";
+/// These are distinct kernel nodes. Deny each name and its PID-qualified form explicitly,
+/// retaining the broader prefix as well. The process list is a separate node.
+pub const SEATBELT_PROCESS_ARGUMENTS: &str = "(deny sysctl-read \
+    (sysctl-name \"kern.procargs\") (sysctl-name-prefix \"kern.procargs.\") \
+    (sysctl-name \"kern.procargs2\") (sysctl-name-prefix \"kern.procargs2.\") \
+    (sysctl-name-prefix \"kern.procargs\"))";
 
 /// The rule for the profiles that deny by default: nor is the process list (`kern.proc.all`,
 /// `kern.proc.pid` and the like). The profile of ordinary commands leaves it out, since `ps`,
@@ -670,6 +673,10 @@ mod tests {
             .filter(|rule| rule.contains("kern.proc"))
             .collect();
         let denied = SEATBELT_PROCESS_ARGUMENTS;
+        for node in ["kern.procargs", "kern.procargs2"] {
+            assert!(denied.contains(&format!("(sysctl-name \"{node}\")")));
+            assert!(denied.contains(&format!("(sysctl-name-prefix \"{node}.\")")));
+        }
         assert_eq!(processes, [denied, SEATBELT_PROCESS_LIST], "{text}");
         // The last rule that matches decides.
         assert!(

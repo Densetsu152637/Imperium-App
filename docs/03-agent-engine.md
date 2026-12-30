@@ -953,7 +953,9 @@ is the Consul escalation workflow, whose content is the harnesses', not the engi
   the spawn budget's remainder, and a native one stops after `agents.max_steps` model calls (50
   when that is unset). It runs on the profile's `model` only when the model catalog has it and
   nothing moves off this machine that was on it or is labelled; otherwise on the task's model.
-  A call whose approval was not given is refused during the takeover without asking again.
+  A call whose approval was not given is refused without asking again, during the takeover and
+  when the task it took over is resumed after the hand-back or a cancel. That record is not
+  journalled: after a daemon restart the task can ask for the call again, and the user is asked.
 - **Hand-back.** Every takeover ends in exactly one `escalation_handback`: `finished`, `failed`,
   `cancelled` (the user cancelled the task's agent, or the task was paused) or `error` (a used-up
   budget or `402`, or the session stopped on it). `session.agent_cancel` stops a taken-over task;
@@ -1318,6 +1320,10 @@ A task can owe a report of a given shape. `spawn_agent` then carries `report_sch
   call, by cancelling it or the harness that started it; a steering message pauses it as it would a
   running one. Chunk agents keep their own gate, and agents placed on a pool worker are not
   counted. There is no budget taper: cost budgets bound spending.
+- With `pool-ratio-resume` (off in releases), a `run_there` task may run a Ratio profile that came
+  with the app, named by its closure hash: the one named for it, else the session's, where the
+  worker accepts it (`profile.remote`). Its tools and rights are those of the plain task.
+  A worker goes on from a lost worker's tape when sent one; the engine does not send one yet.
 - Hitting a budget ends the child with a partial result and a `budget_exhausted` status.
 
 ### Subagents are not capped, and an unfinished one is continued (implemented)
@@ -2283,7 +2289,8 @@ harness), and is pinned when chosen:
 - **Where.** `imperium run --profile` (or `--harness`); `session.create`'s `profile` (formerly `harness`);
   `session.control` `set_harness`; `harness.select`, the harness code mode runs for sessions a person starts ([session modes](#session-modes-chat-and-code-implemented)). Selecting a
   harness other than `native` through `session.create` or `set_harness` is the user's own call
-  (`-32005` to an agent's command, a mod's page or a paired phone), and so is `config.set` of
+  (`-32005` to an agent's command or a mod's page; a paired phone, a remote TLS client and a
+  server's client may name in `session.create` what `profile.remote` accepts), and so is `config.set` of
   `ratio.*` and `harness.*` (`-32005`). The gate passes only a process of the user's own on the
   local socket (`Connection::user_only`); loopback TCP and forwarded clients are refused.
   `imperium mcp-serve` is such a process: it connects (and reconnects) only over the local socket
@@ -2727,6 +2734,27 @@ loop, whatever the root agent runs.
 - **Not yet.** `spawn_agent`'s `prompt` and `workflow` fields, a worker's `Question`
   reaching the dispatcher, and the headless
   twins of writer subagents.
+
+## What the engine still decides for Emperor
+
+Emperor declares no hook, so the engine's defaults hold. Its two `obligation`s
+([harnesses](../harnesses/README.md)) add no decision to the engine. Paths are under
+`crates/`.
+
+| Hard-coded for Emperor | Where | Outcome |
+|---|---|---|
+| When to compact | `imperium-engine/src/agent/compaction.rs` | Stays as the default: ENGINE-DELEGATE-2 opened it to `hook_compact`, which Emperor does not declare |
+| Subagent spawn and model | `imperium-engine/src/agent/delegation/spawn.rs` | Stays as the default: ENGINE-DELEGATE-3 opened it to a hook Emperor does not declare |
+| Review and retry of a report | `imperium-engine/src/agent/delegation/retry.rs` | Stays as the default: ENGINE-DELEGATE-4 opened it to a hook Emperor does not declare |
+| Tools offered to an agent | `imperium-engine/src/agent/profile_gate.rs` | Stays as the default: ENGINE-DELEGATE-5 opened it to a hook that can only narrow |
+| Permissions and safety floor | `imperium-engine/src/agent/tools.rs`, `imperium-engine/src/ratio/gate.rs` | Stays: no profile may widen what the user allows |
+| Wallet and token budgets | `imperium-engine/src/agent/delegation.rs` | Stays: spending limits are the user's |
+| Loop guard | `imperium-engine/src/loop_guard.rs` | Stays: it must hold however a harness behaves |
+| Escalation takeover | `imperium-engine/src/agent/delegation/takeover.rs` | Stays: configuration picks the profile that takes over |
+| Package lookup, trust and the built-in profile | `imperium-core/src/harnesses.rs`, `imperium-extensions/src/agents.rs` | Stays: it decides which code runs at all |
+| `mcp-serve` runs `emperor` unless told otherwise | `imperium-cli/src/mcp_serve/profile.rs` | Stays: a default the user can change |
+| The change list `turn.changes`, which Emperor reads | `imperium-engine/src/ratio/gate.rs` | Stays: host interface, not policy |
+| The report headings Emperor matches, and the engine tool names it lists | `imperium-engine/src/agent/delegation/chunks.rs` | Stays: host interface, not policy |
 
 ## Harnesses a model writes (implemented in part)
 

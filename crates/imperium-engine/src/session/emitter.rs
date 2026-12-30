@@ -1,6 +1,8 @@
 //! A session's events: the history, the stream subscribers hear, and the brokers of what a
 //! turn waits on (permissions and questions).
 
+pub(crate) use imperium_api::sync::lock;
+
 use super::*;
 
 /// Journals, records, and broadcasts events, attributing each to an agent.
@@ -29,7 +31,10 @@ pub(crate) struct Emitter {
 /// key across two `text_delta`s (or `thinking_delta`s), so each agent's stream is passed through
 /// a [`StreamRedactor`], which holds back a tail that could still grow into a key until the next
 /// piece, or until another event of that agent ends the stream. A status change does not end
-/// it: it can come between two pieces of one reply.
+/// it: it can come between two pieces of one reply. A forming answer (`question_delta`) is a
+/// stream of its own per question under the asker: it does not end the asker's streams, nor they
+/// it, and a tail still held when the question ends is dropped, as `question_answered` carries
+/// the answer.
 #[derive(Debug, Default)]
 pub(super) struct KeyMask {
     pub(super) streams: HashMap<String, Streams>,
@@ -40,6 +45,8 @@ pub(super) struct Streams {
     pub(super) text: StreamRedactor,
     pub(super) thinking: StreamRedactor,
     pub(super) thinking_at: Option<u64>,
+    /// The answers forming for this agent, by question id.
+    pub(super) questions: HashMap<String, StreamRedactor>,
 }
 
 impl Streams {
@@ -96,10 +103,36 @@ impl KeyMask {
                     });
                 }
             }
-            event @ SessionEvent::StatusChanged { .. } => out.push(AgentEvent {
-                agent_id: agent_id.clone(),
-                event: masked(event),
-            }),
+            SessionEvent::QuestionDelta { question_id, text } => {
+                // An empty piece starts the answer over, so what was held goes with it.
+                let restart = text.is_empty();
+                let text = if restart {
+                    streams.questions.remove(&question_id);
+                    text
+                } else {
+                    let held = streams.questions.entry(question_id.clone()).or_default();
+                    held.push(&text)
+                };
+                if restart || !text.is_empty() {
+                    out.push(AgentEvent {
+                        agent_id: agent_id.clone(),
+                        event: SessionEvent::QuestionDelta { question_id, text },
+                    });
+                }
+            }
+            // The user's question to a knowledge agent is under the root, whose reply may be
+            // streaming: neither end of it ends that stream.
+            event @ (SessionEvent::StatusChanged { .. }
+            | SessionEvent::QuestionAsked { .. }
+            | SessionEvent::QuestionAnswered { .. }) => {
+                if let SessionEvent::QuestionAnswered { question_id, .. } = &event {
+                    streams.questions.remove(question_id);
+                }
+                out.push(AgentEvent {
+                    agent_id: agent_id.clone(),
+                    event: masked(event),
+                });
+            }
             event => {
                 streams.flush_text(&agent_id, &mut out);
                 streams.flush_thinking(&agent_id, &mut out);
@@ -109,7 +142,10 @@ impl KeyMask {
                 });
             }
         }
-        if !streams.text.is_holding() && !streams.thinking.is_holding() {
+        if !streams.text.is_holding()
+            && !streams.thinking.is_holding()
+            && streams.questions.is_empty()
+        {
             self.streams.remove(&agent_id);
         }
         out
@@ -215,6 +251,13 @@ impl Emitter {
     }
 
     pub(super) fn record_masked(&self, event: AgentEvent) {
+        // A forming answer is live only: neither the journal nor the history holds a piece.
+        // Sent under the history lock, so it keeps its order with what is recorded.
+        if matches!(event.event, SessionEvent::QuestionDelta { .. }) {
+            let _history = self.history.lock();
+            let _ = self.events.send(event);
+            return;
+        }
         let written = lock(&self.journal).record(&event);
         self.journal_failed
             .store(written.is_err(), Ordering::SeqCst);
@@ -463,12 +506,6 @@ impl QuestionBroker {
         self.closed.store(true, Ordering::Relaxed);
         pending.clear();
     }
-}
-
-/// Locks a mutex, recovering from poisoning: every value guarded here stays valid if a panic
-/// interrupts its holder.
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Emitter {

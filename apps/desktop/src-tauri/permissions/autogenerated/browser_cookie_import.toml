@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-cookie-import"
+description = "Enables the browser_cookie_import command without any pre-configured scope."
+commands.allow = ["browser_cookie_import"]
+
+[[permission]]
+identifier = "deny-browser-cookie-import"
+description = "Denies the browser_cookie_import command without any pre-configured scope."
+commands.deny = ["browser_cookie_import"]

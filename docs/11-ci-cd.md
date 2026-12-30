@@ -14,13 +14,13 @@ updates.
 | `release.yml`       | Tags `v*` (for example `v0.4.0`, `v0.5.0-beta.1`)    | Main-channel GitHub Release                   |
 | `experimental.yml`  | A push to `experimental` (docs-only commits build nothing), manual run on it | Experimental-channel GitHub pre-release, each OS built and published on its own once the release pull request's CI passed it; the stability markers |
 | `nightly.yml`       | Daily, manual run | The resource-cap and script-worker measurements and the relay protocol fuzz run (informational) |
-| `ncm-fixture.yml`   | Release-train pull requests into `experimental` or `main` that touch the NCM fixture or its runtime dependencies | Synthetic NCM runtime launch and chat on Windows and Linux |
+| `cursus-fixture.yml` | Release-train pull requests into `experimental` or `main` that touch the Cursus fixture or its runtime dependencies | Synthetic Cursus runtime launch and chat on Windows and Linux |
 | `presence-e2e.yml`  | Called by `ci.yml` when plugin approval changes and on temporary merge-train pushes, manual run | Plugin approval end to end with the OS presence check |
 | `advisories.yml`    | Weekly, manual run, pull requests that change it | `cargo deny check advisories` over the whole lock file, and an issue for each new GitHub security advisory on a Monty crate |
 | `github-live.yml`   | Weekly, manual run, same-repository pull requests that change it | Read-only check of the GitHub client against the real API (informational) |
 | `skill-corpus.yml`  | Weekly, manual run, same-repository pull requests that change the skill loader or its tests | Runs the skill loader over a fresh checkout of the public skills repository (needs the network; informational) |
 | `searxng-live.yml`  | Manual run, same-repository pull requests that change the SearXNG pin, launcher, install code or scripts | The managed local SearXNG on three operating systems: the spike against a fake engine, and the real install (informational) |
-| `phone.yml`         | Pull requests (not into `release/<version>`) and pushes to `experimental` that change the phone app or what it reads, manual run | Builds the phone app's Android debug APK and an iOS simulator app and launches each on an emulator and a simulator (see [Mobile](#mobile)) |
+| `phone.yml`         | Paused by default. When enabled, matching pull requests outside `release/<version>` and manual runs | Builds the phone app's Android debug APK and an iOS simulator app and launches each on an emulator and a simulator (see [Mobile](#mobile)) |
 | `lookup-packs.yml`  | Weekly, manual run, same-repository pull requests that change the lock, the builders or the workflow | Builds the real lookup packs from their pinned upstream artifacts, twice, and checks they are identical and answer lookups (informational) |
 
 ### Checks (`ci.yml`)
@@ -91,22 +91,26 @@ families are `rust`, `script-worker`, `limits`, `python-cas` and `presence-e2e`;
 (`docs`, `web`, `python`, `deny`, `workflows`, `harnesses`, `server`, ...) is OS-independent. On a pull request
 into `experimental` only some of them gate (below); on every other event all of them must pass.
 
-**macOS runs and reports, and blocks nothing** (owner decision, 28 December 2026). Every macOS leg
-(`clippy`, `rust`, `script-worker`, `limits`, `python-cas`, the presence check, the CLI PATH check and
-the bundle) has `continue-on-error`, so a red one shows on the pull request and no gate fails on it.
-`gate-any-os` leaves macOS legs out altogether, so a green one passes no family either. A main release
-requires the promotion's CI on Linux and Windows and only warns about macOS; a macOS bundle that fails
-or whose CI did not pass there, leaves the release without a macOS download, and the release notes
-say so; `publish` requires every Linux and Windows bundle job of the run to have succeeded.
-`continue-on-error` does not cover a leg that never gets a runner: the matrix job's result is then
-`abandoned`. `gate` judges such a job by the run's job list, and passes it only when a macOS leg did
-not succeed and every Linux and Windows leg is there and green. `gate` still waits for every leg of a
-matrix job, so a slow macOS runner makes it report late.
+**Phone and macOS tests are paused indefinitely.** Only restore a suite on the owner's explicit
+instruction. Set its Actions repository variable to `owner-enabled`. An unset variable or a
+boolean `true` leaves the suite paused. The switches apply to pull requests, trains, scheduled
+checks and manual runs, including the checks used for a release.
 
-The `rust`, `clippy` and `limits` jobs run on macOS for every pull request that runs the Rust jobs (a
-documentation-only change runs none), with the sandbox and limits suites required there
-(`IMPERIUM_REQUIRE_OS_SANDBOX`, `IMPERIUM_REQUIRE_THROWAWAY`), and the bundle check builds the macOS
-bundle. Hosted macOS runners are fewer than Linux ones, so these legs can queue.
+- `IMPERIUM_MACOS_TESTS` controls macOS test and cache matrices, presence, SearXNG, the CLI PATH
+  and disk image tests, and macOS bundle checks. Distribution builds, entitlement checks, signing
+  and notarisation remain independent. A stable release still requires successful Linux and
+  Windows CI and bundles. It omits the macOS download without macOS CI evidence. Experimental
+  macOS publishing also requires `MACOS_EXPERIMENTAL_BUILDS=true`.
+- `IMPERIUM_PHONE_TESTS` controls the mobile workflow and dedicated phone cases in the shared
+  Rust, Node and browser suites. iOS also requires the macOS switch. Protocol generation, shared
+  permission and redaction checks, and Android distribution signing remain active. CI passes
+  the phone decision to shared test scripts as `true` or `false`. The inventory check compares
+  every enabled Rust test against the selected partitions.
+
+The macOS test descriptions below apply only when the owner restores that suite. Those legs
+report results without blocking Linux or Windows. A failed or abandoned matrix still requires
+every expected Linux and Windows leg to be present and green. On Linux-only changes where
+`lint` already covers Linux, `clippy` has no extra leg and the gate requires `lint` to pass.
 
 The gate jobs have distinct names:
 
@@ -119,7 +123,7 @@ The gate jobs have distinct names:
 
 The names differ on purpose. Branch protection on `main` requires `CI gate`; GitHub counts a skipped
 job as success, so a skipped twin of the same name would satisfy the requirement before the real
-gate (which waits for every leg, macOS included) has a check run at all. The only check called
+gate (which waits for every leg, macOS included when enabled) has a check run at all. The only check called
 `CI gate` is the full gate, which is never skipped on `main`-base events. `experimental` has no
 protection, and nothing requires `CI gate (experimental)`; tooling that watches an
 experimental-base pull request reads that name (and ignores the skipped `CI gate`). `base-green.sh`
@@ -207,14 +211,14 @@ whatever paths changed and with or without the `security` label, and does not ta
 below: `rust`, `script-worker` and `limits` need Linux and Windows green, `deny`,
 `confine (ubuntu-24.04)`, `sandbox-noble` and `limits-dbus` gate, and so does the Linux presence
 test when it applies. A missing, skipped or cancelled job does not pass. Into `main` every job
-gates, macOS included.
+gates, macOS included when enabled.
 
 A security change that goes straight to `experimental` or `main`, outside a train, keeps the full
 requirement described below.
 
-### NCM CPU fixture
+### Cursus CPU fixture
 
-The NCM fixture workflow checks out the event's merge commit and builds the fixture checked
+The Cursus fixture workflow checks out the event's merge commit and builds the fixture checked
 into that revision. Cargo uses the workspace lockfile. The workflow has read-only repository
 access and uses no secrets. A CPU-only fixture must answer the launcher's loopback
 `/health` check and one chat request using synthetic input. The server reports the copy's
@@ -230,7 +234,7 @@ pass on **one OS**, normally hosted Linux: the unit and integration suites plus 
 builds, the end-to-end journeys, the limits jobs and the other OSes run after the merge (the push to
 `experimental` runs everything, Windows included, then `experimental.yml` builds). Security-boundary pull
 requests keep Windows and Linux both green. `experimental` into `main`, and tags, need everything green,
-macOS included.
+macOS included when enabled.
 
 | Job | On a pull request into `experimental` |
 | --- | --- |
@@ -251,7 +255,7 @@ finished when the gate decided; it changes no result.
 `.github/workflows/`, or the pull request carries the `security` label. The `rust`, `limits` and `script-worker`
 matrices then add `windows-latest`; otherwise they run Linux only (`script-worker` keeps its aarch64 Linux leg). A Windows
 leg that runs because of the paths is informational (one green leg still gates). Pushes, merge groups, pull requests
-into `main` and tags always run Windows; macOS always runs and reports only.
+into `main` and tags always run Windows; macOS reports only when enabled.
 
 **The `security` label.** Adding or removing a label re-runs CI (the `pull_request` types include `labeled` and
 `unlabeled`), so detect sees it and runs the Windows legs. A labelled pull request has `gate-any-os.sh` require a
@@ -302,7 +306,7 @@ test groups in `.config/nextest.toml`. `cargo test` runs what nextest cannot: `i
 own `main` (`terminal`, `held_exec`, `unit_ledger`) and the doc tests. In CI the run is split into
 shards (`IMPERIUM_TEST_SHARD`); shard 1 also has all of the above and runs
 `scripts/ci/check-test-inventory.py`, which fails unless the nextest partitions and
-`imperium-protocol` together list exactly the tests `cargo test` would. The `rust` job has two shards
+`imperium-protocol` together list exactly the enabled tests from `cargo test`. The `rust` job has two shards
 per OS (`rust (ubuntu-22.04, 1)` and `, 2)`); `gate-any-os` counts an OS green only when both are.
 
 **Cache writes.** Every `Swatinem/rust-cache` step of a pull-request workflow has `save-if` for
@@ -335,7 +339,7 @@ tree) with the toolchain its `rust-toolchain.toml` names, one package at a time 
 `cargo fmt --all` is too long a command for Windows, and refuses the push when a file is not
 formatted. It also refuses a push it cannot check, such as an object it cannot read; when Git gives it
 no ref (everything up to date) it checks `HEAD`. It is POSIX `sh`, so a `bash` or `sort` earlier on
-`PATH` than Git's own (Windows System32) is not used. It builds nothing and takes about a minute on this repository. It does not reach
+`PATH` than Git's own (Windows System32) is not used. It builds nothing and takes about a minute on this repository. It leaves the pushed commit's `.cargo` configuration out, so that pushing a commit never runs its code through a cargo alias or setting. It does not reach
 Dependabot or cloud sessions; the `lint` job stays the check of record.
 `scripts/ci/test-pre-push.sh` tests it, including a linked worktree and a branch without the hook;
 the `docs` job runs it on every pull request.
@@ -511,9 +515,9 @@ The bundle check, the macOS CLI PATH check and the Kani proofs have no `paths:` 
 limited number of changed files and a release train has more: `scripts/ci/paths-changed.sh` decides in their
 `changes` job, and a train's own pull request runs them all.
 
-The bundle check (`bundle-check.yml`) on a pull request into `experimental` builds Linux x64 and Windows x64 only (arm
-and macOS bundles are built by the Experimental push run, macOS only for `main`); into `main`, or by hand, it
-builds the full set.
+The bundle check (`bundle-check.yml`) builds Linux and Windows x64 for `experimental`, and adds
+arm64 for `main` and manual runs. The macOS switch restores the Apple silicon check for
+`experimental` and universal check for `main`. A manual macOS-only check skips while paused.
 
 ### Stability markers (`marker-<os>` jobs)
 
@@ -536,8 +540,8 @@ another platform. The updater does not read the markers yet (a later node).
 | `lint`      | Pull requests, `Cargo.toml` exists | Fast-fail stage: `check-rust.sh lint` (fmt and clippy `-D warnings`) on Linux, before the long test legs, which wait for it; also runs on drafts |
 | `clippy`    | `Cargo.toml` exists | Format and clippy (`-D warnings`) on the OS legs `lint` does not cover: Windows and macOS, plus Linux on a release or main run, where `lint` does nothing |
 | `snapshots` | `Cargo.toml` exists | `check-rust.sh snapshots` on Linux: the checked-in exports (protocol types, tool schemas, method names, command-line help) against what the tests write, beside the tests so it reports early. It gates on every pull request that runs the tests |
-| `rust`      | `Cargo.toml` exists  | Tests on Linux, Windows, macOS (a pull request into `experimental`: Linux and macOS, plus Windows when OS-specific code or the `security` label is involved; macOS reports only) |
-| `deny`      | `Cargo.toml` exists  | `cargo deny check` (advisories, licences, sources; `deny.toml`) and the Monty pin check (`scripts/ci/check-monty-pin.sh`) |
+| `rust`      | `Cargo.toml` exists  | Tests on Linux and Windows, with macOS by owner opt-in. For `experimental`, Windows runs for relevant paths and security reviews |
+| `deny`      | `Cargo.toml` exists  | `cargo deny check` (advisories, licences, sources; `deny.toml`) and the Monty pin check (`scripts/ci/check-monty-pin.sh`), then `cargo machete` (unused dependencies; pinned version, download hash checked) |
 | `script-worker` | `Cargo.toml` exists | The script worker and its driver: clippy and tests on Linux x86-64, Linux aarch64, macOS and Windows (on Windows through the daemon's confined launch: the probe runs in the worker's AppContainer and checks that it cannot read a user-only file, a labelled file, the CI runner's own test Credential Manager entry or a loopback port, cannot start a second process or break away from its job, and holds no handle it was not given; the labels cover new and renamed files, and a file moved in keeps its old descriptor, so a user-only file moved in stays closed and one moved from a folder open to containers is logged as the residual), then a release build that logs cold start, binary size and resident memory (`MEASURE` lines in the step summary) |
 | `limits` | `Cargo.toml` exists | The resource-cap probes (`imperium-limits`) on Linux, Windows and macOS, Linux inside a delegated cgroup v2 subtree that `sudo` creates with a hard ceiling of its own (`scripts/ci/limits-cgroup.sh`); then, on Linux, the peak tasks and processes of a workspace build and a headless Chromium session (`scripts/ci/limits-measure.sh`). `MEASURE` lines go to the step summary |
 | `confine (ubuntu-24.04)` | `Cargo.toml` exists | The CAS confinement profile's tests (`imperium-tools --test confine`) on Ubuntu 24.04, where AppArmor may restrict unprivileged user namespaces: the profile must either work or report `Unavailable` with a reason, never run unconfined. The `rust` job runs the same tests with `IMPERIUM_REQUIRE_CONFINE=1` on Ubuntu 22.04, macOS and Windows |
@@ -799,7 +803,7 @@ waiting for the other OSes, once CI has finished the push and passed that OS. It
 ends, so Linux usually lands 10–18 minutes after that, Windows 20–26, macOS (Apple silicon only,
 below) after its single-architecture build.
 
-**macOS experimental builds are paused and macOS ships from main.**
+**macOS experimental builds are paused. Stable downloads require macOS CI evidence.**
 
 **CI per OS.** Each `verdict-<os>` job reads its OS (`scripts/ci/ci-os-status.sh <sha> <os>`,
 read-only, `actions: read`), the triggering `CI` run of the push to `experimental`. Manual runs
@@ -882,7 +886,7 @@ slowest build; `release.yml` keeps the universal build for main releases. The ex
 therefore has a `darwin-aarch64` entry and no `darwin-x86_64` one: Intel Macs on the experimental
 channel stay on their last experimental build (switching them to main gets universal builds).
 
-**macOS experimental builds are paused and macOS ships from main.**
+**macOS experimental builds are paused. Stable downloads require macOS CI evidence.**
 
 Pushes that change only Markdown under `docs/` (CI's documentation fast path) start no
 experimental build. `scripts/ci/test-experimental-publish.sh` tests the matrix, the CI verdict,
@@ -1100,7 +1104,8 @@ vLLM is never packaged (see [04](04-models-and-routing.md#runtimes)).
 
 ## Mobile
 
-`phone.yml` builds `apps/phone` (Tauri 2 mobile) for every change under the paths it lists, so
+The owner has paused mobile tests indefinitely. Android signing and its manual dry run remain
+independent. When enabled, `phone.yml` builds `apps/phone` (Tauri 2 mobile) for every change under the paths it lists, so
 other pull requests do not pay for it. Pull requests into `release/<version>` skip these jobs; the
 train's own pull request runs them. Pull requests sign nothing:
 

@@ -156,7 +156,7 @@ async fn cpu_lane_listing_reports_the_lane_and_the_measured_speed() {
         server: Arc::new(Mutex::new(("cpu".into(), PathBuf::from("llama-server")))),
         launcher: None,
         vllm_available: VLLM_NATIVE,
-        ncm_data: None,
+        cursus_data: None,
         tuning: Arc::new(tune::Tuning::new(None)),
         support: Arc::default(),
     };
@@ -235,7 +235,7 @@ async fn a_hugging_face_folder_without_vllm_gets_the_exact_unavailable_message()
         server: Arc::new(Mutex::new(("cpu".into(), PathBuf::from("llama-server")))),
         launcher: None,
         vllm_available: false,
-        ncm_data: None,
+        cursus_data: None,
         tuning: Arc::new(tune::Tuning::new(None)),
         support: Arc::default(),
     };

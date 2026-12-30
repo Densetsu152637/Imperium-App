@@ -61,3 +61,62 @@ export function raisesCap(current: CloudLimits, next: CloudLimits): boolean {
     (!current.allow_local_api && next.allow_local_api)
   );
 }
+
+/** The three lines on what an account gives, and what needs none. */
+export const ACCOUNT_GIVES = [
+  "An account is optional. You can use your own model providers while signed out.",
+  "When available, Imperium Cloud lets you use hosted models and track inference spending.",
+  "The inference balance and spending caps are separate from hosting.",
+];
+export const LOCAL_NEEDS_NO_ACCOUNT = "Everything local works without an account.";
+export const NOT_OPEN_TITLE = "Imperium Cloud is not open yet";
+export const NOT_OPEN_REASON = "It has no public address yet, so nothing is sent.";
+
+/** Only a daemon that says `false` turns the buttons off; an older one says nothing. */
+export const isOpen = (status: { available?: boolean }): boolean => status.available !== false;
+
+/** Low is under the user's alert amount, or with the alert off, nothing left. */
+export function isLowBalance(balanceMicro: number, alert: LowBalanceAlert): boolean {
+  return alert.belowMicro === null ? balanceMicro <= 0 : balanceMicro < alert.belowMicro;
+}
+
+export type AccountAction = "create" | "sign_in" | "account" | "devices" | "sign_out";
+
+export type AccountButtonModel = {
+  /** The button's accessible name: everything it shows, in words. */
+  label: string;
+  /** The visible words beside the icon; empty when signed out. */
+  text: string;
+  entries: { action: AccountAction; label: string; disabled?: boolean }[];
+};
+
+/** The title bar's account button for a status and the account view's balance. */
+export function accountButton(
+  status: { signed_in: boolean; available?: boolean; account: { email: string } | null },
+  balance: AccountValue | undefined,
+  alert: LowBalanceAlert = ALERT_OFF,
+): AccountButtonModel {
+  if (!status.signed_in) {
+    const off = !isOpen(status);
+    return {
+      label: "Account",
+      text: "",
+      entries: [
+        { action: "create", label: "Create account", disabled: off },
+        { action: "sign_in", label: "Sign in", disabled: off },
+      ],
+    };
+  }
+  const email = status.account?.email ?? "";
+  const low = balance !== undefined && isLowBalance(balance.micro, alert);
+  const initial = email.charAt(0).toUpperCase();
+  return {
+    label: ["Account", email, balance && `inference balance ${balance.text}`, low && "low balance"].filter(Boolean).join(", "),
+    text: [initial, balance?.text, low && "Low balance"].filter(Boolean).join(" · "),
+    entries: [
+      { action: "account", label: "Account" },
+      { action: "devices", label: "Devices" },
+      { action: "sign_out", label: "Sign out" },
+    ],
+  };
+}

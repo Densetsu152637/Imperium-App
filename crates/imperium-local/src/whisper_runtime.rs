@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
+use imperium_api::encoding::hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -199,10 +200,6 @@ pub async fn install(
     .await;
     let _ = std::fs::remove_dir_all(&staging);
     result
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn find_server(dir: &Path, depth: usize) -> Option<PathBuf> {

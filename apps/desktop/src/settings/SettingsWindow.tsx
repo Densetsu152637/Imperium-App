@@ -7,62 +7,39 @@
 import { Search, SlidersHorizontal } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ConfigDescribeResult, ConfigEntry, ConfigSetResult, ModListResult } from "@imperium/protocol";
-import { ApiSection } from "../components/ApiSection";
-import { BenchmarkSection } from "../components/BenchmarkSection";
-import { BudgetsSection } from "../components/BudgetsEditor";
 import { Badge, EmptyState, Notice, useConfirm } from "@imperium/ui";
-import { LoadingState } from "../components/LoadingState";
 import { matches, DialogNavGroup, DialogNavItem, Dialog } from "../components/Dialog";
-import { ShortcutsSection } from "../components/ShortcutsSection";
 import type { DaemonClient } from "@imperium/client";
-import { type Daemon, DaemonSettings } from "../shared/DaemonControl";
+import type { Daemon } from "../shared/DaemonControl";
 import { addModelFolder } from "../panels/ModelSetup";
-import { DEFAULT_SETTINGS, type AppSettings } from "./settings";
-import { choosePttKey, chordFromEvent, pttChord, pttEvent, setCapturing } from "./shortcuts";
-import { formatShortcut } from "../commands/registry";
-import { Row } from "../components/SettingsRow";
-import { Kbd } from "../components/Kbd";
-import { type Updates, UpdateSettings } from "../shared/UpdateControl";
-import { type LayoutControls } from "./LayoutRows";
-import { ConnectorsHead, ModelsHead, NotificationExtras, PanelsPane } from "./AppPanes";
+import type { AppSettings } from "./settings";
+import type { Updates } from "../shared/UpdateControl";
+import type { LayoutControls } from "./LayoutRows";
 import { RestartNotice } from "./RestartNotice";
 import { groupEntries } from "./configGroups";
 import { FIELDS, type Field } from "./fields";
-import { SETTINGS_SECTIONS, SERVERS_SECTION, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, settingsPages, SETTINGS_PAGES } from "./sections";
-import { WorktreeLocationNotice } from "./WorktreeLocationNotice";
-import { BrowserSitesCard } from "./BrowserSitesCard";
-import { LocalSearchCard } from "./LocalSearchCard";
-import { EscalationCard } from "./EscalationCard";
-import { CasCard } from "./CasCard";
+import { SETTINGS_SECTIONS, SERVERS_SECTION, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, settingsPages, SETTINGS_PAGES, navKeyTarget } from "./sections";
 import { FieldRow } from "./FieldRow";
+import { ColourSettingRow } from "./ColourSettingRow";
+import { PushToTalkRow } from "./PushToTalkRow";
 import { WorkspacesRootRow } from "./WorkspacesRootRow";
 import { DefaultProfileRow } from "./DefaultProfileRow";
 import { HarnessCandidates } from "./HarnessCandidates";
 import { PersonalityRow } from "./PersonalityRow";
+import { VoiceRow } from "./VoiceRow";
 import { ConfigRow } from "./ConfigRow";
 import { serverRefusesSetting, userOnlySetting } from "./userOnlySettings";
 import { wideningCaller } from "../daemon/userCall";
-import { ModsSection } from "./ModsSection";
-import { AgentChangesSection } from "./AgentChangesSection";
-import { VoiceConsents } from "./VoiceConsents";
-import { VoiceRow } from "./VoiceRow";
-import { PermissionsPane } from "./permissions/PermissionsPane";
-import { DataSection } from "./DataSection";
-import { RemoteSection } from "./RemoteSection";
-import { CloudSection } from "./CloudSection";
-import { TeamSection } from "./TeamSection";
-import { AboutSection } from "./AboutSection";
-import { EditorSection } from "./EditorSection.tsx";
-import { daemonKey, type Status } from "../shared/ConnectionBanner";
+import type { Status } from "../shared/ConnectionBanner";
 import { ServerReadOnly } from "./ServerReadOnly";
-import { ServersSection } from "./ServersSection";
-import { PoolSection } from "../pool/PoolSection";
-import { OWN_POOL_KEYS } from "../pool/model";
 import { insideTauri } from "../daemon/connection";
-import { DRAFT_PANES, UnsavedEditsContext, UnsavedEditsQuestion, useSettingsGuard } from "./unsavedEdits";
+import { UnsavedEditsContext, UnsavedEditsQuestion, useSettingsGuard } from "./unsavedEdits";
 import { pendingNames, saveAll, sectionOf } from "./pendingEdits";
+import { RUNTIMES, runtimeShown, useInstalledRuntimes } from "./runtimesPresent";
+import { SettingsPageContext, type SettingsPageContextValue } from "./pages/context";
+import { PAGE_BODIES } from "./pages";
 
-type Props = {
+export type SettingsWindowProps = {
   layoutControls: LayoutControls;
   settings: AppSettings;
   onChange: (settings: AppSettings) => void;
@@ -95,7 +72,7 @@ type Props = {
   request?: { section: string } | null;
 };
 
-export function SettingsWindow(props: Props) {
+export function SettingsWindow(props: SettingsWindowProps) {
   const { settings, onChange, client, onClose } = props;
   const [section, setSection] = useState(props.request?.section ?? "general");
   const [query, setQuery] = useState("");
@@ -175,11 +152,24 @@ export function SettingsWindow(props: Props) {
   };
 
   const present = useMemo(() => new Set((config?.entries ?? []).map(paneOf)), [config]);
+  const installedRuntimes = useInstalledRuntimes(client);
   const pages = settingsPages((part) => {
     if (part === SERVERS_SECTION.id) return insideTauri();
-    return !part.startsWith("config:") || !config || present.has(part);
+    // A runtime's section is in the sidebar while it is installed or has a key the user set, and
+    // while it is the one asked for.
+    const runtime = RUNTIMES.find((each) => each.pane === part);
+    if (runtime) return part === section || runtimeShown(runtime, installedRuntimes, config?.entries ?? []);
+    // Models has controls of its own (add a model, set up a runtime, the benchmark), so it is
+    // listed with no daemon setting of its own too.
+    return !part.startsWith("config:") || part === "config:models" || !config || present.has(part);
   });
   const page = pages.find((candidate) => candidate.parts.includes(section)) ?? pages[0];
+
+  const openSection = (next: string) => {
+    setAnchor(next);
+    setSection(next);
+    setQuery("");
+  };
 
   const set = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     onChange({ ...settings, [key]: value });
@@ -211,6 +201,8 @@ export function SettingsWindow(props: Props) {
     fields.map((field) =>
       field.key === "pushToTalkKey" ? (
         <PushToTalkRow key={field.key} field={field} settings={settings} onChange={onChange} />
+      ) : field.control.type === "colours" ? (
+        <ColourSettingRow key={field.key} field={field} settings={settings} onChange={onChange} />
       ) : (
         <FieldRow key={field.key} field={field} value={settings[field.key]} onChange={set} />
       ),
@@ -271,199 +263,27 @@ export function SettingsWindow(props: Props) {
   /** The daemon settings a pane with controls of its own shows below them. */
   const paneRows = (pane: string) => (config && !OWN_CONTROL_PANES.has(pane) ? groupedRows(pane) : null);
 
-  /** A pane that edits a draft (Permissions, Budgets, API); kept mounted once opened. */
-  const draftPane = (id: string): ReactNode => {
-    if (!paneClient) return null;
-    if (id === "permissions")
-      return (
-        <PermissionsPane
-          client={paneClient}
-          saveOn={saveClient}
-          ruleRows={config && groupedRows("permissions", (key) => !key.startsWith("permissions.auto."))}
-          autoRows={config && groupedRows("permissions", (key) => key.startsWith("permissions.auto."))}
-        />
-      );
-    if (id === "budgets")
-      return (
-        <>
-          <BudgetsSection client={paneClient} saveOn={saveClient} />
-          {paneRows("budgets")}
-        </>
-      );
-    if (client?.daemon?.server === true) {
-      return <Notice tone="info">The server operator manages the API and its Docker secret on the server.</Notice>;
-    }
-    return <ApiSection client={paneClient} />;
-  };
-  const partBody = (id: string): ReactNode => {
-    if (id.startsWith("config:")) {
-      const name = id.slice("config:".length);
-      if (!client) return <EmptyState title="Connect to imperium-core to change these settings." />;
-      if (!config) return <LoadingState />;
-      const rows = groupedRows(id);
-      if (name === "agents") {
-        const cas = config.entries.find((entry) => entry.key === "tools.cas.enabled");
-        return (
-          <>
-            <EscalationCard
-              client={client}
-              profile={String(config.entries.find((entry) => entry.key === "escalation.profile")?.value ?? "")}
-              onWritten={(restart) => {
-                if (restart) setNeedsRestart(true);
-                void loadConfig();
-              }}
-            />
-            {rows}
-            <CasCard client={client} setting={JSON.stringify(cas?.value)} />
-          </>
-        );
-      }
-      if (name === "media")
-        return (
-          <>
-            {rows}
-            <VoiceConsents client={paneClient} />
-          </>
-        );
-      if (name === "worktrees")
-        return (
-          <>
-            <WorktreeLocationNotice client={client} onMoved={loadConfig} />
-            {rows}
-          </>
-        );
-      if (name === "web") {
-        // The card is read again when a setting it shows changes.
-        const search = config.entries.filter((entry) => /^web\.(search|search_fallback|local\..+)$/.test(entry.key));
-        return (
-          <>
-            <LocalSearchCard client={client} settings={JSON.stringify(search.map((entry) => entry.value))} />
-            {rows}
-            <BrowserSitesCard client={client} />
-          </>
-        );
-      }
-      if (name !== "models") return rows;
-      return (
-        <>
-          <ModelsHead onOpenModels={guard.closeThen(props.onOpenModels)} onAddFolder={onServer ? undefined : () => void addFolder()} />
-          {rows}
-          <BenchmarkSection client={client} />
-        </>
-      );
-    }
-    switch (id) {
-      case "pool": {
-        if (!client) return <EmptyState title="Connect to imperium-core to use the machine pool." />;
-        const entry = config?.entries.find((each) => each.key === "pool.worker.when");
-        const limits = config?.entries.filter((each) => paneOf(each) === "pool" && !OWN_POOL_KEYS.has(each.key)) ?? [];
-        return (
-          <PoolSection
-            client={client}
-            when={entry && { value: entry.value, set: (value) => void setConfigValue(entry.key, value) }}
-            rows={configRows(limits)}
-          />
-        );
-      }
-      case "panels":
-        return (
-          <PanelsPane
-            panels={props.panels}
-            hidden={props.hidden}
-            detached={props.detached}
-            layoutControls={props.layoutControls}
-            onTogglePanel={props.onTogglePanel}
-            onDock={props.onDock}
-            onResetLayout={props.onResetLayout}
-          />
-        );
-      case "mods":
-        return <ModsSection daemon={daemonKey({ serverName: daemonName })} server={client?.daemon?.server === true} mods={props.mods} settings={settings} onChange={onChange} client={client} onInstalled={props.onModsChanged} />;
-      case "shortcuts":
-        return <ShortcutsSection settings={settings} onChange={onChange} />;
-      case "servers":
-        return props.onSelectServer && (
-          <ServersSection
-            selected={props.selectedServer ?? null}
-            status={props.serverStatus}
-            onSelect={async (name) => {
-              if (guard.dirty) {
-                guard.closeThen(() => { void props.onSelectServer?.(name); })();
-              } else {
-                await props.onSelectServer?.(name);
-              }
-            }}
-          />
-        );
-      case "daemon":
-        return (
-          <>
-            {fieldRows(FIELDS.filter((field) => field.section === "daemon"))}
-            {props.daemon ? <DaemonSettings daemon={props.daemon} /> : <EmptyState title="imperium-core can be started, stopped and restarted here only in the desktop app." />}
-            {paneRows("daemon")}
-          </>
-        );
-      case "updates":
-        return (
-          <>
-            {props.updates ? (
-              <UpdateSettings updates={props.updates} settings={settings} onChange={onChange} />
-            ) : (
-              <EmptyState title="Updates are available in the desktop app." />
-            )}
-            {paneRows("updates")}
-          </>
-        );
-      case "connectors":
-        return (
-          <>
-            <ConnectorsHead onOpenExtensions={props.onOpenExtensions} />
-            {paneRows("connectors")}
-          </>
-        );
-      case "permissions":
-        return <EmptyState title="Connect to imperium-core to change permissions." />;
-      case "budgets":
-        return <EmptyState title="Connect to imperium-core to manage budgets." />;
-      case "cloud":
-        return client ? <CloudSection client={client} /> : <EmptyState title="Connect to imperium-core to see Imperium Cloud." />;
-      case "api":
-        return <EmptyState title="Connect to imperium-core to manage the API." />;
-      case "team":
-        return client ? <TeamSection client={client} settings={settings} onChange={onChange} /> : <EmptyState title="Connect to imperium-core to use a team." />;
-      case "agent-changes":
-        return client ? (
-          <AgentChangesSection client={client} onChanged={props.onModelsChanged} />
-        ) : (
-          <EmptyState title="Connect to imperium-core to see what agents changed." />
-        );
-      case "data":
-        return (
-          <>
-            <DataSection userFile={config?.user_file ?? null} settings={settings} onChange={onChange} onResetLayout={props.onResetLayout} />
-            {paneRows("data")}
-          </>
-        );
-      case "editor":
-        return (
-          <>
-            <EditorSection />
-            {paneRows("editor")}
-          </>
-        );
-      case "remote":
-        return client ? <RemoteSection client={client} /> : <Notice tone="warn">Connect to the daemon first.</Notice>;
-      case "about":
-        return <AboutSection updates={props.updates} client={client} onStartTour={guard.closeThen(props.onStartTour)} />;
-      default:
-        return (
-          <>
-            {fieldRows(FIELDS.filter((field) => field.section === id))}
-            {id === "notifications" && <NotificationExtras />}
-            {id === "media" && <VoiceConsents client={paneClient} />}
-          </>
-        );
-    }
+  const context: SettingsPageContextValue = {
+    props,
+    client,
+    paneClient,
+    saveClient,
+    config,
+    daemonName,
+    settings,
+    onChange,
+    setConfigValue,
+    groupedRows,
+    paneRows,
+    configRows,
+    fieldRows,
+    guard,
+    reloadConfig: loadConfig,
+    needsRestart: () => setNeedsRestart(true),
+    addFolder,
+    onServer,
+    installedRuntimes,
+    openSection,
   };
 
   const searchResults = (): ReactNode => {
@@ -484,11 +304,12 @@ export function SettingsWindow(props: Props) {
   const onShow = searching ? [] : page.parts;
   const kept = paneClient ? [...visited].filter((id) => !onShow.includes(id)) : [];
   const parts = [...onShow, ...kept].map((id) => {
+    const Body = PAGE_BODIES[id];
     const label = SETTINGS_SECTIONS.find((candidate) => candidate.id === id)?.label;
     return (
       <div key={id} className="settings-part" data-part={id} hidden={!onShow.includes(id)} ref={id === anchor && id !== page.parts[0] ? scrollToAnchor : undefined}>
         {label !== page.label && <h3 className="settings-part-title">{label}</h3>}
-        {DRAFT_PANES.has(id) && paneClient ? draftPane(id) : partBody(id)}
+        {Body && <Body id={id} />}
       </div>
     );
   });
@@ -497,7 +318,19 @@ export function SettingsWindow(props: Props) {
   const title = searching ? "Search" : page.label;
 
   const nav = (
-    <>
+    // Arrow, Home and End move between the sections.
+    <div
+      className="settings-nav-keys"
+      onKeyDown={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(".settings-nav-item")];
+        const index = items.findIndex((item) => item === event.target);
+        const next = index < 0 ? null : navKeyTarget(event.key, index, items.length);
+        if (next === null) return;
+        event.preventDefault();
+        items[next].focus();
+      }}
+    >
       <label className="search-field settings-search">
         <Search aria-hidden="true" />
         <input
@@ -535,7 +368,7 @@ export function SettingsWindow(props: Props) {
             })}
         </DialogNavGroup>
       ))}
-    </>
+    </div>
   );
 
   const notice = (
@@ -557,8 +390,10 @@ export function SettingsWindow(props: Props) {
     <Dialog label="Settings" title={title} nav={nav} notice={notice} onClose={() => guard.requestClose()} onKeyDown={guard.onKeyDown}>
       {restartQuestion}
       <UnsavedEditsContext.Provider value={guard.report}>
-        {searching && searchResults()}
-        {parts}
+        <SettingsPageContext.Provider value={context}>
+          {searching && searchResults()}
+          {parts}
+        </SettingsPageContext.Provider>
       </UnsavedEditsContext.Provider>
     </Dialog>
   );
@@ -567,115 +402,4 @@ export function SettingsWindow(props: Props) {
 /** The sections of the page that shows `section`, comma-separated. */
 function partsOf(section: string): string {
   return (SETTINGS_PAGES.find((page) => page.parts.includes(section))?.parts ?? [section]).join(",");
-}
-
-/**
- * The push-to-talk key: "Change" waits for the next key combination, as Settings → Keyboard does.
- * One that sending or a shortcut uses is refused with the holder named, and the saved key stays.
- */
-function PushToTalkRow({ field, settings, onChange }: { field: Field; settings: AppSettings; onChange: (settings: AppSettings) => void }) {
-  const [waiting, setWaiting] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const current = settings.pushToTalkKey;
-  const chord = pttChord(current);
-
-  const stop = useCallback(() => {
-    setWaiting(false);
-    setMessage(null);
-  }, []);
-
-  /** Saves a chord if it is free; otherwise says why and leaves the saved key alone. */
-  const choose = useCallback(
-    (next: string): boolean => {
-      const choice = choosePttKey(settings.shortcuts, next, formatShortcut);
-      if (!choice.ok) {
-        setMessage(choice.error);
-        return false;
-      }
-      onChange({ ...settings, pushToTalkKey: choice.value });
-      setMessage(null);
-      return true;
-    },
-    [settings, onChange],
-  );
-
-  useEffect(() => {
-    if (!waiting) return;
-    // The other shortcut handlers stand down while the key is being chosen.
-    setCapturing(true);
-    const onKey = (event: KeyboardEvent) => {
-      // Tab moves on (leaving the button cancels); a key held down from before does not count.
-      if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.repeat) return;
-      if (event.key === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
-        stop();
-        return;
-      }
-      const next = chordFromEvent(pttEvent(event));
-      if (!next) {
-        // Only modifiers so far, unless AltGr is down: say why that cannot be the key.
-        if (event.getModifierState("AltGraph") && !["Control", "Alt", "AltGraph", "Meta", "Shift"].includes(event.key)) {
-          setMessage("AltGr combinations can't be used.");
-        }
-        return;
-      }
-      if (choose(next)) setWaiting(false);
-    };
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("blur", stop);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("blur", stop);
-      setCapturing(false);
-    };
-  }, [waiting, choose, stop]);
-
-  const reset =
-    current === DEFAULT_SETTINGS.pushToTalkKey ? null : (
-      <button
-        className="ghost reset-link"
-        onClick={() => {
-          setWaiting(false);
-          choose(pttChord(DEFAULT_SETTINGS.pushToTalkKey) ?? "");
-        }}
-        aria-label={`Reset ${field.label} to its default`}
-      >
-        Reset
-      </button>
-    );
-  return (
-    <>
-      <Row label={field.label} description={field.description} badge={reset}>
-        {waiting ? <Kbd>Press the new keys…</Kbd> : <Kbd>{chord ? formatShortcut(chord) : "Off (mic button only)"}</Kbd>}
-        <button
-          onBlur={stop}
-          onClick={() => {
-            setWaiting(!waiting);
-            setMessage(null);
-          }}
-        >
-          {waiting ? "Cancel" : "Change"}
-        </button>
-        {current !== "off" && (
-          <button
-            className="ghost"
-            onClick={() => {
-              stop();
-              onChange({ ...settings, pushToTalkKey: "off" });
-            }}
-          >
-            Turn off
-          </button>
-        )}
-      </Row>
-      {message && (
-        <Notice tone="warn">
-          {message}
-          {waiting ? " Press another combination, or Esc." : ""}
-        </Notice>
-      )}
-    </>
-  );
 }

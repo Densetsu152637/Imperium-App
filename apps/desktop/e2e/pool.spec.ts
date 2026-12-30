@@ -5,7 +5,7 @@ import type { Locator, Page } from "@playwright/test";
 import type { PoolPeer, PoolWorkerMode } from "@imperium/protocol";
 
 import { expectAccessible } from "./a11y.ts";
-import type { FakeDaemon } from "./fake-daemon.ts";
+import { RpcFailure, type FakeDaemon } from "./fake-daemon.ts";
 import { expect, test } from "./fixtures.ts";
 import { messageBox, openApp, panel } from "./journeys/journey.ts";
 import { reduceTransparency, restoreTransparency } from "./transparency.ts";
@@ -49,11 +49,16 @@ function pool(daemon: FakeDaemon) {
   };
 }
 
+/** Shows another page of the open Settings window: the list is on Devices, pairing on Self-hosting. */
+async function show(settings: Locator, section: "Devices" | "Self-hosting") {
+  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: section, exact: true }).click();
+}
+
 async function openPool(page: Page): Promise<Locator> {
   await openApp(page);
   await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Phone, servers and API" }).click();
+  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Devices" }).click();
   return settings;
 }
 
@@ -62,6 +67,7 @@ test("pair, pair back, pause and revoke one direction", async ({ page, daemon })
   const settings = await openPool(page);
   await expect(settings.getByText("No paired computers.")).toBeVisible();
 
+  await settings.getByRole("button", { name: "Pair under Self-hosting" }).click();
   await settings.getByRole("button", { name: "Show pairing code" }).click();
   await expect(settings.getByRole("group", { name: "Pairing code" })).toContainText("fp-own");
   other.useCode();
@@ -71,9 +77,12 @@ test("pair, pair back, pause and revoke one direction", async ({ page, daemon })
 
   await settings.getByRole("textbox", { name: "Pairing code from the other computer" }).fill("CODE-5678");
   await settings.getByRole("button", { name: "Pair", exact: true }).click();
+  await expect(settings.getByRole("textbox", { name: "Pairing code from the other computer" })).toHaveValue("");
+  await show(settings, "Devices");
   const tower = settings.getByRole("listitem", { name: "Tower" });
   await expect(tower).toContainText("Unreachable");
 
+  await show(settings, "Self-hosting");
   // The switch shows the daemon's answer, not the click, so `check()` (which wants it on at once) does not fit.
   const workerMode = settings.getByRole("switch", { name: "Worker mode" });
   await expect(workerMode).not.toBeChecked();
@@ -86,6 +95,7 @@ test("pair, pair back, pause and revoke one direction", async ({ page, daemon })
   await settings.getByRole("button", { name: "Pause" }).click();
   await expect(page.getByText("Worker mode paused")).toBeVisible();
 
+  await show(settings, "Devices");
   await tower.getByRole("button", { name: "Stop taking work from it" }).click();
   await page.getByRole("button", { name: "Stop taking work", exact: true }).click();
   await expect(tower.getByRole("button", { name: "Stop taking work from it" })).toHaveCount(0);
@@ -98,6 +108,74 @@ test("a daemon without the pool gets the reason and no controls", async ({ page 
   await expect(settings.getByText(/machine pool is not available here/)).toBeVisible();
   await expect(settings.getByRole("button", { name: "Show pairing code" })).toHaveCount(0);
   await expect(settings.getByRole("switch", { name: "Worker mode" })).toHaveCount(0);
+});
+
+const RELAY = "Reach paired computers through the relay";
+
+/** A scripted relay switch, as a daemon built with it answers. */
+function relay(daemon: FakeDaemon, start: { on?: boolean; capped?: boolean } = {}) {
+  let state = { on: false, remote_access: false, capped: false, ...start };
+  daemon.on("pool.relay.status", () => state);
+  daemon.on("pool.relay.set", (params) => (state = { ...state, on: (params as { on: boolean }).on }));
+}
+
+test("the relay switch is off, says what the relay keeps, and is turned on only by the user", async ({ page, daemon }) => {
+  pool(daemon);
+  relay(daemon);
+  const settings = await openPool(page);
+  const toggle = settings.getByRole("switch", { name: RELAY });
+  const status = settings.getByRole("status", { name: "Relay" });
+  await expect(toggle).not.toBeChecked();
+  await expect(toggle).toHaveAccessibleDescription(/metadata linked to your account/);
+  await expect(settings.getByText(/metadata linked to your account: which computers connect/)).toBeVisible();
+  await expect(status).toContainText("The relay is off.");
+  expect(daemon.called("pool.relay.set")).toEqual([]);
+
+  // By keyboard; the switch keeps the focus and the change is said in a status region.
+  await toggle.focus();
+  await page.keyboard.press("Space");
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toBeFocused();
+  await expect(status).toContainText("The relay is on.");
+  await expect(status).toContainText("turn on Away from home");
+  expect(daemon.called("pool.relay.set")).toEqual([{ on: true }]);
+  await expectAccessible(page, "the machine pool relay switch");
+});
+
+test("a capped relay says so, and a worker reached through the relay is marked", async ({ page, daemon }) => {
+  pool(daemon);
+  relay(daemon, { on: true, capped: true });
+  daemon.on("pool.peers", () => ({ peers: [{ ...OTHER, uses: true }, { ...OTHER, id: "fp-desk", name: "Desk", uses: true }], pairing_open: false }));
+  daemon.on("pool.status", () => ({
+    workers: [
+      { id: "fp-other", name: "Tower", state: "connected", path: "relay" },
+      { id: "fp-desk", name: "Desk", state: "connected", path: "lan" },
+    ],
+  }));
+  const settings = await openPool(page);
+  await expect(settings.getByRole("status", { name: "Relay" })).toContainText("This month's relay limit is used up. Your local network still works.");
+  await expect(settings.getByRole("listitem", { name: "Tower" })).toContainText("Through the relay");
+  await expect(settings.getByRole("listitem", { name: "Desk" })).toContainText("Connected.");
+  await expect(settings.getByRole("listitem", { name: "Desk" })).not.toContainText("Through the relay");
+  expect(daemon.called("pool.relay.set")).toEqual([]);
+});
+
+test("a build without the relay has no relay row, and the rest of the section works", async ({ page, daemon }) => {
+  pool(daemon);
+  daemon.on("pool.relay.status", () => {
+    throw new RpcFailure(-32601, "pool.relay.status is not available in this build");
+  });
+  const settings = await openPool(page);
+  await expect(settings.getByText("No paired computers.")).toBeVisible();
+  await expect.poll(() => daemon.called("pool.relay.status").length).toBeGreaterThan(0);
+  await expect(settings.getByRole("switch", { name: RELAY })).toHaveCount(0);
+  await expect(settings.getByRole("status", { name: "Relay" })).toHaveCount(0);
+  await expect(settings.getByText(RELAY)).toHaveCount(0);
+  await expect(settings.getByText(/Could not read the relay switch/)).toHaveCount(0);
+  await settings.getByRole("button", { name: "Pair under Self-hosting" }).click();
+  await expect(settings.getByRole("switch", { name: "Worker mode" })).toBeVisible();
+  await settings.getByRole("button", { name: "Show pairing code" }).click();
+  await expect(settings.getByRole("group", { name: "Pairing code" })).toContainText("CODE-1234");
 });
 
 // docs/journeys/settings/SET-16-machine-pool.md: a read-only subagent sent to a worker.

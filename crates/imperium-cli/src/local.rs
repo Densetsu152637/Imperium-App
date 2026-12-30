@@ -90,7 +90,7 @@ pub fn rescan() -> anyhow::Result<()> {
 
 /// What `imperium models` says while `models.local.enabled` is off.
 const LOCAL_OFF_NOTE: &str = "Local models are off by default, so none of these is used until you \
-turn them on: `imperium config set models.local.enabled true` (or Settings -> Local models in \
+turn them on: `imperium config set models.local.enabled true` (or on the page Local models in \
 the app). Each model also has its own switch (\"Use this model\").";
 
 /// Says that local models are off (the default) and how to turn them on.
@@ -635,7 +635,7 @@ pub fn refuse_while_local_off(
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
         settings.models.local.enabled,
-        "{what} is refused while local models are off (the default): turn them on first with `imperium config set models.local.enabled true` or in Settings -> Local models"
+        "{what} is refused while local models are off (the default): turn them on first with `imperium config set models.local.enabled true` or on the desktop app's Local models page"
     );
     Ok(())
 }

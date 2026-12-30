@@ -49,9 +49,10 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use imperium_api::sync::lock;
 use imperium_api::{
     AcquireError, AcquireFuture, Availability, Load as MachineLoad, LoadView, LoadedFuture,
     LocalLease, LocalModels, LocalPresence, LocalRequest, LocalWait, Priority, ResumeFuture,
@@ -59,7 +60,7 @@ use imperium_api::{
 };
 pub use imperium_config::{CPU_LANE_MAX_WAIT_S, CPU_LANE_SLOTS};
 use imperium_config::{
-    LaneRow, LlamaCppSettings, LocalModelSettings, ModelLaunch, NcmSettings, VllmSettings,
+    CursusSettings, LaneRow, LlamaCppSettings, LocalModelSettings, ModelLaunch, VllmSettings,
 };
 use tokio::sync::{Notify, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore, broadcast};
 
@@ -322,9 +323,4 @@ fn drafted_footprint(
         Some(draft) => footprint.with_draft(draft.memory(launch.pool_tokens, on_cpu)),
         None => footprint,
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    // The state stays consistent across a panic: every update is a single insert or remove.
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

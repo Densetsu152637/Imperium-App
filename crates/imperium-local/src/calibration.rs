@@ -27,8 +27,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::Mutex;
 
+use imperium_api::sync::lock;
 use serde::{Deserialize, Serialize};
 
 use crate::planner::Correction;
@@ -121,10 +122,6 @@ pub struct Calibration {
 
 fn key(model_id: &str, lane: Lane) -> String {
     format!("{model_id}\u{1f}{}", lane.as_str())
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Calibration {

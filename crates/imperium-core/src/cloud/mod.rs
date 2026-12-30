@@ -1,6 +1,6 @@
 //! Imperium Cloud on this computer: sign-in and sign-out, where the device key is kept, the
 //! account's status, usage and security notices, the local caps' record, and the portal's
-//! top-up page.
+//! account dashboard at `/portal`.
 //!
 //! - **Sign-in** ([`sign_in`]) is the OAuth authorization-code flow with PKCE `S256` and an RFC
 //!   8252 loopback redirect (the authorization page opens in the **system browser**, never the
@@ -24,10 +24,11 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use imperium_api::cloud_host;
+use imperium_api::sync::lock;
 use imperium_cloud_client::account::{NoticeList, UsageGroupBy, UsageReport};
 use imperium_cloud_client::key::{ApiKey, redact};
 use imperium_cloud_client::oauth::{AccountInfo, IdentityProvider};
@@ -69,7 +70,7 @@ const REVOKE_RETRY_MAX: Duration = Duration::from_secs(900);
 pub(crate) const PORTAL_URL: &str = "https://account.imperium-cloud.invalid";
 /// What a caller is told when it is not signed in.
 const NOT_SIGNED_IN: &str = "this computer is not signed in to Imperium Cloud: run `imperium \
-     cloud login`, or sign in in the desktop app's settings";
+     cloud login`, or sign in in the desktop app under Settings, Imperium Cloud";
 
 /// Opens a URL for the user. The daemon's is [`SystemBrowser`]; tests put a recorder in its
 /// place.
@@ -245,10 +246,6 @@ impl Drop for Cloud {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Cloud {
     /// Puts `opener` in the system browser's place. For tests: a release build has no such
     /// switch.
@@ -306,6 +303,14 @@ fn gateway(state: &DaemonState) -> Result<String, String> {
         .unwrap_or_else(cloud_host::default_base_url);
     cloud_host::check(&url).map_err(|refusal| refusal.message().to_string())?;
     Ok(imperium_cloud_client::origin(&url))
+}
+
+/// Whether `origin` names a host that can exist: `.invalid` is reserved and resolves nowhere, which
+/// is what the built-in host is while Imperium Cloud has no public address.
+fn is_public(origin: &str) -> bool {
+    let rest = origin.split_once("://").map_or(origin, |(_, rest)| rest);
+    let host = rest.split(['/', ':']).next().unwrap_or_default();
+    !host.trim_end_matches('.').ends_with(".invalid")
 }
 
 /// The HTTP client for the gateway: certificate verification on (the default), no redirects
@@ -459,7 +464,12 @@ pub(crate) fn device_key(state: &DaemonState) -> Option<String> {
 
 pub(crate) fn status(state: &DaemonState) -> CloudStatusResult {
     let key = stored_key(state);
-    let account: Option<AccountRecord> = key.as_ref().and_then(|_| read_json(&account_file(state)));
+    // The record belongs to the key it was written for: under any other key the account is
+    // unknown, never the earlier one.
+    let account: Option<AccountRecord> = key.as_ref().and_then(|key| {
+        read_json(&account_file(state))
+            .filter(|record: &AccountRecord| record.key_hint == key.to_string())
+    });
     CloudStatusResult {
         signed_in: key.is_some(),
         account: account.as_ref().map(|account| CloudAccount {
@@ -474,6 +484,7 @@ pub(crate) fn status(state: &DaemonState) -> CloudStatusResult {
             .is_some(),
         limits: limits(state),
         notices: lock(&state.cloud().notices).clone(),
+        available: Some(gateway(state).is_ok_and(|origin| is_public(&origin))),
     }
 }
 
@@ -524,8 +535,11 @@ pub(crate) fn open_top_up(
     params: &CloudOpenTopUpParams,
 ) -> CloudOpenTopUpResult {
     let url = match params.page {
-        CloudPortalPage::TopUp => format!("{PORTAL_URL}/top-up"),
-        CloudPortalPage::Subscribe => format!("{PORTAL_URL}/subscribe"),
+        // Older clients can request checkout pages. Only the account dashboard exists.
+        // The response reports whether the browser opened, never a purchase.
+        CloudPortalPage::TopUp | CloudPortalPage::Subscribe | CloudPortalPage::Account => {
+            format!("{PORTAL_URL}/portal")
+        }
     };
     let opened = match state.cloud().opener().open(&url) {
         Ok(()) => true,
@@ -644,6 +658,9 @@ pub(crate) async fn sign_in_start(
         ));
     }
     let origin = gateway(&state).map_err(invalid)?;
+    if !is_public(&origin) {
+        return Err(invalid("Imperium Cloud is not open yet"));
+    }
     let earlier: Vec<String> = lock(&state.cloud().sign_ins).keys().cloned().collect();
     abandon(&state, &earlier);
     let timeout = state.cloud().timing().sign_in;

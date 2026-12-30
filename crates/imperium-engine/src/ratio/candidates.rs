@@ -22,6 +22,7 @@ use ::ratio::host::{HostError, OpFamily, Operation};
 use ::ratio::overlay::{ApprovedOverlay, Overlay};
 use ::ratio::suite::{BuiltinCanary, CanaryRun, InputKind, LabEntry, LabOverlay};
 use ::ratio::{CancelToken, Labels, Loaded, Prepared, QualifiedName, Registry, StdRegistry, Value};
+use imperium_api::encoding::hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -543,8 +544,8 @@ fn propose(
         id,
         Checked {
             package: candidate.name().to_owned(),
-            base_closure: candidate.base_closure_hash().map(hex),
-            source_hash: candidate.source_hash().map(hex),
+            base_closure: candidate.base_closure_hash().map(|hash| hex(&hash)),
+            source_hash: candidate.source_hash().map(|hash| hex(&hash)),
         },
     ))
 }
@@ -814,11 +815,7 @@ fn passes_canary(candidate: &Loaded, package: &str, overlay: Option<&Overlay>) -
 /// The pin of Ratio's built-in canary: a suite pinned against another canary is imported again.
 #[must_use]
 pub fn builtin_canary_pin() -> String {
-    hex_of(&Sha256::digest(format!("{:?}", BuiltinCanary::digest())))
-}
-
-fn hex_of(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    hex(&Sha256::digest(format!("{:?}", BuiltinCanary::digest())))
 }
 
 /// The interpreter's values are written as JSON by a prepared program; for operations with no
@@ -849,10 +846,6 @@ fn text<'a>(value: &'a serde_json::Value, key: &str) -> Result<&'a str, String> 
         .ok_or_else(|| format!("`{key}` must be a string"))
 }
 
-fn hex(bytes: [u8; 32]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// The file name of a record: what makes it the same record, not when it was used.
 fn digest<T: Serialize>(record: &T) -> String {
     let mut value = serde_json::to_value(record).unwrap_or_default();
@@ -860,7 +853,7 @@ fn digest<T: Serialize>(record: &T) -> String {
         fields.remove("used");
         fields.remove("promoted");
     }
-    hex(Sha256::digest(value.to_string().as_bytes()).into())
+    hex(&Sha256::digest(value.to_string().as_bytes()))
 }
 
 fn session_key(path: &Path) -> Result<[u8; KEY_BYTES], String> {

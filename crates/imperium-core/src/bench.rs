@@ -382,7 +382,8 @@ pub(crate) fn start(
             let id = wanted
                 .strip_prefix("llamacpp:")
                 .or_else(|| wanted.strip_prefix("vllm:"))
-                .or_else(|| wanted.strip_prefix("ncm:"))
+                .or_else(|| wanted.strip_prefix(imperium_policy::old_runtime::NEW_PREFIX))
+                .or_else(|| wanted.strip_prefix(imperium_policy::old_runtime::PREFIX))
                 .unwrap_or(wanted);
             let Some(row) = listing.models.iter().find(|row| row.id == id) else {
                 return Err(invalid(format!(

@@ -94,10 +94,15 @@ export function Menu({
     };
   }, [open, place]);
 
-  // The active item stays in view in a menu that scrolls.
-  useEffect(() => {
-    if (open) menu.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [open, active]);
+  // The focus is on the active item, so assistive technology reads it as the arrows move, and the
+  // item stays in view in a menu that scrolls. With no items the menu itself keeps the focus.
+  const shown = open && position !== null;
+  useLayoutEffect(() => {
+    if (!shown) return;
+    const item = menu.current?.querySelector<HTMLElement>(`[data-index="${active}"]`);
+    item?.focus({ preventScroll: true });
+    item?.scrollIntoView({ block: "nearest" });
+  }, [shown, active, items.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -179,6 +184,7 @@ export function Menu({
                   {item.separatorBefore && index > 0 && <li role="separator" className="row-menu-separator" />}
                   <li
                     role="menuitem"
+                    tabIndex={-1}
                     data-index={index}
                     aria-disabled={item.disabled || undefined}
                     aria-labelledby={`${menuId}-label-${index}`}

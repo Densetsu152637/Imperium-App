@@ -117,3 +117,31 @@ fn form_bodies_are_encoded() {
     assert!(!same_secret("abc", "abd"));
     assert!(!same_secret("abc", "ab"));
 }
+
+#[test]
+fn a_servers_scope_text_is_plain_and_cut_at_500_characters() {
+    assert_eq!(
+        shown_scope("repo\u{7}:read\n\u{1b}[31m gist"),
+        "repo:read [31m gist"
+    );
+    let long = "scope ".repeat(200);
+    let shown = shown_scope(&long);
+    assert!(shown.len() <= 500 && shown.ends_with("scope"), "{shown}");
+    assert_eq!(shown_scope(&"x".repeat(900)).len(), 500);
+}
+
+#[test]
+fn a_token_message_that_repeats_the_client_secret_is_left_out() {
+    let secret = Some("abcdefghijklmnop");
+    for message in ["bad abcdefghijklmnop", "bad abcdefgh"] {
+        assert!(!without_secret(message.into(), secret).contains("abcdefgh"));
+    }
+    assert_eq!(
+        without_secret("invalid_client".into(), secret),
+        "invalid_client"
+    );
+    assert_eq!(
+        without_secret("invalid_client".into(), None),
+        "invalid_client"
+    );
+}

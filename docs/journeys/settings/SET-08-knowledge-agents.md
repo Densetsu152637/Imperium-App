@@ -59,3 +59,4 @@ What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/settings-1: step 1: descriptions no longer end in the key (S-20) and rows that apply after a restart carry a "Needs restart" badge (F-03); step 2 notice is "Restart to apply" and Esc saves a typed value; step 4 button reads "Reset"; the config file row is "Config file". Not walked.
+- 2026-12-28 FU-g/stream-ui: a waiting question in a kept agent's view (SES-10) shows the answer as it is written, plain text labelled "Still being written, not yet checked for outside material", replaced by the answer when it ends; screen readers are not told of each piece. No settings row changed. Not walked.
