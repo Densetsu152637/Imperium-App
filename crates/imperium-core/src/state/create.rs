@@ -1803,6 +1803,7 @@ impl DaemonState {
         } else {
             workspace.with_writer_trees(Arc::new(
                 crate::writers::GitWriterTrees::new(&id, &journal_path, None)
+                    .with_daemon(self.me.clone())
                     .with_layout(self.worktree_layout_for(options.environment_id.as_deref(), &id))
                     .with_recorded(crate::writers::RecordedPaths::new({
                         let me = self.me.clone();

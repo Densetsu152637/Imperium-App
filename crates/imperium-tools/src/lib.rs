@@ -11,6 +11,7 @@ mod command_shell;
 pub mod confine;
 mod control_text;
 pub mod diagnostics;
+pub mod edit_credit;
 mod edit_match;
 mod edit_result;
 mod exec;

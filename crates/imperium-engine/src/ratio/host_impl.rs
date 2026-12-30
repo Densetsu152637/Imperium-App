@@ -401,6 +401,7 @@ impl Host for RatioHost {
                 let host = Arc::clone(&self);
                 let (owner, id, labels) = (call.owner.clone(), call.conv, call.labels);
                 let contained = self.frames.contained(&frame.path);
+                let model = call.entry.model_id.clone();
                 let collected = self.spawn(call.run());
                 // The reply joins the conversation in the poll that hands it to the program:
                 // a call dropped or cancelled before then adds nothing.
@@ -422,6 +423,9 @@ impl Host for RatioHost {
                     let labels =
                         host.convs
                             .append_reply(&owner, id, got.text.clone(), calls, labels)?;
+                    if let Some(observer) = &host.observer {
+                        observer.proposed_edits(&model, &got.tool_calls);
+                    }
                     host.note_labelled(id);
                     if contained {
                         let used = &got.end.usage;

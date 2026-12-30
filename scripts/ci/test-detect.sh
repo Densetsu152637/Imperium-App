@@ -528,6 +528,7 @@ for path in \
   crates/imperium-core/src/writers.rs crates/imperium-core/src/state/merge.rs \
   crates/imperium-core/src/openai/mod.rs crates/imperium-core/src/automerge.rs \
   crates/imperium-core/src/review.rs crates/imperium-core/src/agent_files.rs \
+  crates/imperium-core/src/review/publish.rs crates/imperium-core/src/writers/commit.rs \
   crates/imperium-core/src/plugin_suggestions.rs crates/imperium-core/src/eval.rs \
   crates/imperium-core/src/state/agent_config.rs crates/imperium-core/src/state/environments.rs \
   crates/imperium-core/src/initiative/run.rs crates/imperium-core/src/initiative/watch.rs \

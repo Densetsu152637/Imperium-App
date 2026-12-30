@@ -212,18 +212,14 @@ impl Agent {
     /// turns left carries the labels the conversation holds: a secret an earlier turn read keeps
     /// the whole conversation from a hosted model.
     fn ratio_history(&self) -> RatioHistory {
-        let (system, system_spans) = match self.messages.first() {
+        let (mut system, system_spans) = match self.messages.first() {
             Some(ChatMessage::System { content }) => (
                 content.clone(),
                 self.spans.get(&0).cloned().unwrap_or_default(),
             ),
             _ => (String::new(), Vec::new()),
         };
-        // After the text the spans cover, so none of them moves.
-        let system = match self.framed_context() {
-            Some(block) => format!("{system}\n\n{block}"),
-            None => system,
-        };
+        append_ratio_context(&mut system, self.framed_context());
         let labels = ::ratio::Labels::from_bits(self.labelled);
         let mut messages = Vec::new();
         let mut spans = HashMap::new();
@@ -457,6 +453,7 @@ impl Agent {
         jobs: &mut tokio::sync::mpsc::UnboundedReceiver<crate::ratio::DispatchJob>,
         watch: &RatioLoopWatch,
     ) -> crate::ratio::HarnessRun {
+        let observer = side.observer.clone();
         let turn =
             crate::ratio::run_harness_turn(harness, side, text, i64::try_from(index).unwrap_or(0));
         // Both boxed: this loop sits under every turn of a harness (see `run_turn_with`).
@@ -470,7 +467,15 @@ impl Agent {
                         drop(job);
                         continue;
                     }
-                    Box::pin(self.serve_dispatch(job, watch)).await;
+                    let model = observer.as_ref().and_then(|o|
+                        o.edit_model(&job.call.id, &job.call.name, &job.call.arguments));
+                    let journal = self.shared.scopes_dir.clone();
+                    let mode = self.shared.harness.commit_coauthors;
+                    let call = Box::pin(self.serve_dispatch(job, watch));
+                    match model {
+                        Some(model) => crate::coauthors::observe(&journal, &model, mode, call).await,
+                        None => call.await,
+                    }
                     if self.turn_declined() {
                         watch.stop(super::run::DECLINED_NOTICE);
                     }
@@ -607,6 +612,14 @@ impl Agent {
     }
 }
 
+/// Append after the text the spans cover, so none of them moves.
+fn append_ratio_context(system: &mut String, framed: Option<String>) {
+    if let Some(block) = framed {
+        system.push_str(crate::breakdown::PART_SEPARATOR);
+        system.push_str(&block);
+    }
+}
+
 /// Why a cancelled harness turn ended. The root's turn says who stopped it; a subagent's
 /// report only that it was cancelled (the event carries the cause).
 fn cancelled_message(
@@ -661,6 +674,40 @@ mod tests {
     use crate::CatalogModel;
     use imperium_config::{Location, Tier};
     use imperium_models::Endpoint;
+
+    #[test]
+    fn model_switch_with_framed_context_keeps_one_git_guidance_span() {
+        let mode = imperium_config::CommitCoauthors::Models;
+        let old = crate::coauthors::guidance(mode, "qwen4");
+        let current = crate::coauthors::guidance(mode, "claude-haiku-5-5");
+        let (mut system, mut spans) = crate::breakdown::join_parts(vec![
+            (Category::SystemBase, "base".into()),
+            (Category::SystemCitations, "provider rules".into()),
+        ]);
+        let mut fixed = system.len();
+        super::super::prompt::set_commit_guidance(&mut system, &mut spans, &mut fixed, None, &old);
+        assert!(system.ends_with("provider rules"));
+        retail(&mut system, &mut spans, fixed, &["loader"]);
+        super::super::prompt::set_commit_guidance(
+            &mut system,
+            &mut spans,
+            &mut fixed,
+            Some(&old),
+            &current,
+        );
+        assert_eq!(&system[spans[2].1.clone()], "loader");
+        retail(&mut system, &mut spans, fixed, &["new loader"]);
+        assert!(system.ends_with("provider rules\n\nnew loader"));
+        append_ratio_context(&mut system, Some("<context>notes</context>".into()));
+
+        assert_eq!(system.matches(current.as_str()).count(), 1);
+        assert!(!system.contains(&old));
+        assert!(system.ends_with("<context>notes</context>"));
+        assert_eq!(spans.len(), 3);
+        assert_eq!(&system[spans[0].1.clone()], format!("base\n\n{current}"));
+        assert_eq!(&system[spans[1].1.clone()], "provider rules");
+        assert_eq!(&system[spans[2].1.clone()], "new loader");
+    }
 
     fn model(spec: &str) -> ResolvedModel {
         ResolvedModel {

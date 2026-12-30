@@ -145,3 +145,16 @@ test("closing Settings from outside goes through its guard, or straight on when 
   requestSettingsClose(() => ran.push("again with no window"));
   assert.equal(ran.at(-1), "again with no window");
 });
+
+test("Git commit coauthors offer the model default, one application credit or no credit", () => {
+  const key = "harness.commit_coauthors";
+  const options = enumOptions({
+    key,
+    options: ["models", "imperium", "off"],
+    default: "models",
+  } as Parameters<typeof enumOptions>[0]);
+  assert.equal(groupOf(key), "Git commits");
+  assert.deepEqual(options.map(({ label }) => label), ["Models used", "Imperium", "Off"]);
+  assert.match(options[0]?.description ?? "", /^Default/);
+  assert.equal(optionLabel(key, "off"), "Off");
+});

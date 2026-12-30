@@ -12,7 +12,7 @@ Steps
 | 2 | Read a diff | Expand a file | Hunks with headers; each hunk and file has "Accept <what>" and "Reject <what>" buttons; a binary or large file shows "Binary or large file - Accept or reject it whole." |
 | 3 | Reject a hunk | Click "Reject hunk ..." | Hunk is reverted in the working tree; list refreshes |
 | 4 | Rewind | Menu "Rewind to a checkpoint" -> pick one | Confirmation, then files and conversation return to that checkpoint; a notice states what was restored |
-| 5 | Commit | Footer: select "Repository to commit in", field "Commit message" (prefilled from the session title), Commit | Confirm group "Confirm" ("Commit ...?" ); after confirming the changes leave the list |
+| 5 | Commit | Footer: select "Repository to commit in", field "Commit message" (prefilled from the session title), Commit | Confirm group "Confirm" ("Commit ...?" ); after confirming the changes leave the list. With Models used, check `git log -1 --format=full` for your author and one coauthor line per known model whose local edits remain. Replacing all edits manually before committing should leave no new coauthor. |
 | 6 | Open a pull request | "Open pull request" | Confirm "Push the branch and open a pull request?"; Cancel keeps; a PR card appears in the session when done; if `gh` is unavailable the panel shows "Commands to open the pull request" to run yourself |
 | 6a | Check the evidence | Open "Evidence for the pull request" above the commit box | The checks (passed, failed, stale, not run), the reading order and, for UI changes, the first and last browser screenshot or "Screenshots: not captured"; the text is editable and "Add to the pull request" leaves it out |
 | 7 | PR card | In the session header area | Card "Pull request": title, status, "Failing checks", "Open on GitHub in your browser" (opens the system browser, see LinkDialog), merge method select ("Merge method"), auto-fix and auto-merge toggles with their reasons |
@@ -48,6 +48,8 @@ Variants
 - Review panel narrow (sheet) at 560px; light/dark; forced colours (diff stays legible).
 
 What changed
+
+- 2026-12-29. Step 5 checks Git coauthors after review commits. Walk pending.
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-22 UIX/5: step 1: with no checkpoints the header reads "Since the session's start" as text, not a disabled select. Step 2: a file's row is one button that folds its changes (the full path in its tooltip), with "Accept this file" and "Reject this file" always shown beside it, not inside it; a change's header wraps. While the session works, or an action runs, a line above the files says why Accept and Reject are off, and a line under Commit and "Open pull request" says why they are ("Enter a commit message first."). Both lines keep their height while empty, so the file rows and the buttons do not move when an Accept or Reject starts and ends; the pull-request card's line under its switches does the same. Step 9: "Got it" reads "Working…" while it works; with Imperium Core away the card says the switches cannot be changed. Not yet walked.

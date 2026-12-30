@@ -67,7 +67,7 @@ if [[ "$train" == true || ( "${BASE_REF:-}" == experimental && "${HEAD_REF:-}" =
   sensitive+='|apps/desktop/src/(mods/|daemon/userCall\.ts$|editor/preview/sanitize\.ts$|shared/openExternal\.ts$))'
   # Files that hold an authority decision: project trust, the safety floor, permission modes and
   # session allowances, tool refusal, and who may reach a listener or receive a token.
-  sensitive+='|^crates/imperium-core/src/((mcp|writers|automerge|review|agent_files|plugin_suggestions|eval)\.rs$'
+  sensitive+='|^crates/imperium-core/src/((mcp|automerge|agent_files|plugin_suggestions|eval)\.rs$|(writers|review)(\.rs$|/)'
   sensitive+='|openai/|files/judge\.rs$|state/(harness|merge|agent_config|environments)\.rs$'
   sensitive+='|initiative/(run|watch)\.rs$|autofix/(fix|review/work)\.rs$|llama_runtime/update\.rs$)'
   sensitive+='|^crates/imperium-engine/src/((agent|skill_invocation|turn_changes)\.rs$'

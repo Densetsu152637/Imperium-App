@@ -107,7 +107,15 @@ impl Agent {
                 None,
             )
         } else {
-            self.run_tool(call).await
+            let journal = self.shared.scopes_dir.clone();
+            let model = self.model.model.clone();
+            crate::coauthors::observe(
+                &journal,
+                &model,
+                self.shared.harness.commit_coauthors,
+                self.run_tool(call),
+            )
+            .await
         };
         // A call that worked is not refused, even if a call nested in it was.
         let refused = matches!(

@@ -362,6 +362,7 @@ impl Agent {
         self.shared
             .agents
             .register(&self.id, &self.role, &self.model, capped);
+        self.refresh_commit_guidance(Some(&from.model));
         self.refresh_harness_text();
         self.refresh_loader_text();
         // The calibration related the heuristic to the old model's counts, and the exact count
