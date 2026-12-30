@@ -49,3 +49,7 @@ pub use tools::{
     ToolContext, ToolEvent, ToolFuture, ToolGroup, ToolImage, ToolProvider, parse_arguments,
     truncate_chars,
 };
+
+/// Environment marker inherited by commands the daemon runs on an agent's behalf.
+/// Its presence identifies a spawned caller. It is public and carries no authority.
+pub const SPAWNED_MARK: &str = "IMPERIUM_SPAWNED_BY_DAEMON";

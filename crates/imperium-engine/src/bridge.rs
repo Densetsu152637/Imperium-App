@@ -75,11 +75,7 @@ pub fn tools() -> Vec<BridgeTool> {
         crate::agent::memory_forget_spec(),
     ]);
     for definition in [contract::web_search(), contract::web_fetch()] {
-        specs.push(imperium_api::ToolSpec {
-            name: definition.name.into(),
-            description: definition.description.into(),
-            parameters: definition.parameters,
-        });
+        specs.push(definition.into());
     }
     let mut tools: Vec<BridgeTool> = specs
         .into_iter()

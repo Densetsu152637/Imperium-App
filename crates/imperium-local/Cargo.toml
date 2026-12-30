@@ -23,7 +23,6 @@ sysinfo = { version = "0.40.5", default-features = false, features = ["system", 
 tar = "0.4.46"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
-toml = "1.2.1"
 tokio = { version = "1.54.1", features = ["rt", "sync", "time", "process", "macros", "net", "fs", "io-util"] }
 tracing = "0.1.44"
 # The fixed certificate authorities of the elevated runtime install (`runtime_shared.rs`).
@@ -47,6 +46,7 @@ name = "unit_ledger"
 harness = false
 
 [dev-dependencies]
+toml = "1.2.1"
 axum = "0.8.9"
 imperium-engine = { path = "../imperium-engine" }
 imperium-models = { path = "../imperium-models" }

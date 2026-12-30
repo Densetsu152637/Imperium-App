@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use super::*;
+use crate::agent::call_repair::edit_distance;
 
 /// Most bytes of full schemas one search result holds (the first schema, and every schema
 /// asked for by exact name, are returned in full whatever their size).
@@ -136,23 +137,6 @@ fn score(spec: &ToolSpec, words: &[String]) -> usize {
                 + usize::from(description.contains(word.as_str()))
         })
         .sum()
-}
-
-fn edit_distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, left) in a.chars().enumerate() {
-        let mut diagonal = row[0];
-        row[0] = i + 1;
-        for (j, right) in b.iter().enumerate() {
-            let above = row[j + 1];
-            row[j + 1] = (diagonal + usize::from(left != *right))
-                .min(row[j] + 1)
-                .min(above + 1);
-            diagonal = above;
-        }
-    }
-    row[b.len()]
 }
 
 /// Up to three tool names close to `name`.

@@ -399,11 +399,7 @@ impl ToolProvider for ListModelsTool {
 
     fn specs(&self) -> Vec<ToolSpec> {
         let definition = imperium_protocol::tools::list_models();
-        vec![ToolSpec {
-            name: definition.name.into(),
-            description: definition.description.into(),
-            parameters: definition.parameters,
-        }]
+        vec![definition.into()]
     }
 
     fn handles(&self, name: &str) -> bool {

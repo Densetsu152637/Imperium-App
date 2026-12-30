@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use anyhow::Context;
+use imperium_api::SPAWNED_MARK;
 use imperium_cli::client::launch::{Launch, LeaseRequest, attach_via, find_daemon};
 use imperium_cli::client::{Client, ClientError, Route, read_endpoint};
 use imperium_config::Paths;
@@ -29,9 +30,6 @@ pub(crate) fn block_on<T>(
 /// Set to anything but `0`, `false`, `no` or `off` to stop `imperium` commands from starting
 /// `imperium-core` when none runs (for CI and tests).
 const NO_SPAWN_ENV: &str = "IMPERIUM_NO_DAEMON_SPAWN";
-/// Set in the environment of every command the daemon runs for an agent
-/// (`imperium_tools::SPAWNED_MARK`).
-const SPAWNED_MARK: &str = "IMPERIUM_SPAWNED_BY_DAEMON";
 /// How many seconds a daemon an `imperium` command starts waits with no client and no work
 /// before it exits (the daemon's own default is 10).
 const IDLE_SECS_ENV: &str = "IMPERIUM_DAEMON_IDLE_SECS";

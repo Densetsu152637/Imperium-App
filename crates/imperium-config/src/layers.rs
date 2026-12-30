@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use imperium_api::SPAWNED_MARK;
 use imperium_policy::old_runtime;
 use toml::{Table, Value};
 
@@ -600,11 +601,6 @@ fn without_escalation_variables(variables: Vec<Layer>, warnings: &mut Vec<String
         })
         .collect()
 }
-
-/// What every command the daemon starts for an agent carries in its environment (as
-/// `imperium-tools`' `SPAWNED_MARK`). A daemon started on demand by such a command inherits it,
-/// with whatever `IMPERIUM_*` variables the agent set.
-const SPAWNED_MARK: &str = "IMPERIUM_SPAWNED_BY_DAEMON";
 
 /// The `IMPERIUM_*` layers of a process that carries [`SPAWNED_MARK`] (a daemon or a CLI an
 /// agent's command started), without those that set a setting only the user changes

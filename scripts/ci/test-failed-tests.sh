@@ -76,6 +76,22 @@ check "nothing named" "
 Failed tests:
   none named in the output, although a stage failed: read the log for its error."
 
+# The job summary receives durations only, even when output is coloured or malformed.
+{
+  printf '\033[32m    Finished\033[0m `test` profile [unoptimized] target(s) in 8m 09s\r\n'
+  printf '    Finished `test` profile [unoptimized] target(s) in 0.14s\n'
+  printf '    Finished `test` profile [unoptimized] target(s) in 1s unwanted\n'
+  printf '     Summary [ 344.473s] 4417 tests run: 4417 passed\n'
+  printf '     Summary [unwanted] 1 test run\n'
+} >"$work/log"
+timings="$(awk -f "$root/scripts/ci/rust-timings.awk" "$work/log")"
+if [ "$timings" != "- Cargo test build 1 took 8m 09s
+- Cargo test build 2 took 0.14s
+- Nextest execution took 344.473s" ]; then
+  echo "FAIL: Rust timing summary" >&2
+  failures=1
+fi
+
 if [ "$failures" != 0 ]; then
   exit 1
 fi

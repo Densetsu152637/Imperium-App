@@ -48,14 +48,6 @@ pub use tools::{BrowserSetup, Downloads, Takeover, USER_DRIVING, WebTools};
 
 /// Longest page text kept from one fetch.
 const MAX_PAGE_CHARS: usize = 200_000;
-/// A tool definition from the protocol crate as the spec sent to the model.
-fn tool_spec(definition: contract::ToolDefinition) -> ToolSpec {
-    ToolSpec {
-        name: definition.name.into(),
-        description: definition.description.into(),
-        parameters: definition.parameters,
-    }
-}
 
 /// The User-Agent of every request the web tools make: stable, and it names Imperium.
 pub const USER_AGENT: &str = concat!(
@@ -311,10 +303,7 @@ impl Web {
     /// Tool definitions: `web_fetch` and `web_search`.
     pub fn tool_specs(&self) -> Vec<ToolSpec> {
         // `web_search` is always offered: with no provider it says how to set one up.
-        vec![
-            tool_spec(contract::web_fetch()),
-            tool_spec(contract::web_search()),
-        ]
+        vec![contract::web_fetch().into(), contract::web_search().into()]
     }
 
     /// Fetches `url` and returns `limit` characters of its text from `offset`, headed by the

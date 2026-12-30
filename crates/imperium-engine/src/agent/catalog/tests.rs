@@ -736,7 +736,7 @@ fn recall_universe() -> Vec<ToolSpec> {
     use crate::agent::specs;
     let mut tools: Vec<ToolSpec> = imperium_protocol::tools::all()
         .into_iter()
-        .map(specs::tool_spec)
+        .map(ToolSpec::from)
         .filter(|spec| spec.name != TOOL_SEARCH && spec.name != CALL_TOOL)
         .collect();
     tools.extend([

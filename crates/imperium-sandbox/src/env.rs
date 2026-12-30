@@ -36,7 +36,7 @@ const FIXED: &[&str] = &[
     "TERM",
     "SYSTEMROOT",
     "COMSPEC",
-    "IMPERIUM_SPAWNED_BY_DAEMON",
+    imperium_api::SPAWNED_MARK,
     "IMPERIUM_SANDBOX",
 ];
 
@@ -144,7 +144,7 @@ pub fn build_environment(
         ("LANG".into(), "C.UTF-8".into()),
         ("LC_ALL".into(), "C.UTF-8".into()),
         ("TERM".into(), "dumb".into()),
-        ("IMPERIUM_SPAWNED_BY_DAEMON".into(), "1".into()),
+        (imperium_api::SPAWNED_MARK.into(), "1".into()),
         ("IMPERIUM_SANDBOX".into(), "throwaway".into()),
     ];
     if cfg!(windows) {

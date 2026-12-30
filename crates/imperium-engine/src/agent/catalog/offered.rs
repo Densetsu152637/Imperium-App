@@ -62,7 +62,7 @@ pub(in crate::agent) fn core_names() -> Vec<String> {
 
 /// The `call_tool` tool as the model sees it.
 pub(in crate::agent) fn call_tool_spec() -> ToolSpec {
-    tool_spec(contract::call_tool())
+    contract::call_tool().into()
 }
 
 /// Most characters of one index line.
