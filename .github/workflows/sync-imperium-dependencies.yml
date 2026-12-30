@@ -1,0 +1,93 @@
+name: Sync Imperium dependencies
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches-ignore: ['release/**']
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+    paths:
+      - '.github/workflows/sync-imperium-dependencies.yml'
+      - 'scripts/ci/*dependency.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-imperium-dependencies-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  fixtures:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/ci/test-dependency.py
+
+  prepare:
+    if: >-
+      github.repository == 'Densetsu152637/Imperium-App' &&
+      github.ref == 'refs/heads/experimental' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        dependency: [ratio, doctrine]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve release and check coordinated pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPENDENCY: ${{ matrix.dependency }}
+        run: python3 scripts/ci/prepare_dependency.py "$DEPENDENCY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-${{ matrix.dependency }}
+          path: ${{ runner.temp }}/update
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  publish:
+    needs: prepare
+    # A failed dependency must not prevent the other one from opening a PR.
+    # Download only artifacts from this run, on new runners with a clean checkout.
+    if: >-
+      !cancelled() && github.repository == 'Densetsu152637/Imperium-App' &&
+      github.ref == 'refs/heads/experimental' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        dependency: [ratio, doctrine]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: update-${{ matrix.dependency }}
+          path: ${{ runner.temp }}/update
+      - name: Propose the release for review
+        env:
+          DEPENDENCY: ${{ matrix.dependency }}
+          GH_TOKEN: ${{ secrets.IMPERIUM_UPDATE_TOKEN || github.token }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: python3 scripts/ci/publish_dependency.py "$DEPENDENCY"

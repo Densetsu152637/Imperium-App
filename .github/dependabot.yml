@@ -18,6 +18,9 @@ updates:
       cargo:
         patterns: ["*"]
     ignore:
+      # The scheduled sync also updates the driver, Lictor, lockfiles and RATIO_REV.
+      - dependency-name: ratio-lang
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
       # Later versions write a machine-wide login entry when the app runs elevated (see
       # apps/desktop/src-tauri/Cargo.toml).
       - dependency-name: tauri-plugin-autostart
