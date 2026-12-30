@@ -6,7 +6,7 @@ Five pull requests each recorded a cache miss on Linux and Windows. Times are in
 shown as the median (minimum–maximum) for five jobs per OS. The trees and test counts differ,
 so these observations describe the spread across jobs and cannot establish a speedup.
 
-| Runner | Cargo test build | Nextest execution | Whole job |
+| Runner | Cargo build before nextest | Nextest execution | Whole job |
 | --- | ---: | ---: | ---: |
 | Linux | 474 (359–612) | 519 (424–753) | 1,923 (1,463–2,550) |
 | Windows | 792 (662–1,009) | 872 (706–1,088) | 2,965 (2,511–3,750) |
