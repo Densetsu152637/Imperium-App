@@ -10,7 +10,7 @@ Role: root. Lane: claude. Load when: running, porting, adding or replaying a bui
 - Claude Code recognizes `ultracode` and `/effort ultracode`. See the [opt-in rules](#procedure-workflows).
 - Use `doctrine:<profile>`. State push and draft PR rules in worker briefs and keep host guards. Root handles readiness and merges.
 - Follow [task admission](../skills/dispatch/pool.md) and [machine load rules](../skills/swarm/SKILL.md#machine-load).
-- Runs return a structured value and ID. Resume with the same script and args and `resumeFromRunId`.
+- Runs return a structured value and ID. Resume with the same script, args and `resumeFromRunId` (never a [train](../skills/swarm/train.md#result-and-record)).
 
 | Script | Main args | Returns |
 | ------ | --------- | ------- |
@@ -18,7 +18,7 @@ Role: root. Lane: claude. Load when: running, porting, adding or replaying a bui
 | `review-changes` | `repo`, `range`, optional `brief`, `dimensions`, `tier`, `gate`, improvement and small-diff options | Verdict, confirmed findings, improvement advice and coverage. Small-diff self-checks return `mergeGate: false`. For PRs, returns a recorded-critic handoff. |
 | `implement-node` | Node or [chains](#chains-of-nodes) | Implementation, review and root handoff |
 | `review-fix` | `findings` or `reportPaths`, `repos`, optional `writers`, `maxWriters`, `ownedElsewhere`, `branchPrefix`, `notes`, `noBuilds`, `ceiling`, `tier` | nodes (finding ids, commit, status), skipped with reasons, handed to root; `pushed: false` |
-| `swarm-roadmap` | `plan` or `nodes`, optional `repos`, `writers`, `maxWriters`, `stack`, `implementNode`, `tier` | size, delivered node results, failed, ready after merge, blocked |
+| `swarm-roadmap` | `plan` or `nodes`, `zerg`, `tier` ([launch](../skills/swarm/launch.md)) | status, forest states, counts, trains, open, next |
 | `research` | `question`, optional `context`, `modalities`, `depth`, `report`, `tier`, `blindCritic`, `record` | cited answer, confidence, claims, gaps, coverage; with `blindCritic` (tiers 2 and 3), a second critic's disagreements are added to gaps, never voted on; with `record`, a paper-research record (goal, prompt, methods, dates, sources, limitations) built in code |
 | `innovate` | `problem`, optional `context`, `lenses`, `ideas`, `tier` | lenses, tiered ideas, synthesis, next steps |
 | `debug-failure` | `symptom`, optional `expected`, `repro`, `repo`, `oldRev`, `newRev`, `incident`, `hypotheses`, `ceiling`, `models`, `tier` | cause, confidence, causal chain, evidence, rejected hypotheses, repair proposal, regression (fails on old, passes on new), incident record draft, unresolved; `pushed: false` |
@@ -35,7 +35,7 @@ Role: root. Lane: claude. Load when: running, porting, adding or replaying a bui
 | `memory-prune` | `memoryDir` (absolute path, its `MEMORY.md` index lists the entries), optional `ceiling`, `tier` | per entry one disposition: `keep`, `update` (with `correction`), `delete`, each with `evidence`; `unchecked` with reasons (a failed batch, or entries beyond the tier's batches); `contradictions` (ids of entries in one batch); `verified`; `pushed: false`; `problem` on an early return. Writes nothing; root applies every change |
 | `migrate` | `transform` in the active repository, optional `ceiling`, `tier`, `agentBudget` (1 for a single preselected tier 1 child unit) | `partitions` with writer reports and validation, `remaining` file sets, `integration`, `verified`, `problem`, `pushed: false`. Tier 1 combines validation with critique. The one-agent child returns unverified for parent validation |
 | `upgrade-deps` | `bumps` (one version change or coupled group per string), optional `ceiling`, `tier` | `notes`, writer `reports`, `validation`, `remaining`, `verified`, `problem`, `pushed: false`. Calls `doctrine:migrate` once. Tier 1 checks only the first bump |
-| `plan-check` | `mode` (`pickup`, `gate` or `consolidate`), optional `plan`, `table`, `acceptance`, `nodes`, `goals`, `repos`, `docs`, `repo`, `scope`, `recordedConflict`, `ceiling`, `tier` | pickup: ready set, blocked, waiting, critical path, stale rows; gate: graph problems or findings after a critic; consolidate: draft, merged plans, aliases, conflicts; writes nothing |
+| `plan-check` | `mode` (`pickup`, `gate` or `consolidate`), optional `plan`, `table`, `acceptance`, `nodes`, `goals`, `repos`, `docs`, `repo`, `scope`, `close`, `previous`, `recordedConflict`, `ceiling`, `tier` | pickup: ready set, blocked, waiting, critical path, stale rows; gate: graph problems or findings/`records` after a critic; consolidate: draft, merged plans, aliases, conflicts; writes nothing |
 | `land-chain` | `repo`, `chain` (pr or branch, worktree, optional `standalone: true` for a confirmed unpublished branch), optional `base`, `slots` (name, file, pattern, kind), `order`, `wave`, `securityBoundary`, `checks`, `noBuilds`, `maxRounds`, `fixRound`, `ceiling`, `tier` | merge order, slot allocations with the derived files they touch, per-PR resolved head and rounds, remaining, clean and blocked PRs, verify table; `pushed: false` |
 | `walk-journeys` | `target`, `revision`, optional `repo`, `journeysDir`, `diff`, `journeys`, `variants`, `principles`, `accounts`, `externalEffects`, `noBuilds`, `update`, `ceiling`, `tier` | per journey: result and per-step verdicts with evidence; findings; journey text edits when `update` is set; unverified (external-effect steps are listed, not run); `pushed: false` |
 | `salvage-leaf` | `worktree`, `task`, `preserveDir`, optional `resultFile`, `goals`, `acceptance`, `expectedHead`, `leafStopped`, `ceiling`, `models`, `tier` | `preserved` (first; the diff is written outside the worktree), cause and who classified it, `writerStopped`, `replacementBrief` (null unless preserved), `safeToTransfer`; `pushed: false` |
@@ -60,13 +60,15 @@ Independent chains run in parallel.
   [{"id":"A","brief":"Add a check.","branch":"node/a","worktree":"/t/a"}]]}
 ```
 
+A fix round's new implementer is a `handover` transition.
+
 Root binds canonical targets and actual `owners`. Resubmit each `checkpoint` with its triage or verified `transition`. Three accepted reviews in one defect class stop its chain. Mark unstarted successors `start` on replay.
 
 Under a writer cap, pass `repoKey` (`owner/repository`) to `implement-node` or `fix-round`.
 
 For `review-changes`, supply the PR, exact base and head SHAs, three-dot range and any `currentHead`. Root verifies both revisions first.
 
-One-shot reviews wait for recorded `owners` and verified `completion` (branch, worktree, revisions) from root. `handoffOnly` or `owners` enable root dispatch and composites forward them. Resume by run ID. See the [PR lifecycle](../skills/git-publication/SKILL.md#feature-pr-lifecycle).
+One-shot reviews wait for recorded `owners` and verified `completion` (branch, worktree, revisions) from root. `handoffOnly` or `owners` enable root dispatch and composites forward them. Resume by run ID. See [PR lifecycle](../skills/git-publication/SKILL.md#feature-pr-lifecycle).
 
 Triage uses PR, failed SHA and head branch. Triage every failing `release/` head. The recorded pair and distinct train-wide fixer handle the aggregate. Keep each `checkId` or exact name, OS and log locator from diagnosis to confirmation. Duplicate identities stay unresolved. Backlog keys are `owner/repo#PR`. For independent implementation and review outside a PR, set `standalone: true` in `fix-round`.
 
@@ -84,7 +86,7 @@ Routine procedures need no trigger unless the user opts out. Feature swarms need
 - Tier: `tier` is 1 to 3 (default 2); tier 1 caps a run at 3 agents, children included ([intensity ladder](../skills/swarm/SKILL.md#intensity-ladder)).
 - Models: each stage sets `model` and `effort` in `agent(..., { model, effort })` at the minimum capable tier: Economy for explorers, validators and extraction; Specialist for implementers, debuggers, critics, documenters and navigators; Frontier only for a security-boundary auditor, a hard architect stage, or after a recorded capability gap ([model and effort](../skills/dispatch/model-and-effort.md)). Model names come from `args.models`, with the host's names as defaults, never from a profile name. Every `agent()` call in a shipped script must pass `model`, and the docs checker (rule 16) fails a call without one, so no stage inherits root's model.
 - Root sets `args.ceiling` to `light`, `balanced` or `heavy`. A stage above it uses the ceiling and logs that.
-- Nesting: one level under Claude Code. A composite workflow calls at most one child through `workflow()`, and a composite is never itself a child. Under the Imperium runtime a workflow may nest up to 5 levels, as script nesting only: each level is still a script stage, never a manager agent that decides scope. `swarm-roadmap` calls `implement-node`, so no workflow calls `swarm-roadmap`; a workflow that needs a composite has root run it afterwards.
+- Nesting: one level under Claude Code. A composite workflow calls at most one child through `workflow()`, and a composite is never itself a child. Under the Imperium runtime a workflow may nest up to 5 levels, as script nesting only: each level is still a script stage, never a manager agent that decides scope. `swarm-roadmap` calls `implement-node`, so no workflow calls it; root runs a needed composite afterwards.
 - Registration files are append-only. Adding a workflow adds lines and never reorders or rewrites an existing one: `.claude-plugin/plugin.json` (`workflows`), `scripts/doc-map.json`, the table above, the [swarm library](../skills/swarm/SKILL.md#workflow-library) and the dry-run cases in `tests/check-docs/workflow-scripts.mjs`. Concurrent PRs then conflict only on the same line. The skills index names each workflow from its meta. Add procedure names to its procedure list and the list above.
 
 ## Offline fixture replay

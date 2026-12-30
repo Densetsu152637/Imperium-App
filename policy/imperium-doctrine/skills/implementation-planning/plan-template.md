@@ -1,8 +1,8 @@
 # Dependency-graph plan
 
-Role: root. Lane: core. Load when: writing or restructuring a plan document.
+Role: root. Lane: core. Load when: writing or restructuring a Markdown plan document.
 
-Owns the dependency-graph plan document skeleton for [root implementation planning](SKILL.md#plan-document). Keep it concise; link related docs instead of copying them.
+Owns the dependency-graph plan document skeleton for [root implementation planning](SKILL.md#plan-document). Use it only for the cases [plans as data](SKILL.md#plans-as-data) names; every other plan is data with forests. Keep it concise; link related docs instead of copying them.
 
 ````markdown
 # Plan: <topic>
@@ -25,7 +25,7 @@ Single authoritative store for status and edges; node bodies below do not repeat
 | N3 | pending | N1, N2 | | | |
 | N4 | pending | N3 | | | |
 
-A node is one independently mergeable unit sized as a minor set of related edits, a few medium features or one large feature (one branch, one implementer, one gate, one PR). Status: `pending | in progress (draft PR open) | in review | done (merged) | blocked (with reason) | owner-deferred`. Name the PR once open.
+A forest is one pull request and a node is one part of it ([node rule](SKILL.md#forests)). Status: `pending | in progress (draft PR open) | in review | done (merged) | blocked (with reason) | owner-deferred`. Name the PR once open.
 
 ## Groups (optional)
 

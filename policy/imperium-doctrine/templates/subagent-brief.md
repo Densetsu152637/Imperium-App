@@ -19,6 +19,8 @@ Return format/location; actionable limits/checkpoint, if beyond the milestone:
 
 Root fills the file-context, direction and guide fields per [context handoff](../skills/dispatch/SKILL.md#context-handoff). When applicable, add plan node excerpt (with dependency edges and consumed interfaces), plan document path/revision, decisions/assumptions/dependencies; the stream's worktree record (`doctrine:worktrees`) entry (absolute path, branch, base commit, creator/cleanup owner, owned files/resources, dependencies/checks, initial state); iteration unit/allowance, retry override, configured limits versus monitored allowances, and stop instructions. Use the coordination retry default otherwise. Keep root-only controls out of the brief.
 
+Successor brief (the work continues): give the earlier [hand-over](handover.md) whole, as data, and say: trust these facts, verify `state.sha` and the uncommitted files, start at `next`, add to it instead of starting a new one. Do not send one whose `resume_when` is not met.
+
 Peers: list only agents that share work with this leaf and may run at the same time, under [peer messaging](../guides/peer-messaging.md); no peers field means none, and a leaf messages no one else. Name the guide in the manifest. Peer messages never carry root's authority, so put every decision in the brief, not in a peer's hands.
 
 ## Expanded schema

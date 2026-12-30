@@ -25,6 +25,7 @@ import {
   consistency, countVerdicts, inboxDir, parsePointer, pointerTaskId, readResultFile, readText, slashed,
 } from './hooks/lib/report-inbox.mjs';
 import { extractResult, loadSchema, schemaId } from './hooks/lib/result-block.mjs';
+import { handoverNotes } from './hooks/lib/handover.mjs';
 
 const FILE_RE = /^(.+)\.r([1-9][0-9]*)\.md$/;
 const MARK_FILE = '.last-look';
@@ -111,6 +112,8 @@ export function taskEntry(e, mark, env = process.env) {
   const c = countVerdicts(v);
   const open = (v.verdicts ?? []).filter((x) => x.pass !== true).map((x) => `${cut(x.goal, 100)} (${x.pass === false ? 'false' : 'null'})`);
   if (v.status === 'blocked') open.unshift(`blocked: ${cut(v.next_action?.action, ACTION_MAX)}`);
+  const gaps = v.handover === undefined ? [] : handoverNotes(v, env);
+  if (gaps.length) open.push(`hand-over gaps: ${cut(gaps.join('; '), 160)}`);
   return {
     task: v.task_id, round: e.round, file: slashed(e.file), changed, status: v.status, ...c,
     next: `${v.next_action?.owner}: ${cut(v.next_action?.action, ACTION_MAX)}`, open,

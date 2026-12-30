@@ -50,7 +50,7 @@ The SubagentStart hook injects this section and the leaf workflow. Load skills w
 
 | Workflow term | Claude Code control |
 | ------------- | ------------------- |
-| Model selection | `Agent` `model` parameter (`haiku`, `sonnet`, `opus`, `fable`). Always pass it: an omitted `model` falls back to the agent definition's model, else inherits root's, which is how leaves end up on root's tier. Pass the lowest tier that can do the assignment (after any local model; `haiku` is Economy), not root's tier or the ceiling. `fork` ignores it and always runs on root's model. |
+| Model selection | `Agent` `model` parameter (`haiku`, `sonnet`, `opus`, `fable`). Always pass it: an omitted `model` falls back to the agent definition's model, else inherits root's, which is how leaves end up on root's tier. Pass the lowest tier that can do the assignment (after any local model; `haiku` is Economy), not root's tier or the ceiling. `fork` ignores it and always runs on root's model. The [model reason check](../hooks/model-reason.md) enforces this; `fable` counts as Frontier. |
 | Imperium tier | economy → Basic, specialist → Standard, frontier → Frontier (reads `tier:`; pending). |
 | Effort | `Agent` `effort` parameter; this workflow's effort defaults (skill `doctrine:dispatch`, model and effort) are the explicit instruction that permits setting it. |
 

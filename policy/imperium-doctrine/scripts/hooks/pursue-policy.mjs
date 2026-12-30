@@ -31,7 +31,30 @@ export async function handle(input, env = process.env, now = Date.now(), reserve
     : null;
 }
 
+const note = (result, text) => ({
+  ...result,
+  hookSpecificOutput: {
+    hookEventName: 'PreToolUse', ...result?.hookSpecificOutput,
+    additionalContext: [result?.hookSpecificOutput?.additionalContext, text].filter(Boolean).join(' '),
+  },
+});
+
+/**
+ * The model check, then `next`. The check comes first so that a refused writer dispatch reserves no writer slot, and a
+ * check that fails (even to load) lets the dispatch through with one warning.
+ */
+export async function guarded(input, env, next, load = () => import('./model-reason.mjs')) {
+  const checked = await toResult(Promise.resolve().then(async () => (await load()).check(input, env)));
+  if (checked.ok && checked.value?.deny) return preToolDecision('deny', checked.value.deny);
+  const result = input.tool_name === 'Workflow' ? null : await next(input, env);
+  if (result?.hookSpecificOutput?.permissionDecision === 'deny') return result;
+  if (checked.ok) return checked.value?.note ? note(result, checked.value.note) : result;
+  const warning = 'model-reason: the model check failed, so this dispatch was not checked.';
+  return note({ ...result, systemMessage: warning }, warning);
+}
+
 if (isMain(import.meta.url)) {
-  if (enabled(process.env)) await runHook('pursue-policy', handle, process.env, 'claude', { requireInput: true });
-  else await runHook('writer-cap', writerCap);
+  if (enabled(process.env)) {
+    await runHook('pursue-policy', (input, env) => guarded(input, env, handle), process.env, 'claude', { requireInput: true });
+  } else await runHook('writer-cap', (input, env) => guarded(input, env, writerCap));
 }

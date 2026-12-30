@@ -154,9 +154,12 @@ function readContainment(client, name, before, steps, wanted) {
   return ok(contained);
 }
 
-/** The first published release that contains each wanted merge: { sha: tag or null }. A found release stays. */
+/**
+ * The first published release that contains each wanted merge: { sha: tag or null }. A found release stays. A run that
+ * does not look drops every null, so "not released" is never older than the facts it stands in.
+ */
 function readReleases(client, name, before, pulls) {
-  if (pulls.length === 0) return ok(before?.released ?? {});
+  if (pulls.length === 0) return ok(Object.fromEntries(Object.entries(before?.released ?? {}).filter(([, tag]) => tag)));
   const list = client.releases(name);
   if (!list.ok) return list;
   const released = { ...before?.released };

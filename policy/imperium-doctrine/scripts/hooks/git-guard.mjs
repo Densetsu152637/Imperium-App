@@ -6,6 +6,7 @@
 // apply) deny subagents and never prompt root, so an unattended session does not halt. Fails CLOSED for a command it
 // received: an analysis error, or a command past the guard's limits (nesting, unwrap steps, size), is denied with a
 // reason instead of being allowed unanalysed. Input that is not a Bash or PowerShell command is not its business.
+import { noteBuildFolder } from './lib/build-note.mjs';
 import { isMain, isSubagent, planDecision, preToolDecision, runHook, str } from './lib/hook-io.mjs';
 import { evaluateGitCommand } from './lib/git-rules.mjs';
 import { denyBody, intakeState, logFailOpen, unknownReason } from './lib/intake-state.mjs';
@@ -62,7 +63,11 @@ function decide(input, env, overrides, tool, command) {
 /** Run from a plugin launcher or directly, with an explicit host taking precedence. */
 export async function runGitGuard(host, loadPlan = () => import('./plan-guard.mjs')) {
   // Only the Claude hosts reach this handler; the others have their own adapters and no plan check.
-  const guard = async (input, env) => handle(input, env) ?? planDecision(input, env, loadPlan);
+  const guard = async (input, env) => {
+    const decision = handle(input, env) ?? await planDecision(input, env, loadPlan);
+    if (!decision) await noteBuildFolder(input, env);
+    return decision;
+  };
   await runHook('git-guard', guard, process.env, host);
 }
 

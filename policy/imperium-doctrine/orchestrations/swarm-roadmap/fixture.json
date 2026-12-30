@@ -24,7 +24,8 @@
           "acceptance": [
             "the first check passes"
           ],
-          "brief": "Do the first thing."
+          "brief": "Do the first thing.",
+          "security": false
         },
         {
           "id": "EX/2",
@@ -39,7 +40,8 @@
           "acceptance": [
             "the second check passes"
           ],
-          "brief": "Do the second thing after the first."
+          "brief": "Do the second thing after the first.",
+          "security": false
         },
         {
           "id": "EX/3",
@@ -52,7 +54,8 @@
           "acceptance": [
             "the gated check passes"
           ],
-          "brief": "Wait for the decision."
+          "brief": "Wait for the decision.",
+          "security": false
         },
         {
           "id": "EX/4",
@@ -65,7 +68,8 @@
           "acceptance": [
             "the third check passes"
           ],
-          "brief": "Do the third thing."
+          "brief": "Do the third thing.",
+          "security": true
         },
         {
           "id": "EX/5",
@@ -76,7 +80,72 @@
           "gated": false,
           "gate": "",
           "acceptance": [],
-          "brief": "Already merged."
+          "brief": "Already merged.",
+          "security": false
+        }
+      ],
+      "planReview": {
+        "nodes": [
+          {
+            "id": "EX/1",
+            "revision": "f526c175b198dd6f",
+            "verdict": "pass"
+          },
+          {
+            "id": "EX/2",
+            "revision": "1dd50593af83233e",
+            "verdict": "pass"
+          },
+          {
+            "id": "EX/3",
+            "revision": "c71ab6842be97dde",
+            "verdict": "pass"
+          },
+          {
+            "id": "EX/4",
+            "revision": "329a57ca6ce3a6eb",
+            "verdict": "pass"
+          }
+        ]
+      }
+    },
+    "critic:EX/1": {
+      "findings": [],
+      "coveredAll": true
+    },
+    "critic:EX/2": {
+      "findings": [],
+      "coveredAll": true
+    },
+    "critic:EX/4": {
+      "findings": [],
+      "coveredAll": true
+    },
+    "seam:example:all": {
+      "findings": [],
+      "coveredAll": true
+    },
+    "audit:example:other": {
+      "findings": [],
+      "coveredAll": true
+    },
+    "merge:example:1": {
+      "status": "done",
+      "head": "abcdef1",
+      "compiles": true,
+      "merged": [
+        "EX/1",
+        "EX/4",
+        "EX/2"
+      ],
+      "failures": [],
+      "ran": [
+        "N1"
+      ],
+      "newSuites": [
+        {
+          "id": "N1",
+          "name": "unit"
         }
       ]
     }
@@ -101,9 +170,46 @@
         "fixedUnreviewed": false,
         "pushed": false
       },
-      "EX/4": {
+      "EX/1#build": {
+        "id": "EX/1",
+        "status": "built",
+        "noTests": "documentation only",
+        "branch": "node/ex-1",
+        "worktree": "/example/worktrees/ex-1",
+        "commit": "eeeeeee",
+        "acceptance": [
+          {
+            "check": "the first check passes",
+            "pass": true
+          }
+        ],
+        "rounds": [],
+        "open": [],
+        "fixedUnreviewed": false,
+        "pushed": false
+      },
+      "EX/2#build": {
+        "id": "EX/2",
+        "status": "built",
+        "noTests": "documentation only",
+        "branch": "node/ex-2",
+        "worktree": "/example/worktrees/ex-2",
+        "commit": "ddddddd",
+        "acceptance": [
+          {
+            "check": "the second check passes",
+            "pass": true
+          }
+        ],
+        "rounds": [],
+        "open": [],
+        "fixedUnreviewed": false,
+        "pushed": false
+      },
+      "EX/4#build": {
         "id": "EX/4",
-        "status": "converged",
+        "status": "built",
+        "noTests": "documentation only",
         "branch": "node/ex-4",
         "worktree": "/example/worktrees/ex-4",
         "commit": "fffffff",
@@ -131,9 +237,9 @@
           "plan"
         ],
         "return": {
+          "status": "refused",
           "error": "plan read failed",
           "failed": [],
-          "readyAfterMerge": [],
           "blocked": [],
           "skippedByCap": []
         }

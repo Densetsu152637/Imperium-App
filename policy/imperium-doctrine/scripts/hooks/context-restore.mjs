@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { evidencePointer } from '../context/pointers.mjs';
+import { adoptContext } from './lib/context-adopt.mjs';
 import { isMain, runHook } from './lib/hook-io.mjs';
 
 const MAX_WIRE_BYTES = 2048;
@@ -11,6 +12,7 @@ export function handleContextRestore(input, env = process.env, host = 'codex') {
   if (agent === undefined && input.agent_type != null) return null;
   if (agent !== undefined && (typeof agent !== 'string' || !agent.trim())) return null;
 
+  adoptContext(input, env, host);
   const additionalContext = evidencePointer(input, env, host);
   if (!additionalContext) return null;
   const output = { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } };

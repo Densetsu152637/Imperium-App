@@ -70,6 +70,7 @@
   "guards": {
     "git-guard": "hook",
     "leaf-guard": "hook",
+    "model-reason": "hook",
     "result-gate": "hook",
     "intake-gate": "hook",
     "skill-guard": "hook",
@@ -77,6 +78,7 @@
     "context-hint": "hook",
     "context-output": "hook",
     "prompt-reminder": "hook",
+    "request-queue": "hook",
     "lesson-capture": "hook"
   },
   "package": {
@@ -91,6 +93,9 @@
       "economy": "haiku",
       "specialist": "sonnet",
       "frontier": "opus"
+    },
+    "also": {
+      "fable": "frontier"
     }
   },
   "persona": {

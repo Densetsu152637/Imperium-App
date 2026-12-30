@@ -28,6 +28,8 @@ const RUNTIME = [
   'personalities',
   'scripts/context.mjs',
   'scripts/context',
+  'scripts/lib',
+  'scripts/find-program.mjs',
   'scripts/hooks/context-hint.mjs',
   'scripts/hooks/context-output.mjs',
   'scripts/hooks/context-restore.mjs',

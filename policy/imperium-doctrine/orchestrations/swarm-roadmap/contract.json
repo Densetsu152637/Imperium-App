@@ -1,17 +1,30 @@
 {
   "name": "swarm-roadmap",
   "source": "workflows/swarm-roadmap.js",
-  "description": "Works a dependency-graph plan: computes the ready set in code, runs one implement-node child per ready node with a clear write scope, and recomputes readiness as nodes converge; never pushes or merges.",
+  "description": "Builds every forest a dependency-graph plan can serve in pipelined waves and returns one locally tested and reviewed train per repository. A single forest, or tier 1, is one implement-node child. Never pushes or merges.",
   "tiers": [1, 2, 3],
-  "phases": ["Plan", "Deliver"],
+  "phases": ["Plan", "Deliver", "Join", "Review", "Final"],
   "roles": {
-    "explorer": { "profile": "doctrine:explorer", "phases": ["Plan"] }
+    "explorer": {
+      "profile": "doctrine:explorer",
+      "phases": ["Plan", "Review"]
+    },
+    "implementer": {
+      "profile": "doctrine:implementer",
+      "phases": ["Deliver", "Join", "Review"]
+    },
+    "critic": {
+      "profile": "doctrine:critic",
+      "phases": ["Join", "Review", "Final"]
+    },
+    "auditor": {
+      "profile": "doctrine:auditor",
+      "phases": ["Final"]
+    }
   },
   "args": {
     "type": "object",
     "properties": {
-      "handoffOnly": { "type": "boolean" },
-      "assignments": { "type": "object" },
       "plan": { "type": "string", "description": "absolute path of the plan document with the node table" },
       "nodes": {
         "type": "array",
@@ -22,61 +35,186 @@
             "title": { "type": "string" },
             "repo": { "type": "string" },
             "root": { "type": "string" },
-            "status": { "type": "string", "enum": ["done", "in-progress", "pending", "blocked"] },
-            "deps": { "type": "array", "items": { "type": "string" } },
-            "paths": { "type": "array", "items": { "type": "string" }, "description": "exact repository-relative write paths; unspecified or broad scope reserves the repository" },
-            "acceptance": { "type": "array", "items": { "type": "string" } },
+            "status": {
+              "type": "string",
+              "enum": ["done", "in-progress", "pending", "blocked"]
+            },
+            "deps": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "paths": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "exact repository-relative write paths; without them the merger settles overlaps and the seam review reads them"
+            },
+            "acceptance": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
             "gated": { "type": "boolean", "description": "true when the node needs an owner decision, review or external event first" },
             "gate": { "type": "string", "description": "the gate text; read only when gated is true" },
-            "brief": { "type": "string" }
+            "brief": { "type": ["string", "null"], "description": "missing or null: builders get the title" },
+            "security": { "type": "boolean", "description": "true when the node touches a security boundary; every servable node needs true or false, and a train with a gap is refused" },
+            "foundation": { "type": "boolean", "description": "a shared base; also assumed from five direct dependants on" },
+            "forest": { "type": "string", "description": "nodes naming one forest are one unit" },
+            "notes": { "type": "string", "description": "passed to the builder as data; no part of the plan review" },
+            "hooks": { "type": "array", "items": { "type": "string" }, "description": "files outside paths where the builder may add single hook lines; no path conflict" },
+            "noted": { "type": "boolean", "description": "the notes are in the state folder (written by swarm-train.mjs launch)" },
+            "deferred": { "type": "boolean", "description": "the gate is a postponement" }
           },
-          "required": ["id", "title", "repo", "status", "deps", "gated", "acceptance", "brief"]
+          "required": ["id", "title", "repo", "status", "deps", "gated", "acceptance"]
         },
         "description": "optional; when given, the plan read is skipped"
       },
+      "run": { "type": "string", "description": "name of the run; its state folder and the train branch swarm/<run>" },
+      "zerg": { "type": "boolean", "description": "the owner said a zerg word; takes effect from 24 servable forests" },
+      "tier": { "type": "integer", "description": "intensity 1 to 3, default 2" },
+      "measure": { "type": "boolean", "description": "return size, waves, runs needed and the start line without building" },
+      "planReview": {
+        "type": "object",
+        "description": "{ nodes: [{ id, revision, verdict, findings, remarks, fixes, words, reason }] }, the reviewed nodes with the content each verdict was given for, as swarm-train.mjs nodes prints it; a forest with a node that has none, or a finding that blocks, does not start. A finding is { kind: blocks or remark, line, failure, about, text }; a text without a kind blocks. remarks is their number where the texts stay in the state folder"
+      },
+      "runner": {
+        "type": "object",
+        "description": "{ number, of } for several runs of one zerg side by side; number 1 leads"
+      },
+      "trains": { "type": "object", "description": "optional branch, worktree, base, checks, areas, rootOnly and generated (files a tool writes, by default the known lock files) per repository; a repository no node uses is refused; every field has a default. A check is { name, command, platform, where }; only one with where remote, or a platform and no where, may stay unproven here" },
+      "builds": {
+        "type": "object",
+        "description": "{ mode: pool or none, targets, minFreeGB, maxWorktrees, rule }: build folders of the join, and disk limits; rule is text of at most 2,000 characters for every builder, repairer and merger, which only adds limits. Unknown settings are refused"
+      },
+      "planTool": {
+        "type": "object",
+        "description": "{ path, plan, into } of a plan tool with next and requeue, which then hands out the forests"
+      },
+      "remoteChecks": { "type": "boolean", "description": "swarm only: root publishes each joined state and joins repair what its remote runs report" },
+      "stateDir": { "type": "string", "description": "absolute folder for markers; default doctrine-swarm/<run> in the Git common folder" },
+      "stateTool": { "type": "string", "description": "path of scripts/swarm-train.mjs for the agents" },
+      "resume": { "type": "object", "description": "the resume value of swarm-train.mjs status" },
+      "only": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "node ids to restrict dispatch to"
+      },
+      "repos": { "type": "object", "description": "map from the table's repo names to absolute checkout paths; when repos and trains name one repository together, a node without a repository means that one" },
       "repoKeys": { "type": "object", "description": "stable writer-cap identifiers keyed by repository name" },
-      "repos": { "type": "object", "description": "map from the table's repo names to absolute checkout paths" },
       "writers": { "type": "object", "description": "explicit owner concurrency limits by repo, with an optional default" },
       "maxWriters": { "type": "integer", "description": "explicit owner concurrency limit across repos" },
-      "tier": { "type": "integer", "description": "intensity 1 to 3, default 2" },
-      "model": { "type": "string", "description": "model for each node's implementer, fixer and documenter, passed to implement-node" },
-      "criticModel": { "type": "string", "description": "model for each node's critic" },
-      "only": { "type": "array", "items": { "type": "string" }, "description": "node ids to restrict dispatch to" },
-      "stack": { "type": "boolean", "description": "start a dependent on its single converged input's branch" },
-      "noBuilds": { "type": "boolean", "description": "nodes skip builds and rely on CI (quick checks still run)" },
+      "shareLimit": { "type": "number", "description": "how many forests may write one file at once (default 3)" },
+      "slots": { "type": "integer", "description": "agents at once on this host, default 16" },
+      "proofMinutes": { "type": "number", "description": "how long one join takes changes out to see guarded tests fail, default 20; the next join does the rest" },
+      "agentLimit": { "type": "integer", "description": "agents after which a run returns paused, default 900" },
+      "model": { "type": "string", "description": "model of implementers and mergers, default the specialist tier" },
+      "criticModel": { "type": "string", "description": "model of critics, default the specialist tier" },
+      "securityModel": { "type": "string", "description": "model of security reviewers" },
+      "noBuilds": { "type": "boolean", "description": "builders run no builds or tests; the joins do" },
       "base": { "type": "string", "description": "base ref, default origin/main" },
-      "implementNode": { "type": ["string", "object"], "description": "child workflow name, or { scriptPath }" }
+      "bases": { "type": "object", "description": "a following train: joined head of the earlier train per repository, written by swarm-train.mjs launch --after" },
+      "implementNode": {
+        "type": ["string", "object"],
+        "description": "child workflow name, or { scriptPath }"
+      }
     }
   },
   "argsShorthand": "a string is read as the plan path",
   "returns": {
     "type": "object",
     "properties": {
+      "mode": { "type": "string", "description": "single, swarm or zerg" },
+      "status": { "type": "string", "description": "finished, paused, unconverged, handed over (a run beside the lead), waiting, measured or refused" },
+      "why": { "type": "string" },
+      "start": { "type": "string", "description": "the start line" },
       "size": {
         "type": "object",
-        "properties": { "ready": { "type": "integer" }, "dispatched": { "type": "integer" }, "cap": { "type": "integer" } },
-        "required": ["ready", "dispatched", "cap"]
+        "properties": {
+          "ready": { "type": "integer" },
+          "servable": { "type": "integer" },
+          "width": { "type": "integer" },
+          "runs": { "type": "integer" }
+        },
+        "required": ["ready", "servable", "width", "runs"]
       },
-      "delivered": { "type": "array", "items": { "type": "object" } },
-      "failed": { "type": "array", "items": { "type": "string" } },
-      "readyAfterMerge": { "type": "array", "items": { "type": "string" } },
+      "waves": {
+        "type": "array",
+        "items": { "type": "integer" }
+      },
+      "runner": { "type": "object" },
+      "forests": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "state": {
+              "type": "string",
+              "enum": ["waiting", "ready", "building", "built", "merged", "blocked", "deferred", "failed", "skipped", "abandoned"]
+            },
+            "because": { "type": "string" },
+            "marks": {
+              "type": "object",
+              "properties": {
+                "critic": { "type": "string", "enum": ["none", "running", "open findings", "clean"] },
+                "tests": { "type": "string", "enum": ["none", "red", "green", "skipped"] },
+                "testsWhy": { "type": "string", "description": "who skipped the tests and why" },
+                "security": { "type": "string", "enum": ["not needed", "open", "clean"] }
+              },
+              "required": ["critic", "tests", "security"]
+            }
+          },
+          "required": ["id", "state", "because", "marks"]
+        }
+      },
+      "counts": { "type": "object" },
+      "review": { "type": "object", "description": "{ passed, held: [{ forest, nodes: [{ id, why, findings, fixes }] }], waived: [{ node, words, reason, findings }] } of the plan review" },
+      "nodes": { "type": "array", "description": "the nodes the explorer read, for the plan review; only with measure or a refusal" },
+      "unreadablePaths": { "type": "array", "items": { "type": "object" }, "description": "only with measure: { node, paths } that no comparison can read; the node counts as one without paths, a finished security node guards the nearest folder" },
+      "untold": { "type": "array", "items": { "type": "string" }, "description": "forests given up whose end the event log does not hold" },
+      "trains": { "type": "array", "description": "per repository: branch, base, head, green (never while a suite is unproven), tests (none, red, green, skipped), joins (with baseMerged when a join took in the integration branch), unproven (suites not run here), needsRemoteRun (repairs of remote failures that no remote run has proven), security, seam" },
+      "open": { "type": "array", "description": "findings nobody closed, each with standing: unrepaired, repaired (no later run has shown it), root (only root can change it), remote or manual (an acceptance item that only hosted CI or a person can show; no repair, no bar to the end)" },
+      "questions": { "type": "array", "items": { "type": "object" }, "description": "{ id, forest, path, question }: what only root can change or decide; missing without one" },
+      "exempt": { "type": "array", "items": { "type": "object" }, "description": "{ test, commit, reason, time }: named tests recorded as need not fail without their change; missing without one" },
+      "disputed": { "type": "array" },
+      "askedPaths": { "type": "array", "items": { "type": "object" }, "description": "files outside the path lists that builders asked for: forest, path, reason, line, granted, owner, why" },
+      "record": { "type": "string", "description": "command that writes the run record; root starts remote runs, so only the record counts them" },
+      "next": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "forests for the following train"
+      },
+      "delivered": {
+        "type": "array",
+        "items": { "type": "object" }
+      },
+      "failed": {
+        "type": "array",
+        "items": { "type": "string" }
+      },
       "blocked": {
         "type": "array",
         "items": {
           "type": "object",
-          "properties": { "id": { "type": "string" }, "reason": { "type": "string" } },
+          "properties": {
+            "id": { "type": "string" },
+            "reason": { "type": "string" }
+          },
           "required": ["id", "reason"]
         }
       },
-      "skippedByCap": { "type": "array", "items": { "type": "string" } },
+      "skippedByCap": {
+        "type": "array",
+        "items": { "type": "string" }
+      },
+      "needsFoundation": { "type": "array" },
+      "openPullRequests": { "type": "array", "description": "of a run before swarm trains, to finish by the ordinary rules" },
       "error": { "type": "string" }
     },
-    "required": ["size", "delivered", "failed", "readyAfterMerge", "blocked", "skippedByCap"]
+    "required": ["status", "size", "forests", "delivered", "failed", "blocked", "skippedByCap"]
   },
   "tierRules": {
-    "1": "One node in at most three agents in total: the plan explorer (only when nodes are not given) and one child implement-node at tier 1 with the remaining budget. One dispatch per run; ready nodes beyond it are reported as skipped by the cap.",
-    "2": "Every ready node with a clear write scope, subject to explicit owner concurrency limits; each node is one implement-node child at tier 2, and readiness is recomputed as nodes converge.",
-    "3": "As tier 2, with each child implement-node at tier 3."
+    "1": "One forest in at most three agents in total: the plan explorer (only when nodes are not given) and one implement-node child at tier 1 with the remaining budget. The rest is named in next.",
+    "2": "A train of up to 23 forests with at most 6 builders at once: build-only children, a rolling critic per forest, joins with local tests, seam and security reviews.",
+    "3": "As tier 2 with at most 12 builders at once. A zerg has no width of its own: the plan and the host bound it."
   },
   "maxAgents": { "1": 3 },
   "childBudget": { "implement-node": "agentBudget" },

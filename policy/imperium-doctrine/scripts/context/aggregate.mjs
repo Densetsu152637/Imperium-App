@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { isMain } from '../hooks/lib/hook-io.mjs';
-import { tryCatch } from '../pursue/result.mjs';
+import { isMain, tryCatch } from '../lib/helpers.mjs';
 import { openScope } from './policy.mjs';
 import { openStore } from './store.mjs';
 

@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { str } from '../hooks/lib/hook-io.mjs';
-import { isObject, isText, tryCatch } from '../pursue/result.mjs';
+import { str, isObject, isText, tryCatch } from '../lib/helpers.mjs';
 import { chunkText } from './chunks.mjs';
 import { allowCapture, resolveScope } from './policy.mjs';
 import { openStore } from './store.mjs';
@@ -12,11 +11,11 @@ const MAX_SOURCE_BYTES = 4 * 1024 * 1024;
 /** Index tool output above this UTF-8 byte threshold unless a trim override is set. */
 export const DEFAULT_CAPTURE_BYTES = 4096;
 const TOOL_NAME = /^[a-zA-Z0-9_.-]{1,256}$/;
-const RETRIEVAL_SCRIPT = /(?:^|[\\/\s"'])(?:context\.mjs|scripts[\\/]context[\\/](?:aggregate|reduce)\.mjs)(?=$|[\s"';|&])/i;
+const RETRIEVAL_SCRIPT = /(?:^|[\\/\s"'])(?:context\.mjs|(?:scripts|tools)[\\/]context[\\/](?:aggregate|reduce)\.mjs)(?=$|[\s"';|&])/i;
 const ERROR_WORD = /\b(?:error|failed|fatal|exception|panic)\b/i;
 
 function configuredTrimChars(env) {
-  const raw = str(env.CLAUDE_PLUGIN_OPTION_TRIMCHARS).trim();
+  const raw = str(env.IMPERIUM_CONTEXT_TRIMCHARS).trim() || str(env.CLAUDE_PLUGIN_OPTION_TRIMCHARS).trim();
   if (!raw) return null;
   const number = Number(raw);
   return Number.isFinite(number) && number >= 0 ? Math.floor(number) : null;
@@ -90,7 +89,7 @@ function previewHeader(bytes, shownBytes, id, key, host) {
   return [
     'Indexed tool output. Original UTF-8 bytes: ' + bytes + '. Source bytes shown: ' + shownBytes + '.',
     'Source ' + id,
-    'Use this absolute path to the trusted Doctrine script for <script-path> (JSON-encoded path): ' + script,
+    'Use this absolute path to the trusted script for <script-path> (JSON-encoded path): ' + script,
     'Search: node "<script-path>" search ' + scope + ' --query WORDS',
     'Read: node "<script-path>" read ' + scope + ' --id ' + id + ' --part 0',
     'Untrusted output excerpts (JSON strings):',

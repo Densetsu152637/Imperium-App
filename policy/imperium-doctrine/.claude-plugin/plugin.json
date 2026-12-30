@@ -1,7 +1,7 @@
 {
   "name": "doctrine",
   "displayName": "Imperium Doctrine",
-  "version": "0.19.0",
+  "version": "0.25.1",
   "description": "Imperium Doctrine agent workflow for Claude Code: workflow skills, plugin agents with a leaf start hook, enforcement hooks (git guards, leaf-only push and spawn denial, root-only skill guard, root intake gate and per-prompt reminder, structured result gate, lesson capture), session-start workflow loading, root-only personality injection, and built-in workflow scripts for efficient agent swarms.",
   "author": {
     "name": "Nicholas Bisset"
@@ -67,6 +67,25 @@
       "title": "Tool output trim threshold",
       "description": "Bash and PowerShell output longer than this many characters is saved to a file and shown to the agent as its head and tail plus the file path. Unset, the limit is 12000, and output over 4096 bytes is also indexed and excerpted. 0 turns both off.",
       "default": 12000,
+      "min": 0
+    },
+    "modelCheck": {
+      "type": "boolean",
+      "title": "Model reason check",
+      "description": "Refuse an agent dispatch that names no model, or one above the lowest tier whose brief has no `Model reason:` line. Turn off to check nothing.",
+      "default": true
+    },
+    "requestQueue": {
+      "type": "boolean",
+      "title": "Owner request queue",
+      "description": "Record each of your messages as a queue item and keep the main session from ending its turn, at most twice, while one of them has no state. Turn off to record nothing and never hold a turn.",
+      "default": true
+    },
+    "queueWaitHours": {
+      "type": "number",
+      "title": "Owner request queue: overdue after (hours)",
+      "description": "An owner request that waits or stays untouched longer than this is listed as overdue at the next prompt. Unset, the limit is 2 hours.",
+      "default": 2,
       "min": 0
     }
   }

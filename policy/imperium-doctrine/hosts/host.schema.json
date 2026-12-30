@@ -84,6 +84,7 @@
       "properties": {
         "mode": { "enum": ["claude-map", "inherit"] },
         "map": { "type": "object", "additionalProperties": { "type": "string" } },
+        "also": { "type": "object", "additionalProperties": { "enum": ["economy", "specialist", "frontier"] } },
         "overrideFile": { "type": "string" }
       }
     },

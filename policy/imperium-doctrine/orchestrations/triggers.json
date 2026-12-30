@@ -24,6 +24,13 @@
       "peta"
     ]
   },
+  "modes": {
+    "zerg": [
+      "zerg it",
+      "zerg this",
+      "zerg the roadmap"
+    ]
+  },
   "intensifiers": [
     "mega",
     "giga",
@@ -54,6 +61,9 @@
       "go full send",
       "ultracode it"
     ],
+    "modeClear": [
+      "zerg it, then ship it"
+    ],
     "borderline": {
       "ask": "one line first",
       "example": "Swarm this (tier 2, about 6 agents)?"
@@ -63,7 +73,9 @@
     "ordinary": [
       "cook dinner recipe ideas",
       "a swarm of bees",
-      "what is a fan-out query"
+      "what is a fan-out query",
+      "what is a zerg in StarCraft",
+      "our servers got zerg rushed"
     ],
     "negated": "do not swarm this",
     "quoted": "a quoted word",

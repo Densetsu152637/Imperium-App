@@ -127,6 +127,13 @@ function sectionOf(text, title) {
   return body.join('\n');
 }
 
+/** The mode (such as zerg) a sentence names with one of its phrases as whole words, or null. A mode is no tier. */
+export function modeIn(lexicon, sentence) {
+  const words = ` ${norm(sentence).split(/[^a-z0-9-]+/).filter(Boolean).join(' ')} `;
+  const hit = Object.entries(lexicon.modes).find(([, phrases]) => phrases.some((phrase) => words.includes(` ${norm(phrase)} `)));
+  return hit ? hit[0] : null;
+}
+
 const sameSet = (a, b) => {
   const x = [...new Set(a.map(norm))].sort();
   const y = [...new Set(b.map(norm))].sort();
@@ -196,6 +203,24 @@ export function lexiconFindings(lexicon, skillText) {
     }
   }
 
+  // Modes have their own table: a mode word selects no tier.
+  const modes = new Map();
+  const table = /^\|\s*Mode\s*\|\s*Words\s*\|\n\|[-| ]+\|\n((?:\|.*\n?)*)/m.exec(ladder);
+  for (const l of table ? table[1].split('\n') : []) {
+    const m = /^\|\s*([\w-]+)\s*\|\s*([^|]+?)\s*\|/.exec(l);
+    if (m) modes.set(m[1], m[2].split(',').map((s) => s.trim()));
+  }
+  if (!sameSet([...modes.keys()], Object.keys(lexicon.modes))) out.push(`modes differ: skill [${[...modes.keys()].join(', ')}], lexicon [${Object.keys(lexicon.modes).join(', ')}]`);
+  for (const [mode, words] of Object.entries(lexicon.modes)) {
+    if (modes.has(mode) && !sameSet(modes.get(mode), words)) out.push(`mode ${mode} words differ: skill [${modes.get(mode).join(', ')}], lexicon [${words.join(', ')}]`);
+    for (const word of words) if (triggersIn(lexicon, word).length) out.push(`mode word "${word}" must select no tier`);
+  }
+  for (const example of lexicon.optIn.modeClear) {
+    if (!optIn.toLowerCase().includes(example.toLowerCase())) out.push(`Opt-in section does not show "${example}"`);
+    if (!modeIn(lexicon, example)) out.push(`mode example "${example}" names no mode`);
+  }
+  for (const example of lexicon.exclusions.ordinary) if (modeIn(lexicon, example)) out.push(`ordinary example "${example}" must name no mode`);
+
   // Opt-in examples and exclusion classes must appear in the Opt-in section.
   const optInLower = optIn.toLowerCase();
   for (const example of [...lexicon.optIn.clear, ...lexicon.exclusions.ordinary]) {
@@ -239,12 +264,14 @@ export function lexiconShapeError(lexicon) {
   for (const key of ['intensifiers', 'diminishers', 'bareIntensifiers']) {
     if (!isStringList(lexicon[key])) return `${key} is not a list of strings`;
   }
+  if (!isObject(lexicon.modes) || !Object.values(lexicon.modes).every(isStringList)) return 'modes is not an object of string lists';
   const range = lexicon.tierRange;
   if (!Array.isArray(range) || range.length !== 2 || range[0] !== 1 || range[1] !== 3) {
     return 'tierRange is not [1, 3]';
   }
   if (!Number.isFinite(lexicon.bareIntensifierTier)) return 'bareIntensifierTier is not a number';
   if (!isObject(lexicon.optIn) || !isStringList(lexicon.optIn.clear)) return 'optIn.clear is not a list of strings';
+  if (!isStringList(lexicon.optIn.modeClear)) return 'optIn.modeClear is not a list of strings';
   if (!isObject(lexicon.optIn.borderline) || typeof lexicon.optIn.borderline.example !== 'string'
     || typeof lexicon.optIn.borderline.ask !== 'string') {
     return 'optIn.borderline needs string example and ask fields';

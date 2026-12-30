@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { isMain } from './hooks/lib/hook-io.mjs';
+import { isMain } from './lib/helpers.mjs';
 import { openScope } from './context/policy.mjs';
 import { openStore } from './context/store.mjs';
 
@@ -11,7 +11,7 @@ const MAX_SNIPPET_BYTES = 800;
 const MAX_SEARCH_RESPONSE_BYTES = 16 * 1024;
 const KEY = /^[a-f0-9]{64}$/u;
 const HELP = [
-  'node scripts/context.mjs <command> --scope KEY --host codex|claude [options]',
+  'node context.mjs <command> --scope KEY --host codex|claude [options]',
   'search --query WORDS [--limit 1..10]',
   'read --id ID --part N',
   'list [--limit 1..10]',

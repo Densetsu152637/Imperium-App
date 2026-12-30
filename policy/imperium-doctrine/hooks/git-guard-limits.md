@@ -4,6 +4,8 @@ Role: shared. Lane: claude. Details for the fail-closed behaviour and the comman
 
 The git guard analyses command text by unwrapping shells and wrappers. It cannot analyse every command, and a command it did not analyse must not pass as if it had been checked, so for a Bash or PowerShell command it received it fails closed. Both denials carry the prefix `DOCTRINE-DENY:` and apply to everyone, root and subagents.
 
+If its process cannot start, crashes or times out, Claude Code 2.1.295 and later block the command; older versions run it unchecked. During a pack update a command is refused once: retry it. If that repeats, the owner [repairs the pack](guard-failure.md#repairing-a-broken-pack) in their own terminal.
+
 - **`analysis-limit`**: the command is past a limit. The reason names which one:
   - autocorrect: `git -c help.autocorrect=...`, for everyone (git would run a subcommand it guesses);
   - inline alias: `git -c alias.<name>=...` (or `--config-env`) followed by `<name>`, for root too (a subagent may not set `alias.*` at all);
@@ -17,15 +19,13 @@ The git guard analyses command text by unwrapping shells and wrappers. It cannot
   Realistic commands are far below these (a typical wrapped command is 1 to 3 levels). To proceed, split the command into simple ones.
 - **`analysis-error`**: the analysis threw, including a stack overflow on pathologically nested text. The reason reads "git-guard could not analyse this command safely" plus the error name and message.
 
-The native Claude Git guard also leaves unrelated tools and unknown intake states to the host. It logs unknown intake states. The command-analysis tests are in `tests/hooks/git-guard-fail-closed.test.mjs` and `tests/hooks/git-rules-regression.test.mjs`.
+The native Claude Git guard also leaves unrelated tools and unknown intake states to the host, and logs the latter.
 
 Also fail open for leaf pushes: a repository with no `refs/remotes/<remote>/HEAD` and no `init.defaultBranch` (only `main`, `master`, `experimental` and `DOCTRINE_INTEGRATION_BRANCH` are protected there, so set the variable for another default or integration branch), for root, an aliased git subcommand whose alias lives in a config file or the environment, and a substituted subcommand unless its arguments force, mirror or skip hooks (a subagent runs only builtin subcommands, so no alias runs for it), a command name built entirely at run time whose words show no push (`$X origin HEAD:main`), for root, config exported into the environment (`export GIT_CONFIG_COUNT=...`, `$env:`) before a push (a subagent may not export those variables), environment set in an earlier tool call or by a script, and direct edits of `.git/config`.
 
 ## Hook event input
 
-Stdin is capped at 8 MiB, separate from command limits. The total read deadline is 10 seconds, or 1 second for hooks that require input. Only the portable Git guard checks for a complete JSON object after 3 seconds of idle input. If incomplete, it keeps reading within the total deadline. On EOF it handles complete events immediately. Other hooks read as before.
-
-Portable overflow, interruption and total timeout discard the event and return a denial identifying the input failure. Empty or malformed JSON at EOF gets a generic portable denial. The native Claude Git guard leaves unreadable or malformed input to the host.
+See [guard process failure](guard-failure.md#hook-event-input).
 
 ## Portable wrapper lifecycle
 
@@ -40,8 +40,6 @@ On both hosts each failure below gives one denial, exit status zero, with recove
 | Deadline reached | `guard-timeout` |
 
 If the guard entry or its imports do not load, the Codex launcher denies with `guard-startup` a command that names Git or `gh`, runs an encoded PowerShell script or cannot be read, and leaves others to the host. It cannot see a name built at run time. Antigravity's template then exits nonzero without a decision.
-
-No Doctrine decision is possible without registration, Node, a loadable Antigravity entry, or time to respond before host termination.
 
 The worker shares the wrapper's lifetime. Invoker exit alone does not prove wrapper exit. Worker retirement does not prove that a Git query's own child processes ended.
 
@@ -63,3 +61,7 @@ plain `git push`, `git push -u origin x` and `--dry-run` for root (a subagent: a
 ## Command text handling
 
 The analysis is quote-aware, split on `&& || ; | & newline $( ) ` and backticks (also inside double quotes and `${...}`), and in PowerShell also on `{` and `}`, so the commands of a script block (`try { }`, `ForEach-Object { }`, `% { }`, `Start-Job { }`, `. { }`, `function f { }`) are analysed. A PowerShell assignment (`$x = git ...`, `$x=git ...`, `[int]$n += ...`) is analysed as the command after the operator. A typed or chained assignment (`[string] $x = ...`, `[List[string]]$a = ...`, `$a = $b = git ...`) counts too. A PowerShell line continuation (backtick at the end of a line, LF or CRLF) joins the lines. Comments are skipped (`#`, PowerShell `<# #>`) and bash `$'...'` escapes (hex, octal, `\u`) are decoded. Inside every bash arithmetic context (`$(( ))`, an unquoted `((` wherever it stands, such as `if ((`, `while ((` or `for((`, `$[ ]` and array subscripts such as `a[1<<2]=x`) `<<` is a shift, not a heredoc; a `((` that bash would read as two subshells still has its commands analysed. Bash heredoc bodies (`<<EOF`, `<<-EOF`, `<<'EOF'`, `<<"EOF"`), here-strings (`<<<`) and PowerShell here-strings (`@'` or `@"` at the start of a word or after `=`, `+` or `,`, and followed by a line break, up to a line starting `'@` or `"@`; mid-word `a@'` is an ordinary quote) are data for an ordinary command, except that bash expands `$( )` and backticks in a heredoc whose delimiter is unquoted, and PowerShell runs `$( )` in a double-quoted here-string; those run as commands. When the reader is a shell that takes its script on stdin (a POSIX shell with no `-c` and no script file, or with `-s`; `pwsh`/`powershell` with no script or with `-Command -`), the heredoc or here-string body is analysed as that shell's script. A heredoc or here-string fed to any POSIX shell or `source` is analysed as a bash script whatever its operand (`bash $P <<EOF`, `bash script.sh <<EOF`, `bash -c "$CMD" <<EOF`); a shell's stdin is also recognised (also when the shell's script operand ends in `stdin` or `fd/0` after `.`, `..` and repeated slashes are resolved, so `/dev/stdin`, `/proc/self/fd/0`, `../../dev/stdin` and `cd /dev && bash stdin` all count, for `source` and `.` of such paths with or without `--`, and for a heredoc on a compound command such as `{ bash; } <<EOF`, `(sh) <<EOF` or `... done <<EOF`), and a pipe into such a shell (`echo ... | bash`, `cat <<EOF | sh`) is denied as `analysis-limit` because its text is not known. Git long options resolved like git does (unique prefixes such as `--amen` or `--no-veri`; `--forc` and other prefixes of `--force*` count as force), and `bash|sh -c`, `cmd /c`, `powershell|pwsh -Command|-EncodedCommand`, `eval`, `iex` and `Invoke-Expression [-Command]` (also `-Command:'...'`, and `pwsh -Command:'...'`), `env`, `command`, `sudo`, `xargs`, `git.exe`, full git paths and the dashed forms (`git-push`, `git-send-pack`) unwrapped. Option names and the other words of a git command are matched with backslashes dropped, as bash reads them (`--for\ce`, `\+main`, `-c core.hooks\path=x`), while option values after `=` and the values of `-C` / `--git-dir` keep theirs (Windows paths); in bash a command name with a backslash (`gi\t`) is also analysed as the name without it. Global git options `-C`, `-c`, `--git-dir` and `--work-tree` are skipped (and `-C`/`--git-dir` decide which repository the pushed-HEAD check inspects).
+
+## Build folder record
+
+In Claude Code, an allowed command that names a Cargo or CMake build folder (`CARGO_TARGET_DIR`, `--target-dir`, `cmake -B`), uses a recorded one, or may build while the environment names one, gets a record for [build-folders](../scripts/build-folders/README.md); `output-trim.mjs` completes it after the command, also a failed one, and drops it on a denial. A folder named through a variable set elsewhere or a nested shell is never deleted, and keeps older ones until Git shows that worktree is gone.

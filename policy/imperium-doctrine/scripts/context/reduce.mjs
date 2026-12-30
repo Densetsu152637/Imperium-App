@@ -2,11 +2,11 @@
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { isMain } from '../hooks/lib/hook-io.mjs';
+import { isMain } from '../lib/helpers.mjs';
 import { capture, DEFAULT_CAPTURE_BYTES, shouldCapture, trimThreshold } from './core.mjs';
 
 const MAX_INPUT_BYTES = 4 * 1024 * 1024;
-const USAGE = 'Usage: node scripts/context/reduce.mjs --host codex|claude --session ID [--agent ID] [--cwd DIRECTORY]';
+const USAGE = 'Usage: node context/reduce.mjs --host codex|claude --session ID [--agent ID] [--cwd DIRECTORY]';
 
 function parseOptions(argv) {
   try {

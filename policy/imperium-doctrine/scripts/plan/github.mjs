@@ -7,6 +7,7 @@ import { gitEnv } from './git.mjs';
 import { attempt, err, ok } from './result.mjs';
 import { revertClaims } from './reverts.mjs';
 import { clean } from './text.mjs';
+import { programPath } from '../lib/helpers.mjs';
 
 /** No request is sent while fewer points than this are left in the hour, so other work keeps some. */
 export const MIN_POINTS = 500;
@@ -56,7 +57,7 @@ export const RUN_SECONDS = 300;
 export function runGh(args, { timeout = REQUEST_MS } = {}) {
   if (process.env.IMPERIUM_PLAN_OFFLINE) return { ...err('gh is not started, because IMPERIUM_PLAN_OFFLINE is set'), stdout: '' };
   try {
-    return ok(execFileSync('gh', args, {
+    return ok(execFileSync(programPath('gh'), args, {
       encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...gitEnv(), GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' },
     }));

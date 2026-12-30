@@ -2,7 +2,7 @@
 // workflows/root-delegation.md. Stored at ${CLAUDE_PLUGIN_DATA}/state/<session>/intake-done. All helpers fail open.
 import fs from 'node:fs';
 import path from 'node:path';
-import { appendJsonl, dataDir, safeSegment, str } from './hook-io.mjs';
+import { appendCounted, dataDir, safeSegment, str } from './hook-io.mjs';
 import { workflowRoot } from './workflow-loader.mjs';
 
 export const MARKER = 'intake-done';
@@ -108,7 +108,7 @@ export function denyMessage(env = process.env) {
 export function logFailOpen(hook, input, reason, env = process.env) {
   if (!str(env.CLAUDE_PLUGIN_DATA).trim()) return;
   try {
-    appendJsonl(path.join(dataDir(env), 'hook-errors.jsonl'), {
+    appendCounted(path.join(dataDir(env), 'hook-errors.jsonl'), {
       ts: new Date().toISOString(),
       hook,
       event: str(input?.hook_event_name),

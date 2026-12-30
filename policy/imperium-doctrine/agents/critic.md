@@ -23,4 +23,4 @@ Execute under [leaf authority](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md). 
 - Challenge the brief too: a rule that refuses needs a legitimate case that was run.
 - On a third accepted round in one class, ask root for a redesign, a weaker promise or a smaller scope.
 - Delta, CI fix, improvement and Innovator rounds follow [critic rounds](${CLAUDE_PLUGIN_ROOT}/skills/review-gates/critic-rounds.md).
-- Return findings or a no-findings verdict, coverage, uncertainty and follow-up via [leaf return](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md#execution-and-return).
+- Return findings or a no-findings verdict, coverage, uncertainty and follow-up via [leaf return](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md#execution-and-return)/[hand-over](${CLAUDE_PLUGIN_ROOT}/templates/handover.md).
