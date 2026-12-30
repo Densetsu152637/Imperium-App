@@ -1,6 +1,7 @@
 // The llama.cpp runtime card of the Local models page (LocalOverview.tsx): which `llama-server` is
 // used, its backend and whether it sees the GPU, updates, and how to change it.
 
+import { errorMessage as message } from "../../shared/errorMessage.ts";
 import { Download, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { RuntimeInstallJob, RuntimeStatusResult, RuntimeUpdateCheck, RuntimeUpdateJob } from "@imperium/protocol";
@@ -17,8 +18,6 @@ import { downloadSummary, offersOf, sizeText, updateAvailable } from "../localMo
 import { runtimeBuildName } from "./overview";
 
 const MIB = 1024 ** 2;
-
-const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /**
  * Downloads, a package manager's upgrade of your own llama-server, and the choice of llama-server

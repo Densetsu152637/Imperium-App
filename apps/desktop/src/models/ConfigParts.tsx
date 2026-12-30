@@ -1,12 +1,13 @@
 // The rows and tables the model configuration forms share.
 
 import { Info } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Badge } from "@imperium/ui";
-import { Switch } from "../components/Switch";
-import { Tooltip } from "../components/Tooltip";
-import { estimateValue, kvLabel, type MemoryEstimate } from "./modelMemory";
-import { affectsText, ASPECT_LABELS, ESTIMATE_ROWS, type SettingGroup, type SettingSpec } from "./modelSettingsTable";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Badge, Notice } from "@imperium/ui";
+import { Switch } from "../components/Switch.tsx";
+import { Tooltip } from "../components/Tooltip.tsx";
+import { estimateValue, kvLabel, type MemoryEstimate } from "./modelMemory.ts";
+import { MAX_ALIAS_CHARS, MAX_CARD_CHARS } from "./modelConfigDrafts.ts";
+import { affectsText, ASPECT_LABELS, ESTIMATE_ROWS, type SettingGroup, type SettingSpec } from "./modelSettingsTable.ts";
 
 /**
  * The (i) icon beside a setting: a keyboard-focusable button whose tooltip says in plain words what
@@ -63,7 +64,7 @@ function InfoTip({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** One group of settings as a table, with its title and note as the caption. */
-export function GroupTable({ group, children }: { group: SettingGroup; children: ReactNode }) {
+function GroupTable({ group, children }: { group: SettingGroup; children: ReactNode }) {
   return (
     <table className="table model-table">
       <caption>
@@ -236,5 +237,86 @@ export function UseRow({
       <Switch checked={on} onChange={onSwitch} label={`${spec.label}`} disabled={locked !== undefined} />
       {defaultChoice}
     </SettingRow>
+  );
+}
+
+type Identity = { alias: string; card: string };
+
+/** Shared alias and card controls. The two forms supply their own defaults and metadata. */
+export function identityRows({
+  draft, onChange, alias, card, hint, aliasPlaceholder, cardPlaceholder, metadata,
+}: {
+  draft: Identity;
+  onChange: (patch: Partial<Identity>) => void;
+  alias: SettingSpec<string>;
+  card: SettingSpec<string>;
+  hint: string;
+  aliasPlaceholder: string;
+  cardPlaceholder?: string | null;
+  metadata?: ReactNode;
+}) {
+  return {
+    alias: (
+      <SettingRow
+        key="alias"
+        spec={alias}
+        filled={draft.alias !== ""}
+        onReset={() => onChange({ alias: "" })}
+        hint={hint}
+      >
+        <input
+          className="field"
+          type="text"
+          aria-label={alias.label}
+          value={draft.alias}
+          placeholder={aliasPlaceholder}
+          maxLength={MAX_ALIAS_CHARS}
+          spellCheck={false}
+          onChange={(e) => onChange({ alias: e.target.value })}
+        />
+      </SettingRow>
+    ),
+    card: (
+      <SettingRow key="card" spec={card} filled={draft.card !== ""} onReset={() => onChange({ card: "" })}>
+        <textarea
+          className="field"
+          rows={4}
+          aria-label={card.label}
+          value={draft.card}
+          maxLength={MAX_CARD_CHARS}
+          placeholder={cardPlaceholder ?? "Good at: coding, tool use. Notes: fast; weak at long documents."}
+          onChange={(e) => onChange({ card: e.target.value })}
+        />
+        {metadata}
+      </SettingRow>
+    ),
+  };
+}
+
+/** Rows in the declared group order, followed by the model-wide reset and preview feedback. */
+export function SettingsTables({
+  groups, rows, onResetAll, previewError,
+}: {
+  groups: readonly { group: SettingGroup; settings: readonly SettingSpec<string>[] }[];
+  rows: Record<string, ReactNode>;
+  onResetAll: () => void;
+  previewError: string | null;
+}) {
+  return (
+    <>
+      {groups.map(({ group, settings }) => (
+        <GroupTable key={group.id} group={group}>
+          {settings.map((setting) => (
+            <Fragment key={setting.key}>{rows[setting.key]}</Fragment>
+          ))}
+        </GroupTable>
+      ))}
+      <div className="model-form-actions">
+        <button type="button" onClick={onResetAll}>
+          Reset model
+        </button>
+        {previewError && <Notice tone="danger">{previewError}</Notice>}
+      </div>
+    </>
   );
 }

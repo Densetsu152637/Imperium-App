@@ -5,7 +5,7 @@ import { makePreset, missingMods, parsePreset, presetFileName, presetText } from
 import { clearOverride, DEFAULT_CLOSED, DEFAULT_SHAPE, editShape, saveOverride } from "../../layout/shapes";
 import { resetLayout } from "../../layout/state";
 import { saveTextFile } from "../../sessions/exportSession";
-import { errorMessage } from "../useFailures";
+import { errorMessage } from "../../shared/errorMessage.ts";
 import type { LayoutModel } from "./useLayoutModel";
 
 /** What the preset actions work with. */

@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { LocalModelRow, ModelRow } from "@imperium/protocol";
 
 await import(new URL("../../../packages/ui/test/register.mjs", import.meta.url).href);
-const { AgentModelBadge, AgentModelField, NO_AGENT_MODELS, agentModelOptions, effectiveModelLabel, readAgentModels } = await import("../src/panels/agents/AgentModel.tsx");
+const { AgentModelBadge, AgentModelField, NO_AGENT_MODELS, agentModelLabels, agentModelOptions, effectiveModelLabel, readAgentModels } = await import("../src/panels/agents/AgentModel.tsx");
 
 const row = (id: string, spec: string, alias: string | null = null): ModelRow =>
   ({ id, spec, alias, enabled: true, endpoint_configured: true, location: "cloud", tier: "standard" }) as unknown as ModelRow;
@@ -106,4 +106,18 @@ test("a list that fails a second time keeps what it had", async () => {
 test("an agent's model that was switched off reads by its name with off, not as a bare spec", () => {
   const options = agentModelOptions({ ...choices, local: [localRow("tiny-off", false)] }, "llamacpp:tiny-off");
   assert.equal(options.find((option) => option.value === "llamacpp:tiny-off")?.label, "tiny-off (off)");
+});
+
+test("shared agent badges preserve alias precedence, switched-off models and unknown sessions", () => {
+  const list = {
+    ...choices,
+    models: [...choices.models, row("second", "fake:deep", "Duplicate")],
+    local: [{ ...localRow("tiny", false), alias: "Tiny" }],
+    sessionModels: { s1: "llamacpp:tiny", s2: "unlisted" },
+  };
+  const labelOf = agentModelLabels(list);
+  assert.equal(effectiveModelLabel(list, { model: "second", session_id: null }, labelOf), "Deep thinker");
+  assert.equal(effectiveModelLabel(list, { session_id: "s1" }, labelOf), "Tiny (off)");
+  assert.equal(effectiveModelLabel(list, { session_id: "s2" }, labelOf), "unlisted");
+  assert.equal(effectiveModelLabel(list, { session_id: null }, labelOf), "Default model (fast)");
 });

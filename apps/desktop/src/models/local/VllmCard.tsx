@@ -2,6 +2,7 @@
 // Face model folders, is set up, setting it up and removing it. Both show what they would do and
 // wait for a yes (vllm.ts).
 
+import { errorMessage as message } from "../../shared/errorMessage.ts";
 import { Download } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { RuntimeVllmJob, RuntimeVllmPlan, RuntimeVllmResult } from "@imperium/protocol";
@@ -14,8 +15,6 @@ import { useDaemon } from "../../shared/DaemonControl";
 import { ServerUnavailable } from "../../shared/ServerUnavailable";
 import { sizeText } from "../localModels";
 import { MODE_LABELS, lacksVllm, removalFlow, setupFlow, vllmView, withJob, type VllmCall, type VllmMode } from "./vllm";
-
-const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 const userCall: VllmCall = <T,>(method: string, params: unknown) => userCaller.call<T>(method, params);
 

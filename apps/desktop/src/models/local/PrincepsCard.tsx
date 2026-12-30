@@ -2,6 +2,7 @@
 // (`models.house`). The new-session view and the Local models page draw the same card. It
 // downloads and makes default only on the user's click.
 
+import { errorMessage } from "../../shared/errorMessage.ts";
 import { X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { LocalModelListResult, LocalModelRow, ModelHouseStatus } from "@imperium/protocol";
@@ -58,7 +59,7 @@ export function useHouse(client: DaemonClient | null): House {
   const install = () => {
     if (!client) return;
     setError(null);
-    installHouse(wideningCaller(client)).then(setStatus, (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)));
+    installHouse(wideningCaller(client)).then(setStatus, (failure: unknown) => setError(errorMessage(failure)));
   };
 
   return { status, error, install };

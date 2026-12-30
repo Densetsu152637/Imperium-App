@@ -1,6 +1,7 @@
 // The model configuration dialog's state: the daemon's configuration, what is selected, the unsaved
 // drafts and switches, and what is derived from them (selection, availability, edited or not).
 
+import { errorMessage as message } from "../../shared/errorMessage.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DaemonClient } from "@imperium/client";
 import type { LocalLaunchSettings, LocalModelConfig, ModelConfigResult, ModelSetConfigParams, TableModelConfig, TableModelSettings } from "@imperium/protocol";
@@ -10,9 +11,6 @@ import { localDraft, localSettings, normLocal, normTable, same, tableDraft, tabl
 
 /** Where the dialog opens: a model by id, or with none the Local models page (local) or the first row (table). */
 export type ModelDialogTarget = { tab: "local" | "table"; id?: string };
-
-/** The text of a failure, whatever was thrown. */
-export const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** The spec a local model is used by. */
 export const localSpecOf = (model: LocalModelConfig): string => `${model.runtime}:${model.id}`;
