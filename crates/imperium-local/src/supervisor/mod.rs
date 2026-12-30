@@ -82,6 +82,7 @@ mod api;
 mod balance;
 mod config;
 mod control;
+mod inventory;
 mod load;
 mod placement;
 mod presence;
@@ -103,6 +104,8 @@ mod turns;
 
 use self::admit::AcquireMode;
 use self::balance::{Growth, one_gpu};
+use self::inventory::Catalog;
+pub use self::inventory::{Inventory, InventoryRow};
 use self::load::{LoadFailure, Reserve};
 use self::presence::*;
 use self::rebalance::*;
@@ -191,7 +194,7 @@ pub struct Supervisor {
     /// Tuned profiles and the running tuning trial ([`tuned`]).
     tuned: Mutex<tuned::Tuned>,
     /// Replaced when the folders are scanned again, such as after a download.
-    models: Mutex<Vec<LocalModel>>,
+    models: Mutex<Arc<Catalog>>,
     settings: LlamaCppSettings,
     /// Per-model settings, replaced when the app saves them.
     model_settings: Mutex<BTreeMap<String, LocalModelSettings>>,
@@ -294,7 +297,7 @@ pub struct Activity {
 impl fmt::Debug for Supervisor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Supervisor")
-            .field("models", &lock(&self.models).len())
+            .field("models", &lock(&self.models).rows.len())
             .field("budget", &self.budget())
             .field("backends", &self.backends)
             .field("launcher", &self.launcher)

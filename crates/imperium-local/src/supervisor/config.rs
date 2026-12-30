@@ -41,7 +41,7 @@ impl Supervisor {
             );
         Arc::new_cyclic(|me| Supervisor {
             tuned: Default::default(),
-            models: Mutex::new(models),
+            models: Mutex::new(Arc::new(Catalog::new(models))),
             model_settings: Mutex::new(settings.models.clone()),
             refused_context: Mutex::new(BTreeMap::new()),
             load_failures: Mutex::new(HashMap::new()),
@@ -79,15 +79,16 @@ impl Supervisor {
     }
 
     pub fn models(&self) -> Vec<LocalModel> {
-        lock(&self.models).clone()
+        self.catalog().rows.clone()
     }
 
     /// Replaces the models after a new scan. Loaded models keep running; one that is gone
     /// from disk can no longer be loaded again.
     pub fn set_models(&self, models: Vec<LocalModel>) {
+        let models = Arc::new(Catalog::new(models));
         // A file that was replaced gets a fresh chance to load.
         lock(&self.load_failures).retain(|id, failure| {
-            models.iter().any(|model| {
+            models.rows.iter().any(|model| {
                 model.id == *id
                     && model.path == failure.path
                     && model.size_bytes == failure.size_bytes
@@ -96,13 +97,8 @@ impl Supervisor {
         {
             let previous = lock(&self.models);
             lock(&self.vram_reserve).retain(|id, _| {
-                let file = |models: &[LocalModel]| {
-                    models
-                        .iter()
-                        .find(|model| model.id == *id)
-                        .map(|model| (model.path.clone(), model.size_bytes))
-                };
-                file(&previous) == file(&models)
+                let file = |model: &LocalModel| (model.path.clone(), model.size_bytes);
+                previous.get(id).map(file) == models.get(id).map(file)
             });
         }
         *lock(&self.models) = models;

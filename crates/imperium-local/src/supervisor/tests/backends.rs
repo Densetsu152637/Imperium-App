@@ -100,6 +100,11 @@ async fn hugging_face_models_need_vllm() {
         launcher.clone(),
     );
     assert_eq!(without.availability("hf"), Availability::Unavailable);
+    let inventory = without.inventory();
+    let row = inventory.rows().next().unwrap();
+    assert_eq!(row.launch, without.launch("hf"));
+    assert_eq!(row.footprint, without.footprint(&hf));
+    assert_eq!((row.idle, row.estimate), (None, None));
     let with = Supervisor::start(
         vec![hf],
         settings(),
@@ -120,9 +125,14 @@ async fn hugging_face_models_need_vllm() {
 
 /// A runtime that serves Hugging Face folders anywhere, splitting them like llama.cpp.
 #[derive(Debug)]
-struct Custom;
+struct Custom(AtomicUsize);
 
 impl RuntimeBackend for Custom {
+    fn adjust_launch(&self, launch: ModelLaunch) -> ModelLaunch {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        launch
+    }
+
     fn id(&self) -> &str {
         "custom"
     }
@@ -154,13 +164,59 @@ impl RuntimeBackend for Custom {
     }
 }
 
+#[test]
+fn an_inventory_sizes_each_launch_once_and_keeps_scan_order_across_replacement() {
+    let backend = Arc::new(Custom(AtomicUsize::new(0)));
+    let models = (0..128)
+        .map(|i| {
+            let mut item = model(&format!("hf-{i}"), 2);
+            item.format = Format::Safetensors;
+            item
+        })
+        .collect();
+    let supervisor = Supervisor::with_backends(
+        models,
+        settings(),
+        vec![backend.clone()],
+        &hardware(),
+        Arc::new(FakeLauncher::default()),
+    );
+    let inventory = supervisor.inventory();
+    supervisor.set_models(vec![model("new", 2)]);
+    let ids: Vec<_> = inventory.rows().map(|row| row.model.id.as_str()).collect();
+    assert_eq!(ids.len(), 128);
+    assert_eq!((ids[0], ids[127]), ("hf-0", "hf-127"));
+    assert_eq!(backend.0.load(Ordering::Relaxed), ids.len());
+    assert!(supervisor.model("hf-0").is_none());
+    assert_eq!(
+        supervisor.inventory().rows().next().unwrap().model.id,
+        "new"
+    );
+}
+
+#[test]
+fn a_rescan_replaces_the_first_matching_id_without_reordering_duplicate_rows() {
+    let supervisor = supervisor(Arc::new(FakeLauncher::default()));
+    let first = model("same", 2);
+    let second = model("same", 6);
+    supervisor.set_models(vec![first.clone(), second.clone()]);
+    assert_eq!(supervisor.model("same").as_ref(), Some(&first));
+    let old = supervisor.inventory();
+    supervisor.set_models(vec![second.clone()]);
+    assert_eq!(supervisor.model("same").as_ref(), Some(&second));
+    assert_eq!(
+        old.rows().map(|row| row.model).collect::<Vec<_>>(),
+        [&first, &second]
+    );
+}
+
 #[tokio::test]
 async fn a_registered_backend_serves_the_formats_it_accepts() {
     let launcher = Arc::new(FakeLauncher::default());
     let mut hf = model("hf", 2);
     hf.format = Format::Safetensors;
     // Ahead of the built-ins, where vLLM is unavailable.
-    let mut backends: Vec<Arc<dyn RuntimeBackend>> = vec![Arc::new(Custom)];
+    let mut backends: Vec<Arc<dyn RuntimeBackend>> = vec![Arc::new(Custom(AtomicUsize::new(0)))];
     backends.extend(backend::builtin(&settings(), Runtimes::default()));
     let supervisor = Supervisor::with_backends(
         vec![hf, model("gguf", 2)],

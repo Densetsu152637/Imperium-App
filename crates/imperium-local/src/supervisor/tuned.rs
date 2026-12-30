@@ -91,14 +91,20 @@ impl Supervisor {
         launch: &ModelLaunch,
         tuned: &TunedSettings,
     ) -> Option<Placement> {
-        let model = self.model(id)?;
+        let models = self.catalog();
+        let model = models.get(id)?;
         let wanted = planner::apply_profile(launch, tuned, self.tuning_user_set(id));
-        let draft = self.draft_memory(&model, &wanted);
-        planner::tuned_placement(&model, launch, tuned, draft, self.budget())
+        let draft = self.draft_memory(model, &wanted, &models);
+        planner::tuned_placement(model, launch, tuned, draft, self.budget())
     }
 
-    fn draft_memory(&self, model: &LocalModel, launch: &ModelLaunch) -> DraftMemory {
-        self.drafting(model, launch, launch.pool_tokens)
+    fn draft_memory(
+        &self,
+        model: &LocalModel,
+        launch: &ModelLaunch,
+        models: &Catalog,
+    ) -> DraftMemory {
+        self.drafting_in(model, launch, launch.pool_tokens, models)
             .draft()
             .map(|draft| draft.memory(launch.pool_tokens, false))
             .unwrap_or_default()
@@ -106,7 +112,12 @@ impl Supervisor {
 
     /// `sized` with the running trial's settings, else the model's tuned profile when its use is
     /// on and it still fits. A CPU-lane model and another runtime's model take neither.
-    pub(super) fn tuned_over(&self, model: &LocalModel, sized: ModelLaunch) -> ModelLaunch {
+    pub(super) fn tuned_over(
+        &self,
+        model: &LocalModel,
+        sized: ModelLaunch,
+        models: &Catalog,
+    ) -> ModelLaunch {
         if model.format != Format::Gguf || self.cpu_slots(&model.id).is_some() {
             return sized;
         }
@@ -139,7 +150,7 @@ impl Supervisor {
         let draft = profile
             .as_ref()
             .map(|settings| planner::apply_profile(&sized, settings, user))
-            .map(|wanted| self.draft_memory(model, &wanted))
+            .map(|wanted| self.draft_memory(model, &wanted, models))
             .unwrap_or_default();
         planner::tuned_launch(
             model,

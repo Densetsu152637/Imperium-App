@@ -22,6 +22,10 @@ async fn the_switch_turns_the_use_of_tuned_profiles_off() {
     let plain = supervisor.launch("a");
     supervisor.set_tuned_profiles(HashMap::from([("a".to_string(), profile())]));
     let tuned = supervisor.launch("a");
+    let inventory = supervisor.inventory();
+    let row = inventory.rows().find(|row| row.model.id == "a").unwrap();
+    assert_eq!(row.launch, tuned);
+    assert_eq!(row.estimate, supervisor.estimate(row.model));
     assert!(tuned.extra_args.iter().any(|arg| arg == "--threads"));
     assert!(tuned.extra_args.iter().any(|arg| arg == "--no-mmap"));
 
