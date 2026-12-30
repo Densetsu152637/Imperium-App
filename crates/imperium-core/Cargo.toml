@@ -101,7 +101,7 @@ nix = { version = "0.32.0", default-features = false, features = ["socket"] }
 rustix = { version = "1.1.6", features = ["event", "fs", "net", "param", "process", "time"] }
 # The presence check of plugin approvals (`app_identity/presence/linux.rs`): polkit over the
 # system bus, awaited with `zbus::block_on` on the thread that waits for it.
-zbus = { version = "6.9.0", default-features = false, features = ["default-rt"] }
+zbus = { version = "6.10.0", default-features = false, features = ["default-rt"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Identifying the desktop app for plugin approvals (`app_identity/macos.rs`) without `unsafe`: nix
