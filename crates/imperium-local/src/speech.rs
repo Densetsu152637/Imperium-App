@@ -253,6 +253,20 @@ impl ProcessSpeechLauncher {
 
     async fn start(&self, spec: &SpeechLaunch) -> Result<Box<dyn SpeechProcess>, SpeechError> {
         let port = crate::process::free_port().map_err(SpeechError::Start)?;
+        self.start_server(spec, format!("http://127.0.0.1:{port}"), |command| {
+            command
+                .args(spec.args())
+                .args(["--host", "127.0.0.1", "--port", &port.to_string()]);
+        })
+        .await
+    }
+
+    async fn start_server(
+        &self,
+        spec: &SpeechLaunch,
+        root: String,
+        configure: impl FnOnce(&mut tokio::process::Command),
+    ) -> Result<Box<dyn SpeechProcess>, SpeechError> {
         if let Some(dir) = spec.log.parent() {
             std::fs::create_dir_all(dir).map_err(|error| SpeechError::Start(error.to_string()))?;
         }
@@ -264,9 +278,8 @@ impl ProcessSpeechLauncher {
         let mut setup =
             Setup::new(&spec.binary, "whisper-server", estimate).map_err(SpeechError::Setup)?;
         let command = setup.command();
+        configure(command);
         command
-            .args(spec.args())
-            .args(["--host", "127.0.0.1", "--port", &port.to_string()])
             .stdin(Stdio::null())
             .stdout(
                 log.try_clone()
@@ -287,7 +300,6 @@ impl ProcessSpeechLauncher {
         if let (Some(pid), Some(logs)) = (child.id(), spec.log.parent()) {
             crate::ledger::record(logs, pid, child.started());
         }
-        let root = format!("http://127.0.0.1:{port}");
         let ready = tokio::time::timeout(
             spec.start_timeout,
             self.wait_ready(&root, || match child.exit() {
@@ -1089,34 +1101,15 @@ mod tests {
         );
     }
 
-    /// A stand-in `whisper-server` that runs for a few seconds and never serves.
-    #[cfg(windows)]
-    fn silent_server(dir: &Path) -> PathBuf {
-        let path = dir.join("whisper-server.cmd");
-        std::fs::write(
-            &path,
-            "@echo off
-ping -n 4 127.0.0.1 >nul
-",
-        )
-        .unwrap();
-        path
-    }
+    const SILENT_CHILD: &str = "IMPERIUM_TEST_SILENT_SPEECH_CHILD";
 
-    /// A stand-in `whisper-server` that runs for a few seconds and never serves.
-    #[cfg(unix)]
-    fn silent_server(dir: &Path) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let path = dir.join("whisper-server");
-        std::fs::write(
-            &path,
-            "#!/bin/sh
-exec sleep 4
-",
-        )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
+    // Launch the test binary directly. Killing a Windows batch file would leave its
+    // delay process running and holding the test runner's pipes open.
+    #[test]
+    fn silent_server_child() {
+        if std::env::var_os(SILENT_CHILD).is_some() {
+            std::thread::sleep(Duration::from_secs(4));
+        }
     }
 
     #[tokio::test]
@@ -1124,7 +1117,7 @@ exec sleep 4
         let dir = tempfile::tempdir().unwrap();
         let logs = dir.path().join("logs");
         let spec = SpeechLaunch {
-            binary: silent_server(dir.path()),
+            binary: std::env::current_exe().unwrap(),
             model: dir.path().join("model.bin"),
             gpu: false,
             threads: 0,
@@ -1134,8 +1127,20 @@ exec sleep 4
             start_timeout: Duration::from_millis(500),
             log: logs.join("whisper.log"),
         };
-        // It never answers, so the start times out; it was running, and written down, by then.
-        assert!(ProcessSpeechLauncher::new().launch(&spec).await.is_err());
+        // Reserve the probe endpoint with a router that always answers 404. An early
+        // child exit must fail this test, as must an unexpected successful launch.
+        let root = serve(axum::Router::new()).await;
+        let launcher = ProcessSpeechLauncher {
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+        };
+        let started = launcher
+            .start_server(&spec, root, |command| {
+                command
+                    .args(["--exact", "speech::tests::silent_server_child"])
+                    .env(SILENT_CHILD, "1");
+            })
+            .await;
+        assert!(matches!(started, Err(SpeechError::TimedOut(_))));
         let ledger = std::fs::read_to_string(logs.join("children.txt")).expect("a ledger");
         let line = ledger.lines().next().expect("one server written down");
         let mut parts = line.splitn(3, ' ');

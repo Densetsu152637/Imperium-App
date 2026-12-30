@@ -722,6 +722,9 @@ async fn a_title_written_while_archiving_keeps_the_session_archived_and_the_envi
             state.environments().get(&env).is_none(),
             "round {round}: the temporary environment is swept ({meta})"
         );
+        // The next sweep checks every saved session. Retire this fixture only after both
+        // writers finished and the archived record and environment were checked.
+        state.delete_session(&id, false).unwrap();
     }
     untouched(&folder);
 }
