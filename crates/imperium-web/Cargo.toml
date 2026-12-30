@@ -15,8 +15,8 @@ test-support = []
 [dependencies]
 # Reading another browser's cookies (browser/import.rs): the AES-CBC form of Chromium's sealed
 # values.
-aes = "0.8.4"
-cbc = "0.1.2"
+aes = "0.9.4"
+cbc = "0.2.1"
 futures-util = "0.3.34"
 getrandom = "0.4.3"
 imperium-api = { version = "0.2.0", path = "../imperium-api" }
@@ -55,7 +55,7 @@ libc = "0.2.191"
 
 [target.'cfg(windows)'.dependencies]
 # Chromium encodes its Windows cookie key as base64 (browser/import/keys.rs).
-base64 = "0.22.1"
+base64 = "0.23.1"
 # The browser's launch with only its pipe handles inherited (launch.rs), and DPAPI for another
 # browser's cookie key (browser/import/keys.rs).
 windows-sys = { version = "0.101.0", features = [
