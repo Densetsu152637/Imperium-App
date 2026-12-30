@@ -155,19 +155,22 @@ impl ProcessSpeechLauncher {
 
     async fn start(&self, spec: &SpeechLaunch) -> Result<Box<dyn SpeechProcess>, SpeechError> {
         let port = crate::process::free_port().map_err(SpeechError::Start)?;
-        self.start_server(spec, format!("http://127.0.0.1:{port}"), |command| {
-            command
-                .args(spec.args())
-                .args(["--host", "127.0.0.1", "--port", &port.to_string()]);
-        })
-        .await
+        let mut args = spec.args();
+        args.extend([
+            "--host".into(),
+            "127.0.0.1".into(),
+            "--port".into(),
+            port.to_string(),
+        ]);
+        self.start_server(spec, format!("http://127.0.0.1:{port}"), args)
+            .await
     }
 
     async fn start_server(
         &self,
         spec: &SpeechLaunch,
         root: String,
-        configure: impl FnOnce(&mut tokio::process::Command),
+        args: Vec<String>,
     ) -> Result<Box<dyn SpeechProcess>, SpeechError> {
         if let Some(dir) = spec.log.parent() {
             std::fs::create_dir_all(dir).map_err(|error| SpeechError::Start(error.to_string()))?;
@@ -180,8 +183,8 @@ impl ProcessSpeechLauncher {
         let mut setup =
             Setup::new(&spec.binary, "whisper-server", estimate).map_err(SpeechError::Setup)?;
         let command = setup.command();
-        configure(command);
         command
+            .args(args)
             .stdin(Stdio::null())
             .stdout(
                 log.try_clone()
@@ -986,13 +989,15 @@ mod tests {
         );
     }
 
-    const SILENT_CHILD: &str = "IMPERIUM_TEST_SILENT_SPEECH_CHILD";
+    // Libtest accepts multiple exact filters. This marker cannot name a Rust test,
+    // so only the helper is selected and a normal run of the helper returns at once.
+    const SILENT_CHILD: &str = "imperium-test-silent-speech-child";
 
     // Launch the test binary directly. Killing a Windows batch file would leave its
     // delay process running and holding the test runner's pipes open.
     #[test]
     fn silent_server_child() {
-        if std::env::var_os(SILENT_CHILD).is_some() {
+        if std::env::args_os().skip(1).any(|arg| arg == SILENT_CHILD) {
             std::thread::sleep(Duration::from_secs(4));
         }
     }
@@ -1018,13 +1023,12 @@ mod tests {
         let launcher = ProcessSpeechLauncher {
             http: reqwest::Client::builder().no_proxy().build().unwrap(),
         };
-        let started = launcher
-            .start_server(&spec, root, |command| {
-                command
-                    .args(["--exact", "speech::tests::silent_server_child"])
-                    .env(SILENT_CHILD, "1");
-            })
-            .await;
+        let args = vec![
+            "--exact".into(),
+            "speech::tests::silent_server_child".into(),
+            SILENT_CHILD.into(),
+        ];
+        let started = launcher.start_server(&spec, root, args).await;
         assert!(matches!(started, Err(SpeechError::TimedOut(_))));
         let ledger = std::fs::read_to_string(logs.join("children.txt")).expect("a ledger");
         let line = ledger.lines().next().expect("one server written down");
