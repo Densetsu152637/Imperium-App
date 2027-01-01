@@ -235,7 +235,7 @@ function PanelMenu({ panel, fold, collapsed }: { panel: PanelSpec; fold?: Fold; 
       case "detach":
         return { label: entry.label, icon: ExternalLink, onSelect: () => panel.onDetach?.() };
       case "close":
-        return { label: entry.label, icon: X, onSelect: () => panel.onClose?.() };
+        return { label: `Remove ${panel.title} from workspace`, icon: X, onSelect: () => panel.onClose?.() };
     }
   };
   const items = panelMenuEntries({

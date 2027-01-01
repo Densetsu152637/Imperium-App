@@ -139,6 +139,36 @@ export const J13: Journey = {
     await editLayout.click();
     const editor = page.getByRole("region", { name: "Layout editor" });
     await expect(editor).toBeVisible();
+
+    // Restore the initially closed Files panel using only the keyboard, then verify the same
+    // picker writes to the project's layout and the global layout independently.
+    const picker = editor.getByRole("button", { name: "Add or restore panel" });
+    await picker.focus();
+    await page.keyboard.press("ArrowDown");
+    const restoreFiles = page.getByRole("menuitem", { name: "Restore Files" });
+    await expect(restoreFiles).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(panel(page, "Files")).toBeVisible();
+    await editor.getByRole("button", { name: "Save as project layout" }).click();
+    await panel(page, "Files").getByRole("button", { name: "Files options" }).click();
+    await page.getByRole("menuitem", { name: "Remove Files from workspace" }).click();
+    await expect(panel(page, "Files")).toHaveCount(0);
+    await picker.focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(panel(page, "Files")).toBeVisible();
+    await reloadPage(page);
+    await expect(panel(page, "Files")).toBeVisible();
+    await editLayout.click();
+    await expect(page.getByRole("region", { name: "Layout editor" }).getByRole("button", { name: "Use global layout" })).toBeVisible();
+    await page.getByRole("region", { name: "Layout editor" }).getByRole("button", { name: "Use global layout" }).click();
+    await expect(panel(page, "Files")).toHaveCount(0);
+    const globalPicker = page.getByRole("region", { name: "Layout editor" }).getByRole("button", { name: "Add or restore panel" });
+    await globalPicker.focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(panel(page, "Files")).toBeVisible();
+
     expect(await left(panel(page, "Review"))).toBeGreaterThan(await left(panel(page, "Session")));
     await dragPanel(page, "Review", "Projects");
     await expect.poll(async () => (await left(panel(page, "Review"))) < (await left(panel(page, "Session")))).toBe(true);
@@ -155,6 +185,10 @@ export const J13: Journey = {
     // only once the window, which may hold unsaved text, says it has docked.
     const panelWindow = await standInPanelWindow(page, "models");
     await editLayout.click();
+    const restoreMenu = page.getByRole("region", { name: "Layout editor" }).getByRole("button", { name: "Add or restore panel" });
+    await restoreMenu.click();
+    await expect(page.getByRole("menuitem", { name: "Restore Models" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await page.getByRole("group", { name: "Windows" }).getByRole("button", { name: "Models" }).click();
     await expect.poll(panelWindow.askedToClose).toBe(true);
     await expect(panel(page, "Models")).toHaveCount(0);
