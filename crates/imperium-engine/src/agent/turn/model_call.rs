@@ -35,7 +35,9 @@ pub(super) struct Called {
 pub(super) enum ModelCall {
     Complete(Called, ModelResult),
     /// The request was interrupted by steering; streamed text is persisted before delivery.
-    Steered { partial_text: String },
+    Steered {
+        partial_text: String,
+    },
 }
 
 /// What one request attempt leaves for the retry loop.
