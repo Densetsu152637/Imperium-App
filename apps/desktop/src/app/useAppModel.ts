@@ -50,6 +50,7 @@ const useAppTour = ({ settingsModel, isDetached, client, overlays }: AppState, a
     closeWindows: () => {
       requestSettingsClose(() => overlays.setShowSettings(false));
       overlays.setShowExtensions(false);
+      overlays.setInstalledModal(null);
     },
   });
 

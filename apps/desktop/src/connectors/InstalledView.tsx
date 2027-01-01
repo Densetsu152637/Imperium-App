@@ -93,6 +93,7 @@ export function InstalledView({
   onPluginEnable,
   onManagePlugins,
   builtin,
+  only,
 }: {
   installed: McpListResult | null;
   query: string;
@@ -113,6 +114,8 @@ export function InstalledView({
   onManagePlugins?: () => void;
   /** The built-in entries, which have their own actions. */
   builtin?: ReactNode;
+  /** A focused titlebar inventory can show skills alone while retaining the normal installed rows. */
+  only?: "skills";
 }) {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [forget, setForget] = useState(true);
@@ -126,7 +129,8 @@ export function InstalledView({
 
   return (
     <>
-      {builtin}
+      {only !== "skills" && builtin}
+      {only !== "skills" && <>
       <section className="connectors-section" aria-labelledby="mcp-servers-heading">
         <div className="connectors-section-head">
           <h3 id="mcp-servers-heading">MCP servers</h3>
@@ -365,8 +369,9 @@ export function InstalledView({
           </ul>
         )}
       </section>
+      </>}
 
-      <section className="connectors-section" aria-labelledby="skills-heading">
+      {(only === "skills" || only === undefined) && <section className="connectors-section" aria-labelledby="skills-heading">
         <div className="connectors-section-head">
           <h3 id="skills-heading">Skills</h3>
         </div>
@@ -401,7 +406,7 @@ export function InstalledView({
             ))}
           </ul>
         )}
-      </section>
+      </section>}
 
       {installed.problems.length > 0 && (
         <section className="connectors-section">

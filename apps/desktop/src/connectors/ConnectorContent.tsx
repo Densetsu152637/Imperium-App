@@ -26,6 +26,7 @@ export function ConnectorContent({
   actions: { signIn, signOut, signInAddress, setSignInAddress, setEnabled, remove, setPluginEnabled },
   manualTest: { test, testing },
   onManagePlugins,
+  only,
 }: {
   client: DaemonClient | null;
   /** The connection that adds and changes connectors on this daemon. */
@@ -44,6 +45,7 @@ export function ConnectorContent({
   actions: ReturnType<typeof useConnectorActions>;
   manualTest: Pick<ReturnType<typeof useConnectorTest>, "test" | "testing">;
   onManagePlugins?: () => void;
+  only?: "skills";
 }) {
   const entries = catalog?.entries ?? [];
   const byId = useMemo(() => new Map(entries.map((entry) => [entry.id, entry])), [entries]);
@@ -122,6 +124,7 @@ export function ConnectorContent({
       onCustom={() => setView({ kind: "custom", editing: null })}
       onPluginEnable={setPluginEnabled}
       onManagePlugins={onManagePlugins}
+      only={only}
     />
   );
 }

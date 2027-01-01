@@ -23,10 +23,12 @@ export function ConnectorsPanel({
   initialTab = "installed",
   onManagePlugins,
   environment = null,
+  installedOnly,
 }: {
   client: DaemonClient | null;
   /** The selected environment's id: whose project agent files the Agents tab lists. */
   environment?: string | null;
+  installedOnly?: "skills";
   slot: ExtensionSlot;
   /** Focus the search box as the view appears (as the window opens on it). */
   autoFocus?: boolean;
@@ -93,6 +95,7 @@ export function ConnectorsPanel({
             query={query}
             idBase={idBase}
             installedCount={installedCount}
+            only={installedOnly}
             onTab={(selected) => {
               setTab(selected);
               setView({ kind: "list" });
@@ -102,7 +105,7 @@ export function ConnectorsPanel({
         </>
       }
     >
-      <div ref={bodyRef} className="connectors-body" {...tabPanelProps(idBase, tab)}>
+      <div ref={bodyRef} className="connectors-body" {...(!installedOnly ? tabPanelProps(idBase, tab) : {})}>
         <ConnectorContent
           client={client}
           caller={connectorCaller}
@@ -120,14 +123,16 @@ export function ConnectorsPanel({
           actions={actions}
           manualTest={manualTest}
           onManagePlugins={onManagePlugins}
+          only={installedOnly}
         />
       </div>
     </InExtensions>
   );
 }
 
-function ConnectorToolbar({ tab, query, idBase, installedCount, onTab, onQuery, autoFocus }: {
+function ConnectorToolbar({ tab, query, idBase, installedCount, onTab, onQuery, autoFocus, only }: {
   autoFocus: boolean;
+  only?: "skills";
   tab: Tab;
   query: string;
   idBase: string;
@@ -137,25 +142,27 @@ function ConnectorToolbar({ tab, query, idBase, installedCount, onTab, onQuery, 
 }) {
   return (
     <div className="connectors-toolbar">
-      <Tabs
-        label="Connector views"
-        idBase={idBase}
-        value={tab}
-        onChange={(id) => onTab(id as Tab)}
-        items={[
-          { id: "installed", label: "Installed", badge: installedCount ?? undefined },
-          { id: "browse", label: "Browse" },
-          { id: "agents", label: "Agents" },
-        ]}
-      />
+      {!only && (
+        <Tabs
+          label="Connector views"
+          idBase={idBase}
+          value={tab}
+          onChange={(id) => onTab(id as Tab)}
+          items={[
+            { id: "installed", label: "Installed", badge: installedCount ?? undefined },
+            { id: "browse", label: "Browse" },
+            { id: "agents", label: "Agents" },
+          ]}
+        />
+      )}
       <label className="search-field">
         <Search aria-hidden="true" />
         <input
           type="search"
-          placeholder={tab === "browse" ? "Search the directory" : tab === "agents" ? "Search agent files" : "Search installed"}
+          placeholder={only === "skills" ? "Search skills" : tab === "browse" ? "Search the directory" : tab === "agents" ? "Search agent files" : "Search installed"}
           value={query}
           onChange={(event) => onQuery(event.target.value)}
-          aria-label="Search connectors"
+          aria-label={only === "skills" ? "Search skills" : "Search connectors"}
           autoFocus={autoFocus}
         />
       </label>

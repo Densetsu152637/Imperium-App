@@ -1,6 +1,10 @@
 // The windows the title bar opens over the workspace: Connectors, Plugins and Settings.
 
+import { Package } from "lucide-react";
 import { ExtensionsWindow } from "../../connectors/ExtensionsWindow";
+import { Dialog } from "../../components/Dialog";
+import { ModsSection } from "../../settings/ModsSection";
+import { daemonKey } from "../../shared/ConnectionBanner";
 import { SettingsWindow } from "../../settings/SettingsWindow";
 import { layoutControls, resetAppliedLayout } from "../layout/presetActions";
 import { PANELS } from "../panelCatalog";
@@ -62,11 +66,40 @@ export function OverlayWindows(props: OverlayWindowsProps) {
   const { client, status } = props.app.state;
   const peerKey = status.kind === "connected" ? status.serverName ?? "local" : "offline";
   const { envId } = props.app.state.envs;
-  const { showExtensions, setShowExtensions, showSettings } = props.app.state.overlays;
+  const { showExtensions, setShowExtensions, showSettings, installedModal, setInstalledModal } = props.app.state.overlays;
+  const { state } = props.app;
+  const { settings, updateSettings } = state.settingsModel;
   return (
     <>
       {showSettings && <SettingsOverlay {...props} />}
       {showExtensions && <ExtensionsWindow key={peerKey} client={client} environment={envId} environmentName={props.environmentName} onClose={() => setShowExtensions(false)} />}
+      {(installedModal === "skills" || installedModal === "plugins") && (
+        <ExtensionsWindow
+          key={`${peerKey}-${installedModal}`}
+          client={client}
+          environment={envId}
+          environmentName={props.environmentName}
+          installedView={installedModal}
+          onClose={() => setInstalledModal(null)}
+        />
+      )}
+      {installedModal === "mods" && (
+        <Dialog
+          label="Installed mods"
+          title={<span className="connectors-title"><Package aria-hidden="true" /> Installed mods</span>}
+          onClose={() => setInstalledModal(null)}
+        >
+          <ModsSection
+            daemon={daemonKey({ serverName: state.status.serverName })}
+            server={client?.daemon?.server === true}
+            mods={state.data.mods}
+            settings={settings}
+            onChange={updateSettings}
+            client={client}
+            onInstalled={() => props.app.workspace.reloadMods()}
+          />
+        </Dialog>
+      )}
     </>
   );
 }

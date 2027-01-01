@@ -1,6 +1,6 @@
 # EXT-01: Connectors: add, test, sign in to and remove MCP servers; skills; trusted projects
 
-The Connectors and Plugins windows are now one **Extensions** window (title bar, the command **Open Extensions**, or Settings -> Connectors), with tabs Connectors, Plugins, Skills, Marketplaces and Trust. Opened from Settings it sits over it, and closing returns there with focus on the button.
+The title bar has separate Installed skills, Installed plugins and Installed mods controls, plus Extensions for the full Connectors and Plugins window. Installed skills opens the ordinary `mcp.list` Skills inventory directly. The full Extensions window has Connectors, Plugins, Skills, Marketplaces and Trust tabs. Opened from Settings it sits over it, and closing returns there with focus on the button.
 
 Persona: user adding GitHub, a database or web search tools for agents.
 Goal: browse the directory, add a connector with secrets, add a custom server (command or URL), test it, sign in where needed, disable and remove it, and manage skills and trusted project folders.
@@ -10,7 +10,8 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open Extensions | Titlebar "Connectors" (or Settings -> Connectors -> "Open Extensions") | Window "Connectors" with tabs "Installed", "Browse", "Agents" (aria "Connector views"), search box (aria "Search connectors"); Installed shows "MCP servers" with empty state "No MCP servers yet - Connectors give agents tools such as GitHub, a database, or a browser." and button "Browse connectors" |
+| 1 | Open installed Skills directly | Titlebar button "Installed skills" | Modal "Installed skills" opens directly on the Skills inventory with search box "Search skills" and no connector, plugin or approval-queue tabs. User and plugin-origin skills remain labelled by origin; withheld state and its reason stay visible. With no skills, show "No skills." and the config-folder guidance. Close or press Escape to return focus to "Installed skills". |
+| 1a | Open full Extensions | Titlebar button "Extensions" (or Settings -> Connectors -> "Open Extensions") | Window "Extensions" with tabs Connectors, Plugins, Skills, Marketplaces and Trust. Connectors opens with tabs "Installed", "Browse", "Agents" (aria "Connector views"), search box (aria "Search connectors"); Installed shows "MCP servers" with empty state "No MCP servers yet - Connectors give agents tools such as GitHub, a database, or a browser." and button "Browse connectors". |
 | 2 | Browse | Tab "Browse" | "Loading the directory..." then cards by category (list "Categories", with "All"); each has "Add <name>" (aria) and "Learn more"; installed ones show "Added" (title "Already installed"); search with no hit: "Try another word, or pick All." |
 | 3 | Add one | "Add <name>" | Form "Add <name>": field "Name" and the variables it needs (secret values go to the keychain); buttons Add and Cancel |
 | 4 | Custom server | "Custom connector - Any MCP server: Add a server by the command that starts it or the URL it serves on." | Form: "Name" (my-server), "Type" (Local command: "A process speaking MCP on stdin/stdout"; Remote URL: "A streamable-HTTP MCP endpoint"); for command: "Command" (npx), "Arguments" (one per line, e.g. -y / @scope/server), "Environment" (KEY=value lines), "Secret variables" (rows: "Variable name" API_TOKEN, "Value of <name>", "Remove <name>"); for URL: "URL" (<https://example.com/mcp>), "Bearer token", "Headers", and "Sign-in client" for a server with no automatic registration ("Client ID", "Client secret" shown only as "Not set" or "Set · type to replace", "Callback port"); both: "Tools that run without asking", "Timeout (seconds)" |
@@ -41,6 +42,7 @@ Success criteria
 
 Edge and error branches
 | Step | Condition | Expected result and recovery |
+| 1 | Installed inventory unavailable | A visible error notice names the failed read; the dialog remains open so it can be closed or retried by reopening |
 | 2 | Directory unreachable | Notice; Custom connector still works |
 | 3 | Missing required variable | Add disabled or inline error |
 | 4 | Bad command (not found) | Test shows the spawn error; nothing runs at add time |
@@ -54,16 +56,18 @@ Edge and error branches
 
 Accessibility per step
 | Step | Keyboard only | Screen reader announcement | Contrast | Focus |
-| 1 | Tabs are a tablist with arrow keys | "Connector views" tablist | selected tab not colour only | tab content first control |
+| 1 | Enter/Space opens; Escape closes; titlebar action is not a drag target | Dialog named "Installed skills"; search named "Search skills" | origin and withheld labels carry meaning without colour | focus enters dialog and returns to the opener |
+| 1a | Extension tabs are a tablist with arrow keys | "Extension views" tablist | selected tab not colour only | tab content first control; closing returns to Extensions opener |
 | 4 | Radios/fields labelled; list rows removable by buttons "Remove <name>" | read | n/a | after Remove focus moves to a neighbour |
 | 7 | Switch named "<server> enabled" | state read | n/a | stays |
 
 Variants
 
-- Window at 560px: tabs stay reachable; light/dark; Interface scale 150%.
+- Window at 400px: all titlebar controls wrap without horizontal overflow; Installed skills stays reachable by keyboard and pointer. At 560px extension tabs stay reachable; light/dark; Interface scale 150%.
 
 What changed
 
+- 2027-01-01 INSTALLED-MODALS adds a separate titlebar control for Installed skills. It opens the ordinary installed skills inventory; agent approval requests remain under Plugins, Installed. Keyboard close returns focus to the titlebar control. J12c covers the empty state; installed-modals.spec.ts covers populated and unavailable states.
 - 2026-12-28 FU-d/31 adds the sign-in client fields to step 4 and step 6a for a sign-in that is too narrow.
 - 2026-12-27 69/L5c adds the built-in reference lookup entry, step 12.
 - 2026-12-27 #886 a server refuses connector and agent file changes from every connection, so they are shown without their buttons.
