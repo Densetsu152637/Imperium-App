@@ -533,7 +533,14 @@ fn restore_root(
         // A call the kept round had not finished gets a result that says what is known of it:
         // the session runs none of them again.
         let unknown = close_kept_turn(shared, &mut messages, kept.events);
-        let answered = super::recover::answered(&messages);
+        let interrupted_model = shared.emitter.with_history(|history| {
+            super::recover::pending_interrupted_model(
+                kept.interrupted_model,
+                kept.events,
+                history,
+            )
+        });
+        let answered = super::recover::answered(&messages) && !interrupted_model;
         root.restore_recorded(messages, parts);
         let before = shared
             .emitter
@@ -546,6 +553,9 @@ fn restore_root(
             && before < super::recover::MAX_CONTINUES
         {
             continued = true;
+            if interrupted_model {
+                root.restore_interrupted_model();
+            }
             shared
                 .emitter
                 .with_history(|history| root.restore_gate(kept.gate, history));

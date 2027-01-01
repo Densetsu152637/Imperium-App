@@ -164,7 +164,7 @@ impl Agent {
             self.scope_reports();
         }
         // A result is on disk before the next call runs: no call that has one is run again.
-        self.keep_progress();
+        self.keep_progress(run.interrupted_model);
     }
 
     /// The folder a call that worked opened, and whether the call was a `tool_search`. Only a

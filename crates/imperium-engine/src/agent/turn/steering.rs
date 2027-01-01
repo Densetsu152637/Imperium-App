@@ -66,6 +66,7 @@ impl Agent {
                 images: rendered.images,
             });
         }
+        self.keep_progress(false);
     }
 
     /// Waits for the subagents this agent spawned or resumed to pause for a steering message
@@ -205,13 +206,18 @@ impl Agent {
     /// already on disk is not written again. Only a turn of the root's native loop is kept, and
     /// under the rule a stopped turn is kept by ([`Self::keep_turn`]): not one that runs under a
     /// limit a restart would lift.
-    pub(in crate::agent) fn keep_progress(&self) {
+    pub(in crate::agent) fn keep_progress(&self, interrupted_model: bool) {
         if self.id != ROOT_AGENT || self.fork.is_some() || !self.shared.keeps_running_turn() {
             return;
         }
         if self.turn_outlives_restart() {
             self.shared
-                .keep_running_turn(&self.messages, &self.spans, self.gate_record());
+                .keep_running_turn(
+                    &self.messages,
+                    &self.spans,
+                    self.gate_record(),
+                    interrupted_model,
+                );
         } else {
             self.shared.drop_running_turn();
         }

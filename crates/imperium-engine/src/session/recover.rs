@@ -197,6 +197,28 @@ pub(super) fn answered(messages: &[ChatMessage]) -> bool {
     )
 }
 
+/// Whether a steering event already consumed a kept turn's interruption marker. The kept
+/// conversation can be one write behind the journal if the daemon stopped just after the event.
+pub(super) fn steered_after(history: &[AgentEvent], since: Option<usize>) -> bool {
+    history
+        .get(since.unwrap_or(0)..)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .filter(|event| event.agent_id == ROOT_AGENT)
+        .any(|event| matches!(event.event, SessionEvent::Steered { .. }))
+}
+
+/// Whether the running turn's saved interruption still needs a Steered event. A restart can
+/// read the conversation copy written just before the event, while the journal has the event.
+pub(super) fn pending_interrupted_model(
+    saved: bool,
+    since: Option<usize>,
+    history: &[AgentEvent],
+) -> bool {
+    saved && !steered_after(history, since)
+}
+
 /// How often the root's last turn was taken up again after a restart already.
 pub(super) fn continued_so_far(history: &[AgentEvent]) -> usize {
     history
@@ -437,6 +459,55 @@ mod tests {
             assistant(&["a"]),
             result("a")
         ]));
+    }
+
+    #[test]
+    fn an_interrupted_partial_answer_continues_once_across_restart() {
+        let partial = [ChatMessage::user("go"), assistant(&[])];
+        let history = [
+            by("root", turn_started()),
+            by("root", SessionEvent::Steered {
+                id: "older".into(),
+                text: "first change".into(),
+                paused: Vec::new(),
+                attachments: Vec::new(),
+                interrupted_model: None,
+            }),
+            by("root", SessionEvent::TextDelta { text: "partial".into() }),
+        ];
+        let pending = pending_interrupted_model(true, Some(history.len()), &history);
+        assert!(pending);
+        assert!(answered(&partial));
+        assert!(!(answered(&partial) && !pending));
+
+        let delivered = [
+            history[0].clone(),
+            history[1].clone(),
+            history[2].clone(),
+            by("root", SessionEvent::Steered {
+                id: "q1".into(),
+                text: "continue".into(),
+                paused: Vec::new(),
+                attachments: Vec::new(),
+                interrupted_model: Some(true),
+            }),
+        ];
+        assert!(!pending_interrupted_model(true, Some(history.len()), &delivered));
+
+        let completed = [
+            by("root", turn_started()),
+            by("root", SessionEvent::TextDelta { text: "final".into() }),
+            by("root", SessionEvent::TurnCompleted {
+                usage: Default::default(),
+                cost_usd: None,
+                steps: 1,
+                no_file_changed: false,
+            }),
+        ];
+        let final_reply = [ChatMessage::user("go"), assistant(&[])];
+        let pending = pending_interrupted_model(false, Some(2), &completed);
+        assert!(!pending);
+        assert!(answered(&final_reply) && !pending);
     }
 
     #[test]

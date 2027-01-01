@@ -451,7 +451,7 @@ impl Agent {
             tool_texts,
             total: Usage::default(),
             reply: String::new(),
-            interrupted_model: false,
+            interrupted_model: std::mem::take(&mut self.recovered_interrupted_model),
             asked_again: false,
             guard,
         }
@@ -470,7 +470,7 @@ impl Agent {
                         content: Some(partial_text),
                         tool_calls: Vec::new(),
                     });
-                    self.keep_progress();
+                    self.keep_progress(true);
                 }
                 return ControlFlow::Continue(());
             }
@@ -515,7 +515,7 @@ impl Agent {
         }
         // The answer's calls are on disk before the first of them runs: a restart then knows
         // what the round was, and the journal which of its calls had started.
-        self.keep_progress();
+        self.keep_progress(run.interrupted_model);
         self.tool_round(run, calls, &offered, &text).await?;
         // The user answered one of the calls with a bare No: they say what to do next, not the
         // model.
@@ -555,8 +555,11 @@ impl Agent {
         if self.takeover_due() {
             return ControlFlow::Break(self.stop_for_takeover(run.total, step - 1));
         }
-        self.take_steering(std::mem::take(&mut run.interrupted_model))
-            .await;
+        let interrupted_model = run.interrupted_model && self.inbox.has_steering();
+        if interrupted_model {
+            run.interrupted_model = false;
+        }
+        self.take_steering(interrupted_model).await;
         self.take_background_notices();
         // A compaction is a model call too: a used-up budget stops it, and the turn.
         if let Some(message) = self.budget_stop().await {
