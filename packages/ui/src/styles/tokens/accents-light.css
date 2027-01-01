@@ -273,14 +273,14 @@
 }
 
 :root[data-theme="light"][data-accent="red"] {
-  --accent: #df3345;
-  --accent-hover: #c62836;
+  --accent: #c62836;
+  --accent-hover: #b31b2d;
   --accent-strong: #a51b2b;
   --accent-strong-ink: #ffffff;
-  --accent-soft: rgb(223 51 69 / 0.16);
-  --selected-hover: rgb(223 51 69 / 0.22);
-  --selected-press: rgb(223 51 69 / 0.28);
-  --accent-ink: #2b1115;
+  --accent-soft: rgb(198 40 54 / 0.16);
+  --selected-hover: rgb(198 40 54 / 0.22);
+  --selected-press: rgb(198 40 54 / 0.28);
+  --accent-ink: #ffffff;
   --accent-text: #941b28;
   --focus: #a51b2b;
 }

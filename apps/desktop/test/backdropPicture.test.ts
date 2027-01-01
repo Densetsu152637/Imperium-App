@@ -52,8 +52,8 @@ test("a computed stack is read: sizes, centres and stops as fractions, and a cle
 
 test("every backdrop of the tokens is a stack the picture can be drawn from, with an opaque and a thinned ground", () => {
   const stacks = [...readTokens().matchAll(/--backdrop:\s*([^;]+);/g)].map((match) => match[1] ?? "").filter((declared) => declared.trim() !== "none");
-  // Fourteen colours, each with a dark and a light palette (blue's dark one is base.css's).
-  assert.equal(stacks.length, 28);
+  // Fifteen colours, each with a dark and a light palette (blue's dark one is base.css's).
+  assert.equal(stacks.length, 30);
   for (const declared of stacks) {
     for (const alpha of [1, 0.5]) {
       const layers = layersOf(computed(declared, alpha));

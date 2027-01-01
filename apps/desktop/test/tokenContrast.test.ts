@@ -198,7 +198,7 @@ const ACCENTS = (() => {
 test("tokens.css defines exactly the accents of settings.ts, each for both themes; white is the default", () => {
   const dark = new Set([...css.matchAll(/(?<!\])\[data-accent="([\w-]+)"\]\s*[{,]/g)].map((match) => match[1]));
   assert.deepEqual([...dark].sort(), [...ACCENTS].sort());
-  assert.equal(ACCENTS.length, 14);
+  assert.equal(ACCENTS.length, 15);
   for (const accent of ACCENTS) assert.ok(css.includes(`:root[data-theme="light"][data-accent="${accent}"]`), accent);
   // No data-accent on the root yet (before settings.ts runs): the white accent's values.
   for (const theme of ["dark", "light"]) {
@@ -568,8 +568,8 @@ for (const look of LOOKS.filter((candidate) => themeOf(candidate) === "dark")) {
 }
 
 test("every palette of settings/palettes.ts is a token set here, and its picker entry shows its own --bg and glow", () => {
-  // Fourteen colours, each with a palette in both themes; blue is each theme's own block.
-  assert.equal(LOOKS.length, 28);
+  // Fifteen colours, each with a palette in both themes; blue is each theme's own block.
+  assert.equal(LOOKS.length, 30);
   assert.equal(DEFAULT_PALETTES.darkPalette, "blue");
   assert.ok(LOOKS.includes("dark") && LOOKS.includes("light"));
   const selected = (attribute: string) => new Set([...css.matchAll(new RegExp(`\\[data-${attribute}="([\\w-]+)"\\]`, "g"))].map((match) => match[1]));

@@ -246,7 +246,7 @@ export const ACCENTS: Record<Accent, { label: string; base: string }> = {
   blue: { label: "Blue", base: "#3d8fe0" },
   sky: { label: "Sky", base: "#38bdf8" },
   silver: { label: "Silver", base: "#b9b3a7" },
-  red: { label: "Red", base: "#df3345" },
+  red: { label: "Red", base: "#c62836" },
 };
 
 const PROSE_FONTS: Record<ProseFont, string> = {
