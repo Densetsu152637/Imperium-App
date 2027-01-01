@@ -7,6 +7,11 @@ pub(in crate::agent) enum Streamed<T> {
     Done(T),
     /// The user steered the root: a pausable subagent stops its turn.
     Paused,
+    /// The user steered this turn while its model request was running; `text` was streamed
+    /// already and is kept as an unfinished assistant message before the steering messages.
+    Steered {
+        text: String,
+    },
     /// The user stopped the session: the request is sent again on resume.
     Stopped,
 }

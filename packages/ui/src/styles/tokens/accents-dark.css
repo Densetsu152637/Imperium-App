@@ -94,6 +94,17 @@
   --focus: #e98da0;
 }
 
+:root[data-accent="red"] {
+  --accent: #c62836;
+  --accent-hover: #b31b2d;
+  --accent-soft: rgb(198 40 54 / 0.12);
+  --selected-hover: rgb(198 40 54 / 0.14);
+  --selected-press: rgb(198 40 54 / 0.16);
+  --accent-ink: #ffffff;
+  --accent-text: #ed8290;
+  --focus: #ed8290;
+}
+
 :root[data-accent="magenta"] {
   --accent: #cf62c4;
   --accent-hover: #da85d1;

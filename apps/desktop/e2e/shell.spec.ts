@@ -130,36 +130,20 @@ test.describe("in a plain browser preview", () => {
   });
 });
 
-test.describe("panel shortcuts", () => {
+test.describe("panel actions and keyboard shortcuts", () => {
   test.use({ store: { layout: DEFAULT_LAYOUT } });
 
-  test("Ctrl+Shift+A goes to the first approval waiting, and says so when none is", async ({ page, daemon }) => {
+  test("panels have no key bindings; the palette still finds approvals", async ({ page }) => {
     await openApp(page);
-    // None waiting: the key is not dropped silently.
     await page.keyboard.press("Control+Shift+A");
-    await expect(page.getByText("No approvals waiting")).toBeVisible();
-
-    daemon.notify("approval.requested", { id: 4, kind: "push", summary: "Push fix/parser to origin", requested_at: new Date().toISOString() });
-    const approvals = page.getByRole("region", { name: /^Waiting on you \(/ });
-    await expect(approvals.getByText("Push fix/parser to origin")).toBeVisible();
-    await messageBox(page).focus();
-    await page.keyboard.press("Control+Shift+A");
-    await expect(approvals.getByRole("button", { name: "Allow", exact: true })).toBeFocused();
-  });
-
-  test("the other panels toggle with Ctrl+Shift and a letter, and the palette finds approvals", async ({ page }) => {
-    await openApp(page);
-    const worktrees = panel(page, "Worktrees");
-    await expect(worktrees).toBeVisible();
-    await page.keyboard.press("Control+Shift+K");
-    await expect(worktrees).toHaveCount(0);
-    await page.keyboard.press("Control+Shift+K");
-    await expect(worktrees).toBeVisible();
+    await expect(panel(page, "Worktrees")).toBeVisible();
 
     await page.keyboard.press("Control+K");
     const palette = page.getByRole("dialog", { name: "Command palette" });
     await palette.getByRole("combobox", { name: "Search commands" }).fill("approv");
-    await expect(palette.getByRole("option").first()).toContainText("Go to approvals");
+    const approval = palette.getByRole("option").first();
+    await expect(approval).toContainText("Go to approvals");
+    await expect(approval.locator("kbd")).toHaveCount(0);
     await page.keyboard.press("Escape");
   });
 });

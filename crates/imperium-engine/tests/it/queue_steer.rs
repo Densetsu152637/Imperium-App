@@ -1,9 +1,9 @@
 //! Queueing and steering: messages sent while a turn runs wait and run in order afterwards (and
-//! can be edited or removed first); a steering message joins the running turn before its next
-//! model call, after the tool round, without breaking tool-call pairs; the root agent steers
-//! and queues messages for its subagents with tools; a resumed session restores its queue; a
-//! queued message can be turned into steering in place; and steering the root pauses its
-//! running subagents, which can then be resumed from their saved state or cancelled. The user
+//! can be edited or removed first); a steering message interrupts the root's model request and
+//! joins the running turn before its next model call without breaking tool-call pairs; the root
+//! agent steers and queues messages for its subagents with tools; a resumed session restores
+//! its queue; a queued message can be turned into steering in place; and steering the root pauses
+//! its running subagents, which can then be resumed from their saved state or cancelled. The user
 //! can also steer and queue for a running subagent directly, as the desktop's agent view does.
 
 use crate::common::until;
@@ -12,9 +12,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
+use axum::body::Body;
+use axum::http::Response;
 use axum::routing::post;
+use futures_util::stream::{self, StreamExt};
 use imperium_engine::{QueueError, ResolvedModel, Session, SessionConfig};
-use imperium_protocol::session::{AgentEvent, AgentStatus, QueuedMessage, SendMode, SessionEvent};
+use imperium_protocol::session::{
+    AgentEvent, AgentStatus, PermissionDecision, QueuedMessage, SendMode, SessionEvent,
+};
 use imperium_tools::Workspace;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -29,6 +34,7 @@ use tokio::sync::broadcast;
 #[derive(Default)]
 struct Fake {
     requests: Mutex<Vec<Value>>,
+    request_started: tokio::sync::Notify,
 }
 
 impl Fake {
@@ -70,6 +76,13 @@ async fn answer(body: &Value) -> String {
         return text("steered");
     }
     let first_user = body["messages"][1]["content"].as_str().unwrap_or_default();
+    if !is_subagent(body) && first_user == "blocked tool" && said == "blocked tool" {
+        return call(
+            "held-write",
+            "write_file",
+            json!({"path": "controlled.txt", "content": "tool result"}),
+        );
+    }
     if is_subagent(body) && first_user == "long work" {
         if said.contains("You were paused") {
             return text("resumed done");
@@ -144,7 +157,27 @@ async fn serve(fake: Arc<Fake>) -> String {
             let fake = Arc::clone(&fake);
             async move {
                 fake.requests.lock().unwrap().push(body.clone());
-                ([("content-type", "text/event-stream")], answer(&body).await)
+                fake.request_started.notify_one();
+                if !is_subagent(&body)
+                    && body["messages"][1]["content"] == "partial steer"
+                    && body["messages"]
+                        .as_array()
+                        .is_some_and(|messages| messages.len() == 2)
+                {
+                    let partial = json!({"choices": [{"delta": {"content": "partial reply"}}]});
+                    let chunks = stream::iter([Ok::<_, std::convert::Infallible>(format!(
+                        "data: {partial}\n\n"
+                    ))])
+                    .chain(stream::pending());
+                    return Response::builder()
+                        .header("content-type", "text/event-stream")
+                        .body(Body::from_stream(chunks))
+                        .unwrap();
+                }
+                Response::builder()
+                    .header("content-type", "text/event-stream")
+                    .body(Body::from(answer(&body).await))
+                    .unwrap()
             }
         }),
     );
@@ -197,6 +230,12 @@ fn root_prompts(fake: &Fake) -> Vec<String> {
             (last["role"] == "user").then(|| last["content"].as_str().unwrap_or_default().into())
         })
         .collect()
+}
+
+async fn wait_for_request(fake: &Fake, count: usize) {
+    while fake.requests().len() < count {
+        fake.request_started.notified().await;
+    }
 }
 
 #[tokio::test]
@@ -304,7 +343,7 @@ async fn messages_sent_during_a_turn_wait_and_run_in_order() {
 }
 
 #[tokio::test]
-async fn steering_joins_the_running_turn_after_its_tool_round() {
+async fn steering_interrupts_model_calls_and_delivers_each_message_once() {
     let fake = Arc::new(Fake::default());
     let url = serve(Arc::clone(&fake)).await;
     let dir = tempfile::tempdir().unwrap();
@@ -317,9 +356,13 @@ async fn steering_joins_the_running_turn_after_its_tool_round() {
         matches!(event, SessionEvent::TurnStarted { .. })
     })
     .await;
-    // Sent while the first model call is still answering.
+    wait_for_request(&fake, 1).await;
+    // Both messages arrive while the first request is still open.
     let id = session
         .send_message("use b.txt instead".into(), SendMode::Steer, None)
+        .unwrap();
+    let second = session
+        .send_message("also check c.txt".into(), SendMode::Steer, None)
         .unwrap();
     let turn = until(&mut events, "root", root_turn_ended).await;
     let kinds: Vec<&SessionEvent> = turn.iter().map(|event| &event.event).collect();
@@ -328,23 +371,23 @@ async fn steering_joins_the_running_turn_after_its_tool_round() {
         text: "use b.txt instead".into(),
         steer: true,
     }));
-    let steered = kinds
-        .iter()
-        .position(|event| {
-            **event
-                == SessionEvent::Steered {
-                    id: id.clone(),
-                    text: "use b.txt instead".into(),
-                    paused: Vec::new(),
-                    attachments: Vec::new(),
-                }
-        })
-        .expect("the steering message was delivered");
-    let tool_done = kinds
-        .iter()
-        .position(|event| matches!(event, SessionEvent::ToolFinished { .. }))
-        .unwrap();
-    assert!(tool_done < steered, "steering waits for the tool round");
+    assert!(kinds.contains(&&SessionEvent::MessageQueued {
+        id: second.clone(),
+        text: "also check c.txt".into(),
+        steer: true,
+    }));
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|event| matches!(event, SessionEvent::Steered { .. }))
+            .count(),
+        2
+    );
+    assert!(
+        !kinds
+            .iter()
+            .any(|event| matches!(event, SessionEvent::ToolStarted { .. }))
+    );
     assert!(
         matches!(
             turn.last().unwrap().event,
@@ -356,22 +399,26 @@ async fn steering_joins_the_running_turn_after_its_tool_round() {
     // No new turn started for it.
     assert!(started_texts(&turn).is_empty());
 
-    // The second request of the same turn reads the steering message after the complete tool
-    // pair: assistant tool call, its result, then the marked user message.
+    // The interrupted request's partial answer is not recorded; the next request reads both
+    // steering messages in arrival order.
     let requests = fake.requests();
     assert_eq!(requests.len(), 2);
     let messages = requests[1]["messages"].as_array().unwrap();
-    let roles: Vec<&str> = messages
+    assert_eq!(messages.len(), 4);
+    for (message, expected) in messages[2..]
         .iter()
-        .map(|message| message["role"].as_str().unwrap())
-        .collect();
-    assert_eq!(roles, ["system", "user", "assistant", "tool", "user"]);
-    assert_eq!(messages[2]["tool_calls"][0]["id"], "call-1");
-    assert_eq!(messages[3]["tool_call_id"], "call-1");
-    let steering = messages[4]["content"].as_str().unwrap();
-    assert!(steering.starts_with("<steering>"));
-    assert!(steering.contains("use b.txt instead"));
+        .zip(["use b.txt instead", "also check c.txt"])
+    {
+        let steering = message["content"].as_str().unwrap();
+        assert!(steering.starts_with("<steering>"));
+        assert!(steering.contains(expected));
+    }
     assert!(session.queue(None).unwrap().is_empty());
+    let history = session.subscribe_with_history().0;
+    assert_eq!(history.iter().filter(|event| matches!(
+        &event.event,
+        SessionEvent::Steered { id: steered_id, .. } if steered_id == &id || steered_id == &second
+    )).count(), 2);
 
     // Steering that arrives during a final answer keeps the turn going.
     session.send("slow".into()).unwrap();
@@ -379,6 +426,7 @@ async fn steering_joins_the_running_turn_after_its_tool_round() {
         matches!(event, SessionEvent::TurnStarted { .. })
     })
     .await;
+    wait_for_request(&fake, 3).await;
     session
         .send_message("one more thing".into(), SendMode::Steer, None)
         .unwrap();
@@ -407,6 +455,86 @@ async fn steering_joins_the_running_turn_after_its_tool_round() {
         !turn
             .iter()
             .any(|event| matches!(event.event, SessionEvent::Steered { .. }))
+    );
+
+    drop((session, events));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let resumed = start(&url, dir.path(), true);
+    let history = resumed.subscribe_with_history().0;
+    assert_eq!(history.iter().filter(|event| matches!(
+        &event.event,
+        SessionEvent::Steered { id: steered_id, .. } if steered_id == &id || steered_id == &second
+    )).count(), 2);
+}
+
+#[tokio::test]
+async fn steering_does_not_cancel_a_started_tool_waiting_for_approval() {
+    let fake = Arc::new(Fake::default());
+    let url = serve(Arc::clone(&fake)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(&url, dir.path(), false);
+    let mut events = session.subscribe();
+
+    session.send("blocked tool".into()).unwrap();
+    let started = until(&mut events, "root", |event| {
+        matches!(event, SessionEvent::PermissionRequested { .. })
+    })
+    .await;
+    let request_id = started
+        .iter()
+        .find_map(|event| match event.event {
+            SessionEvent::PermissionRequested { request_id, .. } => Some(request_id),
+            _ => None,
+        })
+        .unwrap();
+    assert!(started.iter().any(|event| matches!(
+        &event.event,
+        SessionEvent::ToolStarted { call_id, .. } if call_id == "held-write"
+    )));
+    let id = session
+        .send_message(
+            "continue with the new direction".into(),
+            SendMode::Steer,
+            None,
+        )
+        .unwrap();
+    session
+        .respond(request_id, PermissionDecision::Allow)
+        .unwrap();
+
+    let turn = until(&mut events, "root", root_turn_ended).await;
+    assert_eq!(
+        turn.iter()
+            .filter(|event| matches!(event.event, SessionEvent::ToolFinished { .. }))
+            .count(),
+        1
+    );
+    assert!(turn.iter().any(|event| matches!(
+        &event.event,
+        SessionEvent::ToolFinished { call_id, ok: true, output }
+            if call_id == "held-write" && output.contains("controlled.txt")
+    )));
+    assert_eq!(
+        turn.iter()
+            .filter(|event| matches!(&event.event, SessionEvent::Steered { id: steered_id, .. } if steered_id == &id))
+            .count(),
+        1
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("controlled.txt")).unwrap(),
+        "tool result"
+    );
+
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 2);
+    let messages = requests[1]["messages"].as_array().unwrap();
+    assert_eq!(messages[2]["tool_calls"][0]["id"], "held-write");
+    assert_eq!(messages[3]["tool_call_id"], "held-write");
+    assert!(
+        messages[4]["content"]
+            .as_str()
+            .unwrap()
+            .contains("continue with the new direction")
     );
 }
 
@@ -638,8 +766,9 @@ async fn a_queued_message_steers_in_place_and_the_rest_keep_their_order() {
         |event| matches!(event, SessionEvent::MessageQueued { id, .. } if *id == c),
     )
     .await;
+    wait_for_request(&fake, 1).await;
 
-    // Steer the middle one while the first model call is still answering.
+    // Steer the middle one while the first model request is still open.
     session.steer_queued(None, &b).unwrap();
     let steered = |message: &QueuedMessage| (message.text.clone(), message.steer);
     assert_eq!(
@@ -661,7 +790,7 @@ async fn a_queued_message_steers_in_place_and_the_rest_keep_their_order() {
         Err(QueueError::UnknownMessage("q99".into()))
     );
 
-    // It joins the running turn after its tool round, exactly once.
+    // It joins the running turn exactly once; the ordinary messages retain their order.
     let turn = until(&mut events, "root", root_turn_ended).await;
     let delivered: Vec<&SessionEvent> = turn
         .iter()
@@ -675,6 +804,8 @@ async fn a_queued_message_steers_in_place_and_the_rest_keep_their_order() {
             text: "b".into(),
             paused: Vec::new(),
             attachments: Vec::new(),
+            interrupted_model: None,
+            user_typed: Some(true),
         }]
     );
     assert!(started_texts(&turn).is_empty());
@@ -689,6 +820,54 @@ async fn a_queued_message_steers_in_place_and_the_rest_keep_their_order() {
         session.steer_queued(None, &a),
         Err(QueueError::UnknownMessage(a.clone()))
     );
+}
+
+#[tokio::test]
+async fn steering_keeps_already_streamed_text_once_before_the_new_instruction() {
+    let fake = Arc::new(Fake::default());
+    let url = serve(Arc::clone(&fake)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(&url, dir.path(), false);
+    let mut events = session.subscribe();
+
+    session.send("partial steer".into()).unwrap();
+    until(
+        &mut events,
+        "root",
+        |event| matches!(event, SessionEvent::TextDelta { text } if text == "partial reply"),
+    )
+    .await;
+    let steer_id = session
+        .send_message("change direction".into(), SendMode::Steer, None)
+        .unwrap();
+    let turn = until(&mut events, "root", root_turn_ended).await;
+
+    assert!(turn.iter().any(|event| matches!(
+        event.event,
+        SessionEvent::Steered {
+            id,
+            interrupted_model: Some(true),
+            user_typed: Some(true),
+            ..
+        } if id == steer_id
+    )));
+    let next_prompt = fake.requests().last().cloned().unwrap();
+    let messages = next_prompt["messages"].as_array().unwrap();
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|message| {
+                message["role"] == "assistant" && message["content"] == "partial reply"
+            })
+            .count(),
+        1
+    );
+    assert!(messages.iter().any(|message| {
+        message["role"] == "user"
+            && message["content"]
+                .as_str()
+                .is_some_and(|text| text.contains("change direction"))
+    }));
 }
 
 #[tokio::test]

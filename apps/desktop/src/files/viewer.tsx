@@ -75,8 +75,8 @@ function modeExtensions(editable: boolean, label: string, leave: () => boolean):
     // A read-only view is not focusable by default; the keyboard reaches it, scrolls it and searches it from here.
     return [EditorState.readOnly.of(true), EditorView.editable.of(false), attributes, keymap.of(searchKeymap), keymap.of([{ key: "Escape", run: leave }])];
   }
-  // Tab indents; Esc then Tab leaves the editor (CodeMirror's own rule), and F6 leaves it at once.
-  return [attributes, keymap.of([{ key: "F6", run: leave }, { key: "Escape", run: closeSearchThenTabLeaves }, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab])];
+  // Tab indents; Esc then Tab leaves the editor through ordinary document focus navigation.
+  return [attributes, keymap.of([{ key: "Escape", run: closeSearchThenTabLeaves }, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab])];
 }
 
 const lint = new Compartment();

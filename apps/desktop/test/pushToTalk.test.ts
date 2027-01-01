@@ -63,7 +63,7 @@ test("sending and another shortcut are refused with the conflict named, so nothi
     assert.match(refused(chord), /used by sending a message/, chord);
   }
   assert.match(refused("Mod+K"), /Ctrl\+K is already used by the Command palette shortcut/);
-  assert.match(refused("F6"), /Leave terminal shortcut/);
+  assert.deepEqual(choosePttKey({}, "F6"), { ok: true, value: "F6" });
   assert.match(refused("Mod+Shift+J", { "palette.toggle": "Mod+Shift+J" }), /Command palette shortcut/);
   // A rebound shortcut's default stays its own, so its Reset cannot make two uses of one key.
   assert.match(refused("Mod+K", { "palette.toggle": "Mod+Shift+J" }), /default of the Command palette shortcut/);

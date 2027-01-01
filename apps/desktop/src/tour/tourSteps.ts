@@ -69,7 +69,7 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: "approvals",
     title: "Permissions and approvals",
-    body: "Agents ask before they change things: in the session, or, for unattended work, in an Approvals panel that appears while a request waits (Ctrl+Shift+A goes to it). Settings → Permissions sets what is always allowed, asked, or refused.",
+    body: "Agents ask before they change things: in the session, or, for unattended work, in an Approvals panel that appears while a request waits. Find Go to approvals in the Ctrl+K command palette. Settings → Permissions sets what is always allowed, asked, or refused.",
   },
   {
     id: "memory",

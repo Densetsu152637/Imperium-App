@@ -26,6 +26,8 @@ export function useOverlays(isDetached: boolean, shortcuts: AppSettings["shortcu
   const [cloudPicker, setCloudPicker] = useState(false);
   // The model browser (models/browser/ModelBrowser.tsx), opened from the titlebar.
   const [showModelBrowser, setShowModelBrowser] = useState(false);
+  // A focused inventory opened from one of the titlebar's installed-item controls.
+  const [installedModal, setInstalledModal] = useState<"skills" | "plugins" | "mods" | null>(null);
   // Whether the model dialog shows its Local models page (the titlebar button's pressed state).
   const [localPageOpen, setLocalPageOpen] = useState(false);
   /**
@@ -45,6 +47,8 @@ export function useOverlays(isDetached: boolean, shortcuts: AppSettings["shortcu
     setCloudPicker,
     showModelBrowser,
     setShowModelBrowser,
+    installedModal,
+    setInstalledModal,
     localPageOpen,
     setLocalPageOpen,
     openLocalModels,

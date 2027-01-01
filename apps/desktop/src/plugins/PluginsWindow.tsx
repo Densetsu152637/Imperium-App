@@ -101,6 +101,7 @@ export function PluginsPanel({
   onSection,
   slot,
   autoFocus = false,
+  initialTab = "browse",
 }: {
   client: DaemonClient | null;
   /** The selected environment's id: whose installed plugins and project offers to show. */
@@ -112,8 +113,9 @@ export function PluginsPanel({
   onSection: (section: PluginsSection) => void;
   slot: ExtensionSlot;
   autoFocus?: boolean;
+  initialTab?: "installed" | "browse";
 }) {
-  const s = usePluginsState(client, environment, section === "marketplaces" ? "marketplaces" : section === "plugins" ? "browse" : "installed");
+  const s = usePluginsState(client, environment, section === "marketplaces" ? "marketplaces" : section === "plugins" ? initialTab : "installed");
   usePluginsFocus(s, autoFocus);
 
   // The window's tab chooses the view; leaving one drops its detail and trust view, as before.

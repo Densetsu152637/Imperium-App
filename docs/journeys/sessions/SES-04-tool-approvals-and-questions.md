@@ -21,7 +21,7 @@ Steps
 | 7 | Approve from notification | With the window in the background | A system notification "needs approval" (if enabled); activating it focuses the window on the request; title gets a dot prefix if "Mark the window title" is on |
 | 8 | Capped session | Open a session started from untrusted review comments | The footer shows a warn badge "capped (review wake)"; its tooltip: "Every call that is not a read asks, whatever the mode or the rules say, and an approval covers one call only..."; the card offers Allow and Deny only |
 | 9 | Nothing pending | Open the Approvals panel when idle | Empty state "Nothing to approve - Requests that need your yes or no appear here." |
-| 10 | A request is taken back | With code mode on, leave a program's request unanswered past its approval wait (`harness.script_approval_wait_secs`) | The transcript card loses its buttons and reads "Withdrawn: <reason>". For unattended work, the Approvals panel card does the same and offers "Dismiss" and stays until dismissed; the title count, the titlebar attention mark and the palette count drop, the first-run tour is no longer held, and "Approvals" (Mod+Shift+A) says there is nothing to approve when no other request waits |
+| 10 | A request is taken back | With code mode on, leave a program's request unanswered past its approval wait (`harness.script_approval_wait_secs`) | The transcript card loses its buttons and reads "Withdrawn: <reason>". For unattended work, the Approvals panel card does the same and offers "Dismiss" and stays until dismissed; the title count, the titlebar attention mark and the palette count drop, the first-run tour is no longer held, and "Go to approvals" in the command palette says there is nothing to approve when no other request waits |
 | 11 | A profile with tools of its own | In a session on a Ratio profile that declares tools, leave a request waiting | Above the buttons the card (transcript and Approvals panel) names each declared tool and what it can do, with the permission mode; one that lets a model pick reads "can run any tool the session allows". While the profile is being checked, or if it cannot be, the card says what its tools can do is not known; a subagent's request always says so, whatever the session runs; the line goes once answered |
 
 Success criteria
@@ -58,6 +58,7 @@ Variants
 
 What changed
 
+- 2027-01-01 PANELS-RESIZE: step 10 and the first-use tour find Approvals through the command palette after its panel shortcut was removed. Walk not yet done.
 - 2026-12-27 BR/5a-1: step 5b, the site question for browser tools. Not yet walked.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: an answered request names its decision: "Allowed", "Allowed for this session", "Denied", or "Withdrawn: <reason>" when the agent took it back; "Answered" only when the decision is not known (S-17). Steps 2 and 3 changed. In a browser preview the answer goes on the page's own connection (S-01).

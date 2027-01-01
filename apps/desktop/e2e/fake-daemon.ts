@@ -639,9 +639,7 @@ export class LiveSession {
       if (action === "edit" && message && text !== undefined) message.text = text;
       if (action === "remove") this.queue = this.queue.filter((waiting) => waiting.id !== id);
       if (action === "steer" && message) {
-        // It joins the running turn at once: the agent reads it at its next safe point.
-        this.queue = this.queue.filter((waiting) => waiting.id !== id);
-        this.event({ type: "steered", id: message.id, text: message.text, paused: [] });
+        message.steer = true;
       }
       if (action !== "list") this.event({ type: "queue_changed", messages: this.queue });
       return { messages: this.queue };
@@ -709,6 +707,22 @@ export class LiveSession {
     this.busy = false;
     this.event({ type: "turn_completed", usage: NO_USAGE, cost_usd: 0, steps: 1 });
     this.event({ type: "status_changed", status: "idle", detail: null });
+  }
+
+  /** The running turn consumes all steering in arrival order at its next model boundary. */
+  deliverSteering(interruptedModel = false): void {
+    const steering = this.queue.filter((message) => message.steer);
+    this.queue = this.queue.filter((message) => !message.steer);
+    this.event({ type: "queue_changed", messages: this.queue });
+    for (const [index, message] of steering.entries()) {
+      this.event({
+        type: "steered",
+        id: message.id,
+        text: message.text,
+        paused: [],
+        ...(index === 0 && interruptedModel ? { interrupted_model: true } : {}),
+      });
+    }
   }
 
   private enqueue(text: string, steer: boolean): void {

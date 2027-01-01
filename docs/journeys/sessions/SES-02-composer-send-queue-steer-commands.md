@@ -11,7 +11,7 @@ Steps
 | 1 | Send a message | Type in "Message", press Enter | Message appears right-aligned (pending style until acknowledged); box clears; send button ("Send") turns busy; status badge "Working"; "Working..." line or WaitLine appears |
 | 2 | Insert a newline | Shift+Enter | New line in the box, nothing sent |
 | 3 | Queue while busy | While Working, type and press Enter | Button label is "Queue" (tooltip "Queue for after this turn (Enter)", or "(Ctrl+Enter)" when Settings -> General "Send with" is Ctrl+Enter); panel "Queued messages" lists it; it runs after the turn |
-| 4 | Steer | In the queue row click the steer button (aria "Steer the running turn with this message"; title "Steer: the agent reads it after its current step, instead of after the turn") or press Ctrl+Shift+Enter in the box | Entry moves into the conversation marked "Steered: joined the running turn here" |
+| 4 | Steer | In the queue row click the steer button (aria "Steer the running turn with this message"; title "Steer: interrupt the current model request and show this in the conversation") or press Ctrl+Shift+Enter in the box | The message appears in the conversation immediately as pending steering and leaves the separate queue list. Once delivered, it becomes one entry marked "Steered: joined the running turn here". Any partial assistant reply remains once in history with "Interrupted by steering"; the next request reads the steering and ordinary queue order stays intact. |
 | 5 | Edit or remove queued | Queue row: "Edit queued message" / "Remove queued message" | Text becomes editable / row disappears |
 | 6 | Slash commands | Type "/" | Listbox "Commands, skills and MCP prompts" with /init, /code-review, /security-review (each with its description), then skills and MCP prompts (kinds shown as Skill, MCP prompt); Up/Down move; Tab or Enter completes; Esc dismisses |
 | 7 | Run one | Choose /code-review, add "main", Enter | The command runs as a built-in review turn; conversation shows it; no raw "/code-review" sent as plain text |
@@ -21,7 +21,7 @@ Steps
 
 Success criteria
 
-- Queued messages run in order after the turn; steered ones appear inside the turn; a failed send keeps the draft and its chips available in their session.
+- Queued messages run in order after the turn; pending steering appears once in the conversation, including after reconnect, then becomes one delivered entry; a failed send keeps the draft and its chips available in their session.
 - Slash/mention pickers close on Esc and never swallow a plain Enter when no option is highlighted.
 
 Edge and error branches
@@ -62,3 +62,4 @@ What changed
   workflow run for that turn; a doubtful one ("a swarm of bees") first shows a question card with
   Yes and No (No recommended, no answer means no run). Quoted, code and negated words do nothing.
   Not yet walked.
+- 2027-01-01 STEERING-INTERRUPT: pending steering appears in the transcript while it waits and is removed from the separate queue list; delivery replaces that projection with one durable steered entry. Hosted journey still pending.

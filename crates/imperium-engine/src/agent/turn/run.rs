@@ -29,6 +29,8 @@ pub(super) struct TurnRun {
     pub(super) total: Usage,
     /// The latest reply text the model gave.
     pub(super) reply: String,
+    /// The last model request was interrupted after streaming assistant text.
+    pub(super) interrupted_model: bool,
     /// Whether an empty answer was asked for again already: it is done once per turn.
     pub(super) asked_again: bool,
     pub(super) guard: crate::loop_guard::LoopGuard,
@@ -449,6 +451,7 @@ impl Agent {
             tool_texts,
             total: Usage::default(),
             reply: String::new(),
+            interrupted_model: std::mem::take(&mut self.recovered_interrupted_model),
             asked_again: false,
             guard,
         }
@@ -458,7 +461,20 @@ impl Agent {
     /// turn's end or the answer's tool calls. Breaks with the turn's outcome when it ends.
     async fn run_step(&mut self, run: &mut TurnRun, step: u32) -> ControlFlow<TurnOutcome> {
         self.safe_point(run, step).await?;
-        let (called, result) = self.call_model(run, step).await?;
+        let (called, result) = match self.call_model(run, step).await? {
+            ModelCall::Complete(called, result) => (called, result),
+            ModelCall::Steered { partial_text } => {
+                run.interrupted_model = !partial_text.is_empty();
+                if run.interrupted_model {
+                    self.messages.push(ChatMessage::Assistant {
+                        content: Some(partial_text),
+                        tool_calls: Vec::new(),
+                    });
+                    self.keep_progress(true);
+                }
+                return ControlFlow::Continue(());
+            }
+        };
         let completion = self.completed_or_failed(result, &mut run.total)?;
         self.report_turn_state(&completion.tool_calls);
         let offered: Vec<String> = run.tools.iter().map(|tool| tool.name.clone()).collect();
@@ -499,7 +515,7 @@ impl Agent {
         }
         // The answer's calls are on disk before the first of them runs: a restart then knows
         // what the round was, and the journal which of its calls had started.
-        self.keep_progress();
+        self.keep_progress(run.interrupted_model);
         self.tool_round(run, calls, &offered, &text).await?;
         // The user answered one of the calls with a bare No: they say what to do next, not the
         // model.
@@ -539,7 +555,11 @@ impl Agent {
         if self.takeover_due() {
             return ControlFlow::Break(self.stop_for_takeover(run.total, step - 1));
         }
-        self.take_steering().await;
+        let interrupted_model = run.interrupted_model && self.inbox.has_steering();
+        if interrupted_model {
+            run.interrupted_model = false;
+        }
+        self.take_steering(interrupted_model).await;
         self.take_background_notices();
         // A compaction is a model call too: a used-up budget stops it, and the turn.
         if let Some(message) = self.budget_stop().await {

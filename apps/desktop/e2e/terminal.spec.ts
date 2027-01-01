@@ -1,7 +1,7 @@
 // The Terminal panel on the fake terminals (stage 5 of the terminal and file panes plan): typing
 // echoes; a reload attaches again and shows earlier output; nothing typed is kept by the app; what a
 // shell prints cannot write the clipboard, type a window report back or open a link unasked; the
-// keys go to the shell, and F6 leaves it. The stand-in replaces the app's native relay, so no access
+// keys go to the shell, and Shift+Tab leaves it. The stand-in replaces the app's native relay, so no access
 // rule is checked here.
 
 import type { Page } from "@playwright/test";
@@ -61,7 +61,7 @@ const kept = (page: Page): Promise<{ storage: string; databases: string; written
     };
   });
 
-test("Terminal: echo, replay after a reload, nothing kept, escape sequences held back, links asked about, F6 leaves", async ({ page, terminals, native }) => {
+test("Terminal: echo, replay after a reload, nothing kept, escape sequences held back, links asked about, Shift+Tab leaves", async ({ page, terminals, native }) => {
   await page.addInitScript(() => {
     const writes: unknown[] = [];
     const record = async (value: unknown) => void writes.push(value);
@@ -136,12 +136,14 @@ test("Terminal: echo, replay after a reload, nothing kept, escape sequences held
   await question.getByRole("button", { name: "Open link" }).click();
   await expect.poll(() => native.calls).toEqual([{ command: "open_external", args: { url: ADDRESS } }]);
 
-  // Ctrl+K is the shell's, not the command palette's; F6 leaves the terminal.
+  // Ctrl+K is the shell's, not the command palette's; Shift+Tab uses normal focus navigation while Tab remains available to the shell.
   await input(page).focus();
   await page.keyboard.press("Control+k");
   await expect.poll(() => terminals.inputs.at(-1)).toBe("\u000b");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.keyboard.press("F6");
+  await page.keyboard.press("Tab");
+  await expect.poll(() => terminals.inputs.at(-1)).toBe("\t");
+  await page.keyboard.press("Shift+Tab");
   await expect(input(page)).not.toBeFocused();
   expect(await page.evaluate(() => document.activeElement?.closest('[data-panel="terminal"]') ?? null)).toBeNull();
 

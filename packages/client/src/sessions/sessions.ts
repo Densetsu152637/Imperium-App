@@ -49,7 +49,7 @@ type EntryBody =
   | { kind: "user"; text: string; attachments?: Attachment[] }
   /** A steering message that joined the running turn; `paused` lists the subagents it paused. */
   | { kind: "steer"; text: string; paused: string[]; attachments?: Attachment[] }
-  | { kind: "assistant"; text: string }
+  | { kind: "assistant"; text: string; interrupted?: boolean }
   /** The model's reasoning, shown collapsed (see thinking.ts). */
   | ThinkingEntry
   | ToolEntry
@@ -335,9 +335,10 @@ function applyToEntries(
   options: SessionOptions = {},
 ): Entry[] {
   const shown = options.modelName ?? ((model: string) => model);
-  // A thinking block still open when its turn ends, fails or pauses, or the next one starts, never got
-  // its `thinking_finished` (the daemon died): it is closed with what its own timestamps say.
-  const entries = ["turn_started", "turn_completed", "turn_failed", "paused"].includes(event.type) ? closeThinking(incoming) : incoming;
+  // A thinking block still open when its turn ends, fails or pauses, when it is steered, or when the
+  // next one starts, never got its `thinking_finished` (the daemon died or the request was interrupted):
+  // it is closed with what its own timestamps say.
+  const entries = ["turn_started", "turn_completed", "turn_failed", "paused", "steered"].includes(event.type) ? closeThinking(incoming) : incoming;
   const next = [...entries];
   const last = next.at(-1);
   switch (event.type) {
@@ -345,6 +346,9 @@ function applyToEntries(
       next.push({ kind: "user", text: event.text, ...(event.attachments?.length ? { attachments: event.attachments } : {}) });
       break;
     case "steered":
+      if (event.interrupted_model && last?.kind === "assistant") {
+        next[next.length - 1] = { ...last, interrupted: true };
+      }
       next.push({
         kind: "steer",
         text: event.text,

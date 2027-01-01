@@ -54,9 +54,6 @@ test("type, save, dirty dot, undo, replace all, live preview, and leaving by key
   await expect(code).toContainText("omega omega");
 
   await code.click();
-  await page.keyboard.press("F6");
-  await expect(code).not.toBeFocused();
-  await code.click();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Tab");
   await expect(code).not.toBeFocused();

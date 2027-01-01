@@ -178,7 +178,7 @@ export const J5: Journey = {
   },
 };
 
-/** J6. Queue two messages while it works, edit one, steer one, remove one. End: the queue is empty and the steer shows in the transcript. */
+/** J6. Queue two messages while it works, edit one, steer one, remove one. End: the queue is empty and the steer shows once in the transcript. */
 export const J6: Journey = {
   id: "J6",
   title: "queue, edit, steer, remove",
@@ -208,12 +208,17 @@ export const J6: Journey = {
     const edited = queue.getByRole("listitem").filter({ hasText: "Also add a regression test" });
     await expect(edited).toBeVisible();
     await edited.getByRole("button", { name: /Steer/ }).click();
+    await expect(queue.getByRole("listitem").filter({ hasText: "Also add a regression test" })).toHaveCount(0);
+    await expect(session.getByText("Steering…", { exact: true })).toBeVisible();
+    await expect(session.getByText("Also add a regression test")).toHaveCount(1);
     await expect(queue.getByRole("listitem")).toHaveCount(1);
     await queue.getByRole("listitem").filter({ hasText: "And update the changelog" }).getByRole("button", { name: "Remove queued message" }).click();
 
     await expect(queue).toHaveCount(0);
+    live.deliverSteering(true);
     await expect(session.getByText("Steered", { exact: true })).toBeVisible();
-    await expect(session.getByText("Also add a regression test")).toBeVisible();
+    await expect(session.getByText("Also add a regression test")).toHaveCount(1);
+    await expect(session.getByText("Interrupted by steering")).toBeVisible();
     expect(live.queue).toEqual([]);
   },
 };
@@ -414,6 +419,16 @@ export const J16: Journey = {
     await panel(page, "Agents").getByRole("list", { name: "Subagents" }).getByRole("button", { name: /Check the lexer/ }).first().click();
     await expect(session.getByRole("navigation", { name: "Breadcrumb" }).getByRole("heading", { name: "Check the lexer" })).toBeVisible();
     await expect(session.getByText("Reading the lexer.")).toBeVisible();
+    const agentSteer = { id: "agent-steer", text: "Check string escapes too", steer: true };
+    live.event({ type: "queue_changed", messages: [agentSteer] }, "t1");
+    await expect(session.getByText("Steering…", { exact: true })).toBeVisible();
+    await expect(session.getByText(agentSteer.text)).toHaveCount(1);
+    await expect(session.getByRole("list", { name: "Queued messages" })).toHaveCount(0);
+    live.event({ type: "queue_changed", messages: [] }, "t1");
+    live.event({ type: "steered", id: agentSteer.id, text: agentSteer.text, paused: [], interrupted_model: true }, "t1");
+    await expect(session.getByText("Steered", { exact: true })).toBeVisible();
+    await expect(session.getByText(agentSteer.text)).toHaveCount(1);
+    await expect(session.getByText("Interrupted by steering")).toBeVisible();
     const subagentMessage = "Look at string escapes too";
     const queue = session.getByRole("button", { name: "Queue", exact: true });
     const normalSend = daemon.handler("session.send");

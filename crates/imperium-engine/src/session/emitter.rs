@@ -615,6 +615,10 @@ pub(super) struct HeldTurn {
     /// The message the turn answers: the daemon holds some messages' turns to limits.
     pub(super) message_id: Option<String>,
     pub(super) messages: Vec<crate::stored::StoredMessage>,
+    /// A streamed assistant reply was interrupted and is waiting for its steering event.
+    /// `None` in older kept-turn files.
+    #[serde(default)]
+    pub(super) interrupted_model: bool,
     /// What the workflow gate knew; `None` in a file of an earlier version.
     #[serde(default)]
     pub(super) gate: Option<crate::agent::GateRecord>,
@@ -630,6 +634,7 @@ struct KeptTurn<'a> {
     message_id: Option<String>,
     messages: Vec<crate::stored::MessageToStore<'a>>,
     gate: crate::agent::GateRecord,
+    interrupted_model: bool,
 }
 
 /// The root's last turn as a restart left it. The default is a new session's: none.
@@ -902,7 +907,7 @@ impl Shared {
         parts: &HashMap<usize, crate::breakdown::Spans>,
         gate: crate::agent::GateRecord,
     ) {
-        if let Err(error) = self.write_kept_turn(Kept::Held, messages, parts, gate, None) {
+        if let Err(error) = self.write_kept_turn(Kept::Held, messages, parts, gate, false, None) {
             let path = kept_turn_path(&self.scopes_dir, Kept::Held);
             tracing::warn!(path = %path.display(), %error, "could not keep the stopped turn");
             // An older copy would repeat work already done.
@@ -936,6 +941,7 @@ impl Shared {
         messages: &[imperium_api::ChatMessage],
         parts: &HashMap<usize, crate::breakdown::Spans>,
         gate: crate::agent::GateRecord,
+        interrupted_model: bool,
     ) {
         let last = {
             let keeping = lock(&self.turn_keeping);
@@ -944,7 +950,14 @@ impl Shared {
             }
             keeping.last
         };
-        match self.write_kept_turn(Kept::Running, messages, parts, gate, last) {
+        match self.write_kept_turn(
+            Kept::Running,
+            messages,
+            parts,
+            gate,
+            interrupted_model,
+            last,
+        ) {
             Ok(written) => lock(&self.turn_keeping).last = Some(written),
             // The copy of an earlier round stays: it is the last good one, and a restart reads in
             // the journal what the turn did after it (`recover::unrecorded_calls`). The next
@@ -981,6 +994,7 @@ impl Shared {
         messages: &[imperium_api::ChatMessage],
         parts: &HashMap<usize, crate::breakdown::Spans>,
         gate: crate::agent::GateRecord,
+        interrupted_model: bool,
         unless: Option<u64>,
     ) -> std::io::Result<u64> {
         use std::hash::{Hash, Hasher};
@@ -988,6 +1002,7 @@ impl Shared {
             message_id: self.controls.turn_message(),
             messages: crate::stored::store(messages, parts),
             gate,
+            interrupted_model,
         };
         let mut bytes = serde_json::to_vec(&turn)?;
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1020,5 +1035,28 @@ pub(super) fn remove_kept_turn_in(scopes_dir: &Path, kept: Kept) {
         && error.kind() != std::io::ErrorKind::NotFound
     {
         tracing::warn!(path = %path.display(), %error, "could not remove the kept turn");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HeldTurn;
+
+    #[test]
+    fn older_kept_turns_default_the_interruption_marker_to_false() {
+        let old: HeldTurn = serde_json::from_value(serde_json::json!({
+            "message_id": null,
+            "messages": [],
+        }))
+        .unwrap();
+        assert!(!old.interrupted_model);
+
+        let interrupted: HeldTurn = serde_json::from_value(serde_json::json!({
+            "message_id": null,
+            "messages": [],
+            "interrupted_model": true,
+        }))
+        .unwrap();
+        assert!(interrupted.interrupted_model);
     }
 }

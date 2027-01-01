@@ -6,7 +6,7 @@ import { RecordingIndicator } from "../../components/RecordingIndicator";
 import { SpeakingAnnouncer } from "../../components/SpeakingAnnouncer";
 import { PoolBadge } from "../../pool/PoolBadge";
 import { RemoteIndicator } from "../../settings/RemoteIndicator";
-import { Cpu, PackageSearch, PanelLeft, PanelRight, Puzzle, Settings } from "lucide-react";
+import { Cpu, Package, PackageSearch, PanelLeft, PanelRight, Puzzle, Settings, Sparkles } from "lucide-react";
 
 import { Badge, COPY } from "@imperium/ui";
 
@@ -55,6 +55,7 @@ function TitlebarTools({ state, startTour }: Pick<TitlebarProps, "state" | "star
   const { settings } = state.settingsModel;
   const { setSettingsRequest, setShowSettings, showSettings, showModelBrowser, setShowModelBrowser, localPageOpen, setModelDialog, openLocalModels } = state.overlays;
   const { showExtensions, setShowExtensions, editingLayout, setEditingLayout } = state.overlays;
+  const { installedModal, setInstalledModal } = state.overlays;
   const account = useAccountButton(
     status.kind === "connected" ? status.client : null,
     (section) => {
@@ -88,6 +89,39 @@ function TitlebarTools({ state, startTour }: Pick<TitlebarProps, "state" | "star
         aria-expanded={localPageOpen}
         label="Local models"
         tooltip="Local models: folders, downloads, the runtime, and each model's settings"
+      />
+      <IconButton
+        icon={Sparkles}
+        onClick={() => {
+          setShowExtensions(false);
+          setInstalledModal("skills");
+        }}
+        aria-haspopup="dialog"
+        aria-expanded={installedModal === "skills"}
+        label="Installed skills"
+        tooltip="Installed skills"
+      />
+      <IconButton
+        icon={Puzzle}
+        onClick={() => {
+          setShowExtensions(false);
+          setInstalledModal("plugins");
+        }}
+        aria-haspopup="dialog"
+        aria-expanded={installedModal === "plugins"}
+        label="Installed plugins"
+        tooltip="Installed plugins"
+      />
+      <IconButton
+        icon={Package}
+        onClick={() => {
+          setShowExtensions(false);
+          setInstalledModal("mods");
+        }}
+        aria-haspopup="dialog"
+        aria-expanded={installedModal === "mods"}
+        label="Installed mods"
+        tooltip="Installed mods"
       />
       <IconButton
         icon={Puzzle}

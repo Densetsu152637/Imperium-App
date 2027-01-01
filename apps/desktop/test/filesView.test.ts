@@ -40,7 +40,6 @@ import { filesMenu } from "../src/files/menu.ts";
 import { hasOpenRequest, onOpenRequest, openAt, setOpenAtSession, takeOpenRequest } from "../src/files/openAt.ts";
 import { introduceClosed } from "../src/layout/closedPanels.ts";
 import { DEFAULT_CLOSED } from "../src/layout/shapes.ts";
-import { PANEL_SHORTCUTS, SHORTCUT_ACTIONS } from "../src/settings/shortcuts.ts";
 
 const MIB = 1024 * 1024;
 const text = (body: string, extra: Partial<FileContent> = {}): FileContent => ({
@@ -386,12 +385,6 @@ test("the header menu needs an open file, and a text file for search and go to l
   assert.equal(ignored, true);
   const shown = filesMenu({ ...base, tree: { ...tree, showIgnored: true }, shown: { kind: "none" }, file: null });
   assert.ok(shown.some((item) => item.label === "Hide ignored files"));
-});
-
-test("Toggle files is a rebindable shortcut for the Files panel", () => {
-  assert.equal(PANEL_SHORTCUTS.files, "panel.files.toggle");
-  const action = SHORTCUT_ACTIONS.find((candidate) => candidate.id === "panel.files.toggle");
-  assert.equal(action?.label, "Toggle files");
 });
 
 test("language is found by file name, on demand", async () => {

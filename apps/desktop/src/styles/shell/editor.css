@@ -36,6 +36,12 @@
   background: var(--surface-hover);
 }
 
+.editing-layout .panel-header .panel-remove {
+  margin-left: auto;
+  cursor: pointer;
+  touch-action: auto;
+}
+
 .editing-layout .panel-body {
   opacity: var(--opacity-disabled);
 }
@@ -271,4 +277,9 @@
   touch-action: none;
   border: 1px solid var(--border);
   border-radius: var(--radius);
+}
+
+.editing-layout .panel-module-chip .panel-remove {
+  margin-left: auto;
+  cursor: pointer;
 }

@@ -12,7 +12,7 @@ import { DEFAULT_SLIDERS, fractionText, slidersInEffect, slidersOf, wantsNativeG
 import { DEFAULT_PALETTES, palettesOf, type DarkPalette, type LightPalette } from "./palettes.ts";
 import { migrateAccent, migratePalettes, REDUCED_QUERIES, resolvedTransparency, SETTINGS_VERSION, windowFrameOf, type Transparency, type WindowFrame } from "./appearance.ts";
 import { getDoc, setDoc, takeLegacy } from "../shared/store.ts";
-import { pttChord, sanitizeOverrides, savedPttKey, type ShortcutOverrides } from "./shortcuts.ts";
+import { APP_SCALE_CHORDS, pttChord, sanitizeOverrides, savedPttKey, type ShortcutOverrides } from "./shortcuts.ts";
 import { migrateTour, type TourState } from "../tour/tourSteps.ts";
 import type { PttKey } from "../sessions/voice.ts";
 import { cell } from "../shared/cell.ts";
@@ -32,6 +32,7 @@ export type Accent =
   | "indigo"
   | "blue"
   | "sky"
+  | "red"
   | "silver";
 /** Days between automatic update checks. */
 export type UpdateInterval = 1 | 7 | 28;
@@ -115,8 +116,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ...DEFAULT_SLIDERS,
   windowFrame: "system",
   uiScale: 1,
-  proseScale: 1,
-  codeScale: 1,
+  proseScale: 0.95,
+  codeScale: 0.95,
   density: "comfortable",
   maxProseCh: 90,
   accent: "white",
@@ -185,13 +186,19 @@ export function loadSettings(): AppSettings {
   // bindings (an action removed, a default another action now holds) is cleaned.
   // A document from before the palettes has none and gets the default; one naming a colour
   // this version does not have (a downgrade) falls back to the default too.
-  return { ...merged, ...palettesOf(merged), ...slidersOf(merged), windowFrame: windowFrameOf(merged.windowFrame), shortcuts: sanitizeOverrides(saved.shortcuts, reservedChords(merged)) };
+  const shortcuts = sanitizeOverrides(saved.shortcuts, reservedChords(merged));
+  const shortcutsChanged = JSON.stringify(saved.shortcuts ?? {}) !== JSON.stringify(shortcuts);
+  const pushToTalkChanged = saved.pushToTalkKey !== undefined && saved.pushToTalkKey !== merged.pushToTalkKey;
+  if (shortcutsChanged || pushToTalkChanged) {
+    setDoc("settings", { ...saved, pushToTalkKey: merged.pushToTalkKey, shortcuts, version: VERSION });
+  }
+  return { ...merged, ...palettesOf(merged), ...slidersOf(merged), windowFrame: windowFrameOf(merged.windowFrame), shortcuts };
 }
 
-/** The chords no action may take besides the fixed ones: the push-to-talk key. */
+/** The chords no rebindable shortcut may take: app scale keys and the push-to-talk key. */
 export const reservedChords = (settings: Pick<AppSettings, "pushToTalkKey">): string[] => {
   const chord = pttChord(settings.pushToTalkKey);
-  return chord ? [chord] : [];
+  return [...APP_SCALE_CHORDS, ...(chord ? [chord] : [])];
 };
 
 export function saveSettings(settings: AppSettings): void {
@@ -245,6 +252,7 @@ export const ACCENTS: Record<Accent, { label: string; base: string }> = {
   blue: { label: "Blue", base: "#3d8fe0" },
   sky: { label: "Sky", base: "#38bdf8" },
   silver: { label: "Silver", base: "#b9b3a7" },
+  red: { label: "Red", base: "#c62836" },
 };
 
 const PROSE_FONTS: Record<ProseFont, string> = {

@@ -19,6 +19,7 @@
 :root[data-dark="violet"] { --boot-bg: #0a0514; }
 :root[data-dark="indigo"] { --boot-bg: #070616; }
 :root[data-dark="sky"] { --boot-bg: #040b11; }
+:root[data-dark="red"] { --boot-bg: #100708; }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) { --boot-bg: #e7f0fc; --boot-accent: #00304a; color-scheme: light; }
   :root:not([data-theme])[data-light="white"] { --boot-bg: #efefef; --boot-accent: #2c2c2c; }
@@ -34,6 +35,7 @@
   :root:not([data-theme])[data-light="violet"] { --boot-bg: #f1edfa; --boot-accent: #2a1a66; }
   :root:not([data-theme])[data-light="indigo"] { --boot-bg: #edeefc; --boot-accent: #0c2369; }
   :root:not([data-theme])[data-light="sky"] { --boot-bg: #ebf4fb; --boot-accent: #00323e; }
+  :root:not([data-theme])[data-light="red"] { --boot-bg: #faeded; --boot-accent: #570d16; }
 }
 :root[data-theme="light"] { --boot-bg: #e7f0fc; --boot-accent: #00304a; color-scheme: light; }
 :root[data-theme="light"][data-light="white"] { --boot-bg: #efefef; --boot-accent: #2c2c2c; }
@@ -49,6 +51,7 @@
 :root[data-theme="light"][data-light="violet"] { --boot-bg: #f1edfa; --boot-accent: #2a1a66; }
 :root[data-theme="light"][data-light="indigo"] { --boot-bg: #edeefc; --boot-accent: #0c2369; }
 :root[data-theme="light"][data-light="sky"] { --boot-bg: #ebf4fb; --boot-accent: #00323e; }
+:root[data-theme="light"][data-light="red"] { --boot-bg: #faeded; --boot-accent: #570d16; }
 html { background: var(--boot-bg); }
 body { margin: 0; }
 #boot { position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: center; background: var(--boot-bg); transition: opacity 180ms ease-out; }
