@@ -200,13 +200,26 @@ pub(super) fn answered(messages: &[ChatMessage]) -> bool {
 /// Whether a steering event already consumed a kept turn's interruption marker. The kept
 /// conversation can be one write behind the journal if the daemon stopped just after the event.
 pub(super) fn steered_after(history: &[AgentEvent], since: Option<usize>) -> bool {
+    !steered_events_after(history, since).is_empty()
+}
+
+/// Root steering events not represented by the kept conversation copy, in journal order.
+pub(super) fn steered_events_after(
+    history: &[AgentEvent],
+    since: Option<usize>,
+) -> Vec<SessionEvent> {
+    let Some(since) = since else {
+        return Vec::new();
+    };
     history
-        .get(since.unwrap_or(0)..)
+        .get(since..)
         .unwrap_or_default()
         .iter()
-        .rev()
         .filter(|event| event.agent_id == ROOT_AGENT)
-        .any(|event| matches!(event.event, SessionEvent::Steered { .. }))
+        .filter_map(|event| match &event.event {
+            steered @ SessionEvent::Steered { .. } => Some(steered.clone()),
+            _ => None,
+        })
 }
 
 /// Whether the running turn's saved interruption still needs a Steered event. A restart can
@@ -472,6 +485,7 @@ mod tests {
                 paused: Vec::new(),
                 attachments: Vec::new(),
                 interrupted_model: None,
+                user_typed: None,
             }),
             by("root", SessionEvent::TextDelta { text: "partial".into() }),
         ];
@@ -490,9 +504,25 @@ mod tests {
                 paused: Vec::new(),
                 attachments: Vec::new(),
                 interrupted_model: Some(true),
+                user_typed: Some(true),
+            }),
+            by("root", SessionEvent::Steered {
+                id: "q2".into(),
+                text: "also check this".into(),
+                paused: Vec::new(),
+                attachments: Vec::new(),
+                interrupted_model: None,
+                user_typed: None,
             }),
         ];
         assert!(!pending_interrupted_model(true, Some(history.len()), &delivered));
+        let replayed = steered_events_after(&delivered, Some(history.len()));
+        assert!(matches!(&replayed[..], [
+            SessionEvent::Steered { id, interrupted_model: Some(true), .. },
+            SessionEvent::Steered { id: second, interrupted_model: None, .. }
+        ] if id == "q1" && second == "q2"));
+        assert!(steered_events_after(&delivered, Some(delivered.len())).is_empty());
+        assert!(steered_events_after(&delivered, None).is_empty());
 
         let completed = [
             by("root", turn_started()),

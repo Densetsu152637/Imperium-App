@@ -783,6 +783,7 @@ async fn a_queued_message_steers_in_place_and_the_rest_keep_their_order() {
             paused: Vec::new(),
             attachments: Vec::new(),
             interrupted_model: None,
+            user_typed: Some(true),
         }]
     );
     assert!(started_texts(&turn).is_empty());
@@ -822,6 +823,7 @@ async fn steering_keeps_already_streamed_text_once_before_the_new_instruction() 
         SessionEvent::Steered {
             id,
             interrupted_model: Some(true),
+            user_typed: Some(true),
             ..
         } if id == steer_id
     )));

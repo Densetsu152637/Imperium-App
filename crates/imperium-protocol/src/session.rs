@@ -725,6 +725,11 @@ wire_float!(
             #[serde(default, skip_serializing_if = "Option::is_none")]
             #[ts(optional)]
             interrupted_model: Option<bool>,
+            /// Whether the user typed this message (rather than the app or another agent).
+            /// Missing in older events, which recovery treats conservatively as app-authored.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            user_typed: Option<bool>,
         },
         /// The daemon offers to download a local model better suited to what the session needs.
         /// Nothing is downloaded unless the user accepts with `session.suggestion_respond`.
@@ -1562,7 +1567,11 @@ mod tests {
             "type": "steered", "id": "q1", "text": "continue", "paused": []
         }))
         .unwrap();
-        assert!(matches!(old, SessionEvent::Steered { interrupted_model: None, .. }));
+        assert!(matches!(old, SessionEvent::Steered {
+            interrupted_model: None,
+            user_typed: None,
+            ..
+        }));
 
         let interrupted = SessionEvent::Steered {
             id: "q2".into(),
@@ -1570,9 +1579,11 @@ mod tests {
             paused: Vec::new(),
             attachments: Vec::new(),
             interrupted_model: Some(true),
+            user_typed: Some(true),
         };
         let wire = serde_json::to_value(&interrupted).unwrap();
         assert_eq!(wire["interrupted_model"], true);
+        assert_eq!(wire["user_typed"], true);
         assert_eq!(serde_json::from_value::<SessionEvent>(wire).unwrap(), interrupted);
     }
 

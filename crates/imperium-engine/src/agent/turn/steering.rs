@@ -49,6 +49,7 @@ impl Agent {
                 paused: listed,
                 attachments: message.attachments,
                 interrupted_model: (index == 0 && interrupted_model).then_some(true),
+                user_typed: Some(message.user_typed),
             });
             let mut parts = Vec::new();
             if !rendered.text.is_empty() {
