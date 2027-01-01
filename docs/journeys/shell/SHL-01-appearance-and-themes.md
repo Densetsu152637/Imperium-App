@@ -2,7 +2,7 @@
 
 Persona: user personalising the look; one user with low vision and one on a bright-desktop laptop.
 Goal: change every Appearance setting, see each applied live, keep readable contrast, and make the window solid when needed.
-Entry state: defaults (System theme, Blue background, White accent, transparency System, window 10%, glass 80%, scales 100%, line 90 ch, Comfortable, Sans-serif, motion on).
+Entry state: defaults (System theme, Blue background, White accent, transparency System, window 10%, glass 80%, Interface scale 100%, Message text 95%, Code text 95%, line 90 ch, Comfortable, Sans-serif, motion on).
 Preconditions: F-DEV; a session with text, code and a table open behind Settings (use the browser preview or the app); a busy or bright desktop wallpaper for window transparency.
 Replaces: none.
 
@@ -56,6 +56,7 @@ Variants
 
 What changed
 
+- 2027-01-01 SESSION-TEXT: default Message text and Code text move from 100% to 95% in one step; Interface scale remains 100%, and saved custom sizes still apply. Reset returns each reading slider to 95%; walk not yet done.
 - 2026-12-28 UX1/COL: steps 3 and 4: one background of 14 colours for both themes replaces the dark and light palettes; Accent offers the same colours; blue is the default. A saved pair of palettes moves to one colour (not yet walked).
 - 2026-12-28 UIX/9: new step 13, "Window frame" (not yet walked); Reset is step 14.
 - 2026-12-28 UIX/9 repair: with Imperium's frame the window buttons stay usable while a dialog or the tour is open; macOS keeps the traffic lights' room in a narrow window (not yet walked).

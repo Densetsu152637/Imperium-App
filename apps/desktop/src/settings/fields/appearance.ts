@@ -77,14 +77,14 @@ export const APPEARANCE_FIELDS: Field[] = [
     key: "proseScale",
     section: "appearance",
     label: "Message text",
-    description: "The size of conversation text.",
+    description: "The size of conversation text. Starts at 95%; adjust it to suit your reading comfort.",
     control: { type: "slider", min: 0.5, max: 3, step: 0.05, format: percent },
   },
   {
     key: "codeScale",
     section: "appearance",
     label: "Code text",
-    description: "The size of code blocks and tool output.",
+    description: "The size of code blocks and tool output. Starts at 95%; adjust it to suit your reading comfort.",
     control: { type: "slider", min: 0.5, max: 3, step: 0.05, format: percent },
   },
   {

@@ -2,11 +2,28 @@
 // moves of the old default accent and the old palette pair. Run with `pnpm test` (node's test runner).
 
 import assert from "node:assert/strict";
+import { register } from "node:module";
 import { test } from "node:test";
 
+register(
+  `data:text/javascript,${encodeURIComponent(`export async function resolve(specifier, context, next) {
+    try { return await next(specifier, context); } catch (error) {
+      if (!specifier.startsWith(".")) throw error;
+      for (const end of [".ts", ".tsx", "/index.ts"]) { try { return await next(specifier + end, context); } catch {} }
+      throw error;
+    }
+  }`)}`,
+);
 import { migrateAccent, migratePalettes, resolvedTransparency, SETTINGS_VERSION } from "../src/settings/appearance.ts";
+const { DEFAULT_SETTINGS } = await import("../src/settings/settings.ts");
 
 const system = (...on: string[]) => (query: string) => on.includes(query);
+
+test("fresh reading defaults use 95 percent without changing the application-wide scale", () => {
+  assert.equal(DEFAULT_SETTINGS.uiScale, 1);
+  assert.equal(DEFAULT_SETTINGS.proseScale, 0.95);
+  assert.equal(DEFAULT_SETTINGS.codeScale, 0.95);
+});
 
 test("glass and reduced are what was chosen; system follows the operating system", () => {
   assert.equal(resolvedTransparency("glass", system()), "glass");
