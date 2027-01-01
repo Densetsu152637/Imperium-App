@@ -5,7 +5,7 @@
 
 import type { Locator, Page } from "@playwright/test";
 
-import { expect, SETTINGS, test } from "./fixtures.ts";
+import { expect, LAYOUT, SETTINGS, test } from "./fixtures.ts";
 import { openApp } from "./journeys/journey.ts";
 import { matrixFolder, SIZES } from "./matrix.ts";
 
@@ -139,3 +139,64 @@ for (const end of ENDS) {
     }
   });
 }
+
+test.describe("app-wide interface scale keys", () => {
+  test.use({ store: { settings: { ...SETTINGS, uiScale: 1 } } });
+
+  for (const width of [390, 560, 900, 1440]) {
+    test(`grow, shrink, reset, and preserve layout at ${width}px`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 800 });
+      await openApp(page);
+      const scale = () => page.locator("html").evaluate((root) => root.style.getPropertyValue("--ui-scale"));
+      const banner = page.getByRole("banner");
+      await expect(banner).toBeVisible();
+      await expect(banner.getByRole("button", { name: "Settings" })).toBeVisible();
+      await expect.poll(scale).toBe("1");
+
+      await page.keyboard.press("Control+Shift+Equal");
+      await expect.poll(scale).toBe("1.05");
+      await page.keyboard.press("Control+Minus");
+      await expect.poll(scale).toBe("1");
+      await page.keyboard.press("Control+Shift+Equal");
+      await page.keyboard.press("Control+Shift+Equal");
+      await expect.poll(scale).toBe("1.1");
+      const folder = matrixFolder(testInfo, `PANELS-RESIZE-${width}`);
+      await expectFits(page, page.locator("body"), `${folder}/main-${width}x800-scale-110`);
+
+      await page.reload();
+      await expect(page.getByRole("banner")).toBeVisible();
+      await expect.poll(scale).toBe("1.1");
+      await page.keyboard.press("Control+0");
+      await expect.poll(scale).toBe("1");
+    });
+  }
+});
+
+test.describe("interface scale follows a detached panel", () => {
+  test.use({ tauri: false, store: { layout: LAYOUT, settings: { ...SETTINGS, uiScale: 1 } } });
+
+  test("a detached window updates the main window and reset is shared", async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 800 });
+    await openApp(page);
+    const mainScale = () => page.locator("html").evaluate((root) => root.style.getPropertyValue("--ui-scale"));
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    await palette.getByRole("combobox", { name: "Search commands" }).fill("Detach Projects");
+    const detach = palette.getByRole("option").filter({ hasText: "Detach Projects" });
+    await expect(detach).toBeVisible();
+    const popupPromise = page.waitForEvent("popup");
+    await detach.click();
+    const popup = await popupPromise;
+    const projects = popup.getByRole("region", { name: "Projects" });
+    await expect(projects).toBeVisible();
+    const detachedScale = () => popup.locator("html").evaluate((root) => root.style.getPropertyValue("--ui-scale"));
+    await expect.poll(detachedScale).toBe("1");
+
+    await popup.keyboard.press("Control+Shift+Equal");
+    await expect.poll(detachedScale).toBe("1.05");
+    await expect.poll(mainScale).toBe("1.05");
+    await page.keyboard.press("Control+0");
+    await expect.poll(detachedScale).toBe("1");
+    await expect.poll(mainScale).toBe("1");
+  });
+});

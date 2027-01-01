@@ -24,8 +24,6 @@ import { LoadingState } from "../components/LoadingState";
 import { attachedUrl } from "../daemon/userCall.ts";
 import { fileCaller } from "../files/caller.ts";
 import { openAt } from "../files/openAt.ts";
-import { useSettings } from "../settings/settings";
-import { bindingFor } from "../settings/shortcuts.ts";
 import { openExternal } from "../shared/openExternal.ts";
 import {
   attachTerminal,
@@ -265,10 +263,9 @@ function TerminalView(props: ViewProps) {
   const [note, setNote] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [dialog, confirm] = useConfirm();
-  const shortcuts = useSettings().shortcuts;
   // The screen lives as long as the terminal and the attempt; it reads what changes from here.
-  const latest = useRef({ ...props, confirm, shortcuts });
-  latest.current = { ...props, confirm, shortcuts };
+  const latest = useRef({ ...props, confirm });
+  latest.current = { ...props, confirm };
 
   useScreen(host, latest, attempt, {
     trouble: setTrouble,
@@ -310,7 +307,7 @@ type Says = {
   again: () => void;
 };
 
-type Latest = RefObject<ViewProps & { confirm: ReturnType<typeof useConfirm>[1]; shortcuts: ReturnType<typeof useSettings>["shortcuts"] }>;
+type Latest = RefObject<ViewProps & { confirm: ReturnType<typeof useConfirm>[1] }>;
 
 /** The theme and font of the emulator, read from the app's tokens through `probe`. */
 function fromTokens(probe: HTMLElement): { theme: ITheme; fontFamily: string; fontSize: number } {
@@ -398,17 +395,6 @@ async function followLink(latest: Latest, says: Says, address: string, visible: 
   await openExternal(verdict.address).catch((failure: unknown) => says.note(`Link not opened. ${String(failure)}`));
 }
 
-/** Moves the keyboard from the terminal to the first control after its panel. */
-function leaveTerminal(host: HTMLElement): boolean {
-  const panel = host.closest("[data-panel]") ?? host;
-  const reachable = [...document.querySelectorAll<HTMLElement>('button, [href], input, textarea, [tabindex]:not([tabindex="-1"])')].filter(
-    (element) => !panel.contains(element) && !element.matches(":disabled") && element.getClientRects().length > 0,
-  );
-  const next = reachable.find((element) => panel.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) ?? reachable[0];
-  next?.focus();
-  return next !== undefined;
-}
-
 /** Runs the emulator in `host` for one terminal and one attempt, and detaches when it goes. */
 function useScreen(host: RefObject<HTMLDivElement | null>, latest: Latest, attempt: number, says: Says): void {
   const spoken = useRef(says);
@@ -462,14 +448,14 @@ function useScreen(host: RefObject<HTMLDivElement | null>, latest: Latest, attem
     xterm.onTitleChange((title) => latest.current?.onTitle(terminalId, cleanTitle(title)));
     xterm.onBell(() => latest.current?.onBell(terminalId));
     xterm.attachCustomKeyEventHandler((event) => {
-      const action = keyAction(event, bindingFor(latest.current?.shortcuts, "terminal.leave"), mac);
+      // Shift+Tab uses ordinary document focus navigation; Tab remains shell completion input.
+      if (event.key === "Tab" && event.shiftKey) return false;
+      const action = keyAction(event, mac);
       if (action === "shell") return true;
       // A paste is left to the platform, which raises the `paste` event handled below.
       if (action === "paste" || event.type !== "keydown") return false;
       event.preventDefault();
-      if (action === "leave") {
-        if (!leaveTerminal(element)) xterm.blur();
-      } else if (xterm.hasSelection()) {
+      if (xterm.hasSelection()) {
         // With nothing selected the clipboard is left as it is.
         void navigator.clipboard.writeText(xterm.getSelection());
       }

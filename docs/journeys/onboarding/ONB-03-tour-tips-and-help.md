@@ -46,3 +46,4 @@ What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: tour copy: approvals "appear in an Approvals panel while a request waits (Ctrl+Shift+A goes to it)"; memory points to the environment window (F-16). The composer tip names Settings -> General (S-16) and waits for a connection (F-13).
+- 2027-01-01 PANELS-RESIZE: panel shortcuts were removed, so open Approvals with Ctrl+K and search "Go to approvals". Walk not yet done.

@@ -1,11 +1,11 @@
 // The one input sender (terminal panes, D10): no other file names the command that types into a
 // shell (test/terminalSender.test.ts scans the sources). Bytes come only from xterm.js' `onData`
 // and `onBinary`: the user's keys and pastes, and the emulator's own answers to the shell's queries.
-// It also says which keys do not go to the shell: copy, paste and Leave terminal.
+// It also says which keys do not go to the shell: copy and paste.
 
 import { invoke } from "@tauri-apps/api/core";
 
-import { matchesChord, type KeyLike } from "../settings/shortcuts.ts";
+import type { KeyLike } from "../settings/shortcuts.ts";
 import { ask, type Invoke, type Result } from "./attach.ts";
 
 /** The most bytes one call carries (the relay takes 64 KiB). */
@@ -39,11 +39,10 @@ export function createSender(url: string, terminalId: string, call: Invoke = inv
   };
 }
 
-export type KeyAction = "leave" | "copy" | "paste" | "shell";
+export type KeyAction = "copy" | "paste" | "shell";
 
-/** What a key pressed in the terminal does: everything goes to the shell but these three. */
-export function keyAction(event: KeyLike, leave: string, mac: boolean): KeyAction {
-  if (matchesChord(event, leave)) return "leave";
+/** What a key pressed in the terminal does: everything goes to the shell but copy and paste. */
+export function keyAction(event: KeyLike, mac: boolean): KeyAction {
   const chord = mac ? event.metaKey && !event.ctrlKey && !event.shiftKey : event.ctrlKey && event.shiftKey && !event.metaKey;
   if (!chord || event.altKey) return "shell";
   const key = event.key.toLowerCase();

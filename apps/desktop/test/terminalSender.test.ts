@@ -59,7 +59,7 @@ test("a refused call is a value, and later input is still sent", async () => {
   assert.deepEqual(await sender.text("b"), { ok: true, value: null });
 });
 
-test("every key goes to the shell but copy, paste and leave", () => {
+test("every key goes to the shell but copy and paste", () => {
   const key = (name: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => ({
     key: name,
     ctrlKey: false,
@@ -68,14 +68,14 @@ test("every key goes to the shell but copy, paste and leave", () => {
     shiftKey: false,
     ...mods,
   });
-  assert.equal(keyAction(key("F6"), "F6", false), "leave");
-  assert.equal(keyAction(key("k", { ctrlKey: true }), "F6", false), "shell");
-  assert.equal(keyAction(key("c", { ctrlKey: true }), "F6", false), "shell");
-  assert.equal(keyAction(key("C", { ctrlKey: true, shiftKey: true }), "F6", false), "copy");
-  assert.equal(keyAction(key("V", { ctrlKey: true, shiftKey: true }), "F6", false), "paste");
-  assert.equal(keyAction(key("c", { metaKey: true }), "F6", true), "copy");
-  assert.equal(keyAction(key("v", { metaKey: true }), "F6", true), "paste");
-  assert.equal(keyAction(key("c", { ctrlKey: true }), "F6", true), "shell");
+  assert.equal(keyAction(key("F6"), false), "shell");
+  assert.equal(keyAction(key("k", { ctrlKey: true }), false), "shell");
+  assert.equal(keyAction(key("c", { ctrlKey: true }), false), "shell");
+  assert.equal(keyAction(key("C", { ctrlKey: true, shiftKey: true }), false), "copy");
+  assert.equal(keyAction(key("V", { ctrlKey: true, shiftKey: true }), false), "paste");
+  assert.equal(keyAction(key("c", { metaKey: true }), true), "copy");
+  assert.equal(keyAction(key("v", { metaKey: true }), true), "paste");
+  assert.equal(keyAction(key("c", { ctrlKey: true }), true), "shell");
 });
 
 test("output that arrives before the replay is written once, after it", () => {

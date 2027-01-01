@@ -19,8 +19,9 @@ register(
 const { paneOf, SECTION_ICONS, SECTION_PANES, PREFIX_PANES, SETTINGS_PAGES, SETTINGS_SECTIONS, settingsPages } = await import("../src/settings/sections.ts");
 const { FIELDS } = await import("../src/settings/fields.ts");
 const { installedPanes, runtimeShown, RUNTIMES } = await import("../src/settings/runtimesPresent.ts");
-const { DEFAULT_SETTINGS, loadSettings } = await import("../src/settings/settings.ts");
-const { setDoc } = await import("../src/shared/store.ts");
+const { DEFAULT_SETTINGS, loadSettings, reservedChords } = await import("../src/settings/settings.ts");
+const { APP_SCALE_CHORDS, normalizeChord } = await import("../src/settings/shortcuts.ts");
+const { getDoc, setDoc } = await import("../src/shared/store.ts");
 
 test("the sidebar has these groups and entries, in this order, and no group over nine", () => {
   const groups = new Map<string, string[]>();
@@ -113,4 +114,19 @@ test("the transcript view defaults to normal, also for a value this version does
   assert.equal(loadSettings().transcriptView, "normal");
   setDoc("settings", { transcriptView: "verbose" });
   assert.equal(loadSettings().transcriptView, "verbose");
+});
+
+test("app scale keys are reserved and old shortcut or push-to-talk collisions reset on load", () => {
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { setTimeout: () => 0, clearTimeout: () => undefined } });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined } });
+  const reserved = reservedChords(DEFAULT_SETTINGS);
+  for (const chord of APP_SCALE_CHORDS) {
+    assert.ok(reserved.some((candidate) => normalizeChord(candidate) === normalizeChord(chord)), chord);
+    setDoc("settings", { shortcuts: { "editor.save": chord } });
+    assert.equal(loadSettings().shortcuts["editor.save"], undefined, chord);
+    assert.deepEqual(getDoc<{ shortcuts: Record<string, string> }>("settings")?.shortcuts, {}, chord);
+  }
+  setDoc("settings", { pushToTalkKey: "Ctrl+0" });
+  assert.equal(loadSettings().pushToTalkKey, DEFAULT_SETTINGS.pushToTalkKey);
+  assert.equal(getDoc<{ pushToTalkKey: string }>("settings")?.pushToTalkKey, DEFAULT_SETTINGS.pushToTalkKey);
 });

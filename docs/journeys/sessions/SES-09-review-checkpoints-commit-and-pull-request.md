@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open Review | Panel "Review" (Ctrl+Shift+D) | Header "Since" select with "the session's start" and checkpoints (aria "Review changes since this checkpoint"), "Refresh the review" button, menu "Rewind to a checkpoint" (hidden while the agent is busy); list "Changed files" |
+| 1 | Open Review | Panel "Review" | Header "Since" select with "the session's start" and checkpoints (aria "Review changes since this checkpoint"), "Refresh the review" button, menu "Rewind to a checkpoint" (hidden while the agent is busy); list "Changed files" |
 | 2 | Read a diff | Expand a file | Hunks with headers; each hunk and file has "Accept <what>" and "Reject <what>" buttons; a binary or large file shows "Binary or large file - Accept or reject it whole." |
 | 3 | Reject a hunk | Click "Reject hunk ..." | Hunk is reverted in the working tree; list refreshes |
 | 4 | Rewind | Menu "Rewind to a checkpoint" -> pick one | Confirmation, then files and conversation return to that checkpoint; a notice states what was restored |
@@ -49,6 +49,7 @@ Variants
 
 What changed
 
+- 2027-01-01 PANELS-RESIZE: step 1 no longer lists a Review panel shortcut. Walk not yet done.
 - 2026-12-29. Step 5 checks Git coauthors after review commits. Walk pending.
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.

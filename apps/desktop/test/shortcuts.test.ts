@@ -5,11 +5,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  PANEL_SHORTCUTS,
+  APP_SCALE_CHORDS,
   SHORTCUT_ACTIONS,
+  appScaleStep,
   bindingFor,
   chordFromEvent,
   chordProblem,
+  choosePttKey,
   conflictsIn,
   findConflict,
   formatChord,
@@ -18,6 +20,7 @@ import {
   parseChord,
   sanitizeOverrides,
   shortcutHolding,
+  stepUiScale,
   triggers,
   withBinding,
   withoutBinding,
@@ -174,42 +177,10 @@ test("shortcuts are written for the platform", () => {
   assert.equal(formatChord("Mod+Alt+K", true), "⌘⌥K");
 });
 
-test("session switching and panel toggles are rebindable actions with their own defaults", () => {
+test("session switching keeps its rebindable actions", () => {
   assert.equal(triggers(key("PageDown", { ctrlKey: true }), {}, "session.next"), true);
   assert.equal(triggers(key("PageUp", { metaKey: true }), {}, "session.previous"), true);
   assert.equal(triggers(key("PageDown"), {}, "session.next"), false, "a bare PageDown scrolls");
-  assert.equal(triggers(key("e", { ctrlKey: true, shiftKey: true }), {}, "panel.projects.toggle"), true);
-  assert.equal(triggers(key("e", { ctrlKey: true }), {}, "panel.projects.toggle"), false);
-  // Every panel shortcut names a registered action, and each action serves one panel.
-  const ids = new Set(SHORTCUT_ACTIONS.map((action) => action.id));
-  for (const action of Object.values(PANEL_SHORTCUTS)) assert.ok(ids.has(action), action);
-  assert.equal(new Set(Object.values(PANEL_SHORTCUTS)).size, Object.keys(PANEL_SHORTCUTS).length);
-  // A new binding for one is saved, and one that takes another action's default is refused.
-  assert.deepEqual(sanitizeOverrides({ "panel.usage.toggle": "mod+alt+u" }), { "panel.usage.toggle": "Mod+Alt+U" });
-  assert.deepEqual(sanitizeOverrides({ "panel.usage.toggle": "Mod+PageDown" }), {});
-  assert.equal(findConflict({}, "panel.models.toggle", "Mod+Shift+U")?.with, "panel.usage.toggle");
-});
-
-const BROWSER_CHORDS = ["Mod+Shift+T", "Mod+Shift+N", "Mod+Shift+W", "Mod+Shift+Q", "Mod+Shift+J", "Mod+Shift+I", "Mod+Shift+C", "Mod+Shift+P", "Mod+Shift+V", "Mod+Shift+R", "Mod+Shift+Delete"];
-
-test("every built-in panel has a shortcut, and Approvals' goes to it rather than hiding it", async () => {
-  const { PANELS } = await import("../src/app/panelCatalog.ts");
-  for (const panel of PANELS) assert.ok(PANEL_SHORTCUTS[panel.id], `${panel.id} has no shortcut`);
-  assert.equal(PANEL_SHORTCUTS.approvals, "panel.approvals.focus");
-  assert.equal(triggers(key("a", { ctrlKey: true, shiftKey: true }), {}, "panel.approvals.focus"), true);
-  assert.equal(triggers(key("a", { metaKey: true, shiftKey: true }), {}, "panel.approvals.focus"), true);
-  // The scheme stays one family: Mod+Shift and a letter, none clashing with another or a reserved chord.
-  for (const action of Object.values(PANEL_SHORTCUTS)) {
-    const chord = bindingFor({}, action);
-    // The one exception: Ctrl+Backquote is what opens a terminal in editors, so the terminal panes
-    // plan gives Toggle terminal that chord.
-    if (action === "panel.terminal.toggle") assert.equal(chord, "Mod+`");
-    else assert.match(chord, /^Mod\+Shift\+[A-Z]$/, action);
-    assert.equal(findConflict({}, action, chord), null, action);
-    // Not a chord browsers keep for themselves (new or reopened tab or window, private window,
-    // developer tools) or a text box's paste-as-plain-text, so it also works in a browser preview.
-    assert.ok(!BROWSER_CHORDS.includes(chord), `${action} uses ${chord}, which browsers reserve`);
-  }
 });
 
 test("Ctrl+O steps the session's output level, and can be rebound", () => {
@@ -217,4 +188,40 @@ test("Ctrl+O steps the session's output level, and can be rebound", () => {
   assert.equal(triggers(key("o", { ctrlKey: true }), {}, "transcript.cycle"), true);
   assert.equal(triggers(key("o", { ctrlKey: true }), { "transcript.cycle": "Mod+Shift+O" }, "transcript.cycle"), false);
   assert.ok(SHORTCUT_ACTIONS.some((action) => action.id === "transcript.cycle" && action.label === "Session output level"));
+});
+
+test("panel, pane and window actions have no registered or stored shortcuts", () => {
+  assert.equal(SHORTCUT_ACTIONS.some((action) => action.id.startsWith("panel.") || action.id === "terminal.leave"), false);
+  assert.equal("panel.files.toggle" in sanitizeOverrides({ "panel.files.toggle": "Mod+Shift+F" }), false);
+  assert.equal(SHORTCUT_ACTIONS.some((action) => action.id === "transcript.cycle"), true);
+  assert.equal(SHORTCUT_ACTIONS.some((action) => action.id === "session.stop"), true);
+  assert.equal(SHORTCUT_ACTIONS.some((action) => action.id === "editor.save"), true);
+  assert.equal(triggers(key("o", { ctrlKey: true }), {}, "transcript.cycle"), true);
+});
+
+test("app scale keys use the platform modifier and step within the Appearance slider range", () => {
+  assert.equal(appScaleStep(key("+", { ctrlKey: true, shiftKey: true })), 1);
+  assert.equal(appScaleStep(key("=", { metaKey: true, shiftKey: true })), 1);
+  assert.equal(appScaleStep(key("Add", { ctrlKey: true })), 1);
+  assert.equal(appScaleStep(key("Add", { ctrlKey: true, shiftKey: true })), 1);
+  assert.equal(appScaleStep(key("-", { ctrlKey: true })), -1);
+  assert.equal(appScaleStep(key("-", { ctrlKey: true, shiftKey: true })), -1);
+  assert.equal(appScaleStep(key("_", { ctrlKey: true, shiftKey: true })), -1);
+  assert.equal(appScaleStep(key("Subtract", { ctrlKey: true })), -1);
+  assert.equal(appScaleStep(key("0", { metaKey: true })), 0);
+  assert.equal(appScaleStep(key("0", { ctrlKey: true, shiftKey: true })), 0);
+  assert.equal(appScaleStep(key("-", { ctrlKey: true, altKey: true })), null);
+  assert.equal(appScaleStep(key("o", { ctrlKey: true })), null);
+  assert.equal(stepUiScale(1, 1), 1.05);
+  assert.equal(stepUiScale(0.5, -1), 0.5);
+  assert.equal(stepUiScale(3, 1), 3);
+  assert.equal(stepUiScale(2.4, 0), 1);
+});
+
+test("shortcut rebinding and push-to-talk refuse every app scale spelling", () => {
+  for (const chord of APP_SCALE_CHORDS) {
+    assert.equal(findConflict({}, "editor.save", chord, APP_SCALE_CHORDS)?.label, "resizing the app", chord);
+    assert.deepEqual(sanitizeOverrides({ "editor.save": chord }, APP_SCALE_CHORDS), {}, chord);
+  }
+  assert.deepEqual(choosePttKey({}, "Mod+0"), { ok: false, error: "Ctrl+0 is already used for resizing the app." });
 });

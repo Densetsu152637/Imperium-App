@@ -9,10 +9,10 @@ import { onOpenRequest, setOpenAtSession } from "../../files/openAt.ts";
 import { modCommandEntries } from "../../mods/modCommands";
 import { approvalCounts } from "../../sessions/approvals";
 import { modEnabled, type AppSettings } from "../../settings/settings";
-import { isCapturing, PANEL_SHORTCUTS, triggers, type ShortcutId } from "../../settings/shortcuts";
+import { appScaleStep, isCapturing, stepUiScale, triggers, type ShortcutId } from "../../settings/shortcuts";
 import { useSpeech } from "../../sessions/useSpeech";
 import { anyModalOpen } from "../../tour/tourSteps";
-import { goToApprovals, openPanel, toggleShortcutPanel, useDetachedWindows } from "../layout/panelWindows";
+import { goToApprovals, openPanel, useDetachedWindows } from "../layout/panelWindows";
 import { appCommandContext, cycleSession, type CommandCtx } from "./appCommandContext";
 
 /** What the wiring takes: the command context without the handler it makes itself. */
@@ -58,7 +58,7 @@ function useWorkspaceShortcuts(isDetached: boolean, shortcuts: AppSettings["shor
   shortcutRun.current = run;
   useEffect(() => {
     if (isDetached) return;
-    const actions: ShortcutId[] = ["session.next", "session.previous", ...Object.values(PANEL_SHORTCUTS)];
+    const actions: ShortcutId[] = ["session.next", "session.previous"];
     const onKey = (event: KeyboardEvent) => {
       if (event.repeat || isCapturing() || event.defaultPrevented || anyModalOpen()) return;
       const id = actions.find((action) => triggers(event, shortcuts, action));
@@ -71,31 +71,36 @@ function useWorkspaceShortcuts(isDetached: boolean, shortcuts: AppSettings["shor
   }, [isDetached, shortcuts]);
 }
 
-/** What the Approvals shortcut says when nothing is waiting, so the key is never silently dropped. */
-export const NOTHING_TO_APPROVE = { title: "No approvals waiting", body: "Requests that need your yes or no show in the Approvals panel when they arrive." };
+/** App-wide scale keys run in both the main and detached windows and prevent browser zoom. */
+function useScaleShortcuts(changeSettings: WiringInputs["state"]["settingsModel"]["changeSettings"]): void {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.repeat || event.defaultPrevented || isCapturing()) return;
+      const direction = appScaleStep(event);
+      if (direction === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      changeSettings((current) => ({ ...current, uiScale: stepUiScale(current.uiScale, direction) }));
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [changeSettings]);
+}
 
-/** Goes to the approvals waiting, or says in a short toast that none is. */
+/** What a workspace shortcut does: step through the sessions. */
+const shortcutRunner = (inputs: WiringInputs) => (id: ShortcutId) => {
+  if (id === "session.next") cycleSession(inputs)(1);
+  else if (id === "session.previous") cycleSession(inputs)(-1);
+};
+
+/** Goes to the first approval waiting, or reports that none is waiting. */
 const approvalsRunner = (inputs: WiringInputs) => () => {
   const { state } = inputs;
   if (goToApprovals(state.layout, inputs.panels)(approvalCounts(state.data.approvals, state.store.sessions).waiting)) return;
   state.failures.setFailureToasts((all) => [
     ...all.filter((toast) => toast.id !== "approvals:none").slice(-3),
-    { id: "approvals:none", tone: "info", durationMs: 4000, ...NOTHING_TO_APPROVE },
+    { id: "approvals:none", tone: "info", durationMs: 4000, title: "No approvals waiting", body: "Requests that need your yes or no show in the Approvals panel when they arrive." },
   ]);
-};
-
-/**
- * What a workspace shortcut does: step through the sessions, go to the approvals waiting, or show
- * or hide its panel.
- */
-const shortcutRunner = (inputs: WiringInputs) => (id: ShortcutId) => {
-  if (id === "session.next") cycleSession(inputs)(1);
-  else if (id === "session.previous") cycleSession(inputs)(-1);
-  else if (id === "panel.approvals.focus") approvalsRunner(inputs)();
-  else {
-    const panel = Object.entries(PANEL_SHORTCUTS).find(([, action]) => action === id)?.[0];
-    if (panel) toggleShortcutPanel(inputs.state.layout, inputs.panels)(panel);
-  }
 };
 
 /** Registers the palette's commands and the window's listeners, with this render's handlers. */
@@ -103,6 +108,7 @@ export function useWorkspaceWiring(inputs: WiringInputs): void {
   const { state, panels } = inputs;
   const { isDetached, layout, data } = state;
   const { settings } = state.settingsModel;
+  useScaleShortcuts(state.settingsModel.changeSettings);
   // Mods' own palette commands, while the mod is on and running.
   useRegisterCommands("mods", () => modCommandEntries(data.mods?.mods ?? [], (mod) => modEnabled(settings, mod)));
   const showPanel = openPanel(layout, panels);
