@@ -10,8 +10,8 @@ Steps
 | # | Intent | Action | Expected visible result |
 | 1 | Open | Settings -> "Appearance" | The 15 rows in the table below, with the same live preview of the window glass (small picture in the "Glass transparency" row) |
 | 2 | Theme | Select "Theme": System, Light, Dark | The whole app switches at once, without a flash; System follows the OS (switch the OS theme to check) |
-| 3 | Background | Swatches "Background": White, Silver, Cyan, Teal, Green, Lime, Amber, Orange, Rose, Magenta, Violet, Indigo, Blue (default), Sky, each drawn as the theme in effect shows it, the chosen name beside the row | The backdrop glow and surfaces change; the same colour is ringed and shown in its other look after a theme switch; each swatch is a radio; applies at once and is painted first at the next start |
-| 4 | Accent | Swatches "Accent": the same 14 colours in the same order, White the default | Primary buttons, highlights and the connection light change; on the light themes White draws as the background's ink; check each in light and dark for contrast |
+| 3 | Background | Swatches "Background": White, Silver, Cyan, Teal, Green, Lime, Amber, Orange, Rose, Magenta, Violet, Indigo, Blue (default), Sky, Red, each drawn as the theme in effect shows it, the chosen name beside the row | The backdrop glow and surfaces change; Red is distinct from Rose; the same colour is ringed and shown in its other look after a theme switch; each swatch is a radio; applies at once and is painted first at the next start |
+| 4 | Accent | Swatches "Accent": the same 15 colours in the same order, White the default | Primary buttons, highlights and the connection light change; on the light themes White draws as the background's ink; check Red and Rose in light and dark for contrast |
 | 5 | Transparency mode | Select "Transparency": System, Glass, Reduced | Reduced: every surface opaque, window solid, blur off whatever the sliders say; System follows the OS reduced-transparency/contrast settings; forced colours always reduce |
 | 6 | Window transparency | Slider "Window transparency" 0-100% step 5 | At 0% the window is solid; a mark at 15% on the track; above it a warning "Above 15%, some text may be hard to read over bright or busy desktops."; needs Windows 11 or macOS (elsewhere stays solid) |
 | 7 | Glass transparency | Slider "Glass transparency" | Panes more or less see-through; 0% solid; the preview picture updates |
@@ -27,6 +27,8 @@ Settings covered here (app settings in the local settings document; none are dae
 `theme`, `darkPalette`, `lightPalette`, `accent`, `transparency`, `windowTransparency`, `glassTransparency`, `uiScale`, `proseScale`, `codeScale`, `maxProseCh`, `density`, `proseFont`, `reduceMotion`, `windowFrame`.
 
 Success criteria
+
+- Select Red in Background, switch between light and dark and restart; both themes retain Red, which stays visibly distinct from Rose.
 
 - Every change is visible within a frame, readable (text 4.5:1, UI 3:1) in all background and accent combinations, and persists across restart and in other open windows.
 

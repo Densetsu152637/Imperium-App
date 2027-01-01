@@ -1,4 +1,4 @@
-// Colours (Settings → Appearance): Background and Accent are two rows of the same fourteen colours,
+// Colours (Settings → Appearance): Background and Accent are two rows of the same fifteen colours,
 // each drawn as the theme in effect draws it. One background serves both themes, applies at once,
 // is saved and remembered for the next first paint, and the accent still works on it.
 
@@ -44,13 +44,13 @@ test("both rows offer the same colours and follow the theme at once", async ({ p
   const settings = await openAppearance(page);
   const background = settings.getByRole("radiogroup", { name: "Background" });
   const accent = settings.getByRole("radiogroup", { name: "Accent" });
-  await expect(background.getByRole("radio")).toHaveCount(14);
+  await expect(background.getByRole("radio")).toHaveCount(15);
   expect(await names(accent)).toEqual(await names(background));
   await expect(settings.getByText(/Dark palette|Light palette/)).toHaveCount(0);
   await expect(background.getByRole("radio", { name: "Blue" })).toBeChecked();
 
   const dark = { background: await paint(background), accent: await paint(accent) };
-  expect(new Set(dark.background).size).toBe(14);
+  expect(new Set(dark.background).size).toBe(15);
   // The system turns light while Theme is System: the swatches follow without a reload.
   await page.emulateMedia({ colorScheme: "light" });
   await expect.poll(() => paint(background)).not.toEqual(dark.background);
@@ -84,6 +84,26 @@ test("a background is chosen for both themes, survives a reload, and is what the
   }
 });
 
+test("Red is distinct from Rose and its selected look survives the first paint in both themes", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openApp(page);
+  const settings = await openAppearance(page);
+  const background = settings.getByRole("radiogroup", { name: "Background" });
+  const labels = await names(background);
+  const swatches = await paint(background);
+  const rose = swatches[labels.indexOf("Rose")];
+  const red = swatches[labels.indexOf("Red")];
+  expect(red).not.toEqual(rose);
+  await background.getByRole("radio", { name: "Red" }).click();
+  expect(await look(page)).toMatchObject({ dark: "red", light: "red", bg: "#100708" });
+  for (const [scheme, bg] of [["dark", "#100708"], ["light", "#faeded"]] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.reload();
+    await expect(page.getByRole("banner")).toBeVisible();
+    expect(await look(page)).toMatchObject({ dark: "red", light: "red", bg, bootBg: bg });
+  }
+});
+
 test("a row is one tab stop, the arrows move and choose, and the chosen name is written beside it", async ({ page }) => {
   await openApp(page);
   const settings = await openAppearance(page);
@@ -97,7 +117,7 @@ test("a row is one tab stop, the arrows move and choose, and the chosen name is 
   await page.keyboard.press("ArrowRight");
   await expect(radio("White")).toBeChecked();
   await page.keyboard.press("End");
-  await expect(radio("Sky")).toBeFocused();
+  await expect(radio("Red")).toBeFocused();
   await page.keyboard.press("Home");
   await expect(radio("White")).toBeChecked();
   await expect(background.locator("xpath=following-sibling::span")).toHaveText("White");
@@ -126,7 +146,7 @@ test("search draws Background and Accent as the same colour rows as Appearance",
   const search = settings.getByRole("searchbox", { name: "Search settings" });
 
   await search.fill("background");
-  await expect(row("Background").getByRole("radio")).toHaveCount(14);
+  await expect(row("Background").getByRole("radio")).toHaveCount(15);
   expect(await paint(row("Background"))).toEqual(onPage.background);
   await expect(row("Background").locator('[tabindex="0"]')).toHaveCount(1);
   await row("Background").getByRole("radio", { name: "Blue", exact: true }).focus();
