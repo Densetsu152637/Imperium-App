@@ -238,14 +238,14 @@ export const J12c: Journey = {
   id: "J12c",
   title: "open installed skills from the title bar",
   async run({ page, daemon }) {
-    daemon.on("mcp.list", () => ({ servers: [], plugins: [], skills: [], agents: [], problems: [] }));
+    daemon.on("mcp.list", () => ({ servers: [], plugins: [], skills: [], agents: [], user_file: "/config/imperium.toml", problems: [] }));
     await openApp(page);
     const open = page.getByRole("banner").getByRole("button", { name: "Installed skills" });
     await open.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Installed skills" });
     await expect(dialog.getByRole("heading", { name: "Skills" })).toBeVisible();
     await expect(dialog.getByText(/No skills\./)).toBeVisible();
-    await dialog.getByRole("button", { name: "Close installed skills" }).click();
+    await dialog.press("Escape");
     await expect(open).toBeFocused();
   },
 };
