@@ -46,11 +46,11 @@ Accessibility per step
 
 Variants
 
-- macOS (Cmd, symbols); Linux/Windows; 560px; light/dark.
+- macOS (Cmd, symbols); Linux/Windows; 390px narrow desktop browser, 560px, 900px minimum desktop window, 1440px; light/dark.
 
 What changed
 
-- 2027-01-01 PANELS-RESIZE: step 3 removes panel shortcuts while keeping panel commands in the palette; step 4 lists the remaining app/session shortcuts and global app scaling; steps 5 and 10 rebind and use Session output level. Added scale boundaries, persistence, reset and detached-window coverage to the keyboard walk. Walk not yet done.
+- 2027-01-01 PANELS-RESIZE: step 3 removes panel shortcuts while keeping panel commands in the palette; step 4 lists the remaining app/session shortcuts and global app scaling; steps 5 and 10 rebind and use Session output level. Added scale boundaries, persistence, reset and detached-window coverage at 390, 900 and 1440px. Walk not yet done.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: every built-in panel has a shortcut (S-22). Ctrl+Shift+A goes to the first approval waiting (focus on its Allow) or shows the toast "No approvals waiting"; the others show or hide their panel. The palette always lists "Go to approvals", so typing "approv" finds it (F-10). Step 4 changed; walk: Ctrl+Shift+A with and without a request waiting, Ctrl+Shift+T twice.
 - 2026-12-20 UX-REWORK/shell-1/fix-r1: Worktrees moved to Ctrl+Shift+K and Preview to Ctrl+Shift+Y: browsers reserve Ctrl+Shift+T and Ctrl+Shift+P. Still open for shell-2: focus after the palette runs a command (F-10 second half, the J14 known gap).

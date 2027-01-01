@@ -49,7 +49,7 @@ Accessibility per step
 
 Variants
 
-- 1440, 1200 and 860 px wide at 900 and 700 px high for stacked panels. Also 1024x700 and 560x800; light/dark; reduced transparency (the sheets are solid and the gutter shows the flat background); reduced motion (no sliding sheets).
+- 1440, 1200 and 860 px wide at 900 and 700 px high for stacked panels. Also 1024x700, 900x800, 560x800 and 390x800 in a narrow desktop browser; light/dark; reduced transparency (the sheets are solid and the gutter shows the flat background); reduced motion (no sliding sheets).
 
 What changed
 

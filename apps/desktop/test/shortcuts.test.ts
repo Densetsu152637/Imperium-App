@@ -5,11 +5,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  APP_SCALE_CHORDS,
   SHORTCUT_ACTIONS,
   appScaleStep,
   bindingFor,
   chordFromEvent,
   chordProblem,
+  choosePttKey,
   conflictsIn,
   findConflict,
   formatChord,
@@ -200,12 +202,26 @@ test("panel, pane and window actions have no registered or stored shortcuts", ()
 test("app scale keys use the platform modifier and step within the Appearance slider range", () => {
   assert.equal(appScaleStep(key("+", { ctrlKey: true, shiftKey: true })), 1);
   assert.equal(appScaleStep(key("=", { metaKey: true, shiftKey: true })), 1);
+  assert.equal(appScaleStep(key("Add", { ctrlKey: true })), 1);
+  assert.equal(appScaleStep(key("Add", { ctrlKey: true, shiftKey: true })), 1);
   assert.equal(appScaleStep(key("-", { ctrlKey: true })), -1);
+  assert.equal(appScaleStep(key("-", { ctrlKey: true, shiftKey: true })), -1);
+  assert.equal(appScaleStep(key("_", { ctrlKey: true, shiftKey: true })), -1);
+  assert.equal(appScaleStep(key("Subtract", { ctrlKey: true })), -1);
   assert.equal(appScaleStep(key("0", { metaKey: true })), 0);
+  assert.equal(appScaleStep(key("0", { ctrlKey: true, shiftKey: true })), 0);
   assert.equal(appScaleStep(key("-", { ctrlKey: true, altKey: true })), null);
   assert.equal(appScaleStep(key("o", { ctrlKey: true })), null);
   assert.equal(stepUiScale(1, 1), 1.05);
   assert.equal(stepUiScale(0.5, -1), 0.5);
   assert.equal(stepUiScale(3, 1), 3);
   assert.equal(stepUiScale(2.4, 0), 1);
+});
+
+test("shortcut rebinding and push-to-talk refuse every app scale spelling", () => {
+  for (const chord of APP_SCALE_CHORDS) {
+    assert.equal(findConflict({}, "editor.save", chord, APP_SCALE_CHORDS)?.label, "resizing the app", chord);
+    assert.deepEqual(sanitizeOverrides({ "editor.save": chord }, APP_SCALE_CHORDS), {}, chord);
+  }
+  assert.deepEqual(choosePttKey({}, "Mod+0"), { ok: false, error: "Ctrl+0 is already used for resizing the app." });
 });

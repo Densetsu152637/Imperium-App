@@ -20,6 +20,22 @@ export const UI_SCALE_MIN = 0.5;
 export const UI_SCALE_MAX = 3;
 export const UI_SCALE_STEP = 0.05;
 
+/** Every keyboard spelling consumed by appScaleStep, including shifted and numpad variants. */
+export const APP_SCALE_CHORDS = [
+  "Mod+0",
+  "Mod+Shift+0",
+  "Mod++",
+  "Mod+Shift++",
+  "Mod+Shift+=",
+  "Mod+Add",
+  "Mod+Shift+Add",
+  "Mod+-",
+  "Mod+Shift+-",
+  "Mod+Shift+_",
+  "Mod+Subtract",
+  "Mod+Shift+Subtract",
+] as const;
+
 /** Global app sizing: -1 shrinks, 1 grows, and 0 restores the Appearance slider default. */
 export function appScaleStep(event: KeyLike): -1 | 0 | 1 | null {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return null;
@@ -58,10 +74,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
 /** What the user changed, by action; an action without an entry uses its default. */
 export type ShortcutOverrides = Partial<Record<ShortcutId, string>>;
 
-/**
- * Chords that mean something fixed and cannot be given to an action: sending a message. The
- * push-to-talk key is reserved too, but it is a setting, so callers pass it in.
- */
+/** Chords used for fixed editing and sending actions. App scale and push-to-talk are added by settings.reservedChords. */
 export const RESERVED_CHORDS: readonly string[] = [
   "Mod+Enter",
   "Mod+Shift+Enter",
@@ -81,11 +94,13 @@ export const RESERVED_CHORDS: readonly string[] = [
 
 /** What a reserved chord is kept for, for the message when one is refused. */
 const reservedUse = (chord: string, extra: readonly string[]): string =>
-  extra.some((e) => normalizeChord(e) === normalizeChord(chord))
-    ? "push-to-talk"
-    : chord.endsWith("Enter")
-      ? "sending a message"
-      : "text editing";
+  APP_SCALE_CHORDS.some((scale) => normalizeChord(scale) === normalizeChord(chord))
+    ? "resizing the app"
+    : extra.some((e) => normalizeChord(e) === normalizeChord(chord))
+      ? "push-to-talk"
+      : chord.endsWith("Enter")
+        ? "sending a message"
+        : "text editing";
 
 const capturing = cell(false);
 /** Set while Settings waits for a new binding, so no shortcut handler runs for that keypress. */
@@ -245,7 +260,7 @@ export const pttChord = (key: PttKey): string | null =>
 export function savedPttKey(saved: unknown): PttKey {
   if (saved === "off") return saved;
   const chord = typeof saved === "string" ? pttChord(saved) : null;
-  return chord && chordProblem(chord) === null ? (saved as string) : DEFAULT_PTT_KEY;
+  return chord && chordProblem(chord) === null && !APP_SCALE_CHORDS.some((scale) => normalizeChord(scale) === chord) ? (saved as string) : DEFAULT_PTT_KEY;
 }
 
 export type PttChoice = { readonly ok: true; readonly value: PttKey } | { readonly ok: false; readonly error: string };
@@ -268,6 +283,7 @@ export function choosePttKey(
   if (parsed.key === "Enter") return refuse(`${show(wanted)} is already used by sending a message.`);
   const problem = chordProblem(wanted);
   if (problem) return refuse(problem);
+  if (APP_SCALE_CHORDS.some((scale) => normalizeChord(scale) === wanted)) return refuse(`${show(wanted)} is already used for resizing the app.`);
   const holder = allBindings(overrides).find((binding) => normalizeChord(binding.chord) === wanted)?.action;
   if (holder) return refuse(`${show(wanted)} is already used by the ${holder.label} shortcut.`);
   const owner = SHORTCUT_ACTIONS.find((action) => normalizeChord(action.default) === wanted);
