@@ -46,6 +46,7 @@ Variants
 
 What changed
 
+- 2027-01-01 SESSION-TEXT: Message text and Code text start at 95%, with the Interface scale still at 100%; explicit 100% and enlarged choices persist. Check prose, inline code, code blocks and expanded tool output remain selectable at ordinary and narrow widths; walk not yet done.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-22 FU-a/ptt: step 6: the key is recorded, not picked from a list; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1/fix-r1: step 2: the Send and Queue tooltips follow the send key (S-03).

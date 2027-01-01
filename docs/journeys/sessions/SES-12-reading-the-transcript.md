@@ -56,6 +56,7 @@ Variants
 
 What changed
 
+- 2027-01-01 SESSION-TEXT: Message text and Code text default to 95% while the Interface scale remains 100%; verify prose, inline code, code blocks and expanded tool output stay selectable at ordinary and narrow widths; walk not yet done.
 - 2026-12-20 UX-JOURNEYS/map-fix-r1: journey added (surface-completeness pass).
 - 2026-12-22 65/3b: program card added to the edge branches; not yet walked.
 - 2026-12-23 TOOLFAIL/3: failure chip and session counter; not yet walked.
