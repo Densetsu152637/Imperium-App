@@ -536,9 +536,9 @@ async fn restore_root(
         // A call the kept round had not finished gets a result that says what is known of it:
         // the session runs none of them again.
         let unknown = close_kept_turn(shared, &mut messages, kept.events);
-        let steers = shared.emitter.with_history(|history| {
-            super::recover::steered_events_after(history, kept.events)
-        });
+        let steers = shared
+            .emitter
+            .with_history(|history| super::recover::steered_events_after(history, kept.events));
         for event in steers {
             let SessionEvent::Steered {
                 text,
@@ -555,10 +555,7 @@ async fn restore_root(
                 .unwrap_or_default();
             let mut message_parts = Vec::new();
             if !rendered.text.is_empty() {
-                message_parts.push((
-                    Category::Attachments,
-                    replay_safe_text(&rendered.text),
-                ));
+                message_parts.push((Category::Attachments, replay_safe_text(&rendered.text)));
             }
             let steered = crate::queue::steering_text(&text);
             message_parts.push((
@@ -591,11 +588,7 @@ async fn restore_root(
             });
         }
         let interrupted_model = shared.emitter.with_history(|history| {
-            super::recover::pending_interrupted_model(
-                kept.interrupted_model,
-                kept.events,
-                history,
-            )
+            super::recover::pending_interrupted_model(kept.interrupted_model, kept.events, history)
         });
         let answered = super::recover::answered(&messages) && !interrupted_model;
         root.restore_recorded(messages, parts);

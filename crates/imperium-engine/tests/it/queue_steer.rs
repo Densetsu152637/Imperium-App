@@ -11,10 +11,10 @@ use crate::common::until;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::Response;
 use axum::routing::post;
-use axum::Router;
 use futures_util::stream::{self, StreamExt};
 use imperium_engine::{QueueError, ResolvedModel, Session, SessionConfig};
 use imperium_protocol::session::{
@@ -160,14 +160,15 @@ async fn serve(fake: Arc<Fake>) -> String {
                 fake.request_started.notify_one();
                 if !is_subagent(&body)
                     && body["messages"][1]["content"] == "partial steer"
-                    && body["messages"].as_array().is_some_and(|messages| messages.len() == 2)
+                    && body["messages"]
+                        .as_array()
+                        .is_some_and(|messages| messages.len() == 2)
                 {
                     let partial = json!({"choices": [{"delta": {"content": "partial reply"}}]});
-                    let chunks =
-                        stream::iter([Ok::<_, std::convert::Infallible>(format!(
-                            "data: {partial}\n\n"
-                        ))])
-                        .chain(stream::pending());
+                    let chunks = stream::iter([Ok::<_, std::convert::Infallible>(format!(
+                        "data: {partial}\n\n"
+                    ))])
+                    .chain(stream::pending());
                     return Response::builder()
                         .header("content-type", "text/event-stream")
                         .body(Body::from_stream(chunks))
@@ -382,7 +383,11 @@ async fn steering_interrupts_model_calls_and_delivers_each_message_once() {
             .count(),
         2
     );
-    assert!(!kinds.iter().any(|event| matches!(event, SessionEvent::ToolStarted { .. })));
+    assert!(
+        !kinds
+            .iter()
+            .any(|event| matches!(event, SessionEvent::ToolStarted { .. }))
+    );
     assert!(
         matches!(
             turn.last().unwrap().event,
@@ -400,7 +405,10 @@ async fn steering_interrupts_model_calls_and_delivers_each_message_once() {
     assert_eq!(requests.len(), 2);
     let messages = requests[1]["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 4);
-    for (message, expected) in messages[2..].iter().zip(["use b.txt instead", "also check c.txt"]) {
+    for (message, expected) in messages[2..]
+        .iter()
+        .zip(["use b.txt instead", "also check c.txt"])
+    {
         let steering = message["content"].as_str().unwrap();
         assert!(steering.starts_with("<steering>"));
         assert!(steering.contains(expected));
@@ -484,9 +492,15 @@ async fn steering_does_not_cancel_a_started_tool_waiting_for_approval() {
         SessionEvent::ToolStarted { call_id, .. } if call_id == "held-write"
     )));
     let id = session
-        .send_message("continue with the new direction".into(), SendMode::Steer, None)
+        .send_message(
+            "continue with the new direction".into(),
+            SendMode::Steer,
+            None,
+        )
         .unwrap();
-    session.respond(request_id, PermissionDecision::Allow).unwrap();
+    session
+        .respond(request_id, PermissionDecision::Allow)
+        .unwrap();
 
     let turn = until(&mut events, "root", root_turn_ended).await;
     assert_eq!(
@@ -506,14 +520,22 @@ async fn steering_does_not_cancel_a_started_tool_waiting_for_approval() {
             .count(),
         1
     );
-    assert_eq!(std::fs::read_to_string(dir.path().join("controlled.txt")).unwrap(), "tool result");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("controlled.txt")).unwrap(),
+        "tool result"
+    );
 
     let requests = fake.requests();
     assert_eq!(requests.len(), 2);
     let messages = requests[1]["messages"].as_array().unwrap();
     assert_eq!(messages[2]["tool_calls"][0]["id"], "held-write");
     assert_eq!(messages[3]["tool_call_id"], "held-write");
-    assert!(messages[4]["content"].as_str().unwrap().contains("continue with the new direction"));
+    assert!(
+        messages[4]["content"]
+            .as_str()
+            .unwrap()
+            .contains("continue with the new direction")
+    );
 }
 
 #[tokio::test]
@@ -809,9 +831,11 @@ async fn steering_keeps_already_streamed_text_once_before_the_new_instruction() 
     let mut events = session.subscribe();
 
     session.send("partial steer".into()).unwrap();
-    until(&mut events, "root", |event| {
-        matches!(event, SessionEvent::TextDelta { text } if text == "partial reply")
-    })
+    until(
+        &mut events,
+        "root",
+        |event| matches!(event, SessionEvent::TextDelta { text } if text == "partial reply"),
+    )
     .await;
     let steer_id = session
         .send_message("change direction".into(), SendMode::Steer, None)
@@ -829,9 +853,15 @@ async fn steering_keeps_already_streamed_text_once_before_the_new_instruction() 
     )));
     let next_prompt = fake.requests().last().cloned().unwrap();
     let messages = next_prompt["messages"].as_array().unwrap();
-    assert_eq!(messages.iter().filter(|message| {
-        message["role"] == "assistant" && message["content"] == "partial reply"
-    }).count(), 1);
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|message| {
+                message["role"] == "assistant" && message["content"] == "partial reply"
+            })
+            .count(),
+        1
+    );
     assert!(messages.iter().any(|message| {
         message["role"] == "user"
             && message["content"]

@@ -251,7 +251,9 @@ pub(super) fn paused_status(ids: &[String], reports: &[PausedTaskReplay]) -> Opt
             let report = reports.iter().find(|report| &report.id == id);
             let model = report.map_or("unknown", |report| report.model.as_str());
             let title = report.map_or("", |report| report.title.as_str());
-            let text = report.and_then(|report| report.report.as_deref()).unwrap_or_default();
+            let text = report
+                .and_then(|report| report.report.as_deref())
+                .unwrap_or_default();
             format!(
                 "- {id} (paused; {model}): {title}\n  {}",
                 text.replace('\n', "\n  ")
@@ -512,15 +514,23 @@ mod tests {
         let partial = [ChatMessage::user("go"), assistant(&[])];
         let history = [
             by("root", turn_started()),
-            by("root", SessionEvent::Steered {
-                id: "older".into(),
-                text: "first change".into(),
-                paused: Vec::new(),
-                attachments: Vec::new(),
-                interrupted_model: None,
-                user_typed: None,
-            }),
-            by("root", SessionEvent::TextDelta { text: "partial".into() }),
+            by(
+                "root",
+                SessionEvent::Steered {
+                    id: "older".into(),
+                    text: "first change".into(),
+                    paused: Vec::new(),
+                    attachments: Vec::new(),
+                    interrupted_model: None,
+                    user_typed: None,
+                },
+            ),
+            by(
+                "root",
+                SessionEvent::TextDelta {
+                    text: "partial".into(),
+                },
+            ),
         ];
         let pending = pending_interrupted_model(true, Some(history.len()), &history);
         assert!(pending);
@@ -531,24 +541,34 @@ mod tests {
             history[0].clone(),
             history[1].clone(),
             history[2].clone(),
-            by("root", SessionEvent::Steered {
-                id: "q1".into(),
-                text: "continue".into(),
-                paused: Vec::new(),
-                attachments: Vec::new(),
-                interrupted_model: Some(true),
-                user_typed: Some(true),
-            }),
-            by("root", SessionEvent::Steered {
-                id: "q2".into(),
-                text: "also check this".into(),
-                paused: Vec::new(),
-                attachments: Vec::new(),
-                interrupted_model: None,
-                user_typed: None,
-            }),
+            by(
+                "root",
+                SessionEvent::Steered {
+                    id: "q1".into(),
+                    text: "continue".into(),
+                    paused: Vec::new(),
+                    attachments: Vec::new(),
+                    interrupted_model: Some(true),
+                    user_typed: Some(true),
+                },
+            ),
+            by(
+                "root",
+                SessionEvent::Steered {
+                    id: "q2".into(),
+                    text: "also check this".into(),
+                    paused: Vec::new(),
+                    attachments: Vec::new(),
+                    interrupted_model: None,
+                    user_typed: None,
+                },
+            ),
         ];
-        assert!(!pending_interrupted_model(true, Some(history.len()), &delivered));
+        assert!(!pending_interrupted_model(
+            true,
+            Some(history.len()),
+            &delivered
+        ));
         let replayed = steered_events_after(&delivered, Some(history.len()));
         assert!(matches!(&replayed[..], [
             SessionEvent::Steered { id, interrupted_model: Some(true), .. },
@@ -559,13 +579,21 @@ mod tests {
 
         let completed = [
             by("root", turn_started()),
-            by("root", SessionEvent::TextDelta { text: "final".into() }),
-            by("root", SessionEvent::TurnCompleted {
-                usage: Default::default(),
-                cost_usd: None,
-                steps: 1,
-                no_file_changed: false,
-            }),
+            by(
+                "root",
+                SessionEvent::TextDelta {
+                    text: "final".into(),
+                },
+            ),
+            by(
+                "root",
+                SessionEvent::TurnCompleted {
+                    usage: Default::default(),
+                    cost_usd: None,
+                    steps: 1,
+                    no_file_changed: false,
+                },
+            ),
         ];
         let final_reply = [ChatMessage::user("go"), assistant(&[])];
         let pending = pending_interrupted_model(false, Some(2), &completed);
@@ -591,7 +619,9 @@ mod tests {
             },
         ];
         let status = paused_status(&ids, &reports).unwrap();
-        assert!(status.contains("t1 (paused; fake:reader): Read the lexer\n  Read tokens.\n  Next, inspect escapes."));
+        assert!(status.contains(
+            "t1 (paused; fake:reader): Read the lexer\n  Read tokens.\n  Next, inspect escapes."
+        ));
         assert!(status.contains("t2 (paused; fake:parser): Check the parser"));
         assert!(status.find("t1 (paused").unwrap() < status.find("t2 (paused").unwrap());
         assert!(paused_status(&[], &reports).is_none());

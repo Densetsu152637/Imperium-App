@@ -212,13 +212,12 @@ impl Agent {
             return;
         }
         if self.turn_outlives_restart() {
-            self.shared
-                .keep_running_turn(
-                    &self.messages,
-                    &self.spans,
-                    self.gate_record(),
-                    interrupted_model,
-                );
+            self.shared.keep_running_turn(
+                &self.messages,
+                &self.spans,
+                self.gate_record(),
+                interrupted_model,
+            );
         } else {
             self.shared.drop_running_turn();
         }

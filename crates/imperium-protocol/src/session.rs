@@ -1567,11 +1567,14 @@ mod tests {
             "type": "steered", "id": "q1", "text": "continue", "paused": []
         }))
         .unwrap();
-        assert!(matches!(old, SessionEvent::Steered {
-            interrupted_model: None,
-            user_typed: None,
-            ..
-        }));
+        assert!(matches!(
+            old,
+            SessionEvent::Steered {
+                interrupted_model: None,
+                user_typed: None,
+                ..
+            }
+        ));
 
         let interrupted = SessionEvent::Steered {
             id: "q2".into(),
@@ -1584,7 +1587,10 @@ mod tests {
         let wire = serde_json::to_value(&interrupted).unwrap();
         assert_eq!(wire["interrupted_model"], true);
         assert_eq!(wire["user_typed"], true);
-        assert_eq!(serde_json::from_value::<SessionEvent>(wire).unwrap(), interrupted);
+        assert_eq!(
+            serde_json::from_value::<SessionEvent>(wire).unwrap(),
+            interrupted
+        );
     }
 
     /// `question_delta` (0.132) round-trips, and a journal written before it still reads.
