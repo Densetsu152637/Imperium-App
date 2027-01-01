@@ -41,3 +41,24 @@ test("interrupted streamed text stays once in history and only its matching stee
     ],
   );
 });
+
+test("steering closes partial thinking before the next response starts its own block", () => {
+  const history = [
+    event({ type: "thinking_delta", text: "partial reasoning", at_ms: 100 }),
+    event({ type: "steered", id: "q1", text: "change direction", paused: [], interrupted_model: true }),
+    event({ type: "text_delta", text: "new response" }),
+    event({ type: "thinking_delta", text: "new reasoning", at_ms: 300 }),
+    event({ type: "thinking_finished", duration_ms: 500 }),
+  ];
+
+  const state = history.reduce((current, next) => applyEvent(current, next, 0), newSession(summary));
+  const thinking = state.entries.filter((entry) => entry.kind === "thinking");
+  assert.deepEqual(
+    thinking.map((entry) => ({ text: entry.text, ended: entry.ended, durationMs: entry.durationMs })),
+    [
+      { text: "partial reasoning", ended: true, durationMs: 0 },
+      { text: "new reasoning", ended: true, durationMs: 500 },
+    ],
+  );
+  assert.ok(state.entries.some((entry) => entry.kind === "assistant" && entry.text === "new response"));
+});

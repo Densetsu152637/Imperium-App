@@ -335,9 +335,10 @@ function applyToEntries(
   options: SessionOptions = {},
 ): Entry[] {
   const shown = options.modelName ?? ((model: string) => model);
-  // A thinking block still open when its turn ends, fails or pauses, or the next one starts, never got
-  // its `thinking_finished` (the daemon died): it is closed with what its own timestamps say.
-  const entries = ["turn_started", "turn_completed", "turn_failed", "paused"].includes(event.type) ? closeThinking(incoming) : incoming;
+  // A thinking block still open when its turn ends, fails or pauses, when it is steered, or when the
+  // next one starts, never got its `thinking_finished` (the daemon died or the request was interrupted):
+  // it is closed with what its own timestamps say.
+  const entries = ["turn_started", "turn_completed", "turn_failed", "paused", "steered"].includes(event.type) ? closeThinking(incoming) : incoming;
   const next = [...entries];
   const last = next.at(-1);
   switch (event.type) {
