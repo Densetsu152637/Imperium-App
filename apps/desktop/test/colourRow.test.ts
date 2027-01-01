@@ -12,16 +12,16 @@ const source = (path: string) => readFileSync(new URL(path, import.meta.url), "u
 
 test("the arrows step and wrap, Home and End go to the ends, and other keys are left alone", () => {
   for (const key of ["ArrowRight", "ArrowDown"]) {
-    assert.equal(rowKeyTarget(key, 0, 14), 1);
-    assert.equal(rowKeyTarget(key, 13, 14), 0);
+    assert.equal(rowKeyTarget(key, 0, 15), 1);
+    assert.equal(rowKeyTarget(key, 14, 15), 0);
   }
   for (const key of ["ArrowLeft", "ArrowUp"]) {
-    assert.equal(rowKeyTarget(key, 1, 14), 0);
-    assert.equal(rowKeyTarget(key, 0, 14), 13);
+    assert.equal(rowKeyTarget(key, 1, 15), 0);
+    assert.equal(rowKeyTarget(key, 0, 15), 14);
   }
-  assert.equal(rowKeyTarget("Home", 7, 14), 0);
-  assert.equal(rowKeyTarget("End", 7, 14), 13);
-  for (const key of ["Tab", "Enter", " ", "Escape", "a"]) assert.equal(rowKeyTarget(key, 3, 14), null, key);
+  assert.equal(rowKeyTarget("Home", 7, 15), 0);
+  assert.equal(rowKeyTarget("End", 7, 15), 14);
+  for (const key of ["Tab", "Enter", " ", "Escape", "a"]) assert.equal(rowKeyTarget(key, 3, 15), null, key);
 });
 
 test("a row is a radio group with one tab stop that chooses on a key and writes the chosen name", () => {

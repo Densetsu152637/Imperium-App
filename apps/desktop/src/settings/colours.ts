@@ -1,11 +1,11 @@
-// The one table of colours: the 14 a background, an accent and an environment's tile are chosen
-// from. Each has a dark and a light palette (packages/ui styles/tokens, selected with `data-dark`
+// The one table of 15 colours a background, an accent and an environment's tile are chosen from.
+// Each has a dark and a light palette (packages/ui styles/tokens, selected with `data-dark`
 // and `data-light` on the root) and a dark and a light accent (`data-accent`; the dark fills are
 // settings.ts's ACCENTS). Pure: no browser, so the tests and boot.ts import it freely.
 // test/palettes.test.ts and test/boot.test.ts hold it to the stylesheets, boot.css, boot.js and main.rs.
 
 /** The colours, in the order every picker shows them. */
-export const COLOUR_IDS = ["white", "silver", "cyan", "teal", "green", "lime", "amber", "orange", "rose", "magenta", "violet", "indigo", "blue", "sky"] as const;
+export const COLOUR_IDS = ["white", "silver", "cyan", "teal", "green", "lime", "amber", "orange", "rose", "magenta", "violet", "indigo", "blue", "sky", "red"] as const;
 export type Colour = (typeof COLOUR_IDS)[number];
 
 /** A colour's palette in one theme, as a picker shows it: `glow` and `base` are its backdrop's light and ground; `bg` is its `--bg`. */
@@ -112,6 +112,13 @@ export const COLOURS: Record<Colour, ColourInfo> = {
     light: { bg: "#ebf4fb", glow: "#7dc4f5", base: "#f7fbfe" },
     ink: "#00323e",
     lightAccent: "#38bdf8",
+  },
+  red: {
+    label: "Red",
+    dark: { bg: "#100708", glow: "#68191d", base: "#080304" },
+    light: { bg: "#faeded", glow: "#f2a8aa", base: "#fffafa" },
+    ink: "#570d16",
+    lightAccent: "#c62836",
   },
 };
 

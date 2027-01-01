@@ -50,7 +50,8 @@ What changed
 
 - 2026-12-29 UX1: added step 7a to check focus when the project menu is hidden. Not yet walked.
 
-- 2026-12-28 UX1/COL-3: Colour offers the 14 colours of Appearance; an environment with an old tile colour shows as its counterpart, and an own colour stays as "Current" (not yet walked).
+- 2026-12-28 UX1/COL-3: Colour offers the 15 colours of Appearance; an environment with an old tile colour shows as its counterpart, and an own colour stays as "Current" (not yet walked).
+- 2027-01-01 PALETTE-RED: Colour offers Red as the fifteenth swatch, distinct from Rose; select it and verify the glyph stays legible and the choice survives reopening (not yet walked).
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: with no environments the panel offers "Create an environment" (connected) or says where to reconnect (F-12, F-22). The one-time move to environments no longer adopts worktree folders or sessions that already have an environment (F-04).
 - 2026-12-20 UX-REWORK/shell-1/fix-r1: the move to environments now adopts only folders opened in this app before environments existed. It never adopts session folders: not data-dir session homes, not worktrees made outside Imperium, not sessions an agent or schedule started (F-04).

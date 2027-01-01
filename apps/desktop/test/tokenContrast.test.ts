@@ -1,5 +1,5 @@
 // Contrast guards for packages/ui/src/styles/tokens.css (docs/07-desktop-ui.md, Theming): for both themes and
-// all fourteen accents, on every opaque surface and on the worst-case composite of every glass tier,
+// all fifteen accents, on every opaque surface and on the worst-case composite of every glass tier,
 // text meets 4.5:1 bare and under each layer a row can paint (the selected wash, hover, focus,
 // press, selected-hover, selected-press), accent ink meets 4.5:1 on the accent, and the focus ring
 // and control edges meet 3:1; status colours meet 4.5:1 bare and on their own soft fills. The glass worst cases follow where a tier may sit (glass.css):

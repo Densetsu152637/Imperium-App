@@ -7,7 +7,7 @@ try {
   const theme = localStorage.getItem("imperium.theme");
   if (theme === "light" || theme === "dark") root.dataset.theme = theme;
   // The colour ids of src/settings/colours.ts.
-  const colours = ["white", "silver", "cyan", "teal", "green", "lime", "amber", "orange", "rose", "magenta", "violet", "indigo", "blue", "sky"];
+  const colours = ["white", "silver", "cyan", "teal", "green", "lime", "amber", "orange", "rose", "magenta", "violet", "indigo", "blue", "sky", "red"];
   const dark = localStorage.getItem("imperium.palette.dark");
   if (colours.indexOf(dark) >= 0) root.dataset.dark = dark;
   const light = localStorage.getItem("imperium.palette.light");

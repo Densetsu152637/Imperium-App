@@ -32,8 +32,8 @@ const block = (selector: string): string => {
   return css.slice(css.indexOf("{", at) + 1, css.indexOf("\n}", at));
 };
 
-test("the table has the fourteen colours, each with a dark and a light palette, and blue is the default", () => {
-  assert.deepEqual([...COLOUR_IDS], ["white", "silver", "cyan", "teal", "green", "lime", "amber", "orange", "rose", "magenta", "violet", "indigo", "blue", "sky"]);
+test("the table has the fifteen colours, each with a dark and a light palette, and blue is the default", () => {
+  assert.deepEqual([...COLOUR_IDS], ["white", "silver", "cyan", "teal", "green", "lime", "amber", "orange", "rose", "magenta", "violet", "indigo", "blue", "sky", "red"]);
   assert.deepEqual(Object.keys(DARK_PALETTES), [...COLOUR_IDS]);
   assert.deepEqual(Object.keys(LIGHT_PALETTES), [...COLOUR_IDS]);
   assert.deepEqual(DEFAULT_PALETTES, { darkPalette: "blue", lightPalette: "blue" });
@@ -91,6 +91,7 @@ test("the seven palettes from before the table keep their exact token values as 
 
 test("a saved document wears its colour in both themes; one without, or naming one unknown here, gets the default", () => {
   assert.deepEqual(palettesOf({ darkPalette: "rose", lightPalette: "rose" }), { darkPalette: "rose", lightPalette: "rose" });
+  assert.deepEqual(palettesOf({ darkPalette: "red", lightPalette: "red" }), { darkPalette: "red", lightPalette: "red" });
   // The Background row writes darkPalette: it decides.
   assert.deepEqual(palettesOf({ darkPalette: "teal", lightPalette: "rose" }), { darkPalette: "teal", lightPalette: "teal" });
   assert.deepEqual(palettesOf({ lightPalette: "sky" }), { darkPalette: "sky", lightPalette: "sky" });

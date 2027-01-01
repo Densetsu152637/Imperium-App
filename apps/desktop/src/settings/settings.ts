@@ -32,6 +32,7 @@ export type Accent =
   | "indigo"
   | "blue"
   | "sky"
+  | "red"
   | "silver";
 /** Days between automatic update checks. */
 export type UpdateInterval = 1 | 7 | 28;
@@ -245,6 +246,7 @@ export const ACCENTS: Record<Accent, { label: string; base: string }> = {
   blue: { label: "Blue", base: "#3d8fe0" },
   sky: { label: "Sky", base: "#38bdf8" },
   silver: { label: "Silver", base: "#b9b3a7" },
+  red: { label: "Red", base: "#df3345" },
 };
 
 const PROSE_FONTS: Record<ProseFont, string> = {

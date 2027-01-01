@@ -36,13 +36,13 @@ use tauri::Manager;
 
 /// The colour ids of apps/desktop/src/settings/colours.ts, in its order; each names a palette of
 /// both themes (test/boot.test.ts holds the two files together).
-const DARK_PALETTES: [&str; 14] = [
+const DARK_PALETTES: [&str; 15] = [
     "white", "silver", "cyan", "teal", "green", "lime", "amber", "orange", "rose", "magenta",
-    "violet", "indigo", "blue", "sky",
+    "violet", "indigo", "blue", "sky", "red",
 ];
-const LIGHT_PALETTES: [&str; 14] = [
+const LIGHT_PALETTES: [&str; 15] = [
     "white", "silver", "cyan", "teal", "green", "lime", "amber", "orange", "rose", "magenta",
-    "violet", "indigo", "blue", "sky",
+    "violet", "indigo", "blue", "sky", "red",
 ];
 
 /// A saved palette as one of the names this version knows, else `None` (the theme's default).
@@ -110,6 +110,7 @@ fn background(light: bool, palette: Option<&str>) -> tauri::window::Color {
         (true, Some("violet")) => Color(0xf1, 0xed, 0xfa, 0xff),
         (true, Some("indigo")) => Color(0xed, 0xee, 0xfc, 0xff),
         (true, Some("sky")) => Color(0xeb, 0xf4, 0xfb, 0xff),
+        (true, Some("red")) => Color(0xfa, 0xed, 0xed, 0xff),
         (true, _) => Color(0xe7, 0xf0, 0xfc, 0xff),
         (false, Some("white")) => Color(0x08, 0x08, 0x08, 0xff),
         (false, Some("silver")) => Color(0x09, 0x08, 0x06, 0xff),
@@ -124,6 +125,7 @@ fn background(light: bool, palette: Option<&str>) -> tauri::window::Color {
         (false, Some("violet")) => Color(0x0a, 0x05, 0x14, 0xff),
         (false, Some("indigo")) => Color(0x07, 0x06, 0x16, 0xff),
         (false, Some("sky")) => Color(0x04, 0x0b, 0x11, 0xff),
+        (false, Some("red")) => Color(0x10, 0x07, 0x08, 0xff),
         (false, _) => Color(0x04, 0x08, 0x13, 0xff),
     }
 }

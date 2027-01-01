@@ -26,7 +26,7 @@ export const GLYPH_NAMES: Glyph[] = [
   "bolt",
 ];
 
-/** Tile colours: the fourteen of the colour table, as the dark theme's accent fills, the same in both themes. */
+/** Tile colours: the fifteen of the colour table, as the dark theme's accent fills, the same in both themes. */
 export const ICON_COLORS: string[] = COLOUR_IDS.map((id) => ACCENTS[id].base);
 
 /** The ten slots a default colour is drawn from, one for each old tile colour, so defaults do not jump around. */
@@ -38,7 +38,7 @@ export function shownColour(color: string): string {
   return old ? ACCENTS[old].base : color;
 }
 
-/** A swatch for each of the fourteen colours, and a `Current` one for each of `kept` that is none of them. */
+/** A swatch for each of the fifteen colours, and a `Current` one for each of `kept` that is none of them. */
 export function tileOptions(...kept: string[]): { value: string; label: string; color: string }[] {
   const table = COLOUR_IDS.map((id) => ({ value: ACCENTS[id].base, label: COLOURS[id].label, color: ACCENTS[id].base }));
   const own = [...new Set(kept.map((color) => color.toLowerCase()))].filter((color) => !table.some((option) => option.value === color));
