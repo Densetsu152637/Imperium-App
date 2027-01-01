@@ -10,7 +10,7 @@ Steps
 | # | Intent | Action | Expected visible result |
 | 1 | Start creating | Projects panel "New environment" button or Ctrl+K "New environment" | Window with nav group "New environment" and sections General, Folders & runtime, Sessions, Agents, Permissions (no Memory, Configuration file or Danger zone yet). Footer buttons Cancel and Create, disabled while Name is empty |
 | 2 | Name it | Field "Name" (placeholder "Environment name"; hint "Shown in the Projects panel and wherever the environment is picked.") | Create enables |
-| 3 | Pick colour and icon | Radio group "Colour" (the 14 named colours of Appearance), search box "Search icons", radio group "Icon" (glyph names) | Preview tile updates; the chosen colour/glyph is marked selected |
+| 3 | Pick colour and icon | Radio group "Colour" (the 15 named colours of Appearance, including Red distinct from Rose), search box "Search icons", radio group "Icon" (glyph names) | Preview tile updates; the chosen colour/glyph is marked selected |
 | 4 | Choose a pet | Select "Pet": "Nursery default" or an installed pet | The Nursery shows it for this environment (when the Nursery mod is on) |
 | 5 | Add folders | Section "Folders & runtime" -> field "Folder path" (placeholder /home/me/project) -> add button, or the folder picker | List "Folders" shows the path; first line marked "working directory"; each has "Remove <path>" (tooltip "Remove folder (the folder itself is untouched)") |
 | 6 | Create | Click Create (or Ctrl+S / Enter) | Window closes; the environment appears in the Projects panel as a project row, open, saying "No sessions", and is selected; the New session view says "In **<name>**" |
@@ -24,6 +24,7 @@ Steps
 Success criteria
 
 - Environment listed with chosen name/colour/icon/folders after reload; sessions started there run in the first folder; discarding leaves the saved version intact.
+- Red can be selected independently of Rose, its glyph remains legible, and the choice remains after reopening the environment.
 
 Edge and error branches
 | Step | Condition | Expected result and recovery |
