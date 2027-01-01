@@ -49,6 +49,7 @@ Variants
 
 What changed
 
+- 2027-01-01 INSTALLED-MODALS adds a separate titlebar control that opens Plugins directly on Installed; disabled entries and approval state stay visible, and closing returns focus to the control.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 
 ## Team lock list

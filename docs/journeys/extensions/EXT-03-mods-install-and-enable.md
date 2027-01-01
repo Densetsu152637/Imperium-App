@@ -45,5 +45,6 @@ Variants
 
 What changed
 
+- 2027-01-01 INSTALLED-MODALS adds a separate titlebar control that opens the installed Mods inventory directly; existing install, enable, trust and problem states remain available, and closing returns focus to the control.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-22 NURSERY/dblclick-session: step 4: the review can list the permission to switch which session the app shows. Not walked.

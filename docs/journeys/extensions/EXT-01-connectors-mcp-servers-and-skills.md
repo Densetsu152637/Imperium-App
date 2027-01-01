@@ -64,6 +64,7 @@ Variants
 
 What changed
 
+- 2027-01-01 INSTALLED-MODALS adds a separate titlebar control for Installed skills. It opens the ordinary installed skills inventory; agent approval requests remain under Plugins, Installed. Keyboard close returns focus to the titlebar control. The focused view walk is J12c.
 - 2026-12-28 FU-d/31 adds the sign-in client fields to step 4 and step 6a for a sign-in that is too narrow.
 - 2026-12-27 69/L5c adds the built-in reference lookup entry, step 12.
 - 2026-12-27 #886 a server refuses connector and agent file changes from every connection, so they are shown without their buttons.
