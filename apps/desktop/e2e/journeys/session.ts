@@ -178,7 +178,7 @@ export const J5: Journey = {
   },
 };
 
-/** J6. Queue two messages while it works, edit one, steer one, remove one. End: the queue is empty and the steer shows in the transcript. */
+/** J6. Queue two messages while it works, edit one, steer one, remove one. End: the queue is empty and the steer shows once in the transcript. */
 export const J6: Journey = {
   id: "J6",
   title: "queue, edit, steer, remove",
@@ -208,12 +208,16 @@ export const J6: Journey = {
     const edited = queue.getByRole("listitem").filter({ hasText: "Also add a regression test" });
     await expect(edited).toBeVisible();
     await edited.getByRole("button", { name: /Steer/ }).click();
+    await expect(queue.getByRole("listitem").filter({ hasText: "Also add a regression test" })).toHaveCount(0);
+    await expect(session.getByText("Steering…", { exact: true })).toBeVisible();
+    await expect(session.getByText("Also add a regression test")).toHaveCount(1);
     await expect(queue.getByRole("listitem")).toHaveCount(1);
     await queue.getByRole("listitem").filter({ hasText: "And update the changelog" }).getByRole("button", { name: "Remove queued message" }).click();
 
     await expect(queue).toHaveCount(0);
+    live.deliverSteering();
     await expect(session.getByText("Steered", { exact: true })).toBeVisible();
-    await expect(session.getByText("Also add a regression test")).toBeVisible();
+    await expect(session.getByText("Also add a regression test")).toHaveCount(1);
     expect(live.queue).toEqual([]);
   },
 };

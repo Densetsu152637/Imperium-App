@@ -49,7 +49,7 @@ import { formatShortcut } from "../commands/registry";
 import { useSettings } from "../settings/settings";
 import { bindingFor, isCapturing, triggers } from "../settings/shortcuts";
 import { canStop, isStopped } from "../sessions/stop";
-import { type QueueChange } from "../sessions/queue";
+import { queuedAfterTurn, type QueueChange } from "../sessions/queue";
 import type { ToolEffects } from "../sessions/toolEffects";
 import { QueueView } from "./QueueView";
 import { RequestList } from "./RequestList";
@@ -210,6 +210,7 @@ export function SessionPanel(props: SessionPanelProps) {
       cancelLabel: "Stay local",
     });
   const picking = { ...props, onSetModel: (model: string) => props.onSetModel(model, askHosted) };
+  const queued = queuedAfterTurn(session.queue);
 
   return (
     <div className="session">
@@ -255,7 +256,7 @@ export function SessionPanel(props: SessionPanelProps) {
       <CommentLayer sessionId={sessionId} container={conversation} />
 
       <SessionNotices {...props} archived={archived} stopped={stopped} />
-      {session.queue.length > 0 && <QueueView queue={session.queue} busy={session.busy} onChange={onChangeQueued} />}
+      {queued.length > 0 && <QueueView queue={queued} busy={session.busy} onChange={onChangeQueued} />}
       {client && !archived && !session.summary.imported_from && (
         <RequestList key={`requests-${sessionId}`} summary={session.summary} client={client} revision={`${entryCount}:${session.busy}`} />
       )}

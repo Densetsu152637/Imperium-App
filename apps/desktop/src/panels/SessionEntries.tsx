@@ -217,6 +217,7 @@ export function TranscriptRow({ item, level, draw }: { item: TranscriptItem<Entr
 /** One transcript entry; the session panel and a subagent's view (AgentView) both draw with it. */
 export function EntryView({
   entry,
+  pending = false,
   rendered,
   onRespond,
   onAlwaysAllow,
@@ -228,6 +229,7 @@ export function EntryView({
   toolEffects,
 }: {
   entry: Entry;
+  pending?: boolean;
   rendered: boolean;
   /** The session is capped (review wake): an approval covers one call and cannot be kept for the session. */
   capped?: boolean;
@@ -266,7 +268,7 @@ export function EntryView({
     case "steer":
       return (
         <div className="message user steer prose" title="Steered: joined the running turn here">
-          <span className="steer-label">{steeredLabel(entry.paused)}</span>
+          <span className="steer-label">{pending ? "Steering…" : steeredLabel(entry.paused)}</span>
           {entry.attachments && <SentAttachments attachments={entry.attachments} />}
           {entry.text}
         </div>

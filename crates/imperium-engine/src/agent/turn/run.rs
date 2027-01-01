@@ -458,7 +458,10 @@ impl Agent {
     /// turn's end or the answer's tool calls. Breaks with the turn's outcome when it ends.
     async fn run_step(&mut self, run: &mut TurnRun, step: u32) -> ControlFlow<TurnOutcome> {
         self.safe_point(run, step).await?;
-        let (called, result) = self.call_model(run, step).await?;
+        let (called, result) = match self.call_model(run, step).await? {
+            ModelCall::Complete(called, result) => (called, result),
+            ModelCall::Steered => return ControlFlow::Continue(()),
+        };
         let completion = self.completed_or_failed(result, &mut run.total)?;
         self.report_turn_state(&completion.tool_calls);
         let offered: Vec<String> = run.tools.iter().map(|tool| tool.name.clone()).collect();

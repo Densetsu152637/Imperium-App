@@ -31,6 +31,13 @@ pub(super) struct Called {
     pub(super) reserved_output: Option<u32>,
 }
 
+/// What a finished model request leaves for the turn loop.
+pub(super) enum ModelCall {
+    Complete(Called, ModelResult),
+    /// The request was interrupted by steering; the next step consumes it at its safe point.
+    Steered,
+}
+
 /// The smallest window believed from a hosted refusal.
 const MIN_LEARNED_WINDOW: u64 = 4_096;
 
@@ -98,15 +105,18 @@ impl Agent {
         &mut self,
         run: &mut TurnRun,
         step: u32,
-    ) -> ControlFlow<TurnOutcome, (Called, ModelResult)> {
+    ) -> ControlFlow<TurnOutcome, ModelCall> {
         let mut retries = Retries::default();
         loop {
             let sent = match self.send_request(run, step, &retries).await? {
                 Some(sent) => sent,
+                None if !self.single_call && self.inbox.has_steering() => {
+                    return ControlFlow::Continue(ModelCall::Steered);
+                }
                 None => continue,
             };
             if let Some(done) = self.after_reply(run, sent, &mut retries).await {
-                return ControlFlow::Continue(done);
+                return ControlFlow::Continue(ModelCall::Complete(done.0, done.1));
             }
         }
     }
@@ -150,6 +160,7 @@ impl Agent {
             _ => 0,
         };
         let mut stop = self.shared.controls.stop_signal();
+        let mut steering = (!self.single_call).then(|| self.inbox.steering_signal());
         let opened = tokio::select! {
             biased;
             Ok(_) = stop.wait_for(|stopped| *stopped) => None,
@@ -171,9 +182,12 @@ impl Agent {
                 return ControlFlow::Continue(None);
             }
         };
+        if !self.single_call && self.inbox.has_steering() {
+            return ControlFlow::Continue(None);
+        }
         let queue_wait = ticket.queue_wait();
         let streaming = self
-            .stream_request(&ticket, &run.tools, &plan, resume)
+            .stream_request(&ticket, &run.tools, &plan, resume, steering.as_mut())
             .await;
         let client = ticket.client.clone();
         drop(ticket);
@@ -187,6 +201,7 @@ impl Agent {
             Streamed::Paused => {
                 return ControlFlow::Break(self.pause_turn(run.total, step - 1, &run.reply));
             }
+            Streamed::Steered => return ControlFlow::Continue(None),
             // The turn was cancelled, not the session stopped: the request is not sent again.
             Streamed::Stopped if self.cancel_asked().is_some() => {
                 return ControlFlow::Continue(None);
@@ -226,6 +241,7 @@ impl Agent {
         tools: &[ToolSpec],
         plan: &Plan,
         resume: Option<&Resume>,
+        steering: Option<&mut watch::Receiver<u64>>,
     ) -> Streaming {
         // A variant's edits of the root's tools: what the model reads is renamed and
         // redescribed; the engine's own messages and list keep the engine's names.
@@ -315,6 +331,9 @@ impl Agent {
             Ok(_) = stop.wait_for(|stopped| *stopped) => Streamed::Stopped,
             // Dropping the request ends the generation here too; the turn then ends.
             () = cancelled => Streamed::Stopped,
+            // Steering ends only this model request. The safe point records the message before
+            // any other model request starts; tool rounds do not select this branch.
+            () = maybe_signalled(steering) => Streamed::Steered,
         };
         Streaming {
             streamed,

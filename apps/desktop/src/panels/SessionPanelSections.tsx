@@ -13,6 +13,7 @@ import { startedByNote } from "../sessions/agents";
 import { branchNote } from "../sessions/branches";
 import { SignerNote } from "../sessions/SignerNote";
 import { EntryView, TranscriptRow } from "./SessionEntries";
+import { pendingSteers } from "../sessions/queue";
 import type { SessionPanelProps } from "./SessionPanel";
 
 type SessionHeaderProps = Pick<SessionPanelProps, "session" | "icons" | "onStop" | "onResumeNow"> & {
@@ -151,6 +152,21 @@ export function SessionTranscript({ session, client = null, onSetModel, onRespon
               />
             )
           }
+        />
+      ))}
+      {pendingSteers(session.queue).map((message) => (
+        <EntryView
+          key={`pending-steer-${message.id}`}
+          pending
+          entry={{
+            kind: "steer",
+            text: message.text,
+            paused: [],
+            ...(message.attachments?.length ? { attachments: message.attachments } : {}),
+          }}
+          rendered={rendered}
+          onRespond={onRespond}
+          onAnswer={onAnswer}
         />
       ))}
       {session.sent && <div className="message user prose pending">{session.sent.text}</div>}

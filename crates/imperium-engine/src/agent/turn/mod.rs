@@ -30,7 +30,7 @@ mod steering;
 mod support;
 mod tool_round;
 
-use model_call::Called;
+pub(super) use model_call::{Called, ModelCall};
 pub(crate) use ratio_loop::{RatioLoopWatch, turn_token};
 pub(crate) use run::DECLINED_NOTICE;
 use support::thinking_finished;
