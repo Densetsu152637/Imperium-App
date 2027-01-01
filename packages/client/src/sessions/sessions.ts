@@ -49,7 +49,7 @@ type EntryBody =
   | { kind: "user"; text: string; attachments?: Attachment[] }
   /** A steering message that joined the running turn; `paused` lists the subagents it paused. */
   | { kind: "steer"; text: string; paused: string[]; attachments?: Attachment[] }
-  | { kind: "assistant"; text: string }
+  | { kind: "assistant"; text: string; interrupted?: boolean }
   /** The model's reasoning, shown collapsed (see thinking.ts). */
   | ThinkingEntry
   | ToolEntry
@@ -345,6 +345,9 @@ function applyToEntries(
       next.push({ kind: "user", text: event.text, ...(event.attachments?.length ? { attachments: event.attachments } : {}) });
       break;
     case "steered":
+      if (event.interrupted_model && last?.kind === "assistant") {
+        next[next.length - 1] = { ...last, interrupted: true };
+      }
       next.push({
         kind: "steer",
         text: event.text,

@@ -29,6 +29,8 @@ pub(super) struct TurnRun {
     pub(super) total: Usage,
     /// The latest reply text the model gave.
     pub(super) reply: String,
+    /// The last model request was interrupted after streaming assistant text.
+    pub(super) interrupted_model: bool,
     /// Whether an empty answer was asked for again already: it is done once per turn.
     pub(super) asked_again: bool,
     pub(super) guard: crate::loop_guard::LoopGuard,
@@ -449,6 +451,7 @@ impl Agent {
             tool_texts,
             total: Usage::default(),
             reply: String::new(),
+            interrupted_model: false,
             asked_again: false,
             guard,
         }
@@ -460,7 +463,17 @@ impl Agent {
         self.safe_point(run, step).await?;
         let (called, result) = match self.call_model(run, step).await? {
             ModelCall::Complete(called, result) => (called, result),
-            ModelCall::Steered => return ControlFlow::Continue(()),
+            ModelCall::Steered { partial_text } => {
+                run.interrupted_model = !partial_text.is_empty();
+                if run.interrupted_model {
+                    self.messages.push(ChatMessage::Assistant {
+                        content: Some(partial_text),
+                        tool_calls: Vec::new(),
+                    });
+                    self.keep_progress();
+                }
+                return ControlFlow::Continue(());
+            }
         };
         let completion = self.completed_or_failed(result, &mut run.total)?;
         self.report_turn_state(&completion.tool_calls);
@@ -542,7 +555,8 @@ impl Agent {
         if self.takeover_due() {
             return ControlFlow::Break(self.stop_for_takeover(run.total, step - 1));
         }
-        self.take_steering().await;
+        self.take_steering(std::mem::take(&mut run.interrupted_model))
+            .await;
         self.take_background_notices();
         // A compaction is a model call too: a used-up budget stops it, and the turn.
         if let Some(message) = self.budget_stop().await {

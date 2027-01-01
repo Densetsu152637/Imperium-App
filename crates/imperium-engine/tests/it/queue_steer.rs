@@ -11,8 +11,11 @@ use crate::common::until;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::Router;
+use axum::body::Body;
+use axum::http::Response;
 use axum::routing::post;
+use axum::Router;
+use futures_util::stream::{self, StreamExt};
 use imperium_engine::{QueueError, ResolvedModel, Session, SessionConfig};
 use imperium_protocol::session::{
     AgentEvent, AgentStatus, PermissionDecision, QueuedMessage, SendMode, SessionEvent,
@@ -155,7 +158,25 @@ async fn serve(fake: Arc<Fake>) -> String {
             async move {
                 fake.requests.lock().unwrap().push(body.clone());
                 fake.request_started.notify_one();
-                ([("content-type", "text/event-stream")], answer(&body).await)
+                if !is_subagent(&body)
+                    && body["messages"][1]["content"] == "partial steer"
+                    && body["messages"].as_array().is_some_and(|messages| messages.len() == 2)
+                {
+                    let partial = json!({"choices": [{"delta": {"content": "partial reply"}}]});
+                    let chunks =
+                        stream::iter([Ok::<_, std::convert::Infallible>(format!(
+                            "data: {partial}\n\n"
+                        ))])
+                        .chain(stream::pending());
+                    return Response::builder()
+                        .header("content-type", "text/event-stream")
+                        .body(Body::from_stream(chunks))
+                        .unwrap();
+                }
+                Response::builder()
+                    .header("content-type", "text/event-stream")
+                    .body(Body::from(answer(&body).await))
+                    .unwrap()
             }
         }),
     );
@@ -761,6 +782,7 @@ async fn a_queued_message_steers_in_place_and_the_rest_keep_their_order() {
             text: "b".into(),
             paused: Vec::new(),
             attachments: Vec::new(),
+            interrupted_model: None,
         }]
     );
     assert!(started_texts(&turn).is_empty());
@@ -775,6 +797,45 @@ async fn a_queued_message_steers_in_place_and_the_rest_keep_their_order() {
         session.steer_queued(None, &a),
         Err(QueueError::UnknownMessage(a.clone()))
     );
+}
+
+#[tokio::test]
+async fn steering_keeps_already_streamed_text_once_before_the_new_instruction() {
+    let fake = Arc::new(Fake::default());
+    let url = serve(Arc::clone(&fake)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(&url, dir.path(), false);
+    let mut events = session.subscribe();
+
+    session.send("partial steer".into()).unwrap();
+    until(&mut events, "root", |event| {
+        matches!(event, SessionEvent::TextDelta { text } if text == "partial reply")
+    })
+    .await;
+    let steer_id = session
+        .send_message("change direction".into(), SendMode::Steer, None)
+        .unwrap();
+    let turn = until(&mut events, "root", root_turn_ended).await;
+
+    assert!(turn.iter().any(|event| matches!(
+        event.event,
+        SessionEvent::Steered {
+            id,
+            interrupted_model: Some(true),
+            ..
+        } if id == steer_id
+    )));
+    let next_prompt = fake.requests().last().cloned().unwrap();
+    let messages = next_prompt["messages"].as_array().unwrap();
+    assert_eq!(messages.iter().filter(|message| {
+        message["role"] == "assistant" && message["content"] == "partial reply"
+    }).count(), 1);
+    assert!(messages.iter().any(|message| {
+        message["role"] == "user"
+            && message["content"]
+                .as_str()
+                .is_some_and(|text| text.contains("change direction"))
+    }));
 }
 
 #[tokio::test]

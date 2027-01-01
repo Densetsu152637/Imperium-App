@@ -1,9 +1,8 @@
 // A subagent's log in the main session panel, in place of the root's transcript: a breadcrumb
 // back to the session ("← <session> / <subagent>"), its plan, its transcript drawn exactly as the
 // root's (turns, steering, replies, tool calls and groups of them), permission requests it waits
-// on, and a composer that messages it directly. While it runs, a message waits in its queue and
-// runs as its next turn, and a queued message's Steer button (or Ctrl+Shift+Enter) joins its
-// running turn instead, as for the root. A finished or paused subagent takes the message as a
+// on, and a composer that messages it directly. While it runs, queued messages wait and a steer
+// appears in its conversation immediately. A finished or paused subagent takes the message as a
 // follow-up that continues its kept conversation.
 
 import { ArrowLeft, CircleX, Play } from "lucide-react";
@@ -35,7 +34,7 @@ import {
   describeWait,
   type Residency,
 } from "@imperium/client";
-import type { QueueChange } from "../sessions/queue";
+import { pendingSteers, queuedAfterTurn, type QueueChange } from "../sessions/queue";
 import { useSettings } from "../settings/settings";
 import { isStopped, shownTaskStatus } from "../sessions/stop";
 import { useFollowScroll } from "../sessions/useFollowScroll";
@@ -118,6 +117,7 @@ export function AgentView(props: Props) {
     follow.resume();
     return onSend(text, mode, attachments);
   };
+  const queued = queuedAfterTurn(task.queue);
 
   // Escape (outside a text field) goes back to the session.
   useEffect(() => {
@@ -150,7 +150,7 @@ export function AgentView(props: Props) {
       <AgentTranscript {...props} {...{ items, level, requests, wait, userMarkdown: settings.renderMarkdown, follow, running, stopped, paused }} />
       <JumpToLatest follow={follow} />
 
-      {task.queue.length > 0 && <QueueView queue={task.queue} busy={running} onChange={onChangeQueued} />}
+      {queued.length > 0 && <QueueView queue={queued} busy={running} onChange={onChangeQueued} />}
 
       <Composer
         sessionId={session.summary.session_id}
@@ -264,6 +264,22 @@ function AgentTranscript({ session, task, onRespond, onAlwaysAllow, onAnswer, on
           draw={(entry) => (
             <EntryView entry={entry} rendered={userMarkdown} onRespond={onRespond} onAlwaysAllow={onAlwaysAllow} onAnswer={onAnswer} agentName={name} />
           )}
+        />
+      ))}
+      {pendingSteers(task.queue).map((message) => (
+        <EntryView
+          key={`pending-steer-${message.id}`}
+          pending
+          entry={{
+            kind: "steer",
+            text: message.text,
+            paused: [],
+            ...(message.attachments?.length ? { attachments: message.attachments } : {}),
+          }}
+          rendered={userMarkdown}
+          onRespond={onRespond}
+          onAnswer={onAnswer}
+          agentName={name}
         />
       ))}
       {requests.map((entry, index) => (

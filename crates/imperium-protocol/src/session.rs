@@ -720,6 +720,11 @@ wire_float!(
             #[serde(default, skip_serializing_if = "Vec::is_empty")]
             #[ts(as = "Option<Vec<Attachment>>", optional)]
             attachments: Vec<Attachment>,
+            /// The preceding assistant reply was cut off by this steer; the interrupted text
+            /// remains in the conversation and is not repeated in this event.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            interrupted_model: Option<bool>,
         },
         /// The daemon offers to download a local model better suited to what the session needs.
         /// Nothing is downloaded unless the user accepts with `session.suggestion_respond`.
@@ -1549,6 +1554,26 @@ mod tests {
         }))
         .unwrap();
         assert!(!minimal.copied && !minimal.vision && minimal.preview.is_none());
+    }
+
+    #[test]
+    fn steered_interruption_marker_is_optional_for_older_events() {
+        let old: SessionEvent = serde_json::from_value(json!({
+            "type": "steered", "id": "q1", "text": "continue", "paused": []
+        }))
+        .unwrap();
+        assert!(matches!(old, SessionEvent::Steered { interrupted_model: None, .. }));
+
+        let interrupted = SessionEvent::Steered {
+            id: "q2".into(),
+            text: "change direction".into(),
+            paused: Vec::new(),
+            attachments: Vec::new(),
+            interrupted_model: Some(true),
+        };
+        let wire = serde_json::to_value(&interrupted).unwrap();
+        assert_eq!(wire["interrupted_model"], true);
+        assert_eq!(serde_json::from_value::<SessionEvent>(wire).unwrap(), interrupted);
     }
 
     /// `question_delta` (0.132) round-trips, and a journal written before it still reads.

@@ -278,6 +278,7 @@ export function EntryView({
         <div className="message assistant prose" {...{ [COMMENT_TARGET]: "" }}>
           {branch("Branch from here: continue a copy of the conversation up to this reply")}
           <SpeakButton event={entry.event} text={entry.text} />
+          {entry.interrupted && <span className="muted">Interrupted by steering</span>}
           {rendered ? <TranscriptMarkdown>{entry.text}</TranscriptMarkdown> : <pre>{entry.text}</pre>}
         </div>
       );

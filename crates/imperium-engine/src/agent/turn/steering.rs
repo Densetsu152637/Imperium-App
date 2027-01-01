@@ -8,7 +8,7 @@ impl Agent {
     /// calls and their results stay together. For the root, the subagents it was running pause
     /// for the message first; the first message carries their status, so the root decides
     /// whether to resume, re-brief, or cancel them.
-    pub(in crate::agent) async fn take_steering(&mut self) {
+    pub(in crate::agent) async fn take_steering(&mut self, interrupted_model: bool) {
         // A message steered from a labelled conversation labels this agent.
         self.labelled |= self.shared.labels_of(&self.id);
         let steering = self.inbox.take_steering();
@@ -48,6 +48,7 @@ impl Agent {
                 text: message.text,
                 paused: listed,
                 attachments: message.attachments,
+                interrupted_model: (index == 0 && interrupted_model).then_some(true),
             });
             let mut parts = Vec::new();
             if !rendered.text.is_empty() {

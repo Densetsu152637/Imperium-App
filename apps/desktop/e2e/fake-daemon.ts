@@ -710,11 +710,19 @@ export class LiveSession {
   }
 
   /** The running turn consumes all steering in arrival order at its next model boundary. */
-  deliverSteering(): void {
+  deliverSteering(interruptedModel = false): void {
     const steering = this.queue.filter((message) => message.steer);
     this.queue = this.queue.filter((message) => !message.steer);
     this.event({ type: "queue_changed", messages: this.queue });
-    for (const message of steering) this.event({ type: "steered", id: message.id, text: message.text, paused: [] });
+    for (const [index, message] of steering.entries()) {
+      this.event({
+        type: "steered",
+        id: message.id,
+        text: message.text,
+        paused: [],
+        ...(index === 0 && interruptedModel ? { interrupted_model: true } : {}),
+      });
+    }
   }
 
   private enqueue(text: string, steer: boolean): void {

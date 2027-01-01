@@ -244,6 +244,7 @@ async fn send_modes_and_queue_actions() {
         text: "mind the tests".into(),
         paused: Vec::new(),
         attachments: Vec::new(),
+        interrupted_model: None,
     }));
     let turns: Vec<&String> = root
         .iter()

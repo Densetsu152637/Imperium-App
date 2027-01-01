@@ -51,6 +51,7 @@ workspace = true
 [dev-dependencies]
 axum = "0.8.9"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+futures-util = "0.3.34"
 imperium-api = { path = "../imperium-api", features = ["cloud-test-origins"] }
 imperium-cloud-fake = { path = "../imperium-cloud-fake" }
 imperium-config = { path = "../imperium-config" }

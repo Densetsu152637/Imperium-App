@@ -34,8 +34,15 @@ pub(super) struct Called {
 /// What a finished model request leaves for the turn loop.
 pub(super) enum ModelCall {
     Complete(Called, ModelResult),
-    /// The request was interrupted by steering; the next step consumes it at its safe point.
-    Steered,
+    /// The request was interrupted by steering; streamed text is persisted before delivery.
+    Steered { partial_text: String },
+}
+
+/// What one request attempt leaves for the retry loop.
+enum RequestOutcome {
+    Sent(Sent),
+    Stopped,
+    Steered { partial_text: String },
 }
 
 /// The smallest window believed from a hosted refusal.
@@ -109,11 +116,11 @@ impl Agent {
         let mut retries = Retries::default();
         loop {
             let sent = match self.send_request(run, step, &retries).await? {
-                Some(sent) => sent,
-                None if !self.single_call && self.inbox.has_steering() => {
-                    return ControlFlow::Continue(ModelCall::Steered);
+                RequestOutcome::Sent(sent) => sent,
+                RequestOutcome::Stopped => continue,
+                RequestOutcome::Steered { partial_text } => {
+                    return ControlFlow::Continue(ModelCall::Steered { partial_text });
                 }
-                None => continue,
             };
             if let Some(done) = self.after_reply(run, sent, &mut retries).await {
                 return ControlFlow::Continue(ModelCall::Complete(done.0, done.1));
@@ -121,14 +128,14 @@ impl Agent {
         }
     }
 
-    /// Sends the request once. `None` when the session was stopped meanwhile: the call is
-    /// sent again on resume.
+    /// Sends the request once. A stop leaves it to be sent again on resume; steering ends only
+    /// this request and returns its streamed text for the next safe point to preserve.
     async fn send_request(
         &mut self,
         run: &mut TurnRun,
         step: u32,
         retries: &Retries,
-    ) -> ControlFlow<TurnOutcome, Option<Sent>> {
+    ) -> ControlFlow<TurnOutcome, RequestOutcome> {
         // A cancelled turn sends nothing more (a request the cancel ended comes back here).
         if let Some(cause) = self.cancel_asked() {
             return ControlFlow::Break(self.cancel_turn(cause, run.total));
@@ -179,11 +186,13 @@ impl Agent {
                     self.hold_while_stopped(&mut run.attached, &run.holder)
                         .await;
                 }
-                return ControlFlow::Continue(None);
+                return ControlFlow::Continue(RequestOutcome::Stopped);
             }
         };
         if !self.single_call && self.inbox.has_steering() {
-            return ControlFlow::Continue(None);
+            return ControlFlow::Continue(RequestOutcome::Steered {
+                partial_text: String::new(),
+            });
         }
         let queue_wait = ticket.queue_wait();
         let streaming = self
@@ -201,10 +210,12 @@ impl Agent {
             Streamed::Paused => {
                 return ControlFlow::Break(self.pause_turn(run.total, step - 1, &run.reply));
             }
-            Streamed::Steered => return ControlFlow::Continue(None),
+            Streamed::Steered { text } => {
+                return ControlFlow::Continue(RequestOutcome::Steered { partial_text: text });
+            }
             // The turn was cancelled, not the session stopped: the request is not sent again.
             Streamed::Stopped if self.cancel_asked().is_some() => {
-                return ControlFlow::Continue(None);
+                return ControlFlow::Continue(RequestOutcome::Stopped);
             }
             Streamed::Stopped => {
                 self.emit(SessionEvent::Notice {
@@ -213,10 +224,10 @@ impl Agent {
                 });
                 self.hold_while_stopped(&mut run.attached, &run.holder)
                     .await;
-                return ControlFlow::Continue(None);
+                return ControlFlow::Continue(RequestOutcome::Stopped);
             }
         };
-        ControlFlow::Continue(Some(Sent {
+        ControlFlow::Continue(RequestOutcome::Sent(Sent {
             called: Called {
                 client,
                 queue_wait,
@@ -274,6 +285,7 @@ impl Agent {
         let reserved_output = request.max_tokens;
         let started = Instant::now();
         let mut first_text = None;
+        let mut streamed_text = String::new();
         let mut thinking_since: Option<Instant> = None;
         let mut thinking = if self.model.local {
             let most = most_tokens(
@@ -307,6 +319,7 @@ impl Agent {
                     emitter.emit(id, thinking_finished(since));
                 }
                 first_text.get_or_insert_with(Instant::now);
+                streamed_text.push_str(text);
                 emitter.emit(
                     id,
                     SessionEvent::TextDelta {
@@ -333,7 +346,13 @@ impl Agent {
             () = cancelled => Streamed::Stopped,
             // Steering ends only this model request. The safe point records the message before
             // any other model request starts; tool rounds do not select this branch.
-            () = maybe_signalled(steering) => Streamed::Steered,
+            () = maybe_signalled(steering) => Streamed::Steered { text: String::new() },
+        };
+        let streamed = match streamed {
+            Streamed::Steered { .. } => Streamed::Steered {
+                text: streamed_text,
+            },
+            other => other,
         };
         Streaming {
             streamed,
