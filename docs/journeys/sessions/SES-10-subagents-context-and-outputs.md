@@ -9,7 +9,7 @@ Replaces: none.
 Steps
 | # | Intent | Action | Expected visible result |
 | 1 | See delegation | Open the Agents panel | List "Subagents": each row has a status dot, the title and the elapsed time; where the panel is at least 352 px wide a second line gives model, cost and task id; at every width the same details are a tooltip on hover and keyboard focus; empty state "No subagents - Subagents appear here when the agent delegates work." |
-| 2 | Open one | Click a subagent | Agent view with breadcrumb ("Back to <session>", Esc), status, cost (title "Subagent cost"), its own conversation, and a "Working..." line when running |
+| 2 | Open one | Click a subagent | Agent view with breadcrumb ("Back to <session>", Esc), status, cost (title "Subagent cost"), its own conversation, and a "Working..." line when running. A steering message appears in that conversation immediately and is absent from the separate queue list; delivery leaves one entry. A partial assistant reply remains once and is marked "Interrupted by steering". |
 | 3 | Row actions | Row menu "More for <title>" | "Open log", "Resume", "Cancel", "Keep as knowledge...", "Retire knowledge agent" (where valid) |
 | 4 | Keep as knowledge | "Keep as knowledge..." | Form "Knowledge agent": field "What it knows about" (placeholder "The billing crate and its invoice rounding"), buttons Keep and Cancel (tooltip "Other agents can then ask it questions instead of reading what it read again") |
 | 5 | Ask it | In the knowledge section field "Ask <title> a question" | A question entry under "Questions"; answers listed; "Nobody has asked it anything yet." initially |
@@ -50,6 +50,7 @@ What changed
 - 2026-12-26 APP-638 makes context and tool output details available on keyboard focus in step 7.
 - 2026-12-22 UIX/5: an Agents row keeps its model, cost and task id in a second line where the panel has room and in a tooltip on hover and keyboard focus (no native title); a knowledge agent's topic is in that tooltip. In the agent view a paused subagent's Resume button reads "Working…" while its action runs, and Cancel in its menu gives the reason while disabled. Not yet walked.
 - 2026-12-22 UIX/5: steps 4 to 6: Keep and Ask show why they cannot run in words under their form (also the button's description); "Keep as knowledge" and Retire explain themselves in a tooltip on hover and keyboard focus, and the buttons say what they are doing while they work. Not yet walked.
+- 2027-01-01 STEERING-INTERRUPT: step 2 includes immediate pending-steer projection and one delivered entry in the agent conversation. Hosted journey still pending.
 
 ## Running a subagent on a pool worker
 

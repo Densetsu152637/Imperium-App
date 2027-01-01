@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { editStillValid, queueActions, queueLabel, queueParams, steeredLabel } from "../src/sessions/queue.ts";
+import { editStillValid, pendingSteers, queuedAfterTurn, queueActions, queueLabel, queueParams, steeredLabel } from "../src/sessions/queue.ts";
 
 const queued = { id: "q1", text: "then add tests", steer: false };
 const steering = { id: "q2", text: "use tabs", steer: true };
@@ -41,4 +41,16 @@ test("the transcript says how many subagents a steering message paused", () => {
   assert.equal(steeredLabel([]), "Steered");
   assert.equal(steeredLabel(["t1"]), "Steered — 1 subagent paused");
   assert.equal(steeredLabel(["t1", "t2"]), "Steered — 2 subagents paused");
+});
+
+test("pending steering is projected in order into chat, then leaves the queue on delivery", () => {
+  const queue = [queued, steering, { id: "q3", text: "also this", steer: true }];
+  assert.deepEqual(pendingSteers(queue).map(({ id, text }) => [id, text]), [
+    ["q2", "use tabs"],
+    ["q3", "also this"],
+  ]);
+  assert.deepEqual(queuedAfterTurn(queue).map(({ id }) => id), ["q1"]);
+
+  // queue_changed removes both pending rows before their single durable steered entries arrive.
+  assert.deepEqual(pendingSteers([queued]), []);
 });

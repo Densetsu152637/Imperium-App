@@ -295,6 +295,8 @@ pub(crate) struct Agent {
     /// The latest model call that reported its prompt size: the messages it read, and that
     /// size, so measurements without a tokenizer can be calibrated.
     last_reported: Option<(usize, u64)>,
+    /// A kept running turn ended with text interrupted by steering before restart.
+    recovered_interrupted_model: bool,
     /// A single-call task: no tools, no recalled context, and exactly one model call.
     single_call: bool,
     /// Set when the model was switched (or first given) and the conversation has not been
@@ -762,6 +764,7 @@ impl Agent {
             culling: culling::CullState::default(),
             last_call: None,
             last_reported: None,
+            recovered_interrupted_model: false,
             single_call: false,
             fit_pending: false,
             previous: None,
@@ -1132,6 +1135,11 @@ impl Agent {
         self.restore_scopes();
     }
 
+    /// Carries a kept running turn's interrupted reply into its next safe point.
+    pub(crate) fn restore_interrupted_model(&mut self) {
+        self.recovered_interrupted_model = true;
+    }
+
     fn emit(&self, event: SessionEvent) {
         self.shared.count_call(&event);
         // A question's fork shows its tool calls and nothing else of its turn.
@@ -1148,7 +1156,7 @@ impl Agent {
     /// knowledge agent.
     fn checkpoint(&self) {
         // The root's running turn is kept by its own rule, to go on from after a restart.
-        self.keep_progress();
+        self.keep_progress(false);
         if !self.can_delegate && self.fork.is_none() {
             if let Some(ChatMessage::System { content }) = self.messages.first() {
                 self.shared.agents.note_run(

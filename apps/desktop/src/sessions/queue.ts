@@ -13,8 +13,8 @@ export type QueueAction = QueueChange["kind"];
 
 /**
  * The controls of a waiting message. A queued one can be edited, steered into the running turn
- * (only while a turn runs), or removed. One that is steering waits only for the agent's next
- * safe point: it can no longer be edited or steered again, only removed before it lands.
+ * (only while a turn runs), or removed. One that is steering is already shown in the transcript
+ * and can no longer be edited or steered again, only removed before it lands.
  */
 export function queueActions(message: QueuedMessage, busy: boolean): QueueAction[] {
   if (message.steer) return ["remove"];
@@ -28,6 +28,16 @@ export const queueLabel = (message: QueuedMessage): string => (message.steer ? "
 export function steeredLabel(paused: readonly string[]): string {
   if (paused.length === 0) return "Steered";
   return `Steered — ${paused.length} ${paused.length === 1 ? "subagent" : "subagents"} paused`;
+}
+
+/** Steering messages already have a durable queue_changed event, so show them in the transcript. */
+export function pendingSteers(queue: readonly QueuedMessage[]): QueuedMessage[] {
+  return queue.filter((message) => message.steer);
+}
+
+/** Keep steering out of the separate queue list while it is projected into the transcript. */
+export function queuedAfterTurn(queue: readonly QueuedMessage[]): QueuedMessage[] {
+  return queue.filter((message) => !message.steer);
 }
 
 /** The `session.queue` request for a change; `agentId` names a running subagent's queue. */

@@ -197,6 +197,74 @@ pub(super) fn answered(messages: &[ChatMessage]) -> bool {
     )
 }
 
+/// Whether a steering event already consumed a kept turn's interruption marker. The kept
+/// conversation can be one write behind the journal if the daemon stopped just after the event.
+pub(super) fn steered_after(history: &[AgentEvent], since: Option<usize>) -> bool {
+    !steered_events_after(history, since).is_empty()
+}
+
+/// Root steering events not represented by the kept conversation copy, in journal order.
+pub(super) fn steered_events_after(
+    history: &[AgentEvent],
+    since: Option<usize>,
+) -> Vec<SessionEvent> {
+    let Some(since) = since else {
+        return Vec::new();
+    };
+    history
+        .get(since..)
+        .unwrap_or_default()
+        .iter()
+        .filter(|event| event.agent_id == ROOT_AGENT)
+        .filter_map(|event| match &event.event {
+            steered @ SessionEvent::Steered { .. } => Some(steered.clone()),
+            _ => None,
+        })
+}
+
+/// Whether the running turn's saved interruption still needs a Steered event. A restart can
+/// read the conversation copy written just before the event, while the journal has the event.
+pub(super) fn pending_interrupted_model(
+    saved: bool,
+    since: Option<usize>,
+    history: &[AgentEvent],
+) -> bool {
+    saved && !steered_after(history, since)
+}
+
+/// The private persisted facts needed to restore the status a paused subagent gave its parent.
+pub(super) struct PausedTaskReplay {
+    pub(super) id: String,
+    pub(super) title: String,
+    pub(super) model: String,
+    pub(super) report: Option<String>,
+}
+
+/// Rebuilds the status appended to the root's message when its subagents paused for steering.
+pub(super) fn paused_status(ids: &[String], reports: &[PausedTaskReplay]) -> Option<String> {
+    if ids.is_empty() {
+        return None;
+    }
+    let lines = ids
+        .iter()
+        .map(|id| {
+            let report = reports.iter().find(|report| &report.id == id);
+            let model = report.map_or("unknown", |report| report.model.as_str());
+            let title = report.map_or("", |report| report.title.as_str());
+            let text = report.and_then(|report| report.report.as_deref()).unwrap_or_default();
+            format!(
+                "- {id} (paused; {model}): {title}\n  {}",
+                text.replace('\n', "\n  ")
+            )
+        })
+        .collect::<Vec<_>>();
+    Some(format!(
+        "{}\n{}\n\nA paused subagent keeps its conversation. resume_agent continues it (its text can re-brief it in light of this message), and resume_agent with cancel: true ends it. If you decide nothing, paused subagents stay paused for the user.",
+        crate::queue::STOPPED_STATUS,
+        lines.join("\n")
+    ))
+}
+
 /// How often the root's last turn was taken up again after a restart already.
 pub(super) fn continued_so_far(history: &[AgentEvent]) -> usize {
     history
@@ -437,6 +505,96 @@ mod tests {
             assistant(&["a"]),
             result("a")
         ]));
+    }
+
+    #[test]
+    fn an_interrupted_partial_answer_continues_once_across_restart() {
+        let partial = [ChatMessage::user("go"), assistant(&[])];
+        let history = [
+            by("root", turn_started()),
+            by("root", SessionEvent::Steered {
+                id: "older".into(),
+                text: "first change".into(),
+                paused: Vec::new(),
+                attachments: Vec::new(),
+                interrupted_model: None,
+                user_typed: None,
+            }),
+            by("root", SessionEvent::TextDelta { text: "partial".into() }),
+        ];
+        let pending = pending_interrupted_model(true, Some(history.len()), &history);
+        assert!(pending);
+        assert!(answered(&partial));
+        assert!(!(answered(&partial) && !pending));
+
+        let delivered = [
+            history[0].clone(),
+            history[1].clone(),
+            history[2].clone(),
+            by("root", SessionEvent::Steered {
+                id: "q1".into(),
+                text: "continue".into(),
+                paused: Vec::new(),
+                attachments: Vec::new(),
+                interrupted_model: Some(true),
+                user_typed: Some(true),
+            }),
+            by("root", SessionEvent::Steered {
+                id: "q2".into(),
+                text: "also check this".into(),
+                paused: Vec::new(),
+                attachments: Vec::new(),
+                interrupted_model: None,
+                user_typed: None,
+            }),
+        ];
+        assert!(!pending_interrupted_model(true, Some(history.len()), &delivered));
+        let replayed = steered_events_after(&delivered, Some(history.len()));
+        assert!(matches!(&replayed[..], [
+            SessionEvent::Steered { id, interrupted_model: Some(true), .. },
+            SessionEvent::Steered { id: second, interrupted_model: None, .. }
+        ] if id == "q1" && second == "q2"));
+        assert!(steered_events_after(&delivered, Some(delivered.len())).is_empty());
+        assert!(steered_events_after(&delivered, None).is_empty());
+
+        let completed = [
+            by("root", turn_started()),
+            by("root", SessionEvent::TextDelta { text: "final".into() }),
+            by("root", SessionEvent::TurnCompleted {
+                usage: Default::default(),
+                cost_usd: None,
+                steps: 1,
+                no_file_changed: false,
+            }),
+        ];
+        let final_reply = [ChatMessage::user("go"), assistant(&[])];
+        let pending = pending_interrupted_model(false, Some(2), &completed);
+        assert!(!pending);
+        assert!(answered(&final_reply) && !pending);
+    }
+
+    #[test]
+    fn paused_subagent_status_reuses_private_record_details_in_order() {
+        let ids = vec!["t1".into(), "t2".into()];
+        let reports = vec![
+            PausedTaskReplay {
+                id: "t1".into(),
+                title: "Read the lexer".into(),
+                model: "fake:reader".into(),
+                report: Some("Read tokens.\nNext, inspect escapes.".into()),
+            },
+            PausedTaskReplay {
+                id: "t2".into(),
+                title: "Check the parser".into(),
+                model: "fake:parser".into(),
+                report: None,
+            },
+        ];
+        let status = paused_status(&ids, &reports).unwrap();
+        assert!(status.contains("t1 (paused; fake:reader): Read the lexer\n  Read tokens.\n  Next, inspect escapes."));
+        assert!(status.contains("t2 (paused; fake:parser): Check the parser"));
+        assert!(status.find("t1 (paused").unwrap() < status.find("t2 (paused").unwrap());
+        assert!(paused_status(&[], &reports).is_none());
     }
 
     #[test]

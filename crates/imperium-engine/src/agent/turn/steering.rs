@@ -8,7 +8,7 @@ impl Agent {
     /// calls and their results stay together. For the root, the subagents it was running pause
     /// for the message first; the first message carries their status, so the root decides
     /// whether to resume, re-brief, or cancel them.
-    pub(in crate::agent) async fn take_steering(&mut self) {
+    pub(in crate::agent) async fn take_steering(&mut self, interrupted_model: bool) {
         // A message steered from a labelled conversation labels this agent.
         self.labelled |= self.shared.labels_of(&self.id);
         let steering = self.inbox.take_steering();
@@ -48,6 +48,8 @@ impl Agent {
                 text: message.text,
                 paused: listed,
                 attachments: message.attachments,
+                interrupted_model: (index == 0 && interrupted_model).then_some(true),
+                user_typed: Some(message.user_typed),
             });
             let mut parts = Vec::new();
             if !rendered.text.is_empty() {
@@ -65,6 +67,7 @@ impl Agent {
                 images: rendered.images,
             });
         }
+        self.keep_progress(false);
     }
 
     /// Waits for the subagents this agent spawned or resumed to pause for a steering message
@@ -204,13 +207,18 @@ impl Agent {
     /// already on disk is not written again. Only a turn of the root's native loop is kept, and
     /// under the rule a stopped turn is kept by ([`Self::keep_turn`]): not one that runs under a
     /// limit a restart would lift.
-    pub(in crate::agent) fn keep_progress(&self) {
+    pub(in crate::agent) fn keep_progress(&self, interrupted_model: bool) {
         if self.id != ROOT_AGENT || self.fork.is_some() || !self.shared.keeps_running_turn() {
             return;
         }
         if self.turn_outlives_restart() {
             self.shared
-                .keep_running_turn(&self.messages, &self.spans, self.gate_record());
+                .keep_running_turn(
+                    &self.messages,
+                    &self.spans,
+                    self.gate_record(),
+                    interrupted_model,
+                );
         } else {
             self.shared.drop_running_turn();
         }

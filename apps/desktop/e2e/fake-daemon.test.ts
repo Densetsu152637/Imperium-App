@@ -167,6 +167,7 @@ test("a live session runs a turn, queues what is sent meanwhile, steers, and ans
 
     await call(socket, 5, "session.queue", { session_id: "s1", action: "edit", id: "q1", text: "second, edited" });
     await call(socket, 6, "session.queue", { session_id: "s1", action: "steer", id: "q1" });
+    live.deliverSteering();
     await call(socket, 7, "session.queue", { session_id: "s1", action: "remove", id: "q2" });
     assert.deepEqual(live.queue, []);
     const steered = seen.find((notice) => (notice.params.event as { type?: string } | undefined)?.type === "steered");

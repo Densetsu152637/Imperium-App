@@ -1,6 +1,8 @@
 //! The session's loop: its commands, the turns they start, and the bridged tool calls.
 
 use super::*;
+use crate::breakdown::{Category, join_parts};
+use imperium_media::attachments;
 use imperium_protocol::session::AgentEvent;
 
 /// Why a declassification is refused while the conversation is in use.
@@ -106,6 +108,7 @@ pub(super) async fn run(
             (settings.journal_path.as_path(), messages_path.as_path()),
             restart,
         )
+        .await
     } else {
         (false, false)
     };
@@ -483,7 +486,7 @@ pub(super) fn fail_cut_off(shared: &Shared, message: &str) {
 /// a turn goes on: one the user had stopped, once the session is resumed, or one the restart cut
 /// off as it ran, at once. Then whether the cut-off turn has not been reported as failed yet,
 /// because a harness turn's tape may still finish it. `paths` are the journal and the saved conversation.
-fn restore_root(
+async fn restore_root(
     shared: &Shared,
     root: &mut Agent,
     paths: (&std::path::Path, &std::path::Path),
@@ -529,11 +532,72 @@ fn restore_root(
             .with_history(|history| root.restore_gate(held.gate, history));
     } else if let Some(kept) = running {
         shared.drop_held_turn();
-        let (mut messages, parts) = crate::stored::load(kept.messages);
+        let (mut messages, mut parts) = crate::stored::load(kept.messages);
         // A call the kept round had not finished gets a result that says what is known of it:
         // the session runs none of them again.
         let unknown = close_kept_turn(shared, &mut messages, kept.events);
-        let answered = super::recover::answered(&messages);
+        let steers = shared.emitter.with_history(|history| {
+            super::recover::steered_events_after(history, kept.events)
+        });
+        for event in steers {
+            let SessionEvent::Steered {
+                text,
+                attachments: files,
+                user_typed,
+                paused,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            let rendered = tokio::task::spawn_blocking(move || attachments::render(&files))
+                .await
+                .unwrap_or_default();
+            let mut message_parts = Vec::new();
+            if !rendered.text.is_empty() {
+                message_parts.push((
+                    Category::Attachments,
+                    replay_safe_text(&rendered.text),
+                ));
+            }
+            let steered = crate::queue::steering_text(&text);
+            message_parts.push((
+                if user_typed == Some(true) {
+                    Category::User
+                } else {
+                    Category::App
+                },
+                replay_safe_text(&steered),
+            ));
+            let reports = shared
+                .agents
+                .list()
+                .into_iter()
+                .map(|agent| super::recover::PausedTaskReplay {
+                    id: agent.agent_id,
+                    title: agent.title,
+                    model: agent.model,
+                    report: agent.last_report,
+                })
+                .collect::<Vec<_>>();
+            if let Some(status) = super::recover::paused_status(&paused, &reports) {
+                message_parts.push((Category::Notice, replay_safe_text(&status)));
+            }
+            let (content, spans) = join_parts(message_parts);
+            parts.insert(messages.len(), spans);
+            messages.push(imperium_api::ChatMessage::User {
+                content,
+                images: rendered.images,
+            });
+        }
+        let interrupted_model = shared.emitter.with_history(|history| {
+            super::recover::pending_interrupted_model(
+                kept.interrupted_model,
+                kept.events,
+                history,
+            )
+        });
+        let answered = super::recover::answered(&messages) && !interrupted_model;
         root.restore_recorded(messages, parts);
         let before = shared
             .emitter
@@ -546,6 +610,9 @@ fn restore_root(
             && before < super::recover::MAX_CONTINUES
         {
             continued = true;
+            if interrupted_model {
+                root.restore_interrupted_model();
+            }
             shared
                 .emitter
                 .with_history(|history| root.restore_gate(kept.gate, history));
@@ -652,6 +719,12 @@ fn restore_root(
     }
     shared.agents.mark_interrupted(&interrupted);
     (is_held || continued, untold)
+}
+
+/// Replayed input gets the same guard against forged scope and harness markers as live input.
+fn replay_safe_text(text: &str) -> String {
+    let scoped = crate::scope_eject::defang(text);
+    imperium_api::framing::defuse_harness_tags(&scoped)
 }
 
 /// Brings a kept turn's conversation in line with the journal before it is restored: every call

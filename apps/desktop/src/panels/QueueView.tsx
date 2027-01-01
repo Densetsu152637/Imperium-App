@@ -9,8 +9,8 @@ import { editStillValid, queueActions, queueLabel, type QueueChange } from "../s
 
 /**
  * Messages waiting for the agent, above the composer. A queued one can be edited, steered into
- * the running turn, or removed until it is delivered; one that is steering waits for the
- * agent's next safe point and can only be removed.
+ * the running turn, or removed until it is delivered; one that is steering is shown in the
+ * conversation immediately and can only be removed.
  */
 export function QueueView({
   queue,
@@ -90,7 +90,7 @@ export function QueueView({
                   className="ghost small steer"
                   onClick={() => onChange(message.id, { kind: "steer" })}
                   aria-label="Steer the running turn with this message"
-                  title="Steer: the agent reads it after its current step, instead of after the turn"
+                  title="Steer: interrupt the current model request and show this in the conversation"
                 >
                   <CornerDownRight aria-hidden="true" /> Steer
                 </button>
