@@ -11,6 +11,7 @@ test("keyboard restore keeps a panel in its saved column and matches Settings vi
   const edit = page.getByRole("banner").getByRole("button", { name: "Edit layout" });
   await edit.click();
   const editor = page.getByRole("region", { name: "Layout editor" });
+  await expect(panel(page, "Session").getByRole("button", { name: "Remove Session from workspace" })).toHaveCount(0);
   const picker = editor.getByRole("button", { name: "Add or restore panel" });
   await picker.focus();
   await page.keyboard.press("ArrowDown");
@@ -20,8 +21,9 @@ test("keyboard restore keeps a panel in its saved column and matches Settings vi
   const files = panel(page, "Files");
   await expect(files).toBeVisible();
   const savedLeft = (await files.boundingBox())?.x;
-  await files.getByRole("button", { name: "Files options" }).click();
-  await page.getByRole("menuitem", { name: "Remove Files from workspace" }).click();
+  const removeFiles = files.getByRole("button", { name: "Remove Files from workspace" });
+  await removeFiles.focus();
+  await page.keyboard.press("Enter");
   await expect(files).toHaveCount(0);
   await picker.focus();
   await page.keyboard.press("ArrowDown");

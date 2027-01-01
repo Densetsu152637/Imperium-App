@@ -150,8 +150,7 @@ export const J13: Journey = {
     await page.keyboard.press("Enter");
     await expect(panel(page, "Files")).toBeVisible();
     await editor.getByRole("button", { name: "Save as project layout" }).click();
-    await panel(page, "Files").getByRole("button", { name: "Files options" }).click();
-    await page.getByRole("menuitem", { name: "Remove Files from workspace" }).click();
+    await panel(page, "Files").getByRole("button", { name: "Remove Files from workspace" }).click();
     await expect(panel(page, "Files")).toHaveCount(0);
     await picker.focus();
     await page.keyboard.press("ArrowDown");

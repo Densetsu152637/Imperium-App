@@ -11,8 +11,8 @@ Steps
 | 1 | List panels | Settings -> "Panels" | One row per panel (Projects, Approvals, Agents, Review, Models, Telemetry, Resources, Usage, Worktrees, Preview, Browser, Files, plus mod panels): description "Shown in the workspace. Close it from its panel menu or edit layout." or "In its own window." with a "Dock" button, and a switch named after the panel |
 | 2 | Hide and show | Toggle a switch off then on | Panel leaves/returns to the workspace; the command palette shows "Open <panel>" / "Close <panel>" |
 | 3 | Use a panel action | Ctrl+K, search "Open <panel>" or "Close <panel>" | The panel action is available in the command palette; no panel, pane or window has its own keyboard shortcut |
-| 4 | Panel menu | A panel's "<title> options" menu | Items: "Collapse/Expand all in this column", "Open in its own window", and the named "Remove <panel> from workspace" action when closable |
-| 5 | Edit layout and restore | Titlebar "Edit layout"; use the editor's "Add or restore panel" menu | Edit mode: the editor's bar and, under it, the "Windows" strip are rounded sheets of their own with the panes' gutter and a solid fill (their words never lie on the backdrop); columns show drag handles and "Drop a panel here"; the menu offers each available hidden built-in or mod panel; restoring returns it to its saved place; the main Session panel has no remove action; "Remove column"; "Collapse/Expand <panel>" per panel; modules list "Modules in <panel>" |
+| 4 | Panel menu | Outside edit mode, a panel's "<title> options" menu | Items: "Collapse/Expand all in this column", "Open in its own window", and "Close panel" when closable |
+| 5 | Edit layout and restore | Titlebar "Edit layout"; use the editor's "Add panel" menu and named remove buttons | Edit mode: the editor's bar and, under it, the "Windows" strip are rounded sheets of their own with the panes' gutter and a solid fill (their words never lie on the backdrop); columns show drag handles and "Drop a panel here"; the menu offers each available hidden built-in or mod panel; restoring returns it to its saved place; each closable panel and hosted module has a named remove button that does not drag the panel; the main Session panel has no remove button; "Remove column"; "Collapse/Expand <panel>" per panel; modules list "Modules in <panel>" |
 | 6 | Move and resize | Drag a panel to another column; drag the gutter between two columns | Layout updates live; the title bar and each column stay separate rounded sheets with an 8 px gutter between them and round the window's edge; minimum widths keep text readable; keyboard alternative exists (arrow-key move handles; verify) |
 | 7 | Detach | Menu "Open in its own window" | A separate OS window titled "<panel> - Imperium" with "<title> options", "Keep above other windows" (pressed state) and "Dock" ("Dock: return to the main window"); in the layout editor the main window lists it under "Windows" as a chip, after the words "In their own windows (press one to dock it, or drag it into a column):" |
 | 8 | Dock | "Dock" or Settings -> Panels "Dock" | Panel returns to its column |
@@ -45,7 +45,7 @@ Edge and error branches
 Accessibility per step
 | Step | Keyboard only | Screen reader announcement | Contrast | Focus |
 | 1-2 | Switches reachable | each named by the panel | n/a | stays |
-| 5-6 | Moving panels must be possible without a mouse (record the keys; failure = finding); open the add/restore menu with the keyboard and restore a panel | handles and each restore action named | drop targets visible beyond colour | focus remains on the moved panel or returns to the add/restore trigger |
+| 5-6 | Moving panels must be possible without a mouse (record the keys; failure = finding); open the add/restore menu and activate a named remove button with the keyboard | handles, restore actions and remove buttons named | drop targets visible beyond colour | focus remains on the moved panel or returns to the add/restore trigger after restore/remove |
 | 12 | Sheet is a dialog with a focus trap | "Close <label>" button | sheet scrim contrast | returns to the opener |
 | 13 | Tab to a control below the fold | Control keeps its accessible name | focus ring visible | Rail scrolls the focused control into view |
 
@@ -55,7 +55,7 @@ Variants
 
 What changed
 
-- 2027-01-01 PANEL-EDITOR: step 4 names the accessible remove action; step 5 covers keyboard add/restore, saved placement, and the protected Session panel; success criteria cover project/global parity. J13 and layout-editor checks updated; manual walk not yet done.
+- 2027-01-01 PANEL-EDITOR: normal panel menus keep "Close panel"; edit mode adds direct accessible remove buttons for closable panels and hosted modules, while Session stays protected. Step 5 covers keyboard add/restore, saved placement, and project/global parity. J13 and layout-editor checks updated; manual walk not yet done.
 - 2027-01-01 PANELS-RESIZE: step 3 now uses panel actions from the command palette because panel-specific shortcuts were removed. Interface scale keys apply to the whole window, including detached panels, and remain covered by SHL-03. Walk not yet done.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: below 600 px "Edit layout" stays focusable (aria-disabled); pressing it shows the toast "Editing the layout needs a window at least 600 px wide. Widen the window, then try again." (F-11).

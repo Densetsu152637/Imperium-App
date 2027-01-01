@@ -7,7 +7,8 @@
 // alternative in the panel's ⋯ menu (*Move…*, moves.ts). Dragging a mod's panel onto the middle of
 // another panel shows it there as a module (placement.ts); letting a panel go beyond the window's
 // edge or on the editor's window zone opens it in a window of its own, and the chips of panels
-// already in windows can be dragged back into a column. Panels with `onClose` can be closed; Settings → Panels reopens them.
+// already in windows can be dragged back into a column. Panels with `onClose` can be hidden;
+// Settings → Panels reopens them, and the editor has a named control for the same action.
 // Panels with `onDetach` can move to a window of their own (panelWindows.ts).
 // A stacked panel folds to its header with the chevron before its title (or a double-click on
 // the header); the others in its column take its room. The first header of a stack also offers
@@ -235,7 +236,7 @@ function PanelMenu({ panel, fold, collapsed }: { panel: PanelSpec; fold?: Fold; 
       case "detach":
         return { label: entry.label, icon: ExternalLink, onSelect: () => panel.onDetach?.() };
       case "close":
-        return { label: `Remove ${panel.title} from workspace`, icon: X, onSelect: () => panel.onClose?.() };
+        return { label: entry.label, icon: X, onSelect: () => panel.onClose?.() };
     }
   };
   const items = panelMenuEntries({
@@ -247,6 +248,21 @@ function PanelMenu({ panel, fold, collapsed }: { panel: PanelSpec; fold?: Fold; 
   }).map(itemFor);
   if (items.length === 0) return null;
   return <Menu label={`${panel.title} options`} items={items} className="panel-menu-button" />;
+}
+
+/** A named remove action that does not let its pointer press start the editor's header drag. */
+function PanelRemoval({ panel }: { panel: PanelSpec }) {
+  return (
+    <IconButton
+      icon={X}
+      size="sm"
+      className="panel-remove"
+      label={`Remove ${panel.title} from workspace`}
+      tooltip={`Remove ${panel.title} from the workspace`}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={panel.onClose}
+    />
+  );
 }
 
 function Panel({ panel, fold, edit }: { panel: PanelSpec; fold?: Fold; edit?: Edit }) {
@@ -294,6 +310,7 @@ function Panel({ panel, fold, edit }: { panel: PanelSpec; fold?: Fold; edit?: Ed
           />
         )}
         <h2 id={`panel-${panel.id}`}>{panel.title}</h2>
+        {edit && panel.onClose && <PanelRemoval panel={panel} />}
         {!edit && !collapsed && panel.actions}
         {!edit && <PanelMenu panel={panel} fold={fold} collapsed={collapsed} />}
       </header>
@@ -303,6 +320,7 @@ function Panel({ panel, fold, edit }: { panel: PanelSpec; fold?: Fold; edit?: Ed
           {hosted.map((module) => (
             <li key={module.id} className="panel-module-chip" onPointerDown={edit.onGrabModule(module)}>
               <GripVertical className="panel-grip" aria-hidden="true" /> {module.title}
+              {module.onClose && <PanelRemoval panel={module} />}
             </li>
           ))}
         </ul>
