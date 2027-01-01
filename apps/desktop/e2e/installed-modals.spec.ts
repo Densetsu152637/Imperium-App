@@ -45,6 +45,7 @@ test("the title bar opens each installed inventory and returns keyboard focus", 
   const skillsButton = banner.getByRole("button", { name: "Installed skills" });
   await skillsButton.press("Enter");
   const skills = page.getByRole("dialog", { name: "Installed skills" });
+  await expect.poll(() => skills.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
   await expect(skills.getByRole("heading", { name: "Skills" })).toBeVisible();
   await expect(skills.getByText("release-notes", { exact: true })).toBeVisible();
   await expect(skills.getByText("agent-draft", { exact: true })).toBeVisible();
@@ -56,6 +57,7 @@ test("the title bar opens each installed inventory and returns keyboard focus", 
   const pluginsButton = banner.getByRole("button", { name: "Installed plugins" });
   await pluginsButton.press("Enter");
   const pluginDialog = page.getByRole("dialog", { name: "Installed plugins" });
+  await expect.poll(() => pluginDialog.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
   const plugin = pluginDialog.getByRole("listitem").filter({ hasText: "changelog" });
   await expect(plugin).toBeVisible();
   await expect(plugin.getByText("Off", { exact: true })).toBeVisible();
@@ -70,6 +72,7 @@ test("the title bar opens each installed inventory and returns keyboard focus", 
   const modsButton = banner.getByRole("button", { name: "Installed mods" });
   await modsButton.press("Enter");
   const mods = page.getByRole("dialog", { name: "Installed mods" });
+  await expect.poll(() => mods.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
   await expect(mods.getByText("Fixture mod", { exact: true })).toBeVisible();
   await expect(mods.getByText("bundled", { exact: true })).toBeVisible();
   await expect(mods.getByText("installed", { exact: true })).toBeVisible();
