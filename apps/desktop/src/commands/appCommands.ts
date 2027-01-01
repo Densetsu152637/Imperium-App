@@ -33,7 +33,6 @@ import {
 import type { EnvironmentInfo, LocalModelRow, ModelRow } from "@imperium/protocol";
 
 import { chooserModels, type ModelMarks } from "../models/modelPrefs";
-import { PANEL_SHORTCUTS } from "../settings/shortcuts";
 import type { Command } from "./registry";
 
 /** What the palette needs from the app: its state, and the handlers it already has. */
@@ -261,7 +260,7 @@ export function appCommands(app: AppCommandContext): Command[] {
 
   // ---- Panels ----
   // Approvals is a safety panel shown only while a request waits; going to it is always offered,
-  // so "approve" or "permission" finds it, and its shortcut belongs to this command.
+  // so "approve" or "permission" finds it.
   add({
     id: "approvals.go",
     group: "panels",
@@ -269,24 +268,22 @@ export function appCommands(app: AppCommandContext): Command[] {
     subtitle: app.approvalsWaiting > 0 ? `${app.approvalsWaiting} waiting for your answer` : "None waiting",
     keywords: ["approvals", "approve", "permission", "requests", "allow", "deny", "panel"],
     icon: ShieldCheck,
-    shortcutAction: "panel.approvals.focus",
     run: app.goToApprovals,
   });
   for (const panel of app.panels) {
     const icon = PANEL_ICONS[panel.id] ?? PanelTop;
     const keywords = ["panel", "show", "view"];
-    const shortcutAction = panel.id === "approvals" ? undefined : PANEL_SHORTCUTS[panel.id];
     if (panel.state === "closed") {
-      add({ id: `panel.open:${panel.id}`, group: "panels", title: `Open ${panel.title}`, keywords, icon, shortcutAction, run: () => app.openPanel(panel.id) });
+      add({ id: `panel.open:${panel.id}`, group: "panels", title: `Open ${panel.title}`, keywords, icon, run: () => app.openPanel(panel.id) });
       continue;
     }
     if (panel.state === "detached") {
-      add({ id: `panel.open:${panel.id}`, group: "panels", title: `Show ${panel.title} window`, keywords: [...keywords, "open", "focus"], icon, shortcutAction, run: () => app.openPanel(panel.id) });
+      add({ id: `panel.open:${panel.id}`, group: "panels", title: `Show ${panel.title} window`, keywords: [...keywords, "open", "focus"], icon, run: () => app.openPanel(panel.id) });
       add({ id: `panel.dock:${panel.id}`, group: "panels", title: `Dock ${panel.title}`, keywords: [...keywords, "attach"], icon: PanelRightClose, run: () => app.dockPanel(panel.id) });
       continue;
     }
     if (panel.closable) {
-      add({ id: `panel.close:${panel.id}`, group: "panels", title: `Close ${panel.title}`, keywords: [...keywords, "hide"], icon: X, shortcutAction, run: () => app.closePanel(panel.id) });
+      add({ id: `panel.close:${panel.id}`, group: "panels", title: `Close ${panel.title}`, keywords: [...keywords, "hide"], icon: X, run: () => app.closePanel(panel.id) });
     }
     add({ id: `panel.detach:${panel.id}`, group: "panels", title: `Detach ${panel.title}`, keywords: [...keywords, "window", "pop out"], icon: AppWindow, run: () => app.detachPanel(panel.id) });
   }

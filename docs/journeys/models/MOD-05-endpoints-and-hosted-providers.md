@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open the Models panel | Panel "Models" (Ctrl+Shift+M) | Table with columns including "Tags" and "Favourite or hide"; the "Local models" summary (badge "on" or "off", the count, button "Open Local models"; under the empty state when the table is empty); filter box (aria "Filter models", placeholder "Filter models", tooltip "Matches the id, alias, model, location, tier and tags"); a model's name shows its id and spec in a tooltip on hover, keyboard focus and a tap; buttons "Add an Imperium Cloud model" and "Configure models"; empty state "No model table yet" with the hint "Add one in Settings → Models or from Imperium Cloud" (Imperium Cloud part only when offered) |
+| 1 | Open the Models panel | Panel "Models" | Table with columns including "Tags" and "Favourite or hide"; the "Local models" summary (badge "on" or "off", the count, button "Open Local models"; under the empty state when the table is empty); filter box (aria "Filter models", placeholder "Filter models", tooltip "Matches the id, alias, model, location, tier and tags"); a model's name shows its id and spec in a tooltip on hover, keyboard focus and a tap; buttons "Add an Imperium Cloud model" and "Configure models"; empty state "No model table yet" with the hint "Add one in Settings → Models or from Imperium Cloud" (Imperium Cloud part only when offered) |
 | 2 | Connect an endpoint | From New session "Set up a model" -> "Connect" (ONB-02 step 3c), or any "Connect an API endpoint" form | Name, Base URL, API key (stored in the keychain, never shown again), Model (optional) |
 | 3 | See the rows | Back in the Models panel | Rows for the endpoint's models: id, location (hosted), tier, tags, price per Mtok, a "set in the model configuration" badge when overridden |
 | 4 | Sort and filter | Click a column header; type in the filter | Header `aria-sort` changes; rows narrow; empty result says so |
@@ -48,6 +48,7 @@ Variants
 
 What changed
 
+- 2027-01-01 PANELS-RESIZE: step 1 no longer lists a Models panel shortcut. Walk not yet done.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked. Gap G-2 recorded (no in-app removal of an endpoint).
 - 2026-12-20 UX-REWORK/settings-1 fix-r1: step 1 empty-state hint points to Configure models instead of a config-file table (F-02).
 - 2026-12-22 UIX/5: step 1: the filter's placeholder is "Filter models" with the matched fields as its description for a screen reader (no tooltip on the field, which would cover the summary's button); a row's id and spec are a tooltip on its name, which takes keyboard focus (no native title); the panel shows the "Local models" summary with one primary action. The "Connect an API endpoint" form says "Enter a name and a base URL to connect." while Connect is disabled, and the button reads "Connecting…" while it works. Not yet walked.

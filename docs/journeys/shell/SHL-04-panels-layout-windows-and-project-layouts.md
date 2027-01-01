@@ -10,7 +10,7 @@ Steps
 | # | Intent | Action | Expected visible result |
 | 1 | List panels | Settings -> "Panels" | One row per panel (Projects, Approvals, Agents, Review, Models, Telemetry, Resources, Usage, Worktrees, Preview, Browser, Files, plus mod panels): description "Shown in the workspace. Close it from its x as well." or "In its own window." with a "Dock" button, and a switch named after the panel |
 | 2 | Hide and show | Toggle a switch off then on | Panel leaves/returns to the workspace; the command palette shows "Open <panel>" / "Close <panel>" |
-| 3 | Toggle by key | Ctrl+Shift+E/D/M/U/F | Projects, Review, Models, Usage, Files toggle |
+| 3 | Use a panel action | Ctrl+K, search "Open <panel>" or "Close <panel>" | The panel action is available in the command palette; no panel, pane or window has its own keyboard shortcut |
 | 4 | Panel menu | A panel's "<title> options" menu | Items: "Collapse/Expand all in this column", "Open in its own window", "Close panel" |
 | 5 | Edit layout | Titlebar "Edit layout" | Edit mode: the editor's bar and, under it, the "Windows" strip are rounded sheets of their own with the panes' gutter and a solid fill (their words never lie on the backdrop); columns show drag handles and "Drop a panel here"; "Remove column"; "Collapse/Expand <panel>" per panel; modules list "Modules in <panel>" |
 | 6 | Move and resize | Drag a panel to another column; drag the gutter between two columns | Layout updates live; the title bar and each column stay separate rounded sheets with an 8 px gutter between them and round the window's edge; minimum widths keep text readable; keyboard alternative exists (arrow-key move handles; verify) |
@@ -53,6 +53,7 @@ Variants
 
 What changed
 
+- 2027-01-01 PANELS-RESIZE: step 3 now uses panel actions from the command palette because panel-specific shortcuts were removed. Interface scale keys apply to the whole window, including detached panels, and remain covered by SHL-03. Walk not yet done.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: below 600 px "Edit layout" stays focusable (aria-disabled); pressing it shows the toast "Editing the layout needs a window at least 600 px wide. Widen the window, then try again." (F-11).
 - 2026-12-20 UX-REWORK/shell-1/fix-r1: step 12 carries the narrow Edit layout result (was a note only).

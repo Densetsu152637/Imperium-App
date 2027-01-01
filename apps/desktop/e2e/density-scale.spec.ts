@@ -139,3 +139,30 @@ for (const end of ENDS) {
     }
   });
 }
+
+test.describe("app-wide interface scale keys", () => {
+  test.use({ store: { settings: { ...SETTINGS, uiScale: 1 } } });
+
+  for (const width of [560, 860, 1440]) {
+    test(`grow, shrink, reset and persist at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await openApp(page);
+      const scale = () => page.locator("html").evaluate((root) => root.style.getPropertyValue("--ui-scale"));
+      await expect.poll(scale).toBe("1");
+
+      await page.keyboard.press("Control+Shift+Equal");
+      await expect.poll(scale).toBe("1.05");
+      await page.keyboard.press("Control+Minus");
+      await expect.poll(scale).toBe("1");
+      await page.keyboard.press("Control+Shift+Equal");
+      await page.keyboard.press("Control+Shift+Equal");
+      await expect.poll(scale).toBe("1.1");
+
+      await page.reload();
+      await expect(page.getByRole("banner")).toBeVisible();
+      await expect.poll(scale).toBe("1.1");
+      await page.keyboard.press("Control+0");
+      await expect.poll(scale).toBe("1");
+    });
+  }
+});

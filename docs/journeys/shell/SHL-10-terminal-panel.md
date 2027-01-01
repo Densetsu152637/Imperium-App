@@ -18,7 +18,7 @@ Steps
 | 6 | A second shell | "New terminal" (+), switch tabs, close one (x) | Each tab keeps its own output; a closed tab's shell ends |
 | 7 | Reload | reload the window | The same terminals with their earlier output |
 | 8 | Exit | type `exit` | The tab reads "exited"; "The shell exited with code 0." with "Restart" |
-| 9 | Leave by keyboard | F6 | The keyboard moves to the next panel |
+| 9 | Leave the terminal input by keyboard | Shift+Tab | Ordinary reverse focus navigation moves focus to the previous control; Tab still reaches the shell for completion |
 
 Variants and failures
 
@@ -30,5 +30,6 @@ Variants and failures
 
 What changed
 
+- 2027-01-01 PANELS-RESIZE: F6 no longer leaves the terminal. Shift+Tab uses ordinary focus navigation to leave the terminal input while Tab remains shell input. Walk not yet done.
 - Terminal panes stage 5: journey created; not yet walked.
 - 2026-12-23 train 0.2.546: `apps/desktop/e2e/terminal.spec.ts` now covers steps on typing, Backspace, one-line and several-line pastes and a prompt with wide characters that wraps, in Chromium and WebKit with a fake shell. Not walked in the app with a real shell.

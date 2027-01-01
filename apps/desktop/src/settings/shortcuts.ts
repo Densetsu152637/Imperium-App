@@ -14,44 +14,27 @@ export type ShortcutId =
   | "session.next"
   | "session.previous"
   | "transcript.cycle"
-  | "panel.projects.toggle"
-  | "panel.review.toggle"
-  | "panel.models.toggle"
-  | "panel.usage.toggle"
-  | "panel.files.toggle"
-  | "panel.terminal.toggle"
-  | "terminal.leave"
-  | "panel.approvals.focus"
-  | "panel.agents.toggle"
-  | "panel.telemetry.toggle"
-  | "panel.resources.toggle"
-  | "panel.worktrees.toggle"
-  | "panel.schedules.toggle"
-  | "panel.preview.toggle"
-  | "panel.browser.toggle"
   | "editor.save";
 
-/**
- * The panel each panel shortcut is for, by the panel's id: every built-in panel has one. Each
- * shows or hides its panel, except Approvals, a safety panel that is never hidden by a key: its
- * shortcut shows it and moves focus to the first request waiting.
- */
-export const PANEL_SHORTCUTS: Readonly<Record<string, ShortcutId>> = {
-  "project-list": "panel.projects.toggle",
-  approvals: "panel.approvals.focus",
-  agents: "panel.agents.toggle",
-  review: "panel.review.toggle",
-  models: "panel.models.toggle",
-  telemetry: "panel.telemetry.toggle",
-  resources: "panel.resources.toggle",
-  usage: "panel.usage.toggle",
-  worktrees: "panel.worktrees.toggle",
-  schedules: "panel.schedules.toggle",
-  preview: "panel.preview.toggle",
-  browser: "panel.browser.toggle",
-  files: "panel.files.toggle",
-  terminal: "panel.terminal.toggle",
-};
+export const UI_SCALE_MIN = 0.5;
+export const UI_SCALE_MAX = 3;
+export const UI_SCALE_STEP = 0.05;
+
+/** Global app sizing: -1 shrinks, 1 grows, and 0 restores the Appearance slider default. */
+export function appScaleStep(event: KeyLike): -1 | 0 | 1 | null {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return null;
+  if (event.key === "0") return 0;
+  if (event.key === "+" || event.key === "=" && event.shiftKey || event.key === "Add") return 1;
+  if (event.key === "-" || event.key === "_" && event.shiftKey || event.key === "Subtract") return -1;
+  return null;
+}
+
+/** Advances the persisted interface scale by the Appearance slider's 5% increment. */
+export function stepUiScale(current: number, direction: -1 | 0 | 1): number {
+  if (direction === 0) return 1;
+  const next = Math.round((current + direction * UI_SCALE_STEP) * 100) / 100;
+  return Math.max(UI_SCALE_MIN, Math.min(UI_SCALE_MAX, next));
+}
 
 export type ShortcutAction = {
   id: ShortcutId;
@@ -68,21 +51,6 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
   { id: "session.next", label: "Next session", description: "Switch to the next open session in the list (archived ones are skipped).", default: "Mod+PageDown" },
   { id: "session.previous", label: "Previous session", description: "Switch to the previous open session in the list.", default: "Mod+PageUp" },
   { id: "transcript.cycle", label: "Session output level", description: "Show more or less of the agent's work in this session: Summary, Normal, Thinking, Verbose.", default: "Mod+O" },
-  { id: "panel.projects.toggle", label: "Projects panel", description: "Show or hide the Projects panel.", default: "Mod+Shift+E" },
-  { id: "panel.review.toggle", label: "Review panel", description: "Show or hide the Review panel.", default: "Mod+Shift+D" },
-  { id: "panel.models.toggle", label: "Models panel", description: "Show or hide the Models panel.", default: "Mod+Shift+M" },
-  { id: "panel.usage.toggle", label: "Usage panel", description: "Show or hide the Usage panel.", default: "Mod+Shift+U" },
-  { id: "panel.files.toggle", label: "Toggle files", description: "Show or hide the Files panel.", default: "Mod+Shift+F" },
-  { id: "panel.terminal.toggle", label: "Toggle terminal", description: "Show or hide the Terminal panel.", default: "Mod+`" },
-  { id: "terminal.leave", label: "Leave terminal", description: "In a terminal, move the keyboard to the next panel; every other key goes to the shell.", default: "F6" },
-  { id: "panel.approvals.focus", label: "Approvals", description: "Go to the first approval waiting for your answer, showing the Approvals panel.", default: "Mod+Shift+A" },
-  { id: "panel.agents.toggle", label: "Agents panel", description: "Show or hide the Agents panel (G for aGents).", default: "Mod+Shift+G" },
-  { id: "panel.telemetry.toggle", label: "Telemetry panel", description: "Show or hide the Telemetry panel (L for teLemetry).", default: "Mod+Shift+L" },
-  { id: "panel.resources.toggle", label: "Resources panel", description: "Show or hide the Resources panel (H for hardware).", default: "Mod+Shift+H" },
-  { id: "panel.worktrees.toggle", label: "Worktrees panel", description: "Show or hide the Worktrees panel.", default: "Mod+Shift+K" },
-  { id: "panel.schedules.toggle", label: "Schedules panel", description: "Show or hide the Schedules panel.", default: "Mod+Shift+S" },
-  { id: "panel.preview.toggle", label: "Preview panel", description: "Show or hide the Preview panel.", default: "Mod+Shift+Y" },
-  { id: "panel.browser.toggle", label: "Browser panel", description: "Show or hide the Browser panel.", default: "Mod+Shift+B" },
   { id: "voice.stopSpeaking", label: "Stop reading aloud", description: "Stop the reply being read aloud. Esc does the same while one plays.", default: "Mod+Shift+." },
   { id: "editor.save", label: "Save file", description: "In the Files panel editor, save the open file.", default: "Mod+S" },
 ];

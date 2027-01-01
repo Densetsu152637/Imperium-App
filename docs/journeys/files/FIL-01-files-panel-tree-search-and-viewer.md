@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open the panel | Ctrl+Shift+F, or Settings -> Panels -> "Files", or Ctrl+K "Open Files" | Panel "Files": a search box (aria "Find a file", placeholder "Find a file by name, or name:line"), a tree "Folders of the session" and a viewer area; with nothing open the viewer says "No file open - Pick a file in the tree, or find one by name, to read it here." |
+| 1 | Open the panel | Settings -> Panels -> "Files", or Ctrl+K "Open Files" | Panel "Files": a search box (aria "Find a file", placeholder "Find a file by name, or name:line"), a tree "Folders of the session" and a viewer area; with nothing open the viewer says "No file open - Pick a file in the tree, or find one by name, to read it here." |
 | 2 | Walk the tree | Click a folder row or press Right/Enter on it | Folder expands, listed a folder at a time ("loading" row then entries); roots are the session's folders, the first marked as the working directory; Left collapses; Up/Down move; rows are `treeitem`s with level and position |
 | 3 | Open a file | Click a file, or Enter on it | File opens in the viewer (line numbers, syntax colours, editable when Imperium Core allows it, else read-only with the reason, aria "Contents of <name>"); Enter from the keyboard also moves focus into the viewer; the row is selected |
 | 4 | Back to the tree | Press Esc in the viewer | Focus returns to the tree's current row |
@@ -62,6 +62,7 @@ Variants
 
 What changed
 
+- 2027-01-01 PANELS-RESIZE: step 1 drops the removed Ctrl+Shift+F panel shortcut. The viewer's F6 exit was also removed; Esc then Tab remains its keyboard exit. Walk not yet done.
 - 2026-12-27 66/E3a: editing and saving (step 16). Not walked.
 - 2026-12-20 UX-JOURNEYS/map-fix-r1: journey added (the critic found the Files panel had none).
 - 2026-12-23 LAND-547: links between the Review and Files panels. Not walked.

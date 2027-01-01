@@ -20,7 +20,9 @@ import {
 import { Kbd } from "./Kbd";
 
 /** Fixed shortcuts: listed for reference, not rebindable. Each is the chords that do it (any one of them), as keys. */
+const SCALE_MOD = typeof navigator !== "undefined" && /Mac/.test(navigator.platform) ? "⌘" : "Ctrl";
 const FIXED: { id: string; chords: string[][]; action: string }[] = [
+  { id: "scale", chords: [[SCALE_MOD, "+"], [SCALE_MOD, "−"], [SCALE_MOD, "0"]], action: "Make the app larger or smaller, or restore its default size" },
   { id: "palette", chords: [["↑"], ["↓"], ["Enter"], ["Tab"], ["Esc"]], action: "In the palette: move, run the command, jump to the next group (Shift+Tab: previous), close" },
   { id: "close", chords: [["Esc"]], action: "Close Settings" },
   { id: "send", chords: [["Enter"], ["Ctrl", "Enter"]], action: "Send a message (see Chat)" },
