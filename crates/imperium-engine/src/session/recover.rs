@@ -232,6 +232,39 @@ pub(super) fn pending_interrupted_model(
     saved && !steered_after(history, since)
 }
 
+/// The private persisted facts needed to restore the status a paused subagent gave its parent.
+pub(super) struct PausedTaskReplay {
+    pub(super) id: String,
+    pub(super) title: String,
+    pub(super) model: String,
+    pub(super) report: Option<String>,
+}
+
+/// Rebuilds the status appended to the root's message when its subagents paused for steering.
+pub(super) fn paused_status(ids: &[String], reports: &[PausedTaskReplay]) -> Option<String> {
+    if ids.is_empty() {
+        return None;
+    }
+    let lines = ids
+        .iter()
+        .map(|id| {
+            let report = reports.iter().find(|report| &report.id == id);
+            let model = report.map_or("unknown", |report| report.model.as_str());
+            let title = report.map_or("", |report| report.title.as_str());
+            let text = report.and_then(|report| report.report.as_deref()).unwrap_or_default();
+            format!(
+                "- {id} (paused; {model}): {title}\n  {}",
+                text.replace('\n', "\n  ")
+            )
+        })
+        .collect::<Vec<_>>();
+    Some(format!(
+        "{}\n{}\n\nA paused subagent keeps its conversation. resume_agent continues it (its text can re-brief it in light of this message), and resume_agent with cancel: true ends it. If you decide nothing, paused subagents stay paused for the user.",
+        crate::queue::STOPPED_STATUS,
+        lines.join("\n")
+    ))
+}
+
 /// How often the root's last turn was taken up again after a restart already.
 pub(super) fn continued_so_far(history: &[AgentEvent]) -> usize {
     history
@@ -538,6 +571,30 @@ mod tests {
         let pending = pending_interrupted_model(false, Some(2), &completed);
         assert!(!pending);
         assert!(answered(&final_reply) && !pending);
+    }
+
+    #[test]
+    fn paused_subagent_status_reuses_private_record_details_in_order() {
+        let ids = vec!["t1".into(), "t2".into()];
+        let reports = vec![
+            PausedTaskReplay {
+                id: "t1".into(),
+                title: "Read the lexer".into(),
+                model: "fake:reader".into(),
+                report: Some("Read tokens.\nNext, inspect escapes.".into()),
+            },
+            PausedTaskReplay {
+                id: "t2".into(),
+                title: "Check the parser".into(),
+                model: "fake:parser".into(),
+                report: None,
+            },
+        ];
+        let status = paused_status(&ids, &reports).unwrap();
+        assert!(status.contains("t1 (paused; fake:reader): Read the lexer\n  Read tokens.\n  Next, inspect escapes."));
+        assert!(status.contains("t2 (paused; fake:parser): Check the parser"));
+        assert!(status.find("t1 (paused").unwrap() < status.find("t2 (paused").unwrap());
+        assert!(paused_status(&[], &reports).is_none());
     }
 
     #[test]

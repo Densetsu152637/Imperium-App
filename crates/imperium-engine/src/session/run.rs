@@ -569,16 +569,18 @@ async fn restore_root(
                 },
                 replay_safe_text(&steered),
             ));
-            if !paused.is_empty() {
-                let status = format!(
-                    "{}\n{}",
-                    crate::queue::STOPPED_STATUS,
-                    paused
-                        .iter()
-                        .map(|id| format!("- {id}"))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                );
+            let reports = shared
+                .agents
+                .list()
+                .into_iter()
+                .map(|agent| super::recover::PausedTaskReplay {
+                    id: agent.agent_id,
+                    title: agent.title,
+                    model: agent.model,
+                    report: agent.last_report,
+                })
+                .collect::<Vec<_>>();
+            if let Some(status) = super::recover::paused_status(&paused, &reports) {
                 message_parts.push((Category::Notice, replay_safe_text(&status)));
             }
             let (content, spans) = join_parts(message_parts);
