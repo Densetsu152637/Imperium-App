@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { panelMenuEntries } from "../src/layout/panelMenu.ts";
+import { restorablePanels } from "../src/layout/closedPanels.ts";
 
 test("the panel's own actions come first, then fold-all, detach and close", () => {
   assert.deepEqual(panelMenuEntries({ own: 2, column: { allCollapsed: false }, canDetach: true, canClose: true }), [
@@ -35,4 +36,13 @@ test("the Move entries sit between fold-all and detach, so dragging has a keyboa
 
 test("a panel that cannot be folded, detached or closed and adds nothing has no menu", () => {
   assert.deepEqual(panelMenuEntries({ own: 0, canDetach: false, canClose: false }), []);
+});
+
+test("the editor offers available hidden built-in and mod panels, but not detached or unknown panels", () => {
+  const panels = [
+    { id: "files", title: "Files" },
+    { id: "mod:clock:tick", title: "Clock" },
+    { id: "models", title: "Models" },
+  ];
+  assert.deepEqual(restorablePanels(panels, ["files", "mod:clock:tick", "missing"], { files: { pinned: false } }), [panels[1]]);
 });

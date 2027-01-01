@@ -4,7 +4,9 @@
 import { Check, Plus } from "lucide-react";
 
 import { Columns } from "../../layout/Columns";
+import { PanelPicker } from "../../layout/PanelPicker";
 import { SheetBehaviour, SheetScrim } from "../../layout/Sheet";
+import { restorablePanels } from "../../layout/closedPanels";
 import { dropProjectLayout, saveProjectLayout } from "../layout/presetActions";
 import type { WorkspaceView } from "../layout/workspaceView";
 import type { AppModel } from "../useAppModel";
@@ -23,6 +25,10 @@ export function LayoutEditorBar({ app }: Pick<WorkspaceProps, "app">) {
         Drag a panel by its header to move it: to a column's edge for a new column, onto the middle of another panel to show a mod's panel inside it, or
         out to a window. The ⋯ menu's Move entries do the same from the keyboard.
       </span>
+      <PanelPicker
+        panels={restorablePanels(app.panels.everyPanel, layout.shape.hidden, layout.detached)}
+        onRestore={(id) => layout.togglePanel(id, true)}
+      />
       {envId && !projectLayout && (
         <button className="ghost small" onClick={saveProjectLayout(layout)}>
           Save as project layout
