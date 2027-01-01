@@ -19,9 +19,9 @@ async function started(page: Page, daemon: FakeDaemon) {
   return { live, session };
 }
 
-async function selectText(target: Locator, expected: string): Promise<void> {
+async function dragSelect(page: Page, target: Locator, expected: string): Promise<void> {
   await target.scrollIntoViewIfNeeded();
-  await target.evaluate((element, text) => {
+  const points = await target.evaluate((element, text) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     let node = walker.nextNode();
     while (node && !node.textContent?.includes(text)) node = walker.nextNode();
@@ -30,11 +30,48 @@ async function selectText(target: Locator, expected: string): Promise<void> {
     const range = document.createRange();
     range.setStart(node, start);
     range.setEnd(node, start + text.length);
-    const selection = window.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
+    const rects = [...range.getClientRects()];
+    const first = rects[0];
+    const last = rects.at(-1);
+    if (!first || !last) throw new Error(`Text has no rendered bounds: ${text}`);
+    return { x1: first.left + 1, y1: (first.top + first.bottom) / 2, x2: last.right - 1, y2: (last.top + last.bottom) / 2 };
   }, expected);
-  await expect.poll(() => target.evaluate(() => window.getSelection()?.toString())).toBe(expected);
+  await page.mouse.move(points.x1, points.y1);
+  await page.mouse.down();
+  await page.mouse.move(points.x2, points.y2, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(expected);
+}
+
+async function textLayout(target: Locator, sample: string) {
+  return target.evaluate((element, text) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node && !node.textContent?.includes(text)) node = walker.nextNode();
+    if (!node) throw new Error(`Text not found in target: ${text}`);
+    const start = node.textContent!.indexOf(text);
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, start + text.length);
+    const rects = [...range.getClientRects()];
+    const clipped: string[] = [];
+    const overflow: { element: string; permitted: boolean }[] = [];
+    for (let parent = element as HTMLElement | null; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      const left = parent.getBoundingClientRect().left + parent.clientLeft;
+      const top = parent.getBoundingClientRect().top + parent.clientTop;
+      const right = left + parent.clientWidth;
+      const bottom = top + parent.clientHeight;
+      if (["hidden", "clip"].includes(style.overflowX) && rects.some((rect) => rect.left < left - 1 || rect.right > right + 1)) clipped.push(parent.tagName.toLowerCase());
+      if (["hidden", "clip"].includes(style.overflowY) && rects.some((rect) => rect.top < top - 1 || rect.bottom > bottom + 1)) clipped.push(parent.tagName.toLowerCase());
+      if (parent.scrollWidth > parent.clientWidth + 1) {
+        overflow.push({ element: parent.tagName.toLowerCase(), permitted: parent.tagName === "PRE" && ["auto", "scroll"].includes(style.overflowX) });
+      }
+      if (parent.matches(".conversation")) break;
+    }
+    if (rects.some((rect) => rect.left < -1 || rect.right > innerWidth + 1 || rect.top < -1 || rect.bottom > innerHeight + 1)) clipped.push("viewport");
+    return { rectCount: rects.length, clipped, overflow };
+  }, sample);
 }
 
 async function openAppearance(page: Page) {
@@ -100,14 +137,22 @@ test("prose, inline code, code blocks and expanded tool results stay selectable 
   await expect(output).toBeVisible();
 
   for (const [target, text] of [[prose, "Prose selection marker"], [inline, "inlineSelectionMarker"], [code, "codeSelectionMarker"], [output, "toolSelectionMarker"]] as const) {
-    await selectText(target, text);
+    await dragSelect(page, target, text);
     await expect(target).toBeInViewport();
+    const layout = await textLayout(target, text);
+    expect(layout.rectCount).toBeGreaterThan(0);
+    expect(layout.clipped).toEqual([]);
+    expect(layout.overflow.filter((entry) => !entry.permitted)).toEqual([]);
   }
 
   await page.setViewportSize({ width: 390, height: 800 });
   for (const [target, text] of [[prose, "Prose selection marker"], [inline, "inlineSelectionMarker"], [code, "codeSelectionMarker"], [output, "toolSelectionMarker"]] as const) {
     await expect(target).toBeVisible();
-    await selectText(target, text);
+    await dragSelect(page, target, text);
     await expect(target).toBeInViewport();
+    const layout = await textLayout(target, text);
+    expect(layout.rectCount).toBeGreaterThan(0);
+    expect(layout.clipped).toEqual([]);
+    expect(layout.overflow.filter((entry) => !entry.permitted)).toEqual([]);
   }
 });
