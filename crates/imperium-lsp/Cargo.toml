@@ -9,7 +9,7 @@ description = "Language Server Protocol client for Imperium, over any byte strea
 
 [dependencies]
 # Built-in checks (66/E10a). No default features: nothing resolves a `$ref` over http or from disk.
-jsonschema = { version = "=0.61.1", default-features = false }
+jsonschema = { version = "=0.68.0", default-features = false }
 toml = "1.2.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
