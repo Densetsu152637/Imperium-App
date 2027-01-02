@@ -34,7 +34,7 @@ windows-api = { package = "windows", version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_System_WinRT",
 ] }
-windows-future = "0.3.2"
+windows-future = "0.101.0"
 windows-sys = { version = "0.101.0", features = [
     # Opening and renaming relative to a held folder (`windows/replace.rs`).
     "Wdk_Foundation",
